@@ -53,8 +53,9 @@ and the first page take the entry by themselves.
 python3 site/pictures.py shoot rollaway site/games/marble
 ```
 
-The coast is a scene of the engine's and not a game, so its film is taken from its page:
-`node site/look.mjs play tmp/coast coast --at 4 --film --seconds 14 --width 1600 --height 1100`, and then `pictures.py film`.
+The coast is a scene of the engine's and not a game, so its film is taken from its page: `node site/look.mjs play tmp/coast
+coast --at 4 --film --seconds 200 --patience 290 --width 1600 --height 1100`. `pictures.py moments` then joins the calm, the red
+sky, the rain and the night, which begin at `0 36 48 72 100 195`.
 Its picture is one with `--at 5 --seconds 0 --width 2560 --height 1700`, and `pictures.py picture`.
 
 The three games that have repositories of their own are looked for beside this one, in `../thrum-projects/thrum-demos`, or

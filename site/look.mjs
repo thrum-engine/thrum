@@ -138,7 +138,7 @@ async function filming(tab, folder) {
 async function card() {
   const tab = await open(1200, 630, false);
   await go(tab, 'index.html');
-  await tab.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.first .top nav, .first .act { display: none }</style>');
+  await tab.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.first .top nav, .first .act { display: none } .first .top { background: none }</style>');
     document.querySelector('.stage img').decode().then(() => 0)`);
   const { data } = await tab.call('Page.captureScreenshot', { format: 'jpeg', quality: 86, clip: { x: 0, y: 0, width: 1200, height: 630, scale: 1 } });
   await fs.writeFile(path.join(out, 'card.jpg'), Buffer.from(data, 'base64'));
