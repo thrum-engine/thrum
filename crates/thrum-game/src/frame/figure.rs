@@ -10,7 +10,9 @@ use crate::{
 mod acts;
 mod steps;
 
-pub(crate) use acts::{Act, Does, Seen};
+#[cfg(feature = "play")]
+pub(crate) use acts::Seen;
+pub(crate) use acts::{Act, Does};
 pub use acts::{LookTarget, Socket, Stance};
 pub use steps::{Footstep, Footsteps, Underfoot};
 
