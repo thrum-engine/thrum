@@ -83,6 +83,9 @@ engine compiled for games is not the one `./dev` compiles, so the first game tak
 
 ## A release
 
+**Not from here yet.** The command still writes a second repository beside this one, as it did before this one became public.
+[The roadmap](docs/plans/ROADMAP.md#4-hand-it-over-ready-to-use) says what changes first.
+
 One command makes everything that goes out, tries it as a stranger would, and stops. Nothing leaves the Mac:
 
 ```sh
@@ -112,9 +115,10 @@ which grows to 20 GB: delete it when you are done. [The delivery design](docs/pl
 ## Join a branch
 
 A branch that took a day needs more than `./dev check`, because two branches that each work can break each other. Have
-somebody who did not write it try to break it first. Then, on a branch made from `main`:
+somebody who did not write it try to break it first. Then:
 
 ```sh
+git fetch origin && git switch -c join origin/main
 git merge --no-ff <branch>          # keep the meaning of both sides, and one "## Unreleased" in the changelog
 python3 scripts/sdk_book.py write   # when the book or a comment of the SDK changed on either side
 ./dev check-all                     # every CPU test and every build, in 5 to 20 minutes
@@ -125,8 +129,9 @@ python3 scripts/device_lock.py gpu --wait 60m -- \
   python3 scripts/iteration_bench.py --tool "$PWD/target/debug/thrum" --new 1 --runs 1 --reopened 1
 ```
 
-Push `main` when all of it passes. A change to a game of the website, or to how one looks or starts, also needs
-[the website put online again](site/README.md#put-it-online).
+When all of it passes, `git push origin HEAD:main`. A tier that ends with 75 was too busy to judge: run it again. A change
+to a game of the website, or to how one looks or starts, also needs [the website put online
+again](site/README.md#put-it-online).
 
 ## Send a change
 

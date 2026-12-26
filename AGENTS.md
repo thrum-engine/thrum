@@ -22,8 +22,8 @@ is left, and a fault you leave goes to *Known faults*.
 
 ## How work runs
 
-- **Take the highest roadmap item nobody is on.** It has one outcome and one proof. Write no plan, log or status record:
-  commit messages and the roadmap are the record. What a visitor of the website would notice gets
+- **Take one piece at a time,** what is in hand before what is new, and from the top. It has one outcome and one proof.
+  Write no plan, log or status record: commit messages and the roadmap are the record. What a visitor of the website would notice gets
   [an entry in its log](site/README.md#the-log).
 - **Read what you touch, not the library.** [thrum-engineering](.agents/skills/thrum-engineering/SKILL.md) holds the shapes
   the code has adopted, and [CONTRIBUTING](CONTRIBUTING.md) the commands and tests. A design explains why; correct it in
@@ -34,8 +34,8 @@ is left, and a fault you leave goes to *Known faults*.
   ([the three commands](CONTRIBUTING.md#the-three-commands)).
 - **Run Cargo as `./dev cargo`.** It has the compiler the checks use and builds incrementally. A plain `cargo` may be another
   compiler, and then everything is built twice.
-- **Commit working steps.** A maintainer pushes a checkpoint to `main` once `./dev check` passes, and
-  [joins a branch](CONTRIBUTING.md#join-a-branch) after more than that. Everybody else opens a pull request
+- **Commit working steps.** A maintainer, or a session that works for one, pushes a checkpoint to `main` once `./dev check`
+  passes, and [joins a branch](CONTRIBUTING.md#join-a-branch) after more than that. Everybody else opens a pull request
   ([how](CONTRIBUTING.md#send-a-change)). Publish or deploy nothing that the owner has not agreed to.
 - **Keep building.** Ask the person you work for only about the vision, spending, publishing, licensing, deploying or
   something that can't be undone, and carry on with other work meanwhile.
@@ -66,7 +66,8 @@ is left, and a fault you leave goes to *Known faults*.
 
 ## Repository hygiene
 
-- Work only in this repository and preserve unrelated changes.
+- Work only in this repository and preserve unrelated changes. [The website](site/README.md) reads three games from folders
+  beside it and changes nothing there.
 - Experiments go in `tmp/<task>/`, and records and captures in `.evidence/<MODULE>/`. Git holds neither. Data a
   check reads goes in `tests/fixtures/<module>/` or beside the crate's tests, and where something was copied from in
   `docs/provenance/<MODULE>.md`. Clean up what you made, including outside the repository

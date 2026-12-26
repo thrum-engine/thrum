@@ -1,7 +1,8 @@
 # Known faults
 
-What is wrong in Thrum today and nobody is mending, so that nobody has to find it twice. The change that mends a fault deletes
-its entry, and a new fault that nobody mends at once is written here.
+What is wrong in Thrum today and nobody is mending, so that nobody has to find it twice. What somebody has begun to mend is
+[in hand](ROADMAP.md#in-hand), and the slow first visit to the website's two scenes with water is there. The change that mends
+a fault deletes its entry, and a new fault that nobody mends at once is written here.
 
 Each area begins with what a player or a maker notices first. The word at the end says how a fault is known:
 

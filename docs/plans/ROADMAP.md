@@ -107,17 +107,53 @@ against it in one table, and the website shows the same.*
 
 ## In hand
 
-Begun and not finished. Each is a branch of this repository that starts from `main` of 26 December 2026. Its last commit says
-"Work in progress" and what is open. Nobody has reviewed any of them, and `./dev quick` has not passed on the last commit. To
-take one up, read the branch's commits, merge `main` into it, finish what is open, have somebody else try to break it, and
-[join it](../../CONTRIBUTING.md#join-a-branch).
+Begun and not finished, in the order to finish them. Each is a branch of this repository, made from `main` of 26 December 2026,
+that compiles for the Mac and for a page. Nobody is on them: their builders stopped that day, and nobody has reviewed what they
+left. To take one up:
 
-| Branch | What it gives | Shown so far | Open |
-|---|---|---|---|
-| `visit` | A first visit to a scene with water in Chrome starts in seconds. What a camera meets only at the water's surface is made after the first picture, and the water, foam and surf shaders are written so that a compiler gets through them quickly | Evenfall 7 s with an empty shader cache, where it took 26 | The coast (22 s, and 10 with a warm cache), the other six and the Mac timed again; Evenfall, the coast and a swim looked at beside today's; the guard that speaks up when a shader is slow to compile; then the games of the website [made again](../../site/README.md#put-it-online) |
-| `bodies` | A thousand bodies in contact, solved four at a time by a crew of threads, to the same bit whoever is in it | Mixed 7.7 ms a tick to 1.6 with eight threads and 4.6 with one, stacked 1.0, a settling pile 2.5; in Chrome mixed 7.3 to 6.0 | The game's own step using the crew, the pile, the table of five yards in Chrome, digests on three targets, [the design](DYNAMICS-3D/DESIGN.md) |
-| `storm` | [Rain](next/world.md) that falls near and far, wets what it reaches, stands in puddles and rings the lake; a roof keeps it off, and a rule asks `Level3d::open_sky` | `examples/storm`: a yard by a lake and a shed with a dry floor | Its sound, films on the Mac and in Chrome, its cost by pass, the chapter. Not begun: a lake that rises, boats and bodies that float |
-| `shade3d` | A game's own shader on any shape or model in 3D, in the light, the shadows, the mirrors and under `pixel`; then a picture shader, a grade and an outline | Surfaces work on shapes and models | The picture shader, the grade and the outline are half written; soils and pictures laid on built-in shapes, the page of examples, a trial from the book alone, the chapters |
+1. Read its commits, `git log -p origin/main..origin/<branch>`. They say how it works, what was measured and what was tried and
+   dropped. On the Mac they were made on, each has a worktree beside the main clone, `thrum-engine-<branch>`, with its scripts,
+   timings and pictures in `tmp/<branch>/`.
+2. Merge `main` into it. `storm` meets it in `weather.rs` and `shade3d` in `game/play/hosted/reload.rs`. Those two also meet
+   each other in four files, so `storm` comes first.
+3. Make `./dev quick` pass. It does on `visit`, `bodies` and `storm`. On `shade3d` it stops at the guard against editing the
+   text of a shader, before any test. No GPU test has run on the last commits of the four.
+4. Finish what is open, have somebody who did not build it try to break it, [join it](../../CONTRIBUTING.md#join-a-branch), and
+   take its entry and the branch away.
+
+- **`visit`: a first visit to a scene with water starts in seconds.** What a camera meets only at the water's surface is made
+  after the first picture, and the water, foam and surf shaders are written so that a compiler gets through them quickly.
+  - *So far:* Evenfall plays 7 s after the press of Play with an empty shader cache, where it took 26.
+  - *Open:* the coast (it took 22 s, and 10 with a warm cache) and the other six games timed again with `site/first_visit.mjs`
+    on the branch, and [the Mac's first start](next/ready.md#a-first-picture-in-a-second); Evenfall, the coast and a swim looked
+    at beside today's; a test that holds the shaders of a first picture to a limit, for which
+    `crates/thrum-test-support/src/weight.rs` counts what one costs to compile; then [the website's
+    games](../../site/README.md#put-it-online) made again.
+  - *Done when* Evenfall plays within 6 s and the coast within 8 with an empty cache, the coast within 4 s of its last byte with
+    a warm one, three runs each, and nothing looks worse or comes in with a hitch.
+- **`bodies`: a thousand bodies in contact, four at a time and by a crew of threads,** to the same bit whoever is in it.
+  - *So far:* mixed 7.7 ms a tick to 1.6 with eight threads and 4.6 with one, stacked 1.0, a settling pile 2.5. In Chrome, before
+    the threads, mixed 7.3 to 6.0.
+  - *Open:* the game's own step on the crew (`physics3d::step`, in the last commit), the pile, the table of five yards in
+    Chrome, digests on three targets, [the design](DYNAMICS-3D/DESIGN.md).
+  - *Done when* the mixed yard and the pile take 2 ms or less, one thread and ten give one digest on the Mac, in Chrome and in
+    the iPhone simulator, and stacks, chains, cars and people on moving decks stand as they do now.
+- **`storm`: when it rains, it rains.** Drops fall near and far and slant in the wind, the ground gets wet and dries, water stands
+  in puddles and rings the lake, a roof keeps it off, and a rule asks `Level3d::open_sky`.
+  - *So far:* the branch's `examples/storm`, a yard by a lake and a shed with a dry floor.
+  - *Open:* its sound on what it hits (begun in `crates/thrum-game/src/sound/rain`), films on the Mac and in Chrome from the
+    first drops to sunshine on wet ground, its cost by pass, the outdoors chapter. Not begun, and no reason to wait: a lake that
+    rises, boats and bodies that float.
+  - *Done when* [the design's proof for rain](next/world.md#slices) holds.
+- **`shade3d`: a game's own shader on what stands in 3D,** with the inputs, live errors and words that 2D has
+  ([effects](../../book/effects.md)); then one over the finished picture, a grade that eases and an outline in one word.
+  - *So far:* `shade_surface` works on shapes and models, in the light, the shadows, what moved and under `pixel`.
+  - *Open:* the picture, the grade and the outline are written and were never tried (`synthetic/marks.rs`, `hook/picture.rs`,
+    `display/made.rs`, `frame/{grade,outline}.rs`); soils and a maker's own pictures laid on built-in shapes at their true size;
+    how long a saved change takes; a page of examples; a trial by somebody who has only the book; the chapters.
+  - *Done when* a dissolve, a force field, lava, an outline, a toon picture and textured blocks take under thirty lines each and
+    move on one page on the Mac and in Chrome, a wrong shader keeps the last good one and names the maker's line, and a game that
+    uses none of it pays nothing.
 
 ## Now
 
@@ -299,8 +335,10 @@ In rough order, by what each does for the vision. Take one when the item before 
 
 ## How work runs
 
-- One item, one outcome, one proof. Commit working steps and push them once `./dev check` passes.
+- One item, one outcome, one proof. Commit working steps and push them once `./dev check` passes. A whole branch takes
+  [more than that](../../CONTRIBUTING.md#join-a-branch).
 - Design follows building: change the module's `DESIGN.md` in place when code makes it untrue, and keep it short.
 - A look is judged in the running picture, by somebody who did not build it.
 - A claim about speed comes with a paired measurement. A busy Mac proves nothing.
-- Defects a player would notice go before features.
+- Defects a player would notice go before features. [Known faults](FAULTS.md) has them, and what was seen or measured comes
+  before what was only read.
