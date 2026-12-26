@@ -8,13 +8,14 @@
 
 A game is built with this checkout's engine and tool, and the engine once for all of them. An engine scene, such as the
 coast, is built by `./dev scene` and put into its folder by `thrum-cook release-folder`. A row with `demo` is a game with a
-repository of its own: its committed files are copied, `ports/<slug>.patch` brings them to this engine, and its code goes
-beside the export as source.zip. Nothing here opens a window.
+repository of its own: its committed files are copied, `ports/<slug>.patch` brings them to this engine, and all that is
+needed to run and change it goes beside the export as source.zip. Nothing here opens a window.
 """
 import argparse
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -69,20 +70,49 @@ def manifest(folder, engine):
     """The game's Cargo.toml with one dependency, the engine at the place that `engine` says."""
     package = tomllib.loads((folder / "Cargo.toml").read_text())["package"]
     return ("[package]\n" + "".join(f'{key} = "{package[key]}"\n' for key in ("name", "version", "edition"))
-            + f"\n[workspace]\n\n[dependencies]\nthrum = {{ {engine} }}\n")
+            + f'license = "MIT OR Apache-2.0"\n\n[workspace]\n\n[dependencies]\nthrum-engine = {{ {engine} }}\n')
 
 
-def source_zip(game, folder, to):
-    """The game's Rust and the scripts that draw its art and play its sound, with the same bytes each time."""
-    repository = tomllib.loads((SITE / "facts.toml").read_text())["repository"]
+def everybodys_engine():
+    """The commit of the engine that everybody can get, and not one that is only here."""
+    found = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=ROOT, check=True, capture_output=True, text=True)
+    return found.stdout.strip()
+
+
+def source_zip(game, folder, to, revision):
+    """All it takes to run the game and to change it, with the same bytes each time. The notes of its maker stay out, and
+    so do the scripts that only drive the tool."""
+    repository = tomllib.loads((SITE / "facts.toml").read_text())["repository"] + ".git"
     files = {path.relative_to(folder).as_posix(): path.read_bytes()
-             for part in ("src", "tests", "tools") for path in (folder / part).rglob("*") if path.is_file()}
-    files["Cargo.toml"] = manifest(folder, f'git = "{repository}"').encode()
+             for part in ("src", "tests", "tools", "assets") for path in (folder / part).rglob("*")
+             if path.is_file() and path.suffix != ".pyc" and path.name not in (".gitignore", "mcp.py", "fly.py", "shots.sh")}
+    files["Cargo.toml"] = manifest(folder, f'git = "{repository}", rev = "{revision}"').encode()
+    files["README.md"] = readme(game, repository, revision).encode()
+    files[".gitignore"] = b"/target/\n/export/\n/rust-project.json\n"
+    compiler = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    files["rust-toolchain.toml"] = (f'[toolchain]\nchannel = "{compiler}"\nprofile = "minimal"\n'
+                                    'components = ["clippy", "rustfmt", "rust-src"]\n').encode()
+    for name in ("LICENSE-MIT", "LICENSE-APACHE"):
+        files[name] = (ROOT / name).read_bytes()
+    private = re.compile(rb"/Users/|/home/|[\w.]+@[\w-]+\.(com|net|org|io)\b")
+    if telling := [name for name, data in files.items() if not name.endswith((".png", ".wav", ".ttf")) and private.search(data)]:
+        sys.exit(f"{', '.join(telling)} of {game['slug']} names somebody's folder or address")
     with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(files):
             entry = zipfile.ZipInfo(f"{game['slug']}/{name}", (2026, 1, 1, 0, 0, 0))
             entry.compress_type, entry.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
             archive.writestr(entry, files[name])
+
+
+def readme(game, repository, revision):
+    """What a game's row and `ports/README.md` say, for whoever unpacks its source."""
+    keys = "".join(f"| {key} | {does} |\n" for key, does in game["keys"])
+    said = {"TITLE": game["title"], "LINE": game["line"], "KEYS": keys, "MADE": game["made"], "SCRIPTS": game["scripts"],
+            "REPOSITORY": repository, "REVISION": revision}
+    text = (SITE / "ports/README.md").read_text()
+    for word, meant in said.items():
+        text = text.replace(f"@{word}@", meant.rstrip("\n"))
+    return text
 
 
 def nameless(folder):
@@ -105,11 +135,13 @@ def export(game, demos):
     run(THRUM, "check", "--cook", folder=folder)
     run(THRUM, "export", "--web", "--out", OUT / slug, folder=folder)
     if "demo" in game:
-        source_zip(game, folder, OUT / slug / "source.zip")
+        source_zip(game, folder, OUT / slug / "source.zip", everybodys_engine())
 
 
 def scene(game, _):
     """`./dev scene --web` builds a scene and then serves it, so it is stopped once it says where."""
+    # A shell that starts this in the background has it ignore the interrupt, and so would the command below.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     built = WORK / game["slug"]
     built.mkdir(parents=True, exist_ok=True)
     log = built / "build.log"
