@@ -2,8 +2,8 @@
 
 @LINE@
 
-It is a game made with [Thrum](@SITE@), a game engine in Rust, and this is all of it: the rules, the picture, the
-art, the sound, the scripts that made both, and tests in which a bot plays it from the title to the end.
+It is a game made with [Thrum](https://thrum-engine.github.io), a game engine in Rust, and this is all of it: the rules, the
+picture, the art, the sound, the scripts that made both, and tests in which a bot plays it from the title to the end.
 
 | Key | What it does |
 |---|---|
