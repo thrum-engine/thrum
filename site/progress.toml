@@ -40,7 +40,7 @@ name = "Faster than people alone could keep it"
 picture = "log/a-third-less.webp"
 after = "Each chip is driven in the way that suits it best. That is more code than a team of people could look after, and agents can."
 see = [
-  ["A third less for a picture over the whole screen", "site/log/2026-12-26-4-a-third-less.md"],
+  ["A third less time for a frame over the whole screen", "site/log/2026-12-26-4-a-third-less.md"],
   ["What each part of a picture costs", "book/light3d.md#the-look"],
   ["Every number, with its machine and its day", "https://thrum-engine.github.io/limits/"],
 ]
@@ -49,7 +49,7 @@ see = [
 name = "The game explains itself"
 after = "When something looks, sounds or plays wrong, the game says what did it and in which line. Nobody has to guess."
 see = [
-  ["An agent finds out why nobody hears a footstep", "https://thrum-engine.github.io/why/#guess"],
+  ["An agent finds out why a footstep is easy to miss", "https://thrum-engine.github.io/why/#guess"],
   ["Ask what a pixel is", "book/why.md#ask-what-a-pixel-is"],
   ["When a rule fails", "book/errors.md#when-a-rule-fails-hangs-or-crashes"],
 ]
@@ -68,7 +68,7 @@ name = "Looks like a game you would buy"
 picture = "pictures/evenfall-800.webp"
 after = "Sky, weather, water, light and people that hold up beside the games in a shop, in a browser too."
 see = [
-  ["The Coast, to watch in this page", "https://thrum-engine.github.io/play/coast/"],
+  ["The Coast, a scene of the engine’s own to watch in the page", "https://thrum-engine.github.io/play/coast/"],
   ["Evenfall, a lake in the evening", "https://thrum-engine.github.io/play/evenfall/"],
   ["One sky for every game", "site/log/2026-12-26-3-one-sky.md"],
 ]
@@ -95,7 +95,7 @@ see = [
 [[next]]
 item = "A designer and an agent at one running game"
 title = "You and an agent at one running game."
-words = "A number that you save shows in a tenth of a second, where it takes about a second today. What is solid is drawn over the picture. A picture that came late says why."
+words = "A number that you save shows in a tenth of a second. Today it takes about a second, as any line of Rust in a 3D game does."
 
 [[next]]
 item = "What an ambitious 3D game misses"
@@ -105,7 +105,7 @@ words = "Rain that falls and wets the ground, boats and crates that float, glass
 [[next]]
 item = "The full rate, for a game somebody makes"
 title = "The full rate over the whole screen."
-words = "A street, a town and a lamplit room at 120 pictures a second on our Mac. They hold 60 today."
+words = "A street, a town and a lamplit room at 120 frames a second over the whole screen of our Mac. Today they are too slow for that, and are meant to hold 60."
 
 [[next]]
 item = "Hand it over ready to use"
@@ -130,4 +130,4 @@ words = "A new game should look well before its maker has chosen anything. Today
 [[next]]
 item = "Release River Bend"
 title = "River Bend."
-words = "A valley with a river to walk through in the browser, and a lake with a boat beside it. We aim at 22 January 2027."
+words = "A valley with a river to walk through in the browser, and a lake with a boat beside it."

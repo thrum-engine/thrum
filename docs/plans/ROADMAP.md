@@ -65,6 +65,10 @@ under [Where it stands](#where-it-stands). Git keeps the history, so nothing her
   and the entity it was at, within about a second, and the game goes on with its world
   ([when a rule fails](../../book/errors.md#when-a-rule-fails-hangs-or-crashes)). `log!` says a line of a rule's own. Nobody has
   yet searched a game for planted faults with nothing else to go by.
+- **What is solid can be seen, and a late picture says why.** Every collider, sensor and piece of level is drawn over the running
+  game, in 2D and 3D, with what the last tick asked of them ([see what is solid](../../book/tools.md#see-what-is-solid)). A
+  game with a tool attached keeps its late pictures of the last five minutes, each with its cause
+  ([why it hitched](../../book/why.md#find-out-why-it-hitched)).
 - **What is tuned by hand stays.** The tools page and an agent have one list of what anybody changed in the running game, from
   what to what and which line of the source gives it. Each change is undone, or kept: the number goes into that line in its own
   style, and the game goes on ([undo or keep](../../book/tools.md#undo-or-keep-what-you-changed)).
@@ -88,6 +92,8 @@ under [Where it stands](#where-it-stands). Git keeps the history, so nothing her
   `./dev slow` runs the rest.
 - **A game's window keeps its rate beside a build.** With the Mac at a load of 100, the slowest twentieth of frames took
   8 to 17 ms to prepare instead of 102 to 124 ms.
+- **Thrum has a website,** built from [site/](../../site/README.md): seven games and a scene that run in the page, why we build
+  this, how far it is, a log and the book.
 - [The maturity ledger](../design/maturity.json) says what each capability has proved.
 
 ## Now
@@ -102,7 +108,6 @@ designer, and as a player's machine. Their findings set this order.
 | Slice | What they get | Known by |
 |---|---|---|
 | Number | A save that changed only a number shows in a tenth of a second with no compile. It takes about a second now | `scripts/iteration_bench.py`, before and after, on the Mac and in Chrome |
-| See | What is solid is drawn over the picture, in 2D and 3D. A late picture is remembered with its cause | A collider half a metre too wide found from one picture, and planted hitches named afterwards |
 
 ### 2. What an ambitious 3D game misses
 
@@ -121,8 +126,9 @@ slices land, and then the design goes.
 ### 3. The full rate, for a game somebody makes
 
 *Ambition 4. With everything on, a yard takes this Mac's own full screen 7.7 ms, a town 8.9, a street 11.5 and a room 12.7,
-drawn at two thirds of its size, where 120 pictures a second leave 8.3. The yard holds them, timed off-screen on a quiet
-Mac. The other three settle at an even 60, for all that gives way ([where the time goes](APPLE-PRESENTATION/DESIGN.md#full-screen-runs-at-the-panels-own-rate)).*
+drawn at two thirds of its size, where 120 pictures a second leave 8.3. With all given up that may be, the yard kept 120 for
+20 seconds, off-screen on a quiet Mac, with 4 pictures of 2,400 late. The other three are too slow for it and should settle at
+an even 60. No minute of any has been timed on the panel itself ([where the time goes](APPLE-PRESENTATION/DESIGN.md#full-screen-runs-at-the-panels-own-rate)).*
 
 | Change | What it gives |
 |---|---|
@@ -146,7 +152,6 @@ command from a registry fetches the engine compiled, for the Mac, Chrome and the
 side. What is left:
 
 - **The first release.** Nothing goes out before [the owner says when, and who holds the keys](#waiting-for-the-owner).
-- **The website and its showcase** of eight games are built from [site/](../../site/README.md) and switched off.
 - **A finished game too:** its icon, name and version, signed and notarised with the maker's own identity, and a page that
   shows a picture when its link is sent.
 
