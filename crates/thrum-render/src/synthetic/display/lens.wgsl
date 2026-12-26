@@ -8,15 +8,24 @@ fn lens_read(from_middle: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
     return picture_glow(textureSampleLevel(scene, lens_filter, uv, 0.0).rgb, uv);
 }
 
-// The scene's colour for a point of the picture, in pixels. A bent picture keeps its corners, so
-// its middle is a little nearer.
+// The place in the scene, in pixels from the middle, that a place of the picture shows. A bent picture
+// keeps its corners, so its middle is a little nearer.
+fn lens_bent(away: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
+    let bend = lens[0].w * LENS_BEND;
+    return away * ((1.0 + bend * lens_out(away, size)) / (1.0 + bend));
+}
+
+// How far out a place is, squared: one in a corner.
+fn lens_out(away: vec2<f32>, size: vec2<f32>) -> f32 {
+    return 4.0 * dot(away, away) / dot(size, size);
+}
+
+// The scene's colour for a point of the picture, in pixels.
 fn picture_scene(at: vec2<f32>, pixel: vec2<i32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(scene));
     let away = at - size * 0.5;
-    // One in a corner.
-    let r2 = 4.0 * dot(away, away) / dot(size, size);
-    let bend = lens[0].w * LENS_BEND;
-    let bent = away * ((1.0 + bend * r2) / (1.0 + bend));
+    let r2 = lens_out(away, size);
+    let bent = lens_bent(away, size);
     let part = lens[0].z * LENS_FRINGE;
     var colour = lens_read(bent, size);
     if part > 0.0 {
@@ -33,7 +42,7 @@ fn lens_noise(cell: vec2<i32>, picture: u32) -> f32 {
 
 // Film grain on a finished colour, relative to display white. The grains keep their size on a
 // picture of any height above 1,080 pixels, and black stays black.
-fn picture_film(colour: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
+fn picture_film(colour: vec3<f32>, at: vec2<f32>, headroom: f32) -> vec3<f32> {
     if lens[0].y <= 0.0 { return colour; }
     let picture = bitcast<u32>(lens[1].x);
     let grain = max(LENS_GRAIN, LENS_GRAIN * f32(textureDimensions(scene).y) / 1080.0);

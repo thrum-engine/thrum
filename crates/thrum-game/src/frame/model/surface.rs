@@ -1,4 +1,5 @@
 //! Surfaces made by rule: what lies on a shape, in what colours, at what size and how old.
+use super::shade::Shade;
 use crate::{
     Angle, Color, Data, Material, Num, SoilAsset, SpriteAsset,
     data::{DataReader, DataWriter, InvalidData},
@@ -50,9 +51,9 @@ impl Laid {
     }
 }
 
-/// What covers a model.
+/// What a model shows on its shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Cover {
+pub(crate) enum Under {
     /// One material all over.
     Plain,
     /// An asset's own materials, with the colour multiplied over theirs.
@@ -60,46 +61,96 @@ pub(crate) enum Cover {
     Laid(Laid),
 }
 
+/// What covers a model, and the game's own shader over that, if it wears one.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Cover {
+    pub(crate) under: Under,
+    pub(crate) shade: Option<Shade>,
+}
+
+impl std::fmt::Debug for Cover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.under.fmt(f)?;
+        self.shade
+            .map_or(Ok(()), |shade| write!(f, " under {shade:?}"))
+    }
+}
+
 impl Cover {
+    pub(crate) const PLAIN: Self = Self {
+        under: Under::Plain,
+        shade: None,
+    };
+    pub(crate) const OWN: Self = Self {
+        under: Under::Own,
+        shade: None,
+    };
+
     pub(crate) const fn laid(&self) -> Option<&Laid> {
-        match self {
-            Self::Laid(laid) => Some(laid),
+        match &self.under {
+            Under::Laid(laid) => Some(laid),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn laid_mut(&mut self) -> Option<&mut Laid> {
+        match &mut self.under {
+            Under::Laid(laid) => Some(laid),
             _ => None,
         }
     }
 }
 
+/// How much is added to the first byte of what is under a shader.
+const SHADED: u8 = 3;
+
 /// The first byte is the one that said, before there were surfaces, whether a material was an asset's
-/// own.
+/// own. One with a shader starts with another byte, so that every other material is kept as it was.
 impl Data for Cover {
     const SCHEMA: &'static str = "thrum::Cover";
-    const MAX_ENCODED_BYTES: usize = 1 + Laid::MAX_ENCODED_BYTES;
+    const MAX_ENCODED_BYTES: usize = 1 + Laid::MAX_ENCODED_BYTES + Shade::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Laid(a), Self::Laid(b)) => a.same_encoding(b),
-            _ => self == other,
-        }
+        let under = match (&self.under, &other.under) {
+            (Under::Laid(a), Under::Laid(b)) => a.same_encoding(b),
+            (a, b) => a == b,
+        };
+        let shade = match (&self.shade, &other.shade) {
+            (Some(a), Some(b)) => a.same_encoding(b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        under && shade
     }
 
     fn write(&self, writer: &mut DataWriter<'_, '_>) {
-        match self {
-            Self::Plain => 0_u8.write(writer),
-            Self::Own => 1_u8.write(writer),
-            Self::Laid(laid) => {
-                2_u8.write(writer);
-                laid.write(writer);
-            }
+        let under = match self.under {
+            Under::Plain => 0_u8,
+            Under::Own => 1,
+            Under::Laid(_) => 2,
+        };
+        let shaded = if self.shade.is_some() { SHADED } else { 0 };
+        (under + shaded).write(writer);
+        if let Under::Laid(laid) = &self.under {
+            laid.write(writer);
+        }
+        if let Some(shade) = &self.shade {
+            shade.write(writer);
         }
     }
 
     fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
-        Ok(match u8::read(reader)? {
-            0 => Self::Plain,
-            1 => Self::Own,
-            2 => Self::Laid(Laid::read(reader)?),
+        let first = u8::read(reader)?;
+        let under = match first % SHADED {
+            0 => Under::Plain,
+            1 => Under::Own,
+            _ => Under::Laid(Laid::read(reader)?),
+        };
+        let shade = match first / SHADED {
+            0 => None,
+            1 => Some(Shade::read(reader)?),
             _ => return Err(InvalidData),
-        })
+        };
+        Ok(Self { under, shade })
     }
 }
 
@@ -112,17 +163,19 @@ fn darker(color: Color, by: Num) -> Color {
 /// metres, goes on from one piece of a level to the next, and has a relief that takes the light.
 impl Material {
     fn lay(self, pattern: Pattern, second: Color, size: Num) -> Self {
-        Self {
-            cover: Cover::Laid(Laid {
-                pattern,
-                picture: [0; 4],
-                second,
-                size,
-                turn: Angle::ZERO,
-                age: Num::ZERO,
-            }),
-            ..self
-        }
+        let laid = Laid {
+            pattern,
+            picture: [0; 4],
+            second,
+            size,
+            turn: Angle::ZERO,
+            age: Num::ZERO,
+        };
+        let cover = Cover {
+            under: Under::Laid(laid),
+            ..self.cover
+        };
+        Self { cover, ..self }
     }
 
     /// Upright stripes of two colours, a tenth of a metre wide each.
@@ -271,7 +324,7 @@ impl Material {
     }
 
     fn showing(mut self, id: u128) -> Self {
-        if let Cover::Laid(laid) = &mut self.cover {
+        if let Some(laid) = self.cover.laid_mut() {
             laid.picture = std::array::from_fn(|part| {
                 u32::try_from(id >> (32 * part) & u128::from(u32::MAX)).unwrap_or(0)
             });
@@ -288,15 +341,15 @@ impl Material {
     /// ```
     #[must_use]
     pub fn repeated(self) -> Self {
-        self.with(|laid| {
+        self.change(|laid| {
             if laid.pattern == Pattern::Hung {
                 laid.pattern = Pattern::Papered;
             }
         })
     }
 
-    fn with(mut self, change: impl FnOnce(&mut Laid)) -> Self {
-        if let Cover::Laid(laid) = &mut self.cover {
+    fn change(mut self, change: impl FnOnce(&mut Laid)) -> Self {
+        if let Some(laid) = self.cover.laid_mut() {
             change(laid);
         }
         self
@@ -311,7 +364,7 @@ impl Material {
     /// ```
     #[must_use]
     pub fn and(self, second: Color) -> Self {
-        self.with(|laid| laid.second = second)
+        self.change(|laid| laid.second = second)
     }
 
     /// Set the size of a surface's pieces in metres: how wide a stripe, a board, a tile or a picture is, how
@@ -324,7 +377,7 @@ impl Material {
     #[must_use]
     pub fn sized(self, metres: impl Into<Num>) -> Self {
         let metres = metres.into();
-        self.with(|laid| laid.size = metres.max(Num::ratio(1, 1000)))
+        self.change(|laid| laid.size = metres.max(Num::ratio(1, 1000)))
     }
 
     /// Set how old a surface is, from new at 0 to worn out at 1. It gets stained and scratched, its edges
@@ -337,18 +390,18 @@ impl Material {
     #[must_use]
     pub fn aged(self, share: impl Into<Num>) -> Self {
         let share = share.into().max(Num::ZERO).min(Num::ONE);
-        let laid = match self.cover {
-            Cover::Plain if self.metal => {
-                let as_rust = Self::rust(self.color);
-                Self {
-                    cover: as_rust.cover,
-                    ..self
-                }
+        let laid = match self.cover.under {
+            Under::Plain if self.metal => {
+                let cover = Cover {
+                    under: Self::rust(self.color).cover.under,
+                    ..self.cover
+                };
+                Self { cover, ..self }
             }
-            Cover::Plain => self.lay(Pattern::Coat, self.color, Num::ONE),
-            Cover::Own | Cover::Laid(_) => self,
+            Under::Plain => self.lay(Pattern::Coat, self.color, Num::ONE),
+            Under::Own | Under::Laid(_) => self,
         };
-        laid.with(|laid| laid.age = share)
+        laid.change(|laid| laid.age = share)
     }
 
     /// Turn a surface on its shape, to the left for a positive angle. Boards lie level until then.
@@ -359,7 +412,7 @@ impl Material {
     /// ```
     #[must_use]
     pub fn turned(self, angle: Angle) -> Self {
-        self.with(|laid| laid.turn = angle)
+        self.change(|laid| laid.turn = angle)
     }
 }
 

@@ -17,7 +17,7 @@ use super::{
 use crate::{
     Model, Num, Pose3d, SoilAsset,
     data::names,
-    frame::model::{Cover, Laid, Material, Pattern, Shape, Solid},
+    frame::model::{Laid, Material, Pattern, Shape, Solid},
 };
 
 /// How much brighter than sunlit white a surface with a glow of one is. Much brighter and the
@@ -100,7 +100,7 @@ impl Covered {
             emissive_cutoff: [red * shine, green * shine, blue * shine, 0.0],
             ..MaterialRecord::default()
         };
-        let Cover::Laid(asked) = &material.cover else {
+        let Some(asked) = material.cover.laid() else {
             return plain;
         };
         let second = light_of(asked.second);

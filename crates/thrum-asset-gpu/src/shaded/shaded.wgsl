@@ -1,6 +1,6 @@
 // A thing that wears a game's surface shader, after that file, the scene's material table and live.wgsl.
-// SHADED_CASTS, SHADED_MOVES, SHADED_GOES_ON and SHADED_MODEL precede this text, with `shaded_offset` and
-// `shaded_ready`, which gives the file its clocks and values.
+// SHADED_CASTS, SHADED_MOVES, SHADED_GOES_ON and SHADED_MODEL precede this text, with `shaded_offset`,
+// `shaded_ready`, which gives the file its clocks and values, and `shaded_on`, which tells it the pixel.
 struct ShadedFrame {
     // This picture's clocks and those of the picture before it, each this screen's and the scene's.
     clocks: vec4<f32>,
@@ -136,6 +136,7 @@ fn shaded_made(input: ShadedVertex, front_facing: bool) -> ShadedMade {
     let given = Surface(own.material.base.rgb, own.normal * side, own.material.surface.y,
         own.material.surface.z, glow, true);
     shaded_ready(input.rows.y, false);
+    shaded_on(input.position.xy);
     let made = shade_surface(SurfaceSample(given, input.place, facing, input.uv, input.world,
         normalize(shaded_frame.eye_glow.xyz - input.world), front));
     return ShadedMade(made, facing, own.material.surface.x);

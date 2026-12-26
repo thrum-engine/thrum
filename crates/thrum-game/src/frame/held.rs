@@ -53,7 +53,7 @@ impl<'a> ShownModel<'a> {
     /// }
     /// ```
     pub fn hold_at(&mut self, place: [f32; 3]) -> HeldModel<'a> {
-        self.set(|dressing| {
+        self.dress(|dressing| {
             dressing.hold = Some(Hold {
                 at: place.map(finite),
                 turn: [0.0; 3],
@@ -82,7 +82,7 @@ pub struct HeldModel<'a>(ShownModel<'a>);
 )]
 impl HeldModel<'_> {
     fn edit(mut self, change: impl FnOnce(&mut Hold)) -> Self {
-        self.0.set(|dressing| {
+        self.0.dress(|dressing| {
             if let Some(hold) = &mut dressing.hold {
                 change(hold);
             }

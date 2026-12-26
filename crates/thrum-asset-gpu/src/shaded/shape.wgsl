@@ -4,7 +4,10 @@
 
 @vertex fn shaded_shape(@builtin(vertex_index) index: u32, @location(7) row: u32) -> ShadedVertex {
     let corner = shaded_vertices[index];
-    return shaded_vertex(row, corner.a.xyz, corner.a.xyz, vec3(corner.a.w, corner.b.xy), corner.b.zw);
+    var output = shaded_vertex(row, corner.a.xyz, corner.a.xyz, vec3(corner.a.w, corner.b.xy), corner.b.zw);
+    // Ground goes with the camera, and what is on it stays.
+    if live_options(row).z != 0u { output.place = output.world; }
+    return output;
 }
 
 struct ShadedOwn { material: MaterialRecord, normal: vec3<f32>, }

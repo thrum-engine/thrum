@@ -311,7 +311,10 @@ fn events(scenes: &[&(SceneNames, Definition)], used: &Used, notes: &mut Vec<Str
 /// serve a lit scene and an unlit one, so it is enough that one of them reads the value.
 fn pictures(scenes: &[&(SceneNames, Definition)], notes: &mut Vec<String>) {
     let lit = scenes.iter().any(|(_, scene)| scene.lighting.is_some());
-    let shaded = scenes.iter().any(|(_, scene)| scene.shader.is_some());
+    // In a 3D scene a material may wear one, which nobody has made yet.
+    let shaded = scenes
+        .iter()
+        .any(|(_, scene)| scene.shader.is_some() || scene.is_3d());
     for (used, kind, name, problem, add) in [
         (
             lit,

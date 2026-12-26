@@ -637,6 +637,13 @@ impl Game {
                 ground: scene.ground.clone(),
                 acoustics: scene.acoustics.clone().unwrap_or_default(),
                 lens: scene.lens,
+                finish: screen::Finish {
+                    grade: scene.grade,
+                    outlined: scene
+                        .frames
+                        .iter()
+                        .any(|frame| frame.needs.iter().any(crate::frame::Need::outlines)),
+                },
                 music: scene.music,
                 background: scene.background.unwrap_or(crate::Color::NIGHT),
                 context: scene.context.unwrap_or_default(),

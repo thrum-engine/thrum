@@ -77,6 +77,7 @@ pub(crate) struct SyntheticTargetInputs {
     pub(super) stars: Option<StarPrepared>,
     pub(super) secondary: Vec<secondary::SecondaryPrepared>,
     pub(super) surfaces: Option<super::surfaces::Lighting>,
+    pub(super) marks: Option<super::marks::Prepared>,
 }
 
 /// What a frame target binds to look the Sun's shadow up.
@@ -146,6 +147,7 @@ impl PreparedSynthetic {
                 .surfaces
                 .as_ref()
                 .map(|surfaces| surfaces.lighting.clone()),
+            marks: self.marks.clone(),
             caster_culling: self
                 .caster_culling
                 .as_ref()

@@ -11,6 +11,18 @@ use crate::frame::{
     ui::{Interface, TestActivation, TestTarget},
 };
 
+/// What a scene does to its finished pictures besides a shader of the game's own.
+#[derive(Clone, Copy)]
+pub(super) struct Finish {
+    pub(super) grade: Option<crate::Grade>,
+    /// A frame function draws outlines.
+    #[cfg_attr(
+        not(feature = "play"),
+        expect(dead_code, reason = "a device draws them")
+    )]
+    pub(super) outlined: bool,
+}
+
 #[derive(Clone)]
 pub(super) struct SceneView {
     pub(super) shader: Option<crate::ShaderAsset>,
@@ -28,6 +40,7 @@ pub(super) struct SceneView {
     pub(super) ground: Option<crate::Ground>,
     pub(super) acoustics: crate::Acoustics,
     pub(super) lens: Option<(crate::Lens, crate::frame::lens::Glass)>,
+    pub(super) finish: Finish,
     pub(super) music: Option<crate::MusicAsset>,
     pub(super) background: crate::Color,
     pub(super) context: crate::InputContext,
@@ -81,6 +94,7 @@ impl SceneView {
             screen.set_value(self.sky);
             screen.set_value(self.acoustics.clone());
             screen.set_value(self.lens.map_or_else(crate::Lens::clean, |(lens, _)| lens));
+            screen.set_value(self.finish.grade.unwrap_or_default());
         }
         screen.speaker.get_mut().drop_travelling();
         let looks = screen.looks.get_mut();

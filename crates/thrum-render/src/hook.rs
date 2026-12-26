@@ -4,9 +4,13 @@
 //! function is given, declares the two clocks and the file's own `Inputs`, and puts the file in a module
 //! of its own, whose lines keep their numbers. A file that is refused says which of its lines is wrong.
 
+mod judge;
+mod picture;
 mod scan;
 mod surface;
 
+pub use judge::Judged;
+pub use picture::{GradePicture, PictureChange, PictureShader, PictureShaders};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use scan::MOVES;
 pub(crate) use scan::{BLOCK, Declared, scan};
@@ -75,6 +79,50 @@ impl Function {
     }
 }
 
+/// What a file draws and the fields of its `Inputs`, once it is checked as the game that wears it checks it.
+///
+/// # Errors
+/// What is wrong in the file, at its place there. A file that defines none of the functions is told of each.
+///
+/// ```
+/// use thrum_render::hook::{Function, checked};
+///
+/// let file = "struct Inputs { gone: f32 }
+/// fn shade_surface(sample: SurfaceSample) -> Surface {
+///     var surface = sample.surface;
+///     surface.there = thrum_noise(sample.place * 4.0) > inputs.gone;
+///     return surface;
+/// }";
+/// let (function, inputs) = checked("assets/dissolve.wgsl", file)?;
+/// assert_eq!((function, &*inputs[0].name), (Function::Surface, "gone"));
+/// # Ok::<(), thrum_render::hook::HookError>(())
+/// ```
+pub fn checked(name: &str, hook: &str) -> Result<(Function, Vec<ShaderInputField>), HookError> {
+    let function = Function::of(hook).ok_or_else(|| {
+        let of = |function: Function| {
+            let (what, signature) = (function.file(), function.signature());
+            format!("{what} defines {signature}")
+        };
+        HookError {
+            file: name.into(),
+            line: 1,
+            column: 1,
+            message: format!(
+                "this file draws nothing: {}",
+                Function::ALL.map(of).join("; ")
+            ),
+        }
+    })?;
+    let inputs = match function {
+        Function::Sprite => crate::sprite::SpriteShader::new(name, hook)?
+            .inputs()
+            .to_vec(),
+        Function::Surface => SurfaceShader::new(name, hook)?.inputs().to_vec(),
+        Function::Picture => PictureShader::new(name, hook)?.inputs().to_vec(),
+    };
+    Ok((function, inputs))
+}
+
 /// Smooth noise, for a file that asks for it. It is the engine's, so that a dissolve or a lava flow does
 /// not begin with ten lines of it.
 pub(crate) const NOISE: &str = "
@@ -99,6 +147,15 @@ fn thrum_noise(at: vec3<f32>) -> f32 {
 }
 ";
 
+/// Which pixels show a surface that is seen through, for a file that asks. They are others in each picture, so
+/// that the pictures laid over one another make a veil of it. `thrum_pixel` is set by each entry.
+pub(crate) const VEIL: &str = "
+var<private> thrum_pixel: vec2<f32>;
+fn thrum_veil(share: f32) -> bool {
+    return fract(52.9829189 * fract(dot(thrum_pixel, vec2(0.06711056, 0.00583715)))) < share;
+}
+";
+
 /// The clocks and the file's own values as each entry of a 3D module sets them, declared after the file.
 pub(crate) fn private_values(declared: &Declared) -> String {
     let mut text = String::from(
@@ -109,6 +166,9 @@ pub(crate) fn private_values(declared: &Declared) -> String {
     }
     if declared.noise {
         text.push_str(NOISE);
+    }
+    if declared.veil {
+        text.push_str(VEIL);
     }
     text
 }

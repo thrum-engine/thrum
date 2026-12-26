@@ -80,6 +80,8 @@ pub(crate) struct Declared {
     pub(crate) inputs: Option<Vec<ShaderInputField>>,
     /// The file asks for [`super::NOISE`].
     pub(crate) noise: bool,
+    /// The file asks for [`super::VEIL`].
+    pub(crate) veil: bool,
     /// The file may say that a point of a surface is not there.
     pub(crate) cuts: bool,
     /// How far, in metres, the file may move a point of a surface, if it moves any.
@@ -166,17 +168,26 @@ pub(crate) fn scan(name: &str, hook: &str, function: Function) -> Result<Declare
         index += 1;
     }
     declared.clocks = clock_reads(&tokens);
-    declared.noise = tokens.iter().any(|token| token.text == "thrum_noise");
+    let asks = |name| tokens.iter().any(|token| token.text == name);
+    declared.noise = asks("thrum_noise");
+    declared.veil = function == Function::Surface && asks("thrum_veil");
+    let taken: fn(&str) -> bool = match function {
+        Function::Surface => super::is_taken,
+        // A browser takes a file that was checked before.
+        #[cfg(not(target_arch = "wasm32"))]
+        Function::Picture => super::picture::is_taken,
+        _ => |_| false,
+    };
+    if let Some(own) = names(&tokens).find(|own| taken(own.text)) {
+        return Err(refuse(
+            own.at,
+            format!(
+                "the engine has a `{}` here already: give it another name",
+                own.text
+            ),
+        ));
+    }
     if function == Function::Surface {
-        if let Some(own) = names(&tokens).find(|own| super::is_taken(own.text)) {
-            return Err(refuse(
-                own.at,
-                format!(
-                    "the engine has a `{}` here already: give it another name",
-                    own.text
-                ),
-            ));
-        }
         declared.cuts = tokens.windows(2).any(|pair| {
             pair[1].text == "there" && pair[0].text == "."
                 || pair[0].text == "Surface" && pair[1].text == "("
@@ -198,6 +209,31 @@ pub(crate) fn scan(name: &str, hook: &str, function: Function) -> Result<Declare
 
 /// The function that moves the points of a surface.
 pub(crate) const MOVES: &str = "move_surface";
+
+/// The names of everything that a text of the engine's declares outside its functions.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn declared_in(text: &str) -> std::collections::BTreeSet<String> {
+    let code = without_comments(text);
+    let tokens = tokens(&code);
+    let mut depth = 0_i32;
+    let mut found = std::collections::BTreeSet::new();
+    for (at, token) in tokens.iter().enumerate() {
+        match token.text {
+            "{" | "(" => depth += 1,
+            "}" | ")" => depth -= 1,
+            "fn" | "struct" | "const" | "alias" | "var" | "override" if depth == 0 => {
+                let mut after = tokens[at + 1..].iter().map(|token| token.text);
+                let mut name = after.next();
+                if name == Some("<") {
+                    name = after.skip_while(|text| *text != ">").nth(1);
+                }
+                found.extend(name.map(str::to_owned));
+            }
+            _ => {}
+        }
+    }
+    found
+}
 
 /// What the file declares outside every function, by name.
 fn names<'t, 'a>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'t Token<'a>> {

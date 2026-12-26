@@ -84,6 +84,13 @@ fn source(shader: &SurfaceShader, model: bool, camera: bool) -> String {
     } else {
         "    return vec3(0.0);\n"
     };
+    let veil = match (shader.veils(), camera) {
+        (false, _) => "",
+        (true, true) => {
+            "    thrum_pixel = pixel + floor(5.588238 * f32(view.jitter_phase % 64u));\n"
+        }
+        (true, false) => "    thrum_pixel = pixel;\n",
+    };
     let seen_from = if camera {
         "var<private>"
     } else {
@@ -99,6 +106,7 @@ fn source(shader: &SurfaceShader, model: bool, camera: bool) -> String {
          fn shaded_ready(row: u32, before: bool) {{\n\
          \x20   let clocks = select(shaded_frame.clocks.xy, shaded_frame.clocks.zw, before);\n\
          \x20   thrum = ThrumClocks(clocks.x, clocks.y);\n{}}}\n\
+         fn shaded_on(pixel: vec2<f32>) {{\n{veil}}}\n\
          fn shaded_offset(sample: PointSample) -> vec3<f32> {{\n{offset}}}\n\
          {SHADED}\n{}",
         shader.head(),

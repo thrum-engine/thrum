@@ -102,7 +102,7 @@ impl Held {
         let mut programs = Programs::new(surface)?;
         programs.dress([(Form::Shape, Finish::WHOLE)]);
         let values = Values::new(surface.device, surface.queue);
-        let [rows, firsts] = rows_buffer(&programs, 0);
+        let [rows, firsts] = rows_buffer(&programs, 1);
         Some(Self {
             generation: surface.generation,
             group: programs.bind(&rows, &values),
@@ -134,6 +134,7 @@ impl ShadedShapes {
         self.placed.clear();
         for row in self.asked.drain(..) {
             let transform = Mat4::from_cols_array_2d(&row.transform);
+            eprintln!("DBG {:?} {:?} {:?} {:?} {:?}", row.slot, row.mesh_box, row.indices, row.base_vertex, row.transform);
             let reach = held.programs.reach(row.worn.shader);
             let [low, high] = row.mesh_box.map(Vec3::from_array);
             let filled = crate::draw::world_box(transform, low, high).and_then(|(low, high)| {
@@ -173,7 +174,7 @@ impl ShadedShapes {
             let options = [
                 row.material & 0xffff | values << 16,
                 u32::from(before.is_some()),
-                0,
+                u32::from(row.worn.ground),
                 0,
             ];
             held.data.push(options.map(f32::from_bits));

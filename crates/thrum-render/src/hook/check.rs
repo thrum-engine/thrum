@@ -54,11 +54,13 @@ pub(crate) fn own_function(
 ) -> Result<(), HookError> {
     let module = naga::front::wgsl::parse_str(code)
         .map_err(|why| located(placed, why.location(code), why.message()))?;
-    // The only globals are the engine's: the clocks and the file's `Inputs`.
-    let foreign = module
-        .global_variables
-        .iter()
-        .any(|(_, global)| !matches!(global.name.as_deref(), Some("thrum" | "inputs")));
+    // The only globals are the engine's: the clocks, the file's `Inputs` and the pixel of a veil.
+    let foreign = module.global_variables.iter().any(|(_, global)| {
+        !matches!(
+            global.name.as_deref(),
+            Some("thrum" | "inputs" | "thrum_pixel")
+        )
+    });
     if !module.entry_points.is_empty() || foreign || !module.overrides.is_empty() {
         let what = placed.function.file();
         return Err(placed.at_function(format!(

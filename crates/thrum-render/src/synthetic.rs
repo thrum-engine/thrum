@@ -108,6 +108,7 @@ mod screen_occlusion;
 pub(crate) use screen_occlusion::Stage as ScreenOcclusionStage;
 /// Number of frames used to settle screen-space ambient occlusion.
 pub const SCREEN_OCCLUSION_SETTLE_FRAMES: u32 = screen_occlusion::SETTLE;
+pub mod marks;
 pub mod screen_reflection;
 pub(crate) mod secondary;
 mod shadow;
@@ -229,6 +230,10 @@ pub struct SyntheticScene {
     pub laid: Option<laid::Pictures>,
     /// The game's own surface shaders, which what stands here may wear.
     pub surfaces: Option<crate::hook::SurfaceShaders>,
+    /// What the game does to its finished pictures: its own function, and a grade.
+    pub picture: Option<crate::hook::PictureShaders>,
+    /// What the game marks in its pictures.
+    pub marks: Option<marks::Marks>,
     /// Optional immutable unit equatorial directions with incident lux in w.
     pub star_catalogue: Option<&'static [[f32; 4]]>,
     /// The text of a lens, for a scene that some pictures look through one at. A view says what it
@@ -372,6 +377,8 @@ impl SyntheticScene {
             star_catalogue: None,
             laid: None,
             surfaces: None,
+            picture: None,
+            marks: None,
             lens: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
@@ -513,6 +520,8 @@ impl SyntheticScene {
             star_catalogue: None,
             laid: None,
             surfaces: None,
+            picture: None,
+            marks: None,
             lens: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
@@ -641,6 +650,7 @@ pub struct PreparedSynthetic {
     laid: Option<laid::Grains>,
     /// For a scene whose things may wear a game's own shaders.
     surfaces: Option<surfaces::Prepared>,
+    marks: Option<marks::Prepared>,
     row_materials: Option<mesh_rows::material::RowMaterials>,
     history: TransformHistory,
     exposure: ExposureResolve,
@@ -1569,6 +1579,8 @@ impl PreparedSynthetic {
             ),
         );
         self.display.look_through(queue, view.lens());
+        let marked = self.marked();
+        self.display.change(queue, &view, [drawn, output], marked);
         if let Some(lamps) = &mut self.lamp_shadows {
             lamps.update(queue, (&scene.local_lights, &scene.carried), view.eye());
         }
@@ -2139,6 +2151,7 @@ struct TargetResources {
     identity: Option<ResourceId>,
     ambient_receiver: Option<ResourceId>,
     surfaces: Option<surfaces::Resources>,
+    marks: Option<marks::Resources>,
     screen_occlusion: Option<screen_occlusion::Resources>,
     bloom: Option<camera_bloom::BloomResources>,
     output: ResourceId,
@@ -2183,6 +2196,7 @@ pub struct OffscreenTarget {
     reactive_view: wgpu::TextureView,
     ambient_receiver_view: Option<wgpu::TextureView>,
     surfaces: Option<surfaces::Target>,
+    marks: Option<marks::Target>,
     temporal: temporal::TemporalTarget,
     taau: Option<taau::TaauTarget>,
     display: PreparedPreToneInput,
@@ -2428,6 +2442,10 @@ impl OffscreenTarget {
             .zip(ids.surfaces.as_ref())
             .map(|(lighting, ids)| lighting.target(device, &textures, ids))
             .transpose()?;
+        let marks = (prepared.marks.as_ref())
+            .zip(ids.marks.as_ref())
+            .map(|(_, ids)| marks::Target::new(device, &textures, ids, [width, height]))
+            .transpose()?;
         let temporal = prepared.temporal.target(
             device,
             &textures,
@@ -2453,8 +2471,13 @@ impl OffscreenTarget {
             ids.pre_tone_view(&scene_view, &temporal, native.as_deref(), taau.as_ref())?;
         let bloom = prepared.prepare_bloom_target(device, &textures, &ids, picture)?;
         let eye = prepared.prepare_eye_target(device, picture);
-        let display =
-            prepared.prepare_target_display(device, &ids, picture, &motion_view, bloom.as_ref())?;
+        let display = prepared.prepare_target_display(
+            device,
+            &ids,
+            picture,
+            [&motion_view, &depth],
+            (bloom.as_ref(), marks.as_ref()),
+        )?;
         let aux = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("synthetic target view aux"),
             contents: &prepared
@@ -2548,6 +2571,7 @@ impl OffscreenTarget {
             reactive_view,
             ambient_receiver_view,
             surfaces,
+            marks,
             temporal,
             taau,
             display,

@@ -52,7 +52,7 @@ fn dimensions<Names>(scenes: &[(Names, Definition)]) -> Result {
     let what = if deep.camera3d.is_some() {
         "Camera3d"
     } else {
-        "sky, a ground, acoustics or a lens, which only a 3D scene has"
+        "sky, a ground, acoustics, a lens or a grade, which only a 3D scene has"
     };
     let problem = if std::ptr::eq(flat, deep) {
         format!("the scene has a Camera2d and a {what}")
@@ -85,11 +85,6 @@ fn settings(scene: &Definition, deep: bool) -> Result {
             scene.lighting.is_some(),
             "scene.lighting(..)",
             "Light the scene with scene.sky(..) and give lamps a Light3d.",
-        ),
-        (
-            scene.shader.is_some(),
-            "scene.shader(..)",
-            "Take it out. A 3D scene is coloured by its materials, its sky and the game's Look.",
         ),
     ];
     for (named_here, call, remedy) in flat {
@@ -211,6 +206,13 @@ fn screen(scene: &Definition, frame: &FrameCallback, deep: bool) -> Result {
             "Lens",
             "the scene has no lens",
             "Add scene.lens(Lens::clean()) to the scene.",
+        );
+    }
+    if scene.grade.is_none() && takes(TypeId::of::<crate::Grade>()) {
+        return refused(
+            "Grade",
+            "the scene has no grade",
+            "Add scene.grade(Grade::plain()) to the scene.",
         );
     }
     Ok(())

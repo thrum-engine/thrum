@@ -69,12 +69,7 @@ pub(super) fn apply_pending(host: &mut FrameHost<World, Source>) -> Result<(), G
             Ok(())
         }
         Ok((new_test_game, mut new_assets, outcome)) => {
-            new_assets.shaders.retain(|name, _| {
-                new_test_game
-                    .views
-                    .iter()
-                    .any(|view| view.shader.is_some_and(|asset| asset.0 == name))
-            });
+            new_assets.keep_shaders(&new_test_game);
             if let Some(diagnostic) = &outcome.diagnostic {
                 eprintln!("code reload: {diagnostic}");
             }
@@ -201,6 +196,7 @@ pub(super) fn install_program(
             .map(thrum_asset_gpu::CookedAssets::lease);
         solids.read_assets(&new_test_game, soils, lease);
         let mut scene = solids.scene().map_err(FrameError::Render)?;
+        reader.shades.prepare(&mut scene);
         (outside, parts) = outdoors::prepare(&new_test_game, &mut scene)?.unzip();
         pollster::block_on(host.replace_scene(scene, new_interface_config))
             .map_err(|error| picture::too_large(new_capacity, error))?;
@@ -210,7 +206,12 @@ pub(super) fn install_program(
     let over = super::overlay::over(&new_test_game, host.world_mut());
     let hills = super::lands::ground(solids.as_deref(), still);
     let sea = solids.as_ref().and_then(|solids| solids.cloud_sea());
-    outdoors::attach(host, contribution, hills, parts, [sea, drawer, over])?;
+    let made = outdoors::Made {
+        models: contribution,
+        hills,
+        shaded: reader.shades.surfaces.is_some(),
+    };
+    outdoors::attach(host, made, parts, [sea, drawer, over])?;
     {
         let overlay = host.world_mut().overlay.clone();
         let source = host.source_mut();

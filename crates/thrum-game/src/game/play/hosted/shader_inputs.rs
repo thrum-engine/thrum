@@ -15,11 +15,7 @@ pub(super) fn fill(
             inputs
                 .into_iter()
                 .flat_map(|inputs| inputs.of(shader.0))
-                .map(|entry| thrum_render::hook::HookValue {
-                    name: entry.field,
-                    components: entry.components,
-                    value: entry.value,
-                }),
+                .map(super::shades::value),
         );
     });
     values

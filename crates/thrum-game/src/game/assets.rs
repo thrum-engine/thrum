@@ -505,16 +505,46 @@ impl Assets {
         !(self.sheets.is_empty() && self.models.is_empty())
     }
 
+    /// Keep the shaders that a scene names, and every surface shader of a 3D game, which its materials name.
+    #[cfg(all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(super) fn keep_shaders(&mut self, game: &TestGame) {
+        use thrum_render::hook::Function;
+        let deep = game.is_3d();
+        self.shaders.retain(|name, text| {
+            let mut scenes = game.views.iter().filter_map(|view| view.shader);
+            deep && Function::of(text) == Some(Function::Surface)
+                || scenes.any(|asset| asset.0 == name)
+        });
+    }
+
     pub(super) fn verify_shaders(&self, game: &TestGame) -> Result {
         for view in &game.views {
-            if let Some(shader) = view.shader
-                && !self.shaders.contains_key(shader.0)
-            {
+            let Some(shader) = view.shader else { continue };
+            let file = || format!("assets/{}.wgsl", shader.0);
+            let Some(text) = self.shaders.get(shader.0) else {
                 return Err(Error::refused(
                     "T0617",
-                    format!("assets/{}.wgsl", shader.0),
+                    file(),
                     "the scene's shader is missing from the asset catalog",
                     "Restore the WGSL asset or change Scene::shader and run thrum run.",
+                ));
+            };
+            let (function, kind) = if game.is_3d() {
+                ("shade_picture", "3D")
+            } else {
+                ("shade_sprite", "2D")
+            };
+            if !text.contains(function) {
+                return Err(Error::refused(
+                    "T0221",
+                    file(),
+                    format!(
+                        "scene.shader(..) of a {kind} scene names a file with no fn {function}"
+                    ),
+                    "Name a file that has it. The things in a 3D scene wear a shade_surface file with Material::shaded(..).",
                 ));
             }
         }

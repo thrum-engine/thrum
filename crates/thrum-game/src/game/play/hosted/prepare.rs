@@ -131,14 +131,7 @@ impl Hosted {
         };
         let mut scene = shape_sprite_scene(frame_capacity);
         scene.set_lighting(scene_lighting(&game.borrow_mut().views));
-        if !self.assets.shaders.is_empty() {
-            let game = game.borrow_mut();
-            self.assets.shaders.retain(|name, _| {
-                game.views
-                    .iter()
-                    .any(|view| view.shader.is_some_and(|asset| asset.0 == name))
-            });
-        }
+        self.assets.keep_shaders(&game.borrow_mut());
         scene.world_capacity = capacity
             .checked_add(sprite_capacity)
             .and_then(|total| total.checked_add(tile_capacity))
@@ -226,6 +219,7 @@ impl Hosted {
         #[cfg(not(target_os = "macos"))]
         let still = false;
         let hills = lands::ground(source.solids.as_deref(), still);
+        let shaded = source.assets.shades.surfaces.is_some();
         let sea = source.solids.as_ref().and_then(|solids| solids.cloud_sea());
         let (mut host, parts) = if source.solids.is_some() {
             #[cfg(thrum_flat)]
@@ -245,7 +239,12 @@ impl Hosted {
             .await?;
             (host, None)
         };
-        outdoors::attach(&mut host, contribution, hills, parts, [sea, drawer, over])?;
+        let made = outdoors::Made {
+            models: contribution,
+            hills,
+            shaded,
+        };
+        outdoors::attach(&mut host, made, parts, [sea, drawer, over])?;
         host.finish_preparation();
         Ok(Prepared::inline(host))
     }

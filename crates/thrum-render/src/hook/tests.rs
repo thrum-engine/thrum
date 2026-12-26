@@ -131,3 +131,43 @@ fn a_row_changes_its_part_with_what_it_wears() {
     shaders.replace(vec![read(PLAIN), read(PLAIN)]);
     assert_eq!(shaders.parts(Some(second)).unwrap().1[2], Part::Lit);
 }
+
+#[test]
+fn a_picture_shader_is_checked_in_the_display_that_draws_it() {
+    let file = "struct Inputs { steps: f32, ink: vec3<f32> }
+fn shade_picture(sample: PictureSample) -> vec3<f32> {
+    let flat = floor(sample.color * inputs.steps) / inputs.steps;
+    let far = thrum_depth(sample.uv + 1.0 / sample.size) - sample.depth;
+    let line = max(thrum_edge(sample.uv, 2.0), step(0.5, far));
+    let beside = thrum_picture(sample.uv) * thrum.time * sample.world.x;
+    return mix(flat + beside, inputs.ink, line * f32(thrum_tag(sample.uv) + sample.tag));
+}";
+    let shader = PictureShader::new("assets/toon.wgsl", file).unwrap();
+    assert_eq!(shader.inputs()[1].offset, 16);
+    let refused = |file: &str| PictureShader::new("assets/toon.wgsl", file).unwrap_err();
+    let wrong = refused(&file.replace("sample.depth;", "sample.deep;"));
+    assert_eq!((wrong.line, wrong.file.as_str()), (4, "assets/toon.wgsl"));
+    let taken = refused(&format!(
+        "{file}\nfn filmic(at: f32) -> f32 {{ return at; }}"
+    ));
+    assert_eq!(taken.line, 9);
+    assert!(taken.message.contains("a `filmic` here already"), "{taken}");
+    let signature =
+        refused("fn shade_picture(at: vec2<f32>) -> vec4<f32> { return vec4(at, at); }");
+    assert!(
+        signature.message.contains(Function::Picture.signature()),
+        "{signature}"
+    );
+}
+
+#[test]
+fn a_file_that_draws_nothing_is_told_of_each_function() {
+    let nothing = checked("assets/a.wgsl", "fn shade(at: f32) -> f32 { return at; }").unwrap_err();
+    for function in Function::ALL {
+        assert!(nothing.message.contains(function.signature()), "{nothing}");
+    }
+    assert_eq!(
+        checked("assets/a.wgsl", PLAIN).unwrap().0,
+        Function::Surface
+    );
+}

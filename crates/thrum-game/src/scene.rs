@@ -120,6 +120,8 @@ pub(crate) struct Definition {
     pub(crate) acoustics: Option<crate::Acoustics>,
     /// The lens the scene starts with, and the text the display draws it with.
     pub(crate) lens: Option<(crate::Lens, crate::frame::lens::Glass)>,
+    /// The grade the scene starts with.
+    pub(crate) grade: Option<crate::Grade>,
     pub(crate) music: Option<crate::MusicAsset>,
     pub(crate) background: Option<crate::Color>,
     pub(crate) lighting: Option<crate::Lighting2d>,
@@ -177,14 +179,15 @@ impl Definition {
         !self.tiles.is_empty() || self.level_limit.is_some()
     }
 
-    /// Whether the scene says it shows a 3D world: a `Camera3d`, a sky, a ground, acoustics or
-    /// a lens.
+    /// Whether the scene says it shows a 3D world: a `Camera3d`, a sky, a ground, acoustics, a
+    /// lens or a grade.
     pub(crate) fn is_3d(&self) -> bool {
         self.camera3d.is_some()
             || self.sky.is_some()
             || self.ground.is_some()
             || self.acoustics.is_some()
             || self.lens.is_some()
+            || self.grade.is_some()
     }
 
     pub(crate) fn level_limit(&self) -> usize {
@@ -341,7 +344,11 @@ pub(crate) enum Landing {
     EnteringPhase,
 }
 
-/// A named 2D fragment hook in the game's asset catalog.
+/// A shader file of the game's own, `assets/<name>.wgsl`, as the asset catalog names it.
+///
+/// The function that the file defines says what it draws: `shade_sprite` the sprites of a 2D scene,
+/// `shade_surface` the things in a 3D one whose material wears it, and `shade_picture` a 3D scene's
+/// finished picture.
 ///
 /// ```
 /// const TINT: thrum::ShaderAsset = thrum::ShaderAsset::new("tint");
@@ -491,8 +498,10 @@ impl<S: SceneType> Scene<S> {
         deals.collect(&mut self.definition.deals);
     }
 
-    /// Shade world sprites with the asset's `shade_sprite` fragment function.
-    /// The hook returns premultiplied linear colour. UI paint is unaffected.
+    /// Draw this scene's pictures with one of the game's own shader files. In a 2D scene its `shade_sprite`
+    /// colours every sprite of the world, and in a 3D one its `shade_picture` goes over the finished picture.
+    /// The interface keeps its colours. A material wears a `shade_surface` file with
+    /// [`Material::shaded`](crate::Material::shaded).
     ///
     /// ```
     /// let mut scene = thrum::Scene::<()>::default();
@@ -583,6 +592,18 @@ impl<S: SceneType> Scene<S> {
     /// ```
     pub fn lens(&mut self, lens: crate::Lens) {
         self.definition.lens = Some((lens, crate::frame::lens::glass()));
+    }
+
+    /// Grade the finished pictures of this 3D scene: their warmth, saturation and contrast, and the colour of
+    /// their shadows and highlights. The screen's `Screen<Grade>` changes it while the scene runs. Put
+    /// `Grade::plain()` in a scene where only something that happens changes it.
+    ///
+    /// ```
+    /// let mut scene = thrum::Scene::<()>::default();
+    /// scene.grade(thrum::Grade::plain().warmth(0.3).contrast(1.1));
+    /// ```
+    pub fn grade(&mut self, grade: crate::Grade) {
+        self.definition.grade = Some(grade);
     }
 
     /// Choose the music this scene starts: on entry the screen's `Screen<Music>` says it.

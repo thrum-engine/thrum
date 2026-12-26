@@ -155,6 +155,12 @@ impl SurfaceShader {
         self.declared.cuts
     }
 
+    /// Whether it asks which pixels show something that is seen through.
+    #[must_use]
+    pub fn veils(&self) -> bool {
+        self.declared.veil
+    }
+
     /// How far it may move a point, in metres, if it moves any.
     #[must_use]
     pub fn reach(&self) -> Option<f32> {
@@ -225,6 +231,8 @@ pub struct Worn {
     pub shader: usize,
     /// Its own values, over those that every thing with this shader has.
     pub own: [(u32, f32); OWN_VALUES],
+    /// It is ground that is laid under the camera again and again: its own places are the world's.
+    pub ground: bool,
 }
 
 impl Worn {

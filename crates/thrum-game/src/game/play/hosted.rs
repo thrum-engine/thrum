@@ -61,6 +61,7 @@ mod prepare;
 pub(in crate::game) mod props;
 pub(super) mod scene_state;
 mod sent;
+pub(super) mod shades;
 mod shapes;
 mod solids;
 mod surfaces;
@@ -2056,6 +2057,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
             .as_ref()
             .map_or_else(ExtractReport::default, |solids| {
                 let mut game = self.game.borrow_mut();
+                solids.follow_shades(self.assets.shades.surfaces.as_ref());
                 let report = solids.extract(into, page, &game);
                 let water = self
                     .outdoors
@@ -2098,7 +2100,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
 
     fn sample_materials(&self, _: SourceTick, _: f32, table: &mut [MaterialRecord]) {
         if let Some(solids) = &self.solids {
-            solids.materials(&self.game.borrow_mut(), &self.assets.catalog, table);
+            solids.materials(&self.game.borrow_mut(), &self.assets, table);
         }
     }
 

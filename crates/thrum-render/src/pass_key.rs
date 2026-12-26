@@ -217,6 +217,8 @@ pub(crate) enum PipelineRole {
     AmbientReceiver,
     /// What a game's own surface shaders make, kept for the light step.
     ShadedSurfaces,
+    /// Where the things that a game marks are seen.
+    Marks,
     /// Primary-ray diagnostic view shaded by radiance at a hit.
     RayReflectionView,
     /// The surface present blit.
@@ -284,6 +286,7 @@ impl PipelineRole {
             Self::ScreenReflectionCopy => 0x5352,
             Self::AmbientReceiver => 0x4152,
             Self::ShadedSurfaces => 0x5348,
+            Self::Marks => 0x4d4b,
             Self::RayReflectionView => 0x5256,
             Self::Surface => 0x5052,
             Self::CasterCull => 0x5343,
@@ -395,6 +398,8 @@ pub(crate) enum PassKey {
     AmbientReceiver,
     /// What a game's own surface shaders make, kept for the light step.
     ShadedSurfaces,
+    /// Where the things that a game marks are seen.
+    Marks,
     Ambient(crate::synthetic::AmbientStage),
     ScreenOcclusion(crate::synthetic::ScreenOcclusionStage),
     ProbeVolume(crate::synthetic::ProbeVolumeStage),
@@ -564,6 +569,7 @@ impl PassKey {
             Self::ScreenReflectionCopy => crate::synthetic::screen_reflection::COPY_PASS,
             Self::AmbientReceiver => "ambient receiver raster",
             Self::ShadedSurfaces => "shaded surfaces",
+            Self::Marks => "marks",
             Self::ContributionUpload => "contribution upload",
             Self::ContributionCompute => "contribution compute",
             Self::AfterOpaqueCopy => "effect refraction copy",
@@ -665,6 +671,7 @@ impl PassKey {
             | Self::ProbeVolume(_)
             | Self::CameraBloom(_)
             | Self::CameraEye
+            | Self::Marks
             | Self::LampMaps
             | Self::LampCasters
             | Self::ScreenReflectionCopy
@@ -726,6 +733,7 @@ impl PassKey {
             Self::ScreenReflectionCopy => PipelineRole::ScreenReflectionCopy,
             Self::AmbientReceiver => PipelineRole::AmbientReceiver,
             Self::ShadedSurfaces => PipelineRole::ShadedSurfaces,
+            Self::Marks => PipelineRole::Marks,
             Self::RayReflectionView => PipelineRole::RayReflectionView,
             Self::ContributionCompute => PipelineRole::ContributionCompute,
             Self::Effect(index) => PipelineRole::Effect(index),

@@ -1050,6 +1050,7 @@ impl PreparedSynthetic {
                 device,
                 PipelineRole::Display.pipeline_key(generation, SYNTHETIC_REVISION),
                 scene.lens,
+                (scene.picture.clone(), scene.marks.is_some()),
                 camera_chain.bloom,
             )
             .with_prepared_draws(prepared_draws)
@@ -1265,6 +1266,10 @@ impl PreparedSynthetic {
             materials,
             laid,
             surfaces,
+            marks: scene
+                .marks
+                .clone()
+                .map(|marks| super::marks::Prepared::new(device, marks)),
             row_materials,
             history,
             visibility,

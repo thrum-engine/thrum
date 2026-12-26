@@ -43,12 +43,13 @@ use crate::{
 };
 
 use super::{
-    super::super::assets::Assets,
+    super::hosted_assets::AssetReader,
     cloud_sea::CloudSea,
     lands::Lands,
     level_models::{LevelModels, Soils},
     made::{For, Near, Shelf},
     meshes::Mesh,
+    shades::Surfaces,
     surfaces::{Covered, GLOW, Shown, Stands},
     wheels::Wheels,
 };
@@ -247,9 +248,18 @@ impl Part {
 }
 
 /// The model that is drawn for one: a capsule with something laid on it is one piece, so that what lies on
-/// it goes on from its ends to its side.
-pub(super) fn whole(model: &Model) -> Model {
-    if model.solid == Solid::Capsule && model.material.cover.laid().is_some() {
+/// it goes on from its ends to its side. One that wears a shader of these `moving` ones has points for it to
+/// move.
+pub(super) fn whole(model: &Model, moving: &[u32]) -> Model {
+    let cover = &model.material.cover;
+    if matches!(model.solid, Solid::Asset(_)) {
+        *model
+    } else if cover
+        .shade
+        .is_some_and(|shade| moving.contains(&shade.shader))
+    {
+        model.in_pieces()
+    } else if model.solid == Solid::Capsule && (cover.laid().is_some() || cover.shade.is_some()) {
         model.whole_capsule()
     } else {
         *model
@@ -263,6 +273,58 @@ const fn mesh_of(pool: u32) -> u32 {
         pool
     }
 }
+
+/// What a glow of 1 is worth in this picture: in the material table of the shapes, and in a model's own.
+pub(super) fn glow(game: &TestGame) -> [f32; 2] {
+    let light = white_in(game.screen.value::<Sky>().unwrap_or_default());
+    [GLOW * light, super::props::GLOW]
+}
+
+/// The renderer's material table while a picture's rows are written into it.
+struct Table<'a> {
+    rows: &'a mut [MaterialRecord],
+    /// The luminance of a white surface in this daylight.
+    light: f32,
+    pictures: &'a mut Shown,
+    shades: Option<&'a Surfaces>,
+}
+
+impl Table<'_> {
+    fn wear(&self, row: usize, material: &Material) {
+        if let Some(shades) = self.shades {
+            shades
+                .shared
+                .wear(row, shades.worn(material, row == GROUND));
+        }
+    }
+
+    fn ground(&mut self, ground: Material) {
+        if let Some(row) = self.rows.get_mut(GROUND) {
+            *row = Covered::ground(ground).record(self.light, self.pictures);
+            self.wear(GROUND, &ground);
+        }
+    }
+
+    /// Write what a slot of the world is made of.
+    fn write(&mut self, slot: u32, covered: &Covered) {
+        let at = slot as usize + 1;
+        if let Some(row) = self.rows.get_mut(at) {
+            *row = covered.record(self.light, self.pictures);
+            self.wear(at, &covered.material);
+        }
+    }
+
+    fn lamp(&mut self, slot: u32, shown: &Covered, look: &LightLook3d) {
+        let at = slot as usize + 1;
+        if let Some(row) = self.rows.get_mut(at) {
+            *row = lamp_record(shown, look, self.light, self.pictures);
+            self.wear(at, &shown.material);
+        }
+    }
+}
+
+/// The row of the ground, before those of the world's slots.
+const GROUND: usize = 0;
 
 /// The luminance of a white surface lying in this sky's light, in steps of a quarter stop so
 /// that a slow sunset does not write every glowing row in every picture.
@@ -401,6 +463,14 @@ impl Solids {
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn holds_lands_of(&self, game: &TestGame) -> bool {
         self.retained.borrow().lands.is_some() == Lands::needed(game)
+    }
+
+    /// Draw whatever wears these of the game's surface shaders with points that they can move.
+    pub(super) fn follow_shades(&self, shades: Option<&Surfaces>) {
+        if let Some(shades) = shades {
+            let level = &mut self.retained.borrow_mut().level;
+            level.follow_moving(shades.moving());
+        }
     }
 
     /// Tell the grass of a picture what blows over it and who walks through it.
@@ -574,7 +644,6 @@ impl Solids {
     }
 
     /// The rows that show the model of the entity in a world slot.
-    #[cfg(feature = "dev")]
     pub(super) fn rows_of(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
         (0..POOLS).map(move |pool| self.slot(pool, slot))
     }
@@ -677,7 +746,7 @@ impl Solids {
                 ) else {
                     return;
                 };
-                let (entity, model) = (Entity(id.0), whole(&model.0));
+                let (entity, model) = (Entity(id.0), whole(&model.0, retained.level.moving()));
                 if state.tree.is_disabled(entity) {
                     return;
                 }
@@ -758,24 +827,23 @@ impl Solids {
     pub(super) fn materials(
         &self,
         game: &TestGame,
-        catalog: &Assets,
+        assets: &AssetReader,
         table: &mut [MaterialRecord],
     ) {
-        let sky = game.screen.value::<Sky>().unwrap_or_default();
-        let light = white_in(sky);
+        let light = white_in(game.screen.value::<Sky>().unwrap_or_default());
         let mut retained = self.retained.borrow_mut();
         let retained = &mut *retained;
         retained.level.settle();
-        let pictures = &mut retained.pictures;
-        let pictured = pictures.follow(catalog);
-        if let (Some(ground), Some(row)) = (level_ground(game), table.first_mut()) {
-            *row = Covered::ground(ground).record(light, pictures);
-        }
-        let mut write = |slot: u32, covered: Covered| {
-            if let Some(row) = table.get_mut(slot as usize + 1) {
-                *row = covered.record(light, pictures);
-            }
+        let pictured = retained.pictures.follow(&assets.catalog);
+        let mut table = Table {
+            rows: table,
+            light,
+            pictures: &mut retained.pictures,
+            shades: assets.shades.surfaces.as_ref(),
         };
+        if let Some(ground) = level_ground(game) {
+            table.ground(ground);
+        }
         let relit = retained.light.to_bits() != light.to_bits();
         let first = retained.light.is_nan();
         retained.light = light;
@@ -784,12 +852,12 @@ impl Solids {
                 let material = &covered.material;
                 let glows = relit && material.glow > crate::Num::ZERO;
                 if first || glows || (pictured && material.cover.laid().is_some()) {
-                    write(slot, *covered);
+                    table.write(slot, covered);
                 }
             }
         }
         for slot in retained.changed.drain(..).chain(retained.dressed.drain(..)) {
-            write(slot, retained.materials[slot as usize]);
+            table.write(slot, &retained.materials[slot as usize]);
         }
         let looks = game.screen.looks.borrow();
         for (entity, dressing) in looks.models.iter() {
@@ -801,7 +869,7 @@ impl Solids {
             };
             let shown = dressing.material(own.material);
             if shown != own.material {
-                write(handle.slot, on_model(game, handle, own, shown));
+                table.write(handle.slot, &on_model(game, handle, own, shown));
                 retained.dressed.push(handle.slot);
             }
         }
@@ -820,10 +888,7 @@ impl Solids {
                 .models
                 .get(entity)
                 .map_or(own.material, |dressing| dressing.material(own.material));
-            let shown = on_model(game, handle, own, shown);
-            if let Some(row) = table.get_mut(handle.slot as usize + 1) {
-                *row = lamp_record(&shown, look, light, &mut retained.pictures);
-            }
+            table.lamp(handle.slot, &on_model(game, handle, own, shown), look);
             retained.dressed.push(handle.slot);
         }
     }
@@ -869,7 +934,7 @@ impl Solids {
             let held = shown.held;
             let life = life(shown.handle.generation, cuts[slot as usize], held.is_some());
             let mut drawn = [false; POOLS as usize];
-            let model = whole(&shown.model);
+            let model = whole(&shown.model, retained.level.moving());
             let made =
                 matches!(model.solid, Solid::Made(_)).then(|| retained.made[slot as usize].0);
             let row = |pool: u32, position: [f32; 3], basis: Basis| {

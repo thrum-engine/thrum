@@ -48,6 +48,31 @@ pub enum Thing {
     Interface(u32),
 }
 
+impl Thing {
+    /// The row of the scene's instance table that it is.
+    pub(crate) const fn row(&self) -> Option<u32> {
+        match self {
+            Self::Instance(slot) => Some(*slot),
+            _ => None,
+        }
+    }
+
+    /// Whether another is this thing, or a part of it.
+    fn is_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Piece { system, key, .. },
+                Self::Piece {
+                    system: its,
+                    key: own,
+                    ..
+                },
+            ) => system == its && key == own,
+            _ => self == other,
+        }
+    }
+}
+
 /// One thing at the pixel, and what it does there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickedThing {
@@ -253,6 +278,8 @@ pub struct PickPass<'a, 'p> {
     pub(crate) things: Vec<Thing>,
     pub(crate) seen: usize,
     pub(crate) from: usize,
+    /// Draw these things alone and ask nothing of any, for a picture that marks them.
+    pub(crate) only: Option<&'a [Thing]>,
 }
 
 impl<'p> PickPass<'_, 'p> {
@@ -269,6 +296,12 @@ impl<'p> PickPass<'_, 'p> {
 
     /// Draw one thing.
     pub fn thing(&mut self, thing: Thing, draw: impl FnOnce(&mut wgpu::RenderPass<'p>)) {
+        if let Some(only) = self.only {
+            if only.iter().any(|one| one.is_of(&thing)) {
+                draw(self.pass);
+            }
+            return;
+        }
         let at = self.seen;
         self.seen += 1;
         if at < self.from || self.things.len() == QUERIES {

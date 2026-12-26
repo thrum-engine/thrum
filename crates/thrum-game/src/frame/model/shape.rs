@@ -62,6 +62,8 @@ struct Asked {
     /// How wide its top is as a share of its foot.
     top: Num,
     smooth: bool,
+    /// Its faces are cut into small ones, for a shader that moves its points.
+    fine: bool,
 }
 
 /// A shape that the program keeps.
@@ -110,6 +112,7 @@ impl Asked {
             wall: Num::ZERO,
             top: Num::ONE,
             smooth: false,
+            fine: false,
         }
     }
 
@@ -120,6 +123,8 @@ impl Asked {
         name.extend([self.more, self.round, self.wall, self.top].map(bits));
         name.extend(point(&self.size));
         name.extend(self.points.iter().flat_map(point));
+        // After everything that the shapes which a game asks for are named by.
+        name.extend(self.fine.then_some(u32::MAX));
         name
     }
 
@@ -204,10 +209,15 @@ impl Asked {
             Form::Arch => arch(self.size, self.more, sides).build(),
             Form::Stairs => stairs(self.size, self.more.to_i32().clamp(1, 256)).build(),
         };
+        let [low, high] = built.reach();
+        let built = if self.fine {
+            built.cut(sides, high - low)
+        } else {
+            built
+        };
         if self.top == 1 {
             return built;
         }
-        let [low, high] = built.reach();
         let tall = (high.y - low.y).max(num(1e-6));
         let middle = (low + high) / 2;
         built.bent(|corner| {
@@ -577,6 +587,7 @@ impl Data for Made {
             wall: wall?,
             top: top?,
             smooth,
+            fine: false,
         }
         .keep())
     }
@@ -759,6 +770,17 @@ impl Model {
         Self {
             solid: Solid::Made(made),
             ..self
+        }
+    }
+
+    /// This shape with its faces cut into small ones, so that a shader which moves its points bends it.
+    pub(crate) fn in_pieces(self) -> Self {
+        let round = matches!(self.solid, Solid::Sphere | Solid::Capsule);
+        let made = if round { self.whole_capsule() } else { self };
+        Self {
+            // It stays as large as it is.
+            size: self.size,
+            ..made.shaped(|asked| asked.fine = true)
         }
     }
 

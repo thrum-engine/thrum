@@ -993,6 +993,26 @@ impl super::SyntheticTargetInputs {
         } else {
             None
         };
+        let marks = match &self.marks {
+            Some(_) => {
+                let (marks, pass) = super::marks::append_graph(
+                    &mut graph,
+                    &mut prepared_keys,
+                    self.key,
+                    [width, height],
+                    &depth,
+                )?;
+                late.order_consumers(&mut graph, [Some(pass)])?;
+                Some(marks)
+            }
+            None => None,
+        };
+        if self.display.made() {
+            pre_tone.made = Some(super::display::MadeReads {
+                depth: depth.clone(),
+                marks: marks.as_ref().map(|marks| marks.seen.clone()),
+            });
+        }
         let edr_surface = profile.is_some_and(|p| p.format == wgpu::TextureFormat::Rgba16Float);
         // The float surface reads pre-tone colour directly. The SDR readback
         // retains the encode through its input; other variants can cull it.
@@ -1208,6 +1228,7 @@ impl super::SyntheticTargetInputs {
                 identity,
                 ambient_receiver: ambient_receiver.map(|(id, _)| id),
                 surfaces,
+                marks,
                 screen_occlusion: screen_occlusion.map(|(resources, _)| resources),
                 bloom,
                 output,
@@ -1266,6 +1287,7 @@ impl super::SyntheticTargetInputs {
             motion_extent: extent,
             exposure: exposure.clone(),
             glow: None,
+            made: None,
             extent: native.map_or(extent, |provider| provider.extent),
         })
     }
@@ -1322,6 +1344,7 @@ impl super::SyntheticTargetInputs {
                         ),
                     ]);
                     pass.accesses.extend(pre_tone.glow_read());
+                    pass.accesses.extend(pre_tone.made_reads());
                     pass.accesses.extend_from_slice(interface_reads);
                 }
                 Ok((surface, pass))
@@ -2081,6 +2104,7 @@ impl super::SyntheticTargetInputs {
             PassKey::ShadedSurfaces => B::new(id, PassKind::Render, |frame, pass| {
                 frame.shaded_surfaces(pass)
             }),
+            PassKey::Marks => B::new(id, PassKind::Render, |frame, pass| frame.marks(pass)),
             PassKey::ScreenOcclusion(stage) => B::new(id, PassKind::Compute, move |frame, pass| {
                 frame.screen_occlusion(stage, pass)
             }),

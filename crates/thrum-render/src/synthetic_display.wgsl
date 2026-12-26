@@ -41,6 +41,30 @@ fn reinhard(stored: vec3<f32>) -> vec3<f32> {
     return scaled/max(denominator,1e-30);
 }
 
+// The scene as a display shows it that goes so far past white, or not at all for no headroom.
+fn displayed(stored: vec3<f32>, headroom: f32) -> vec3<f32> {
+    let scale = exposure.values.x * exposure.values.y;
+    let tone_map = exposure.metadata.w & TONE_MAP_MASK;
+    var mapped: vec3<f32>;
+    if tone_map == TONE_MAP_STANDARD {
+        mapped = standard(stored, scale, max(headroom, 1.0));
+    } else if headroom > 0.0 {
+        mapped = neutral_highlights(stored, scale, headroom, true);
+        // Match the corresponding SDR image at unity. Keep the existing
+        // extended-range response once a full stop of headroom is available.
+        if tone_map == TONE_MAP_FILMIC && headroom < 2.0 {
+            mapped = mix(filmic(stored, scale), mapped, smoothstep(1.0, 2.0, headroom));
+        }
+    } else if tone_map == TONE_MAP_FILMIC {
+        mapped = filmic(stored, scale);
+    } else if tone_map == TONE_MAP_NEUTRAL_HIGHLIGHTS {
+        mapped = neutral_highlights(stored, scale, 1.0, false);
+    } else {
+        mapped = reinhard(stored);
+    }
+    return mapped;
+}
+
 @group(1) @binding(0) var<uniform> edr_headroom: vec2<f32>;
 
 struct EdrVertex {
@@ -64,19 +88,8 @@ struct EdrVertex {
         let high = pow((encoded + vec3(SRGB_OFFSET)) / SRGB_SCALE, vec3(SRGB_GAMMA));
         return vec4(select(high, low, encoded <= vec3(SRGB_ENCODED_KNEE)), 1.0);
     }
-    let scale = exposure.values.x * exposure.values.y;
-    let tone_map = exposure.metadata.w & TONE_MAP_MASK;
-    if tone_map == TONE_MAP_STANDARD {
-        return vec4(min(picture_film(standard(stored, scale, edr_headroom.x), at), vec3(edr_headroom.y)), 1.0);
-    }
-    var mapped = neutral_highlights(stored, scale, edr_headroom.x, true);
-    // Match the corresponding SDR image at unity. Keep the existing
-    // extended-range response once a full stop of headroom is available.
-    if tone_map == TONE_MAP_FILMIC && edr_headroom.x < 2.0 {
-        mapped = mix(filmic(stored, scale), mapped, smoothstep(1.0, 2.0, edr_headroom.x));
-    }
     // A drawable rounded to binary16 must still respect the current f32 limit.
-    return vec4(min(picture_film(mapped, at), vec3(edr_headroom.y)), 1.0);
+    return vec4(min(picture_film(displayed(stored, edr_headroom.x), at, edr_headroom.x), vec3(edr_headroom.y)), 1.0);
 }
 // Exposed luminance of an 18% Lambertian card lit at the metered illuminance with zero
 // compensation: 0.18 / (pi * 1.2 * 0.4), from the incident meter's C=250 and e=1/(1.2*2^EV100).
@@ -120,17 +133,7 @@ fn sdr_pixel(position: vec4<f32>) -> vec4<f32> {
     if (selectors >> DISPLAY_OVERLAY_SHIFT) == OVERLAY_EXPOSURE_ZONES {
         return vec4(exposure_zone(stored, exposure.values.x * exposure.values.y), 1.0);
     }
-    var mapped: vec3<f32>;
-    if (selectors & TONE_MAP_MASK) == TONE_MAP_STANDARD {
-        mapped = standard(stored, exposure.values.x * exposure.values.y, 1.0);
-    } else if (selectors & TONE_MAP_MASK) == TONE_MAP_FILMIC {
-        mapped = filmic(stored, exposure.values.x * exposure.values.y);
-    } else if (selectors & TONE_MAP_MASK) == TONE_MAP_NEUTRAL_HIGHLIGHTS {
-        mapped = neutral_highlights(stored, exposure.values.x * exposure.values.y, 1.0, false);
-    } else {
-        mapped = reinhard(stored);
-    }
-    let encoded = srgb_encode(picture_film(mapped, position.xy));
+    let encoded = srgb_encode(picture_film(displayed(stored, 0.0), position.xy, 0.0));
     if (selectors >> DISPLAY_OVERLAY_SHIFT) == OVERLAY_UNDITHERED { return vec4(encoded, 1.0); }
     return vec4(dither_unorm8(encoded, vec2<u32>(position.xy)),1.0);
 }
