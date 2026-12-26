@@ -42,8 +42,9 @@ def picture(name, source):
 
 def film(name, source):
     out = SITE / "films" / f"{name}.mp4"
-    run("ffmpeg", "-v", "error", "-y", "-i", source, "-an", "-vf", "scale=960:-2:flags=lanczos,fps=30", "-c:v", "libx264",
-        "-preset", "veryslow", "-crf", "27", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", out)
+    fitted = "scale=960:540:force_original_aspect_ratio=increase:flags=lanczos,crop=960:540,fps=30"
+    run("ffmpeg", "-v", "error", "-y", "-i", source, "-an", "-vf", fitted, "-c:v", "libx264", "-preset", "veryslow",
+        "-crf", "27", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", out)
     print(out.name, out.stat().st_size)
 
 

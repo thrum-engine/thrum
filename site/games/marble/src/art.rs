@@ -3,6 +3,8 @@
 
 ::thrum::__models!();
 
+::thrum::__scenery!(include_bytes!("art.world"));
+
 /// Assets in models.
 pub mod r#models {
     /// models/ball.

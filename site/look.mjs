@@ -101,6 +101,12 @@ async function press(tab, code, down) {
   await tab.call('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code, key, windowsVirtualKeyCode, text: down && key.length === 1 ? key : undefined });
 }
 
+/** A picture of the window or of a part of it. A lossless one of a large window is over the 4 MB that Node takes in one message. */
+async function still(tab, to, clip) {
+  const { data } = await tab.call('Page.captureScreenshot', { format: 'webp', quality: 100, ...(clip ? { clip } : {}) });
+  await fs.writeFile(`${to}.webp`, Buffer.from(data, 'base64'));
+}
+
 /** Keep every picture the tab shows from now on. The function it returns cuts them to a box and joins them. */
 async function filming(tab, folder) {
   await fs.rm(folder, { recursive: true, force: true });
@@ -121,8 +127,9 @@ async function filming(tab, folder) {
     await Promise.all(written);
     const list = shown.slice(0, -1).map(({ name, at }, count) => `file '${name}'\nduration ${(shown[count + 1].at - at).toFixed(4)}`);
     await fs.writeFile(path.join(folder, 'list.txt'), `ffconcat version 1.0\n${list.join('\n')}\n`);
-    const even = side => 2 * Math.floor(side / 2);
-    await exec('ffmpeg', ['-v', 'error', '-y', '-i', path.join(folder, 'list.txt'), '-vf', `crop=${even(width)}:${even(height)}:${x}:${y},fps=30`,
+    // Whole pixels, and at the edge none of the page, which the film blurs into the first two.
+    const even = side => 2 * Math.floor(side / 2) - 4;
+    await exec('ffmpeg', ['-v', 'error', '-y', '-i', path.join(folder, 'list.txt'), '-vf', `crop=${even(width)}:${even(height)}:${Math.ceil(x) + 2}:${Math.ceil(y) + 2},fps=30`,
       '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', to]);
     await fs.rm(folder, { recursive: true, force: true });
   };
@@ -176,16 +183,14 @@ async function play(slug) {
       film = flags.film && await filming(tab, path.join(out, `${slug}-frames`));
     }
     // A still each second, to choose the best of.
-    for (let still = 0; still < Number(flags.stills ?? 0); still++) {
+    for (let count = 0; count < Number(flags.stills ?? 0); count++) {
       await delay(1000);
-      const { data } = await tab.call('Page.captureScreenshot', { format: 'png' });
-      await fs.writeFile(path.join(out, `${slug}-${still}.png`), Buffer.from(data, 'base64'));
+      await still(tab, path.join(out, `${slug}-${count}`));
     }
     await delay(Math.max(flags.at ? Number(flags.seconds) * 1000 : 0, Number(flags.seconds) * 1000 - (Date.now() - start)));
     const times = (await tab.evaluate('__t.slice(20)')).sort((a, b) => a - b);
     const part = share => times[Math.floor(times.length * share)]?.toFixed(1);
-    const { data } = await tab.call('Page.captureScreenshot', { format: 'png', ...(flags.whole ? {} : { clip: { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 } }) });
-    await fs.writeFile(path.join(out, `${slug}.png`), Buffer.from(data, 'base64'));
+    await still(tab, path.join(out, slug), flags.whole ? undefined : { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 });
     if (film) await film(box, path.join(out, `${slug}.film.mp4`));
     const frames = () => tab.evaluate('document.querySelectorAll(".stage iframe").length');
     if (await frames() !== 1) wrong.push(`${slug}: ${await frames()} games run after some presses on Play`);

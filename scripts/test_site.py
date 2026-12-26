@@ -199,6 +199,27 @@ class SiteTests(unittest.TestCase):
                 self.assertEqual(build.games(Path(empty), some=True), [])
             self.assertIn("coast", told.getvalue())
 
+    def test_a_source_holds_what_it_takes_to_run_and_nothing_private(self):
+        games = import_module("games")
+        game = next(game for game in tomllib.loads((SITE / "games.toml").read_text())["game"] if "demo" in game)
+        with tempfile.TemporaryDirectory() as scratch:
+            folder, to = Path(scratch) / "game", Path(scratch) / "source.zip"
+            for name, said in {"src/main.rs": "fn main() {}", "assets/a.wav": "", "tools/mcp.py": "", "NOTES.md": "mine",
+                               "Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n'}.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(said)
+            games.source_zip(game, folder, to, "a1b2c3")
+            shutil.unpack_archive(to, Path(scratch) / "there")
+            held = {name: data.decode() for name, data in built(Path(scratch) / "there" / game["slug"]).items()}
+            self.assertEqual(set(held), {"src/main.rs", "assets/a.wav", "Cargo.toml", "README.md", "rust-toolchain.toml",
+                                         "LICENSE-MIT", "LICENSE-APACHE", ".gitignore"})
+            self.assertIn('rev = "a1b2c3"', held["Cargo.toml"])
+            self.assertIn("--rev a1b2c3 thrum-cli", held["README.md"])
+            self.assertNotRegex(held["README.md"], "@[A-Z]+@")
+            (folder / "src/main.rs").write_text("// /Users/somebody/game")
+            with self.assertRaisesRegex(SystemExit, "src/main.rs"):
+                games.source_zip(game, folder, to, "a1b2c3")
+
     def test_the_server_answers_as_github_pages_does(self):
         server = serve.server(self.work / "site")
         threading.Thread(target=server.serve_forever, daemon=True).start()

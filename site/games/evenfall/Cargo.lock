@@ -6,9 +6,9 @@ version = 4
 name = "evenfall"
 version = "0.1.0"
 dependencies = [
- "thrum",
+ "thrum-engine",
 ]
 
 [[package]]
-name = "thrum"
+name = "thrum-engine"
 version = "0.1.0"

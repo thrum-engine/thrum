@@ -23,6 +23,7 @@ python3 site/serve.py     # serve that folder at http://localhost:8000 as GitHub
 | Which games there are, and what is said of them | [games.toml](games.toml) |
 | The first page, the reasons, the limits, the credits | [pages/](pages). Their pictures and films are in [looks/](looks) |
 | How it looks | [style.css](style.css) |
+| What the README in a game's `source.zip` says | [ports/README.md](ports/README.md), and its row in games.toml |
 | The book | [book](../book/README.md). The site shows the same Markdown |
 
 ## The log
@@ -51,6 +52,10 @@ and the first page take the entry by themselves.
 ```sh
 python3 site/pictures.py shoot rollaway site/games/marble
 ```
+
+The coast is a scene of the engine's and not a game, so its film is taken from its page:
+`node site/look.mjs play tmp/coast coast --at 4 --film --seconds 14 --width 1600 --height 1100`, and then `pictures.py film`.
+Its picture is one with `--at 5 --seconds 0 --width 2560 --height 1700`, and `pictures.py picture`.
 
 The three games that have repositories of their own are looked for beside this one, in `../thrum-projects/thrum-demos`, or
 where `python3 site/games.py --demos` says.
