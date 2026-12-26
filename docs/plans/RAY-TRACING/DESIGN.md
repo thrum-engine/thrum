@@ -159,6 +159,9 @@ and no surface shades itself (`lamp_shadows/seen.wgsl`):
   frame, and every corner, is drawn with a dark line.
 - **The edge runs a third of the filter into the lit side.** At half of it, whatever lay beside a frame, a book or a strip
   of wallpaper was dark for a texel or two, and a room by one lamp looked drawn round in ink.
+- **The map is unfolded once for a lamp at a pixel.** From there the 16 texels follow its slopes, which is exact but for a
+  two-thousandth part of a length. Only where a fold of the map passes through the filter is each texel unfolded by itself.
+- **A lamp behind the surface is asked nothing,** because it lights nothing there, unless light shines through the surface.
 
 Compute traces the maps. Rays start where they leave the box that the lamp's own body fills (`SyntheticPointLight::body`),
 so that body casts no shadow of its own light and a wall beside a long lamp still does. Rays meet no person, cloth or tree
