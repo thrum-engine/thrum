@@ -565,7 +565,9 @@ impl Source {
         };
         let pointing = &link.pointing;
         let mut interface = interface.borrow_mut();
-        interface.mark(paint, extent, &pointing.marks, pointing.on().is_some())
+        let solid = self.overlay.as_ref().map(super::overlay::Overlay::painted);
+        let on = pointing.on().is_some();
+        interface.mark(paint, extent, &pointing.marks, on, solid.as_deref())
     }
 
     /// Everything that is marked in the window, in the order of [`Self::place_marks`].

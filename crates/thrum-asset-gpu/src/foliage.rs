@@ -94,7 +94,7 @@ pub struct FoliageDraws {
     /// Instances drawn in both reduced geometry and impostor inside the transition overlap band.
     pub transition_overlap: u64,
     /// Main-view geometry instances sinking into their roots as they leave their outermost
-    /// detail tier (WP19).
+    /// detail tier.
     pub terminal_fading: u64,
     /// Vertical pixels of the reference view every detail band was measured against this frame:
     /// 720 × the foliage detail scale, whatever the render extent.
@@ -104,18 +104,18 @@ pub struct FoliageDraws {
     /// Per-slot foliage draws submitted to active secondary views (such as water mirrors).
     pub secondary_views: Vec<FoliageViewDraws>,
     /// Main-view plants that stopped drawing in one frame while still in view and at least half
-    /// drawn (their kept coverage times root-sink weight): a whole plant switched off (WP20).
+    /// drawn (their kept coverage times root-sink weight): a whole plant switched off.
     pub whole_drops: u64,
     /// Impostor Sun casters drawn undissolved into a main Sun layer their paired geometry also
-    /// casts into; the WP19 hand-off keeps this zero (WP20 audit).
+    /// casts into; the hand-off between tiers keeps this zero.
     pub sun_double_casts: u64,
-    /// What each banded geometry batch and crown impostor batch staged, in bind order (WP20).
+    /// What each banded geometry batch and crown impostor batch staged, in bind order.
     pub batches: Vec<FoliageBatchDraws>,
-    /// Per-frame staging counts, buffer writes and resident staging memory (WP5).
+    /// Per-frame staging counts, buffer writes and resident staging memory.
     pub staging: FoliageStagingStats,
 }
 
-/// Per-frame staging work and resident staging memory across foliage and crown impostor batches (WP5).
+/// Per-frame staging work and resident staging memory across foliage and crown impostor batches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FoliageStagingStats {
     /// Total per-plant entry visits this frame across admission, projection, staging,

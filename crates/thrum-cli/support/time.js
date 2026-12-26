@@ -96,5 +96,5 @@ export function timeStrip({ send, error }) {
         await navigator.clipboard.writeText($("time-marker").value);
         $("time-kept").textContent = "Copied. Paste it to your agent:";
     };
-    return { read, gone: () => { live = going = held = false; wanted = null; draw(); } };
+    return { read, go, gone: () => { live = going = held = false; wanted = null; draw(); } };
 }

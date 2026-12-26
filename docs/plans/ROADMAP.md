@@ -120,7 +120,7 @@ slices land, and then the design goes.
 
 ### 3. The full rate, for a game somebody makes
 
-*Ambition 4. With everything on, a yard takes this Mac's own full screen 7.7 ms, a town 8.9, a street 12.0 and a room 13.5,
+*Ambition 4. With everything on, a yard takes this Mac's own full screen 7.7 ms, a town 8.9, a street 11.5 and a room 12.7,
 drawn at two thirds of its size, where 120 pictures a second leave 8.3. The yard holds them, timed off-screen on a quiet
 Mac. The other three settle at an even 60, for all that gives way ([where the time goes](APPLE-PRESENTATION/DESIGN.md#full-screen-runs-at-the-panels-own-rate)).*
 
@@ -141,14 +141,12 @@ change with the same picture before and after, read by walk segment, because a w
 
 *Ambitions 2 and 3. The owner agreed on 23 December 2026 that the engine is delivered as a package. [Design](next/deliver.md).*
 
-A release can be made and installed on this Mac today ([how](../../CONTRIBUTING.md#a-release-on-this-mac)): a small command
-from a registry fetches the engine compiled, with its source beside it. What is left:
+One command makes a release, tries it from an empty account and stops ([how](../../CONTRIBUTING.md#a-release)): a small
+command from a registry fetches the engine compiled, for the Mac, Chrome and the iPhone, and two versions live side by
+side. What is left:
 
-- **Versions.** Two side by side, and forward and back by the one line in a game's manifest.
-- **Chrome and the iPhone.** Their engines arrive compiled too.
+- **The first release.** Nothing goes out before [the owner says when, and who holds the keys](#waiting-for-the-owner).
 - **The website and its showcase** of eight games are built from [site/](../../site/README.md) and switched off.
-- **One command makes a release** and stops at what must not go out. Nothing goes out before
-  [its name, licence, home and keys are agreed](#waiting-for-the-owner).
 - **A finished game too:** its icon, name and version, signed and notarised with the maker's own identity, and a page that
   shows a picture when its link is sent.
 

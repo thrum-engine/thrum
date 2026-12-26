@@ -100,9 +100,27 @@ impl<'t> Move2d<'t> {
     /// use thrum::prelude::*;
     /// fn walk(moving: thrum::Move2d) -> thrum::Moved2d { moving.on(Layer::new("floor")) }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn on(mut self, layers: impl Into<Layers>) -> Moved2d {
         self.filter.layers = Some(layers.into());
-        self.resolve()
+        let moved = self.resolve();
+        #[cfg(feature = "dev")]
+        self.tell(&moved);
+        moved
+    }
+
+    /// Keep the move for the picture of what is solid, with what it met.
+    #[cfg(feature = "dev")]
+    #[track_caller]
+    fn tell(&self, moved: &Moved2d) {
+        use crate::dev::seen::{Asked, Reach, asked};
+        asked(|| {
+            let (half, round) = self.body.geometry.core();
+            let reach = Reach::Box((half + vec2(round, round)).f32());
+            let from = self.from + self.body.offset;
+            let asked = Asked::new("move_shape", from, reach).to(moved.position + self.body.offset);
+            asked.met(moved.hits.iter().chain(&moved.rest).map(Hit::seen))
+        });
     }
 
     fn hits(&self, position: Vec2, step: Vec2) -> impl Iterator<Item = Hit> + '_ {

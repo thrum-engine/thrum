@@ -160,7 +160,7 @@ impl FoliageDetailBand {
 /// Radial distance (metres) from the eye within which a crown has no finite projected height.
 ///
 /// Only pivots inside this sphere around the eye are infinitely large; every band with a finite
-/// ceiling refuses them and Full admits them (WP21).
+/// ceiling refuses them and Full admits them.
 pub(crate) const NEAR_RADIUS_M: f32 = 0.05;
 
 /// The per-view inputs of projected crown size: the eye and the vertical focal scale.
@@ -390,7 +390,7 @@ pub struct FoliageViewDraws {
     pub transition_overlap: u64,
 }
 
-/// What one banded geometry batch or crown impostor batch staged this frame (WP20).
+/// What one banded geometry batch or crown impostor batch staged this frame.
 ///
 /// Geometry batches name their index in [`crate::CookedConfig::meshes`], impostor batches theirs
 /// in [`crate::CookedConfig::crown_impostors`], so a caller can total any tier of its own.

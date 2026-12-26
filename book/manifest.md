@@ -4,7 +4,7 @@ One line in `Cargo.toml` names the engine. Every new game has it:
 
 ```toml
 [dependencies]
-thrum-engine = { git = "https://github.com/thrum-engine/thrum.git", rev = "REVISION" }
+thrum-engine = "=0.1.0"
 ```
 
 That is all a game says about Thrum. There are no features to choose: sound,
@@ -12,21 +12,38 @@ matches, the interface and 3D are always there, and a release build leaves out
 most of what the game does not use. Commit the game's `Cargo.lock`. It holds this one
 crate and the ones you add, and none of the crates the engine uses itself.
 
-To move to another version, change the revision and install the
-[tool](install.md) of that revision. The tool refuses a game that names another
-one, and prints the command that installs the right tool.
+To move to another version, change the number and run any `thrum` command.
+[Install Thrum](install.md#move-to-another-version) says what you can count on
+between two versions. Keep the `=`: without it Cargo may choose a later version
+than the one you wrote.
+
+A game can also name one commit of the engine's repository, for a change that is
+in no version yet:
+
+```toml
+[dependencies]
+thrum-engine = { git = "https://github.com/thrum-engine/thrum.git", rev = "REVISION" }
+```
+
+Such a game needs [the tool of that commit](install.md#take-thrum-from-its-repository).
+The tool refuses a game that names another one, and prints the command that installs
+the right tool.
 
 ## The engine is compiled once
 
-The first game you build on a Mac compiles the engine, which takes a few minutes.
-`thrum` shows how far it is. A plain `cargo build` says only `Compiling thrum`
-meanwhile. Every other game on this Mac that names the same revision uses that
-engine and compiles only its own code. While you make a game the engine is
-optimised and your code is not, so a build is quick and the game still runs well.
+A version of the engine arrives compiled, for making a game and for its players, on
+the Mac, in Chrome and on the iPhone. Your Mac compiles your code and the crates you
+add, and nothing of the engine. While you make a game the engine is optimised and
+your code is not, so a build is quick and the game still runs well.
 
-The engine is compiled again for Chrome, for the iPhone, for a release build and
-for a game that [ends on a panic](#end-on-a-panic), each the first time you ask for
-it, and when Rust itself changes.
+Where no compiled engine fits, your Mac compiles one. That takes a few minutes, and
+every other game that needs the same one then uses it:
+
+- a game that names a commit or a checkout compiles its engine by itself, one for
+  each of the Mac, Chrome, the iPhone and a release build when you first ask for it.
+  `thrum` shows how far it is, and a plain `cargo build` says only `Compiling thrum-engine`;
+- with another Rust, or in a game that [ends on a panic](#end-on-a-panic), Cargo stops
+  and says to put `THRUM_BUILD=source` in front of the command once.
 
 It all lives in `~/.thrum`, or in the folder that `THRUM_HOME` names. You can
 delete it when nothing is building. Thrum itself removes engines that no game has
@@ -55,8 +72,13 @@ Name a level, or a part of the engine and its level: `error`, `warn`, `info`,
 `debug` or `trace`.
 
 There is one exception. A page has room for one copy of `wasm-bindgen`, which ties
-a program to its browser, and the engine brings it. `thrum run --web` refuses a
-game with a crate that brings another, such as `js-sys`, and names that crate.
+a program to its browser, and the engine has it. When your game or a crate it uses
+brings that too, as `js-sys` and `web-sys` do, `thrum run --web` and
+`thrum export --web` compile your game and the engine together, from the engine's
+source. The first page takes a few minutes and the next ones as long as your own code.
+The page has the versions of `wasm-bindgen`, `js-sys` and `web-sys` that Thrum has,
+also where your `Cargo.toml` asks for newer ones. Nothing changes in your game, and on
+the Mac and the iPhone it uses the compiled engine as before.
 
 ## Your editor knows the engine
 
@@ -85,8 +107,9 @@ A game can end on a panic instead of unwinding:
 panic = "abort"
 ```
 
-`cargo build --release` and an export then use an engine compiled to match, which
-takes a few minutes the first time. `thrum run`, `check` and `playtest`
+`cargo build --release` and an export then use an engine compiled to match. None
+arrives compiled, so put `THRUM_BUILD=source` in front of the command the first time,
+which takes a few minutes. `thrum run`, `check` and `playtest`
 always unwind, so that they can say why a game stopped.
 
 Cargo does not pass this setting on, so Thrum reads it in the game's `Cargo.toml`,

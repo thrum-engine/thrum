@@ -1,8 +1,8 @@
 //! `thrum`, as `cargo install thrum-cli` puts it on a computer.
 //!
 //! It starts the tool that belongs to the engine a game names, and fetches that tool first where it is
-//! missing. It knows only where a lock file names the version, the lines of `release.txt` and how to
-//! start a tool, so an old one starts any new engine. It compiles in a second.
+//! missing. It knows only where a manifest and a lock file name the version, the lines of `release.txt`
+//! and how to start a tool, so an old one starts any new engine. It compiles in a second.
 
 mod fetch;
 mod release;
@@ -14,12 +14,20 @@ use std::{
 };
 
 use fetch::CRATE;
-use release::{RELEASE, Release, Result, say};
+use release::{ENGINE, RELEASE, Release, Result, say, setting};
+
+/// The download with the source of the tool, for a computer that no tool was compiled for.
+const TOOL_SOURCE: &str = "tool-source";
 
 fn main() -> ExitCode {
-    let started = tool().and_then(|tool| {
+    let started = tool().and_then(|(tool, moved_from)| {
         let mut command = Command::new(&tool);
         command.args(env::args_os().skip(1));
+        // The new version's tool knows what changed since.
+        match moved_from {
+            Some(version) => command.env("THRUM_MOVED_FROM", version),
+            None => command.env_remove("THRUM_MOVED_FROM"),
+        };
         // What an editor should start at each save, whichever version the game then names.
         if let Ok(own) = env::current_exe() {
             command.env("THRUM_LAUNCHER", own);
@@ -47,25 +55,38 @@ fn run(mut command: Command) -> std::io::Result<ExitCode> {
         .map_or(ExitCode::FAILURE, ExitCode::from))
 }
 
-/// The tool of the version that the game here names, or of the newest version.
-fn tool() -> Result<PathBuf> {
+/// The tool of the version that the game here names, or of the newest version, and the version that the
+/// game named before if its line was changed.
+fn tool() -> Result<(PathBuf, Option<String>)> {
     let home = release::home(|name| env::var_os(name))?;
     let directory = env::current_dir().map_err(|why| why.to_string())?;
-    let release = match game(&directory) {
-        Some(game) => match locked(&game)? {
-            Some(version) => match Release::at(&home.join(version)) {
+    let mut moved_from = None;
+    // A new game is of the newest version, whatever is around its folder.
+    let around = if making() { None } else { game(&directory) };
+    let release = match around {
+        Some(game) => {
+            let mut locked = locked(&game.locked)?;
+            // Cargo writes the lock file anew when a line was changed, and only then does it say what
+            // the game uses now.
+            if let Some(named) = named(&game)
+                && let Some(old) = locked.take_if(|old| *old != named)
+            {
+                moved_from = Some(old);
+            }
+            match locked.and_then(|version| Release::at(&home.join(version))) {
                 Some(release) => release,
-                None => ask(&game, &home, false)?,
-            },
-            None => ask(&game, &home, false)?,
-        },
+                None => ask(&game.package, &home, Ask::Here)?,
+            }
+        }
         None => newest(&home)?,
     };
+    moved_from.take_if(|old| old == release.version());
     let place = release.folder.join("tool");
     if !place.is_dir() {
         fetch(&release, &place)?;
     }
-    Ok(place.join(format!("thrum{}", env::consts::EXE_SUFFIX)))
+    let tool = place.join(format!("thrum{}", env::consts::EXE_SUFFIX));
+    Ok((tool, moved_from))
 }
 
 fn fetch(release: &Release, place: &Path) -> Result<()> {
@@ -84,19 +105,20 @@ fn fetch(release: &Release, place: &Path) -> Result<()> {
     }
     if env::var("THRUM_BUILD").as_deref() != Ok("source") {
         return Err(format!(
-            "{version} does not come compiled for {computer}. Put THRUM_BUILD=source in front of the same command once, which compiles the tool from the source in the crate"
+            "{version} does not come compiled for {computer}. Put THRUM_BUILD=source in front of the same command once, which compiles the tool from its source"
         ));
     }
     say(format_args!("thrum: compiling the tool of {version}, once"));
-    let package = release.from("package").unwrap_or_default();
-    let source = release.source(Path::new(&package))?;
+    // The crate has the engine's source and no more, or a registry would not take it.
+    let source = release.folder.join(TOOL_SOURCE);
+    release.fetch(TOOL_SOURCE, &source, untar)?;
     let built = release.folder.join("built/tool");
     let mut cargo = Command::new("cargo");
     cargo
         .args(["build", "--release", "--locked", "--package", "thrum-cli"])
         .arg("--target-dir")
         .arg(&built)
-        .current_dir(source);
+        .current_dir(&source);
     let done = cargo.status();
     let done = done.map_err(|why| format!("could not start cargo: {why}"))?;
     if !done.success() {
@@ -110,8 +132,9 @@ fn fetch(release: &Release, place: &Path) -> Result<()> {
             .map_err(|why| release.unwritten(&why))?;
         Ok(whole)
     })?;
-    // It is large, and the tool is all that is wanted of it.
+    // Both are large, and the tool is all that is wanted of them.
     let _deleted = fs::remove_dir_all(built);
+    let _deleted = fs::remove_dir_all(source);
     Ok(())
 }
 
@@ -129,26 +152,48 @@ fn untar(archive: &Path, folder: &Path) -> Result<()> {
     Err(format!("could not unpack the download: {why}"))
 }
 
-/// The folder that says which engine the game around a directory uses: the one with its lock file, or
-/// the game's own while it has none.
-fn game(directory: &Path) -> Option<PathBuf> {
+/// The folders that say which engine the game around a directory uses.
+struct Game {
+    package: PathBuf,
+    /// The one with its lock file, or the game's own while it has none.
+    locked: PathBuf,
+}
+
+fn game(directory: &Path) -> Option<Game> {
     let mut folders = directory.ancestors();
     let package = folders.find(|folder| folder.join("Cargo.toml").is_file())?;
     let locked = package.ancestors().find(|folder| entry(folder).is_some());
     let manifest = fs::read_to_string(package.join("Cargo.toml")).unwrap_or_default();
     let names_it = manifest.lines().any(|line| line.starts_with("thrum"));
-    locked.or(names_it.then_some(package)).map(Path::to_owned)
+    Some(Game {
+        package: package.to_owned(),
+        locked: locked.or(names_it.then_some(package))?.to_owned(),
+    })
+}
+
+/// The one version that a game's line allows, as in `thrum-engine = "=0.2.0"`. A line that allows several
+/// leaves the choice to the lock file.
+fn named(game: &Game) -> Option<String> {
+    [&game.package, &game.locked]
+        .into_iter()
+        .find_map(|folder| {
+            let manifest = fs::read_to_string(folder.join("Cargo.toml")).ok()?;
+            let tables = ["dependencies", "workspace.dependencies"];
+            let line = tables.into_iter().find_map(|table| {
+                [ENGINE, "thrum"].into_iter().find_map(|name| {
+                    let whole = setting(&manifest, table, name);
+                    whole.or_else(|| setting(&manifest, &format!("{table}.{name}"), "version"))
+                })
+            })?;
+            Some(line.trim().strip_prefix('=')?.trim().to_owned())
+        })
 }
 
 /// What the lock file in a folder says of the engine: the lines of its entry.
 fn entry(folder: &Path) -> Option<String> {
     let lock = fs::read_to_string(folder.join("Cargo.lock")).ok()?;
     let mut packages = lock.split("[[package]]");
-    let engine = packages.find(|package| {
-        package
-            .lines()
-            .any(|line| line == "name = \"thrum-engine\"")
-    });
+    let engine = packages.find(|package| value(package, "name") == Some(ENGINE));
     engine.map(str::to_owned)
 }
 
@@ -178,29 +223,61 @@ fn locked(game: &Path) -> Result<Option<String>> {
     })
 }
 
-/// Have Cargo find the engine that a package names, and keep what the crate says of it. Where there is
-/// `another` to use instead, Cargo says nothing and does not try for ten seconds without a network.
-fn ask(package: &Path, home: &Path, another: bool) -> Result<Release> {
-    let mut cargo = Command::new("cargo");
-    cargo
-        .args(["metadata", "--format-version", "1"])
-        .current_dir(package)
-        .stdin(Stdio::null());
-    if another {
-        cargo.env("CARGO_NET_RETRY", "0");
-    } else {
-        // rustup may be bringing a missing Rust first, which takes a while.
-        cargo.stderr(Stdio::inherit());
+/// How Cargo is asked.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    /// First for what this computer has, and only then with the network.
+    Here,
+    /// Another engine will do, so Cargo says nothing and does not try for ten seconds.
+    Another,
+    /// Nothing else will do.
+    Network,
+}
+
+/// Have Cargo find the engine that a package names, and keep what the crate says of it.
+fn ask(package: &Path, home: &Path, how: Ask) -> Result<Release> {
+    let metadata = || {
+        let mut cargo = Command::new("cargo");
+        cargo
+            .args(["metadata", "--format-version", "1"])
+            .current_dir(package)
+            .stdin(Stdio::null());
+        cargo
+    };
+    let run = |mut cargo: Command| {
+        let said = cargo.output();
+        said.map_err(|why| format!("could not start cargo: {why}"))
+    };
+    let mut said = None;
+    if how == Ask::Here {
+        // rustup may be bringing a missing Rust first, which takes a while and is worth saying. What
+        // Cargo says of a crate that is not here is not.
+        let mut version = Command::new("cargo");
+        version.arg("--version").current_dir(package);
+        version.stdout(Stdio::null()).stderr(Stdio::inherit());
+        let _brought = run(version);
+        let mut cargo = metadata();
+        cargo.arg("--offline");
+        said = Some(run(cargo)?).filter(|said| said.status.success());
     }
-    let said = cargo.output();
-    let said = said.map_err(|why| format!("could not start cargo: {why}"))?;
+    let said = if let Some(said) = said {
+        said
+    } else {
+        let mut cargo = metadata();
+        if how == Ask::Another {
+            cargo.env("CARGO_NET_RETRY", "0");
+        } else {
+            cargo.stderr(Stdio::inherit());
+        }
+        run(cargo)?
+    };
     if !said.status.success() {
         return Err("Cargo did not say which engine to use".to_owned());
     }
     let said = String::from_utf8_lossy(&said.stdout);
     // The packages say their version next, and what uses this one says where it is from.
     let manifest = said
-        .split_once("{\"name\":\"thrum-engine\",\"version\":")
+        .split_once(&format!("{{\"name\":{ENGINE:?},\"version\":"))
         .and_then(|(_, rest)| rest.split_once("\"manifest_path\":\""))
         .and_then(|(_, rest)| rest.split_once('"'))
         .map(|(path, _)| PathBuf::from(path.replace("\\\\", "\\")));
@@ -227,22 +304,36 @@ fn ask(package: &Path, home: &Path, another: bool) -> Result<Release> {
     Ok(release)
 }
 
+/// Whether somebody types `thrum new`.
+fn making() -> bool {
+    env::args().nth(1).is_some_and(|command| command == "new")
+}
+
 /// The newest version there is, for a new game. Without a network, or for a command that is about no
 /// game, it is the newest on this computer.
 fn newest(home: &Path) -> Result<Release> {
-    let making = env::args().nth(1).is_some_and(|command| command == "new");
     let here = match on_this_computer(home) {
-        Some(release) if !making => return Ok(release),
+        Some(release) if !making() => return Ok(release),
         here => here,
     };
     let folder = env::temp_dir().join(format!("thrum-newest-{}", std::process::id()));
-    let manifest = "[package]\nname = \"newest\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[workspace]\n\n[dependencies]\nthrum-engine = \"*\"\n";
+    let manifest = format!(
+        "[package]\nname = \"newest\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[workspace]\n\n[dependencies]\n{ENGINE} = \"*\"\n"
+    );
     let written = fs::create_dir_all(&folder)
         .and_then(|()| fs::write(folder.join("Cargo.toml"), manifest))
         .and_then(|()| fs::write(folder.join("lib.rs"), ""));
     let asked = written
         .map_err(|why| format!("could not write in {}: {why}", folder.display()))
-        .and_then(|()| ask(&folder, home, here.is_some()));
+        .and_then(|()| {
+            // What is on this computer may not be the newest.
+            let how = if here.is_some() {
+                Ask::Another
+            } else {
+                Ask::Network
+            };
+            ask(&folder, home, how)
+        });
     let _deleted = fs::remove_dir_all(folder);
     match (asked, here) {
         (Err(_), Some(release)) => Ok(release),

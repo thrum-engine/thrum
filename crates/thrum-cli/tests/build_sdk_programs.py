@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-SDK = (ROOT / "crates/thrum-cli/support/sdk-package.txt").read_text().strip()
+SDK = "thrum-game"
 PLAIN = {"sdk-fixture-dev-link": "THRUM_SDK_PLAIN", "sdk-fixture-serve-contract": "THRUM_SDK_SERVE"}
 DEV = {
     "sdk-fixture-dev-link-enabled": "THRUM_SDK_DEV",

@@ -1,4 +1,4 @@
-// The march attribution's arm (WP47.1), which only the view march sets: 1
+// The march attribution's arm, which only the view march sets: 1
 // constant lighting, 2 also no erosion reads, 3 also no density reads, 4 the
 // march skipped, 5 production with the formation bounds as empty-space
 // traversal. Every other entry point leaves it at production.

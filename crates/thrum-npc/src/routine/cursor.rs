@@ -104,9 +104,9 @@ impl<State> ActiveCrossing<State> {
     }
 }
 
-/// Extra per-frame state for WP11 steps (crossings, pick-up, hold-body, and subroutine-owned
+/// Extra per-frame state for the steps that need it (crossings, pick-up, hold-body, and subroutine-owned
 /// carried/held-body entities), stored sparsely so frames without it encode byte-for-byte
-/// identically to WP10.
+/// as before there were any.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrameExtra<State> {
     /// Active crossing or gate handling inside a route-following step.
@@ -159,7 +159,7 @@ pub struct FrameState<State> {
     pub step_state: State,
     /// Side step state for `StepKind::Alongside`.
     pub side: Option<Box<SideStack<State>>>,
-    /// Sparse WP11 frame state (active crossing/gate, pending carry/hold entity).
+    /// Sparse frame state (active crossing/gate, pending carry/hold entity).
     pub extra: Option<Box<FrameExtra<State>>>,
 }
 
@@ -786,7 +786,7 @@ impl<State: StateEncode> StateEncode for FrameState<State> {
         self.wants.encode(digest);
         self.step_state.encode(digest);
         let extra = self.extra.as_deref().filter(|e| !e.is_empty());
-        // Tags 0/1 match WP10 Option<SideStack> byte-for-byte when `extra` is empty.
+        // Tags 0/1 match an earlier Option<SideStack> byte-for-byte when `extra` is empty.
         match (self.side.as_deref(), extra) {
             (None, None) => 0_u8.encode(digest),
             (Some(side), None) => {
@@ -861,7 +861,7 @@ impl<State: StateEncode, Val: StateEncode> StateEncode for ActiveRoutine<State, 
         self.about.encode(digest);
         self.started_tick.encode(digest);
         let has_holds = self.carried.is_some() || self.held_body.is_some();
-        // Tags 0/1 match WP10 bool `rule_started` byte-for-byte when no carried/held_body and
+        // Tags 0/1 match an earlier bool `rule_started` byte-for-byte when no carried/held_body and
         // `!target_forgotten`; bits: 0 = rule_started, 1 = has_holds, 2 = target_forgotten.
         let tag = u8::from(self.rule_started)
             + if has_holds { 2 } else { 0 }

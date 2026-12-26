@@ -155,8 +155,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 pub(crate) struct Profile {
     pub(crate) active: bool,
     rows: Box<[AtomicU64]>,
-    /// Each rule's time and runs over the ticks since the host last took them, for frame costs.
-    call: Box<[(AtomicU64, AtomicU32)]>,
+    /// Each rule's time, runs and newborns over the ticks since the host last took them.
+    call: Box<[(AtomicU64, AtomicU32, AtomicU32)]>,
     call_ticks: AtomicU32,
     starting_scene: AtomicUsize,
     work: AtomicU64,
@@ -168,24 +168,25 @@ impl Profile {
             active: true,
             starting_scene: AtomicUsize::default(),
             rows: (0..slots).map(|_| AtomicU64::default()).collect(),
-            call: (0..slots)
-                .map(|_| (AtomicU64::default(), AtomicU32::default()))
-                .collect(),
+            call: (0..slots).map(|_| Default::default()).collect(),
             call_ticks: AtomicU32::default(),
             work: AtomicU64::default(),
         }
     }
 
-    /// Take each rule's time and runs over the ticks since the last take, and those ticks.
-    pub(crate) fn take_call(&self) -> (u32, Vec<(usize, u64, u32)>) {
+    /// Take what each rule did over the ticks since the last take, and count those ticks.
+    pub(crate) fn take_call(&self) -> (u32, Vec<late::Ran>) {
         let rules = self
             .call
             .iter()
             .enumerate()
-            .filter_map(|(index, (nanos, runs))| {
-                let runs = runs.swap(0, Relaxed);
-                let nanos = nanos.swap(0, Relaxed);
-                (runs > 0).then_some((index, nanos, runs))
+            // Most rules of a game wait for something, and a look costs less than an exchange.
+            .filter(|(_, (_, runs, _))| runs.load(Relaxed) > 0)
+            .map(|(index, (nanos, runs, spawned))| late::Ran {
+                index,
+                nanos: nanos.swap(0, Relaxed),
+                runs: runs.swap(0, Relaxed),
+                spawned: spawned.swap(0, Relaxed),
             })
             .collect();
         (self.call_ticks.swap(0, Relaxed), rules)
@@ -196,13 +197,16 @@ impl Profile {
         Instant::now()
     }
 
-    pub(crate) fn record(&self, index: usize, start: Instant) {
+    pub(crate) fn record(&self, index: usize, start: Instant, spawned: usize) {
         let nanos = self.clock().saturating_duration_since(start).as_nanos();
         let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
         self.rows[index].fetch_add(nanos, Relaxed);
-        let (call, runs) = &self.call[index];
+        let (call, runs, newborn) = &self.call[index];
         call.fetch_add(nanos, Relaxed);
         runs.fetch_add(1, Relaxed);
+        if spawned > 0 {
+            newborn.fetch_add(u32::try_from(spawned).unwrap_or(u32::MAX), Relaxed);
+        }
     }
 
     pub(crate) fn begin_tick(&self, scene: usize) {
@@ -340,18 +344,20 @@ impl LinkedAction {
 }
 
 pub use thrum_link::costs;
+pub(crate) mod late;
 #[cfg(feature = "play")]
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")),
     expect(dead_code, reason = "only a game with a picture is pointed at")
 )]
 pub(crate) mod pointing;
+pub(crate) mod seen;
 mod wire;
 #[cfg(all(feature = "play", target_os = "macos"))]
 pub(crate) use wire::PixelAsk;
 pub(crate) use wire::VERSION;
 
 pub(crate) use wire::{
-    Address, Connection, CostOperation, EntityWatch, Envelope, Group, Layers, PendingCodeReload,
-    PictureAsk, Pointed, Request, SceneValue,
+    Address, Connection, CostOperation, CostsAsked, EntityWatch, Envelope, Group, Layers,
+    PendingCodeReload, PictureAsk, Pointed, Request, SceneValue,
 };

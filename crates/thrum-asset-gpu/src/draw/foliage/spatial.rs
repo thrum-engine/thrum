@@ -1,5 +1,5 @@
 //! Bind-time prepared placements, conservative spatial group index and sparse per-view history
-//! for foliage and crown impostor staging (WP5).
+//! for foliage and crown impostor staging.
 
 use glam::Vec3;
 use thrum_render::contribution::ShadowBounds;

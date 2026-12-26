@@ -1669,13 +1669,13 @@ class LeaseCallerTests(unittest.TestCase):
 
     RECORD = SCRIPTS_DIR.parent / "tests/fixtures/platform-runtime-mac/lease-sites.json"
     OWN = {"background_launch.py", "check_background_windows.py", "test_background_launch.py"}
-    # The thirteen lease sites the WP9 design names, by script and call.
+    # The twelve lease sites the WP9 design names, by script and call.
     DESIGN_SITES = [
         ("scripts/apple_presentation.py", "native_entry"), ("scripts/game_sdk_proof.py", "native_entry"),
         ("scripts/game_ui.py", "native_entry"), ("scripts/game_ui.py", "native_entry"),
         ("scripts/mesh_stage_proof.py", "virtual_display"), ("scripts/ray_tracing_proof.py", "virtual_display"),
         ("scripts/sdk_crowd_match.py", "native_entry"), ("scripts/sdk_mcp.py", "native_entry"),
-        ("scripts/sdk_outside_game.py", "native_entry"), ("scripts/sdk_publish_ready.py", "native_entry"),
+        ("scripts/sdk_outside_game.py", "native_entry"),
         ("scripts/sdk_tools_page.py", "native_entry"), ("scripts/session_match.py", "native_entry"),
         ("scripts/showcase_frames.py", "virtual_display"),
     ]

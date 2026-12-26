@@ -159,6 +159,11 @@ pub(crate) fn quietly<O>(run: impl FnOnce() -> O) -> O {
     with_ear(Ear::Nobody, run)
 }
 
+/// Whether what runs here only repeats something that was heard before.
+pub(crate) fn is_quiet() -> bool {
+    EAR.with_borrow(|ear| matches!(ear, Ear::Nobody))
+}
+
 /// Run something, and keep what the game says in it from everybody else.
 #[cfg(feature = "play")]
 pub(crate) fn kept<O>(run: impl FnOnce() -> O) -> (O, Vec<Said>) {

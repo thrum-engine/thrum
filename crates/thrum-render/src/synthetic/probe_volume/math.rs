@@ -1,7 +1,7 @@
 //! Pure CPU probe-volume arithmetic: nested scrolling grids, octahedral mapping,
 //! eight-probe weighting, cascade blending, and deterministic ray schedules.
 //!
-//! Kept free of GPU types so WP2.1 proves the volume's arithmetic without a device
+//! Kept free of GPU types so tests prove the volume's arithmetic without a device
 //! and the WGSL shaders mirror the exact same equations.
 
 use bytemuck::{Pod, Zeroable};

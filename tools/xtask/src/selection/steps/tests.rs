@@ -315,6 +315,14 @@ fn windows_type_check_runs_on_macos_when_the_change_compiles_rust() {
 }
 
 #[test]
+fn the_engine_is_checked_for_the_iphone_by_check_all_alone() {
+    let rust = chosen(&["crates/thrum-core/src/lib.rs"]);
+    assert!(!rust.steps.runs_step_for(Step::CheckPhone, false));
+    let runs = rust.steps.runs_step_for(Step::CheckPhone, true);
+    assert_eq!(runs, cfg!(target_os = "macos"));
+}
+
+#[test]
 fn check_docs_compiles_the_book_only_for_a_change_to_what_its_examples_read() {
     for input in BOOK_INPUTS {
         assert!(root().join(input).exists(), "{input} is gone");

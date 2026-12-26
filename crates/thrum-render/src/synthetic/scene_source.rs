@@ -168,14 +168,16 @@ fn traced(
     source
 }
 
-/// Ask the lamps' maps how much of each lamp's light arrives.
+/// Ask the lamps' maps how much of each lamp's light arrives. A lamp behind the surface lights nothing, and is not
+/// asked about: `compose_translucent` asks about it after all for what light shines through.
 fn lamp_shadowed(source: &str, method: LampShadowMethod) -> String {
     let mut shadowed = source.to_owned();
     for (from, to) in [
         (
             "        let irradiance = local_irradiance(source,displacement,distance_squared);",
             "        let arrives = local_irradiance(source,displacement,distance_squared);
-        let irradiance = arrives*lamp_seen(select(lamp,256u,own),world_position,geometric_normal,arrives);",
+        let unasked = own || dot(n,l) <= 0.0;
+        let irradiance = arrives*lamp_seen(select(lamp,256u,unasked),world_position,geometric_normal,arrives);",
         ),
         (
             "n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>)",

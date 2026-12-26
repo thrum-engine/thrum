@@ -37,7 +37,7 @@ const MOST_KEPT: u64 = 64 * 1024 * 1024;
 /// The dependency tables of a manifest or of a target in it.
 const DEPENDENCIES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
-fn read_manifest(folder: &Path) -> Result<DocumentMut> {
+pub(crate) fn read_manifest(folder: &Path) -> Result<DocumentMut> {
     let path = folder.join("Cargo.toml");
     let text = fs::read_to_string(&path).map_err(|why| format!("{}: {why}", path.display()))?;
     text.parse()
@@ -56,16 +56,8 @@ fn workspace_of(game: &Path, manifest: &DocumentMut) -> Option<PathBuf> {
     Some(above.to_owned())
 }
 
-/// Every dependency a manifest names, with the name it is used by.
-fn dependencies(manifest: &mut DocumentMut) -> Vec<(String, &mut dyn TableLike)> {
-    fn of<'a>(table: &'a mut dyn TableLike, found: &mut Vec<(String, &'a mut dyn TableLike)>) {
-        for (name, item) in table.iter_mut() {
-            let name = name.get().to_owned();
-            if let Some(dependency) = item.as_table_like_mut() {
-                found.push((name, dependency));
-            }
-        }
-    }
+/// Every table of a manifest in which names lead to dependencies.
+pub(crate) fn dependency_tables(manifest: &mut DocumentMut) -> Vec<&mut dyn TableLike> {
     let mut found = Vec::new();
     for (key, item) in manifest.as_table_mut().iter_mut() {
         let key = key.get().to_owned();
@@ -73,37 +65,23 @@ fn dependencies(manifest: &mut DocumentMut) -> Vec<(String, &mut dyn TableLike)>
             continue;
         };
         match key.as_str() {
-            key if DEPENDENCIES.contains(&key) => of(table, &mut found),
+            key if DEPENDENCIES.contains(&key) => found.push(table),
             // Each registry, and each target, has a table of its own.
             "patch" => {
-                for (_, registry) in table.iter_mut() {
-                    if let Some(registry) = registry.as_table_like_mut() {
-                        of(registry, &mut found);
-                    }
-                }
+                let registries = table.iter_mut();
+                found.extend(registries.filter_map(|(_, item)| item.as_table_like_mut()));
             }
             "target" => {
-                for (_, target) in table.iter_mut() {
-                    for (key, item) in target
-                        .as_table_like_mut()
-                        .into_iter()
-                        .flat_map(|target| target.iter_mut())
-                    {
-                        if DEPENDENCIES.contains(&key.get())
-                            && let Some(table) = item.as_table_like_mut()
-                        {
-                            of(table, &mut found);
-                        }
-                    }
+                let targets = table.iter_mut();
+                for target in targets.filter_map(|(_, item)| item.as_table_like_mut()) {
+                    let tables = target.iter_mut();
+                    let tables = tables.filter(|(key, _)| DEPENDENCIES.contains(&key.get()));
+                    found.extend(tables.filter_map(|(_, item)| item.as_table_like_mut()));
                 }
             }
             "workspace" => {
-                if let Some(table) = table
-                    .get_mut("dependencies")
-                    .and_then(Item::as_table_like_mut)
-                {
-                    of(table, &mut found);
-                }
+                let shared = table.get_mut("dependencies");
+                found.extend(shared.and_then(Item::as_table_like_mut));
             }
             _ => {}
         }
@@ -111,8 +89,22 @@ fn dependencies(manifest: &mut DocumentMut) -> Vec<(String, &mut dyn TableLike)>
     found
 }
 
+/// Every dependency a manifest names, with the name it is used by.
+fn dependencies(manifest: &mut DocumentMut) -> impl Iterator<Item = (String, &mut Item)> {
+    let tables = dependency_tables(manifest).into_iter();
+    tables
+        .flat_map(|table| table.iter_mut())
+        .map(|(name, item)| (name.get().to_owned(), item))
+}
+
+/// The package that a dependency leads to, which its table names where that is another name.
+pub(crate) fn package_of<'a>(name: &'a str, dependency: &'a Item) -> &'a str {
+    let named = dependency.get("package").and_then(Item::as_str);
+    named.unwrap_or(name)
+}
+
 /// Where a path written in the manifest of `folder` leads, without asking the disk.
-fn lead(folder: &Path, path: &str) -> PathBuf {
+pub(crate) fn lead(folder: &Path, path: &str) -> PathBuf {
     let mut whole = folder.to_owned();
     for part in Path::new(path).components() {
         match part {
@@ -134,7 +126,6 @@ fn name_in(folder: &Path, file: &Path) -> Option<String> {
 /// The packages in the game's own folder that it is built from, such as its rules.
 fn own_packages(game: &Path, manifest: &mut DocumentMut) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = dependencies(manifest)
-        .iter()
         .filter_map(|(_, dependency)| dependency.get("path")?.as_str())
         .map(|path| lead(game, path))
         .filter(|folder| folder != game && folder.starts_with(game))
@@ -468,55 +459,47 @@ fn lead_as_before(manifest: &mut DocumentMut, from: &Path, copy: &Path) {
             continue;
         }
         let whole = lead(from, path);
-        dependency.insert("path", value(whole.to_string_lossy().into_owned()));
+        dependency["path"] = value(whole.to_string_lossy().into_owned());
     }
 }
 
 /// Give a manifest the engine that `current` names, with its patches. Says whether it had another.
 fn same_engine(manifest: &mut DocumentMut, current: &mut DocumentMut) -> bool {
     const PINS: [&str; 6] = ["git", "rev", "branch", "tag", "path", "version"];
-    let is_engine = |name: &str, dependency: &dyn TableLike| {
-        dependency
-            .get("package")
-            .and_then(Item::as_str)
-            .unwrap_or(name)
-            == source::SDK
+    let text = |item: Option<&Item>| item.map(|item| item.to_string().trim().to_owned());
+    let pins = |dependency: &Item| match dependency.as_table_like() {
+        Some(table) => PINS.map(|pin| text(table.get(pin))),
+        // A version alone.
+        None => PINS.map(|pin| text((pin == "version").then_some(dependency))),
     };
-    let pins = |dependency: &dyn TableLike| {
-        PINS.map(|pin| {
-            dependency
-                .get(pin)
-                .map(|item| item.to_string().trim().to_owned())
-        })
-    };
-    let engine = dependencies(current)
-        .into_iter()
-        .find(|(name, dependency)| {
-            is_engine(name, *dependency) && dependency.get("workspace").is_none()
-        })
-        .map(|(_, dependency)| {
-            (
-                pins(dependency),
-                PINS.map(|pin| dependency.get(pin).cloned()),
-            )
-        });
-    let Some((named, items)) = engine else {
+    let engine = dependencies(current).find_map(|(name, dependency)| {
+        let package = package_of(&name, dependency).to_owned();
+        let is_engine = package == source::SDK || package == source::GAME_CRATE;
+        (is_engine && dependency.get("workspace").is_none())
+            .then(|| (package, pins(dependency), dependency.clone()))
+    });
+    let Some((engine, named, current_line)) = engine else {
         return false;
     };
     let mut moved = false;
     for (name, dependency) in dependencies(manifest) {
-        if !is_engine(&name, dependency)
+        if package_of(&name, dependency) != engine
             || dependency.get("workspace").is_some()
             || pins(dependency) == named
         {
             continue;
         }
         moved = true;
-        for (pin, item) in PINS.iter().zip(&items) {
-            match item {
-                Some(item) => drop(dependency.insert(pin, item.clone())),
-                None => drop(dependency.remove(pin)),
+        match (dependency.as_table_like_mut(), current_line.as_table_like()) {
+            (Some(table), Some(current)) => {
+                for pin in PINS {
+                    match current.get(pin) {
+                        Some(item) => drop(table.insert(pin, item.clone())),
+                        None => drop(table.remove(pin)),
+                    }
+                }
             }
+            _ => *dependency = current_line.clone(),
         }
     }
     if moved {

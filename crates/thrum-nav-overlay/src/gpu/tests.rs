@@ -1,6 +1,6 @@
 use wgpu::naga;
 
-use super::{OverlayParams, SHADER, fill_layout, line_layout, solid_layout};
+use super::{MARKS, MESH, OverlayParams, SHADER, chunk, fill_layout, line_layout, solid_layout};
 use crate::batch::{FillVertex, LineInstance, TileHeader};
 use crate::solid::SolidVertex;
 
@@ -98,4 +98,16 @@ fn vertex_layouts_cover_their_records() {
         ]
         .map(|offset| offset as u64)
     );
+}
+
+#[test]
+fn the_marks_of_a_picture_go_whole_and_other_parts_a_piece_at_a_time() {
+    let budget = crate::OverlayStyle::default().upload_budget;
+    // The outlines of four thousand balls.
+    let marks = 4000 * 60 * size_of::<LineInstance>() as u64;
+    assert!(marks > budget);
+    assert_eq!(chunk(MARKS, marks, budget), marks);
+    assert_eq!(chunk(MARKS, marks, 0), marks);
+    assert_eq!(chunk(MESH, marks, budget), budget);
+    assert_eq!(chunk(MESH, 8, budget), 8);
 }

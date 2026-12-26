@@ -673,7 +673,7 @@ pub(in crate::draw) struct BoundImpostorBatch {
     secondary_instances: Vec<wgpu::Buffer>,
     view_table: Arc<CrownViewTable>,
     plants: Vec<FoliageInstance>,
-    /// Prepared placements, spatial index, sparse history and buffer dirty-check state (WP5).
+    /// Prepared placements, spatial index, sparse history and buffer dirty-check state.
     stage: RefCell<super::stage_state::ImpostorStageState>,
     rest_bounds: Option<ShadowBounds>,
     max_proj_px: f32,
@@ -688,7 +688,7 @@ pub(in crate::draw) struct BoundImpostorBatch {
     /// Plants still in view that stopped drawing this frame while at least half drawn.
     main_whole_drops: Cell<u32>,
     /// Sun casters this frame's main Sun layers drew undissolved where the geometry tier's own
-    /// layer rule also casts the plant: a double cast, zero by construction (WP20 audit).
+    /// layer rule also casts the plant: a double cast, zero by construction.
     sun_double_casts: Cell<u64>,
     shadow_count: Cell<u32>,
     /// Geometry batches over these same plants hand their coarse Sun layers to this batch.

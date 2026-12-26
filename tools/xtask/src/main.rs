@@ -207,6 +207,29 @@ pub(crate) fn check_windows() -> TaskResult {
     Err("the Windows type-check runs on macOS; this host compiles the workspace off Apple".into())
 }
 
+/// The engine as a game on the iPhone simulator has it, while it is made and for its players.
+/// `./dev check` compiles neither, so a fault in either showed only when somebody made a release.
+pub(crate) fn check_phone() -> TaskResult {
+    for features in [
+        "multiplayer,play,ui,sound,outdoors,dev",
+        "multiplayer,play,ui,sound,outdoors",
+    ] {
+        cargo(&[
+            "check",
+            "--locked",
+            "--offline",
+            "--package",
+            "thrum-game",
+            "--no-default-features",
+            "--features",
+            features,
+            "--target",
+            "aarch64-apple-ios-sim",
+        ])?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check_web() -> TaskResult {
     for lint in WEB_LINT {
         let mut args = vec![
@@ -513,6 +536,7 @@ fn dispatch() -> Result<u8, Box<dyn Error>> {
         },
         "check-web" => check_web()?,
         "check-windows" => check_windows()?,
+        "check-phone" => check_phone()?,
         #[cfg(target_os = "macos")]
         "cross-target-env" => {
             let (dir, vars) = cross_target::prepared()?;

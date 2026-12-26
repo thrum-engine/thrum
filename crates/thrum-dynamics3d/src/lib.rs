@@ -1,7 +1,7 @@
 //! Rigid bodies in 3D, stepped in the portable rules profile so that every device that
 //! steps the same bodies from the same inputs gets the same result, tick for tick.
 //!
-//! This is the kernel `DYNAMICS-3D` selected from WP1's solver trial: a soft-constraint
+//! This is the kernel that won a trial of solvers: a soft-constraint
 //! solver with sub-steps after Box2D 3's soft step, written over `SIM-3D`'s shapes,
 //! local-frame contact manifolds and `FixedLevel` primitives. Every operation on a body's
 //! state is one the profile allows (add, subtract, multiply, divide and square root, each

@@ -18,7 +18,7 @@ impl Drop for Release {
 
 const TOOL: &str = "tool.tar.xz";
 /// What the shell is told to say.
-const SAYS: &str = "echo \"$THRUM_LAUNCHER: $*\"";
+const SAYS: &str = "echo \"$THRUM_LAUNCHER: $*${SAYS_BEFORE:+ before=$THRUM_MOVED_FROM}\"";
 
 impl Release {
     /// Version 0.2.0, whose tool is in the folder `downloads`, and a game that is locked to it.
@@ -170,11 +170,50 @@ fn a_download_that_is_damaged_or_missing_leaves_nothing() {
 }
 
 #[test]
+fn a_computer_without_a_tool_compiles_it_when_somebody_asks() {
+    if cfg!(windows) {
+        return;
+    }
+    let release = Release::new("compiles");
+    // What is packed as the tool stands for its source here: this release has no tool for any computer.
+    let known = release.0.join("home/0.2.0/release.txt");
+    let says = fs::read_to_string(&known).expect("the release");
+    let (engine, part) = says.split_once("part tool-").expect("its tool");
+    let (_, rest) = part.split_once(' ').expect("its size");
+    fs::write(&known, format!("{engine}part tool-source {rest}")).expect("name the source");
+    let path = cargo(
+        &release,
+        "[ \"$1\" = build ] && [ -e thrum ] || exit 1\nmkdir -p \"$7/release\"\nprintf '#!/bin/sh\\necho \"$*\"\\n' > \"$7/release/thrum\"\nchmod +x \"$7/release/thrum\"",
+    );
+    let said = release
+        .thrum()
+        .env("PATH", &path)
+        .output()
+        .expect("start thrum");
+    let said = String::from_utf8(said.stderr).expect("text");
+    assert!(said.contains("0.2.0 does not come compiled for"), "{said}");
+    let mut asked = release.thrum();
+    asked.env("PATH", &path).env("THRUM_BUILD", "source");
+    let said = String::from_utf8(run(&mut asked).stdout).expect("text");
+    assert!(said.contains("check --strict"), "{said}");
+    // The tool is all that stays of it, and the next command starts it.
+    for folder in ["tool-source", "built/tool"] {
+        assert!(
+            !release.0.join("home/0.2.0").join(folder).exists(),
+            "{folder}"
+        );
+    }
+    fs::remove_dir_all(release.0.join("downloads")).expect("take the downloads away");
+    run(&mut release.thrum());
+}
+
+#[test]
 fn an_engine_from_git_or_a_checkout_has_a_tool_of_its_own() {
     if cfg!(windows) {
         return;
     }
     let release = Release::new("git");
+    run(&mut release.thrum());
     let lock = |source: &str| {
         let text = format!("[[package]]\nname = \"thrum-engine\"\nversion = \"0.2.0\"\n{source}");
         release.write("game/Cargo.lock", &text);
@@ -189,6 +228,15 @@ fn an_engine_from_git_or_a_checkout_has_a_tool_of_its_own() {
         said.contains("--path <checkout>/crates/thrum-cli"),
         "{said}"
     );
+    // A new game beside it is of the newest version all the same, which is the one here for a Cargo that finds none.
+    release.write("game/new", "echo \"made $1\"\n");
+    let mut made = Command::new(release.0.join("thrum"));
+    made.args(["new", "starboard"])
+        .current_dir(release.0.join("game"))
+        .env("THRUM_HOME", release.0.join("home"))
+        .env("PATH", cargo(&release, "exit 1"));
+    let said = String::from_utf8(run(&mut made).stdout).expect("text");
+    assert_eq!(said, "made starboard\n");
 }
 
 #[test]
@@ -227,4 +275,89 @@ fn a_game_that_no_version_was_chosen_for_asks_cargo() {
         .find_map(|line| line.strip_prefix("package "))
         .expect("a folder");
     assert!(Path::new(package).join("release.txt").is_file(), "{from}");
+}
+
+/// A Cargo that writes down what it is asked and then does as the lines say.
+fn cargo(release: &Release, lines: &str) -> String {
+    fs::create_dir_all(release.0.join("bin")).expect("make a folder");
+    let script = format!("#!/bin/sh\necho \"$*\" >> ../asked.txt\n{lines}\n");
+    release.write("bin/cargo", &script);
+    let mut mode = Command::new("chmod");
+    run(mode.arg("+x").arg(release.0.join("bin/cargo")));
+    format!("{}:/usr/bin:/bin", release.0.join("bin").display())
+}
+
+#[test]
+fn a_game_whose_line_changed_starts_the_tool_of_that_version() {
+    if cfg!(windows) {
+        return;
+    }
+    let release = Release::new("moves");
+    for folder in ["home/0.2.0/tool", "home/0.3.0/tool", "crate"] {
+        fs::create_dir_all(release.0.join(folder)).expect("make a folder");
+    }
+    release.write("home/0.2.0/release.txt", "engine 0.2.0\n");
+    release.write("crate/release.txt", "engine 0.3.0\n");
+    for version in ["0.2.0", "0.3.0"] {
+        let tool = release.0.join("home").join(version).join("tool/thrum");
+        run(Command::new("ln").args(["-s", "/bin/sh"]).arg(tool));
+    }
+    let found = format!(
+        "{{\"packages\":[{{\"name\":\"thrum-engine\",\"version\":\"0.3.0\",\"manifest_path\":\"{}/crate/Cargo.toml\"}}]}}",
+        release.0.display()
+    );
+    release.write("found.json", &found);
+    let path = cargo(&release, "[ \"$1\" = --version ] || cat ../found.json");
+    // The tool says what it was told of the version before.
+    let told = |line: &str| {
+        let manifest = format!("[package]\nname = \"game\"\n\n[dependencies]\n{line}\n");
+        release.write("game/Cargo.toml", &manifest);
+        release.write("asked.txt", "");
+        let mut thrum = release.thrum();
+        thrum.env("PATH", &path).env("SAYS_BEFORE", "1");
+        let out = run(&mut thrum).stdout;
+        let asked = fs::read_to_string(release.0.join("asked.txt")).expect("what was asked");
+        let out = String::from_utf8(out).expect("text");
+        (
+            out.trim().rsplit(' ').next().unwrap_or_default().to_owned(),
+            !asked.is_empty(),
+        )
+    };
+    let same = ("before=".to_owned(), false);
+    let moved = ("before=0.2.0".to_owned(), true);
+    assert_eq!(told("thrum-engine = \"=0.2.0\""), same);
+    assert_eq!(told("thrum-engine = \"=0.3.0\""), moved);
+    assert_eq!(
+        told("thrum-engine = { version = \"=0.3.0\", features = [] }"),
+        moved
+    );
+    // A line that allows several versions leaves the choice to the lock file.
+    assert_eq!(told("thrum-engine = \"0.2\""), same);
+}
+
+#[test]
+fn cargo_is_asked_for_what_is_here_before_the_network() {
+    if cfg!(windows) {
+        return;
+    }
+    let release = Release::new("offline");
+    fs::remove_dir_all(release.0.join("home/0.2.0")).expect("know nothing");
+    // A Cargo that has nothing here and finds nothing outside.
+    let path = cargo(&release, "exit 1");
+    let said = release
+        .thrum()
+        .env("PATH", path)
+        .output()
+        .expect("start thrum");
+    assert!(!said.status.success());
+    let said = String::from_utf8(said.stderr).expect("text");
+    assert!(
+        said.contains("Cargo did not say which engine to use"),
+        "{said}"
+    );
+    let asked = fs::read_to_string(release.0.join("asked.txt")).expect("what Cargo was asked");
+    assert_eq!(
+        asked,
+        "--version\nmetadata --format-version 1 --offline\nmetadata --format-version 1\n"
+    );
 }

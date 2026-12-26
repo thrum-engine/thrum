@@ -286,7 +286,7 @@ pub(super) struct Input {
     pause: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pause_by: Option<RecordedPlayer>,
-    // Pause requests in the order admitted (GAME-SDK WP114).
+    // Pause requests in the order admitted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pauses: Vec<(RecordedPlayer, RecordedPause)>,
     roster: Vec<RosterChange>,

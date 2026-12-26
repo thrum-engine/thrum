@@ -172,7 +172,7 @@ fn fill_bricks(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocatio
 // Each filled brick's occupancy: a bit for each of its 4 x 4 x 4 blocks of two
 // voxels a side, set where any node of the block holds a key above zero. A
 // trilinear read inside a clear block is zero at every key, so the view march
-// skips it (WP47). The masks follow the page tables in the view buffer, whose
+// skips it. The masks follow the page tables in the view buffer, whose
 // word the job header's second word gives.
 @group(0) @binding(6) var<storage, read_write> occupancy: array<u32>;
 var<workgroup> occupied: array<atomic<u32>, 2>;

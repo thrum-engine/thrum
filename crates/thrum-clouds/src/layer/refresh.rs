@@ -1,4 +1,4 @@
-//! Cycle-span refresh decision for sparse sky updates (WP50 and WP51).
+//! Cycle-span refresh decision for sparse sky updates.
 //!
 //! At refresh stride `s`, off-phase sky texels can be up to `s² − 1` committed
 //! submissions old. Global weather changes (weather time, coverage, cloud type)

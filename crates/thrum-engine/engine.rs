@@ -20,7 +20,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use super::release::{Release, Result, lines, say};
+use super::{
+    licences,
+    release::{Release, Result, lines, say, setting},
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -120,13 +123,8 @@ impl Fit {
 
     /// What a set for it is called, on a computer and among the downloads.
     pub(crate) fn name(&self) -> String {
-        let kind = match self.stage {
-            Stage::Making => "dev",
-            Stage::Shipping => "ship",
-            Stage::ShippingFlat => "ship-flat",
-        };
         let abort = if self.aborts() { "-abort" } else { "" };
-        format!("{}-{kind}{abort}", self.target)
+        format!("{}{abort}", name(&self.target, self.stage))
     }
 
     /// The folder Cargo compiles in. An engine without the 3D renderer has one to itself: the option that
@@ -184,6 +182,16 @@ impl Fit {
 /// need. `.cargo/config.toml` says the same for this repository's own pages.
 pub(crate) const PAGE_FLAG: &str = "-Ctarget-feature=+simd128";
 
+/// What a set is called whose panics unwind.
+pub(crate) fn name(target: &str, stage: Stage) -> String {
+    let kind = match stage {
+        Stage::Making => "dev",
+        Stage::Shipping => "ship",
+        Stage::ShippingFlat => "ship-flat",
+    };
+    format!("{target}-{kind}")
+}
+
 /// What a compiler says about itself.
 pub(crate) fn identity(compiler: &OsStr) -> Result<String> {
     let said = Command::new(compiler).arg("-vV").output();
@@ -218,35 +226,6 @@ pub(crate) fn configurations(
             let file = folder.join(name);
             Some((file.clone(), fs::read_to_string(file).ok()?))
         })
-    })
-}
-
-/// A setting in a TOML file: `key` of `table`, each on a line of its own as people write them, or
-/// in a table on one line. Its value is a string, a number or yes or no. Anything unusual reads as
-/// absent.
-pub(crate) fn setting(text: &str, table: &str, key: &str) -> Option<String> {
-    fn read(line: &str, table: &str, wanted: &str) -> Option<String> {
-        let (name, value) = line.split_once('=')?;
-        let (name, value) = (format!("{table}{}", name.trim()), value.trim());
-        if let Some(inside) = value.strip_prefix('{') {
-            let mut parts = inside.trim_end_matches('}').split(',');
-            return parts.find_map(|part| read(part, &format!("{name}."), wanted));
-        }
-        let value = match value.chars().next()? {
-            quote @ ('"' | '\'') => value[1..].split(quote).next().unwrap_or_default(),
-            bare if bare.is_ascii_alphanumeric() => value.split([' ', '#']).next()?,
-            _ => return None,
-        };
-        (name == wanted).then(|| value.to_owned())
-    }
-    let (wanted, mut table) = (format!("{table}.{key}"), String::new());
-    text.lines().map(str::trim).find_map(|line| {
-        let Some(name) = line.strip_prefix('[') else {
-            return read(line, &table, &wanted);
-        };
-        let name = name.split(']').next().unwrap_or_default();
-        table = format!("{}.", name.trim());
-        None
     })
 }
 
@@ -445,7 +424,9 @@ impl Checkout {
         for input in self.inputs(&crates.packages).map_err(failed)? {
             about.push(format!("source {}", input.display()));
         }
-        let set = Set::make(sets, &front, &crates, sound.as_deref(), &about);
+        let licences = licences::of_an_engine(VERSION, fit.rust(), &self.root, &crates.folders);
+        let licences = licences.map_err(failed)?;
+        let set = Set::make(sets, &front, &crates, sound.as_deref(), &licences, &about);
         set.map_err(|why| {
             let sets = sets.display();
             format!("could not put the compiled engine in {sets}: {why}")
@@ -512,6 +493,15 @@ impl Checkout {
     /// Put the module that mixes a page's sound in a folder, with the scripts that load it. It runs
     /// apart from the game, on the browser's sound thread. `target` is where Cargo compiles it.
     pub(crate) fn sound(&self, fit: &Fit, target: &Path, folder: &Path) -> Result<()> {
+        // It is a program for players in either kind of page. Cargo keeps its crates with those of a shipping
+        // engine and does not know the options, so they have to be the same.
+        let fit = &Fit {
+            stage: match fit.stage {
+                Stage::Making => Stage::Shipping,
+                ships => ships,
+            },
+            ..fit.clone()
+        };
         let library = ["rustc", "--package", "thrum-audio", "--lib"];
         let options = ["--crate-type", "cdylib", "--features", "mix-module"];
         let profile = ["--profile", "game-ship"];
@@ -712,6 +702,8 @@ struct Crates {
     libraries: BTreeSet<(PathBuf, String)>,
     /// The folders of the packages that are part of the checkout.
     packages: BTreeSet<PathBuf>,
+    /// The folders of all packages whose code is in the engine, other people's too.
+    folders: BTreeSet<PathBuf>,
 }
 
 /// The value of a key that holds text, in one of Cargo's messages.
@@ -761,9 +753,10 @@ impl Crates {
                 continue;
             }
             let package = value(line, "package_id").unwrap_or_default();
+            let manifest = PathBuf::from(value(line, "manifest_path").unwrap_or_default());
+            let folder = manifest.parent();
             if package.starts_with("path+")
-                && let Some(manifest) = value(line, "manifest_path")
-                && let Some(folder) = Path::new(&manifest).parent()
+                && let Some(folder) = folder
             {
                 self.packages.insert(folder.to_owned());
             }
@@ -778,6 +771,12 @@ impl Crates {
                 .iter()
                 .find(|file| file.extension() == Some("rmeta".as_ref()));
             let marked = marked.and_then(|file| file.file_stem()?.to_str());
+            if marked.is_some()
+                && !macros
+                && let Some(folder) = folder
+            {
+                self.folders.insert(folder.to_owned());
+            }
             for file in &files {
                 let extension = file.extension().and_then(OsStr::to_str).unwrap_or_default();
                 let own = file.file_stem().and_then(OsStr::to_str).unwrap_or_default();
@@ -821,13 +820,14 @@ pub(crate) const CONTENTS: &str = "set.txt";
 const MADE: &str = "made";
 
 impl Set {
-    /// Put a finished build in a folder named after what is in it. `about` is what the set will say of
-    /// itself.
+    /// Put a finished build in a folder named after what is in it. `licences` goes with it, and `about` is
+    /// what the set will say of itself.
     fn make(
         sets: &Path,
         front: &str,
         crates: &Crates,
         sound: Option<&Path>,
+        licences: &str,
         about: &[String],
     ) -> io::Result<Self> {
         let mut hash = DefaultHasher::new();
@@ -848,6 +848,7 @@ impl Set {
         for file in &sounds {
             fs::read(file)?.hash(&mut hash);
         }
+        licences.hash(&mut hash);
         let mark = format!("{:016x}", hash.finish());
         let set = Self {
             folder: sets.join(&mark),
@@ -875,6 +876,7 @@ impl Set {
             fs::create_dir_all(&folder)?;
             fs::copy(&file, folder.join(file.file_name().unwrap_or_default()))?;
         }
+        fs::write(staged.join(licences::FILE), licences)?;
         let mut said = format!("engine {VERSION}\n").into_bytes();
         for line in about {
             writeln!(said, "{line}")?;
@@ -1083,4 +1085,39 @@ fn free(folder: &Path) -> Option<u64> {
         .parse::<u64>()
         .ok()?
         .checked_mul(1024)
+}
+
+/// The folder of the engine's source, here and in the crate.
+const ENGINE_SOURCE: &str = "source";
+/// Cargo packs no folder that holds a file of its name, so the crate has the engine's own under this.
+const PACKED_MANIFEST: &str = "Cargo.toml.in";
+
+impl Release {
+    /// The engine's source, from the crate. It is there to be read as well as compiled.
+    pub(crate) fn source(&self, package: &Path) -> Result<PathBuf> {
+        let place = self.folder.join(ENGINE_SOURCE);
+        self.bring(ENGINE_SOURCE, &place, |incoming| {
+            let whole = incoming.join("whole");
+            copy(&package.join(ENGINE_SOURCE), &whole).map_err(|why| self.unwritten(&why))?;
+            Ok(whole)
+        })?;
+        Ok(place)
+    }
+}
+
+/// Copy the source out of the crate, with the names Cargo gives its own files.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_dir() {
+            copy(&entry.path(), &to.join(name))?;
+        } else if name == PACKED_MANIFEST {
+            fs::copy(entry.path(), to.join("Cargo.toml"))?;
+        } else {
+            fs::copy(entry.path(), to.join(name))?;
+        }
+    }
+    Ok(())
 }

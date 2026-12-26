@@ -1,12 +1,37 @@
 # Thrum SDK changes
 
+## Unreleased
+
+The engine arrives compiled, for the Mac, Chrome and the iPhone, and a game moves to another version by one line. The book,
+which `thrum docs` prints, teaches what is in it.
+
+<!-- No release has the rest of this section. It tells games that named a commit, before there was a version, what to change. -->
+
+- `cargo install thrum-cli` brings a small `thrum` that starts the tool of the version a game names. `thrum-engine = "=0.2.0"` in
+  `Cargo.toml` names it: change the number and run any `thrum` command to move, and change it back to go back. The versions
+  stay side by side, and what you used once works offline. See
+  [move to another version](../../book/install.md#move-to-another-version).
+- `thrum get` lists the versions you have and what is missing, `thrum get web ios` fetches the engines for Chrome and the
+  iPhone before you travel, and `thrum get --remove 0.2.0` deletes a version. `thrum docs changes` prints what is new in each.
+- `thrum export` writes `licences.txt` into the game: the notices of everybody whose work is in it, the engine's and your own
+  crates'. Leave it there.
+- A page of a 3D game no longer names a folder of the Mac it was exported on. The module that mixes its sound did.
+- A page can use `js-sys`, `web-sys` and `wasm-bindgen` itself, or a crate that does. The first export of such a page
+  compiles the engine with the game. `thrum run --web` and `thrum export --web` need no `wasm-bindgen` beside them.
 - `thrum run` opens the local tools page on F1 in the Mac window and in Chrome.
   Use `thrum tools` from the game's folder or bind a different key with `Game::dev_key`.
   Inspect live and recent committed entity fields, sort a prefab's table, edit a running world,
   and tune the game's shared and local settings alongside its tick and frame profiles.
-
-## Unreleased
-
+- "It just hitched" has an answer afterwards. A game that a tool is attached to remembers the last five minutes of its
+  pictures, and `frame_costs` with `{"operation": "late"}` lists the worst with the rule, frame function, load, shader or
+  crowd that held each up and the tick to go to. The tools page lists them under Profile. A cost report holds the eight
+  longest passes and rules, and all of them with `all`. See [find out why it hitched](../../book/why.md#find-out-why-it-hitched).
+- A game with a high `Game::max_entities`, such as 32,768, goes on where it was after a saved change, and `time` goes to any tick
+  of it. It began again before, and refused each tick with "authority byte limit exceeded".
+- What is solid can be seen over the running game, in 2D and 3D: `picture` with `show` of `["solid"]`, or **Solid things** on
+  the tools page. It draws every collider, sensor and piece of level by what it does and names its layer, with the rays and
+  searches of the last tick and what they met. `sketch::line` and the others add a mark of your own from a rule or a frame
+  function. See [see what is solid](../../book/tools.md#see-what-is-solid).
 - A place made in Blender is a place in the game. `scene.level(art::VILLAGE, WALLS)` brings in `village.level.glb` with
   its houses, lamps, marks and cameras, `spawns` and `property` say which objects are prefabs and what their custom
   properties set, and a save of the file changes in the running game what changed in it. See
@@ -99,7 +124,7 @@
   lines and bullet holes in a 3D scene, from a place or a point of a model. A 3D sound takes the same places. See
   [make a 3D game feel good](../../book/feel.md#show-a-burst-a-stream-and-a-flash-of-light).
   `LightLook3d::entity` is now an `Option`, and is `None` for a flash. `Look::gives_way` has a `Particles` part.
-- A game names one crate, `thrum`, by a Git revision or by a checkout's path. It has no features, no wgpu patches and no
+- A game names one crate, by a version, a Git revision or a checkout's path. It has no features, no wgpu patches and no
   `[[bin]] required-features`, and the engine is compiled once for every game on a Mac. In the game's `Cargo.toml`, keep
   one line: `thrum-engine = { git = "...", rev = "..." }`. See [the manifest chapter](../../book/manifest.md).
 - `thrum run --log warn` prints what the engine and wgpu log.
@@ -216,11 +241,6 @@
 - `Transform3d` gains `follow`, `turn_y` and `moved`, and `Vec3` gains `UP` and `cross`. A 3D
   `teleport` is a cut in the picture, as a 2D one is.
 - `TestGame::level3d` reads the committed 3D level.
-- A game can use the versioned SDK through one dependency line. The default uses the released
-  wgpu backend, with `pinned-metal` and the two template patches available for the native Mac paths.
-  `thrum check` explains how to restore the pin without discarding the game's lockfile.
-  In a Cargo workspace it reports the selected game's backend, not a sibling package's.
-  The web runner never requires the Mac patches.
 - A repeat `thrum run`, `serve` or `check` of an unchanged game compiles nothing: the rules check
   no longer changes what the game's build is keyed on, so Cargo finds every unit fresh.
 - The workspace's default capture configuration no longer pulls SHA-2 assembly into
@@ -228,13 +248,9 @@
 - A rule that only enables, disables or moves an entity is followed by the query overlap check
   (`T0303`), and a refused or panicking glyph callback no longer makes the next step panic;
   a panicking glyph callback's error carries the panic's message.
-
-## 0.1.0
-
 - `thrum mcp` lets an agent start a development game offscreen, in a Mac
   window or in Chrome, then read and edit its committed world, drive input
   and time, read settings and profiles, and get submitted pictures with
   their tick endpoints. See the [agent guide](../../book/agent.md).
-
 - Standalone authoring commands and embedded 2D and platformer templates.
 - The tool resolves the game's SDK source before cooking assets or building.

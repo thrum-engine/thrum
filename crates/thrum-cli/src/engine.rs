@@ -9,7 +9,9 @@
 
 // Compiled into other programs too, with nothing but Rust's own library, and they name their files themselves.
 #[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
-mod fetch;
+pub(crate) mod fetch;
+#[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
+pub(crate) mod licences;
 #[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
 mod objects;
 pub(crate) mod parts;
@@ -27,11 +29,11 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use crate::{Result, refusal::Refusal, rules::Cargo, source, stages};
+use crate::{Result, rules::Cargo, source, stages};
 
 pub(crate) use objects::remove_old as remove_old_objects;
 pub use set::compile_one;
-pub(crate) use set::{Checkout, Fit, Set, Stage};
+pub(crate) use set::{Checkout, Fit, Set, Stage, name};
 
 /// What a person's environment says about compiling.
 #[derive(Clone, Default)]
@@ -132,7 +134,7 @@ impl Settings {
     pub(crate) fn wrapper(&self, directory: &Path) -> Option<OsString> {
         self.wrapper.clone().or_else(|| {
             self.configurations(directory).find_map(|(file, text)| {
-                let name = set::setting(&text, "build", "rustc-wrapper")?;
+                let name = release::setting(&text, "build", "rustc-wrapper")?;
                 Some(if name.contains('/') && Path::new(&name).is_relative() {
                     // It starts from the folder that holds `.cargo`.
                     file.ancestors().nth(2)?.join(name).into()
@@ -172,20 +174,6 @@ impl Settings {
     }
 }
 
-/// The crate that ties a page's program to the browser.
-const BROWSER: &str = "wasm-bindgen";
-
-/// The game's own dependency that leads to a crate, in what `cargo tree --invert` says of that crate:
-/// a line of depth and package for each step from it up to the game.
-fn brings(tree: &str, game: &str) -> Option<String> {
-    let mut steps = tree.lines().filter_map(|line| line.split(' ').nth(1));
-    let mut last = None;
-    steps.find_map(|package| {
-        let before = last.replace(package);
-        (package == game).then_some(before?.to_owned())
-    })
-}
-
 pub(crate) use set::PAGE_FLAG;
 /// The target of a page in Chrome.
 pub(crate) const PAGE: &str = "wasm32-unknown-unknown";
@@ -199,9 +187,6 @@ impl Cargo<'_> {
         target: Option<&str>,
         stage: Stage,
     ) -> Result<Option<Set>> {
-        if target == Some(PAGE) && self.engine_source()?.is_some() {
-            self.one_way_to_the_browser()?;
-        }
         let Some(set) = self.engine_set(target, stage)? else {
             return Ok(None);
         };
@@ -221,33 +206,6 @@ impl Cargo<'_> {
             command.args(["--config", "profile.dev.panic=\"unwind\""]);
         }
         Ok(Some(set))
-    }
-
-    /// Refuse a game whose page would hold two copies of `wasm-bindgen`, which do not link.
-    fn one_way_to_the_browser(&self) -> Result<()> {
-        let packages = self.metadata["packages"].as_array();
-        let mut names = packages.into_iter().flatten().map(|it| &it["name"]);
-        if !names.any(|name| name == BROWSER) {
-            return Ok(());
-        }
-        // Cargo knows whether that is for a page or only for other targets.
-        let mut tree = self.command("tree");
-        tree.args(["--target", PAGE, "--edges", "normal", "--invert", BROWSER]);
-        let tree = tree
-            .args(["--prefix", "depth", "--format", " {p}"])
-            .run_and_read()?;
-        let tree = String::from_utf8_lossy(&tree.stdout);
-        let game = self.game["name"].as_str().unwrap_or_default();
-        let Some(brings) = brings(&tree, game) else {
-            return Ok(());
-        };
-        Err(Refusal::new(
-            "second-browser-binding",
-            format!(
-                "a page has room for one copy of {BROWSER}, which the engine brings, and {brings} in this game's Cargo.toml brings another. Leave {brings} out, or keep it from the page with [target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]"
-            ),
-        )
-        .into())
     }
 
     /// The compiled engine for this game, made first where it is not there or is out of date.

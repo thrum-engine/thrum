@@ -48,6 +48,14 @@ fn book() -> io::Result<()> {
          pub(crate) const CHAPTERS: &[(&str, &str)] = &[\n{chapters}];\n",
     );
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or(io::Error::other("no OUT_DIR"))?);
+    // What changed in each version, whose links lead from the engine's folder to the book.
+    let changes = "../thrum-game/CHANGELOG.md";
+    println!("cargo:rerun-if-changed={changes}");
+    let text = std::fs::read_to_string(changes)?.replace("../../book/", "");
+    std::fs::write(out.join("changes.txt"), text)?;
+    let source = format!(
+        "{source}pub(crate) const CHANGES: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/changes.txt\"));\n"
+    );
     std::fs::write(out.join("book.rs"), source)
 }
 
@@ -75,9 +83,6 @@ fn main() -> io::Result<()> {
     // A release writes the revision beside the source it packs, which is in no repository.
     let released = std::fs::read_to_string("../../revision.txt").ok();
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=support/sdk-package.txt");
-    let sdk = include_str!("support/sdk-package.txt").trim();
-    println!("cargo:rustc-env=THRUM_SDK_PACKAGE={sdk}");
     println!("cargo:rerun-if-env-changed=THRUM_SOURCE_URL");
     let source = std::env::var("THRUM_SOURCE_URL").ok();
     // A tool built in a checkout somebody works in makes games that use that checkout. Its revision

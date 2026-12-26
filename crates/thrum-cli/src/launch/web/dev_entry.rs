@@ -32,9 +32,8 @@ pub(in crate::launch) fn library<'a>(cargo: &Cargo<'a>, bin: &Value) -> Option<&
         .as_array()?
         .iter()
         .find(|d| crate::source::is_sdk(&d["name"]) && d["kind"].is_null())?;
-    // Its code says `thrum` unless its manifest gives the engine another name.
-    let name = sdk["rename"].as_str().or(sdk["name"].as_str());
-    if name != Some("thrum") && name != Some(crate::source::GAME_CRATE) {
+    // The library is `thrum`, whatever a registry calls the crate.
+    if sdk["rename"].as_str().is_some_and(|name| name != "thrum") {
         return None;
     }
     Some(lib)

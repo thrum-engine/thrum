@@ -130,7 +130,7 @@ pub struct ContentIdentity {
     pub epoch: Option<u32>,
     /// Publication generation drawn by the frame.
     pub generation: u64,
-    /// Manifest hash of the drawn publication (`CONTENT-LOOP` WP6).
+    /// Manifest hash of the drawn publication.
     pub manifest: ContentHash,
 }
 

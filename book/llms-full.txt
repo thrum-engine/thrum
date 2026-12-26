@@ -4,29 +4,99 @@
 
 # Install Thrum
 
-You need a Mac with Apple silicon, Xcode's command line tools
-(`xcode-select --install`), and [rustup](https://rustup.rs). You do not need a
-copy of the engine. A new game names the Rust it was tested with, and rustup
-fetches that.
+You need a Mac with Apple silicon, Xcode's command line tools (`xcode-select --install`) and Rust from
+[rustup](https://rustup.rs). You do not need a copy of the engine.
 
-Thrum has no release in a registry yet, so you install the tool from its
-repository. Choose a full commit ID in place of `REVISION`. If you already have a
-game, use the revision its `Cargo.toml` names.
+No version is in the registry yet. Until the first one is, [take Thrum from its repository](#take-thrum-from-its-repository).
 
 ```sh
-cargo install --locked --git https://github.com/thrum-engine/thrum.git --rev REVISION thrum-cli
-thrum --version
+cargo install thrum-cli
+thrum new starboard
+cd starboard && thrum run
 ```
 
-Cargo installs the command as `thrum`. Its version display identifies the engine
-revision the tool is built for. The first game you build compiles the engine,
-which takes a few minutes. Every game after it uses
-[that same engine](manifest.md#the-engine-is-compiled-once).
+The first line takes seconds. The second makes a game, downloads the engine already compiled, compiles the game and
+draws its first picture to `starboard/target/first.png`. No part of the engine is compiled on your Mac. The download is
+about 180 MB, and 100 MB more if you do not have the Rust this engine was compiled with. The engine for release builds,
+195 MB, follows while you play. The next game takes seconds and needs no network.
+
+`thrum --version` says which version the command would start here.
+
+## Move to another version
+
+One line in a game's `Cargo.toml` names the engine:
+
+```toml
+[dependencies]
+thrum-engine = "=0.1.0"
+```
+
+To move, change the number and run any `thrum` command, such as `thrum check`. It fetches that version if need be and says what
+changed. The first one that checks, plays or exports the game writes `src/art.rs` as that version does and keeps the Rust in
+`rust-toolchain.toml` right. That holds too when a plain `cargo build` or your editor used the new number first. To go back,
+change the number back. Two games can use two versions on one Mac: `thrum` starts the tool of the version its game names, so
+the commands, `thrum docs` and the engine always agree.
+
+| Between | You can count on |
+|---|---|
+| `0.2.0` and `0.2.1` | Your code compiles, your saves load and your cooked art is still good |
+| `0.2` and `0.3` | [The changelog](#read-what-changed) names what changed, what to write instead, and any save that no longer loads |
+| Any two versions | Recordings and online matches need the same version on every side |
+
+### Read what changed
+
+`thrum docs changes` prints what is new in each version, and `thrum docs changes#0.2.0` one of them.
+
+## Chrome and the iPhone
+
+`thrum run --web` fetches what it needs the first time, 70 MB for Chrome, and `thrum run --ios` 160 MB for the simulator,
+with Rust's own parts. What an export needs follows behind. To have it all before you travel, run `thrum get web ios`. The iPhone needs Xcode as well.
+
+## Without a network
+
+Everything you have used once works offline, new games too. `thrum get` lists the versions you have, their sizes and
+what is missing. `thrum get --remove 0.2.0` deletes one, and a game that names it brings it again. They live in
+`~/.thrum`, or in the folder that `THRUM_HOME` names.
+
+The engine's source is there too, to read. When a message names a file such as `crates/thrum-game/src/lib.rs`, it is in
+`~/.thrum/0.2.0/source`.
+
+## On a build machine
+
+On a Mac with rustup and nothing else, the commands and the downloads are the same:
+
+```yaml
+- run: cargo install thrum-cli
+- run: thrum check && cargo test
+- run: thrum export --web
+```
+
+Keep `~/.thrum` and `~/.cargo/registry` between runs, by the hash of `Cargo.lock`, and the downloads happen once.
+Nothing arrives compiled for Linux yet. With `THRUM_BUILD=source` set, the first two lines are meant to work there: they
+fetch the source of the tool and compile it and the engine, once for each version. Do the rest on a Mac.
+
+## Use another compiler
+
+The compiled engine fits one compiler exactly, and unwinds on a panic. With another compiler, or
+[`panic = "abort"`](manifest.md#end-on-a-panic), Cargo stops and says so. Put `THRUM_BUILD=source` in front of the same
+command once, as in `THRUM_BUILD=source cargo build`. This compiles the engine from the source that came with the crate.
+It takes a few minutes, during which Cargo says only `Compiling thrum-engine`, and downloads the 22 MB of other people's crates
+that the engine uses. `thrum get source` fetches those ahead of time. Your game changes in nothing, and from then on every
+game finds that engine by itself.
+
+## When it refuses
+
+| It says | Do this |
+|---|---|
+| `the download is not what 0.2.0 was released with` | Run it again. If it repeats, something on the way changes files |
+| `0.2.0 needs Rust 1.100.1 and there is no rustup` | Install rustup, or use `THRUM_BUILD=source` with your own Rust |
+| `the engine for 0.2.0 is not here` | Run `thrum get` |
+| `no compiled engine for this Rust 1.99.1` | Use `thrum`, which brings the right Rust, or `THRUM_BUILD=source` once |
 
 ## Read this book from the tool
 
-The tool carries this book as it stood at the revision it was built from, so
-what you read matches the SDK your game pins. It needs no network.
+The tool carries this book as it stood at its version, so what you read matches the engine your game names. It needs no
+network.
 
 ```sh
 thrum docs
@@ -52,6 +122,19 @@ describes one with its flags. `thrum describe` lists what this Thrum offers:
 its capabilities and whether a game can use each, and every command, tool,
 error code and setting.
 
+## Take Thrum from its repository
+
+For a change that is in no version yet, install the tool of one commit. Write the commit's full ID in place of
+`REVISION`. For a game that names a commit already, take that one.
+
+```sh
+cargo install --locked --force --git https://github.com/thrum-engine/thrum.git --rev REVISION thrum-cli
+```
+
+A game that this tool makes names the same commit, and needs the tool of that commit. The first one compiles the engine,
+which takes a few minutes, and [every other game uses that engine](manifest.md#the-engine-is-compiled-once). To go back to
+released versions, run `cargo install --force thrum-cli`.
+
 [Make a game from a template](new.md)
 
 # Make a game from a template
@@ -59,6 +142,7 @@ error code and setting.
 Start in a directory where you keep your projects. The `new` command writes a new
 directory named after the game. It refuses to overwrite an existing one, and the
 name must be a Cargo package name: a letter, then letters, digits, `-` or `_`.
+It ends by drawing the game's first picture to `target/first.png` in that directory.
 
 ```sh
 thrum new starboard --template 2d
@@ -92,14 +176,14 @@ Each game has the same layout:
 - `assets/` holds the art and content you edit. The tool cooks it when the game
   runs and writes `src/art.rs`, which names each sheet and clip.
 - `tests/game.rs` starts the game without a window, so `cargo test` checks it.
-- `Cargo.toml` pins the SDK to the revision the tool was built for.
+- `Cargo.toml` names the engine's version in [one line](manifest.md).
 - `Cargo.lock` starts from the versions this engine is tested with. Commit it
   after the first `thrum check`, which drops what the game does not use.
 - `rust-toolchain.toml` names the exact Rust this version of Thrum is tested
   with, for `thrum`, a plain `cargo` and your editor alike. rustup downloads it
   if you do not have it, and a newer Rust on your Mac changes nothing.
 - `rust-project.json` tells [your editor](manifest.md#your-editor-knows-the-engine)
-  about the engine. `thrum` writes it, once the engine has been compiled here.
+  about the engine. `thrum` writes it, and keeps it right.
 - `AGENTS.md` tells an agent working on the game where to start: `thrum docs`
   for this book, `thrum check` and `thrum mcp`.
 
@@ -111,7 +195,7 @@ One line in `Cargo.toml` names the engine. Every new game has it:
 
 ```toml
 [dependencies]
-thrum-engine = { git = "https://github.com/thrum-engine/thrum.git", rev = "REVISION" }
+thrum-engine = "=0.1.0"
 ```
 
 That is all a game says about Thrum. There are no features to choose: sound,
@@ -119,21 +203,38 @@ matches, the interface and 3D are always there, and a release build leaves out
 most of what the game does not use. Commit the game's `Cargo.lock`. It holds this one
 crate and the ones you add, and none of the crates the engine uses itself.
 
-To move to another version, change the revision and install the
-[tool](install.md) of that revision. The tool refuses a game that names another
-one, and prints the command that installs the right tool.
+To move to another version, change the number and run any `thrum` command.
+[Install Thrum](install.md#move-to-another-version) says what you can count on
+between two versions. Keep the `=`: without it Cargo may choose a later version
+than the one you wrote.
+
+A game can also name one commit of the engine's repository, for a change that is
+in no version yet:
+
+```toml
+[dependencies]
+thrum-engine = { git = "https://github.com/thrum-engine/thrum.git", rev = "REVISION" }
+```
+
+Such a game needs [the tool of that commit](install.md#take-thrum-from-its-repository).
+The tool refuses a game that names another one, and prints the command that installs
+the right tool.
 
 ## The engine is compiled once
 
-The first game you build on a Mac compiles the engine, which takes a few minutes.
-`thrum` shows how far it is. A plain `cargo build` says only `Compiling thrum`
-meanwhile. Every other game on this Mac that names the same revision uses that
-engine and compiles only its own code. While you make a game the engine is
-optimised and your code is not, so a build is quick and the game still runs well.
+A version of the engine arrives compiled, for making a game and for its players, on
+the Mac, in Chrome and on the iPhone. Your Mac compiles your code and the crates you
+add, and nothing of the engine. While you make a game the engine is optimised and
+your code is not, so a build is quick and the game still runs well.
 
-The engine is compiled again for Chrome, for the iPhone, for a release build and
-for a game that [ends on a panic](#end-on-a-panic), each the first time you ask for
-it, and when Rust itself changes.
+Where no compiled engine fits, your Mac compiles one. That takes a few minutes, and
+every other game that needs the same one then uses it:
+
+- a game that names a commit or a checkout compiles its engine by itself, one for
+  each of the Mac, Chrome, the iPhone and a release build when you first ask for it.
+  `thrum` shows how far it is, and a plain `cargo build` says only `Compiling thrum-engine`;
+- with another Rust, or in a game that [ends on a panic](#end-on-a-panic), Cargo stops
+  and says to put `THRUM_BUILD=source` in front of the command once.
 
 It all lives in `~/.thrum`, or in the folder that `THRUM_HOME` names. You can
 delete it when nothing is building. Thrum itself removes engines that no game has
@@ -162,8 +263,13 @@ Name a level, or a part of the engine and its level: `error`, `warn`, `info`,
 `debug` or `trace`.
 
 There is one exception. A page has room for one copy of `wasm-bindgen`, which ties
-a program to its browser, and the engine brings it. `thrum run --web` refuses a
-game with a crate that brings another, such as `js-sys`, and names that crate.
+a program to its browser, and the engine has it. When your game or a crate it uses
+brings that too, as `js-sys` and `web-sys` do, `thrum run --web` and
+`thrum export --web` compile your game and the engine together, from the engine's
+source. The first page takes a few minutes and the next ones as long as your own code.
+The page has the versions of `wasm-bindgen`, `js-sys` and `web-sys` that Thrum has,
+also where your `Cargo.toml` asks for newer ones. Nothing changes in your game, and on
+the Mac and the iPhone it uses the compiled engine as before.
 
 ## Your editor knows the engine
 
@@ -192,8 +298,9 @@ A game can end on a panic instead of unwinding:
 panic = "abort"
 ```
 
-`cargo build --release` and an export then use an engine compiled to match, which
-takes a few minutes the first time. `thrum run`, `check` and `playtest`
+`cargo build --release` and an export then use an engine compiled to match. None
+arrives compiled, so put `THRUM_BUILD=source` in front of the command the first time,
+which takes a few minutes. `thrum run`, `check` and `playtest`
 always unwind, so that they can say why a game stopped.
 
 Cargo does not pass this setting on, so Thrum reads it in the game's `Cargo.toml`,
@@ -7671,8 +7778,8 @@ thrum run --mac
 In the template's ship game use A/D or the left and right arrow keys. F1 opens the tools page, which
 [Tune a running game](tools.md) describes.
 
-The first game you build on a Mac compiles the engine, which takes a few minutes. Every other game
-[uses that same engine](manifest.md#the-engine-is-compiled-once).
+The engine [arrives compiled](manifest.md#the-engine-is-compiled-once), so a build compiles your game and
+nothing else.
 
 When something in the engine misbehaves, `thrum run --log warn` prints what it logs.
 [Its other forms](manifest.md#use-cargo-as-you-always-do) name a part of the engine and a level.
@@ -7686,28 +7793,24 @@ game's own code to read. The engine's examples answer the same way.
 
 ## Run in Chrome
 
-To play in Chrome, run `rustup target add wasm32-unknown-unknown` in the game's folder, which names its
-own Rust, and install the matching `wasm-bindgen-cli`. If either is missing the tool prints the
-installation command. Open the loopback address the tool prints.
+To play in Chrome, open the loopback address that this prints:
 
 ```sh
 thrum run --web
 ```
 
-Two versions of Thrum can need different versions of `wasm-bindgen`. Thrum checks the one on `PATH` first. If it
-doesn't match the game, Thrum looks for the exact version under
-`$CARGO_HOME/thrum/web/<version>/bin`. Cargo home defaults to `$HOME/.cargo`. Run the printed
-`cargo install` command once for a missing version, then retry the same launch. You can keep the other
-game's tool and both lockfiles. The same lookup applies to `thrum mcp`.
+There is nothing to install for it. The first time, `thrum` brings Rust's part for the browser and the engine
+for Chrome, and what an export needs follows while you play.
 
 ## Run on the iPhone simulator
 
 `thrum run --ios` builds the game for the iPhone simulator and starts it on the iPhone simulator that
-is already running. It needs three things, and names whichever is missing:
+is already running. It needs two things, and names whichever is missing:
 
-- the Rust target, added with `rustup target add aarch64-apple-ios-sim` in the game's folder;
 - Xcode with its iOS Simulator SDK, selected with `xcode-select`;
 - a booted iPhone simulator: open one in Simulator.app.
+
+Rust's part for the phone and the engine for it come by themselves, the first time.
 
 ```sh
 thrum run --ios
@@ -11028,16 +11131,16 @@ four. A part's row is what the picture saves without it.
 
 | Part | Yard | Street | Room | Without it |
 | --- | --- | --- | --- | --- |
-| Everything | 6.4 | 9.5 | 10.4 | |
+| Everything | 6.4 | 9.2 | 9.8 | |
 | `bounce` | 1.7 | 2.1 | 2.2 | A room is lit only by its lamps and the sky. |
-| `reflections` | 0.5 | 1.9 | 1.6 | A smooth floor shows only the sky. |
-| `edges` | 1.9 | 1.8 | 2.2 | `Edges::Rough` is jagged. |
-| `lamp_shadows` | 0.1 | 1.3 | 1.8 | A lamp shines through walls. |
-| `bloom` | 0.9 | 1.4 | 1.1 | A lamp has no glow round it. |
-| `contact` | 0.1 | 0.1 | 0.1 | Things seem to float a little. |
-| `Look::plain()` | 1.5 | 1.5 | 1.9 | What is left with every part off. |
+| `reflections` | 0.5 | 1.9 | 1.7 | A smooth floor shows only the sky. |
+| `edges` | 1.9 | 2.0 | 2.1 | `Edges::Rough` is jagged. |
+| `lamp_shadows` | 0.1 | 1.0 | 1.1 | A lamp shines through walls. |
+| `bloom` | 0.9 | 1.2 | 1.4 | A lamp has no glow round it. |
+| `contact` | 0.1 | 0.1 | 0.2 | Things seem to float a little. |
+| `Look::plain()` | 1.5 | 1.6 | 2.0 | What is left with every part off. |
 
-Chrome on the same Mac takes 6.0, 9.2 and 11.9 ms for everything. It rebuilds the picture with TAAU, where a
+Chrome on the same Mac takes 5.2, 6.7 and 7.6 ms for everything. It rebuilds the picture with TAAU, where a
 window on the Mac takes MetalFX for 0.8 to 1 ms more, and it draws maps for the shadows of lamps, which the Mac traces
 with rays.
 
@@ -11090,8 +11193,8 @@ pictures a second leave 8.3 milliseconds for each.
 | --- | --- | --- | --- |
 | Yard | 7.7 | 7.0 | 120, with little to spare: not while the Mac compiles something beside it. |
 | 5,000 solids | 8.9 | 8.0 | 60. At 120 one refresh in 8 would get no picture of its own. |
-| Street | 12.0 | 9.1 | 60. At 120 it would be one in 8. |
-| Room | 13.5 | 11.0 | 60. At 120 it would be one in 4. |
+| Street | 11.5 | 8.5 | 60. At 120 it would be one in 11. |
+| Room | 12.7 | 10.2 | 60. At 120 it would be one in 5. |
 
 `bounce` is about a quarter of each of these, and the most that a game or its player can save by leaving one part out.
 
@@ -12736,6 +12839,11 @@ and compare the next run. Check the frame table separately. A slow rule
 costs simulation time, whereas an expensive render pass can slow the
 picture even when the rules are fast.
 
+**Late pictures**, at the top of **Profile**, lists what made the game hitch in the last five minutes, the worst first: how
+long the picture took, the rule, frame function, load or shader that held it up, and a button that stops the game and goes
+to its tick. The game remembers this whether or not the page is open. See
+[find out why it hitched](why.md#find-out-why-it-hitched).
+
 ## Find the enemy with the wrong value
 
 In **Entities**, select the `enemy` prefab. There should be 2,000 rows.
@@ -12860,15 +12968,70 @@ neither undid nor kept lists them in the terminal, so you can still write them d
 
 ## Draw over the game
 
-In a 3D game, **Settings** begins with what can be drawn over its picture:
+**Settings** begins with what can be drawn over the game's picture:
 
+- **Solid things** shows [every collider, sensor and piece of level](#see-what-is-solid), and what the last tick asked of
+  them.
 - **Minds** shows where its [walkers](minds.md) can go, the way each one means to take, what each one sees and the places
   they remember. The view of that name draws the same while it is open, and says it in words.
 - **Joints and wheels** shows what holds what, how near it is to breaking, what presses what and how each wheel of a
   [car](cars.md) grips. [The joints chapter](joints.md#see-what-holds-what) says what each mark means.
 
-A box is there only if a rule of the game has something for it to show. It changes the picture in the game's own window
+The last two are for 3D games. A box is there only if a rule of the game has something for it to show. It changes the picture in the game's own window
 and never the world, so it is in no recording. It goes when you clear the box or the game ends.
+
+### See what is solid
+
+Somebody who stops in front of nothing, or falls through a floor, has met a shape other than the one you see. **Solid
+things** draws the shapes that the rules and the physics test, where the picture has them, in 2D and in 3D. A colour says
+what each one does and a name says its layer. The key at the bottom left counts them:
+
+| Colour | What it is |
+|---|---|
+| Grey blue | It stands still: a piece of the level, or a fixed body |
+| Teal | A platform that holds only what comes from above |
+| Blue | A rule moves it |
+| Orange, and brown once it rests | [The physics](bodies.md) move it |
+| Green | A sensor, which reports and stops nothing |
+| Pink, or violet if it met nothing | What the last tick asked: a `ray`, a `sweep`, a `move_shape`, a `within`. A dot is on each thing that it met |
+| Yellow | Your own marks |
+
+In 3D a line that stands behind something is fainter. Of a 3D level you see what is about the middle of the picture, and
+of a terrain the ground nearest to it. In a crowd only some are named, and more than forty questions are drawn faintly.
+The key says how many there were too many of to draw. In 3D those are the farthest off.
+
+While a game plays, a picture has everything on its way between two ticks, and the questions are those of the newer one. So
+the ray of something fast begins a little ahead of it. Stop the game and step it, and they agree.
+
+A rule or a frame function adds a mark of its own with `sketch`, for what is in no collider: how far a guard hears, or
+where a drone means to go.
+
+```rust
+use thrum::prelude::*;
+
+#[derive(Component)]
+struct Drone {
+    goal: Vec3,
+    hears: Num,
+}
+
+fn fly(drones: Query<(&Transform3d, &Drone)>) {
+    for (at, drone) in &drones {
+        sketch::line(at.position, drone.goal, "goes to");
+        sketch::ball(at.position, drone.hears, "hears");
+    }
+}
+```
+
+`sketch::point` marks a place and `sketch::area` a box of a size about its middle. Each takes a `Vec2` or a `Vec3`, a
+transform, or the raw numbers of a frame function, and a name to show. What a rule draws stands until the next tick, and
+what a frame function draws until the next picture. A finished game draws none of it, and does not work out the name.
+
+An agent gets the picture from `thrum mcp`'s [`picture`](agent.md) with `show` of `["solid"]`, and `solid` beside it says
+the same in numbers. `in_sight` has the colliders nearest the middle of the picture, each with its layer and its size as
+its constructor takes it, such as a `capsule` of 0.32 and 1.7. `asked` has each line of your rules that asked something,
+what it met, and `times_met` of how many `times`. `shapes_left_out`, `level_edges_left_out` and `marks_left_out` count
+what the picture had no room for.
 
 # Look into a running game with an agent
 
@@ -12931,7 +13094,7 @@ Each tool describes its own arguments, and `docs` with `{"name":"tool:picture"}`
 | Open and close a game | `start`, `stop`. The `target` is `offscreen`, `mac-metal` or `chrome-webgpu`, or `attach` for a game that `thrum run` has open. `host` and `join` make it a match |
 | Check the source on disk | `check`, which answers with the file, the line and a fix. `cook` first brings in changed art and sound |
 | Bring a saved edit in | `reload`, or [`experiment`](compare.md#see-what-a-save-changed), which also shows what it changed |
-| See the picture | `picture`. `small` costs a quarter to read. `step` steps a paused game first, `show` draws [minds](minds.md) or [joints](joints.md#see-what-holds-what) over a 3D game, `costs` adds [what the frame cost](why.md#read-what-a-frame-cost), and `size` with `[1920, 1080]` pictures an offscreen game at another size, from then on |
+| See the picture | `picture`. `small` costs a quarter to read. `step` steps a paused game first, `show` draws [what is solid](tools.md#see-what-is-solid), or a 3D game's [minds](minds.md) or [joints](joints.md#see-what-holds-what), `costs` adds [what the frame cost](why.md#read-what-a-frame-cost), and `size` with `[1920, 1080]` pictures an offscreen game at another size, from then on |
 | Hear it | [`listen`](sound.md#listen-to-the-game): how loud, what clips, what was heard and what hid it, in words, a picture and a WAV file. `ticks` steps a paused game and tells of those |
 | Read and press what is on the screen | [`screen`](#play-as-a-player-does) |
 | Drive an action by its name, on any seat | `input` |
@@ -12981,7 +13144,7 @@ A client reads the list of tools into every conversation, so that list leaves so
 | `takes` | [Keep, compare, mark and restore turns](compare.md#record-a-turn-as-motion), and [keep what was just played](compare.md#keep-what-was-just-played) |
 | `minds` | [What characters have in mind](minds.md#see-what-they-think-and-test-it), in words |
 | `figure` | What the last picture had each `Figure` doing: its clip, and how far each planted foot slid or hung in the air. `worst` adds [the worst steps of the last eight seconds](figures.md#when-a-step-looks-wrong), each with its tick |
-| `frame_costs` | [A picture's cost again](why.md#read-what-a-frame-cost), or costs for every later picture |
+| `frame_costs` | [Why the game just hitched](why.md#find-out-why-it-hitched), with `operation` of `late`. [A picture's cost again](why.md#read-what-a-frame-cost), with `all` for every pass, or costs for every later picture |
 | `profile`, `watch_entity`, `events`, `unsubscribe` | Follow every rule's time, or one entity, tick by tick. `events` drains the rows. Stop with the `id` that began it |
 | `network` | In a match, read the link or make it worse: delay, jitter and loss. On a guest, `ahead` says whether [the whole world is played ahead](multiplayer.md#what-answers-at-once) and why |
 | `scenes` | The engine's own example scenes, in a checkout of the engine. `start` opens one by its `folder` |
@@ -13479,8 +13642,10 @@ A rule did nothing, a key was ignored, a picture came late or a corner is too da
 | A rule did nothing, or a value is wrong | [`trace_input`](#trace-a-key-press-or-touch) for the tick |
 | A key, a click or a touch did nothing | `trace_input` with that `input` |
 | What was held in a turn somebody played | [`trace_input` with `ticks`](#read-the-controls-for-a-turn) |
+| Something stops where nothing is, falls through, or does not fit | [`picture` with `show` of `["solid"]`](tools.md#see-what-is-solid) |
 | A character stands still | [`minds`](minds.md#see-what-they-think-and-test-it) |
-| The game is slow | [`picture` with `costs`](#read-what-a-frame-cost), [`profile`](#find-a-slow-rule-in-a-crowd) |
+| The game hitched, stuttered or stood still for a moment | [`frame_costs` with `operation` of `late`](#find-out-why-it-hitched) |
+| The game is slow all the time | [`picture` with `costs`](#read-what-a-frame-cost), [`profile`](#find-a-slow-rule-in-a-crowd) |
 | Something in the picture is wrong, and you want its name and its line | [`pixel`](#ask-what-a-pixel-is) |
 | A place in 3D is too dark, too bright or the wrong colour | [`pixel` with `parts`](#ask-why-it-looks-as-it-does) |
 | A sound was not heard | [`status`](sound.md#find-out-why-a-sound-was-not-heard) |
@@ -13611,6 +13776,47 @@ newer one, unless the game deliberately cuts the object's presentation
 history. A setting or edit acknowledged before a picture request is in
 the newer commit named by that picture or an earlier commit.
 
+## Find out why it hitched
+
+"It just hitched" can be asked about afterwards. A game that a tool is attached to remembers the last five minutes of
+its pictures: how long each took, its tick, the rules, the passes, what was made ready and which shaders were built in
+it. That is every game that `thrum run` or [`thrum mcp`](agent.md) plays, on the Mac and in Chrome, and there is
+nothing to switch on first. Call `frame_costs` with the arguments `{"operation": "late"}`:
+
+```text
+{"pictures": 18000, "seconds": 300, "usual_ms": 16.7, "99_of_100_within_ms": 17.4, "late": 3, "worst": [
+  {"tick": 9201, "seconds_ago": 12.4, "ms": 164,
+   "why": "the rule `game::rules::flood` had just spawned 20000 entities, and putting the tick's changes into the world took 103 ms"},
+  {"tick": 4502, "seconds_ago": 90.7, "ms": 71, "why": "the frame function `game::hud` took 68 ms"}]}
+```
+
+`worst` has the worst picture for each cause, and `why` is what took most more than it usually does. `also` lists what else
+took a good part, and `pictures_late_for_this` how many pictures waited for the same. A cause is one of these:
+
+| It names | What to do |
+|---|---|
+| A rule, with how often it ran and how many entities it spawned | Do less in one tick, or spread it over several. [Find a slow rule](#find-a-slow-rule-in-a-crowd) |
+| A frame function | Move the work into a rule, or do it once |
+| Something made ready: a shape made in code, models and pictures that arrived, the solid shapes of the level | Show the thing earlier, behind a menu or far away |
+| `the recording that only a tool has` | Nothing. A finished game keeps no recording to go back by, and this one grows with the number of entities |
+| Shaders built and used for the first time | Show one of each material before play begins |
+| The graphics chip | [Read what the frame cost](#read-what-a-frame-cost) at that tick |
+| A tool that had the game | Nothing. An agent or the tools page asked for something, or a saved change came in |
+| Something else that had the processor or the display | Nothing in the game. Another program was at work, or a browser was still building the shaders that it names |
+
+`seconds_ago` tells which one somebody means. Go there with `time`, `operation` of `go` and the `tick`, a few ticks before
+it, and [step through it](compare.md#go-to-any-tick-of-the-play). `tick` in the same call to `frame_costs` lists each picture about
+one tick, with what its parts took. `all` lists every late picture, and what the graphics chip took for each pass when it
+was last timed, which is once in 256 pictures.
+
+Remembering costs a game about 7 millionths of a second a picture on a Mac and 13 in Chrome, and under 2 MB. `all` says
+under `keeping_this_takes_us` what it is in yours. A finished game has none of it.
+
+A picture is late when it took half as long again as usual, and at least 4 ms more. A game that runs off screen has no
+display to be late for, so there a picture is late when making it took that long and more than 16.7 ms. A game that was paused, or whose
+window or tab was hidden, was not late. Rust collects no garbage, so there is no such pause to name: what a rule frees, it
+frees in its own time. `thrum tools` lists the same under **Profile**, with a button to each tick.
+
 ## Read what a frame cost
 
 A frame cost report explains one submitted picture in numbers.
@@ -13627,9 +13833,12 @@ later, while the game keeps it (its last eight pictured submissions), call
 
 An unknown or expired session is refused. `frame_costs` with `operation` of
 `start` keeps costs for every later picture, `gpu: false` leaves GPU timing
-off, and `stop` ends it. Until you ask, the game reads no clock and keeps no
-table for it: `status` reports `frame_cost_work` and `profile_work` once either
-is above zero.
+off, and `stop` ends it. Until you ask, the game keeps no table for it, and
+`status` reports `frame_cost_work` once that is above zero.
+
+A report is short: it holds the eight longest passes, each with `ns` and `alone_ns`, and the eight longest
+rules. `passes_left_out` and `rules_left_out` say how many more there were. Call `frame_costs` with `all` of
+`true`, the `session` and the `submission` for every one of them in order, with all that the tables below name.
 
 A report has `schema` `thrum.frame_costs/1`, `state` of `ready` or `pending`
 (the frame has not finished on the GPU yet; read again), the drawn `tick`,
@@ -15464,6 +15673,16 @@ Put it on your scenes before you ship.
 The folder also holds `.thrum-export.json`: what was built, by which tool, with which of the SDK's
 features, and the size of each part.
 
+## The notices in it
+
+Your game holds the work of some two hundred other projects, through the engine and through the crates you
+added. Nearly all ask one thing: that their notice goes with the program. So each export has a file
+`licences.txt`, in the app's `Contents/Resources`, at the top of the web folder, in the Xcode project's app and in
+`host/`. It lists each package with its terms, and then the texts. Leave it there. None of the engine's packages asks
+you to share your game's source.
+
+A crate that says nothing of its terms stands in it as `NO LICENCE`. Ask its author, or leave the crate out.
+
 ## What an export checks first
 
 An export never ships a game you could not run. Before it builds anything it refuses:
@@ -16098,6 +16317,8 @@ Short answers by task. Each names what to use and the chapter that teaches it.
 | Let an agent press keys, buttons and a pad, and read the screen | `screen` in `thrum mcp` | [Look into a running game with an agent](agent.md#play-as-a-player-does) |
 | Find the names a running game uses | `catalog` in `thrum mcp` | [Look into a running game with an agent](agent.md) |
 | Print a value from a rule | `log!(entity, "holds {held}")` | [Write your first rule](rules.md#say-something-from-a-rule) |
+| See every collider, sensor and ray over the picture | `picture` with `show` of `["solid"]` in `thrum mcp`, or **Solid things** in `thrum tools` | [Tune a running game](tools.md#see-what-is-solid) |
+| Draw a line or a ring of my own to see what a rule thinks | `sketch::line(from, to, "aims")` | [Tune a running game](tools.md#see-what-is-solid) |
 | Find the line that crashed, or a rule that hangs | `thrum run`, which names it and waits for the correction | [When something goes wrong](errors.md#when-a-rule-fails-hangs-or-crashes) |
 | Ask what a thing in the picture is, and which line made it | `pixel` in `thrum mcp`, or **Point in the game** in `thrum tools` | [Find out why it did that](why.md#ask-what-a-pixel-is) |
 | Find out why a rule did nothing | `thrum trace --live --tick 42`, and read what its queries matched | [Find out why it did that](why.md#trace-a-key-press-or-touch) |
@@ -16291,6 +16512,7 @@ shows its section first.
 | screenshot, promotional picture, gameplay film, trailer | `thrum shot frame.png`, or a folder for a film | [Run on the Mac, in Chrome and on the simulator](run.md) |
 | profiler, performance, frame rate, slow frame, FPS counter, 60 fps, optimization, optimize, frame budget, GPU time, how fast it runs, draw call count, benchmark, memory use, memory usage, memory profiler, show FPS, FPS overlay, FPS display | `thrum tools` | [Tune a running game](tools.md#find-out-what-is-slow) |
 | print, printf, printing from a rule, println, debug log, Debug.Log, console log, log a message, logging | `log!` | [Write your first rule](rules.md#say-something-from-a-rule) |
+| show colliders, collision debug view, physics debugger, debug draw, debug draw in a rule, debug line, Debug.DrawRay, debug draw line, DrawDebugLine, collider outline | `sketch::line`, or `picture` with `show` of `["solid"]` | [Tune a running game](tools.md#see-what-is-solid) |
 | crash, panic, exception, stack trace, infinite loop, freeze, stack overflow | `thrum run`, which names the rule and the line and waits for a correction | [When something goes wrong](errors.md#when-a-rule-fails-hangs-or-crashes) |
 | breakpoint, debugger, step through a frame | `thrum trace --live --tick 42`, `thrum mcp` | [Look into a running game with an agent](agent.md) |
 | tuning variable, cvar, tweakable, SerializeField, export variable | `#[derive(Settings)]` | [Tune a running game](tools.md) |
@@ -16308,6 +16530,7 @@ shows its section first.
 | web build, browser game, HTML5, WASM, WebAssembly, WebGPU, itch.io, browser, web, web game, web page, play in the browser, web export, HTML, embed in a website, iframe | `thrum export --web` | [Ship a game and host its matches](ship.md#the-web-folder) |
 | iPhone, iPad, iOS, App Store, Xcode, mobile export, mobile, mobile game, phone, phone game, tablet, TestFlight | `thrum export --ios` | [Ship a game and host its matches](ship.md#the-xcode-project) |
 | macOS app, Mac build, export, desktop app, desktop game, standalone build, release build, distribute the game, publish the game, macOS | `thrum export --mac` | [Ship a game and host its matches](ship.md#the-mac-app) |
+| hitch, hitching, stutter, stuttering, judder, freeze for a moment, frame spike, lag spike, dropped frames, frame drops, frame pacing, shader compilation stutter, garbage collection pause, 1% low, frame time graph | `thrum tools`, under Profile, or `frame_costs` in `thrum mcp` | [Find out why it did that](why.md#find-out-why-it-hitched) |
 | vsync, 120 Hz, ProMotion, frame rate cap, high refresh rate, refresh rate, 144 Hz, 120 fps, 120fps, unlock the frame rate, battery, power saving, low power mode | `PauseMenu`, whose Picture page has them | [Make menus and pages](menus.md#give-the-game-its-options-menu) |
 | add-on, addon, plugin, third party library, crate | `cargo add` | [Pin the SDK in your game](manifest.md#use-cargo-as-you-always-do) |
 | free assets, 3D models to download, texture library, sound library, AI generated art, art, assets, where to get art | `thrum view stump.glb` looks a file over, and the chapter names the places | [Get art and sound](art.md) |
@@ -16455,7 +16678,6 @@ function: a [rule](multiplayer.md#what-rules-may-not-use) reads no network, file
 | visual editor, scene editor, level editor, editor window, inspector window, gizmo, prefab editor, editor, drag and drop editor, GUI editor, particle editor, animation editor, shader editor | Blender, for places in 3D: one file is a level, and a save of it shows in the running game. Levels in 2D are text. `thrum tools` reads and changes a running game | [Make a level in Blender](levelfiles.md) |
 | visual scripting, Blueprint, node graph, Lua, GDScript, Python scripting, JavaScript, C#, C++, scripting language, TypeScript, Python, C# script | Rust, whose saved rules are in the running game about a second later | [Write your first rule](rules.md) |
 | undo, redo | A paused game goes back to a marked tick: `time` with `mark` and `rewind`. Git keeps your files | [Look into a running game with an agent](agent.md) |
-| show colliders, collision debug view, physics debugger, debug draw in a rule | `picture` with `show` draws joints, contacts and wheels, and a trace lists what a rule changed | [Find out why it did that](why.md) |
 | FBX, OBJ, USD, Collada, Blender file, Alembic, OpenVDB, import from Maya, 3ds Max file, STL, gaussian splatting, point cloud, asset loader, custom asset loader, custom importer | `.glb` or `.gltf`, for a model and for a whole place. Blender and the other tools write it | [Show models from files](models.md) |
 | Tiled, LDtk, TMX, Aseprite file, Texture Packer, SVG, PSD, vector image | Levels as rows of characters, and PNG sheets with a small text file | [Levels and character moves in 2D](levels.md#write-a-level-as-a-content-record) |
 | asset store, asset library, marketplace, package manager for assets | Files you put in `assets/`. A chapter names where to get them | [Get art and sound](art.md) |
@@ -16659,7 +16881,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0620 | A lake has no hollow to fill, would run over, or lies on another lake. | Use the highest `.height` the message gives, or dig a hollow with `.dug(radius, depth)`, deeper than 0.3 m ([lakes](outdoors.md#pour-a-lake)). |
 | T0621 | A river is less than four terrain cells wide, falls more than 1 m in 8, must cut more than 6 m into a hill, or goes on past other water that it meets. | The message names the place. Move that point, widen the river, use smaller cells or pour a second river from there ([rivers](outdoors.md#run-a-river)). |
 | T0622 | A level has water or plants and no `Terrain` for them, a rule loads the level after it poured or planted, water lies on a terrain of over 1,024 cells a side or on flat ground across it, or a planting has more than 20,000 plants. | Do what the message says: `scene.ground(Terrain::flat(128).on(GROUND))` is a terrain, the load comes first, and for too many plants it gives the least `.apart` that fits ([a wood](worlds.md#plant-a-wood)). |
-| T0623 | A 3D scene has weather, water or plants, and the program compiles the engine's own crate without the part that draws them. | Depend on the one crate `thrum`, which has every part ([the manifest](manifest.md)), or turn on the `outdoors` feature of `thrum-game`. |
+| T0623 | A 3D scene has weather, water or plants, and the program compiles the engine's own crate without the part that draws them. | Name the engine by the one line that [a game's manifest](manifest.md) has, which brings every part. An example in the engine's own repository turns on its `outdoors` feature. |
 | T0624 | An entity has a `Figure` and a model that cannot walk. The model stands still. | Give it a rigged glTF with legs, a clip named `Idle` and one named `Walk` or `Run` ([figures](figures.md)). |
 | T0625 | A `.figure.ron` says something that cannot be followed: a field it does not have, a clip that no file has, a file of motion for another skeleton, or the model's own file as one of motion. | Correct the line it names. `thrum figure` lists the clips, and [borrowed motion](figures.md#borrow-motion-from-another-file) needs the same bones in the same pose. |
 | T0626 | A `Figure` is told to play, hold or stand by something of another model, a `Socket` or a `Ragdoll` is of another model than the figure it is on, or a `Ragdoll` has no `Figure` beside it. The figure does without. | Use the constants in its own model's module of `src/art.rs` ([people who act](acting.md)). |
@@ -16738,7 +16960,6 @@ An `error_code` is a T code from this chapter, a compiler or lint code such as
 | `not-attached` | The game has not connected to its tools server, or has too many requests waiting. |
 | `no-answer` | The game did not answer in time, exited or closed its link. |
 | `missing-tool` | Install the program, target or device that the message names. |
-| `second-browser-binding` | A crate of the game brings its own copy of what ties a page to the browser. The message names it. |
 | `reload-unavailable` | Only a solo game that this server started can reload. |
 | `reload-refused` | The saved edit was refused, and the game keeps what it had. |
 | `experiment-refused` | The experiment stopped, and the game went back to where it began. |
@@ -49266,6 +49487,76 @@ Express a duration in seconds.
 ```rust
 use thrum::{Seconds, seconds};
 assert_eq!(seconds(0), Seconds::ZERO);
+```
+
+## `thrum::sketch::Place`
+
+```rust
+pub struct Place(_);
+```
+
+Where a mark goes: a [`Vec2`] or a [`Vec3`], a `[f32; 2]` or a `[f32; 3]`, or a transform. In a 3D game a
+place with two numbers lies on the ground, as a [`Collider2d`](crate::Collider2d) does.
+```rust
+use thrum::{sketch::Place, vec2, vec3};
+let _on_the_ground: Place = vec2(3, 4).into();
+let _above_it: Place = vec3(3, 1, 4).into();
+```
+
+Implements `Clone`, `Copy`, `Debug`, `From<Transform2d>`, `From<Transform3d>`, `From<Vec2>`, `From<Vec3>`, `From<[f32; 2]>`, `From<[f32; 3]>`, `PartialEq`, `StructuralPartialEq`, `TrivialClone`.
+
+## `thrum::sketch::area`
+
+```rust
+pub fn area(middle: impl Into<Place>, size: impl Into<Place>, name: impl Display)
+```
+
+Draw a box of this size about its middle, square to the world.
+```rust
+use thrum::prelude::*;
+fn goal(at: Vec2) { sketch::area(at, vec2(2, 1), "goal"); }
+fn hall(at: Vec3) { sketch::area(at, vec3(8, 3, 12), "hall"); }
+```
+
+## `thrum::sketch::ball`
+
+```rust
+pub fn ball(at: impl Into<Place>, radius: impl Into<Num>, name: impl Display)
+```
+
+Draw a circle about a place, and a sphere in a 3D game.
+```rust
+use thrum::prelude::*;
+fn alarm(bell: Vec2) { sketch::ball(bell, 6, "wakes everybody"); }
+```
+
+## `thrum::sketch::line`
+
+```rust
+pub fn line(from: impl Into<Place>, to: impl Into<Place>, name: impl Display)
+```
+
+Draw a line from one place to another.
+```rust
+use thrum::prelude::*;
+fn aim(eye: Vec2, target: Vec2) { sketch::line(eye, target, "aims"); }
+```
+
+## `thrum::sketch::point`
+
+```rust
+pub fn point(at: impl Into<Place>, name: impl Display)
+```
+
+Mark a place.
+```rust
+use thrum::prelude::*;
+#[derive(Component)] struct Drone { goal: Vec3 }
+fn fly(drones: Query<(Entity, &Drone)>) {
+    for (who, drone) in &drones {
+        sketch::point(drone.goal, format_args!("goal of {who}"));
+    }
+}
 ```
 
 ## `thrum::test_id`

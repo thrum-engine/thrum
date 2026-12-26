@@ -195,7 +195,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0620 | A lake has no hollow to fill, would run over, or lies on another lake. | Use the highest `.height` the message gives, or dig a hollow with `.dug(radius, depth)`, deeper than 0.3 m ([lakes](outdoors.md#pour-a-lake)). |
 | T0621 | A river is less than four terrain cells wide, falls more than 1 m in 8, must cut more than 6 m into a hill, or goes on past other water that it meets. | The message names the place. Move that point, widen the river, use smaller cells or pour a second river from there ([rivers](outdoors.md#run-a-river)). |
 | T0622 | A level has water or plants and no `Terrain` for them, a rule loads the level after it poured or planted, water lies on a terrain of over 1,024 cells a side or on flat ground across it, or a planting has more than 20,000 plants. | Do what the message says: `scene.ground(Terrain::flat(128).on(GROUND))` is a terrain, the load comes first, and for too many plants it gives the least `.apart` that fits ([a wood](worlds.md#plant-a-wood)). |
-| T0623 | A 3D scene has weather, water or plants, and the program compiles the engine's own crate without the part that draws them. | Depend on the one crate `thrum`, which has every part ([the manifest](manifest.md)), or turn on the `outdoors` feature of `thrum-game`. |
+| T0623 | A 3D scene has weather, water or plants, and the program compiles the engine's own crate without the part that draws them. | Name the engine by the one line that [a game's manifest](manifest.md) has, which brings every part. An example in the engine's own repository turns on its `outdoors` feature. |
 | T0624 | An entity has a `Figure` and a model that cannot walk. The model stands still. | Give it a rigged glTF with legs, a clip named `Idle` and one named `Walk` or `Run` ([figures](figures.md)). |
 | T0625 | A `.figure.ron` says something that cannot be followed: a field it does not have, a clip that no file has, a file of motion for another skeleton, or the model's own file as one of motion. | Correct the line it names. `thrum figure` lists the clips, and [borrowed motion](figures.md#borrow-motion-from-another-file) needs the same bones in the same pose. |
 | T0626 | A `Figure` is told to play, hold or stand by something of another model, a `Socket` or a `Ragdoll` is of another model than the figure it is on, or a `Ragdoll` has no `Figure` beside it. The figure does without. | Use the constants in its own model's module of `src/art.rs` ([people who act](acting.md)). |
@@ -274,7 +274,6 @@ An `error_code` is a T code from this chapter, a compiler or lint code such as
 | `not-attached` | The game has not connected to its tools server, or has too many requests waiting. |
 | `no-answer` | The game did not answer in time, exited or closed its link. |
 | `missing-tool` | Install the program, target or device that the message names. |
-| `second-browser-binding` | A crate of the game brings its own copy of what ties a page to the browser. The message names it. |
 | `reload-unavailable` | Only a solo game that this server started can reload. |
 | `reload-refused` | The saved edit was refused, and the game keeps what it had. |
 | `experiment-refused` | The experiment stopped, and the game went back to where it began. |

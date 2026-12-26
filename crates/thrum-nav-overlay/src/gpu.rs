@@ -547,16 +547,15 @@ impl Gpu {
         self.extent_tentative = Some(extent);
     }
 
-    /// Record this frame's copies, within `budget` bytes, through a staging buffer each, and note
-    /// how far each part will be once this recording is submitted.
+    /// Record this frame's copies, within `budget` bytes but for the marks, through a staging buffer
+    /// each, and note how far each part will be once this recording is submitted.
     fn copy(&mut self, encoder: &mut wgpu::CommandEncoder, budget: u64) {
         let mut budget = budget.max(wgpu::COPY_BUFFER_ALIGNMENT);
-        for sides in &mut self.parts {
+        for (index, sides) in self.parts.iter_mut().enumerate() {
             let Some(job) = sides.job.as_mut() else {
                 continue;
             };
-            let chunk =
-                (job.length() - job.committed).min(budget) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1);
+            let chunk = chunk(index, job.length() - job.committed, budget);
             job.tentative = job.committed;
             if chunk == 0 {
                 continue;
@@ -589,9 +588,20 @@ impl Gpu {
                 job.committed,
                 chunk,
             );
-            budget -= chunk;
+            budget = budget.saturating_sub(chunk);
         }
     }
+}
+
+/// How much one recording copies of what is left of a part. The marks are of one picture and stand where it
+/// has things, so they go whole: a picture later they would stand beside what moved.
+fn chunk(index: usize, left: u64, budget: u64) -> u64 {
+    let most = if index == MARKS {
+        left
+    } else {
+        left.min(budget)
+    };
+    most & !(wgpu::COPY_BUFFER_ALIGNMENT - 1)
 }
 
 impl Job {
@@ -661,14 +671,19 @@ impl SceneContribution for NavOverlay {
             });
         }
         // The newest part waits for the one in flight, so a part that changes every frame
-        // still reaches the screen.
+        // still reaches the screen. One of which nothing was submitted gives way to it.
         let parts = snapshot.map(|snapshot| snapshot.parts);
         for index in 0..PARTS {
             let sides = &gpu.parts[index];
             let Some(part) = parts.as_ref().map(|parts| &parts[index]) else {
                 break;
             };
-            if sides.job.is_none() && part.revision != sides.drawn.revision {
+            let held = match &sides.job {
+                Some(job) if job.committed > 0 => continue,
+                Some(job) => job.part.revision,
+                None => sides.drawn.revision,
+            };
+            if part.revision != held {
                 gpu.start(index, part.clone());
             }
         }

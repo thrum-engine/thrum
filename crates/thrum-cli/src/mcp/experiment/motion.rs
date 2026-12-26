@@ -474,7 +474,8 @@ impl Session<'_> {
         else {
             return Err("the picture named no session and submission".into());
         };
-        let report = checked(self.read_costs(session, submission, Duration::from_secs(2))?)?;
+        let report =
+            checked(self.read_costs(session, submission, true, Duration::from_secs(2))?)?;
         Ok(capture::camera(&report["result"]["view"]))
     }
 }

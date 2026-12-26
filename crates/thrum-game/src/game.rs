@@ -6,6 +6,7 @@ use std::{
 
 use thrum_core::{
     WorldEpoch,
+    noted::{self, Work},
     sim::{ExecutionMode, GameRuntime, HistoryError, HistoryGame, RuntimeHistory},
 };
 
@@ -42,12 +43,18 @@ mod camera3d;
 mod checked;
 #[cfg(feature = "dev")]
 pub(crate) mod dev;
-#[cfg(all(feature = "dev", feature = "play"))]
+#[cfg(all(
+    feature = "dev",
+    feature = "play",
+    any(target_os = "macos", target_arch = "wasm32")
+))]
 pub(crate) use dev::stopped::refusal;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
 mod wheel_tests;
+#[cfg(feature = "dev")]
+pub(crate) use dev::solid::{Does as SolidDoes, Shape as SolidShape, Thing as SolidThing};
 #[cfg(feature = "dev")]
 pub(crate) use dev::{
     hands::{Hand, Hands},
@@ -1797,6 +1804,8 @@ impl TestGame {
         } else {
             None
         };
+        #[cfg(feature = "dev")]
+        let _listens = self.dev_link.as_ref().map(|link| link.seen.listen());
         let mut stepped = self.history.step(
             &mut self.runtime,
             &mut self.authority,
@@ -1876,7 +1885,9 @@ impl TestGame {
         self.settle_saves(saves);
         self.report_notices();
         if let Some(input) = recorded {
-            self.record_commit(input);
+            // A tool goes back to any tick by it, and every ten seconds it holds the whole world.
+            let name = || "the recording that only a tool has".into();
+            noted::time(Work::Load, name, || self.record_commit(input));
         }
         #[cfg(feature = "sound")]
         self.hear_tick()?;

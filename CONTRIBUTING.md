@@ -38,7 +38,7 @@ cargo install --locked cargo-nextest   # requires 0.9.150+
 | When | Command | What it does |
 | --- | --- | --- |
 | While working | `./dev quick` | Formats what changed, lints and tests the changed packages with incremental compilation and with the features on that hide some of their code, runs their doc tests when the change rewrites documentation or a public item, runs the guards that read the changed files, and says in one line what it left out |
-| Before a push | `./dev check` | Every guard, `rustfmt`, Clippy on the workspace, wasm and feature builds, the Windows type-check, the CPU tests and doc tests of the packages the branch changed, and the script suites that read a changed file. A change to the SDK or a crate beneath it also steps the example worlds whose timelines are kept. The tests of other packages that depend on what changed wait for `./dev slow check-all` |
+| Before a push | `./dev check` | Every guard, `rustfmt`, Clippy on the workspace, wasm and feature builds, the Windows type-check, the CPU tests and doc tests of the packages the branch changed, and the script suites that read a changed file. A change to the SDK or a crate beneath it also steps the example worlds whose timelines are kept. The tests of other packages that depend on what changed, and the engine for the iPhone, wait for `./dev slow check-all` |
 | When a change needs it | `./dev slow` | The GPU tests, the long tests, every CPU test, the reference pictures, the cross-target builds, the browser's sound mix against the Mac's, exported games opened in Chrome, the book's programs, edits saved into the running starter and the time a saved asset takes to the picture, in one table. Name tiers to run only those; `--continue` runs whatever the table shows as not passed |
 
 Run `./dev slow gpu-tests` after changing a shader or GPU code, or `./dev gpu-tests --changed` for the changed packages
@@ -56,7 +56,7 @@ Run an unjudged tier again when the Mac is quieter.
   [sdk_scene3d.py](scripts/sdk_scene3d.py) and [sdk_models.py](scripts/sdk_models.py) (whose props are
   `scripts/model_props.py`), `python3 scripts/sdk_pick.py <offscreen|chrome-webgpu|person>`, which asks what the pixels of
   two games are, `python3 scripts/sdk_match_build_identity.py`,
-  [sdk_recording.py](scripts/sdk_recording.py), and `python3 scripts/sdk_release_name.py` after renaming the package.
+  [sdk_recording.py](scripts/sdk_recording.py).
 - **Shadows against a finite Sun:** `python3 scripts/atmosphere_finite_disk.py`.
 
 ## A game on this checkout
@@ -81,19 +81,33 @@ An edit under `crates/` shows in the next build of every such game, and only the
 engine compiled for games is not the one `./dev` compiles, so the first game takes a few minutes. It is kept in
 `~/.thrum`, or in the folder `THRUM_HOME` names. [Pin the SDK](book/manifest.md) has the rest.
 
-### A release on this Mac
+## A release
 
-Two scripts show how the engine arrives for somebody who has no copy of it. Nothing leaves the Mac:
+One command makes everything that goes out, tries it as a stranger would, and stops. Nothing leaves the Mac:
 
 ```sh
-python3 scripts/sdk_release.py tmp/release           # the two crates and the downloads, 15 minutes the first time
-python3 scripts/sdk_arrival.py tmp/release start     # from an empty account to a picture; --other has another Rust
+./dev release 0.2.0             # from a clean main, once .config/release.toml has its names
+./dev release 0.2.0 --trial     # from any checkout. Its files say so, and no registry takes them
 ```
 
-`sdk_arrival.py` also tries an editor in every template, a damaged and a stopped download with a full disk, and an engine
-compiled from the source in the crate. After a change to the tool alone, `sdk_release.py --again` takes a few minutes.
-Both work in `/private/tmp`: delete `/private/tmp/thrum-release` when you are done. [The delivery design](docs/plans/next/deliver.md)
-says why it is made so.
+It ends with `release/0.2.0/index.html`, a page that says what was tried and how long it took, what is to be decided, and the
+commands that send it. `release/public/` is the public repository, with one more commit. A trial has both in
+`release/trial/`. Before a release:
+
+- **Give the changelog its section.** Rename `## Unreleased` in [CHANGELOG.md](crates/thrum-game/CHANGELOG.md) to `## 0.2.0`, and
+  put one sentence under it on what matters most. A game that moves to the version is told that sentence.
+- **Choose the number.** The middle one may break a game, and the last one takes nothing away: `./dev release` compares the
+  public items with the last release's in `release/public/`, so keep that folder.
+
+It refuses a file that only the owner may use, a private mail address, a person's folder, a package without a notice, a
+dead link in the public book, a word about our own plans, and a file that changed on the way.
+[test_sdk_release.py](scripts/test_sdk_release.py) plants each. An advisory it stops at is answered by an update, or with a
+reason in [.config/deny.toml](.config/deny.toml).
+
+A trial takes about an hour and a half beside other builds, half of it compiling and packing. After a change to the tool,
+a chapter or the script alone, `--again` keeps the compiled engines, and
+`python3 scripts/sdk_arrival.py release/trial/0.2.0 web` tries one thing again. Both work in `/private/tmp/thrum-release`,
+which grows to 20 GB: delete it when you are done. [The delivery design](docs/plans/next/deliver.md) says why it is made so.
 
 ## Send a change
 
@@ -165,8 +179,9 @@ instead: it waits until nothing draws, and holds everybody else off until it end
 
 Run records and captures stay out of Git, in `tmp/<task>/` or `.evidence/<MODULE>/`. Data that a check reads
 is test data, in `tests/fixtures/<module>/` or beside the tests. A copied file's origin goes in
-`docs/provenance/<MODULE>.md`. [Storage](docs/ASSET-LIFECYCLE.md), [captures](docs/CAPTURE.md) and
-[the maturity ledger](docs/design/MATURITY.md#what-a-landing-writes) have their own rules.
+`docs/provenance/<MODULE>.md`. When an engine crate holds somebody's work, also as an algorithm written again, its notice
+goes in that crate and in `.config/ported.toml`, or a release would go out without it. [Storage](docs/ASSET-LIFECYCLE.md),
+[captures](docs/CAPTURE.md) and [the maturity ledger](docs/design/MATURITY.md#what-a-landing-writes) have their own rules.
 
 ## Reference pictures
 

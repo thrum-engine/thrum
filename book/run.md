@@ -16,8 +16,8 @@ thrum run --mac
 In the template's ship game use A/D or the left and right arrow keys. F1 opens the tools page, which
 [Tune a running game](tools.md) describes.
 
-The first game you build on a Mac compiles the engine, which takes a few minutes. Every other game
-[uses that same engine](manifest.md#the-engine-is-compiled-once).
+The engine [arrives compiled](manifest.md#the-engine-is-compiled-once), so a build compiles your game and
+nothing else.
 
 When something in the engine misbehaves, `thrum run --log warn` prints what it logs.
 [Its other forms](manifest.md#use-cargo-as-you-always-do) name a part of the engine and a level.
@@ -31,28 +31,24 @@ game's own code to read. The engine's examples answer the same way.
 
 ## Run in Chrome
 
-To play in Chrome, run `rustup target add wasm32-unknown-unknown` in the game's folder, which names its
-own Rust, and install the matching `wasm-bindgen-cli`. If either is missing the tool prints the
-installation command. Open the loopback address the tool prints.
+To play in Chrome, open the loopback address that this prints:
 
 ```sh
 thrum run --web
 ```
 
-Two versions of Thrum can need different versions of `wasm-bindgen`. Thrum checks the one on `PATH` first. If it
-doesn't match the game, Thrum looks for the exact version under
-`$CARGO_HOME/thrum/web/<version>/bin`. Cargo home defaults to `$HOME/.cargo`. Run the printed
-`cargo install` command once for a missing version, then retry the same launch. You can keep the other
-game's tool and both lockfiles. The same lookup applies to `thrum mcp`.
+There is nothing to install for it. The first time, `thrum` brings Rust's part for the browser and the engine
+for Chrome, and what an export needs follows while you play.
 
 ## Run on the iPhone simulator
 
 `thrum run --ios` builds the game for the iPhone simulator and starts it on the iPhone simulator that
-is already running. It needs three things, and names whichever is missing:
+is already running. It needs two things, and names whichever is missing:
 
-- the Rust target, added with `rustup target add aarch64-apple-ios-sim` in the game's folder;
 - Xcode with its iOS Simulator SDK, selected with `xcode-select`;
 - a booted iPhone simulator: open one in Simulator.app.
+
+Rust's part for the phone and the engine for it come by themselves, the first time.
 
 ```sh
 thrum run --ios

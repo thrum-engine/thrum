@@ -19,7 +19,7 @@ pub enum PartKind {
     Build,
     /// Authoritative rule-set identity (`thrum_core::sim::RuleSetIdentity`).
     RuleSet,
-    /// Drawn cooked-content publication identity (`CONTENT-LOOP` WP6).
+    /// Drawn cooked-content publication identity.
     Content,
     /// Game settings snapshot at the start of the turn.
     Settings,
@@ -185,7 +185,7 @@ pub struct FrameRecord {
     pub newer_tick: u64,
     /// Interpolation fraction between `older_tick` and `newer_tick`.
     pub fraction: f64,
-    /// Drawn cooked-content publication identity (`CONTENT-LOOP` WP6), if any.
+    /// Drawn cooked-content publication identity, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn_publication: Option<ContentIdentity>,
     /// Named view that produced this submission (for example `"main"`).
@@ -216,7 +216,7 @@ pub struct FrameInput {
     pub newer_tick: u64,
     /// Interpolation fraction between `older_tick` and `newer_tick`.
     pub fraction: f64,
-    /// Drawn cooked-content publication identity (`CONTENT-LOOP` WP6), if any.
+    /// Drawn cooked-content publication identity, if any.
     pub drawn_publication: Option<ContentIdentity>,
     /// Named view that produced this submission.
     pub view: String,
@@ -266,7 +266,7 @@ pub struct TakeInput {
     pub build: BuildIdentity,
     /// Authoritative rule-set identity (`thrum_core::sim::RuleSetIdentity`).
     pub rule_set: RuleSetIdentity,
-    /// Drawn cooked-content publication identity (`CONTENT-LOOP` WP6), if any.
+    /// Drawn cooked-content publication identity, if any.
     pub content: Option<ContentIdentity>,
     /// Game settings snapshot.
     pub settings: Value,
@@ -340,7 +340,7 @@ pub struct Take {
     pub build: BuildIdentity,
     /// Authoritative rule-set identity (`thrum_core::sim::RuleSetIdentity`).
     pub rule_set: RuleSetIdentity,
-    /// Drawn cooked-content publication identity (`CONTENT-LOOP` WP6), if any.
+    /// Drawn cooked-content publication identity, if any.
     pub content: Option<ContentIdentity>,
     /// Game settings snapshot.
     pub settings: Value,

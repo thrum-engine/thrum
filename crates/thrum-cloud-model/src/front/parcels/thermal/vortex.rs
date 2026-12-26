@@ -1,6 +1,6 @@
-//! Circulation within one rising thermal. Distances are in head radii.
-//! See CLOUDS design, “Circulation within a rising head”, for the
-//! streamline, its clock and the error bound on the series.
+//! Circulation within one rising thermal, after Hill's spherical vortex.
+//! Distances are in head radii. At radius r and height h the velocity is
+//! (rh, 1 - 2r^2 - h^2), and a streamline keeps r^2 (1 - r^2 - h^2).
 use std::f64::consts::TAU;
 
 pub(super) const LOBES: u32 = 3;

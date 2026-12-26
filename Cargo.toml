@@ -231,9 +231,9 @@ strip = "none"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
 rust-version = "1.99.1"
 publish = false
+license = "MIT"
 
 # `./dev check` denies every warning. Thresholds and test allowances live in clippy.toml.
 # Suppress a lint only with `#[expect(lint, reason = "...")]` on the narrowest item;

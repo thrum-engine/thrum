@@ -36,7 +36,7 @@ impl Game {
         let game = Self(path.canonicalize().expect("resolve the game folder"));
         let checkout = checkout();
         let quote = |path: PathBuf| serde_json::to_string(&path).expect("quote a path");
-        let package = env!("THRUM_SDK_PACKAGE");
+        let package = "thrum-game";
         fs::write(
             game.0.join("Cargo.toml"),
             format!(

@@ -169,5 +169,9 @@ fn unpack(archive: &Path, folder: &Path) -> release::Result<()> {
         let why = said.lines().next().unwrap_or("tar stopped");
         return Err(format!("could not unpack the engine: {why}"));
     }
-    unpacked.map(drop).map_err(failed)
+    match unpacked {
+        // An archive ends with zeros, and `tar` may be gone before it was given the last of them.
+        Err(why) if why.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        unpacked => unpacked.map_err(failed),
+    }
 }

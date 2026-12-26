@@ -12,6 +12,9 @@ use crate::{
     },
 };
 
+#[cfg(feature = "dev")]
+use crate::dev::seen::{self, Asked, Met, Reach};
+
 use super::{Body, Shapes, Space3d, ball, finite, from_point, point, query_error, skin};
 
 /// An entity found by a query in space.
@@ -115,6 +118,7 @@ impl Found3d<'_> {
     /// use thrum::prelude::*;
     /// fn closest(space: Space3d) -> Option<thrum::Near3d> { space.nearest(Vec3::ZERO).first() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn first(&self) -> Option<Near3d> {
         let mut first: Option<(Num, &Body)> = None;
         self.visit(|body| {
@@ -124,11 +128,14 @@ impl Found3d<'_> {
                 first = Some(row);
             }
         });
-        first.map(|(squared, body)| Near3d {
+        let first = first.map(|(squared, body)| Near3d {
             entity: body.entity,
             position: body.centre,
             distance: squared.sqrt(),
-        })
+        });
+        #[cfg(feature = "dev")]
+        self.tell(first.iter().map(|near| (near.entity, near.position)));
+        first
     }
 
     /// Whether there is any result.
@@ -136,6 +143,7 @@ impl Found3d<'_> {
     /// use thrum::prelude::*;
     /// fn occupied(space: Space3d) -> bool { space.within(Vec3::ZERO, 1).any() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn any(&self) -> bool {
         self.count() > 0
     }
@@ -145,7 +153,12 @@ impl Found3d<'_> {
     /// use thrum::prelude::*;
     /// fn nearby(space: Space3d) -> usize { space.within(Vec3::ZERO, 3).count() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn count(&self) -> usize {
+        #[cfg(feature = "dev")]
+        if seen::listens() {
+            return self.iter().count();
+        }
         let mut count = 0;
         self.visit(|_| count += 1);
         count
@@ -156,15 +169,42 @@ impl Found3d<'_> {
     /// use thrum::prelude::*;
     /// fn collect(space: Space3d) -> Vec<Entity> { space.within(Vec3::ZERO, 2).iter().map(|near| near.entity).collect() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn iter(&self) -> impl Iterator<Item = Near3d> + use<> {
         let mut rows = SmallVec::<[(Num, Entity, Vec3); 8]>::new();
         self.visit(|body| rows.push((self.squared(body), body.entity, body.centre)));
         rows.sort_unstable_by(|a, b| order(&(a.0, a.1), &(b.0, b.1)));
+        #[cfg(feature = "dev")]
+        self.tell(rows.iter().map(|&(_, entity, at)| (entity, at)));
         rows.into_iter().map(|(squared, entity, position)| Near3d {
             entity,
             position,
             distance: squared.sqrt(),
         })
+    }
+
+    /// Keep the question for the picture of what is solid, with what it met.
+    #[cfg(feature = "dev")]
+    #[track_caller]
+    fn tell(&self, met: impl Iterator<Item = (Entity, Vec3)>) {
+        seen::asked(|| {
+            let reach = match (&self.area, self.radius) {
+                (Some(Area::Shapes(shapes, _)), None) if self.subject.is_none() => {
+                    match shapes.as_slice() {
+                        [Shape::Sphere { radius, .. }] => Reach::Ball(Num(*radius).float()),
+                        _ => Reach::Thin,
+                    }
+                }
+                (_, Some(radius)) => Reach::Ball(radius.float()),
+                _ => Reach::Thin,
+            };
+            let call = self.call.trim_start_matches("Space3d::");
+            Asked::new(call, self.centre, reach).met(met.map(|(entity, at)| Met {
+                at: at.into(),
+                entity: Some(entity),
+                layer: None,
+            }))
+        });
     }
 
     fn squared(&self, body: &Body) -> Num {
@@ -316,6 +356,7 @@ impl IntoIterator for Found3d<'_> {
     type Item = Near3d;
     type IntoIter = std::vec::IntoIter<Near3d>;
 
+    #[cfg_attr(feature = "dev", track_caller)]
     fn into_iter(self) -> Self::IntoIter {
         self.iter().collect::<Vec<_>>().into_iter()
     }
@@ -771,6 +812,7 @@ impl<'t> Swept3d<'t> {
     /// use thrum::prelude::*;
     /// fn impact(space: Space3d, shot: Entity) -> Option<Hit3d> { space.motion_of(shot).sweep().first_hit() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn first_hit(&self) -> Option<Hit3d> {
         let mut first: Option<(Struck, Hit3d)> = None;
         self.contacts(|struck, hit| {
@@ -778,7 +820,10 @@ impl<'t> Swept3d<'t> {
                 first = Some((struck, hit));
             }
         });
-        first.map(|(_, hit)| hit)
+        let first = first.map(|(_, hit)| hit);
+        #[cfg(feature = "dev")]
+        self.tell(first.iter());
+        first
     }
 
     /// Contacts ordered by time, with ties to the level and then by spawn order.
@@ -786,6 +831,7 @@ impl<'t> Swept3d<'t> {
     /// use thrum::prelude::*;
     /// fn impacts(space: Space3d, shot: Entity) -> usize { space.motion_of(shot).sweep().hits().count() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn hits(&self) -> impl Iterator<Item = Hit3d> + use<> {
         let mut hits = SmallVec::<[(Struck, Hit3d); 4]>::new();
         self.contacts(|struck, hit| {
@@ -798,7 +844,30 @@ impl<'t> Swept3d<'t> {
             }
         });
         hits.sort_unstable_by(|a, b| hit_order(*a, *b));
+        #[cfg(feature = "dev")]
+        self.tell(hits.iter().map(|(_, hit)| hit));
         hits.into_iter().map(|(_, hit)| hit)
+    }
+
+    /// Keep the question for the picture of what is solid, with what it met.
+    #[cfg(feature = "dev")]
+    #[track_caller]
+    fn tell<'h>(&self, hits: impl Iterator<Item = &'h Hit3d>) {
+        seen::asked(|| {
+            let (from, to, reach) = match &self.cast {
+                Cast::Ball(from, to, radius) => {
+                    let reach = radius.map_or(Reach::Thin, |radius| Reach::Ball(radius.float()));
+                    (*from, *to, reach)
+                }
+                Cast::Body { path, reach, .. } => {
+                    (path.start, path.end, Reach::Ball(reach.float()))
+                }
+                Cast::Nothing => (Vec3::ZERO, Vec3::ZERO, Reach::Thin),
+            };
+            let call = self.call.rsplit("::").next().unwrap_or(self.call);
+            let asked = Asked::new(call, from, reach).to(to);
+            asked.met(hits.map(Hit3d::seen))
+        });
     }
 
     fn contacts(&self, mut hit: impl FnMut(Struck, Hit3d)) {
@@ -934,6 +1003,17 @@ impl<'t> Swept3d<'t> {
             remaining_motion: end - mover_position,
             depth: contact.depth,
             approach_speed: -closing.dot(contact.normal) / duration / self.source.level.dt(),
+        }
+    }
+}
+
+#[cfg(feature = "dev")]
+impl Hit3d {
+    pub(super) fn seen(&self) -> Met {
+        Met {
+            at: self.point.into(),
+            entity: self.entity,
+            layer: Some(self.layer),
         }
     }
 }

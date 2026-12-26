@@ -22,7 +22,6 @@ staging-probe = []
 [dev-dependencies]
 thrum-cook = { path = "../thrum-cook" }
 thrum-test-support = { path = "../thrum-test-support", features = ["render"] }
-thrum-core = { path = "../thrum-core" }
 pollster = "1.0.1"
 half = { version = "2.7.1", default-features = false }
 
@@ -31,6 +30,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.33.12", default-features = false, features = ["std"] }
 thrum-animation = { version = "=0.1.0", path = "../thrum-animation" }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }
+thrum-core = { version = "=0.1.0", path = "../thrum-core" }
 thrum-render = { version = "=0.1.0", path = "../thrum-render" }
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl"] }
 

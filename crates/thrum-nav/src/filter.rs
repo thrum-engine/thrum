@@ -2,7 +2,7 @@
 //! takes, which changes what a search costs and where it may go and nothing
 //! about the mesh.
 //!
-//! What a filter says of nav link kinds comes with nav links, in WP4, beside
+//! What a filter says of nav link kinds comes with nav links, which are not built, beside
 //! the area costs here: a refusal and a scale for each kind.
 
 use thrum_core::profile::{

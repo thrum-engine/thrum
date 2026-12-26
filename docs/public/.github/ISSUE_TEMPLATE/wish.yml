@@ -1,0 +1,14 @@
+name: Something is missing
+description: What you want to make, and what stands in the way.
+body:
+  - type: textarea
+    id: make
+    attributes:
+      label: What you want to make
+      description: The game or the moment in it, rather than the feature. `thrum describe capabilities <any words>` says whether it is there under another name.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What you do now

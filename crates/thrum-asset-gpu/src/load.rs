@@ -17,6 +17,7 @@ use thrum_asset::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use thrum_asset::{AssetStore, HeadWatcher, Manifest};
+use thrum_core::noted::{self, Work};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::CookedSource;
@@ -727,7 +728,12 @@ impl Loader {
             return None;
         }
         let seen = Instant::now();
-        match self.prepare(Source::Remote(generation), &head, demand, confirmed) {
+        let prepare = || self.prepare(Source::Remote(generation), &head, demand, confirmed);
+        match noted::time(
+            Work::Load,
+            || "models and pictures that arrived".into(),
+            prepare,
+        ) {
             Ok((mut set, upload, filler)) => {
                 if !set.row_base_colours.is_empty() || !set.skins.is_empty() {
                     set.remote_generation = Some(Arc::clone(generation));

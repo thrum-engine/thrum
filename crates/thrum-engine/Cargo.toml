@@ -3,9 +3,9 @@ name = "thrum-engine"
 description = "Thrum, a game engine for 2D and 3D games in Rust, as a game names it"
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
 rust-version = "1.99.1"
 publish = false
+license = "MIT"
 readme = "README.md"
 repository = "https://github.com/thrum-engine/thrum"
 # One engine in a game. The tool also answers Cargo by this name in place of the build script, once it
@@ -13,6 +13,7 @@ repository = "https://github.com/thrum-engine/thrum"
 links = "thrum"
 
 [lib]
+# What a game's code says, whatever a registry calls the crate.
 name = "thrum"
 test = false
 doctest = false

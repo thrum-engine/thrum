@@ -35,7 +35,7 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
         hash.number(*options.players.end());
         hash.field(&options.grace.ticks(description.rate).to_le_bytes());
         hash.field(&[options.pausing as u8]);
-        // Pause requests carry modal holds (GAME-SDK WP114): a build from before
+        // Pause requests carry modal holds: a build from before
         // them means something else by a pause request, so it may not join.
         hash.field(b"pause holds");
     }

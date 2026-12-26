@@ -1,4 +1,4 @@
-//! The detail tiers of one plant across every batch that draws it (WP19).
+//! The detail tiers of one plant across every batch that draws it.
 //!
 //! A plant ID may be drawn by several geometry batches (co-tier wood and cutout, or Full and
 //! Reduced) and by a crown impostor batch. At bind, [`TierIndex`] gives each plant ID one canonical

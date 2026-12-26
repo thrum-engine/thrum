@@ -376,15 +376,12 @@ impl Scratch {
         let checkout = game.0.join("engine");
         for (file, text) in [
             (".cargo-ok", ""),
+            ("Cargo.toml", ""),
             ("crates/thrum-game/Cargo.toml", ""),
             ("crates/thrum-engine/Cargo.toml", ""),
             ("crates/thrum-audio/web/audio.mjs", ""),
             ("crates/thrum-audio/web/port.mjs", ""),
             ("crates/thrum-audio/web/worklet.mjs", ""),
-            (
-                "Cargo.lock",
-                "[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n",
-            ),
         ] {
             let file = checkout.join(file);
             fs::create_dir_all(file.parent().expect("a folder")).expect("the engine's folders");

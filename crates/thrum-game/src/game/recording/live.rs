@@ -515,6 +515,32 @@ mod retention {
         Ok(())
     }
 
+    #[test]
+    fn a_game_with_room_for_a_crowd_goes_on_after_a_saved_change() -> crate::Result {
+        use crate::prelude::*;
+        let game = || {
+            Game::new("Crowd")
+                .max_entities(65_536)
+                .scene(|scene: &mut Scene| {
+                    scene.physics3d(Physics3d::default());
+                    scene.rules(physics3d::step);
+                    scene.on_enter(|mut entities: Entities<'_>| {
+                        entities.spawn((
+                            Transform3d::at(0, 1, 0),
+                            Body3d::dynamic(),
+                            Collider3d::sphere(0.5),
+                        ));
+                    });
+                })
+        };
+        let mut live = game().test()?;
+        live.step_ticks(2)?;
+        let before = live.digest();
+        let (next, _) = game().start_for_reload(live.take_reload_handoff()?)?;
+        assert_eq!(next.digest(), before);
+        Ok(())
+    }
+
     #[cfg(all(
         feature = "ui",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")

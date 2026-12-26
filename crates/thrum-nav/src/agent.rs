@@ -12,8 +12,8 @@ pub const BORDER_CELLS: i32 = 3;
 
 const MAX_CELL_DIVISIONS: i32 = 64;
 
-/// Cells per nav agent radius, the cell fraction's denominator, chosen by the
-/// cell comparison recorded in `docs/provenance/NAVIGATION.md`.
+/// Cells per nav agent radius, the cell fraction's denominator. Six find narrower gaps by little and
+/// take three times as long to build.
 pub const CELL_DIVISIONS: i32 = 4;
 
 /// Vertical cells per nav agent radius.

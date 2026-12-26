@@ -181,12 +181,12 @@ const SELDOM: [&str; 12] = [
 fn more() -> (&'static str, McpEntry) {
     tool(
         "more",
-        "Call a tool left out of this list. changes lists, undoes and keeps what was set by hand. takes keeps, replays and compares turns. minds says what 3D people think, figure how they walk. frame_costs reads a picture's costs again. profile times every rule, watch_entity follows an entity, events gives their rows, unsubscribe ends them. network reads or worsens a match's link, inspect reads a model. scenes lists engine scenes.",
+        "Call a tool not listed here. changes lists, undoes and keeps what was set by hand. takes keeps, replays and compares turns. minds says what 3D people think, figure how they walk. frame_costs says why it hitched or what a picture cost. profile times every rule, watch_entity follows an entity, events gives their rows, unsubscribe ends them. network reads or worsens a match's link, inspect reads a model. scenes lists engine scenes.",
         vec![
             ("tool", choice("Which tool.", &SELDOM), true),
             (
                 "arguments",
-                json!({"type": "object", "additionalProperties": true, "description": "What it takes. Left out: a description of that."}),
+                json!({"type": "object", "additionalProperties": true, "description": "Left out: a description of them."}),
                 false,
             ),
         ],
@@ -827,10 +827,10 @@ fn measure_tools() -> Vec<(&'static str, McpEntry)> {
             "picture",
             "Picture what the game shows.",
             vec![
-                ("step", whole("First step a paused solo game this many ticks.", 0, Some(120)), false),
-                ("show", choices("Draw characters' minds, or joints and wheels, over a 3D game.", &["minds", "physics"]), false),
+                ("step", whole("First step a paused game so many ticks.", 0, Some(120)), false),
+                ("show", choices("Draw over it what is solid and what the tick asked, or in 3D minds or joints.", &["solid", "minds", "physics"]), false),
                 ("small", flag(SMALL), false),
-                ("size", pair("Pixels across and down from now on. Offscreen only."), false),
+                ("size", pair("Width and height from now on. Offscreen only."), false),
                 ("costs", flag("Add this frame's costs."), false),
                 ("gpu", flag(GPU), false),
             ],
@@ -849,12 +849,14 @@ fn measure_tools() -> Vec<(&'static str, McpEntry)> {
         ),
         tool(
             "frame_costs",
-            "What one pictured frame cost: the times of rules, host and GPU passes, what was drawn or culled, what the renderer chose and why, and memory by owner.",
+            "What one pictured frame cost: the times of rules, host and GPU passes, what was drawn or culled, what the renderer chose and why, and memory by owner. Or, with late, why the game hitched: the worst pictures of the last five minutes, each with its cause and its tick. Nothing needs to be started for that.",
             vec![
-                ("operation", choice("read gives one picture's report. start keeps costs for later pictures. stop ends that.",
-                    &["read", "start", "stop"]).with_default("read"), false),
+                ("operation", choice("read gives one picture's report. start keeps costs for later pictures. stop ends that. late lists hitches.",
+                    &["read", "start", "stop", "late"]).with_default("read"), false),
                 ("session", whole("The picture's `session`.", 0, None), false),
                 ("submission", whole("The picture's `submission`.", 0, None), false),
+                ("all", flag("Every pass and rule, or every late picture. Default: the worst eight."), false),
+                ("tick", whole("With late, also each picture about this tick.", 0, None), false),
                 ("gpu", flag(GPU), false),
                 ("wait_ms", whole("With read, the wait for the report. Default 2000.", 0, Some(10_000)), false),
             ],

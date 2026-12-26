@@ -9,6 +9,7 @@ use std::{
 mod args;
 mod bake;
 mod bench;
+mod bind;
 mod book;
 mod catalog;
 mod cloth;
@@ -28,6 +29,7 @@ mod launch;
 mod listen;
 mod mcp;
 mod metadata;
+mod one_graph;
 mod own;
 mod playtest;
 mod pointed;
@@ -39,10 +41,11 @@ mod scene;
 mod source;
 mod stages;
 mod starts;
+mod targets;
 mod template;
 mod tools_page;
+mod versions;
 mod view;
-mod web_tool;
 mod written;
 
 use args::{Action, Cook, ExportTarget, GameCommand, Mode};
@@ -80,6 +83,8 @@ pub struct ProcessEnvironment {
     sound_tap: Vec<String>,
     /// A match service's launch contract, passed to `thrum serve`'s host as launch options.
     launch_contract: Vec<std::ffi::OsString>,
+    /// The version of the engine that the game named until now, when `thrum-cli` saw it change.
+    moved_from: Option<String>,
     /// Compile what the command needs and end there, for a caller who must not hold a device meanwhile.
     only_compile: bool,
     /// How long a trace's replay may go without committing a tick before the tool gives up,
@@ -88,6 +93,23 @@ pub struct ProcessEnvironment {
 }
 
 impl ProcessEnvironment {
+    /// Say what changed for a game whose art was of another version. `thrum-cli` saw no move if a plain
+    /// Cargo, an editor or a command that builds nothing came first.
+    pub(crate) fn tell_of_the_move(&self, art: &catalog::Assets) {
+        let Some(moved) = &art.moved else { return };
+        if let Some(from) = &moved.from
+            && self.moved_from.is_none()
+            && source::released().is_some()
+        {
+            versions::tell_of_the_move(from);
+        }
+        if moved.renamed {
+            engine::release::say(format_args!(
+                "thrum: src/art.rs names your assets as this version does now"
+            ));
+        }
+    }
+
     /// Select process inputs without letting libraries read process-global configuration.
     pub fn from_vars(
         vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
@@ -111,6 +133,7 @@ impl ProcessEnvironment {
                 Some("CARGO_BUILD_JOBS" | "CARGO_MAKEFLAGS") => {
                     selected.schedule = BuildSchedule::Sequential;
                 }
+                Some("THRUM_MOVED_FROM") => selected.moved_from = value.into_string().ok(),
                 Some("THRUM_ONLY_COMPILE") => selected.only_compile = value == "1",
                 Some("THRUM_LEASE_BUILD_MODE") => lease = Some(value),
                 Some("THRUM_LEASE_BUILD_JOIN") => join_offered = value == "offer",
@@ -176,6 +199,9 @@ pub fn entry(
 ) -> ExitCode {
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
+    if let Some(from) = &environment.moved_from {
+        versions::tell_of_the_move(from);
+    }
     entry_with_table(
         CommandTable::default_table(),
         input,
@@ -576,17 +602,12 @@ fn prepared_game<T>(
     let game = metadata::package(&metadata, directory)?;
     let compiler = rules::compiler(environment.rustc.clone(), directory)?;
     let path = prepared_path(&compiler, environment.path.as_ref());
-    let web = if command.mode == Mode::Web {
-        Some(web_tool::Tool::check(
-            &compiler,
-            &source::wasm_bindgen_version(&metadata, game)?,
-            environment.cargo_home.as_deref(),
-        )?)
-    } else {
-        None
-    };
+    let web = command.mode == Mode::Web;
+    if web {
+        targets::have(&compiler, engine::PAGE)?;
+    }
     if command.mode == Mode::Ios {
-        launch::ios::prerequisites(&compiler)?;
+        launch::ios::prerequisites(&compiler, &[launch::ios::SIMULATOR])?;
     }
     let output = Path::new(rules::text(&metadata, "target_directory")?)
         .join("sdk")
@@ -608,6 +629,7 @@ fn prepared_game<T>(
             legacy.and(environment.fixture.clone()),
         )
     })?;
+    environment.tell_of_the_move(&assets);
     // A session starts replays and checks beside its game, in the same process.
     let output = if command.trace_size.is_some() {
         output.join("mcp-trace")
@@ -664,7 +686,7 @@ pub fn export_features(
         structured_findings: false,
         agent: false,
         launch_jobs: None,
-        web: None,
+        web: false,
         compiler,
         path,
         engine: engine::Settings::default(),
@@ -681,7 +703,7 @@ pub fn export_features(
             export::resolved_features(&cargo, target, extra).map_err(|e| e.to_string())?;
         resolved
             .into_iter()
-            .find(|(package, _)| package.as_str() == env!("THRUM_SDK_PACKAGE"))
+            .find(|(package, _)| package.as_str() == source::SDK)
             .map(|(_, features)| features)
             .ok_or_else(|| "Cargo did not resolve the SDK".to_owned())
     };

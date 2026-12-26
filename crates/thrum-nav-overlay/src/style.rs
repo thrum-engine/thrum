@@ -114,7 +114,7 @@ pub struct OverlayStyle {
     pub link_end_px: f32,
     /// Radius of a nav link's end marker, in metres.
     pub link_end_m: f32,
-    /// The most bytes the contribution copies to the GPU in one frame.
+    /// The most bytes the contribution copies to the GPU in one frame, beside the marks, which always go whole.
     pub upload_budget: u64,
 }
 

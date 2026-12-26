@@ -1,0 +1,6 @@
+# What `./dev release` asks cargo-deny about the crates that a release holds. An advisory that cannot harm a game is named here
+# with the reason, and the next one stops a release again.
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []

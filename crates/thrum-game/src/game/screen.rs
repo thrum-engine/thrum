@@ -655,6 +655,8 @@ impl TestGame {
             viewport,
             layout: None,
         });
+        #[cfg(feature = "dev")]
+        let _listens = self.listen_to_picture();
         let queues = self.queues_before_frame();
         self.record_pending_command_waits();
         #[cfg(feature = "multiplayer")]

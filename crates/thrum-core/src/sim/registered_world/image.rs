@@ -74,6 +74,22 @@ impl RegisteredWorld {
         Ok(world)
     }
 
+    /// What decoding an image of this world allocates before it holds one entity.
+    pub(in crate::sim) fn image_storage(&self) -> usize {
+        let capacity = self.capacity();
+        let columns = self.registry.entries.iter().filter_map(|entry| {
+            let profile = entry.profile.as_ref()?;
+            (profile.storage_bytes)(capacity, entry.indexed)
+        });
+        let each = size_of::<Slot>() + 2 * size_of::<usize>();
+        columns
+            .chain([
+                capacity.saturating_mul(each),
+                self.ids.buckets.len() * size_of::<Option<(StableId, u32)>>(),
+            ])
+            .fold(0, usize::saturating_add)
+    }
+
     fn decode_columns(
         &self,
         reader: &mut StateReader<'_>,

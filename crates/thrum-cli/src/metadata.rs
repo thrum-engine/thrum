@@ -197,12 +197,12 @@ impl Drop for Scratch {
 }
 
 #[cfg(unix)]
-fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn link(from: &Path, to: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(from, to)
 }
 
 #[cfg(windows)]
-fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn link(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
         std::os::windows::fs::symlink_dir(from, to)
     } else {

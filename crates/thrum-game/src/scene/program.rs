@@ -1312,11 +1312,14 @@ impl Program {
         call.marked_reader = rule.even_when_paused;
         #[cfg(feature = "dev")]
         let start = call.profile.map(crate::dev::Profile::clock);
+        #[cfg(feature = "dev")]
+        let born = call.candidate.spawned_entities.len();
         let result = self.invoke(&mut rule.invoke, stage, call);
         call.candidate.heard_a_hand();
         #[cfg(feature = "dev")]
         if let (Some(profile), Some(start)) = (call.profile, start) {
-            profile.record(call.world.system_id().0 as usize, start);
+            let born = call.candidate.spawned_entities.len().saturating_sub(born);
+            profile.record(call.world.system_id().0 as usize, start, born);
         }
         result
     }
@@ -1498,12 +1501,15 @@ impl Program {
 
     /// The rules timed since the host last took them, in the order the scenes write them.
     #[cfg(feature = "dev")]
-    pub(crate) fn call_costs(&self, profile: &crate::dev::Profile) -> crate::dev::costs::Call {
-        let (ticks, timed) = profile.take_call();
+    pub(crate) fn call_costs(
+        &self,
+        ticks: u32,
+        timed: &[crate::dev::late::Ran],
+    ) -> crate::dev::costs::Call {
         let mut rows: Vec<_> = timed
-            .into_iter()
-            .filter_map(|(index, nanos, runs)| {
-                let step = self.slots[index].step.lock().expect("rule slot");
+            .iter()
+            .filter_map(|ran| {
+                let step = self.slots[ran.index].step.lock().expect("rule slot");
                 let (at, phase, rule) = step.profile_rule()?;
                 Some((
                     (at, rule.written_order),
@@ -1511,8 +1517,8 @@ impl Program {
                         scene: self.scenes[at].label.to_owned(),
                         phase: self.profile_phase(at, phase, rule),
                         rule: rule.invoke.name.to_owned(),
-                        nanos,
-                        runs,
+                        nanos: ran.nanos,
+                        runs: ran.runs,
                     },
                 ))
             })
@@ -1522,6 +1528,14 @@ impl Program {
             ticks,
             rules: rows.into_iter().map(|(_, row)| row).collect(),
         }
+    }
+
+    /// The name of the rule in a slot of the profile.
+    #[cfg(all(feature = "dev", feature = "play"))]
+    pub(crate) fn rule_name(&self, slot: usize) -> String {
+        let step = self.slots[slot].step.lock().expect("rule slot");
+        let rule = step.profile_rule();
+        rule.map_or_else(String::new, |(.., rule)| rule.invoke.name.to_owned())
     }
 
     #[cfg(feature = "dev")]

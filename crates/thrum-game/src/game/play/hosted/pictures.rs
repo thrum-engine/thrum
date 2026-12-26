@@ -1,4 +1,8 @@
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Mutex,
+    time::Duration,
+};
 
 use super::Instant;
 use serde_json::{Value, json};
@@ -16,8 +20,8 @@ pub(super) struct Pictures {
     /// What a picture taken now would lack, because it is still loading.
     missing: Option<Vec<String>>,
     asked: Option<Instant>,
-    /// What the picture shows over the game, by name.
-    named: Option<Value>,
+    /// What the picture shows over the game: what each layer of it says in words.
+    named: BTreeMap<&'static str, Value>,
 }
 
 /// A picture waits this long for what it should show, and is then taken as it is.
@@ -28,16 +32,21 @@ impl Pictures {
     pub(super) fn ask(&mut self, request: Option<u64>, missing: Option<Vec<String>>) {
         if self.request != request {
             self.asked = request.map(|_| Instant::now());
-            self.named = None;
+            self.named.clear();
         }
         self.request = request;
         self.missing = missing;
     }
 
-    /// Keep what the frame that the picture is taken of shows over the game.
-    pub(super) fn name(&mut self, named: Value) {
-        if self.request.is_some() && (self.named.is_none() || self.too_early()) {
-            self.named = Some(named);
+    /// Whether somebody waits for a picture.
+    pub(super) const fn asked(&self) -> bool {
+        self.request.is_some()
+    }
+
+    /// Keep what a layer says of the frame that the picture is taken of.
+    pub(super) fn name(&mut self, layer: &'static str, named: Value) {
+        if self.request.is_some() && (!self.named.contains_key(layer) || self.too_early()) {
+            self.named.insert(layer, named);
         }
     }
 
@@ -119,8 +128,8 @@ pub(super) fn receive(
             if let Some(missing) = &shared.missing {
                 picture["loading"] = json!(missing);
             }
-            if let Some(named) = &shared.named {
-                picture["physics"] = named.clone();
+            for (layer, named) in &shared.named {
+                picture[*layer] = named.clone();
             }
             Ok(picture)
         });
