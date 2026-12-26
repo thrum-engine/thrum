@@ -131,6 +131,7 @@ thrum-game	game::play::hosted::light_saves_tests::a_save_moves_and_clears_the_se
 thrum-game	game::play::hosted::lights_tests::lights_on_metal	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::made::tests::a_scene_opens_with_every_made_shape	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::made::tests::a_thin_wall_casts_the_shadow_of_what_it_goes_round	feature:thrum-game:multiplayer,dev, workspace
+thrum-game	game::play::hosted::outdoors::clouds::tests::the_clouds_have_all_their_light_from_the_first_pictures_on_metal	workspace
 thrum-game	game::play::hosted::particle_effects_tests::particle_effects_on_metal	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::pick::tests::a_picture_that_a_save_puts_off_is_answered_with_one_of_the_new_code	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::pick::tests::a_pixel_names_the_tree_of_a_wood	workspace

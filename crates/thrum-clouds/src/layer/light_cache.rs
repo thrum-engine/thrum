@@ -15,8 +15,10 @@ use thrum_render::runtime::DeviceSite;
 
 /// Fixed header words before the job, flag and node words.
 const HEAD_WORDS: u64 = 4 + 4 + 64 + 4;
-/// Jobs a recording may dispatch: one workgroup of 128 lanes each.
+/// Jobs a recording may dispatch while the cache follows a view: one workgroup of 128 lanes each.
 const MAX_JOBS: u32 = 2048;
+/// Workgroups that WebGPU allows along one side of a dispatch.
+const MAX_ROW: u32 = 65_535;
 /// One packed lattice address per request. A collision defers one update.
 const REQUESTS: u32 = 262_144;
 /// Words a node holds.
@@ -164,6 +166,8 @@ pub(crate) struct LightCache {
     flag_base: u64,
     brick_base: u64,
     jobs: Vec<[u32; 4]>,
+    /// Jobs that light everything the cache holds, for which its buffer has room.
+    whole: u32,
     cycle: Cycle,
     budget: u32,
     /// Frames over which the light that a view reads is refreshed while the weather turns.
@@ -210,7 +214,9 @@ impl LightCache {
         ground: bool,
     ) -> Self {
         let limit = device.limits().max_storage_buffer_binding_size;
-        let jobs_words = 4 * u64::from(MAX_JOBS);
+        let columns = fine.iter().map(|level| level.size * level.size);
+        let whole = MAX_JOBS.max(columns.sum::<u32>() + slots.unwrap_or(0));
+        let jobs_words = 4 * u64::from(whole);
         let flag_words = slots.map_or(0, |slots| u64::from(slots.div_ceil(32)));
         let mut words = jobs_words + flag_words;
         let mut levels = Vec::new();
@@ -275,6 +281,7 @@ impl LightCache {
             flag_base: jobs_words,
             brick_base,
             jobs: Vec::new(),
+            whole,
             cycle: Cycle::default(),
             budget: DEFAULT_FILL,
             visible_parts: 1,
@@ -417,11 +424,18 @@ impl LightCache {
             self.slots.fill(None);
             self.cycle = Cycle::default();
         }
-        // Until every level and resident brick holds light, the fill takes the
-        // whole job array so a cut or a start is lit within a few dozen frames;
-        // afterwards it keeps the steady budget.
+        // A start, a cut and a sky that became another one are lit whole in the
+        // frame that first shows them. Spread over frames, every cloud beyond the
+        // fine levels stands in bands of the Sun path's light until its brick's turn.
+        // A view that outruns the cache later catches up at a bounded cost a frame,
+        // and then the fill keeps the steady budget.
+        let most = if frame.reset { self.whole } else { MAX_JOBS };
         let warming = self.bricks_waiting > 0 || self.fine.iter().any(|fine| !fine.ready);
-        let mut budget = if warming { MAX_JOBS } else { self.budget };
+        let mut budget = if warming || frame.reset {
+            most
+        } else {
+            self.budget
+        };
         // Fine levels follow their window. A small move fills the columns that
         // entered before the trace, whatever the steady budget is, because a
         // level that refills whole goes unlit and a deck then flashes. Only a
@@ -520,7 +534,7 @@ impl LightCache {
         // An entering brick is lit before any sample may read it: entering
         // bricks may take the whole job array, and the refresh cycle then
         // takes what remains of the steady budget.
-        let mut room = (MAX_JOBS as usize).saturating_sub(self.jobs.len());
+        let mut room = (most as usize).saturating_sub(self.jobs.len());
         for (_, slot, level_index, local) in entering {
             if room == 0 {
                 self.slots[slot] = None;
@@ -538,6 +552,15 @@ impl LightCache {
             if wanted[slot].is_none() {
                 *held = None;
             }
+        }
+        // What was lit whole just now is as new as a refresh would make it.
+        if frame.reset && self.bricks_waiting == 0 {
+            self.cycle = Cycle {
+                started: frame.weather_time,
+                path: frame.path,
+                key: frame.newest_key,
+                ..Cycle::default()
+            };
         }
         // Refresh: one pass over every ready node, restarted when the keys
         // turned, the path direction moved past its bound or the age passed.
@@ -710,9 +733,11 @@ impl LightCache {
         let jobs = self.jobs.len() as u32;
         pass.set_pipeline(pipeline);
         // Separate dispatches order writes to a node requested by both
-        // the sweep and the view. Ordinary jobs use only one workgroup row.
+        // the sweep and the view. Two rows of workgroups are the view's; the
+        // sweep has an odd number, and a lane past the last job does nothing.
         if jobs > 0 {
-            pass.dispatch_workgroups(jobs, 1, 1);
+            let rows = jobs.div_ceil(MAX_ROW) | 1;
+            pass.dispatch_workgroups(jobs.div_ceil(rows), rows, 1);
         }
         if self.refresh_visible {
             pass.dispatch_workgroups(REQUESTS / (2 * 128 * self.visible_parts), 2, 1);

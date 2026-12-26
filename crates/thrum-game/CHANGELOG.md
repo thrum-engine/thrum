@@ -19,6 +19,8 @@ which `thrum docs` prints, teaches what is in it.
   weather of the world that goes on.
 - A picture that a tool asks for just as a save is taken over is of the new code. It got no answer for 15 seconds before, and
   every picture asked for after it waited as long.
+- Clouds have all their light from the first pictures of a scene. Those far off stood in bands for the first second while
+  it gathered.
 - `thrum export` writes `licences.txt` into the game: the notices of everybody whose work is in it, the engine's and your own
   crates'. Leave it there.
 - A page of a 3D game no longer names a folder of the Mac it was exported on. The module that mixes its sound did.
