@@ -2,7 +2,7 @@
 
 Thrum is a game engine in Rust, for 2D and 3D, that an AI agent can use as well as you can. An agent finds what the engine
 offers by asking, writes the rules, plays the game, looks at it, listens to it, and can say which line of Rust drew a pixel.
-You see each change in the running game about half a second after it is saved.
+You see each change in the running game about a second after it is saved.
 
 ![The game that `thrum new --template 3d` makes: a cloaked figure before stairs, towers and the sea](tests/fixtures/pictures/template-3d.png)
 
@@ -28,9 +28,9 @@ Thrum is young, and it is not done. This is each ambition on 26 December 2026:
 
 | Ambition | | True today | Missing |
 |---|---|---|---|
-| 1. An agent can find and use everything | Strong | It starts, plays, steps, edits, photographs and hears a game with no window. Two agents that had never seen Thrum each made a 3D game from an empty folder, in 36 and 102 minutes | A crash at a player's leaves nothing to look at |
+| 1. An agent can find and use everything | Strong | It starts, plays, steps, edits, photographs and hears a game with no window. Two agents that had never seen Thrum each made a 3D game from an empty folder, in 36 and 102 minutes | A crash on a player's machine leaves nothing to look at |
 | 2. A Rust SDK that is good to write | Strong, and still changing | Rules are plain functions. 2D, 3D, bodies, water, weather, people, sound, interface, saves and online play are taught in a book whose examples all run | Glass, a shader of your own in 3D, split screen, rain you can see |
-| 3. A change shows at once | Strong | A saved rule shows in about half a second, a colour in a tenth, a house moved in Blender in half a second | The first game on a Mac compiles the engine for some minutes. A rule takes 2 to 6 s to show in Chrome |
+| 3. A change shows at once | Strong | A saved rule shows in half a second in a small 2D game and in about a second in the 3D template, a house moved in Blender in half a second, a shader of the game in a tenth | The first game on a Mac compiles the engine for some minutes. A rule takes 2 to 6 s to show in Chrome |
 | 4. Faster than people alone could keep it | Behind | Metal and WebGPU have paths of their own. Over the whole screen of an M3 Max the simplest of four test scenes holds 120 pictures a second | The other three hold 60. Nothing but that Mac has been measured |
 | 5. The game explains itself | Strong | It names the rule, the line and the thing behind a failure, what drew a pixel, what drowned a sound and what a picture cost | Why one picture came late |
 | 6. People and agents at one running game | Under way | Both work in one open game, point at things in it, go back to any moment of the last five minutes, and write a value tuned by hand into the source | A designer who has made a whole game this way |
@@ -47,6 +47,7 @@ One person sets the direction and judges the result. AI agents write nearly all 
 and say in every commit what changed. The work happens here: the roadmap is the only list of priorities, a number names the
 Mac and the day it was measured, and a thing is called finished when somebody who didn't build it has checked it. Until
 December 2026 it happened in [another repository](https://github.com/ryannel/Thrum), which keeps the history.
+[The log](site/log) tells what changed, with what went wrong on the way.
 
 Tell us what you miss, or what broke, in [an issue](https://github.com/thrum-engine/thrum/issues).
 
