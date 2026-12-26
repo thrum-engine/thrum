@@ -22,25 +22,31 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
             extra += sky_fill * base * vec3(0.55, 0.78, 1.18) * (0.065 * shade_share * snow / 3.14159265);
         }
 
-        // Fine distance-faded ice-crystal glint sparkles ONLY on directly sunlit snow.
-        if snow > 0.25 && sun_factor > 0.2 && shadows.weather_surface.w >= 1.0 && nl > 0.05 {
+        // Fine distance-faded pinpoint ice-crystal glints ONLY on directly sunlit exposed snow.
+        if snow > 0.30 && sun_factor > 0.25 && facing.y > 0.50 && shadows.weather_surface.w >= 1.0 && nl > 0.05 {
             let dist = distance(at, view.camera_xyz_time.xyz);
-            if dist < 24.0 {
-                let fade = (1.0 - smoothstep(6.0, 24.0, dist))
-                    * smoothstep(0.25, 0.65, snow)
-                    * smoothstep(0.2, 0.6, sun_factor);
-                let grid_world = at.xz * 115.0 + vec2(at.y * 47.0, -at.y * 31.0);
+            if dist < 22.0 {
+                let fade = (1.0 - smoothstep(5.0, 22.0, dist))
+                    * smoothstep(0.30, 0.72, snow)
+                    * smoothstep(0.25, 0.65, sun_factor);
+                let grid_world = at.xz * 124.0 + vec2(at.y * 47.0, -at.y * 31.0);
                 let cell_world = vec2<i32>(floor(grid_world));
                 let local = fract(grid_world) - 0.5;
-                // Keep each crystal facet tiny and crisp even up close (no blocky square dots).
-                let facet = 1.0 - smoothstep(0.08, 0.28, length(local));
-                let cell_view = vec2<i32>(floor((at.xz + v.xz * 0.45) * 98.0));
+                let cell_view = vec2<i32>(floor((at.xz + v.xz * 0.45) * 102.0));
                 let h1 = rain_random(cell_world, 83u);
                 let h2 = rain_random(cell_view, 97u);
-                let micro_n = normalize(vec3(h1.x - 0.5, 0.88, h1.y - 0.5) + vec3(h2.x - 0.5, 0.0, h2.y - 0.5) * 0.45);
+                // Jittered tiny pinpoint crystal facet prevents aligned dots or broad glare smears.
+                let jitter = (h1.xy - 0.5) * 0.52;
+                let facet = 1.0 - smoothstep(0.02, 0.15, length(local - jitter));
+                // Isotropic upper-hemisphere micro-facet orientation keeps glints scattered cleanly.
+                let micro_n = normalize(vec3(
+                    (h1.x - 0.5) * 1.4 + (h2.x - 0.5) * 0.45,
+                    0.55 + 0.45 * h2.z,
+                    (h1.y - 0.5) * 1.4 + (h2.y - 0.5) * 0.45,
+                ));
                 let half_vec = normalize(l + v);
-                let glint = pow(max(dot(micro_n, half_vec), 0.0), 192.0) * step(0.92, h1.z) * facet;
-                extra += sun_light * vec3(0.98, 0.99, 1.04) * (glint * fade * 2.1);
+                let glint = pow(max(dot(micro_n, half_vec), 0.0), 320.0) * step(0.935, h1.z) * facet;
+                extra += sun_light * vec3(0.98, 0.99, 1.04) * (glint * fade * 2.8);
             }
         }
     }
@@ -59,7 +65,7 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
         if ci > 0.0 && co > 0.0 {
             let atten = 1.0 / (1.0 + dist2 / 14000.0);
             let flash_lux = flash_power * (1200.0 + 3800.0 * atten);
-            let roof_open = mix(0.14, 1.0, rain_reach(at, facing).open);
+            let roof_open = mix(0.14, 1.0, rain_reach_ex(at, facing, false).open);
             let flash_rad = vec3(0.72, 0.85, 1.08) * (flash_lux * roof_open);
             let hv = l_flash + v;
             let h_flash = select(v, normalize(hv), dot(hv, hv) > 1e-6);

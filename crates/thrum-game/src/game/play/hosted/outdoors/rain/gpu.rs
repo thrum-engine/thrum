@@ -29,11 +29,11 @@ pub(super) const VEIL: u32 = 65_536;
 
 /// Snow boxes (0..2) and wind-blown ground spindrift (3).
 pub(super) const SNOW_FIRST: [u32; 4] = [65_537, 81_921, 98_305, 114_689];
-pub(super) const SNOW_MOST: [u32; 4] = [13_500, 15_000, 15_000, 3_600];
+pub(super) const SNOW_MOST: [u32; 4] = [7_500, 9_000, 9_000, 1_200];
 
 /// Wind-driven saltating sand & airborne dust streaks.
 pub(super) const SAND_FIRST: u32 = 118_785;
-pub(super) const SAND_MOST: u32 = 5_000;
+pub(super) const SAND_MOST: u32 = 2_400;
 
 /// Wind-blown tumbling forest leaves.
 pub(super) const LEAVES_FIRST: u32 = 126_977;
@@ -68,7 +68,8 @@ pub(super) fn active_draws(falling: &Falling) -> ActiveDraws {
     let wind_speed = falling.wind_meta[0].hypot(falling.wind_meta[1]);
     let rain = falling.goes[3] > 0.002;
     let snow = falling.snow_goes[3] > 0.002;
-    let spindrift = falling.medium[2] > 0.18 && wind_speed > 4.5;
+    let spindrift = (falling.medium[2] > 0.35 && wind_speed > 7.5)
+        || (falling.snow_goes[3] > 0.35 && wind_speed > 8.5);
     let fog = falling.medium[0] > 0.005;
     let dust = falling.medium[1] > 0.01;
     let leaves = falling.medium[3] > 0.02;

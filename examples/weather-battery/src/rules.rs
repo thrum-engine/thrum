@@ -120,6 +120,8 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
         3 => {
             if place.view == 2 || place.phase >= 1 {
                 Weather::foggy().cover(0.35).fog(0.88).wind(vec3(2, 0, 1))
+            } else if place.view == 1 {
+                Weather::misty().cover(0.06).fog(0.68).wind(vec3(3, 0, 1))
             } else {
                 Weather::misty().cover(0.18).fog(0.62).wind(vec3(3, 0, 1))
             }
@@ -168,11 +170,11 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
                 .snow_cover(0.52)
                 .wetness(0.75),
             _ => Weather::fair()
-                .temperature(10)
+                .temperature(14)
                 .wind(vec3(4, 0, 1))
-                .ice(0.62)
-                .snow_cover(0.42)
-                .wetness(0.88),
+                .ice(0.54)
+                .snow_cover(0.32)
+                .wetness(0.92),
         },
         _ => Weather::clear(),
     };
@@ -209,72 +211,89 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
     if place.mode != 8 {
         return;
     }
-    // Mode 8: smooth 20-second weather showcase cycle using continuous 3-3.5 s `turn_to` ramps:
-    //   0.0-2.5 s : Crisp sunny Clear baseline (0% fog/rain/snow/wet)
-    //   2.5-6.5 s : Clouds build -> Overcast -> Rain + Thunderstorm gusts & wet puddles
-    //   6.5-11.5 s: Temperature drops below 0 C -> Rain -> falling Snow, snowpack & shoreline ice
-    //  11.5-15.5 s: Storm clears, Sun warms -> active Freeze/Melt thaw (glossy meltwater, receding snow/ice)
-    //  15.5-20.0 s: Full recovery to crystal-clear dry sunny Clear by 18.5-20.0 s
+    // Mode 8: smooth 20-second weather showcase cycle with monotonic continuous `turn_to` ramps:
+    //   0.0-1.8 s : Crisp sunny Clear baseline (0% cloud/fog/rain/snow/wet)
+    //   1.8-4.8 s : Gradual Overcast build (softens sun shadows smoothly & monotonically)
+    //   4.8-7.6 s : Rain + Thunderstorm (bolts at 6.10 s & 6.95 s, smooth wetness build)
+    //   7.6-11.8 s: Snow + Freeze (sub-zero blizzard, smooth snowpack & shoreline ice)
+    //  11.8-16.0 s: Warm Thaw + Mist clearing (clouds thin, shafts peek through mist, active melt)
+    //  16.0-20.0 s: Full dry Clear recovery (all wetness, snowpack & ice drained cleanly by 18.6 s)
     let t = gone.num();
-    if t < num(2.5) {
+    if t < num(1.8) {
         return;
     }
-    if t < num(6.5) {
+    if t < num(3.3) {
+        weather.turn_to(
+            Weather::cloudy()
+                .cover(0.55)
+                .wind(vec3(6, 0, 1))
+                .temperature(15),
+            seconds(1.6),
+        );
+    } else if t < num(4.8) {
+        weather.turn_to(
+            Weather::overcast()
+                .cover(0.78)
+                .wind(vec3(8, 0, 2))
+                .temperature(13),
+            seconds(1.8),
+        );
+    } else if t < num(7.6) {
         weather.turn_to(
             Weather::thunderstorm()
                 .lightning(0)
                 .rain(32)
-                .fog(0.14)
+                .fog(0.12)
                 .wind(vec3(15, 0, 4))
-                .temperature(8),
-            seconds(3.5),
+                .temperature(7),
+            seconds(2.5),
         );
         let rain_share = (weather.rain_now() / 32).clamp(Num::ZERO, Num::ONE);
-        let wet = (weather.wetness_now() + rain_share * tick.dt() * num(0.85)).min(num(0.95));
+        let wet = (weather.wetness_now() + rain_share * tick.dt() * num(0.95)).min(num(0.92));
         weather.set_wetness(wet);
-        if gone == seconds(5.3) {
+        if gone == seconds(6.10) {
             weather.strike_lightning(vec3(4, 0, 32));
-        } else if gone == seconds(6.05) {
+        } else if gone == seconds(6.95) {
             weather.strike_lightning(vec3(-5, 0, 28));
         }
-    } else if t < num(11.5) {
+    } else if t < num(11.8) {
         weather.turn_to(
             Weather::blizzard()
-                .snow(32)
-                .fog(0.28)
-                .wind(vec3(14, 0, 4))
+                .snow(28)
+                .fog(0.22)
+                .wind(vec3(13, 0, 4))
                 .temperature(-10),
-            seconds(3.5),
+            seconds(3.0),
         );
         if weather.snow_now() > Num::ZERO || weather.temperature_now() < Num::ZERO {
-            let snow_rate = (weather.snow_now() / 32).clamp(num(0.25), Num::ONE);
+            let snow_rate = (weather.snow_now() / 28).clamp(num(0.25), Num::ONE);
             let snow =
-                (weather.snow_cover_now() + snow_rate * tick.dt() * num(0.30)).min(num(0.90));
+                (weather.snow_cover_now() + snow_rate * tick.dt() * num(0.36)).min(num(0.90));
             weather.set_snow_cover(snow);
         }
         if weather.temperature_now() < Num::ZERO {
-            let ice = (weather.ice_now() + tick.dt() * num(0.28)).min(num(0.84));
+            let ice = (weather.ice_now() + tick.dt() * num(0.32)).min(num(0.84));
             weather.set_ice(ice);
         }
-    } else if t < num(15.5) {
+    } else if t < num(16.0) {
         weather.turn_to(
-            Weather::fair()
-                .cover(0.32)
-                .fog(0.06)
+            Weather::cloudy()
+                .cover(0.48)
+                .fog(0.14)
                 .wind(vec3(5, 0, 1))
                 .temperature(12),
             seconds(3.5),
         );
         if weather.temperature_now() > Num::ZERO {
-            let snow = (weather.snow_cover_now() - tick.dt() * num(0.28)).max(Num::ZERO);
-            let ice = (weather.ice_now() - tick.dt() * num(0.26)).max(Num::ZERO);
-            let wet = (weather.wetness_now() + tick.dt() * num(0.15)).min(num(0.86));
+            let snow = (weather.snow_cover_now() - tick.dt() * num(0.22)).max(Num::ZERO);
+            let ice = (weather.ice_now() - tick.dt() * num(0.20)).max(Num::ZERO);
+            let wet = (weather.wetness_now() + tick.dt() * num(0.14)).min(num(0.92));
             weather.set_snow_cover(snow);
             weather.set_ice(ice);
             weather.set_wetness(wet);
         }
     } else {
-        weather.turn_to(Weather::clear(), seconds(3.0));
+        weather.turn_to(Weather::clear(), seconds(2.8));
         let snow = (weather.snow_cover_now() - tick.dt() * num(0.55)).max(Num::ZERO);
         let ice = (weather.ice_now() - tick.dt() * num(0.55)).max(Num::ZERO);
         let wet = (weather.wetness_now() - tick.dt() * num(0.45)).max(Num::ZERO);
@@ -388,17 +407,48 @@ pub fn build(mut level: LevelMut3d<'_>) {
         GROUND,
     );
 
-    // Sculpted boulders along the western meadow and slope to catch sunlit snowdrifts and shadows.
-    for ([x, z], [rx, ry, rz], yaw) in [
-        ([-7.6, 7.2], [1.55, 0.96, 1.25], 24),
-        ([-11.0, 13.4], [1.85, 1.15, 1.45], 68),
-        ([-8.4, 16.0], [1.30, 0.85, 1.10], 112),
+    // Sculpted faceted alpine granite boulders along the western meadow and slope to catch
+    // pillowed snowdrifts and crisp shadows without smooth-sphere specular illusions.
+    let granite = Material::matte(Color::hex(0x64_625d)).roughness(0.95);
+    let granite_dark = Material::matte(Color::hex(0x55_534e)).roughness(0.96);
+    let granite_pale = Material::matte(Color::hex(0x70_6e68)).roughness(0.94);
+    for ([x, z], size, yaw) in [
+        ([-7.6, 7.2], [1.45, 0.92, 1.18], 24),
+        ([-11.0, 13.4], [1.75, 1.10, 1.38], 68),
+        ([-8.4, 16.0], [1.25, 0.82, 1.05], 112),
     ] {
-        let foot = height(num(x), num(z));
+        let [x, z] = [num(x), num(z)];
+        let [sx, sy, sz] = size.map(num);
+        let foot = height(x, z);
+        let core = Transform3d::at(x, foot + sy * num(0.32), z)
+            .turned_y(Angle::degrees(yaw))
+            .turned_x(Angle::degrees(12))
+            .turned_z(Angle::degrees(-9));
+        level.add(Model::cuboid(sx, sy, sz).material(granite), core, GROUND);
+        let shoulder = Transform3d::at(
+            x + sx * num(0.34),
+            foot + sy * num(0.24),
+            z + sz * num(0.18),
+        )
+        .turned_y(Angle::degrees(yaw + 38))
+        .turned_x(Angle::degrees(-16))
+        .turned_z(Angle::degrees(14));
         level.add(
-            Model::ellipsoid(rx, ry, rz).material(stone),
-            Transform3d::at(num(x), foot + num(ry) * num(0.32), num(z))
-                .turned_y(Angle::degrees(yaw)),
+            Model::cuboid(sx * num(0.72), sy * num(0.78), sz * num(0.82)).material(granite_dark),
+            shoulder,
+            GROUND,
+        );
+        let cap = Transform3d::at(
+            x - sx * num(0.26),
+            foot + sy * num(0.28),
+            z - sz * num(0.16),
+        )
+        .turned_y(Angle::degrees(yaw - 31))
+        .turned_x(Angle::degrees(18))
+        .turned_z(Angle::degrees(11));
+        level.add(
+            Model::cuboid(sx * num(0.68), sy * num(0.74), sz * num(0.76)).material(granite_pale),
+            cap,
             GROUND,
         );
     }

@@ -71,6 +71,8 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
         3 => {
             if place.view == 2 || place.phase >= 1 {
                 (-4.0, 215.0, 0.36) // True twilight dusk so streetlamp & porch fog cones glow
+            } else if place.view == 1 {
+                (19.0, 204.0, 0.28) // Golden low Sun over low ridge saddle behind western pines for shafts
             } else {
                 (18.0, 218.0, 0.28) // Golden low Sun behind western pines for volumetric shafts
             }
@@ -94,27 +96,29 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
         // Mode 8: Smooth 20-second transition cycle with C1-continuous Sun & haze ramps.
         _ => {
             let t = elapsed.clamp(0.0, 20.0);
-            let (sun, haze) = if t < 2.5 {
+            let (sun, haze) = if t < 1.8 {
                 (36.0, 0.10)
-            } else if t < 6.5 {
+            } else if t < 4.8 {
                 (
-                    smooth_lerp(36.0, 15.0, t, 2.5, 6.5),
-                    smooth_lerp(0.10, 0.24, t, 2.5, 6.5),
+                    smooth_lerp(36.0, 18.0, t, 1.8, 4.8),
+                    smooth_lerp(0.10, 0.18, t, 1.8, 4.8),
                 )
-            } else if t < 11.5 {
+            } else if t < 7.6 {
                 (
-                    smooth_lerp(15.0, 18.0, t, 6.5, 11.5),
-                    smooth_lerp(0.24, 0.22, t, 6.5, 11.5),
+                    smooth_lerp(18.0, 15.0, t, 4.8, 7.6),
+                    smooth_lerp(0.18, 0.24, t, 4.8, 7.6),
                 )
-            } else if t < 15.5 {
+            } else if t < 11.8 {
+                (15.0, 0.24)
+            } else if t < 16.0 {
                 (
-                    smooth_lerp(18.0, 28.0, t, 11.5, 15.5),
-                    smooth_lerp(0.22, 0.16, t, 11.5, 15.5),
+                    smooth_lerp(15.0, 22.0, t, 11.8, 16.0),
+                    smooth_lerp(0.24, 0.16, t, 11.8, 16.0),
                 )
             } else {
                 (
-                    smooth_lerp(28.0, 36.0, t, 15.5, 18.5),
-                    smooth_lerp(0.16, 0.10, t, 15.5, 18.5),
+                    smooth_lerp(22.0, 36.0, t, 16.0, 18.8),
+                    smooth_lerp(0.16, 0.10, t, 16.0, 18.8),
                 )
             };
             (sun, 218.0, haze)
@@ -173,7 +177,7 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
         (2, _) => ([2.8, 2.05, -0.8], [-5.2, 2.15, -6.2], 56.0), // Shed leeward shelter & horizontal fluttering windsock
 
         // --- Mode 3 (Fog/Mist) POIs ---
-        (3, 1) => ([-3.8, 1.70, 0.8], [-13.5, 4.2, 12.8], 58.0), // Unobstructed look through western pines into 18 deg / 218 deg Sun shafts
+        (3, 1) => ([-5.5, 1.85, -0.4], [-12.0, 4.4, 13.5], 56.0), // Unobstructed look through western pines into 19 deg / 204 deg Sun shafts over ridge saddle
         (3, _) => ([6.4, 1.75, 0.6], [-1.8, 2.35, -6.0], 58.0), // Dusk streetlamp & porch lantern fog cones + shed wall shelter check
 
         // --- Mode 4 (Rain) POIs ---
@@ -207,12 +211,51 @@ fn watch(place: Res<'_, Battery>, frame: Frame, mut camera: Screen<'_, Camera3d>
     *camera = Camera3d::looking_at(eye, to).fov(fov);
 }
 
-/// Flicker campfires and lamps, and show rising steam wisps off a rain-quenched firepit.
+/// Realistic streetlamp and porch-lantern switching factor (`0.0..=1.0`).
+///
+/// Turns lamps off in bright daylight modes (skipping lamp shadow maps and per-pixel shading) and
+/// ramps them smoothly on for storms, blizzards, and dusk/night scenes.
+fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
+    let (sun, _, _) = lighting_for(place, elapsed);
+    if sun < 10.0 {
+        return 1.0;
+    }
+    match place.mode {
+        0..=3 | 7 => 0.0,
+        4 | 5 => 1.0,
+        6 => {
+            if place.phase != 2 && !(place.view == 2 && place.phase == 0) {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        _ => {
+            let t = elapsed.clamp(0.0, 20.0);
+            if t < 4.0 {
+                0.0
+            } else if t < 5.2 {
+                smooth_lerp(0.0, 1.0, t, 4.0, 5.2)
+            } else if t < 11.5 {
+                1.0
+            } else if t < 13.0 {
+                smooth_lerp(1.0, 0.0, t, 11.5, 13.0)
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Flicker campfires and lamps, switch streetlamps realistically by daylight/storm state, and show
+/// rising steam wisps off a rain-quenched firepit.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "frame parameters are lent by value"
 )]
 fn glow(
+    place: Res<'_, Battery>,
+    frame: Frame,
     fires: Query<'_, (Entity, &Fire)>,
     wisps: Query<'_, (Entity, &SteamWisp)>,
     lamps: Query<'_, Entity, With<Lamp>>,
@@ -237,7 +280,13 @@ fn glow(
             models.of(entity).scale(0.45 + 0.75 * active);
         }
     }
+    let lamp_on = lamp_on_for(&place, frame.seconds());
     for lamp in &lamps {
-        lights.of(lamp).flicker(0.025);
+        if lamp_on <= 0.01 {
+            lights.of(lamp).strength(0.0);
+        } else {
+            lights.of(lamp).strength(lamp_on);
+            lights.of(lamp).flicker(0.025 * lamp_on);
+        }
     }
 }

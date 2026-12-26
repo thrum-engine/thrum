@@ -1,7 +1,10 @@
 use std::mem::offset_of;
 
 use super::*;
-use crate::{Entities, Game, Light3d, Scene, Sky, Transform3d, WeatherDetail, seconds};
+use crate::{
+    Color, Entities, Entity, Game, Light3d, Query, Scene, Shown, Sky, Transform3d, WeatherDetail,
+    seconds,
+};
 
 /// What the scene lends, with nothing in it.
 const LENT: &str = "
@@ -351,4 +354,166 @@ fn lightning_bolt_and_surface_flash_fire_in_lockstep_from_frame_zero() {
     assert_eq!(falls.bolt[3], 0.0);
     assert_eq!(falls.bolt_meta[1], 0);
     assert!(!active.has(gpu::FLAG_BOLT));
+}
+
+#[test]
+fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_excluded() {
+    let view = look_view();
+    let tick = TICK0;
+
+    // Calm freeze/melt (wind = 5, snow_cover = 0.28, ice = 0.52) keeps surface shelter active
+    // while leaving the airborne pass `None` (zero wasted falling-rain draw).
+    let freeze_melt = yard(
+        Weather::clear()
+            .temperature(-6)
+            .wind(vec3(5, 0, 1))
+            .ice(0.52)
+            .snow_cover(0.28)
+            .wetness(0.55),
+    );
+    let (rains, _) = prepare(&freeze_melt);
+    let seen = rains
+        .over(&freeze_melt, tick, &view)
+        .expect("freeze_melt view");
+    assert!(
+        seen.rain().expect("surface weather").shelter_active,
+        "freeze_melt must keep surface shelter active"
+    );
+    assert!(
+        rains.shared.lock().expect("lock").is_none(),
+        "calm freeze_melt must not produce an airborne pass uniform"
+    );
+
+    // Calm sunlit winter snowpack (wind = 5, snow_cover = 0.92) also skips spindrift/airborne pass.
+    let sunlit_snow = yard(
+        Weather::fair()
+            .cover(0.15)
+            .temperature(-5)
+            .wind(vec3(5, 0, 1))
+            .snow_cover(0.92)
+            .ice(0.55),
+    );
+    let (rains, _) = prepare(&sunlit_snow);
+    let seen = rains
+        .over(&sunlit_snow, tick, &view)
+        .expect("sunlit winter view");
+    assert!(seen.rain().expect("snowpack").shelter_active);
+    assert!(
+        rains.shared.lock().expect("lock").is_none(),
+        "calm sunlit winter must not emit floating spindrift cards"
+    );
+
+    // Dimmed lamps (strength = 0) are excluded from `Falling::laps.w` via both `Shown<Light3d>`
+    // frame dressing and direct light filtering.
+    let mut dimmed_scene = Game::new("Dimmed")
+        .scene(|scene: &mut Scene| {
+            scene.sky(Sky::clear());
+            scene.weather(Weather::rainy());
+            scene.on_enter(|mut entities: Entities<'_>| {
+                for x in [0, 6, 12] {
+                    entities.spawn((Transform3d::at(x, 3, 0), Light3d::glow(12).lumens(2200)));
+                }
+            });
+            scene.each_frame(
+                |lamps: Query<'_, Entity, crate::With<Light3d>>, mut shown: Shown<'_, Light3d>| {
+                    for lamp in &lamps {
+                        shown.of(lamp).strength(0.0);
+                    }
+                },
+            );
+        })
+        .test()
+        .expect("dimmed scene");
+    dimmed_scene.screen().picture(true).expect("picture");
+    let (rains, _) = prepare(&dimmed_scene);
+    rains
+        .over(&dimmed_scene, tick, &view)
+        .expect("dimmed rain view");
+    let falls = rains.shared.lock().expect("lock").expect("rain uniform");
+    assert_eq!(
+        falls.laps[3], 0,
+        "dimmed lamps with strength = 0 must be excluded from Falling::laps.w"
+    );
+
+    // Also verify negligible reach, near-zero lumens, and black lamps are excluded while active lamps sort nearest-first.
+    let air = thrum_land_gpu::Air {
+        wind: [4.0, 0.0],
+        travel: [20.0, 0.0],
+        seconds: 5.0,
+        gusts: [[0.0; 3]; 3],
+    };
+    let mut zero_lum = LightLook3d::drawn(
+        &Light3d::point(Color::WHITE, 12).lumens(500),
+        [1.0, 2.0, 0.0],
+        [0.0; 3],
+    )
+    .expect("lamp");
+    zero_lum.lumens = 0.0;
+    let mut tiny_lum = LightLook3d::drawn(
+        &Light3d::point(Color::WHITE, 12).lumens(500),
+        [1.5, 2.0, 0.0],
+        [0.0; 3],
+    )
+    .expect("lamp");
+    tiny_lum.lumens = 0.005;
+    let mut tiny_reach = LightLook3d::drawn(
+        &Light3d::point(Color::WHITE, 12).lumens(500),
+        [2.0, 2.0, 0.0],
+        [0.0; 3],
+    )
+    .expect("lamp");
+    tiny_reach.reach = 0.2;
+    let black = LightLook3d::drawn(
+        &Light3d::point(Color::rgb(0.0, 0.0, 0.0), 12).lumens(500),
+        [2.5, 2.0, 0.0],
+        [0.0; 3],
+    )
+    .expect("black lamp");
+    let far_lit = LightLook3d::drawn(
+        &Light3d::point(Color::WHITE, 10).lumens(800),
+        [18.0, 2.0, 0.0],
+        [0.0; 3],
+    )
+    .expect("far lamp");
+    let near_lit = LightLook3d::drawn(
+        &Light3d::point(Color::WHITE, 10).lumens(800),
+        [3.0, 2.0, 0.0],
+        [0.0; 3],
+    )
+    .expect("near lamp");
+
+    let snap = snapshot(Some(&Weather::rainy()), [0.0, 1.7, 0.0]);
+    let all_off = falling_at(
+        [0.0, 1.7, 0.0],
+        0.5,
+        0.0,
+        &snap,
+        0.0,
+        WeatherDetail::High,
+        &air,
+        &[zero_lum, tiny_lum, tiny_reach, black],
+    );
+    assert_eq!(all_off.laps[3], 0);
+
+    let mixed = falling_at(
+        [0.0, 1.7, 0.0],
+        0.5,
+        0.0,
+        &snap,
+        0.0,
+        WeatherDetail::High,
+        &air,
+        &[far_lit, zero_lum, tiny_reach, black, near_lit, tiny_lum],
+    );
+    assert_eq!(mixed.laps[3], 2);
+    assert_eq!(mixed.lamps[0].at_reach[0], 3.0);
+    assert_eq!(mixed.lamps[1].at_reach[0], 18.0);
+}
+
+#[test]
+fn quality_tier_budgets_scale_progressively_from_low_to_ultra() {
+    assert_eq!(tier_budget(WeatherDetail::Low), (30, 4));
+    assert_eq!(tier_budget(WeatherDetail::Medium), (55, 8));
+    assert_eq!(tier_budget(WeatherDetail::High), (82, 12));
+    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 16));
 }

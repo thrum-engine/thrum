@@ -106,19 +106,53 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         w.surface_ice_at(river_mid),
     );
 
+    // Mode 7 (Freeze/Melt) phase 2 (Warm Thaw): strong active melt with warm air & glossy wet thaw.
+    let mut thaw = game().test_in(Battery {
+        mode: 7,
+        phase: 2,
+        animate: false,
+        ..Battery::default()
+    })?;
+    thaw.step_for(seconds(0.5))?;
+    let tw = thaw.resource::<Weather>()?;
+    assert!(
+        tw.temperature_now() >= 14
+            && tw.ice_now() > num(0.45)
+            && tw.snow_cover_now() > num(0.25)
+            && tw.wetness_now() > num(0.88),
+        "mode 7 phase 2 should be warm active thaw, got temp={:?} ice={:?} snow={:?} wet={:?}",
+        tw.temperature_now(),
+        tw.ice_now(),
+        tw.snow_cover_now(),
+        tw.wetness_now(),
+    );
+    Ok(())
+}
+
+#[test]
+fn mode_8_transitions_sweep_all_states_smoothly_and_recover_clear() -> Result {
     // Mode 8 (Transitions): sweeps all states smoothly over 20 s and returns cleanly to Clear.
     let mut trans = game_with_detail(WeatherDetail::Low).test_in(Battery {
         mode: 8,
         ..Battery::default()
     })?;
-    trans.step_for(seconds(2.0))?;
+    trans.step_for(seconds(1.5))?;
     let clear_start = trans.resource::<Weather>()?;
     assert_eq!(clear_start.fog_now(), 0);
     assert_eq!(clear_start.rain_now(), 0);
     assert_eq!(clear_start.snow_now(), 0);
     assert_eq!(clear_start.cover_now(), 0);
 
-    trans.step_for(seconds(4.0))?; // 6.0 s: peak storm rain & wetness
+    trans.step_for(seconds(3.0))?; // 4.5 s: gradual overcast build before storm
+    let overcast_mid = trans.resource::<Weather>()?;
+    assert!(
+        overcast_mid.cover_now() > num(0.5) && overcast_mid.rain_now() == 0,
+        "mode 8 should build smooth overcast before rain, got cover={:?} rain={:?}",
+        overcast_mid.cover_now(),
+        overcast_mid.rain_now()
+    );
+
+    trans.step_for(seconds(2.7))?; // 7.2 s: peak storm rain & wetness
     let storm_mid = trans.resource::<Weather>()?;
     assert!(
         storm_mid.rain_now() > 20,
@@ -131,7 +165,7 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         storm_mid.wetness_now()
     );
 
-    trans.step_for(seconds(5.0))?; // 11.0 s: sub-zero snow & shoreline ice
+    trans.step_for(seconds(3.3))?; // 10.5 s: sub-zero snow & shoreline ice
     let snow_mid = trans.resource::<Weather>()?;
     assert!(
         snow_mid.snow_now() > 20,
@@ -148,16 +182,19 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         snow_mid.ice_now()
     );
 
-    trans.step_for(seconds(3.5))?; // 14.5 s: warm active thaw
+    trans.step_for(seconds(4.0))?; // 14.5 s: warm active thaw + mist
     let thaw_mid = trans.resource::<Weather>()?;
     assert!(
-        thaw_mid.temperature_now() > Num::ZERO && thaw_mid.snow_now() == 0,
-        "mode 8 should warm into thaw, got temp={:?} snow={:?}",
+        thaw_mid.temperature_now() > Num::ZERO
+            && thaw_mid.snow_now() == 0
+            && thaw_mid.fog_now() > Num::ZERO,
+        "mode 8 should warm into misty thaw, got temp={:?} snow={:?} fog={:?}",
         thaw_mid.temperature_now(),
-        thaw_mid.snow_now()
+        thaw_mid.snow_now(),
+        thaw_mid.fog_now()
     );
 
-    trans.step_for(seconds(5.0))?; // 19.5 s: full recovery back to crisp Clear
+    trans.step_for(seconds(5.0))?; // 19.5 s: full dry recovery back to crisp Clear
     let final_w = trans.resource::<Weather>()?;
     assert_eq!(
         final_w.fog_now(),
@@ -178,6 +215,21 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         final_w.cover_now(),
         0,
         "mode 8 must clear clouds by end of cycle"
+    );
+    assert_eq!(
+        final_w.wetness_now(),
+        0,
+        "mode 8 must dry ground by end of cycle"
+    );
+    assert_eq!(
+        final_w.snow_cover_now(),
+        0,
+        "mode 8 must clear snowpack by end of cycle"
+    );
+    assert_eq!(
+        final_w.ice_now(),
+        0,
+        "mode 8 must clear ice by end of cycle"
     );
     Ok(())
 }

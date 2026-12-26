@@ -150,10 +150,10 @@ fn snow_share(snow: f32) -> f32 {
 /// Quality tier scaling for particle density (%) and volumetric fog raymarch steps.
 const fn tier_budget(detail: WeatherDetail) -> (u32, u32) {
     match detail {
-        WeatherDetail::Low => (32, 8),
-        WeatherDetail::Medium => (62, 12),
-        WeatherDetail::High => (88, 16),
-        WeatherDetail::Ultra => (100, 24),
+        WeatherDetail::Low => (30, 4),
+        WeatherDetail::Medium => (55, 8),
+        WeatherDetail::High => (82, 12),
+        WeatherDetail::Ultra => (100, 16),
     }
 }
 
@@ -234,11 +234,17 @@ impl Rains {
         // Blowing leaves belong to landscapes with terrain/foliage, not bare flat rooms or void skies.
         let has_land = game.authority.state.level3d.land().is_some();
         let leaf_drive = if has_land {
-            ((wind_speed - 6.0) / 14.0).clamp(0.0, 1.0) * (1.0 - 0.7 * snap.snow_cover)
+            let dry_wind = ((wind_speed - 6.0) / 14.0).clamp(0.0, 1.0);
+            // Heavy rain weighs wet leaves down; only gales above 10 m/s lift a gentle scatter.
+            let wet_gale = ((wind_speed - 10.0) / 14.0).clamp(0.0, 1.0) * 0.45;
+            let rain_damping = falling.clamp(0.0, 1.0);
+            let base = dry_wind * (1.0 - rain_damping) + wet_gale * rain_damping;
+            base * (1.0 - 0.7 * snap.snow_cover)
         } else {
             0.0
         };
-        let spindrift = snap.snow_cover > 0.18 && wind_speed > 4.5;
+        let spindrift = (snap.snow_cover > 0.35 && wind_speed > 7.5)
+            || (snow_falling > 0.35 && wind_speed > 8.5);
         let any_airborne = falling > 0.0
             || snow_falling > 0.0
             || spindrift
@@ -437,7 +443,29 @@ fn falling_at(
     }
 }
 
-/// The lamps that light the most of what falls round an eye, and how many there are.
+/// The RGB candela of a lamp bright and wide enough to light airborne weather.
+fn active_lamp_rgb(lamp: &LightLook3d) -> Option<[f32; 3]> {
+    if !(lamp.lumens > 0.01
+        && lamp.lumens.is_finite()
+        && lamp.reach > 0.25
+        && lamp.reach.is_finite()
+        && lamp.at.iter().all(|axis| axis.is_finite()))
+    {
+        return None;
+    }
+    let candela = lamp.candela();
+    if !(candela > 0.01 && candela.is_finite()) {
+        return None;
+    }
+    let [r, g, b, _] = lamp
+        .color
+        .0
+        .map(|channel| channel.float().max(0.0) * candela);
+    let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    (luminance > 0.01 && luminance.is_finite()).then_some([r, g, b])
+}
+
+/// The active lamps that light the most of what falls round an eye, sorted nearest-first.
 fn nearest(eye: [f64; 3], lights: &[LightLook3d], into: &mut [Lamp; LAMPS]) -> u32 {
     let far = |lamp: &LightLook3d| -> f64 {
         let square = |axis: usize| (f64::from(lamp.at[axis]) - eye[axis]).powi(2);
@@ -445,17 +473,11 @@ fn nearest(eye: [f64; 3], lights: &[LightLook3d], into: &mut [Lamp; LAMPS]) -> u
     };
     let mut lit: Vec<_> = lights
         .iter()
-        .filter(|lamp| lamp.lumens > 0.0 && lamp.at.iter().all(|axis| axis.is_finite()))
-        .map(|lamp| (far(lamp), lamp))
+        .filter_map(|lamp| Some((far(lamp), lamp, active_lamp_rgb(lamp)?)))
         .collect();
-    lit.sort_by(|(one, _), (other, _)| one.total_cmp(other));
+    lit.sort_by(|(one, _, _), (other, _, _)| one.total_cmp(other));
     lit.truncate(LAMPS);
-    for ((_, lamp), into) in lit.iter().zip(into) {
-        let candela = lamp.candela();
-        let [r, g, b, _] = lamp
-            .color
-            .0
-            .map(|channel| channel.float().max(0.0) * candela);
+    for (&(_, lamp, [r, g, b]), into) in lit.iter().zip(into) {
         let [x, y, z] = lamp.at;
         // One that shines all round is whole at every angle.
         let [inner, outer] = lamp.cone().map_or([-2.0, -3.0], |cone| cone.map(f32::cos));

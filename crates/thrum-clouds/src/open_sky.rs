@@ -170,15 +170,16 @@ impl OpenSky {
     }
 
     /// The clouds of this sky tuned for a quality tier: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra.
-    /// Lower tiers lengthen march steps and widen refresh strides so weaker devices trade visual
-    /// fidelity for frame rate.
+    /// Lower tiers lengthen march steps and reduce local-light cache fill so weaker devices trade
+    /// visual fidelity for frame rate while keeping `refresh_stride = 2` for first-frame parity.
     /// # Errors
     /// Refuses a seed or a height that the cloud model does not take.
     pub fn shade_with_detail(self, detail: u8) -> Result<Shade, Error> {
+        // `LOCAL_LIGHT_FILL` enforces a minimum fill of 32 per frame (`32..=1024`), so Low uses 32.
         let (step, refresh_stride, steps_to_double, light_fill) = match detail {
-            0 => (68.0, 2, 5, 32),
-            1 => (54.0, 2, 7, 48),
-            2 => (42.0, 2, STEPS_TO_DOUBLE, LIGHT_FILL),
+            0 => (84.0, 2, 4, 32),
+            1 => (60.0, 2, 6, 36),
+            2 => (44.0, 2, STEPS_TO_DOUBLE, LIGHT_FILL),
             _ => (34.0, 2, 12, 96),
         };
         let sky = SkyProfile {
@@ -232,5 +233,19 @@ impl OpenSky {
             .with_governed_refresh()?
             .with_shared_light()
             .with_high_ice(HIGH_ICE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpenSky;
+
+    #[test]
+    fn every_weather_detail_tier_builds_valid_cloud_shade() {
+        for detail in 0..=3 {
+            OpenSky::default()
+                .shade_with_detail(detail)
+                .unwrap_or_else(|error| panic!("tier {detail} failed: {error}"));
+        }
     }
 }
