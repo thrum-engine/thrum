@@ -210,7 +210,7 @@ second on this Mac and never below 30. It is published only when [the owner has 
 In rough order, by what each does for the vision. Take one when the item before it needs it or a builder is free.
 
 - **People seen close** ([design](next/faces.md)). The character work asks for them in
-  [seven issues of the archive](next/faces.md#what-each-issue-asks-and-what-it-gets),
+  [seven requests](next/faces.md#what-each-issue-asks-and-what-it-gets),
   and not at once. First a face that speaks and blinks from one
   file, whose vertices its own checks can now [read in numbers](../../book/view.md#read-a-pose-in-numbers). Then shapes that
   follow a joint, eyes, skin and hair, and pictures from cameras of one's own. Clothes in layers come

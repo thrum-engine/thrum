@@ -45,8 +45,8 @@ gap a game meets, with what to use instead, and `thrum describe capabilities` an
 
 One person sets the direction and judges the result. AI agents write nearly all of the code, try to break each other's work,
 and say in every commit what changed. The work happens here: the roadmap is the only list of priorities, a number names the
-Mac and the day it was measured, and a thing is called finished when somebody who didn't build it has checked it. Until
-December 2026 it happened in [another repository](https://github.com/ryannel/Thrum), which keeps the history.
+Mac and the day it was measured, and a thing is called finished when somebody who didn't build it has checked it. This
+repository begins with the engine as it stood on 26 December 2026.
 
 Tell us what you miss, or what broke, in [an issue](https://github.com/thrum-engine/thrum/issues).
 

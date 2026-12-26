@@ -1,8 +1,7 @@
 # People seen close
 A person near the camera speaks, blinks, looks with the eyes, and has skin, hair and clothes that bear it. The character
-work in [thrum-characters](https://github.com/ryannel/thrum-characters) asks for it in issues 6 to 12 of
-[the archive](../../../CONTRIBUTING.md#send-a-change). Part 1 is what the
-book will say. Part 2 is for the builder.
+work in [thrum-characters](https://github.com/ryannel/thrum-characters) asks for it in seven requests, numbered 6 to 12.
+Part 1 is what the book will say. Part 2 is for the builder.
 
 # Part 1. What the pages add
 ## Bring a person with a face
@@ -46,13 +45,13 @@ Checked against the code on 25 December 2026.
 
 | Issue | True today | What is built |
 |---|---|---|
-| [6](https://github.com/ryannel/Thrum/issues/6) One person from one file | Many skinned meshes, meshes hung on a joint, materials and clips already cook into one skin (`thrum-cook/src/rig.rs`). Shapes are dropped with a note. Only `*.face.glb` wants one mesh | `rig.rs` writes the shapes too, bound to the skin that it welds |
-| [7](https://github.com/ryannel/Thrum/issues/7) Shapes on the graphics processor | Nothing draws them. A figure's skin moves in the vertex stage (`thrum-asset-gpu/src/instances/`), and the compute path that the issue names serves no game | Shapes for the copies that games draw |
-| [8](https://github.com/ryannel/Thrum/issues/8) Shapes that follow a joint | Correctives multiply shapes only | One angle with a range, times shapes |
-| [9](https://github.com/ryannel/Thrum/issues/9) Skin, eyes, hair, wrinkles | A blend is cut at half alpha, a clear coat is left out with a note | Four slices, eyes first |
-| [10](https://github.com/ryannel/Thrum/issues/10) Clothes in layers | One layer, cloaks and capes only | [Cloth](cloth.md#slices), slices 2 and 10 |
-| [11](https://github.com/ryannel/Thrum/issues/11) Read a pose, cameras of one's own | `thrum inspect --clip --time` writes [any pose in numbers](../../../book/view.md#read-a-pose-in-numbers), without shapes. Pictures have the sheet's own cameras | `thrum view --cameras`, and shapes in the numbers |
-| [12](https://github.com/ryannel/Thrum/issues/12) Bounds and large meshes | Both hold: a copy's box covers every clip and joint turn in every pass, and indices have 32 bits from the cook to the picture. A test holds both | Shapes in the box |
+| 6 One person from one file | Many skinned meshes, meshes hung on a joint, materials and clips already cook into one skin (`thrum-cook/src/rig.rs`). Shapes are dropped with a note. Only `*.face.glb` wants one mesh | `rig.rs` writes the shapes too, bound to the skin that it welds |
+| 7 Shapes on the graphics processor | Nothing draws them. A figure's skin moves in the vertex stage (`thrum-asset-gpu/src/instances/`), and the compute path that the issue names serves no game | Shapes for the copies that games draw |
+| 8 Shapes that follow a joint | Correctives multiply shapes only | One angle with a range, times shapes |
+| 9 Skin, eyes, hair, wrinkles | A blend is cut at half alpha, a clear coat is left out with a note | Four slices, eyes first |
+| 10 Clothes in layers | One layer, cloaks and capes only | [Cloth](cloth.md#slices), slices 2 and 10 |
+| 11 Read a pose, cameras of one's own | `thrum inspect --clip --time` writes [any pose in numbers](../../../book/view.md#read-a-pose-in-numbers), without shapes. Pictures have the sheet's own cameras | `thrum view --cameras`, and shapes in the numbers |
+| 12 Bounds and large meshes | Both hold: a copy's box covers every clip and joint turn in every pass, and indices have 32 bits from the cook to the picture. A test holds both | Shapes in the box |
 
 ## Decisions
 - **Offsets are gathered by vertex, not scattered by shape.** The cook sorts them so that a compute pass adds up what

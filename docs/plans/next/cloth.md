@@ -353,7 +353,7 @@ Judged on the Mac and in Chrome, in motion, by somebody who did not build it, th
    match with dropped ticks. Somebody else plays with it for five minutes.
 9. **`Soft3d`.** Leave it if no game has asked. *Proof:* a crate thrown on a cushion sinks, stops and sleeps.
 10. **Clothes in layers.** After slice 2, and asked for by the character work
-   ([issue 10](https://github.com/ryannel/Thrum/issues/10)). A garment says in its file which layer it is, how thick, and
+   (its request 10). A garment says in its file which layer it is, how thick, and
    whether it is tight or hangs; a tight one stays on the bones. An outer net keeps outside the inner one by its
    thickness, and the inner one never feels it, so the order can't turn. *Proof:* a shirt under an open jacket, sitting
    down, getting up, walking and raising both arms: from eight sides no picture shows the shirt or the skin through the
