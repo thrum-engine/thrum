@@ -376,8 +376,13 @@ pub fn compose_translucent(mut source: String) -> String {
     } else {
         "sun_irradiance(input.world_position)*sun_factor"
     };
+    let sun_arg = if source.contains("weather_extra_light(input.world_position") {
+        "sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor)"
+    } else {
+        "sun"
+    };
     let old_sun_block = format!(
-        "    let sun = direct_brdf(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{sun_irradiance_expr},h,fresnel_power);\n    return opaque_radiance(input, surface_base, metalness, roughness, n, v, surface_ao,\n        sun, material.emissive_cutoff.rgb*emissive.rgb, submerged);"
+        "    let sun = direct_brdf(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{sun_irradiance_expr},h,fresnel_power);\n    return opaque_radiance(input, surface_base, metalness, roughness, n, v, surface_ao,\n        {sun_arg}, material.emissive_cutoff.rgb*emissive.rgb, submerged);"
     );
     let far_vis = if has_shadows {
         "        if shadowed && !submerged {\n            let far_receiver = ShadowReceiver(\n                receiver.position + light.direction_to_light.xyz * TRANSLUCENT_SUN_OFFSET_M,\n                receiver.dx,\n                receiver.dy,\n                -n,\n            );\n            effective_sun_factor = sun_visibility(input, far_receiver);\n        }\n"
@@ -390,7 +395,7 @@ pub fn compose_translucent(mut source: String) -> String {
         "sun_irradiance(input.world_position)*effective_sun_factor"
     };
     let new_sun_block = format!(
-        "    let surface_transmission = material.transmission;\n    var effective_sun_factor = sun_factor;\n    if surface_transmission.w > 0.0 && dot(-n, light.direction_to_light.xyz) > 0.0 {{\n{far_vis}    }}\n    let sun = direct_brdf_translucent(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{effective_irr},h,fresnel_power,surface_transmission);\n    return opaque_radiance_translucent(input, surface_base, metalness, roughness, n, v, surface_ao,\n        sun, material.emissive_cutoff.rgb*emissive.rgb, submerged, surface_transmission);"
+        "    let surface_transmission = material.transmission;\n    var effective_sun_factor = sun_factor;\n    if surface_transmission.w > 0.0 && dot(-n, light.direction_to_light.xyz) > 0.0 {{\n{far_vis}    }}\n    let sun = direct_brdf_translucent(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{effective_irr},h,fresnel_power,surface_transmission);\n    return opaque_radiance_translucent(input, surface_base, metalness, roughness, n, v, surface_ao,\n        {sun_arg}, material.emissive_cutoff.rgb*emissive.rgb, submerged, surface_transmission);"
     );
     splice_once(
         &source,

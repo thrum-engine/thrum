@@ -94,7 +94,7 @@ fn a_box_of_drops_takes_no_number_of_the_next() {
         assert!(gpu::SAND_FIRST + gpu::SAND_MOST <= gpu::LEAVES_FIRST);
         assert!(gpu::LEAVES_FIRST + gpu::LEAVES_MOST <= gpu::BOLT_FIRST);
     }
-    let said = include_str!("drops.wgsl");
+    let said = include_str!("particles.wgsl");
     assert!(said.contains(&format!("BOX_DROPS: u32 = {}u", gpu::FIRST[1])));
     assert!(said.contains(&format!("SPLASHES: u32 = {}u", gpu::FIRST[3])));
     assert!(said.contains(&format!("VEIL: u32 = {}u", gpu::VEIL)));

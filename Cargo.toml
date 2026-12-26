@@ -92,6 +92,7 @@ members = [
     "examples/woods",
     "examples/valley",
     "examples/storm",
+    "examples/weather-battery",
     "examples/town",
     "tests/helm-course",
     "tests/crowd-sdk-run",

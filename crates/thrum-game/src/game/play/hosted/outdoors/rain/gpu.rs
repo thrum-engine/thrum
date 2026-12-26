@@ -93,7 +93,12 @@ fn pass() -> AfterOpaquePass {
 
 /// The shader. The `lent` part is the scene's own.
 pub(super) fn source(lent: &str) -> String {
-    [lent, include_str!("drops.wgsl")].join("\n")
+    [
+        lent,
+        include_str!("particles.wgsl"),
+        include_str!("veil_bolt.wgsl"),
+    ]
+    .join("\n")
 }
 
 impl Drawer {

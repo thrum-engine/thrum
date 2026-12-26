@@ -186,10 +186,6 @@ fn rained(source: &str) -> String {
             "    var roughness = material",
         ),
         (facing, touched.as_str()),
-        (
-            "    let sun = direct_brdf(",
-            "    let sun = weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor) + direct_brdf(",
-        ),
     ] {
         // Ground that stays dry in a storm looks plausible, so a line that no longer fits is an error.
         let parts: Vec<_> = wetted.split(from).collect();
@@ -200,6 +196,16 @@ fn rained(source: &str) -> String {
     wetted.push_str(wgsl!("synthetic/forward/rain.wgsl"));
     wetted.push_str(wgsl!("synthetic/forward/weather_light.wgsl"));
     wetted
+}
+
+/// Add weather lighting (snow subsurface wrap, snow sparkles, HDR lightning flash) onto `sun`
+/// after `compose_translucent` so both opaque and thin-translucent forward shaders match cleanly.
+fn rained_light(source: &str) -> String {
+    let from = "        sun, material.emissive_cutoff.rgb";
+    let to = "        sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor), material.emissive_cutoff.rgb";
+    let parts: Vec<_> = source.split(from).collect();
+    assert!(parts.len() > 1, "the light step has no place for `{to}`");
+    parts.join(to)
 }
 
 /// Ask the lamps' maps how much of each lamp's light arrives. A lamp behind the surface lights nothing, and is not
@@ -725,6 +731,11 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
     );
     let source = if variant.translucent {
         super::translucent::compose_translucent(source)
+    } else {
+        source
+    };
+    let source = if variant.rain {
+        rained_light(&source)
     } else {
         source
     };

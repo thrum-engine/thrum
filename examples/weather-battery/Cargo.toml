@@ -1,0 +1,33 @@
+[package]
+name = "weather-battery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Comprehensive SDK weather test battery covering clear, overcast, wind/sand, fog/mist, rain, thunderstorm, snow, freeze/melt, and state transitions"
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[[bin]]
+name = "weather-battery"
+path = "src/main.rs"
+test = false
+
+[features]
+default = ["play", "outdoors"]
+play = ["thrum/play"]
+outdoors = ["thrum/outdoors"]
+
+[dependencies]
+thrum = { package = "thrum-game", path = "../../crates/thrum-game", default-features = false }
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[lints]
+workspace = true

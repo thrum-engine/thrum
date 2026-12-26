@@ -23,6 +23,8 @@ engine](../README.md#work-on-the-engine). To make a game of your own, start from
 - **[valley](valley)** A lake to wade into and a river that carries leaves to it, from two calls to `pour`.
 - **[storm](storm)** A yard beside a lake as a storm comes up and goes over: what is wet, what stays dry, and which fire
   lives.
+- **[weather-battery](weather-battery)** Comprehensive weather test battery across clear, overcast, wind/sand, fog/mist,
+  rain, thunderstorm, snow, freeze/melt, and continuous state transitions.
 - **[town](town)** Two hundred houses with a lamp at every gate, and what a scene costs when most of it is out of sight.
 
 ## On the engine's own crates
