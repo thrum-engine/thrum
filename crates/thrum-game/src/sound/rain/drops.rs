@@ -239,11 +239,7 @@ impl Making {
             .map(|own| f64::from(own * own))
             .sum();
         let count = looped.len() * LONG;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_precision_loss,
-            reason = "a loudness"
-        )]
+        #[expect(clippy::cast_precision_loss, reason = "a loudness")]
         let gain = f64::from(self.recipe.level) / (sum / count as f64).sqrt().max(1e-9);
         let mut bytes = Vec::with_capacity(32 + count * 2);
         bytes.extend(sound_header(6 * SAMPLE_RATE, self.recipe.channels));

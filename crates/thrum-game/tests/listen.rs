@@ -418,10 +418,16 @@ fn rain_is_heard_on_what_it_hits_and_duller_indoors_with_no_recording() -> Resul
     let inside = storm_heard([0.0, 1.6, 0.0], Acoustics::open())?;
     assert_eq!(outside.of(ground).times(), 1, "{outside}");
     assert_eq!(outside.of(roof).times(), 0, "{outside}");
-    assert!(outside.loudness() > -32.0 && outside.peak() < 0.0, "{outside}");
+    assert!(
+        outside.loudness() > -32.0 && outside.peak() < 0.0,
+        "{outside}"
+    );
     let duller = outside.of(ground).loudness() - inside.of(ground).loudness();
     assert!(duller > 8.0, "{duller} dB. {inside}");
-    assert!(inside.of(roof).loudness() > inside.of(ground).loudness(), "{inside}");
+    assert!(
+        inside.of(roof).loudness() > inside.of(ground).loudness(),
+        "{inside}"
+    );
     let silent = storm_heard([20.0, 1.6, 20.0], Acoustics::open().rain(0.0))?;
     assert_eq!(silent.of(ground).times(), 0, "{silent}");
     Ok(())
