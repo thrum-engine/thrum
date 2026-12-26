@@ -23,8 +23,8 @@ is left, and a fault you leave goes to *Known faults*.
 ## How work runs
 
 - **Take one piece at a time,** what is in hand before what is new, and from the top. It has one outcome and one proof.
-  Write no plan, log or status record: commit messages and the roadmap are the record. What a visitor of the website would notice gets
-  [an entry in its log](site/README.md#the-log).
+  Commit no plan, log or status record: commit messages and the roadmap are the record, and what your own tools keep goes
+  in `tmp/`. What a visitor of the website would notice gets [an entry in its log](site/README.md#the-log).
 - **Read what you touch, not the library.** [thrum-engineering](.agents/skills/thrum-engineering/SKILL.md) holds the shapes
   the code has adopted, and [CONTRIBUTING](CONTRIBUTING.md) the commands and tests. A design explains why; correct it in
   place when your change makes it untrue. Use the words in [the glossary](docs/plans/GLOSSARY.md).

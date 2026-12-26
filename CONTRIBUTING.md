@@ -130,8 +130,9 @@ python3 scripts/device_lock.py gpu --wait 60m -- \
 ```
 
 After a change to the simulation, compare the kept digests too, on the Mac, in Chrome and in the iPhone simulator
-([how](docs/SIM2D-RULES.md#prove-it-on-every-target)). When all of it passes, `git push origin HEAD:main`, and then
-`./dev long-tests`. A tier that ends with 75 was too busy to judge: run it again. A change to a game of the website, or to how
+([how](docs/SIM2D-RULES.md#prove-it-on-every-target)). Change every page that the branch makes untrue in the same push: the
+table in [the README](README.md), `site/progress.toml`, the roadmap and [what is not built](book/not-built.md). When all of it
+passes, `git push origin HEAD:main`, and then `./dev long-tests`. A tier that ends with 75 was too busy to judge: run it again. A change to a game of the website, or to how
 one looks or starts, also needs [the website put online again](site/README.md#put-it-online).
 
 ## Send a change
