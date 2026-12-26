@@ -100,11 +100,11 @@ pub use extent::{ExtentPrepareInputs, PreparedExtent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent_transition::{ExtentRequest, ExtentTransition};
 pub use pipeline::{ComputePipeline, RenderPipeline};
+pub use recording::PICTURE_ENCODERS;
 pub use submitted_capture::{CaptureLimits, SubmittedExposure, SubmittedImage};
 #[cfg(target_os = "macos")]
 pub use surface_switch::SurfaceLease;
 pub use surface_switch::{SurfaceSwitch, SurfaceSwitchOutcome, SurfaceSwitchRecord};
-pub use recording::PICTURE_ENCODERS;
 pub use tick::{TickSubmissionPermission, TickSubmissionStats};
 pub use together::{CompileTogether, compile_together};
 pub use tokens::{AdvancedFrame, EncodedFrame};

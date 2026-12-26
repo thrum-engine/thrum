@@ -10,7 +10,10 @@ fn main() {
     weights.sort_by_key(|(_, weight)| std::cmp::Reverse(weight.total));
     for (name, weight) in weights {
         if entry.as_ref().is_none_or(|entry| *entry == name) {
-            println!("{name}: {weight}");
+            #[expect(clippy::print_stdout, reason = "the weight is this tool's output")]
+            {
+                println!("{name}: {weight}");
+            }
         }
     }
 }

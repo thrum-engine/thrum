@@ -23,7 +23,7 @@ pub struct Weight {
 impl std::fmt::Display for Weight {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} operations", self.total)?;
-        for (name, copies, own) in self.functions.iter().take(std::env::var("TAKE").map_or(8, |n| n.parse().unwrap())) {
+        for (name, copies, own) in self.functions.iter().take(8) {
             write!(f, "\n{:>8}  {copies} x {name}, {own} each", copies * own)?;
         }
         Ok(())
@@ -56,7 +56,9 @@ impl Counted {
                 }
                 Statement::Switch { cases, .. } => {
                     self.own += 1;
-                    cases.iter().for_each(|case| self.block(&case.body));
+                    for case in cases {
+                        self.block(&case.body);
+                    }
                 }
                 Statement::Loop {
                     body, continuing, ..
@@ -78,8 +80,8 @@ impl Counted {
 /// If `source` is not valid WGSL.
 #[must_use]
 pub fn weigh(source: &str) -> BTreeMap<String, Weight> {
-    let module = wgsl::parse_str(source)
-        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    let module =
+        wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
     weigh_module(&module)
 }
 
@@ -97,10 +99,7 @@ pub fn weigh_module(module: &Module) -> BTreeMap<String, Weight> {
         .collect()
 }
 
-fn written_out(
-    functions: &[(Handle<Function>, &Function, Counted)],
-    entry: &Function,
-) -> Weight {
+fn written_out(functions: &[(Handle<Function>, &Function, Counted)], entry: &Function) -> Weight {
     let entry = Counted::of(entry);
     let mut copies: BTreeMap<_, u64> = entry.calls.clone();
     let mut brings = Vec::new();
@@ -117,7 +116,11 @@ fn written_out(
     }
     brings.sort_by_key(|(_, copies, own)| std::cmp::Reverse(copies * own));
     Weight {
-        total: entry.own + brings.iter().map(|(_, copies, own)| copies * own).sum::<u64>(),
+        total: entry.own
+            + brings
+                .iter()
+                .map(|(_, copies, own)| copies * own)
+                .sum::<u64>(),
         functions: brings,
     }
 }
@@ -143,6 +146,6 @@ mod tests {
         assert_eq!((copies("four", "pair"), copies("four", "leaf")), (2, 4));
         assert_eq!(copies("looped", "leaf"), 1);
         assert!(weights["four"].total > weights["looped"].total);
-        assert!(weights["none"].functions.is_empty());
+        assert_eq!(weights["none"].functions, Vec::new());
     }
 }
