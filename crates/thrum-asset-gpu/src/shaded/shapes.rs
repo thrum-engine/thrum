@@ -134,7 +134,6 @@ impl ShadedShapes {
         self.placed.clear();
         for row in self.asked.drain(..) {
             let transform = Mat4::from_cols_array_2d(&row.transform);
-            eprintln!("DBG {:?} {:?} {:?} {:?} {:?}", row.slot, row.mesh_box, row.indices, row.base_vertex, row.transform);
             let reach = held.programs.reach(row.worn.shader);
             let [low, high] = row.mesh_box.map(Vec3::from_array);
             let filled = crate::draw::world_box(transform, low, high).and_then(|(low, high)| {

@@ -160,7 +160,7 @@ fn shaded_glow(light: vec3<f32>) -> u32 {
     var step = exp2(f32(exponent - 24));
     if u32(floor(most / step + 0.5)) == 512u { exponent += 1; step *= 2.0; }
     let parts = vec3<u32>(min(floor(held / step + 0.5), vec3(511.0)));
-    return parts.x | parts.y << 9u | parts.z << 18u | u32(exponent) << 27u;
+    return parts.x | (parts.y << 9u) | (parts.z << 18u) | (u32(exponent) << 27u);
 }
 
 @fragment fn shaded_kept(input: ShadedVertex, @builtin(front_facing) front_facing: bool) -> ShadedKept {
@@ -175,7 +175,7 @@ fn shaded_glow(light: vec3<f32>) -> u32 {
         pack4x8unorm(vec4(colour, clamp(surface.roughness, 0.04, 1.0))),
         pack2x16snorm(shaded_octahedral(surface.normal)),
         shaded_glow(surface.glow),
-        facing.x | facing.y << 10u | parts.x << 20u | parts.y << 25u
+        facing.x | (facing.y << 10u) | (parts.x << 20u) | (parts.y << 25u)
             | select(0u, 0x40000000u, SHADED_MODEL) | select(0u, 0x80000000u, SHADED_GOES_ON));
     let current = input.current_clip;
     let delta = input.clip_delta;

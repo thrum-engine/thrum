@@ -75,7 +75,7 @@ fn shaded_step(at: vec3<f32>, facing: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> 
     let of_model = scene_exposure.y * shaded_light.glow.y;
     let worth = select(shaded_light.glow.x, of_model, (made.w & 0x40000000u) != 0u);
     material.emissive_cutoff = vec4(glow * worth, 0.0);
-    material.surface = vec4(f32(made.w >> 25u & 31u) / 31.0, colour.a, f32(made.w >> 20u & 31u) / 31.0, 1.0);
+    material.surface = vec4(f32((made.w >> 25u) & 31u) / 31.0, colour.a, f32((made.w >> 20u) & 31u) / 31.0, 1.0);
     material.transmission = vec4(1.0, 1.0, 1.0, 0.0);
 
     let receiver = ShadowReceiver(at, shaded_step(at, facing, on + vec2(1, 0)),
