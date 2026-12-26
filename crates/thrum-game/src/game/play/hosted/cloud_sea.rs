@@ -56,6 +56,16 @@ impl CloudSea {
         }
     }
 
+    /// The same cloud for another build of the game, shown by whatever part draws it now.
+    #[cfg(feature = "dev")]
+    pub(super) fn again(&self, game: &TestGame) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            drawn: self.drawn || used(game),
+            ..Self::of(game)
+        }
+    }
+
     /// What draws it, for a game with some.
     pub(super) fn drawer(&self) -> Option<Box<dyn SceneContribution>> {
         if !self.drawn {

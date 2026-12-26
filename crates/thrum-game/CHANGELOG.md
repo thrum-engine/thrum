@@ -13,6 +13,10 @@ which `thrum docs` prints, teaches what is in it.
   [move to another version](../../book/install.md#move-to-another-version).
 - `thrum get` lists the versions you have and what is missing, `thrum get web ios` fetches the engines for Chrome and the
   iPhone before you travel, and `thrum get --remove 0.2.0` deletes a version. `thrum docs changes` prints what is new in each.
+- What a scene says of its light can be saved into the running game: its weather, sky, haze, sea of cloud, lens and 2D
+  lighting, each part of its `Look`, and what its ground is made of. A line of `scene.weather(..)` ended a running 3D game on the
+  Mac, and some of the others showed nothing until it was started again. A saved change of the weather changes the
+  weather of the world that goes on.
 - `thrum export` writes `licences.txt` into the game: the notices of everybody whose work is in it, the engine's and your own
   crates'. Leave it there.
 - A page of a 3D game no longer names a folder of the Mac it was exported on. The module that mixes its sound did.

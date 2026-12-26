@@ -104,6 +104,7 @@ pub(super) fn replace(
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
     next.screen.tool_hold = current.screen.tool_hold;
+    next.screen.view3d_cuts += current.screen.view3d_cuts;
     // A world that begins again looks where its scene says, if it says so.
     if next.committed_tick() != 0 || !next.screen.input.aimed {
         next.screen.input.carry_looks(&current.screen.input);
@@ -188,13 +189,16 @@ pub(super) fn install(
         display.borrow_mut().clear_for_reload(&next.theme);
     }
     let capacity = u32::try_from(next.runtime.read().capacity()).expect("validated world capacity");
+    let device = host.device_capabilities().clone();
     let source = host.source_mut();
     if let Some(assets) = assets {
         source.assets.catalog = assets;
     }
     replace(&mut source.game.borrow_mut(), next, &source.assets.catalog);
     if let Some(solids) = &mut source.solids {
-        **solids = solids.reloaded(&source.game.borrow_mut(), capacity);
+        let next = solids.reloaded(&source.game.borrow_mut(), capacity, &device);
+        solids.hand_pictures(&next);
+        **solids = next;
     }
     let retained = source.retained.get_mut().emptied();
     source.retained = RefCell::new(retained);

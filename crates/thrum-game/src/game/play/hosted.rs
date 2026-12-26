@@ -2377,6 +2377,8 @@ mod hands_tests;
 mod kept_tests;
 #[cfg(test)]
 mod lens_tests;
+#[cfg(all(test, feature = "dev", feature = "outdoors"))]
+mod light_saves_tests;
 #[cfg(test)]
 mod lights_tests;
 #[cfg(test)]

@@ -3,8 +3,9 @@
 
 use std::cell::RefCell;
 
-use thrum_app::GameError;
+use thrum_app::{GameError, device_picture};
 use thrum_render::{
+    look::Look,
     runtime::{FrameError, FrameHost},
     solid::Solid,
 };
@@ -132,6 +133,7 @@ pub(super) fn install_program(
         && same_interface
         && source.assets.pending_shader.is_none()
         && source.assets.catalog.matches_prepared(&new_assets)
+        && scene_lighting(&source.game.borrow_mut().views) == scene_lighting(&new_test_game.views)
         && source.solids.as_ref().is_none_or(|solids| {
             solids.holds_levels_of(&new_test_game)
                 && solids.holds_lands_of(&new_test_game)
@@ -142,6 +144,8 @@ pub(super) fn install_program(
             || source.solids.is_none() || !new_test_game.has_weather(),
             |outdoors| outdoors.draws(&new_test_game),
         )
+        // The maps of the clouds turn with the ticks, and a save can change a paused game's sky.
+        && source.game.borrow_mut().weather() == new_test_game.weather()
         && u32::try_from(source.game.borrow_mut().runtime.read().capacity()) == Ok(new_capacity)
         && new_test_game.max_particle_capacity() <= source.game.borrow_mut().max_particle_capacity()
     {
@@ -192,9 +196,12 @@ pub(super) fn install_program(
         let link = game.dev_link.as_ref();
         link.is_some_and(|link| link.offscreen_extent.is_some())
     };
-    let solids = host.source().solids.as_ref();
-    let solids = solids.map(|solids| Solid::new(solids.reloaded(&new_test_game, new_capacity)));
-    let (mut outside, mut parts) = (None, None);
+    let device = host.device_capabilities().clone();
+    let old = host.source().solids.as_ref();
+    let old_look = old.map(|solids| solids.look().0);
+    let solids =
+        old.map(|solids| Solid::new(solids.reloaded(&new_test_game, new_capacity, &device)));
+    let (mut outside, mut parts, mut scene3d) = (None, None, None);
     if let Some(solids) = &solids {
         let lease = contribution
             .as_ref()
@@ -202,45 +209,64 @@ pub(super) fn install_program(
         solids.read_assets(&new_test_game, soils, lease);
         let mut scene = solids.scene().map_err(FrameError::Render)?;
         (outside, parts) = outdoors::prepare(&new_test_game, &mut scene)?.unzip();
+        scene3d = Some(scene);
+    }
+    let over = super::overlay::over(&new_test_game, host.world_mut());
+    let overlay = host.world_mut().overlay.clone();
+    // The source tells of the new game before its scene is prepared: that scene is made for the
+    // light that the source names, and the one that goes may have had no weather.
+    let source = host.source_mut();
+    {
+        let mut current = source.game.borrow_mut();
+        content::replace(&mut current, new_test_game, &reader.catalog);
+        if let Some(link) = current.dev_link.as_mut() {
+            link.cooked = stats;
+        }
+    }
+    source.assets = reader;
+    source.solids = solids;
+    source.drawn3d = drawn;
+    source.outdoors = outside;
+    source.overlay = overlay;
+    source.retained = RefCell::new(Retained::new(new_capacity, sprite_capacity, tile_capacity));
+    source.rows = Vec::with_capacity(new_capacity as usize + 32);
+    source.changes.clear();
+    source.picture = None;
+    source.reload_generation = source.reload_generation.saturating_add(1);
+    #[cfg(feature = "ui")]
+    {
+        source.interface.clone_from(&new_interface_display);
+        source.bare = !new_has_interface;
+    }
+    if let Some(scene) = scene3d {
         pollster::block_on(host.replace_scene(scene, new_interface_config))
             .map_err(|error| picture::too_large(new_capacity, error))?;
+        if !still {
+            govern_again(host, old_look)?;
+        }
     } else {
         pollster::block_on(host.replace_sprite_scene(scene, new_interface_config))?;
     }
-    let over = super::overlay::over(&new_test_game, host.world_mut());
-    let hills = super::lands::ground(solids.as_deref(), still);
-    let sea = solids.as_ref().and_then(|solids| solids.cloud_sea());
+    let solids = host.source().solids.as_ref();
+    let sea = solids.and_then(|solids| solids.cloud_sea());
+    let hills = super::lands::ground(solids.map(|solids| &**solids), still);
     outdoors::attach(host, contribution, hills, parts, [sea, drawer, over])?;
-    {
-        let overlay = host.world_mut().overlay.clone();
-        let source = host.source_mut();
-        {
-            let mut current = source.game.borrow_mut();
-            content::replace(&mut current, new_test_game, &reader.catalog);
-            if let Some(link) = current.dev_link.as_mut() {
-                link.cooked = stats;
-            }
-        }
-        source.assets = reader;
-        source.solids = solids;
-        source.drawn3d = drawn;
-        source.outdoors = outside;
-        source.overlay = overlay;
-        source.retained = RefCell::new(Retained::new(new_capacity, sprite_capacity, tile_capacity));
-        source.rows = Vec::with_capacity(new_capacity as usize + 32);
-        source.changes.clear();
-        source.picture = None;
-        source.reload_generation = source.reload_generation.saturating_add(1);
-        #[cfg(feature = "ui")]
-        {
-            source.interface.clone_from(&new_interface_display);
-            source.bare = !new_has_interface;
-        }
-    }
     host.world_mut().loading = loading;
     #[cfg(feature = "ui")]
     {
         host.world_mut().interface = new_interface_display.filter(|_| new_has_interface);
     }
     Ok(())
+}
+
+/// Let a window's picture give way as the new look says, when the last one said otherwise.
+fn govern_again(host: &mut FrameHost<World, Source>, last: Option<Look>) -> Result<(), GameError> {
+    let Some((look, reconstruction)) = host.source().solids.as_ref().map(|now| now.look()) else {
+        return Ok(());
+    };
+    if last.is_some_and(|last| last.sampling == look.sampling && last.gives_way == look.gives_way) {
+        return Ok(());
+    }
+    host.stop_governing();
+    device_picture::govern(&look, reconstruction, host)
 }
