@@ -19,6 +19,7 @@ use crate::load::ResidentSet;
 use crate::{MeshPlacement, SkinnedPlacement};
 
 mod draw;
+pub(crate) use draw::{ATTRIBUTES, POSITIONS, ROW_STREAM, SKIN};
 
 /// One model that instances may show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +47,9 @@ pub struct ModelInstance {
     pub transform: [[f32; 4]; 4],
     /// What it wears.
     pub look: InstanceLook,
+    /// The surface shader that draws over that, in a scene that is given
+    /// [`SurfaceShaders`](thrum_render::hook::SurfaceShaders).
+    pub worn: Option<thrum_render::hook::Worn>,
     /// The pose of a model with clips, or `None` as it rests.
     pub pose: Option<InstancePose>,
     /// The basis its surfaces are lit as if they had, in place of the transform's own: for a copy
@@ -432,6 +436,10 @@ pub(crate) trait BoundInstances: wgpu::WasmNotSend {
         views: &[SecondaryViewFrame],
     );
     fn draw(&self, camera: Camera, pass: &mut wgpu::RenderPass<'_>);
+    /// Whether [`Self::draw_shaded`] draws anything.
+    fn shades(&self) -> bool;
+    /// Draw the copies that wear a surface shader into the pictures that the scene lights.
+    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>);
     /// Draw each part of each copy that the main camera sees and that may be on the pixel.
     fn draw_picked(&self, dry: bool, picked: &mut thrum_render::pick::PickPass<'_, '_>);
     /// The box that a copy fills in the last frame.

@@ -229,6 +229,10 @@ impl PreparedSynthetic {
                     CameraDraw::Forward,
                 )?;
                 contribution.draw_picked(&mut picked);
+                if first && contribution.shades() {
+                    let side = look.frame.exposure_side;
+                    self.light_shaded(picked.pass, target, &look.group, side, true)?;
+                }
             }
             let (seen, window) = (picked.seen, picked.things);
             drop(pass);

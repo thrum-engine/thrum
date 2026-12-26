@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use glam::{Mat4, Vec3, Vec4};
 use thrum_asset::animation::SkinVertex;
@@ -15,6 +15,7 @@ use thrum_render::contribution::{
     RayInstances, SceneShadowSurface, SceneSurface, SecondaryShadowCascade, SecondaryViewFrame,
     ShadowBounds, SunLayerKey,
 };
+use thrum_render::hook::Worn;
 use thrum_render::pick::{PickPass, Thing};
 use thrum_render::runtime::{DeviceSite, PipelineInput, RenderPipeline};
 
@@ -29,6 +30,7 @@ use crate::draw::model::{
 };
 use crate::load::{GpuMesh, ResidentLook, ResidentModel, ResidentSet};
 use crate::material::Target;
+use crate::shaded::Programs;
 use crate::skin::resident::Resident;
 
 /// One row of a frame's storage: of a matrix, or four options by their bits.
@@ -45,22 +47,22 @@ const COPY_ROWS: usize = 7;
 const JOINT_ROWS: usize = 3;
 const ROW_BYTES: u64 = size_of::<Row>() as u64;
 
-const ROW_STREAM: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+pub(crate) const ROW_STREAM: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: 4,
     step_mode: wgpu::VertexStepMode::Instance,
     attributes: &wgpu::vertex_attr_array![7 => Uint32],
 };
-const POSITIONS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+pub(crate) const POSITIONS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: 12,
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![0 => Float32x3],
 };
-const ATTRIBUTES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+pub(crate) const ATTRIBUTES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: 12,
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![1 => Snorm16x2, 2 => Float32x2],
 };
-const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+pub(crate) const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<SkinVertex>() as u64,
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32x4, 4 => Float32x4],
@@ -90,6 +92,9 @@ struct Opened {
     rows: wgpu::BindGroupLayout,
     still: Kind,
     moving: Kind,
+    /// Where copies may wear a surface shader.
+    shaded: Option<Mutex<Programs>>,
+    site: DeviceSite,
 }
 
 /// The pipelines of a list on one scene surface.
@@ -138,6 +143,8 @@ pub(super) fn open(surface: &SceneSurface<'_>, target: &Target) -> Box<dyn Stage
         rows: rows.into_raw(),
         still,
         moving,
+        shaded: Programs::new(surface).map(Mutex::new),
+        site: device.clone(),
     }))
 }
 
@@ -266,7 +273,9 @@ impl Stage for Arc<Opened> {
                 unreachable!("an instanced placement wears its own materials");
             };
             Shape {
-                wears: [false, true].map(|painted| Wear::new(draw, model, painted)),
+                wears: [false, true]
+                    .map(|painted| Wear::new(draw, model, (painted, None)))
+                    .into(),
                 model: model.clone(),
                 geometry,
             }
@@ -303,6 +312,7 @@ impl Stage for Arc<Opened> {
             };
             kind.models.prepare(&shape.wears[0].parts);
         }
+        self.dress(shapes.iter().flatten().flatten());
         let lent = shapes.iter().map(|[still, moving, _]| {
             let still = still.as_ref().and_then(|shape| match &shape.geometry {
                 Geometry::Still(mesh) => Some((Arc::clone(mesh), shape.model.clone())),
@@ -350,13 +360,16 @@ type Shapes = [Option<Shape>; 3];
 struct Shape {
     geometry: Geometry,
     model: ResidentModel,
-    /// Copies in the model's own materials, then copies painted over.
-    wears: [Wear; 2],
+    /// Copies in the model's own materials, then copies painted over, then those of either sort that
+    /// wear a surface shader, for each shader.
+    wears: Vec<Wear>,
 }
 
 /// The copies of a shape that share its bind groups, and a material row for each look.
 struct Wear {
     painted: bool,
+    /// The surface shader they wear.
+    shader: Option<usize>,
     parts: Vec<ModelPart>,
     /// One buffer for each material, with a row for each look.
     records: Vec<wgpu::Buffer>,
@@ -389,6 +402,18 @@ struct Copied {
 }
 
 impl Shape {
+    /// Which of its wears a copy belongs to.
+    fn wear(&mut self, draw: &Pipelines, sort: (bool, Option<usize>)) -> usize {
+        let known = self
+            .wears
+            .iter()
+            .position(|wear| (wear.painted, wear.shader) == sort);
+        known.unwrap_or_else(|| {
+            self.wears.push(Wear::new(draw, &self.model, sort));
+            self.wears.len() - 1
+        })
+    }
+
     /// Whether it is offered to the scene's rays, which know a model only as it stands at rest.
     fn meets_rays(&self) -> bool {
         matches!(&self.geometry, Geometry::Still(mesh) if mesh.ray_mesh.is_some())
@@ -396,11 +421,16 @@ impl Shape {
 }
 
 impl Wear {
-    fn new(draw: &Pipelines, model: &ResidentModel, painted: bool) -> Self {
+    fn new(
+        draw: &Pipelines,
+        model: &ResidentModel,
+        (painted, shader): (bool, Option<usize>),
+    ) -> Self {
         let room = 1;
         let (parts, records) = draw.bind_looks(model, painted, room);
         Self {
             painted,
+            shader,
             parts,
             records,
             room,
@@ -492,6 +522,9 @@ struct Was {
     stood: Stood,
     /// Where it cast a shadow, if it did.
     cast: Option<ShadowBounds>,
+    worn: Option<Worn>,
+    /// How far its shader moved its shadow since the last picture, in metres.
+    sways: f32,
 }
 
 /// One frame's copies and their poses.
@@ -531,6 +564,8 @@ struct State {
     palette: Vec<Mat4>,
     bounds: Option<ShadowBounds>,
     stats: InstanceStats,
+    /// What surface shaders read, where copies may wear one.
+    shaded: Option<shaded::Shaded>,
 }
 
 struct Bound {
@@ -609,7 +644,12 @@ fn at(clip: &thrum_asset::animation::Clip, moment: InstanceClip) -> f32 {
 impl State {
     fn new(opened: &Opened, shapes: Vec<Shapes>) -> Self {
         let (rows, group) = opened.rows(256);
+        let shaded = opened
+            .shaded
+            .is_some()
+            .then(|| shaded::Shaded::new(&opened.site, &opened.queue));
         Self {
+            shaded,
             shapes,
             rows,
             group,
@@ -637,7 +677,13 @@ impl State {
     }
 
     /// Lay out every copy that something in the frame can see.
-    fn collect(&mut self, list: &Picture, frame: &ContributionFrame, views: &[SecondaryViewFrame]) {
+    fn collect(
+        &mut self,
+        list: &Picture,
+        (draw, programs): (&Pipelines, Option<&Programs>),
+        frame: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
         self.data.clear();
         self.facing.clear();
         self.posed.clear();
@@ -652,6 +698,9 @@ impl State {
                 wear.known.clear();
                 wear.copies.clear();
             }
+        }
+        if let (Some(shaded), Some(programs)) = (&mut self.shaded, programs) {
+            shaded.values.begin(&programs.stage.shaders);
         }
         let main = Frustum::new(frame.view_proj);
         let others: Vec<_> = views
@@ -680,9 +729,17 @@ impl State {
             let Some(shape) = &mut shapes[kind] else {
                 continue;
             };
+            // A file that the scene does not have is worn by nobody.
+            let worn = copy
+                .worn
+                .filter(|worn| programs.is_some_and(|programs| programs.has(worn.shader)));
+            let moves = worn
+                .zip(programs)
+                .map_or(0.0, |(worn, programs)| programs.reach(worn.shader));
             let Some((low, high)) = shape.geometry.bounds(transform, reach) else {
                 continue;
             };
+            let (low, high) = (low - moves, high + moves);
             let Some(bounds) = ShadowBounds::new(low.to_array(), high.to_array()) else {
                 continue;
             };
@@ -722,6 +779,8 @@ impl State {
                 } else {
                     Stood::Rest
                 },
+                worn,
+                sways: 0.0,
             };
             // A lamp behind the camera throws the shadow of whoever stands before it into the picture.
             let by_lamp = copy.casts_shadows && frame.lamps.reach(bounds);
@@ -749,7 +808,19 @@ impl State {
                         && old.stood != Stood::Unseen
                 });
                 let painted = matches!(copy.look, InstanceLook::Painted { .. });
-                let wear = &mut shape.wears[usize::from(painted)];
+                let sort = (painted, worn.map(|worn| worn.shader));
+                let values = match (&mut self.shaded, programs, &worn) {
+                    (Some(shaded), Some(programs), Some(worn)) => {
+                        let last = old.and_then(|old| old.worn);
+                        was.sways = shaded.sways(programs, worn, last.as_ref());
+                        shaded
+                            .values
+                            .row(&programs.stage.shaders, worn, last.as_ref())
+                    }
+                    _ => 0,
+                };
+                let wear = shape.wear(draw, sort);
+                let wear = &mut shape.wears[wear];
                 // One more than its place among the rows of normals, or zero for none.
                 let facing = copy.normals.map_or(0, |normals| {
                     let [x, y, z] = normals.map(|axis| Vec3::from_array(axis).extend(0.0));
@@ -758,7 +829,7 @@ impl State {
                     u32::try_from(self.facing.len() / 3).unwrap_or(0)
                 });
                 let options = [
-                    wear.look(copy.look),
+                    wear.look(copy.look) & 0xffff | values << 16,
                     facing << 1 | u32::from(old.is_some()),
                     was.stood.row(),
                     old.map_or(0, |old| old.stood.row()),
@@ -932,21 +1003,22 @@ impl Geometry {
         finite.then_some(joints)
     }
 
-    /// Bind the vertices and indices, with the `rows` of the copies to draw. `own` is whether they
-    /// wear the model's own materials.
+    /// Bind the vertices and indices, with the `rows` of the copies to draw, for a view or for what only
+    /// `casts`. `own` is whether they wear the model's own materials.
     fn bind(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        view: ModelPass<'_>,
+        casts: bool,
         own: bool,
         rows: wgpu::BufferSlice<'_>,
     ) {
         match self {
             Self::Still(mesh) => {
                 let attributes = mesh.attributes_for(own).slice(..);
-                let [second, third] = match view {
-                    ModelPass::Forward(_) => [attributes, rows],
-                    ModelPass::Caster { .. } => [rows, attributes],
+                let [second, third] = if casts {
+                    [rows, attributes]
+                } else {
+                    [attributes, rows]
                 };
                 pass.set_vertex_buffer(0, mesh.positions.slice(..));
                 pass.set_vertex_buffer(1, second);
@@ -1029,16 +1101,24 @@ impl Bound {
             });
         let Some((_, ranges)) = ranges else { return 0 };
         let passes = [view(&self.opened.still), view(&self.opened.moving)];
+        let programs = self.opened.programs();
+        let casts = matches!(list, List::Sun(_) | List::Casters);
+        // A surface shader's own passes draw what wears one. A view beside the picture shows it as it is
+        // without.
+        let elsewhere = |shader| match list {
+            List::Main => true,
+            _ => casts && programs.as_ref().is_some_and(|it| it.casts_its_own(shader)),
+        };
         let mut draws = 0;
         for ((shape, wear), range) in state.wears().zip(ranges) {
             let kind = usize::from(!matches!(shape.geometry, Geometry::Still(_)));
             let Some(view) = passes[kind] else { continue };
-            if range.is_empty() {
+            if range.is_empty() || wear.shader.is_some_and(elsewhere) {
                 continue;
             }
             shape
                 .geometry
-                .bind(pass, view, !wear.painted, state.lists.slice(range.clone()));
+                .bind(pass, casts, !wear.painted, state.lists.slice(range.clone()));
             pass.set_bind_group(rows_group, &state.group, &[]);
             let copies = u32::try_from((range.end - range.start) / 4).unwrap_or(0);
             view.draw(&wear.parts, pass, |pass, piece| {
@@ -1062,9 +1142,12 @@ impl Bound {
         let state = self.state.borrow();
         let ranges = state.ranges.iter().find(|(name, _)| *name == List::Lamps);
         let Some((_, ranges)) = ranges else { return 0 };
+        let programs = self.opened.programs();
+        let programs = programs.as_deref();
         let mut draws = 0;
         for ((shape, wear), range) in state.wears().zip(ranges) {
-            if range.is_empty() || (face.beyond_rays() && shape.meets_rays()) {
+            let own = wear.casts_its_own(programs);
+            if range.is_empty() || (face.beyond_rays() && shape.meets_rays() && own.is_none()) {
                 continue;
             }
             // A copy's place in the list is its place among those that lamps reach.
@@ -1080,6 +1163,17 @@ impl Bound {
             if seen.is_empty() {
                 continue;
             }
+            let rows = state.lists.slice(range.clone());
+            if let (Some((programs, shader)), Some(shaded)) = (own, &state.shaded) {
+                shape.geometry.bind(pass, false, !wear.painted, rows);
+                for run in seen.chunk_by(|one, next| one + 1 == *next) {
+                    let copies = run[0]..run[run.len() - 1] + 1;
+                    draws += shaded.draw(pass, (shape, wear), &copies, |form, finish| {
+                        programs.cast(Some(face), (shader, form, finish))
+                    });
+                }
+                continue;
+            }
             let kind = match &shape.geometry {
                 Geometry::Still(_) => &self.opened.still,
                 Geometry::Moving(_) | Geometry::Worn(_) => &self.opened.moving,
@@ -1088,8 +1182,7 @@ impl Bound {
                 continue;
             };
             let view = kind.models.caster(None, Some(face), solid);
-            let rows = state.lists.slice(range.clone());
-            shape.geometry.bind(pass, view, !wear.painted, rows);
+            shape.geometry.bind(pass, true, !wear.painted, rows);
             pass.set_bind_group(1, &state.group, &[]);
             for run in seen.chunk_by(|one, next| one + 1 == *next) {
                 view.draw(&wear.parts, pass, |pass, piece| {
@@ -1113,7 +1206,12 @@ impl BoundInstances for Bound {
         );
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        state.collect(&list, frame, views);
+        let mut programs = self.opened.programs();
+        if let Some(programs) = &mut programs {
+            programs.follow();
+        }
+        let programs = programs.as_deref();
+        state.collect(&list, (draw, programs), frame, views);
         state.sort(frame, views);
         let queue = &self.opened.queue;
         for shape in state.shapes.iter_mut().flatten().flatten() {
@@ -1133,6 +1231,9 @@ impl BoundInstances for Bound {
         }
         queue.write_buffer(&state.rows, 0, bytemuck::cast_slice(&state.data));
         queue.write_buffer(&state.lists, 0, bytemuck::cast_slice(&state.entries));
+        if let (Some(shaded), Some(programs)) = (&mut state.shaded, programs) {
+            shaded.write(programs, &state.rows, frame.camera);
+        }
     }
 
     fn draw(&self, camera: Camera, pass: &mut wgpu::RenderPass<'_>) {
@@ -1150,11 +1251,22 @@ impl BoundInstances for Bound {
         }
     }
 
+    fn shades(&self) -> bool {
+        let state = self.state.borrow();
+        let mut wears = state.wears();
+        wears.any(|(_, wear)| wear.shader.is_some() && wear.copies.iter().any(|copy| copy.main))
+    }
+
+    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.keep_shaded(pass);
+    }
+
     fn draw_picked(&self, dry: bool, picked: &mut PickPass<'_, '_>) {
         let state = self.state.borrow();
         let Some((_, ranges)) = state.ranges.iter().find(|(name, _)| *name == List::Main) else {
             return;
         };
+        let programs = self.opened.programs();
         for ((shape, wear), range) in state.wears().zip(ranges) {
             // A copy's place in the list is its place among those that the camera sees.
             let seen = (0_u32..).zip(wear.copies.iter().filter(|copy| copy.main));
@@ -1173,10 +1285,19 @@ impl BoundInstances for Bound {
             let rows = state.lists.slice(range.clone());
             shape
                 .geometry
-                .bind(picked.pass(), view, !wear.painted, rows);
-            picked.pass().set_bind_group(3, &state.group, &[]);
+                .bind(picked.pass(), false, !wear.painted, rows);
+            let shaded = wear
+                .shader
+                .zip(programs.as_deref())
+                .zip(state.shaded.as_ref());
+            let group = shaded.map_or(&state.group, |(_, shaded)| shaded.group());
+            picked.pass().set_bind_group(3, group, &[]);
             for (index, part) in (0_u32..).zip(&wear.parts) {
                 view.bind(part, picked.pass());
+                if let Some(((shader, programs), _)) = shaded {
+                    let pipeline = programs.picked(shader, shape.form(), part.finish);
+                    picked.pass().set_pipeline(pipeline);
+                }
                 for &(place, key) in &near {
                     let thing = Thing::Piece {
                         system: COPIES,
@@ -1220,7 +1341,12 @@ impl BoundInstances for Bound {
             return self.draw_round_a_lamp(face, pass);
         }
         let list = cascade.map_or(List::Casters, |cascade| List::Sun(cascade.key));
-        self.run(list, pass, 1, |kind| {
+        let own = if index.is_none() {
+            self.cast_shaded(list, cascade, pass)
+        } else {
+            0
+        };
+        own + self.run(list, pass, 1, |kind| {
             let solid = match index {
                 None => kind.shadow.get(cascade),
                 Some(index) => kind.secondary_shadows.get(index).and_then(Option::as_ref),
@@ -1235,7 +1361,11 @@ impl BoundInstances for Bound {
 
     fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
         let state = self.state.borrow();
-        for (_, wear) in state.wears().filter(|(shape, _)| !shape.meets_rays()) {
+        let programs = self.opened.programs();
+        let beyond = |(shape, wear): &(&Shape, &Wear)| {
+            !shape.meets_rays() || wear.casts_its_own(programs.as_deref()).is_some()
+        };
+        for (_, wear) in state.wears().filter(beyond) {
             let copies = wear.copies.iter().filter(|copy| copy.by_lamp);
             boxes.extend(copies.map(|copy| copy.bounds));
         }
@@ -1243,6 +1373,7 @@ impl BoundInstances for Bound {
 
     fn ray_instances(&self, instances: &mut RayInstances<'_>) {
         let neutral = MeshPlacement::model("");
+        let programs = self.opened.programs();
         let state = self.state.borrow();
         for (shape, wear) in state.wears() {
             let Geometry::Still(mesh) = &shape.geometry else {
@@ -1250,12 +1381,14 @@ impl BoundInstances for Bound {
             };
             let Some(ray) = &mesh.ray_mesh else { continue };
             let colour = crate::draw::model::reflection_colour(&neutral, &shape.model);
+            // A shadow of the shader's own is drawn round the lamps.
+            let own = wear.casts_its_own(programs.as_deref()).is_some();
             for copy in wear.copies.iter().filter(|copy| copy.traced) {
                 let row = copy.row as usize;
                 // Where it stood in the last picture comes after where it stands.
                 let transforms = [row, row + 3]
                     .map(|row| std::array::from_fn(|at| state.data[row + at / 4][at % 4]));
-                let mask = if copy.casts || copy.by_lamp {
+                let mask = if (copy.casts || copy.by_lamp) && !own {
                     0b11
                 } else {
                     0b10
@@ -1280,10 +1413,14 @@ impl BoundInstances for Bound {
             .unwrap_or_else(PoisonError::into_inner) = state.stats;
         if history_advanced {
             std::mem::swap(&mut state.now, &mut state.before);
+            if let Some(shaded) = &mut state.shaded {
+                shaded.values.submitted();
+            }
         }
     }
 }
 
 mod casts;
+mod shaded;
 #[cfg(test)]
 mod tests;

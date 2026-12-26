@@ -70,10 +70,3 @@ fn model_surface(input: VertexOutput) -> ModelSurface {
         material.emissive_cutoff.w);
     return ModelSurface(material, normal);
 }
-
-fn shade_model(input: VertexOutput, receiver: ShadowReceiver, front_facing: bool,
-               shadowed: bool) -> vec4<f32> {
-    let surface = model_surface(input);
-    return shade_material(input, receiver, front_facing, shadowed, surface.material,
-        surface.normal);
-}

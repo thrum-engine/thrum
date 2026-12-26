@@ -19,7 +19,11 @@ use crate::load::{ResidentDetail, ResidentMaterial, ResidentModel};
 use crate::material::{MeshSurface, Target};
 
 const LABEL: &str = "cooked model";
-pub(crate) const SURFACE: &str = include_str!("../material/model.wgsl");
+/// What a model's own material is at a pixel, and the light on it.
+pub(crate) const SURFACE: &str = concat!(
+    include_str!("../material/model.wgsl"),
+    include_str!("../material/model_lit.wgsl")
+);
 pub(crate) const FORWARD: &str = include_str!("../material/model_forward.wgsl");
 pub(crate) const SECONDARY: &str = include_str!("../material/model_secondary.wgsl");
 pub(crate) const CASTER: &str = include_str!("../material/model_caster.wgsl");
@@ -43,6 +47,14 @@ impl Finish {
         Self {
             two_sided: material.double_sided,
             cutout: material.alpha.cutoff().is_some(),
+        }
+    }
+
+    /// The same, and seen from both sides if `both` is.
+    pub(crate) const fn seen_from_behind(self, both: bool) -> Self {
+        Self {
+            two_sided: self.two_sided || both,
+            ..self
         }
     }
 

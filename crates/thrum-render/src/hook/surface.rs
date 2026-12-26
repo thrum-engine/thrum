@@ -21,11 +21,12 @@ pub const MAX_SURFACE_SHADERS: usize = 255;
 pub const OWN_VALUES: usize = 4;
 
 /// Beginnings of the engine's own names in a module that holds a surface shader.
-const TAKEN_BEGINNINGS: [&str; 8] = [
-    "laid_", "Laid", "LAID", "GRAIN_", "live_", "Live", "model_", "thrum_",
+const TAKEN_BEGINNINGS: [&str; 12] = [
+    "laid_", "Laid", "LAID", "GRAIN_", "live_", "Live", "LIVE_", "model_", "shaded_", "Shaded",
+    "SHADED_", "thrum_",
 ];
 /// The engine's other names there.
-const TAKEN: [&str; 28] = [
+const TAKEN: [&str; 23] = [
     "thrum",
     "inputs",
     "Surface",
@@ -38,11 +39,6 @@ const TAKEN: [&str; 28] = [
     "MeshVertex",
     "MaterialRecord",
     "VertexOutput",
-    "ShadedFrame",
-    "ShadedValues",
-    "ShadedVertex",
-    "ShadedPoint",
-    "ShadedOutput",
     "view",
     "view_aux",
     "materials",
@@ -59,9 +55,7 @@ const TAKEN: [&str; 28] = [
 /// Whether the engine has something of this name beside a surface shader.
 #[must_use]
 pub fn is_taken(name: &str) -> bool {
-    TAKEN.contains(&name)
-        || name.starts_with("shaded_")
-        || TAKEN_BEGINNINGS.iter().any(|begin| name.starts_with(begin))
+    TAKEN.contains(&name) || TAKEN_BEGINNINGS.iter().any(|begin| name.starts_with(begin))
 }
 
 /// A game's `shade_surface`, checked.
@@ -179,6 +173,14 @@ impl SurfaceShader {
         self.declared.keeps_changing()
     }
 
+    /// Whether a picture shows it otherwise than the one before for its clocks alone.
+    #[must_use]
+    pub fn goes_on(&self, before: &SurfacePicture, now: &SurfacePicture) -> bool {
+        let [time, scene_time] = self.declared.clocks;
+        time && before.time.to_bits() != now.time.to_bits()
+            || scene_time && before.scene_time.to_bits() != now.scene_time.to_bits()
+    }
+
     /// What a browser's compiler says against the file, if anything.
     pub async fn refusal(&self, module: &wgpu::ShaderModule) -> Option<HookError> {
         let info = module.get_compilation_info().await;
@@ -240,8 +242,9 @@ pub struct SurfacePicture {
     pub time: f32,
     /// The scene's clock at the picture's own moment, which stands in a pause.
     pub scene_time: f32,
-    /// The light, in candela for each square metre, that a glow of 1 gives off.
-    pub white: f32,
+    /// What a glow of 1 is worth in the material table of the scene's own shapes, and of a model, whose glow
+    /// counts from the luminance that is shown as white.
+    pub glow: [f32; 2],
 }
 
 /// How a row of the scene's material table is drawn.

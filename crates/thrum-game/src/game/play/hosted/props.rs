@@ -288,6 +288,7 @@ impl Props {
                 .map(|_| Mat3::from_mat4(transform).to_cols_array_2d()),
             casts_shadows: shown.held.is_none(),
             of_carrier: shown.of_carrier,
+            worn: None,
         });
     }
 

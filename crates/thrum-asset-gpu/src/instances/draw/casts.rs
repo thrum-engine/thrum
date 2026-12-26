@@ -23,9 +23,16 @@ impl State {
                 (Some(before), Some(was), Some(is))
                     if before.life == now.life
                         && before.model == now.model
-                        && before.shape == now.shape =>
+                        && before.shape == now.shape
+                        && before.worn.map(|worn| worn.shader)
+                            == now.worn.map(|worn| worn.shader) =>
                 {
-                    changes.moved(was.union(is), self.moved(before, now, crowd));
+                    let moved = self.moved(before, now, crowd);
+                    if now.sways > 0.0 {
+                        changes.swayed(was.union(is), moved + now.sways);
+                    } else {
+                        changes.moved(was.union(is), moved);
+                    }
                 }
                 (_, was, is) => {
                     for bounds in was.into_iter().chain(is) {

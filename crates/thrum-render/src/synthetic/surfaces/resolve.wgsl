@@ -1,6 +1,8 @@
 // The light on surfaces that a game's own shaders made, after a forward shader. Their pass kept what each
 // pixel is made of and how it moves; this lights it as any other surface.
-struct ShadedLight { white: vec4<f32>, }
+// What a glow of 1 is worth, of the scene's own shapes and of models in the luminance shown as white. Then
+// how much nearer than it was found a surface is lit.
+struct ShadedLight { glow: vec4<f32>, }
 @group(2) @binding(0) var made_of: texture_2d<u32>;
 @group(2) @binding(1) var made_motion: texture_2d<f32>;
 @group(2) @binding(2) var made_depth: texture_depth_2d;
@@ -70,8 +72,9 @@ fn shaded_step(at: vec3<f32>, facing: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> 
     material.base = vec4(colour.rgb * colour.rgb, 1.0);
     let exponent = exp2(f32(made.z >> 27u) - 24.0);
     let glow = vec3<f32>(vec3(made.z, made.z >> 9u, made.z >> 18u) & vec3(511u)) * exponent;
-    let white = select(shaded_light.white.x, scene_exposure.y, (made.w & 0x40000000u) != 0u);
-    material.emissive_cutoff = vec4(glow * white, 0.0);
+    let of_model = scene_exposure.y * shaded_light.glow.y;
+    let worth = select(shaded_light.glow.x, of_model, (made.w & 0x40000000u) != 0u);
+    material.emissive_cutoff = vec4(glow * worth, 0.0);
     material.surface = vec4(f32(made.w >> 25u & 31u) / 31.0, colour.a, f32(made.w >> 20u & 31u) / 31.0, 1.0);
     material.transmission = vec4(1.0, 1.0, 1.0, 0.0);
 
@@ -79,5 +82,6 @@ fn shaded_step(at: vec3<f32>, facing: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> 
         shaded_step(at, facing, on + vec2(0, 1)), facing);
     let lit = shade_texels(input, receiver, true, SHADED_IN_SHADOW, material, normal,
         vec4(1.0), vec4(1.0), vec4(1.0));
-    return ShadedLit(lit, motion, select(1.0, SHADED_REACTIVE * f32(made.w >> 31u), known), depth);
+    return ShadedLit(lit, motion, select(1.0, SHADED_REACTIVE * f32(made.w >> 31u), known),
+        min(depth * shaded_light.glow.z, 1.0));
 }

@@ -145,4 +145,14 @@ impl<T> CasterTargets<T> {
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.sun.iter().chain(&self.submerged).chain(&self.lamp)
     }
+
+    /// Every one the scene has, to change.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        let Self {
+            sun,
+            submerged,
+            lamp,
+        } = self;
+        sun.iter_mut().chain(submerged).chain(lamp)
+    }
 }

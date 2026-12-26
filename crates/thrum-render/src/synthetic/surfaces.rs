@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::{
     CompiledPass, DEPTH_FORMAT, GraphColorAttachment, GraphDepthAttachment, GraphTextures,
     MOTION_FORMAT, OffscreenTarget, PreparedSynthetic, REACTIVE_FORMAT, RenderError, SCENE_FORMAT,
-    SceneContext,
+    SceneContext, buckets::PipelineClass,
 };
 use crate::{
     binding,
@@ -32,6 +32,8 @@ use crate::{
 pub const MADE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 /// How much less of its history a surface keeps whose shader goes on with time.
 const REACTIVE: f32 = 0.3;
+/// How much nearer a surface is lit in a frame and in a pick, which draws its shape beside it.
+const NEARER: [f32; 2] = [1.0, 1.01];
 
 /// A group of bindings that the scene replaces while it runs. Clones share it.
 #[derive(Clone)]
@@ -113,6 +115,10 @@ pub struct ShadedRow {
     pub worn: Worn,
     /// Column by column from its mesh to the world.
     pub transform: [[f32; 4]; 4],
+    /// Whether it casts a shadow.
+    pub casts_shadow: bool,
+    /// Whether its back is drawn too.
+    pub two_sided: bool,
     /// The box round its mesh.
     pub mesh_box: [[f32; 3]; 2],
     /// Its triangles among the scene's indices.
@@ -133,7 +139,8 @@ pub(super) struct Resources {
 #[derive(Clone)]
 pub(super) struct Lighting {
     layout: PipelineInput<wgpu::BindGroupLayout>,
-    white: wgpu::Buffer,
+    /// What the shader reads in a frame and in a pick.
+    glow: [wgpu::Buffer; 2],
     /// With the scene's wetness, and without where it may be dry.
     pipelines: [Option<RenderPipeline>; 2],
 }
@@ -146,7 +153,8 @@ pub(super) struct Prepared {
 /// The views of one target's images.
 pub(super) struct Target {
     views: [wgpu::TextureView; 3],
-    group: wgpu::BindGroup,
+    /// For a frame, and for a pick of it.
+    groups: [wgpu::BindGroup; 2],
 }
 
 /// The forward shader with the entries that light kept surfaces.
@@ -234,23 +242,23 @@ impl Prepared {
             lighting: Lighting {
                 pipelines: [Some(pipeline(forward)), dry.map(pipeline)],
                 layout,
-                white: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("light of shaded surfaces"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
+                glow: [(); 2].map(|()| {
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("light of shaded surfaces"),
+                        size: 16,
+                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    })
                 }),
             },
         }
     }
 
     pub(super) fn show(&self, queue: &wgpu::Queue) {
-        let white = self.stage.shaders.picture().white;
-        queue.write_buffer(
-            &self.lighting.white,
-            0,
-            bytemuck::bytes_of(&[white, 0.0, 0.0, 0.0]),
-        );
+        let [shape, model] = self.stage.shaders.picture().glow;
+        for (buffer, nearer) in self.lighting.glow.iter().zip(NEARER) {
+            queue.write_buffer(buffer, 0, bytemuck::bytes_of(&[shape, model, nearer, 0.0]));
+        }
     }
 
     pub(super) fn follow_materials(&self, group: &wgpu::BindGroup) {
@@ -270,23 +278,19 @@ impl Lighting {
             Ok::<_, RenderError>(texture.create_view(&wgpu::TextureViewDescriptor::default()))
         };
         let views = [view(&ids.made)?, view(&ids.motion)?, view(&ids.depth)?];
-        let mut entries: Vec<_> = (0..)
-            .zip(&views)
-            .map(|(binding, view)| wgpu::BindGroupEntry {
-                binding,
-                resource: wgpu::BindingResource::TextureView(view),
+        let groups = self.glow.each_ref().map(|glow| {
+            let kept = views.iter().map(wgpu::BindingResource::TextureView);
+            let entries: Vec<_> = (0..)
+                .zip(kept.chain([glow.as_entire_binding()]))
+                .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("shaded surfaces"),
+                layout: &self.layout,
+                entries: &entries,
             })
-            .collect();
-        entries.push(wgpu::BindGroupEntry {
-            binding: 3,
-            resource: self.white.as_entire_binding(),
         });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shaded surfaces"),
-            layout: &self.layout,
-            entries: &entries,
-        });
-        Ok(Target { views, group })
+        Ok(Target { views, groups })
     }
 }
 
@@ -391,6 +395,8 @@ impl PreparedSynthetic {
                     material: row.material(),
                     worn: surfaces.stage.shaders.worn(row.material() as usize)?,
                     transform: row.presented(alpha),
+                    casts_shadow: row.casts_shadow(),
+                    two_sided: PipelineClass::of(row) != PipelineClass::Ordinary,
                     mesh_box: mesh.bounds,
                     indices,
                     base_vertex,
@@ -449,13 +455,14 @@ impl SceneContext<'_> {
 }
 
 impl PreparedSynthetic {
-    /// Light what the pass before kept, in the forward pass or in a pick of its picture.
+    /// Light what the pass before kept, in the forward pass or, `picked`, in a pick of its picture.
     pub(super) fn light_shaded(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         target: &OffscreenTarget,
         view_group: &wgpu::BindGroup,
         exposure_side: usize,
+        picked: bool,
     ) -> Result<(), RenderError> {
         let (Some(surfaces), Some(kept)) = (&self.surfaces, &target.surfaces) else {
             return Ok(());
@@ -468,7 +475,7 @@ impl PreparedSynthetic {
         pass.set_pipeline(pipeline);
         self.bind_view(pass, target, view_group);
         self.bind_forward_lighting(pass, target, exposure_side)?;
-        pass.set_bind_group(2, &kept.group, &[]);
+        pass.set_bind_group(2, &kept.groups[usize::from(picked)], &[]);
         pass.draw(0..3, 0..1);
         Ok(())
     }
