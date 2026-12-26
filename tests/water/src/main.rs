@@ -463,7 +463,7 @@ fn draw_float(settings: Settings) -> bool {
             .any(|parameter| parameter == "body-markers=off"))
 }
 
-/// What solves a river ahead of time, in place of opening the scene.
+/// What solves a river or the surf ahead of time, in place of opening the scene.
 #[cfg(not(target_arch = "wasm32"))]
 const ARGUMENTS: &[Argument] = &[
     Argument {
@@ -480,6 +480,11 @@ const ARGUMENTS: &[Argument] = &[
         name: "--prepare-alder",
         value: "<folder>",
         says: "Solve the Alder valley's river into this folder and print its key. Opens no window.",
+    },
+    Argument {
+        name: "--prepare-beach",
+        value: "<folder>",
+        says: "Settle the strand's surf into this folder and print its name. Opens no window.",
     },
 ];
 
@@ -498,6 +503,7 @@ fn prepare_rivers() -> bool {
         "--prepare-fall-river" => {
             water_scene::river::prepare_fall_file(folder).map(|key| vec![key])
         }
+        "--prepare-beach" => water_scene::shore::prepare_beach_file(folder).map(|key| vec![key]),
         _ => water_scene::river::prepare_alder_file(folder).map(|key| vec![key]),
     });
     true

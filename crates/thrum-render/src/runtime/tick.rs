@@ -185,7 +185,7 @@ fn record_tick_passes(
     tick_duration: std::time::Duration,
 ) -> Result<wgpu::CommandBuffer, FrameError> {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("tick submission"),
+        label: Some(super::PICTURE_ENCODERS[1]),
     });
     for &index in active {
         let name = &passes[index].name;

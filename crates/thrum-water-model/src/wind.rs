@@ -105,10 +105,10 @@ pub fn wind_chop(forcing: &Forcing) -> Result<Spectrum, SeaError> {
     if !forcing.swells.is_empty() {
         return Err(SeaError::InvalidInput);
     }
-    let basis = Spectrum::build(forcing)?;
     if forcing.wind_speed < 0.01 {
-        return Ok(basis);
+        return Spectrum::build(forcing);
     }
+    let basis = Spectrum::long_waves(forcing)?;
     let wind = Wind::new(forcing.wind_speed, forcing.fetch);
     let (z, x) = forcing.wind_direction.sin_cos();
     let mut amplitudes: Vec<_> = basis.long.iter().map(|m| m.amplitude).collect();

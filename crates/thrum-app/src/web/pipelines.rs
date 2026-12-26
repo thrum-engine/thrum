@@ -1,125 +1,85 @@
-//! Pipelines side by side in a page.
+//! The pipelines of a page, compiled side by side and behind the game: [the script](pipelines.js) says how.
 //!
-//! A browser compiles one pipeline after another in `createComputePipeline` and
-//! `createRenderPipeline`, and side by side in their `Async` forms. wgpu calls only the first two, so
-//! while a scope is open they return a stand-in, and an encoder that is given one takes the pipeline
-//! it stands for. A pipeline that a command needs before the scope ends is made at once, as before.
+//! A picture that lacks one is not submitted, and the page holds its last one until what it lacked is
+//! compiled. A page that somebody looks at therefore shows its first picture as soon as that can be drawn. A
+//! driver that counts pictures waits for [`all`] of them first.
 
-use js_sys::{Array, Promise};
-use wasm_bindgen::prelude::wasm_bindgen;
-use wasm_bindgen_futures::JsFuture;
+use js_sys::Array;
+use thrum_render::runtime::{PICTURE_ENCODERS, TickSubmissionPermission};
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
-#[wasm_bindgen(inline_js = "
-const KINDS = ['createComputePipeline', 'createRenderPipeline'];
-const native = Object.fromEntries(KINDS.map(kind => [kind, globalThis.GPUDevice?.prototype[kind]]));
-let open = 0;
-let asked = [];
-let compiling = [];
-let failures = [];
-
-class Pipeline {
-    #device; #kind; #descriptor; #made;
-    constructor(device, kind, descriptor) {
-        this.#device = device;
-        this.#kind = kind;
-        this.#descriptor = descriptor;
-    }
-    get label() { return this.#descriptor.label ?? ''; }
-    get made() { return this.#made ??= native[this.#kind].call(this.#device, this.#descriptor); }
-    getBindGroupLayout(index) { return this.made.getBindGroupLayout(index); }
-    async compile(into) {
-        if (this.#made) return;
-        try {
-            const made = await this.#device[`${this.#kind}Async`](this.#descriptor);
-            this.#made ??= made;
-        } catch (error) {
-            into.push(`${this.label || 'a pipeline with no label'}: ${error.message}`);
-        }
-    }
-}
-
-function start() {
-    for (const pipeline of asked.splice(0)) compiling.push(pipeline.compile(failures));
-}
-
-export function beginPipelines() {
-    if (open++) return;
-    // A scope before this one may have given up, or still wait. Its failures are not this one's.
-    compiling = [];
-    failures = [];
-    for (const kind of KINDS) {
-        GPUDevice.prototype[kind] = function (descriptor) {
-            const pipeline = new Pipeline(this, kind, descriptor);
-            // The scope's own code runs first, so what it uses straight away is compiled once.
-            if (asked.push(pipeline) === 1) queueMicrotask(start);
-            return pipeline;
-        };
-    }
-}
-
-export function endPipelines() {
-    if (--open) return;
-    for (const kind of KINDS) GPUDevice.prototype[kind] = native[kind];
-    start();
-}
-
-export async function pipelinesCompiled() {
-    const [waiting, refused] = [compiling, failures];
-    while (waiting.length) await Promise.all(waiting.splice(0));
-    return refused;
-}
-
-for (const encoder of ['GPUComputePassEncoder', 'GPURenderPassEncoder', 'GPURenderBundleEncoder']) {
-    const { prototype } = globalThis[encoder] ?? {};
-    const set = prototype?.setPipeline;
-    if (set) prototype.setPipeline = function (pipeline) {
-        set.call(this, pipeline instanceof Pipeline ? pipeline.made : pipeline);
-    };
-}
-")]
+#[wasm_bindgen(module = "/src/web/pipelines.js")]
 extern "C" {
-    #[wasm_bindgen(js_name = beginPipelines)]
-    fn begin();
-    #[wasm_bindgen(js_name = endPipelines)]
-    fn end();
-    #[wasm_bindgen(js_name = pipelinesCompiled)]
-    fn compiled() -> Promise;
+    #[wasm_bindgen(js_name = installPipelines)]
+    fn install_for(labels: Array);
+    #[wasm_bindgen(js_name = beginPicture)]
+    pub(super) fn begin_picture();
+    /// Whether anything recorded since [`begin_picture`] lacks a pipeline.
+    #[wasm_bindgen(js_name = pictureMisses)]
+    pub(super) fn picture_misses() -> bool;
+    #[wasm_bindgen(js_name = pictureLacks, catch)]
+    fn lacks() -> Result<bool, JsValue>;
+    /// Whether a picture that was not submitted still waits for a pipeline.
+    #[wasm_bindgen(js_name = pictureWaits)]
+    pub(super) fn picture_waits() -> bool;
+    /// Say whether somebody plays. Until then compiling may use all the processors.
+    #[wasm_bindgen(js_name = somebodyPlays)]
+    pub(super) fn somebody_plays(now: bool);
+    #[wasm_bindgen(js_name = pipelinesReady)]
+    fn ready() -> Array;
+    #[wasm_bindgen(js_name = everyPipeline, catch)]
+    async fn every() -> Result<JsValue, JsValue>;
 }
 
-struct Scope;
-
-impl Scope {
-    fn begin() -> Self {
-        begin();
-        Self
-    }
+/// From now on this page's pipelines compile side by side.
+pub(super) fn install() {
+    install_for(PICTURE_ENCODERS.map(JsValue::from).into_iter().collect());
 }
 
-impl Drop for Scope {
-    fn drop(&mut self) {
-        end();
-    }
+/// Whether what was recorded since [`begin_picture`] lacks a pipeline, which is then compiled first.
+///
+/// # Errors
+/// Names the pipelines among them that the browser would not build.
+pub(super) fn picture_lacks() -> Result<bool, String> {
+    lacks().map_err(|error| {
+        let error: js_sys::Error = error.into();
+        error.message().into()
+    })
 }
 
-/// Prepare something with its pipelines side by side, and return once every one of them is ready.
-/// `failed` makes an error of the names and messages of those that the browser could not build.
-pub(super) async fn together<T, E>(
-    prepare: impl Future<Output = Result<T, E>>,
-    failed: impl FnOnce(String) -> E,
-) -> Result<T, E> {
-    let scope = Scope::begin();
-    // Boxed, because a preparation's state is kilobytes and a page's stack is small.
-    let prepared = Box::pin(prepare).await;
-    drop(scope);
-    let prepared = prepared?;
-    let failures = JsFuture::from(compiled()).await.unwrap_or_default();
-    let failures: Vec<_> = Array::from(&failures)
-        .iter()
-        .filter_map(|line| line.as_string())
-        .collect();
-    if failures.is_empty() {
-        Ok(prepared)
+/// How many of the pipelines that this page's pictures have waited for are ready, and how many there are.
+pub(super) fn pipelines_ready() -> [u32; 2] {
+    let counts = ready();
+    [0, 1].map(|at| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a page has some hundred pipelines"
+        )]
+        let count = counts.get(at).as_f64().unwrap_or_default() as u32;
+        count
+    })
+}
+
+/// Return once every pipeline asked for so far is ready.
+///
+/// # Errors
+/// Names those that the browser would not build.
+pub(super) async fn all() -> Result<(), String> {
+    let refused = Array::from(&every().await.unwrap_or_default());
+    let refused: Vec<_> = refused.iter().filter_map(|line| line.as_string()).collect();
+    if refused.is_empty() {
+        Ok(())
     } else {
-        Err(failed(failures.join("\n")))
+        Err(refused.join("\n"))
+    }
+}
+
+/// Refuses the work of a tick that lacks a pipeline, so that it is asked for again.
+pub(super) struct WholeTicks;
+
+impl TickSubmissionPermission for WholeTicks {
+    fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
+        record(&|| !picture_misses());
     }
 }

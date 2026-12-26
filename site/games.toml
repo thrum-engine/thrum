@@ -2,6 +2,7 @@
 #
 # kind     "export" for a folder that `thrum export --web` wrote, "scene" for one of `thrum-cook release-folder`
 # source   where its source is: a path in this repository
+# build    what the build of a scene is told, as environment variables
 # made     who made what is seen and heard, for the page of credits
 # demo     the folder of a game with a repository of its own. Its source is offered whole, under the engine's licence
 # scripts  what draws its art and plays its sound, for the README beside that source
@@ -14,6 +15,7 @@ line = "Stand on a beach while a squall comes in at sunset. The Sun, the cloud, 
 keys = [["Nothing", "Only watch. The rain comes after about a minute, and it is night after five"]]
 note = "This is a scene of the engine’s own and not a game. A game of yours can have its sky today. No game can call its sea and its rain yet."
 source = "tests/water"
+build = { THRUM_WATER_RIVERS = "none" }
 picture = "Sunset over the sea. A tall cloud still stands in the sunlight over a long grey bank, and the Sun comes out under it and lies on the waves and the wet sand."
 made = "The coast, its rocks, its trees and its clouds are made by scripts and shaders in the repository."
 

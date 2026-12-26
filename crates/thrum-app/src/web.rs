@@ -53,6 +53,12 @@ pub use store::read_exported_store;
 
 /// Frame samples kept per device generation, the size of one report.
 pub const SAMPLES: usize = 600;
+/// Once so many pictures have come one after another, none of the next ones waits for a pipeline: some parts of
+/// a scene draw for the first time in its seventh picture, when those that they build on are there.
+const SETTLED: u32 = 10;
+/// How long a picture that waits for its pipelines is left alone. Recording one takes the processor that
+/// would compile them.
+const TRY_AGAIN_MS: f64 = 200.0;
 /// Completed frames held for the game between callbacks; older ones are dropped first.
 const GAME_FRAMES: usize = 16;
 
@@ -121,7 +127,7 @@ impl Error for WebHostError {
 
 /// What a hosted game asks of every device the shell opens: the first, each replacement and
 /// each retry. The default is today's portable request with nothing removed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeviceOptions {
     /// Also ask for the adapter's ASTC and BC texture compression, so cooked textures can use
@@ -129,6 +135,10 @@ pub struct DeviceOptions {
     pub compressed_textures: bool,
     /// Features removed from the recipe, for qualification.
     pub remove_features: wgpu::Features,
+    /// Whether the first picture waits for every pipeline that was asked for. A driver that counts pictures
+    /// wants that. A visitor waits only for those that the picture draws with, and the others are compiled
+    /// while he plays.
+    pub every_pipeline_first: bool,
 }
 
 impl DeviceOptions {
@@ -138,7 +148,24 @@ impl DeviceOptions {
         Self {
             compressed_textures,
             remove_features: wgpu::Features::empty(),
+            every_pipeline_first: true,
         }
+    }
+
+    /// Show the first picture as soon as what it draws with is compiled.
+    #[must_use]
+    pub const fn soon() -> Self {
+        Self {
+            compressed_textures: false,
+            remove_features: wgpu::Features::empty(),
+            every_pipeline_first: false,
+        }
+    }
+}
+
+impl Default for DeviceOptions {
+    fn default() -> Self {
+        Self::compressed_textures(false)
     }
 }
 
@@ -223,6 +250,10 @@ pub struct WebShell<W: InlineWorld, V: SceneSource<W::Page>> {
     game_frames: Vec<FrameSample>,
     timing_observation: TimingObservation,
     picture: crate::next_picture::NextPicture,
+    /// Pictures shown since one was last thrown away for want of a pipeline.
+    unbroken: u32,
+    /// The callback that last tried to record a picture which waits for its pipelines.
+    tried_ms: f64,
     held_contribution: Option<Box<dyn SceneContribution>>,
     attach_error: Option<String>,
     profiles: ProfileState,
@@ -334,6 +365,7 @@ where
     .await?;
     let profiles = ProfileState::opened(DeviceProfiles::of(&gpu.capabilities));
     configure_surface(&surface, &gpu.device, &gpu.config).map_err(WebHostError::Configure)?;
+    pipelines::install();
     let prepare = game.prepare(
         Gpu {
             device: &gpu.device,
@@ -346,9 +378,15 @@ where
         },
         Box::new(|| {}),
     );
-    let prepared = pipelines::together(prepare, GameError::Rejected)
-        .await
-        .map_err(WebHostError::Prepare)?;
+    // Boxed, because a preparation's state is kilobytes and a page's stack is small.
+    let mut prepared = Box::pin(prepare).await.map_err(WebHostError::Prepare)?;
+    if options.every_pipeline_first {
+        let compiled = pipelines::all().await;
+        compiled.map_err(|refused| WebHostError::Prepare(GameError::Rejected(refused)))?;
+    }
+    prepared
+        .host
+        .set_tick_submission_permission(Box::new(pipelines::WholeTicks));
     Ok(WebShell {
         canvas,
         adapter_name: gpu.adapter_name,
@@ -376,6 +414,8 @@ where
         game_frames: Vec::new(),
         timing_observation: TimingObservation::Off,
         picture: crate::next_picture::NextPicture::default(),
+        unbroken: 0,
+        tried_ms: 0.0,
         held_contribution: None,
         attach_error: None,
         profiles,
@@ -525,6 +565,51 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
         self.frame_with_edits(timestamp_ms, |_, _| Ok(()))
     }
 
+    /// Whether this callback records nothing, because the next picture waits for its pipelines and was tried
+    /// a moment ago. It is tried again now and then, so that what it loads arrives in the meantime and what
+    /// else it lacks is known early. The world stays where it is in the last picture. That of a replacement
+    /// device goes on, as it did while the device was lost.
+    fn waits_for_pipelines(&mut self, timestamp_ms: f64) -> bool {
+        if !pipelines::picture_waits() {
+            return false;
+        }
+        if !self.recovery.awaiting_first_present {
+            self.clock.stand_still_until(timestamp_ms);
+        }
+        if timestamp_ms - self.tried_ms < TRY_AGAIN_MS {
+            return true;
+        }
+        self.tried_ms = timestamp_ms;
+        false
+    }
+
+    /// Whether pictures come one after another. Until then a page keeps its cover up.
+    #[must_use]
+    pub const fn is_settled(&self) -> bool {
+        self.unbroken >= SETTLED
+    }
+
+    /// How many of the pipelines that this page's pictures have waited for are ready, and how many there are.
+    #[must_use]
+    pub fn pipelines_ready(&self) -> [u32; 2] {
+        pipelines::pipelines_ready()
+    }
+
+    /// Whether what was recorded since the callback began lacks a pipeline. The gap that follows says nothing
+    /// of how fast this device draws.
+    fn lacks_pipelines(&mut self) -> Result<bool, WebHostError> {
+        let refused = |why| WebHostError::Prepare(GameError::Rejected(why));
+        let lacks = pipelines::picture_lacks().map_err(refused)?;
+        if lacks {
+            self.unbroken = 0;
+            if let Some(cadence) = &mut self.governor {
+                cadence.callbacks.suspend();
+                cadence.previous_present = None;
+            }
+        }
+        Ok(lacks)
+    }
+
     /// Observe the ordinary page clock without extracting or submitting a picture.
     /// # Errors
     /// Returns a timestamp, clock or authoritative world failure.
@@ -552,6 +637,9 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
     ) -> Result<(), WebHostError> {
         let page_time = || Some(web_sys::window()?.performance()?.now());
         let began = page_time();
+        if self.waits_for_pipelines(timestamp_ms) {
+            return Ok(());
+        }
         let now = self
             .clock
             .now(timestamp_ms)
@@ -731,11 +819,21 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
             self.observe_world(report, now)?;
             return self.collect_completed().map_err(WebHostError::Frame);
         }
+        pipelines::begin_picture();
         let advanced = self.host.advance(now).map_err(WebHostError::Frame)?;
         let drawable_ready = extent[0] > 0 && extent[1] > 0 && !resize && !self.needs_reconfigure;
         let mut outcome = CallbackOutcome::Declined;
         let report = if drawable_ready && advanced.can_acquire_serial() {
             let encoded = advanced.encode_scene().map_err(WebHostError::Frame)?;
+            // The frame holds the host, so what it lacked is looked at once it is let go.
+            if pipelines::picture_misses() {
+                let report = encoded.skip();
+                self.lacks_pipelines()?;
+                self.host.trace_callback(CallbackOutcome::Declined);
+                mark_skip("Thrum Web skipped: pipelines are being compiled");
+                self.observe_world(report, now)?;
+                return self.collect_completed().map_err(WebHostError::Frame);
+            }
             let frame = if encoded.can_acquire_surface() {
                 let begin = stamp();
                 let action = surface_action(self.surface.get_current_texture());
@@ -783,6 +881,8 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
                     self.queue.present(frame);
                     present_ms = elapsed(begin);
                     self.presented += 1;
+                    self.unbroken = self.unbroken.saturating_add(1);
+                    pipelines::somebody_plays(self.unbroken >= SETTLED);
                     self.recovery.awaiting_first_present = false;
                 } else {
                     mark_skip("Thrum Web skipped: surface submission declined");

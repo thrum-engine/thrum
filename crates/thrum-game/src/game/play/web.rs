@@ -3,7 +3,7 @@ use std::{cell::RefCell, pin::Pin, rc::Rc};
 use js_sys::{Object, Reflect, Uint8Array};
 use thrum_app::{
     Game as _, PointerEvent,
-    web::{ControlTiming, PageGame, PageRuntime},
+    web::{ControlTiming, DeviceOptions, PageGame, PageRuntime},
 };
 use thrum_asset::{
     AssetError, BrowserFetch, BrowserTransportError, DevClient, FetchReply, ProductBytes,
@@ -247,11 +247,17 @@ pub(super) fn launch(game: Game) -> Result {
         });
         let started = start.await;
         let page = match started {
-            Ok(hosted) => Box::pin(PageGame::new(
+            Ok(hosted) => Box::pin(PageGame::with_options(
                 canvas.clone(),
                 1,
                 *hosted,
                 ControlTiming::FrameSnapshot,
+                // A page driven by hand counts its pictures.
+                if is_driven(&window) {
+                    DeviceOptions::default()
+                } else {
+                    DeviceOptions::soon()
+                },
             ))
             .await
             .map_err(js),
@@ -469,12 +475,16 @@ fn poll_assets(
     Ok(())
 }
 
-fn report_proof_assets(window: &web_sys::Window, head: thrum_asset::Head) {
-    if Reflect::get(window, &JsValue::from_str("thrumManual"))
+/// Whether a tool draws this page's pictures one by one, and nobody watches them come.
+fn is_driven(window: &web_sys::Window) -> bool {
+    Reflect::get(window, &JsValue::from_str("thrumManual"))
         .ok()
         .and_then(|value| value.as_bool())
         == Some(true)
-    {
+}
+
+fn report_proof_assets(window: &web_sys::Window, head: thrum_asset::Head) {
+    if is_driven(window) {
         set(
             window,
             "thrumAssetGeneration",
@@ -512,10 +522,16 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
     set(&api, "frame", &frame.into_js_value());
     let state = Rc::clone(&page);
     let opens = Closure::<dyn FnMut() -> bool>::new(move || {
-        // An exported page keeps its own cover until the scene can be shown.
-        state.borrow().shell.host().world().opens()
+        // An exported page keeps its own cover until the scene can be shown, and its pictures come evenly.
+        let page = state.borrow();
+        page.shell.host().world().opens() || !page.shell.is_settled()
     });
     set(&api, "opens", &opens.into_js_value());
+    let state = Rc::clone(&page);
+    let shaders = Closure::<dyn FnMut() -> Vec<u32>>::new(move || {
+        state.borrow().shell.pipelines_ready().to_vec()
+    });
+    set(&api, "shadersReady", &shaders.into_js_value());
     let state = Rc::clone(&page);
     let key = Closure::<dyn FnMut(String, bool, f64) -> std::result::Result<bool, JsValue>>::new(
         move |code: String, pressed, now| {

@@ -42,12 +42,17 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
     let other = cycle + u32(fract(phase) >= 0.5);
     let direction = current / max(0.05, length(current));
     let fine = 1.0-smoothstep(vec2(0.009,0.003),vec2(0.044,0.014),vec2(footprint));
-    let a = river_foam_grain(reading.first + foam_renewal(cycle, 11.0), direction, fine);
-    let b = river_foam_grain(reading.second + foam_renewal(other, 32.0), direction, fine);
     // Renew the noise before taking the thread and opening contours.
     // Blending finished strands instead makes both sets turn translucent.
+    var grain: vec4<f32>;
+    for (var second = 0u; second < 2u; second++) {
+        let start = select(reading.first, reading.second, second == 1u);
+        let moved = foam_renewal(select(cycle, other, second == 1u), select(11.0, 32.0, second == 1u));
+        let read = river_foam_grain(start + moved, direction, fine);
+        grain = mix(read, grain, select(0.0, reading.weight, second == 1u));
+    }
     let weights = vec2(reading.weight, 1.0 - reading.weight);
-    let noise = 0.5 + (mix(b, a, reading.weight) - 0.5) * inverseSqrt(dot(weights, weights));
+    let noise = 0.5 + (grain - 0.5) * inverseSqrt(dot(weights, weights));
     let amount = sqrt(cover);
     let edges = noise.x + dot(noise.zw-0.5, fine*vec2(0.33,0.19));
     let width = 0.032 + 0.119*amount;

@@ -1,4 +1,4 @@
-//! Embed the river files selected by the browser packager.
+//! Embed the river files and the settled surf selected by the browser packager.
 use std::{env, fs, path::PathBuf};
 
 fn main() {
@@ -8,7 +8,8 @@ fn main() {
         "THRUM_WATER_FALL_FILE",
         "THRUM_WATER_ALDER_FILE",
     ];
-    for name in FILES {
+    const BEACH: &str = "THRUM_WATER_BEACH_FILE";
+    for name in FILES.into_iter().chain([BEACH]) {
         println!("cargo:rerun-if-env-changed={name}");
     }
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
@@ -38,4 +39,16 @@ fn main() {
         ),
     )
     .expect("write river package declarations");
+    let beach = env::var(BEACH).map_or_else(
+        |_| "None".into(),
+        |path| {
+            println!("cargo:rerun-if-changed={path}");
+            format!("Some(include_bytes!(env!({BEACH:?})))")
+        },
+    );
+    fs::write(
+        output.join("beach_package.rs"),
+        format!("const BEACH: Option<&[u8]> = {beach};"),
+    )
+    .expect("write beach package declaration");
 }

@@ -99,21 +99,20 @@ fn trace_scene(
     origin: vec3<f32>, ray: vec3<f32>, limit: f32, crossing: f32, hidden: bool,
 ) -> GatherHit {
     let scenery = OpticsBody(vec4(0.0), vec4(0.0));
-    var hit = trace(origin, ray, vec2(0.06, limit), scenery, false, vec2(0.0), 0.0);
-    if !hidden { return hit; }
-    var support = foreground_agreement(hit);
-    if support >= 1.0 { return hit; }
-
-    let range = min(crossing + 0.3, limit);
+    let nearby = min(crossing + 0.3, limit);
     let radius = 1.7 * view_aux.viewport_inv_viewport.zw;
-    let directions = array(vec2(0.0, 1.0), vec2(0.0, -1.0), vec2(1.0, 0.0), vec2(-1.0, 0.0));
-    for (var i = 0u; i < 4u; i++) {
+    // The ray itself is first.
+    let directions = array(vec2(0.0), vec2(0.0, 1.0), vec2(0.0, -1.0), vec2(1.0, 0.0), vec2(-1.0, 0.0));
+    var hit = empty_hit();
+    var support = -1.0;
+    for (var i = 0u; i < 5u && support < 1.0; i++) {
+        let range = select(nearby, limit, i == 0u);
         let candidate = trace(origin, ray, vec2(0.06, range), scenery, false, directions[i] * radius, 0.0);
+        if !hidden { return candidate; }
         let next = foreground_agreement(candidate);
         if next > support {
             support = next;
             hit = candidate;
-            if support >= 1.0 { break; }
         }
     }
     return hit;

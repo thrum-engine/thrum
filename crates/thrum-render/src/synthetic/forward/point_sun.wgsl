@@ -100,7 +100,3 @@ fn point_sun_sample(point: vec3<f32>, filter_footprint: bool) -> f32 {
 fn point_sun_visibility(point: vec3<f32>) -> f32 {
     return point_sun_sample(point, false);
 }
-
-fn point_sun_visibility_footprint(point: vec3<f32>) -> f32 {
-    return point_sun_sample(point, true);
-}

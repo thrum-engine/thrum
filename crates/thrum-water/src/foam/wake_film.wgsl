@@ -65,12 +65,15 @@ fn wake_lace(point: vec2<f32>, stocks: vec4<f32>, current: vec2<f32>, ambient: v
     let reading = carried_points(point, drift, vec2(fract(time), 0.8));
     let cycle = u32(floor(time));
     let other = cycle + u32(fract(time) >= 0.5);
-    let p = reading.first + foam_renewal(cycle, 11.);
-    let q = reading.second + foam_renewal(other, 32.);
-    var a = vec4(0.);
-    var b = vec4(0.);
-    let first = wake_patch(p, area, footprint, &a);
-    let second = wake_patch(q, area, footprint, &b);
-    *grain = mix(b, a, reading.weight);
-    return mix(second, first, reading.weight);
+    var film = 0.;
+    for (var second = 0u; second < 2u; second++) {
+        let start = select(reading.first, reading.second, second == 1u);
+        let moved = foam_renewal(select(cycle, other, second == 1u), select(11., 32., second == 1u));
+        var bubbles = vec4(0.);
+        let read = wake_patch(start + moved, area, footprint, &bubbles);
+        let share = select(0., reading.weight, second == 1u);
+        *grain = mix(bubbles, *grain, share);
+        film = mix(read, film, share);
+    }
+    return film;
 }

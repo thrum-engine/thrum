@@ -41,6 +41,7 @@ impl Forcing {
     /// Rejects nonfinite or out-of-range physical forcing.
     pub fn band_variances(&self) -> Result<[f64; 4], SeaError> {
         self.validate()?;
+        let wind = WindPeak::of(self);
         let edges = [
             MIN_K,
             SPLIT,
@@ -49,7 +50,9 @@ impl Forcing {
             PI * 256.0 / (9.0 * 1.003_f64.sqrt()),
         ];
         Ok(std::array::from_fn(|band| {
-            integrate(edges[band], edges[band + 1], 12288, |k| self.log_density(k))
+            integrate(edges[band], edges[band + 1], 12288, |k| {
+                self.density(wind, k)
+            })
         }))
     }
 
@@ -76,7 +79,11 @@ impl Forcing {
     /// Fetch-limited JONSWAP, approaching Pierson–Moskowitz at full development.
     /// The frequency-to-log-k Jacobian is omega/2 for deep water.
     pub fn log_density(&self, k: f64) -> f64 {
-        let mut density = self.wind_log_density(k);
+        self.density(WindPeak::of(self), k)
+    }
+
+    fn density(&self, wind: WindPeak, k: f64) -> f64 {
+        let mut density = wind.log_density(k);
         for swell in &self.swells {
             let u = (k / (TAU / swell.wavelength)).ln() / 0.08;
             if u.abs() <= 8.0 {
@@ -87,37 +94,53 @@ impl Forcing {
         density
     }
 
-    fn wind_log_density(&self, k: f64) -> f64 {
-        let mut density = 0.0;
-        if self.wind_speed > 0.0 {
-            let dimensionless_fetch = self.fetch * GRAVITY / self.wind_speed.powi(2);
-            let omega_pm = 0.877 * GRAVITY / self.wind_speed;
-            let omega_peak = (22.0 * GRAVITY / self.wind_speed
-                * dimensionless_fetch.powf(-1.0 / 3.0))
-            .max(omega_pm);
-            let alpha = (0.076 * dimensionless_fetch.powf(-0.22)).max(0.0081);
-            let gamma: f64 = if omega_peak > omega_pm { 3.3 } else { 1.0 };
-            let omega = (GRAVITY * k).sqrt();
-            let sigma: f64 = if omega <= omega_peak { 0.07 } else { 0.09 };
-            let peak = (-0.5 * ((omega / omega_peak - 1.0) / sigma).powi(2)).exp();
-            density = 0.5 * alpha * GRAVITY.powi(2) / omega.powi(4)
-                * (-1.25 * (omega_peak / omega).powi(4)).exp()
-                * gamma.powf(peak);
-        }
-        density
-    }
-
-    fn directional_density(&self, k: f64, angle: f64) -> f64 {
+    fn directional_density(&self, wind: WindPeak, k: f64, angle: f64) -> f64 {
         // The wind loses directionality toward the short-wave tail. The peak
         // and swell use normalized cosine-power spreading (s=10 and s=25),
         // rather than treating a swell as eight broadly crossing trains.
         let b = 0.95 / (1.0 + k / SPLIT);
-        let mut value = self.wind_log_density(k)
+        let mut value = wind.log_density(k)
             * ((1.0 - b) / TAU + b * spreading(angle - self.wind_direction, 10));
         for swell in &self.swells {
             value += swell_density(*swell, k) * spreading(angle - swell.direction, 25);
         }
         value
+    }
+}
+
+/// What the wind and its fetch say of the spectrum, whatever the wavenumber.
+#[derive(Clone, Copy)]
+struct WindPeak {
+    speed: f64,
+    omega: f64,
+    alpha: f64,
+    gamma: f64,
+}
+
+impl WindPeak {
+    fn of(forcing: &Forcing) -> Self {
+        let dimensionless_fetch = forcing.fetch * GRAVITY / forcing.wind_speed.powi(2);
+        let omega_pm = 0.877 * GRAVITY / forcing.wind_speed;
+        let omega = (22.0 * GRAVITY / forcing.wind_speed * dimensionless_fetch.powf(-1.0 / 3.0))
+            .max(omega_pm);
+        Self {
+            speed: forcing.wind_speed,
+            omega,
+            alpha: (0.076 * dimensionless_fetch.powf(-0.22)).max(0.0081),
+            gamma: if omega > omega_pm { 3.3 } else { 1.0 },
+        }
+    }
+
+    fn log_density(self, k: f64) -> f64 {
+        if self.speed <= 0.0 {
+            return 0.0;
+        }
+        let omega = (GRAVITY * k).sqrt();
+        let sigma: f64 = if omega <= self.omega { 0.07 } else { 0.09 };
+        let peak = (-0.5 * ((omega / self.omega - 1.0) / sigma).powi(2)).exp();
+        0.5 * self.alpha * GRAVITY.powi(2) / omega.powi(4)
+            * (-1.25 * (self.omega / omega).powi(4)).exp()
+            * self.gamma.powf(peak)
     }
 }
 
@@ -183,7 +206,21 @@ impl Spectrum {
     /// # Errors
     /// Rejects nonfinite or out-of-range physical inputs.
     pub fn build(forcing: &Forcing) -> Result<Self, SeaError> {
+        Self::prepare(forcing, true)
+    }
+
+    /// The same long waves and lattices with nothing on the lattices, for a caller that has amplitudes
+    /// of its own for them ([`Self::with_amplitudes`]).
+    ///
+    /// # Errors
+    /// Rejects nonfinite or out-of-range physical inputs.
+    pub fn long_waves(forcing: &Forcing) -> Result<Self, SeaError> {
+        Self::prepare(forcing, false)
+    }
+
+    fn prepare(forcing: &Forcing, short: bool) -> Result<Self, SeaError> {
         forcing.validate()?;
+        let wind = WindPeak::of(forcing);
         let lengths = [160.0, 37.0 * 1.001_f64.sqrt(), 9.0 * 1.003_f64.sqrt()];
         let edges = [
             SPLIT,
@@ -214,7 +251,7 @@ impl Spectrum {
                 let at = usize::try_from(direction).map_err(|_| SeaError::InvalidInput)?;
                 let power = integrate(low, high, 512, |v| {
                     let b = 0.95 / (1.0 + v / SPLIT);
-                    let wind = forcing.wind_log_density(v)
+                    let wind = wind.log_density(v)
                         * ((1.0 - b) / f64::from(DIRECTIONS) + b * wind_weights[at]);
                     wind + forcing
                         .swells
@@ -238,10 +275,14 @@ impl Spectrum {
                 for xi in 0..255_u32 {
                     let kx = (f64::from(xi) - 127.0) * step;
                     let kz = (f64::from(zi) - 127.0) * step;
-                    let k = kx.hypot(kz);
+                    let k = (kx * kx + kz * kz).sqrt();
                     if k >= edges[band] && k < edges[band + 1] {
-                        let power =
-                            forcing.directional_density(k, kz.atan2(kx)) / k.powi(2) * step.powi(2);
+                        let power = if short {
+                            forcing.directional_density(wind, k, kz.atan2(kx)) / k.powi(2)
+                                * step.powi(2)
+                        } else {
+                            0.0
+                        };
                         modes.push(Component {
                             wave_vector: [kx, kz],
                             amplitude: (2.0 * power).sqrt(),
@@ -250,8 +291,11 @@ impl Spectrum {
                     }
                 }
             }
+            if !short {
+                return Cascade::from_components(length, Some(TAU / edges[band]), modes);
+            }
             let target = integrate(edges[band], edges[band + 1], 8192, |k| {
-                forcing.log_density(k)
+                forcing.density(wind, k)
             });
             let actual: f64 = modes.iter().map(|c| c.amplitude.powi(2) * 0.5).sum();
             let scale = if actual > 0.0 {
@@ -266,9 +310,13 @@ impl Spectrum {
         });
         // The gravity-only spectrum's slope tail diverges logarithmically. A
         // declared 1 cm cutoff bounds this model; capillarity is outside it.
-        let tail_slope_variance = integrate(edges[3], TAU / 0.01, 4096, |k| {
-            forcing.log_density(k) * k * k
-        });
+        let tail_slope_variance = if short {
+            integrate(edges[3], TAU / 0.01, 4096, |k| {
+                forcing.density(wind, k) * k * k
+            })
+        } else {
+            0.0
+        };
         Ok(Self {
             long,
             cascades,

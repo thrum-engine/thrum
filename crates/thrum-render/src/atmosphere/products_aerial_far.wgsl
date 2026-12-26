@@ -38,20 +38,21 @@ fn environment_aerial(world_point: vec3<f32>, uv: vec2<f32>) -> EnvironmentAeria
 fn environment_aerial_to_cloud(world_point:vec3<f32>,uv:vec2<f32>,under:f32)->EnvironmentAerial{
     let offset=world_point-atmosphere.camera_altitude.xyz;
     let distance=length(offset);
-    // Endpoint construction and length rounding at this scale can differ by
-    // a few millimetres. Keep the finite branch through that boundary shell.
-    if distance<=32000.01 { return environment_aerial_volume(world_point,uv); }
-    let direction=offset/distance;
+    let direction=offset/max(distance,1e-20);
     let origin=vec3(0.0,atmosphere.camera_altitude.w,0.0);
     let height=origin.y;
-    if blocked(height,direction.y) { return environment_aerial_volume(world_point,uv); }
+    // Endpoint construction and length rounding at this scale can differ by
+    // a few millimetres. Keep the finite branch through that boundary shell.
+    let within=distance<=32000.01 || blocked(height,direction.y);
+    let boundary=environment_aerial_volume(
+        select(atmosphere.camera_altitude.xyz+direction*32000.0,world_point,within),uv);
+    if within { return boundary; }
     let end=origin+direction*min(distance,top_distance(height,direction.y));
     let end_height=min(H,altitude(end));
     let end_mu=dot(normalize(end+vec3(0.0,R,0.0)),direction);
     let infinity=sample_sun_transmittance(height,direction.y,surface_transmittance,aerial_sampler);
     let remaining=sample_sun_transmittance(end_height,end_mu,surface_transmittance,aerial_sampler);
     let transmission=clamp(infinity/max(remaining,vec3(1e-20)),vec3(0.0),vec3(1.0));
-    let boundary=environment_aerial_volume(atmosphere.camera_altitude.xyz+direction*32000.0,uv);
     let at_boundary=origin+direction*32000.0;
     let boundary_mu=dot(normalize(at_boundary+vec3(0.0,R,0.0)),direction);
     let boundary_remaining=sample_sun_transmittance(altitude(at_boundary),boundary_mu,surface_transmittance,aerial_sampler);

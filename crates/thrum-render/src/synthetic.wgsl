@@ -443,35 +443,35 @@ fn filtered_shadow(index: u32, receiver: CascadeReceiver, size: f32, radius: f32
             return 1.0;
         }
     }
-    if shadows.cascade_metrics[index].x > SUN_OUTLINE_RADIUS {
-        return filter_outline(index, receiver, size, radius, lower, upper, vec2(0.0));
-    }
     let first = u32(shadows.profile.w) + 3u * index;
+    let outlines = select(4u, 1u, shadows.cascade_metrics[index].x > SUN_OUTLINE_RADIUS);
     // The pixels of a quad each begin with another outline. Where all four stand in the light, or in the
     // dark, so does everything near them, and the other outlines have nothing to add.
-    let own = select(0u, quad_number(), sun_shares);
+    let together = sun_shares && outlines > 1u;
+    let own = select(0u, quad_number(), together);
     var visible = 0.0;
-    for (var turn = 0u; turn < 4u; turn++) {
+    for (var turn = 0u; turn < outlines; turn++) {
         let outline = (own + turn) & 3u;
         visible += filter_outline(select(first + outline - 1u, index, outline == 0u), receiver, size, radius,
             lower, upper, select(SUN_OUTLINE_PHASES[max(outline, 1u) - 1u], vec2(0.0), outline == 0u));
-        if sun_shares && turn == 0u {
+        if together && turn == 0u {
             let says = quad_sum(vec4(select(0.0, 1.0, visible > 0.0), select(0.0, 1.0, visible < 0.9999), 0.0, 0.0));
             if says.x < 0.5 { return 0.0; }
             if says.y < 0.5 { return 1.0; }
         }
     }
-    return visible * 0.25;
+    return visible / f32(outlines);
 }
 
 // Whether the footprint of a quad whose rays were all blocked holds no light: each of its pixels reads
 // eight texels, spread over it. That is what the filter would find in the middle of a shadow.
 fn all_dark(index: u32, receiver: CascadeReceiver, size: f32, radius: f32, upper: f32) -> bool {
     let turn = quad_number();
-    let first = floor(receiver.uv * size + SHADOW_DISK[(8u * turn + 3u) % 32u] * radius - 0.5);
-    let second = floor(receiver.uv * size + SHADOW_DISK[(8u * turn + 7u) % 32u] * radius - 0.5);
-    let lit = filter_cell(index, receiver, first, size, 0.0, upper, vec2(0.0))
-        + filter_cell(index, receiver, second, size, 0.0, upper, vec2(0.0));
+    var lit = vec4(0.0);
+    for (var cell = 0u; cell < 2u; cell++) {
+        let tap = SHADOW_DISK[(8u * turn + 3u + 4u * cell) % 32u];
+        lit += filter_cell(index, receiver, floor(receiver.uv * size + tap * radius - 0.5), size, 0.0, upper, vec2(0.0));
+    }
     return !quad_any(any(lit > vec4(0.0)));
 }
 
@@ -542,6 +542,34 @@ fn far_filter_start(split: f32, nearest: f32, fine: BlockerSearch) -> f32 {
     return select(split, resolved, adjacent);
 }
 
+// The part of the light that casters between `lower` and `upper` let by, filtered on the map whose texels fit
+// their penumbra. `remote_gap` is how far the nearest of them is.
+fn remote_visibility(index: u32, receiver: ShadowReceiver, local: CascadeReceiver, size: f32,
+    lower: f32, upper: f32, remote_gap: f32, fine: BlockerSearch) -> f32 {
+    let fine_hit = fine.centre_gap > lower && fine.centre_gap <= upper;
+    var nearest = min(remote_gap, select(NO_BLOCKER, fine.centre_gap, fine_hit));
+    if sun_shares { nearest = nearest_in_quad(nearest); }
+    if nearest == NO_BLOCKER { return 1.0; }
+    let world_radius = nearest * SUN_TAN_RADIUS;
+    var layer = penumbra_layer(index, world_radius);
+    var landed = cascade_receiver(layer, receiver, size);
+    var radius = clamp(world_radius / landed.texel_metres, SUN_MIN_FILTER_RADIUS, SUN_SEARCH_TEXELS);
+    var start = far_filter_start(lower, nearest, fine);
+    var visibility = 1.0;
+    for (var turn = 0u; turn < 2u; turn++) {
+        visibility = filtered_shadow(layer, landed, size, radius, start, upper);
+        sun_shares = false;
+        if remote_gap != NO_BLOCKER || !fine_hit || visibility < 1.0 { break; }
+        // A small caster omitted from the broader search keeps its soft core
+        // where the fine map saw it in the receiver's own texel.
+        layer = index;
+        landed = local;
+        radius = SUN_MIN_FILTER_RADIUS;
+        start = lower;
+    }
+    return visibility;
+}
+
 fn cascade_visibility(index: u32, receiver: ShadowReceiver) -> f32 {
     let size = f32(textureDimensions(shadow_maps).x);
     let local = cascade_receiver(index, receiver, size);
@@ -578,22 +606,7 @@ fn cascade_visibility(index: u32, receiver: ShadowReceiver) -> f32 {
     let remote = cascade_receiver(search_layer, receiver, size);
     let far = nearest_blocker(search_layer, remote, size,
         min(SUN_SEARCH_TEXELS, gap_bound * SUN_TAN_RADIUS / remote.texel_metres), split, NO_BLOCKER);
-    var nearest = min(far.nearest, select(NO_BLOCKER, near.centre_gap, near.centre_gap > split));
-    if sun_shares { nearest = nearest_in_quad(nearest); }
-    if nearest == NO_BLOCKER { return near_filtered; }
-    let world_radius = nearest * SUN_TAN_RADIUS;
-    let filter_layer = penumbra_layer(index, world_radius);
-    let filtered = cascade_receiver(filter_layer, receiver, size);
-    let radius = clamp(world_radius / filtered.texel_metres, SUN_MIN_FILTER_RADIUS, SUN_SEARCH_TEXELS);
-    let far_filtered = filtered_shadow(filter_layer, filtered, size, radius,
-        far_filter_start(split, nearest, near), NO_BLOCKER);
-    sun_shares = false;
-    if far.nearest == NO_BLOCKER && near.centre_gap > split && far_filtered >= 1.0 {
-        // A small caster omitted from the broader search keeps its soft core
-        // where the fine map saw it in the receiver's own texel.
-        return min(near_filtered, filtered_shadow(index, local, size, SUN_MIN_FILTER_RADIUS, split, NO_BLOCKER));
-    }
-    return min(near_filtered, far_filtered);
+    return min(near_filtered, remote_visibility(index, receiver, local, size, split, NO_BLOCKER, far.nearest, near));
 }
 
 const HORIZON_STEPS: u32 = 96u;
@@ -652,23 +665,24 @@ fn horizon_visibility(receiver: ShadowReceiver) -> f32 {
     return disk_above((sun_elevation-atan(steepest))/solar_radius);
 }
 
+// What a shader calls in two places it compiles twice, and this is the dearest part of every lit surface. So
+// both cascades are read in one loop, and the horizon in one place.
 fn mapped_sun_visibility(eye: vec3<f32>, receiver: ShadowReceiver) -> f32 {
     let shares = sun_shares;
     var away = distance(receiver.position, eye);
     if shares { away = quad_first(round(quad_sum(vec4(away)).xyz * 256.0)).x / 1024.0; }
     let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x, away);
-    if choice.fade >= 1.0 { return horizon_visibility(receiver); }
-    var visibility = cascade_visibility(choice.layer, receiver);
-    if choice.blend > 0.0 {
+    var visibility = 1.0;
+    let cascades = select(select(1u, 2u, choice.blend > 0.0), 0u, choice.fade >= 1.0);
+    for (var i = 0u; i < cascades; i++) {
         sun_shares = shares;
-        visibility = mix(visibility, cascade_visibility(choice.layer + 1u, receiver), choice.blend);
+        let found = cascade_visibility(choice.layer + i, receiver);
+        visibility = select(mix(visibility, found, choice.blend), found, i == 0u);
     }
-    if choice.fade > 0.0 {
-        let horizon = horizon_visibility(receiver);
-        visibility = select(visibility, min(visibility, horizon), light.direction_to_light.y < LOW_SUN_SINE);
-        return mix(visibility, horizon, choice.fade);
-    }
-    return low_sun_terrain(visibility, receiver);
+    let low = light.direction_to_light.y < LOW_SUN_SINE;
+    if choice.fade <= 0.0 && !(low && visibility > 0.0) { return visibility; }
+    let horizon = horizon_visibility(receiver);
+    return mix(select(visibility, min(visibility, horizon), low), horizon, choice.fade);
 }
 
 fn sun_visibility(_input: VertexOutput, receiver: ShadowReceiver) -> f32 {
@@ -682,10 +696,6 @@ const SUN_SEARCH_HAS_SLOPES: bool = false;
 // cannot hold that wedge. The height-map horizon can, so it bounds terrain
 // occlusion there. It only darkens.
 const LOW_SUN_SINE: f32 = 0.1;
-fn low_sun_terrain(visibility: f32, receiver: ShadowReceiver) -> f32 {
-    if visibility <= 0.0 || light.direction_to_light.y >= LOW_SUN_SINE { return visibility; }
-    return min(visibility,horizon_visibility(receiver));
-}
 
 // Whether the Sun lights a surface turned this way, so that its shadow is worth the search. The search is
 // the dearest thing a surface does, and one that faces away gets nothing whatever it would find.

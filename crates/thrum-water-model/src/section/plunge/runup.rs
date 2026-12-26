@@ -4,14 +4,18 @@
 mod arrival;
 mod face;
 mod flow;
+mod settled;
+
+pub use settled::SettledBeach;
 
 use super::{Bed, BreakerRun, BreakerSection, Component, G, PANELS, STEPS, TAU, WaterError};
 use flow::{Beach, Water};
 
 const PHASES: usize = STEPS / 2;
 const MAX_CELLS: usize = 16_384;
-const PERIODS: usize = 10;
+/// The flow settles into its cycle over nine periods, the first six on half the cells. The tenth is kept.
 const WARMUP: usize = 6;
+const SETTLED: usize = 9;
 
 /// Surveyed continuation of a breaking swell on a beach.
 #[derive(Clone, Copy, Debug)]
@@ -63,13 +67,78 @@ impl BreakerSection {
         wave: Component,
         profile: RunupProfile,
     ) -> Result<Self, WaterError> {
+        Self::on_a_beach(bed, level, offshore, inshore, wave, |run| {
+            let (mut strip, mut shore) = Runup::shore(run, bed, profile)?;
+            strip.settle(run, &mut shore)?;
+            strip.keep(run, &mut shore)?;
+            Ok(strip)
+        })
+    }
+
+    /// The same beach from water that [`Self::settle_beach`] made ahead of time, in a tenth of the work.
+    ///
+    /// # Errors
+    /// Rejects what [`Self::from_beach`] does, and water that settled on another beach or under another
+    /// swell.
+    pub fn from_settled_beach(
+        bed: &Bed,
+        level: f64,
+        offshore: [f64; 2],
+        inshore: [f64; 2],
+        wave: Component,
+        profile: RunupProfile,
+        settled: &SettledBeach,
+    ) -> Result<Self, WaterError> {
+        Self::on_a_beach(bed, level, offshore, inshore, wave, |run| {
+            let (mut strip, mut shore) = Runup::shore(run, bed, profile)?;
+            settled.pour(&mut shore)?;
+            strip.keep(run, &mut shore)?;
+            Ok(strip)
+        })
+    }
+
+    /// Run the bore up and down the beach until each cycle repeats the last one, and keep the water as it
+    /// then stands. A game that ships it opens its beach with [`Self::from_settled_beach`].
+    ///
+    /// # Errors
+    /// Rejects what [`Self::from_beach`] does.
+    pub fn settle_beach(
+        bed: &Bed,
+        level: f64,
+        offshore: [f64; 2],
+        inshore: [f64; 2],
+        wave: Component,
+        profile: RunupProfile,
+    ) -> Result<SettledBeach, WaterError> {
+        let section = Self::from_swell(bed, level, offshore, inshore, wave)?;
+        let run = section.run.as_deref().ok_or_else(error)?;
+        let (strip, mut shore) = Runup::shore(run, bed, profile)?;
+        let still = SettledBeach::still(&shore);
+        strip.settle(run, &mut shore)?;
+        Ok(still.with(&shore))
+    }
+
+    fn on_a_beach(
+        bed: &Bed,
+        level: f64,
+        offshore: [f64; 2],
+        inshore: [f64; 2],
+        wave: Component,
+        solve: impl FnOnce(&BreakerRun) -> Result<Runup, WaterError>,
+    ) -> Result<Self, WaterError> {
         let mut section = Self::from_swell(bed, level, offshore, inshore, wave)?;
         let run = section.run.as_deref_mut().ok_or_else(error)?;
-        let beach = Runup::solve(run, bed, profile)?;
+        let beach = solve(run)?;
         run.vertical = run.vertical.max(beach.vertical_reach(run, bed));
         run.runup = Some(beach);
         Ok(section)
     }
+}
+
+/// The water on the strip and the bore that comes in at its seaward end.
+struct Shore {
+    flow: Beach,
+    inlet: Vec<Water>,
 }
 
 impl BreakerRun {
@@ -155,7 +224,12 @@ impl Runup {
         relief + 1.5 * f64::from(thickness)
     }
 
-    fn solve(run: &BreakerRun, bed: &Bed, profile: RunupProfile) -> Result<Self, WaterError> {
+    /// The strip on this bed, with nothing kept yet, and its water at rest.
+    fn shore(
+        run: &BreakerRun,
+        bed: &Bed,
+        profile: RunupProfile,
+    ) -> Result<(Self, Shore), WaterError> {
         let RunupProfile {
             inland,
             half_width,
@@ -209,9 +283,9 @@ impl Runup {
         {
             return Err(error());
         }
-        let input = run.arriving(start, depth)?;
-        let mut flow = Beach::new(size, spacing, drag, floor);
-        let mut strip = Self {
+        let inlet = run.arriving(start, depth)?;
+        let flow = Beach::new(size, spacing, drag, floor);
+        let strip = Self {
             start,
             join,
             spacing,
@@ -220,31 +294,46 @@ impl Runup {
             values: Vec::with_capacity(PHASES * nx * ny),
             turns: Vec::with_capacity(PHASES * nx * ny),
         };
-        strip.advance(run, &mut flow, &input)?;
-        Ok(strip)
+        Ok((strip, Shore { flow, inlet }))
+    }
+
+    /// Carry the water from rest into its cycle.
+    fn settle(&self, run: &BreakerRun, shore: &mut Shore) -> Result<(), WaterError> {
+        self.advance(run, shore, WARMUP, |_, _| {})?;
+        shore.flow.refine();
+        self.advance(run, shore, SETTLED - WARMUP, |_, _| {})
+    }
+
+    /// Follow settled water for one period and keep what the surface is drawn from.
+    fn keep(&mut self, run: &BreakerRun, shore: &mut Shore) -> Result<(), WaterError> {
+        let mut values = std::mem::take(&mut self.values);
+        let mut turns = std::mem::take(&mut self.turns);
+        self.advance(run, shore, 1, |flow, dt| {
+            flow.store(dt, &mut values, &mut turns, run.reach());
+        })?;
+        (self.values, self.turns) = (values, turns);
+        Ok(())
     }
 
     fn advance(
-        &mut self,
+        &self,
         run: &BreakerRun,
-        flow: &mut Beach,
-        input: &[Water],
+        Shore { flow, inlet }: &mut Shore,
+        periods: usize,
+        mut after: impl FnMut(&Beach, f64),
     ) -> Result<(), WaterError> {
         let [_, ny] = self.size;
         let dt = TAU / (run.wave.frequency() * PHASES as f64);
         let k = run.wave.wave_vector;
         let kt = run.axis[0] * k[1] - run.axis[1] * k[0];
         let mut source = vec![Water::default(); ny];
-        for i in 0..(PHASES * PERIODS) {
-            if i == PHASES * WARMUP {
-                flow.refine();
-            }
+        for i in 0..PHASES * periods {
             let phase = (i % PHASES) as f64 / PHASES as f64;
             for (j, w) in source.iter_mut().enumerate() {
                 let z = (j as f64 - 0.5 * (ny - 1) as f64) * self.spacing[1];
                 let f = (phase - kt * z / TAU - self.delays[j]).rem_euclid(1.) * STEPS as f64;
                 let t = index(f) % STEPS;
-                let (a, b) = (input[t], input[(t + 1) % STEPS]);
+                let (a, b) = (inlet[t], inlet[(t + 1) % STEPS]);
                 let mix = |a: f64, b: f64| a + f.fract() * (b - a);
                 *w = Water {
                     h: mix(a.h, b.h),
@@ -256,9 +345,7 @@ impl Runup {
             if flow.reaches_edge() {
                 return Err(error());
             }
-            if i >= PHASES * (PERIODS - 1) {
-                flow.store(dt, &mut self.values, &mut self.turns, run.reach());
-            }
+            after(flow, dt);
         }
         Ok(())
     }

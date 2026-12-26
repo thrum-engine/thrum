@@ -45,10 +45,11 @@ fn lens_face(a: VertexOut, b: VertexOut, c: VertexOut) -> LensFace {
 
 fn lens_vertices(cell: u32) -> array<VertexOut, 4> {
     let nodes = lens_work.cells[cell];
-    return array(displaced_water_vertex(lens_mesh[nodes.x], nodes.x, false),
-        displaced_water_vertex(lens_mesh[nodes.y], nodes.y, false),
-        displaced_water_vertex(lens_mesh[nodes.z], nodes.z, false),
-        displaced_water_vertex(lens_mesh[nodes.w], nodes.w, false));
+    var corners: array<VertexOut, 4>;
+    for (var i = 0u; i < 4u; i++) {
+        corners[i] = displaced_water_vertex(lens_mesh[nodes[i]], nodes[i], false);
+    }
+    return corners;
 }
 
 fn admit_lens_face(a: VertexOut, b: VertexOut, c: VertexOut) {
@@ -123,8 +124,9 @@ fn lens_boundary(eye: vec3<f32>) -> f32 {
         // Resolve that pixel from the same submitted vertices and topology.
         for (var cell = 0u; cell < lens_work.count.x; cell++) {
             let nodes = lens_vertices(cell);
-            cut = lens_face_cut(lens_face(nodes[0], nodes[2], nodes[1]), eye, cut);
-            cut = lens_face_cut(lens_face(nodes[1], nodes[2], nodes[3]), eye, cut);
+            for (var half = 0u; half < 2u; half++) {
+                cut = lens_face_cut(lens_face(nodes[half], nodes[2], nodes[1u + 2u * half]), eye, cut);
+            }
         }
     }
     return select(cut, eye.y + cut, LENS_PLUNGING);

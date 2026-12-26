@@ -108,6 +108,27 @@ fn foam_renewal(cycle: u32, salt: f32) -> vec2<f32> {
         noise_hash(vec2(seed, salt + 13.0))) - 1.0;
 }
 
+// The film rides on a current in two readings, the outgoing one renewed
+// while it has no weight. Still water has one.
+fn carried_lace(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, footprint: f32) -> f32 {
+    let carried = any(current != vec2(0.0));
+    var reading = Carriage(point, point, 0.0);
+    if carried { reading = carried_points(point, current, water.carriage.xy); }
+    let cycle = u32(water.carriage.z);
+    let renewal = 1.4 * smoothstep(0.0, 0.8, length(current));
+    var lace = 0.0;
+    for (var second = 0u; second < select(1u, 2u, carried); second++) {
+        var at = reading.first;
+        if carried && second == 0u {
+            at += renewal * foam_renewal(cycle, 11.0);
+        } else if carried {
+            at = reading.second + renewal * foam_renewal(cycle + u32(water.carriage.x >= 0.5), 32.0);
+        }
+        lace = mix(ranked_cover(stocks, at, footprint), lace, select(0.0, reading.weight, second == 1u));
+    }
+    return lace;
+}
+
 fn gaussian_lower_tail(x: f32) -> f32 {
     return 0.5 * (1.0 + sign(x) * sqrt(1.0 - exp(-0.63662 * x * x)));
 }

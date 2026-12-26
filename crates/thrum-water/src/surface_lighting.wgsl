@@ -125,12 +125,7 @@
     var passage:SkyPassage;
     let l=environment_sun_direction();
     let sky_light=environment_diffuse(vec3(0.0,1.0,0.0));
-    var sun_visibility: f32;
-    if hollow_surface {
-        sun_visibility = point_sun_visibility_footprint(input.world);
-    } else {
-        sun_visibility = point_sun_visibility(input.world);
-    }
+    let sun_visibility = point_sun_sample(input.world, hollow_surface);
     let incident_beam=water_sun(input.world)*sun_visibility;
     var sunlight=incident_beam;
     var foam_beam=incident_beam;

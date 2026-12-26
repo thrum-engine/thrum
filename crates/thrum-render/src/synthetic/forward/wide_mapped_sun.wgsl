@@ -61,55 +61,34 @@ fn distant_visibility(layer: u32, receiver: CascadeReceiver, size: f32, support:
     return clamp(1.0 - coverage, 0.0, 1.0);
 }
 
-fn remote_visibility(index: u32, receiver: ShadowReceiver, local: CascadeReceiver, size: f32,
-    lower: f32, upper: f32, remote_gap: f32, fine: BlockerSearch) -> f32 {
-    let fine_hit = fine.centre_gap > lower && fine.centre_gap <= upper;
-    var nearest = min(remote_gap, select(NO_BLOCKER, fine.centre_gap, fine_hit));
-    if sun_shares { nearest = nearest_in_quad(nearest); }
-    if nearest == NO_BLOCKER { return 1.0; }
-    let world_radius = nearest * SUN_TAN_RADIUS;
-    let filter_layer = penumbra_layer(index, world_radius);
-    let filtered = cascade_receiver(filter_layer, receiver, size);
-    let radius = clamp(world_radius / filtered.texel_metres, SUN_MIN_FILTER_RADIUS, SUN_SEARCH_TEXELS);
-    let visibility = filtered_shadow(filter_layer, filtered, size, radius,
-        far_filter_start(lower, nearest, fine), upper);
-    sun_shares = false;
-    if remote_gap == NO_BLOCKER && fine_hit && visibility >= 1.0 {
-        // A small caster omitted from the broader search keeps its soft core
-        // where the fine map saw it in the receiver's own texel.
-        return filtered_shadow(index, local, size, SUN_MIN_FILTER_RADIUS, lower, upper);
-    }
-    return visibility;
-}
-
 // thrum-wide-mapped-sun: cascade tail
+    var search_radius = 0.0;
     if search_layer + 1u == u32(shadows.profile.x) {
         // Each pixel has a support of its own here.
         sun_shares = false;
-        let search_radius = min(far_penumbra_support(remote, size), gap_bound * SUN_TAN_RADIUS / remote.texel_metres);
-        if search_radius > SUN_SEARCH_TEXELS {
-            // A short hit can determine a contact penumbra without deciding
-            // the footprint of a ridge kilometres behind it. At the last
-            // cascade's eight-texel reach, split the search and comparisons.
-            let distant_split = SUN_SEARCH_TEXELS * remote.texel_metres / SUN_TAN_RADIUS;
-            let middle_hit = nearest_blocker(search_layer, remote, size, SUN_SEARCH_TEXELS,
-                split, distant_split).nearest;
-            let middle = remote_visibility(index, receiver, local, size, split, distant_split,
-                middle_hit, near);
-            var banded = min(near_filtered, middle);
-            if banded > 0.0 {
-                banded = min(banded, distant_visibility(search_layer, remote, size, search_radius, distant_split));
-            }
-            let wide_mix = smoothstep(SUN_SEARCH_TEXELS, 12.0, search_radius);
-            if wide_mix >= 1.0 { return banded; }
-            // Both the geometry bound and the raster guard can end the wide
-            // path. Fade to the standard comparison as its footprint takes over.
-            let ordinary = nearest_blocker(search_layer, remote, size, SUN_SEARCH_TEXELS, split, NO_BLOCKER).nearest;
-            let standard = min(near_filtered, remote_visibility(index, receiver, local, size,
-                split, NO_BLOCKER, ordinary, near));
-            return mix(standard, banded, wide_mix);
-        }
+        search_radius = min(far_penumbra_support(remote, size), gap_bound * SUN_TAN_RADIUS / remote.texel_metres);
     }
-    let far = nearest_blocker(search_layer, remote, size,
-        min(SUN_SEARCH_TEXELS, gap_bound * SUN_TAN_RADIUS / remote.texel_metres), split, NO_BLOCKER);
-    return min(near_filtered, remote_visibility(index, receiver, local, size, split, NO_BLOCKER, far.nearest, near));
+    // A short hit can determine a contact penumbra without deciding
+    // the footprint of a ridge kilometres behind it. Past the last
+    // cascade's eight-texel reach, split the search and comparisons.
+    let wide = search_radius > SUN_SEARCH_TEXELS;
+    let wide_mix = smoothstep(SUN_SEARCH_TEXELS, 12.0, search_radius);
+    let distant_split = SUN_SEARCH_TEXELS * remote.texel_metres / SUN_TAN_RADIUS;
+    var banded = near_filtered;
+    // The first turn is the split one. The second compares everything at once.
+    for (var turn = select(1u, 0u, wide); turn < 2u; turn++) {
+        let upper = select(distant_split, NO_BLOCKER, turn == 1u);
+        let far = nearest_blocker(search_layer, remote, size,
+            min(SUN_SEARCH_TEXELS, gap_bound * SUN_TAN_RADIUS / remote.texel_metres), split, upper);
+        let found = min(near_filtered,
+            remote_visibility(index, receiver, local, size, split, upper, far.nearest, near));
+        // Both the geometry bound and the raster guard can end the wide
+        // path. Fade to the standard comparison as its footprint takes over.
+        if turn == 1u { return select(found, mix(found, banded, wide_mix), wide); }
+        banded = found;
+        if banded > 0.0 {
+            banded = min(banded, distant_visibility(search_layer, remote, size, search_radius, distant_split));
+        }
+        if wide_mix >= 1.0 { break; }
+    }
+    return banded;

@@ -9,7 +9,7 @@ mod impact;
 mod mesh;
 mod potential;
 mod runup;
-pub use runup::{Runup, RunupProfile};
+pub use runup::{Runup, RunupProfile, SettledBeach};
 mod step;
 mod train;
 use super::BreakerSection;

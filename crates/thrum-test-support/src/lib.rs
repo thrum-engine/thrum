@@ -21,6 +21,8 @@ pub mod record;
 mod scratch;
 pub mod target;
 pub mod wait;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod weight;
 
 pub use allocations::CountingAllocator;
 #[cfg(feature = "no-gpu")]

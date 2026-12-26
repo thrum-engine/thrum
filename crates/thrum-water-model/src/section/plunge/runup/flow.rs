@@ -211,6 +211,10 @@ impl Beach {
         self.water = water;
     }
 
+    pub(super) fn bed(&self) -> &[f64] {
+        &self.bed
+    }
+
     pub(super) fn reaches_edge(&self) -> bool {
         let nx = self.size[0];
         self.water.chunks_exact(nx).any(|line| line[nx - 1].h > DRY)
