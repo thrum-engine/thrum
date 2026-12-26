@@ -535,7 +535,7 @@ pub fn run_wp4_digests() -> String {
     out
 }
 
-fn build_wp4_cost_level() -> FixedLevel {
+pub(crate) fn build_wp4_cost_level() -> FixedLevel {
     let mut pb = PieceBuilder::default();
     // The bodies stand in rows along z, so three strips across x give each surface its share:
     // a box floor in the middle, a shallow mesh slope to one side and rolling terrain to the
@@ -569,7 +569,7 @@ fn build_wp4_cost_level() -> FixedLevel {
     FixedLevel::assemble(&[floor, slope, terrain])
 }
 
-fn build_wp4_cost_world(count: usize) -> Vec<BodyEntry> {
+pub(crate) fn build_wp4_cost_world(count: usize) -> Vec<BodyEntry> {
     let compound = BodyShape::Compound(asymmetric_compound());
     let sphere = BodyShape::Sphere { radius: n(0.35) };
     let capsule = BodyShape::Capsule {

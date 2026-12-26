@@ -12,11 +12,10 @@ use crate::v;
 pub(super) const CARS: Scene = Scene {
     name: "cars",
     level: land,
-    materials: &[],
     build,
     act,
     holds,
-    saves: [2, 107, 301],
+    ..Scene::PLAIN
 };
 
 /// How far the land goes each way.

@@ -33,7 +33,8 @@ pub use joint::{
     Aim, Frame, Joint, JointEntry, JointError, JointId, JointKind, Motor, Reading, Spring,
 };
 pub use step::{
-    BodyEntry, BodyStep, Joined, JointBreak, LevelInput, Material, Settings, StepError, StepStats,
+    BodyEntry, BodyStep, Joined, JointBreak, LevelInput, Material, Phase, Settings, StepError,
+    StepStats,
 };
 pub use turn::Turn;
 

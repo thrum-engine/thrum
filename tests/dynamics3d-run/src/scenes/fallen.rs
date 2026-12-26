@@ -12,7 +12,6 @@ use crate::v;
 pub(super) const FALLS: Scene = Scene {
     name: "falls",
     level,
-    materials: &[],
     build,
     act: |tick, world| {
         // One of the heap is kicked as it lies, and wakes whom it lies on.
@@ -28,7 +27,7 @@ pub(super) const FALLS: Scene = Scene {
         let late = |person: &Person| (400..420).contains(&person.age) || person.age > 598;
         world.gap < n(0.03) && world.people.iter().all(|who| !late(who) || still(who))
     },
-    saves: [2, 107, 301],
+    ..Scene::PLAIN
 };
 
 pub(super) const COUNT: usize = 12;
@@ -39,6 +38,25 @@ pub(super) struct Person {
     pub(super) id: StableId,
     pub(super) states: [LimbState; MOST_LIMBS],
     pub(super) age: u32,
+}
+
+impl Person {
+    /// Somebody who stood here or went by, and whose chest was just struck.
+    pub(super) fn struck(
+        id: u128,
+        limbs: &[Limb],
+        (place, going): (Vector3, Vector3),
+        push: Vector3,
+    ) -> Self {
+        let mut states = limbs::stood(limbs, (place, Turn::IDENTITY, N::ONE), going);
+        let chest = states[2].position;
+        states[2].strike(&limbs[2], N::ONE, push, chest);
+        Self {
+            id: StableId(id),
+            states,
+            age: 0,
+        }
+    }
 }
 
 /// A floor, and a stair that comes down to it along -Z.
@@ -60,7 +78,7 @@ fn level() -> FixedLevel {
 }
 
 /// A person of 1.8 m, arms down.
-fn person() -> [Limb; COUNT] {
+pub(super) fn person() -> [Limb; COUNT] {
     use LimbKind::{Belly, Chest, Forearm, Head, Hips, Shin, Thigh, UpperArm};
     let limb = |kind, above, from: [f32; 3], to: [f32; 3], radius| Limb {
         kind,
@@ -116,19 +134,15 @@ fn build(world: &mut World) {
             let place = v(17.5 + column * 1.6, 1.92, 4.1 + row * 0.8);
             (place, v(0.0, 0.0, -1.6))
         };
-        let mut states = limbs::stood(&limbs, (place, Turn::IDENTITY, N::ONE), going);
-        let chest = states[2].position;
         let push = if at < 16 {
             v(20.0 * column - 30.0, 0.0, 25.0 - 50.0 * row)
         } else {
             v(0.0, 0.0, -80.0)
         };
-        states[2].strike(&limbs[2], N::ONE, push, chest);
-        world.people.push(Person {
-            id: StableId(u128::from(at) + 100),
-            states,
-            age: 0,
-        });
+        let id = u128::from(at) + 100;
+        world
+            .people
+            .push(Person::struck(id, &limbs, (place, going), push));
     }
 }
 

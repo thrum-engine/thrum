@@ -267,6 +267,38 @@ pub struct StepStats {
     pub deepest: N,
 }
 
+/// Where a tick's time goes, in the order that a step comes to them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Phase {
+    /// The bodies are checked, put in order and compared with the last step, and sleepers wake.
+    Order,
+    /// Their parts are placed and the tree of them is built.
+    Place,
+    /// The pairs that come near each other are found.
+    Pairs,
+    /// Contact points are made between them and with the level.
+    Touch,
+    /// Contacts, joints and wheels are solved, and bodies move.
+    Solve,
+    /// What moved too far is looked at again.
+    Hold,
+    /// Sensors, events and what the next tick needs, and who sleeps.
+    Report,
+}
+
+impl Phase {
+    /// Every phase, in order.
+    pub const ALL: [Self; 7] = [
+        Self::Order,
+        Self::Place,
+        Self::Pairs,
+        Self::Touch,
+        Self::Solve,
+        Self::Hold,
+        Self::Report,
+    ];
+}
+
 /// Reusable work for [`BodyStep::step`] and [`BodyStep::step_with_level`].
 /// Holds nothing a later tick depends on.
 #[derive(Default)]
@@ -332,6 +364,7 @@ pub struct BodyStep {
     touching_scratch: Vec<TouchingEntry>,
     pending_events: Vec<ContactEvent>,
     stats: StepStats,
+    watch: Option<fn(Phase)>,
 }
 
 /// Every body's parts where they stand, as the index holds them.
@@ -350,6 +383,17 @@ impl BodyStep {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Be told as each phase of a step ends, for whoever keeps a clock. A step has none of its own.
+    pub fn watch(&mut self, ended: fn(Phase)) {
+        self.watch = Some(ended);
+    }
+
+    fn ended(&self, phase: Phase) {
+        if let Some(watch) = self.watch {
+            watch(phase);
+        }
     }
 
     /// What the last step did.
@@ -562,7 +606,9 @@ impl BodyStep {
         self.order_joints(joints)?;
         self.order_cars(cars)?;
         self.note_surroundings(settings, level)?;
+        self.ended(Phase::Order);
         self.place(bodies)?;
+        self.ended(Phase::Place);
         self.stats = StepStats {
             indexed_parts: self.placement.slots.len(),
             ..StepStats::default()
@@ -585,6 +631,7 @@ impl BodyStep {
         self.find_pairs(bodies, 1);
         self.wake_struck(settings, bodies, cars);
         self.start_motions(bodies);
+        self.ended(Phase::Pairs);
         let rates = Rates::new(settings);
         self.start_joints(bodies, joints);
         self.start_cars(settings, bodies, cars, level);
@@ -596,6 +643,7 @@ impl BodyStep {
         };
         self.find_contacts(&given, contacts)?;
         self.ride(settings, bodies);
+        self.ended(Phase::Touch);
         let (order, waves) = (&self.order, &self.waves);
         let movers = (0..order.len())
             .filter(|&rank| waves[rank] != 0)
@@ -610,8 +658,10 @@ impl BodyStep {
             &mut self.joints,
             &mut self.cars,
         );
+        self.ended(Phase::Solve);
         self.hold_carried(bodies);
         self.hold_hearts(&given);
+        self.ended(Phase::Hold);
         self.read_joints(settings, bodies, joints);
         self.read_cars(settings);
         self.evaluate_sensors(bodies, contacts)?;
@@ -631,6 +681,7 @@ impl BodyStep {
         self.commit_joints(joints, contacts);
         self.commit_cars(cars, contacts);
         events.extend_from_slice(&self.pending_events);
+        self.ended(Phase::Report);
         Ok(())
     }
 

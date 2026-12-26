@@ -16,22 +16,20 @@ use crate::v;
 pub(super) const DOOR: Scene = Scene {
     name: "door",
     level: floor,
-    materials: &[],
     build: door_build,
     act: door_act,
     holds: |world| hold(world, 0.004),
     saves: [40, 203, 321],
+    ..Scene::PLAIN
 };
 
 /// Eight chains of thirty links with a tonne on each, let go level.
 pub(super) const CHAINS: Scene = Scene {
     name: "chains",
     level: floor,
-    materials: &[],
     build: chains_build,
-    act: |_, _| {},
     holds: |world| hold(world, 0.004),
-    saves: [2, 107, 301],
+    ..Scene::PLAIN
 };
 
 /// A crane that turns and winds with a crate on its hook, a drawbridge at work, a deck on two
@@ -39,11 +37,11 @@ pub(super) const CHAINS: Scene = Scene {
 pub(super) const CRANE: Scene = Scene {
     name: "crane",
     level: floor,
-    materials: &[],
     build: crane_build,
     act: crane_act,
     holds: |world| hold(world, 0.004),
     saves: [45, 213, 420],
+    ..Scene::PLAIN
 };
 
 fn floor() -> FixedLevel {

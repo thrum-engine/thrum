@@ -30,7 +30,7 @@ use web_time::Instant;
 const WP3_TICKS: u32 = 600;
 const REWIND_ANCHOR_TICK: u32 = 100;
 /// Most bytes a saved scene may take.
-const WORLD_BYTES: usize = 1 << 18;
+const WORLD_BYTES: usize = 1 << 21;
 
 fn v(x: f32, y: f32, z: f32) -> Vector3 {
     Vector3::new(N::literal(x), N::literal(y), N::literal(z))
