@@ -84,15 +84,18 @@ The games are too large for Git and need a Mac to build, so they lie in a releas
 because each game's `source.zip` names the newest commit that everybody can get:
 
 ```sh
+gh release download site-games -p games.tar -D tmp/before -R thrum-engine/thrum    # keep it: it puts the old games back
 git fetch origin                        # name every game: one that is not named stays as it lies in target/site-games
 python3 site/games.py coast long-corridor rollaway evenfall waterbearer emberline gull-point island
 python3 site/build.py
 python3 scripts/device_lock.py gpu chrome -- node site/look.mjs play tmp/site evenfall        # and so each of them
-gh release download site-games -p games.tar -D tmp/before -R thrum-engine/thrum    # keep it until the new ones are played
 python3 site/games.py --pack target/games.tar
 gh release upload site-games target/games.tar --clobber -R thrum-engine/thrum
 gh workflow run pages.yml -R thrum-engine/thrum-engine.github.io
 ```
+
+Waterbearer, Emberline and Gull Point have repositories that are not public. A Mac without them takes the three as they are
+online, `mkdir -p target/site-games && tar -xf tmp/before/games.tar -C target/site-games`, and names the other five.
 
 Then open the site as a visitor does, and play a game from it. The first minutes after a run can still show the old pages.
 

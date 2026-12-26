@@ -115,11 +115,11 @@ which grows to 20 GB: delete it when you are done. [The delivery design](docs/pl
 ## Join a branch
 
 A branch that took a day needs more than `./dev check`, because two branches that each work can break each other. Have
-somebody who did not write it try to break it first. Then:
+somebody who did not write it try to break it first. A fresh agent that gets the branch and its aim will do. Then:
 
 ```sh
 git fetch origin && git switch -c join origin/main
-git merge --no-ff <branch>          # keep the meaning of both sides, and one "## Unreleased" in the changelog
+git merge --no-ff origin/<branch>   # keep the meaning of both sides, and one "## Unreleased" in the changelog
 python3 scripts/sdk_book.py write   # when the book or a comment of the SDK changed on either side
 ./dev check-all                     # every CPU test and every build, in 5 to 20 minutes
 ./dev pictures                      # look at each picture that changed, then --accept it by name

@@ -39,5 +39,5 @@ For an engine scene, a tool or a test. A game reaches all of this through the SD
 | Run the match service for a game | [Match hosting](MATCH-HOSTING.md) |
 | Change a rule that crates share, or a past decision | [Engine design](design/README.md) |
 
-`python3 scripts/sdk_site.py --out <folder>` builds the book as a static website, and
-`python3 scripts/sdk_site_proof.py site` plays it in Chrome. Publishing it is the owner's step.
+The website, with the book in it, is built from [site/](../site/README.md). `python3 scripts/sdk_site.py --out <folder>` builds
+the book alone, and `python3 scripts/sdk_site_proof.py site` plays that in Chrome.

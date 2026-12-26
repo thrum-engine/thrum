@@ -16,8 +16,8 @@ before you choose what to do:
 4. [Where things live](docs/plans/ARCHITECTURE.md) maps each job to its crates and its design. [The SDK book](book/README.md)
    teaches making a game. Start there if you are making one.
 
-**Asked to carry on,** finish what is in hand, then take the highest roadmap item. **Before you stop,** make these pages true
-again: what you finished goes under *Where it stands*, what you did not under *In hand* with its branch, its numbers and what
+**Asked to carry on,** finish what is in hand, then mend what a player would notice (*Known faults*), then take the highest
+roadmap item. **Before you stop,** make these pages true again: what you finished goes under *Where it stands*, what you did not under *In hand* with its branch, its numbers and what
 is left, and a fault you leave goes to *Known faults*.
 
 ## How work runs
@@ -36,7 +36,8 @@ is left, and a fault you leave goes to *Known faults*.
   compiler, and then everything is built twice.
 - **Commit working steps.** A maintainer, or a session that works for one, pushes a checkpoint to `main` once `./dev check`
   passes, and [joins a branch](CONTRIBUTING.md#join-a-branch) after more than that. Everybody else opens a pull request
-  ([how](CONTRIBUTING.md#send-a-change)). Publish or deploy nothing that the owner has not agreed to.
+  ([how](CONTRIBUTING.md#send-a-change)). Publish or deploy nothing that the owner has not agreed to. They agreed to
+  [the website](site/README.md#put-it-online), so keeping it true needs no new yes.
 - **Keep building.** Ask the person you work for only about the vision, spending, publishing, licensing, deploying or
   something that can't be undone, and carry on with other work meanwhile.
 - **Look at the picture.** Judge visual work in motion, in the running scene, and have somebody who didn't build it look too

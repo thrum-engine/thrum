@@ -3,11 +3,11 @@
 What Thrum works on now, in order, and how each piece is known to be finished. [The vision](VISION.md) holds the goal
 and only the owner changes it. This page holds the priorities, and whoever leads the work keeps it short and true.
 
-**How to use it.** Finish what is [in hand](#in-hand) first, then take the highest item nobody is on. Read its files, then the
-module's `DESIGN.md` if you need the reasons behind them, and look whether it is [thought through already](next/ready.md). An
-item is finished when its proof holds on `main`. Then delete the item and put what is now true under
-[Where it stands](#where-it-stands). Git keeps the history, so nothing here is a log. What is broken and not planned is in
-[Known faults](FAULTS.md).
+**How to use it.** Finish what is [in hand](#in-hand) first. Then mend what a player would notice and somebody has seen or
+measured ([Known faults](FAULTS.md)), and then take the highest item nobody is on. Read its files, then the module's `DESIGN.md`
+if you need the reasons behind them, and look whether it is [thought through already](next/ready.md). An item is finished when
+its proof holds on `main`. Then delete the item and put what is now true under [Where it stands](#where-it-stands). Git keeps
+the history, so nothing here is a log.
 
 ## Where it stands
 
@@ -111,10 +111,9 @@ Begun and not finished, in the order to finish them. Each is a branch of this re
 that compiles for the Mac and for a page. Nobody is on them: their builders stopped that day, and nobody has reviewed what they
 left. To take one up:
 
-1. Read its commits, `git log -p origin/main..origin/<branch>`. They say how it works, what was measured and what was tried and
-   dropped. On the Mac they were made on, each has a worktree beside the main clone, `thrum-engine-<branch>`, with its scripts,
-   timings and pictures in `tmp/<branch>/`.
-2. Merge `main` into it. `storm` meets it in `weather.rs` and `shade3d` in `game/play/hosted/reload.rs`. Those two also meet
+1. Read its commits, `git log -p origin/main..origin/<branch>`. What they call open and this list does not has been done since.
+2. Go to it: `git switch <branch>`, or on the Mac they were made on into its worktree beside the main clone,
+   `thrum-engine-<branch>`, which has its scripts, timings and pictures in `tmp/<branch>/`. Then `git merge origin/main`. `storm` meets it in `weather.rs` and `shade3d` in `game/play/hosted/reload.rs`. Those two also meet
    each other in four files, so `storm` comes first.
 3. Make `./dev quick` pass. It does on `visit`, `bodies` and `storm`. On `shade3d` it stops at the guard against editing the
    text of a shader, before any test. No GPU test has run on the last commits of the four.
@@ -124,11 +123,11 @@ left. To take one up:
 - **`visit`: a first visit to a scene with water starts in seconds.** What a camera meets only at the water's surface is made
   after the first picture, and the water, foam and surf shaders are written so that a compiler gets through them quickly.
   - *So far:* Evenfall plays 7 s after the press of Play with an empty shader cache, where it took 26.
-  - *Open:* the coast (it took 22 s, and 10 with a warm cache) and the other six games timed again with `site/first_visit.mjs`
-    on the branch, and [the Mac's first start](next/ready.md#a-first-picture-in-a-second); Evenfall, the coast and a swim looked
-    at beside today's; a test that holds the shaders of a first picture to a limit, for which
-    `crates/thrum-test-support/src/weight.rs` counts what one costs to compile; then [the website's
-    games](../../site/README.md#put-it-online) made again.
+  - *Open:* the coast (it took 22 s, and 10 with a warm cache) and the other six games timed again with the branch's
+    `site/first_visit.mjs`; Evenfall, the coast and a swim looked at beside today's; a test, not begun, that stops a shader of a
+    first picture above about 40,000 operations, which take Metal two seconds and which the branch's `weight.rs` counts; then [the
+    website's games](../../site/README.md#put-it-online) made again. [The Mac's first
+    start](next/ready.md#a-first-picture-in-a-second) is a piece of its own.
   - *Done when* Evenfall plays within 6 s and the coast within 8 with an empty cache, the coast within 4 s of its last byte with
     a warm one, three runs each, and nothing looks worse or comes in with a hitch.
 - **`bodies`: a thousand bodies in contact, four at a time and by a crew of threads,** to the same bit whoever is in it.
@@ -340,5 +339,4 @@ In rough order, by what each does for the vision. Take one when the item before 
 - Design follows building: change the module's `DESIGN.md` in place when code makes it untrue, and keep it short.
 - A look is judged in the running picture, by somebody who did not build it.
 - A claim about speed comes with a paired measurement. A busy Mac proves nothing.
-- Defects a player would notice go before features. [Known faults](FAULTS.md) has them, and what was seen or measured comes
-  before what was only read.
+- Defects a player would notice go before features ([Known faults](FAULTS.md)).

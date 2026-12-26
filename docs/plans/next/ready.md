@@ -7,6 +7,23 @@ other pages of this folder are whole designs. A piece leaves this page when it l
 The numbers were measured on an M3 Max that other builds kept busy, unless a line says otherwise. Compare the two sides of a
 pair, not a number with one from another day, and measure again before you choose. Files are under `crates/`.
 
+# A designer and an agent at one running game (item 1)
+
+## A number shows at once
+
+A save that changed nothing but numbers, colours, vectors or text shows in a tenth of a second, however busy the Mac is.
+
+- **Today** it goes the way of every other save, through the compiler: half a second in a small 2D game, a second in the 3D
+  template, 2 to 6 s in Chrome, where the page starts anew. The other direction is built: [a value tuned in the running game is
+  written into the source](../../../book/tools.md#undo-or-keep-what-you-changed).
+- **The idea:** the running game takes the new values at once, in a rule, a frame function, a look or a constant. The compile
+  that follows confirms them without a word, and corrects the picture if the two disagree.
+- **What must be exact:** a constant in a type or an array's length, a match arm, a const function, a literal in a macro. Leave
+  those to the compiler, with no wrong picture in between.
+- **It may not be worth its weight** in the maker's build time or in the engine's code. Then show the measurement and take the
+  slice off the roadmap.
+- **Done when** `scripts/iteration_bench.py` says so before and after, on the Mac and in Chrome.
+
 # What an ambitious 3D game misses (item 2)
 
 ## Glass
