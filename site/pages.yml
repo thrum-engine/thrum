@@ -1,4 +1,4 @@
-# Publishes Thrum's website. It lives in thrum-engine/thrum-game.github.io, as .github/workflows/pages.yml, and runs only
+# Publishes Thrum's website. It lives in thrum-engine/thrum-engine.github.io, as .github/workflows/pages.yml, and runs only
 # when somebody presses the button and the repository's variable PUBLISH says yes. site/README.md says what to click.
 name: Website
 on:
