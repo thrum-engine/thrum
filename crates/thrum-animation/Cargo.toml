@@ -1,0 +1,34 @@
+[package]
+readme = "README.md"
+name = "thrum-animation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+description = "Thrum's pose from committed motion: locomotion sets, inertialised changes and planted feet"
+autotests = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = { version = "0.33.12", default-features = false, features = ["std"] }
+thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }
+thrum-core = { version = "=0.1.0", path = "../thrum-core" }
+thrum-deformables = { version = "=0.1.0", path = "../thrum-deformables" }
+thrum-sim3d = { version = "=0.1.0", path = "../thrum-sim3d" }
+
+[dev-dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+thrum-cook = { version = "=0.1.0", path = "../thrum-cook" }
+
+[[test]]
+name = "it"
+path = "tests/it.rs"

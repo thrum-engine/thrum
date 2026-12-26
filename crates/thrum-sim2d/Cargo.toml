@@ -1,0 +1,32 @@
+[package]
+readme = "README.md"
+name = "thrum-sim2d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+description = "Deterministic derived circle queries and 2D rigid bodies"
+autotests = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thrum-core = { version = "=0.1.0", path = "../thrum-core" }
+
+[dev-dependencies]
+thrum-test-support = { path = "../thrum-test-support" }
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[build-dependencies]
+thrum-build-id = { version = "=0.1.0", path = "../thrum-build-id" }

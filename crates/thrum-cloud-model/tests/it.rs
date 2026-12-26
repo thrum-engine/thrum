@@ -1,0 +1,29 @@
+//! The package's integration tests, one module a file, built into one program. Declare a new test file here.
+
+pub mod ground_support;
+pub mod support;
+
+mod births;
+mod conformance;
+mod density;
+mod directed;
+mod display_travel;
+mod drift;
+mod field;
+mod forest_phase;
+mod front;
+mod ground_absent;
+mod ground_day;
+mod ground_place;
+mod ground_sun_path;
+mod haze;
+mod haze_kind;
+mod medium;
+mod optics;
+mod placed;
+mod placed_sun_path;
+mod pooling;
+mod puff;
+mod state;
+mod sun_disc_phase;
+mod visibility;

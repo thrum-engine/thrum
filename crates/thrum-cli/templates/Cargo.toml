@@ -1,0 +1,80 @@
+[package]
+name = "thrum-templates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The templates, built where they lie so that their own tests run"
+autotests = false
+
+[dev-dependencies]
+gunsmoke = { path = "../../../examples/gunsmoke" }
+lamplight = { path = "../../../examples/lamplight" }
+thrum = { package = "thrum-game", path = "../../thrum-game", features = ["multiplayer", "play", "ui", "sound", "outdoors"] }
+
+# Apart: each is a whole game, whose `rules_module!(crate::rules)` names the root of its own program.
+[[test]]
+name = "third-person"
+path = "third_person.rs"
+
+# Apart: a whole game too, with its own `crate::rules`.
+[[test]]
+name = "empty"
+path = "empty.rs"
+
+# Apart: a whole game too, with its own `crate::rules`.
+[[test]]
+name = "first-person"
+path = "first_person.rs"
+
+# Apart: a whole game too, with its own `crate::rules`: what `thrum view` shows a model in.
+[[test]]
+name = "viewer"
+path = "viewer.rs"
+
+# Apart: a whole game too, with its own `crate::rules`.
+[[test]]
+name = "stealth"
+path = "stealth.rs"
+
+# Apart: a whole game too, with its own `crate::rules`.
+[[test]]
+name = "flat"
+path = "flat.rs"
+
+# Apart: a whole game too, with its own `crate::rules`. It reads its levels from `assets` in the folder
+# it runs in, which is this one here.
+[[test]]
+name = "platformer"
+path = "platformer.rs"
+
+# Apart: a whole game too, with its own `crate::rules`.
+[[test]]
+name = "top-down"
+path = "top_down.rs"
+
+# Apart: a whole game too, with its own `crate::rules`.
+[[test]]
+name = "multiplayer"
+path = "multiplayer.rs"
+
+# What `./dev pictures` draws: Lamplight, Gunsmoke and two of the games as programs that Cargo alone can build.
+[[example]]
+name = "picture-lamplight"
+path = "pictures/lamplight.rs"
+
+[[example]]
+name = "picture-gunsmoke"
+path = "pictures/gunsmoke.rs"
+
+[[example]]
+name = "picture-template-3d"
+path = "pictures/template_3d.rs"
+
+[[example]]
+name = "picture-template-first-person"
+path = "pictures/template_first_person.rs"
+
+[lints]
+workspace = true

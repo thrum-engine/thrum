@@ -1,0 +1,140 @@
+#!/bin/sh
+[ "$THRUM_WARM_LAUNCH" = 1 ] && exit 0
+case " $* " in
+    ' tree '*' --package thrum-game '*)
+        # The engine's own crates, one of which another person's crate uses as well.
+        printf '0|thrum_game|dev,play|\n1|glam|std|\n2|thrum_core||\n1|thrum_core|| (*)\n'
+        exit 0 ;;
+esac
+case " $* " in
+    *' --package thrum-game '*|*' --package thrum-audio '*)
+        # The engine's own build, which every game shares.
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --package) package=$2 ;;
+                --target) target=$2 ;;
+                --target-dir) folder=$2/$target ;;
+            esac
+            shift
+        done
+        /bin/mkdir -p "$folder"
+        case "$package" in
+            thrum-audio) made='"%s/mix.wasm"' ;;
+            *) made='"%s/libthrum_game.rlib","%s/libthrum_game-00aa.rmeta"' ;;
+        esac
+        : >"$folder/mix.wasm"
+        : >"$folder/libthrum_game.rlib"
+        # A library's description changes with its source.
+        : >"$folder/libthrum_game-00aa.rmeta"
+        if [ -f crates/thrum-game/src/lib.rs ]; then
+            /bin/cat crates/thrum-game/src/lib.rs >"$folder/libthrum_game-00aa.rmeta"
+        fi
+        printf '{"reason":"compiler-artifact","package_id":"path+file:///engine#0.1.0",'
+        printf '"manifest_path":"%s/crates/thrum-game/Cargo.toml",' "$(pwd -P)"
+        printf '"target":{"kind":["lib"],"name":"thrum_game","src_path":"%s/crates/thrum-game/src/lib.rs","edition":"2024"},' "$(pwd -P)"
+        printf '"filenames":['"$made"']}\n' "$folder" "$folder"
+        exit 0 ;;
+esac
+if [ "$THRUM_COUNT_CARGO" = 1 ]; then
+    printf '%s\n' "$*" >> "$THRUM_FIXTURE/commands"
+    case "$1" in
+        clippy|rustdoc) exit 0 ;;
+    esac
+fi
+if [ -f "$THRUM_FIXTURE/use-test-host" ]; then
+    if [ -f "$THRUM_FIXTURE/logic/src/lib.rs" ]; then
+        case "$1" in
+            clean|build)
+                test "$CARGO_BUILD_BUILD_DIR" = "$THRUM_FIXTURE/target/thrum-rules/thrum-mac-reload" || exit 64 ;;
+        esac
+        case "$1" in
+            clean)
+                case " $* " in
+                    *" --package narrows-logic "*) ;;
+                    *) exit 61 ;;
+                esac
+                case " $* " in
+                    *" --target-dir $THRUM_FIXTURE/target/thrum-rules/thrum-mac-reload "*) ;;
+                    *) exit 62 ;;
+                esac
+                if [ -f "$THRUM_FIXTURE/refuse-clean" ]; then exit 63; fi
+                : > "$THRUM_FIXTURE/compiled-rules"
+                exit 0 ;;
+            build)
+                # Model a dependency Cargo would treat as fresh by date.
+                if [ -f "$THRUM_FIXTURE/second-logic" ]; then
+                    /bin/cat "$THRUM_FIXTURE/second-logic" > "$THRUM_FIXTURE/logic/src/lib.rs"
+                fi
+                if [ ! -s "$THRUM_FIXTURE/compiled-rules" ]; then
+                    /bin/cat "$THRUM_FIXTURE/logic/src/lib.rs" > "$THRUM_FIXTURE/compiled-rules"
+                fi
+                /bin/mkdir -p "$THRUM_FIXTURE/target/thrum-rules/thrum-mac-reload" ;;
+        esac
+    fi
+    case "$1" in
+        rustc|build)
+            # A replay launches the built game itself: hand back the CPU test host.
+            if [ "$1" = build ] && [ -f "$THRUM_FIXTURE/replay-host" ]; then
+                printf '{"reason":"compiler-artifact","fresh":true,"package_id":"engine","target":{"name":"thrum","kind":["lib"]},"filenames":["%s/target/libthrum.rlib"]}\n' "$THRUM_FIXTURE"
+                printf '{"reason":"compiler-artifact","fresh":true,"package_id":"game","target":{"name":"game","kind":["bin"]},"filenames":["%s/test-host"],"executable":"%s/test-host"}\n' "${0%/*}" "${0%/*}"
+                exit 0
+            fi
+            if [ "$1" = rustc ] && [ "$THRUM_DEV_WEB_LIBRARY" = 1 ]; then
+                test -z "$THRUM_CHECKED_RULES_DIGEST" || exit 47
+                test -z "$THRUM_SDK_CONTENT_JSON" || exit 48
+                test "$THRUM_DEV_GAME_ENTRY" = "$THRUM_FIXTURE" || exit 49
+                test -n "$THRUM_DEV_GAME_CODE" || exit 50
+                printf '%s\n' "$THRUM_DEV_GAME_CODE" >"$THRUM_FIXTURE/compiled-web"
+                printf '{"reason":"compiler-artifact","fresh":true,"package_id":"engine","target":{"name":"thrum","kind":["lib"]},"filenames":["%s/target/libthrum.rlib"]}\n' "$THRUM_FIXTURE"
+                : >"$THRUM_FIXTURE/target/game.wasm"
+                printf '{"reason":"compiler-artifact","fresh":false,"package_id":"game","target":{"name":"game","kind":["cdylib"]},"filenames":["%s/target/game.wasm"]}\n' "$THRUM_FIXTURE"
+                exit 0
+            fi
+            if [ "$1" = rustc ]; then
+                printf '%s\n' "$THRUM_DEV_GAME_CODE" >"$THRUM_FIXTURE/compiled-probe"
+                printf '%s\n' "$THRUM_DEV_GAME_ENTRY" >"$THRUM_FIXTURE/probe-entry"
+            fi
+            if [ "$1" = build ]; then
+                if [ -f "$THRUM_FIXTURE/silent-build" ]; then
+                    exit 51
+                fi
+                test -z "$THRUM_CHECKED_RULES_DIGEST" || exit 47
+                test -z "$THRUM_SDK_CONTENT_JSON" || exit 48
+                test "$THRUM_DEV_GAME_ENTRY" = "$THRUM_FIXTURE" || exit 49
+                test -n "$THRUM_DEV_GAME_CODE" || exit 50
+                printf '%s\n' "$THRUM_DEV_GAME_CODE" >"$THRUM_FIXTURE/compiled-source"
+                if [ -f "$THRUM_FIXTURE/second-save" ]; then
+                    /bin/cat "$THRUM_FIXTURE/second-save" >"$THRUM_FIXTURE/src/lib.rs"
+                fi
+                if [ -f "$THRUM_FIXTURE/broken-compile" ]; then
+                    printf 'unresolved value at src/lib.rs:2:7\n' >&2
+                    exit 1
+                fi
+            fi
+            printf '{"reason":"compiler-artifact","fresh":true,"package_id":"engine","target":{"name":"thrum","kind":["lib"]},"filenames":["%s/target/libthrum.dylib"]}\n' "$THRUM_FIXTURE"
+            printf '{"reason":"compiler-artifact","fresh":false,"package_id":"game","target":{"name":"game","kind":["lib"]},"filenames":["%s/target/libgame.rlib"]}\n' "$THRUM_FIXTURE"
+            exit 0
+            ;;
+    esac
+fi
+
+if [ "$1" = locate-project ]; then
+    printf '%s/Cargo.toml\n' "$THRUM_FIXTURE"
+elif [ "$1" = metadata ]; then
+    if [ -f "$THRUM_FIXTURE/stale-lock" ]; then
+        case " $* " in
+            *' --locked '*) printf '%s\n' 'error: cannot update the lock file because --locked was passed' >&2; exit 31 ;;
+        esac
+        IFS= read -r prefix < "$THRUM_FIXTURE/metadata-prefix" || exit 30
+        IFS= read -r suffix < "$THRUM_FIXTURE/metadata-suffix" || exit 30
+        printf '%s%s%s\n' "$prefix" "$(pwd -P)" "$suffix"
+        exit 0
+    fi
+    IFS= read -r metadata < "$THRUM_FIXTURE/metadata.json" || exit 30
+    printf '%s\n' "$metadata"
+elif [ "$1" = tree ]; then
+    printf '\n'
+else
+    : > "$THRUM_FIXTURE/started-build"
+    exit 29
+fi

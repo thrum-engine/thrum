@@ -1,0 +1,32 @@
+[package]
+name = "fauna-clearing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A cooked articulated animal and a reflection-only animation witness"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+glam = { version = "=0.33.12", default-features = false, features = ["std"] }
+mirror-scene = { path = "../mirror" }
+thrum-animation = { path = "../../crates/thrum-animation" }
+thrum-app = { path = "../../crates/thrum-app" }
+thrum-asset = { path = "../../crates/thrum-asset" }
+thrum-asset-gpu = { path = "../../crates/thrum-asset-gpu" }
+thrum-core = { path = "../../crates/thrum-core" }
+thrum-sim3d = { path = "../../crates/thrum-sim3d" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+pollster = "=1.0.1"
+thrum-render = { path = "../../crates/thrum-render" }
+wgpu = { version = "=30.0.1", default-features = false, features = ["std"] }
+
+[[bin]]
+name = "fauna-clearing"
+path = "src/main.rs"
+test = false

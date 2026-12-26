@@ -1,0 +1,78 @@
+[package]
+readme = "README.md"
+name = "thrum-cook"
+autobenches = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+description = "Authoring-only Thrum asset cooker: stat cache, BLAKE3 CAS, cookers, atomic manifest, watcher and dev server"
+autotests = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+fault-probe = []
+
+[dependencies]
+glam = { version = "0.33.12", default-features = false, features = ["std", "f64"] }
+astcenc-rs = "0.2.0"
+blake3 = { version = "1.8.7", default-features = false, features = ["std", "rayon"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+gltf = { version = "1.4.1", default-features = false, features = ["extensions", "extras", "import", "names", "utils"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+intel_tex_2 = "0.5.0"
+meshopt = "0.7.0"
+notify = { version = "8.2.1", default-features = false, features = ["macos_fsevent"] }
+rayon = "1.12.0"
+ron = "0.12.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+harfrust = "0.16.0"
+skrifa = "0.50.0"
+unicode-normalization = "0.1.26"
+zeno = "0.3.3"
+hound = "3.5.1"
+lewton = "0.10.2"
+ogg = "0.8.0"
+rubato = { version = "0.16.2", default-features = false }
+thrum-app-web = { version = "=0.1.0", path = "../thrum-app/web" }
+thrum-animation = { version = "=0.1.0", path = "../thrum-animation" }
+thrum-asset = { version = "=0.1.0", path = "../thrum-asset", features = ["audio-products"] }
+thrum-core = { version = "=0.1.0", path = "../thrum-core" }
+thrum-nav = { version = "=0.1.0", path = "../thrum-nav" }
+thrum-scenery = { version = "=0.1.0", path = "../thrum-scenery" }
+thrum-sim3d = { version = "=0.1.0", path = "../thrum-sim3d" }
+
+[dev-dependencies]
+thrum-asset-gpu = { path = "../thrum-asset-gpu" }
+# AUDIO's mix rendered to a buffer plays a cooked track in the music tests.
+thrum-audio = { path = "../thrum-audio" }
+thrum-nav-fixtures = { path = "../thrum-nav-fixtures" }
+thrum-render = { path = "../thrum-render" }
+pollster = "1.0.1"
+thrum-test-support = { path = "../thrum-test-support", features = ["render"] }
+wgpu = { version = "=30.0.1", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "edit_to_visible"
+path = "tests/edit_to_visible/bench.rs"
+harness = false
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+# The binary holds no test, so the test runner neither builds nor starts it as one.
+[[bin]]
+name = "thrum-cook"
+path = "src/main.rs"
+test = false

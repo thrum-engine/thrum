@@ -1,0 +1,55 @@
+[package]
+readme = "README.md"
+name = "thrum-asset"
+version.workspace = true
+autotests = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+description = "Runtime side of Thrum's content-addressed asset loop: mapped, validated cooked products"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+# docs.rs cross-checks the Mac API on Linux without a target C toolchain.
+docs-rs = ["blake3/pure"]
+audio-products = ["dep:thrum-audio-format"]
+
+[dependencies]
+glam = { version = "0.33.12", default-features = false, features = ["std"] }
+thrum-audio-format = { version = "=0.1.0", path = "../thrum-audio-format", optional = true }
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+memmap2 = "0.9.12"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.106"
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4.79"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3.79"
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+# Apart: a wasm32 program for `wasm-bindgen-test-runner`, which gives a whole program to Node.
+# scripts/check_g5_wasm_dev_client.sh runs it.
+[[test]]
+name = "dev_server_wasm"
+
+# Apart: a wasm32 program that `wasm-bindgen-test-runner` runs whole in a browser page.
+# scripts/check_g5_browser_dev_client.sh runs it.
+[[test]]
+name = "dev_server_browser"

@@ -1,0 +1,34 @@
+[package]
+name = "thrum-river-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+# support.rs is a shared module with children, not an integration-test crate root.
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+blake3 = { version = "=1.8.7", default-features = false, features = ["std"] }
+rayon = "=1.12.0"
+thrum-water-model = { path = "../thrum-water-model" }
+
+[dev-dependencies]
+thrum-fixtures = { path = "../thrum-fixtures" }
+thrum-sea-model = { path = "../thrum-sea-model" }
+
+[lints]
+workspace = true
+
+[[example]]
+name = "valley_cost"
+path = "tests/support/valley_cost.rs"
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"

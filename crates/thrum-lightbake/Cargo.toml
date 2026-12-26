@@ -1,0 +1,41 @@
+[package]
+name = "thrum-lightbake"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Out-of-process optional lighting baker with isolated job management and atomic product publication"
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[[bin]]
+name = "thrum-lightbake-worker"
+path = "src/bin/thrum-lightbake-worker.rs"
+test = false
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[dependencies]
+thrum-asset = { path = "../thrum-asset" }
+blake3 = "=1.8.7"
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+glam = { version = "=0.33.12", default-features = false, features = ["std", "f64"] }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.154"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+thrum-cook = { path = "../thrum-cook" }
+thrum-test-support = { path = "../thrum-test-support" }
+
+[lints]
+workspace = true

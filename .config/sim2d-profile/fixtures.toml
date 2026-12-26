@@ -1,0 +1,238 @@
+baseline = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { value + Number::ONE }
+'''
+
+[cases.arithmetic]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { let _raw = 1.0_f32 * 2.0_f32; value + Number::ONE }
+'''
+diagnostic = "floating-point arithmetic"
+
+[cases.method]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { let _raw = 1.0_f32.sin(); value + Number::ONE }
+'''
+diagnostic = "raw float method"
+
+[cases.container]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { let _map = std::collections::HashMap::<u32,u32>::new(); value + Number::ONE }
+'''
+diagnostic = "unordered container"
+
+[cases.wasm_method]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number {
+    #[cfg(target_arch = "wasm32")]
+    let _raw = 1.0_f32.sin();
+    value + Number::ONE
+}
+'''
+target = "wasm32-unknown-unknown"
+diagnostic = "raw float method"
+
+[cases.simulator_method]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number {
+    #[cfg(all(target_os = "ios", target_env = "sim", not(debug_assertions)))]
+    let _raw = 1.0_f32.sin();
+    value + Number::ONE
+}
+'''
+target = "aarch64-apple-ios-sim"
+profile = "release"
+diagnostic = "raw float method"
+
+[cases.clock]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { let _time = std::time::Instant::now(); value + Number::ONE }
+'''
+diagnostic = "clock"
+
+[cases.thread]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { let _thread = std::thread::spawn(|| ()); value + Number::ONE }
+'''
+diagnostic = "thread"
+
+[cases.environment]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { let _env = std::env::var("PROFILE_CONTROL"); value + Number::ONE }
+'''
+diagnostic = "environment read"
+
+[cases.dependency]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { value + Number::ONE }
+'''
+diagnostic = "outside dependency"
+
+[cases.suppression]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+#[allow(clippy::float_arithmetic)]
+pub fn rule(value: Number) -> Number { value + Number::ONE }
+'''
+diagnostic = "suppressed lint"
+
+[cases.configuration]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub Number);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { value + Number::ONE }
+'''
+diagnostic = "missing profile configuration"
+
+[cases.usize]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub usize);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { value + Number::ONE }
+'''
+diagnostic = "no method named `encode`"
+
+[cases.float]
+source = '''
+use thrum_core::profile::{Digest, Number, StateEncode};
+pub struct Component(pub f32);
+impl StateEncode for Component {
+    fn encode(&self, digest: &mut Digest) { self.0.encode(digest); }
+}
+pub fn rule(value: Number) -> Number { value + Number::ONE }
+'''
+diagnostic = "no method named `encode`"
+
+[cases.file]
+source = '''
+pub fn rule() -> std::io::Result<String> { std::fs::read_to_string("score") }
+'''
+diagnostic = "file access is outside the tick"
+
+[cases.socket]
+source = '''
+pub fn rule() -> bool { std::net::TcpStream::connect("127.0.0.1:1").is_ok() }
+'''
+diagnostic = "socket access is outside the tick"
+
+[cases.process]
+source = '''
+pub fn rule() -> bool { std::process::Command::new("score").status().is_ok() }
+'''
+diagnostic = "process access is outside the tick"
+
+[cases.standard_input]
+source = '''
+pub fn rule() -> usize { std::io::stdin().read_line(&mut String::new()).unwrap_or(0) }
+'''
+diagnostic = "standard input is outside the tick"
+
+[cases.random_state]
+source = '''
+pub fn rule() -> std::hash::RandomState { std::hash::RandomState::new() }
+'''
+diagnostic = "RandomState seeds differ between processes"
+
+[cases.hash_one]
+source = '''
+pub fn rule(hasher: &impl std::hash::BuildHasher) -> u64 { hasher.hash_one(0_u64) }
+'''
+diagnostic = "hash_one may depend on a process-local seed"
+
+[cases.static_atomic]
+source = '''
+pub static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+'''
+diagnostic = "atomic state is outside the rule inputs"
+
+[cases.static_mutex]
+source = '''
+pub static COUNT: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+'''
+diagnostic = "Mutex state is outside the rule inputs"
+
+[cases.static_once_lock]
+source = '''
+pub static COUNT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+'''
+diagnostic = "OnceLock state is outside the rule inputs"
+
+[cases.local_atomic]
+source = '''
+pub fn rule(value: u64) -> u64 {
+    let count = std::sync::atomic::AtomicU64::new(value);
+    count.into_inner()
+}
+'''
+diagnostic = "atomic state is outside the rule inputs"
+
+[cases.thread_local]
+source = '''
+std::thread_local! { pub static COUNT: u64 = const { 0 }; }
+'''
+diagnostic = "thread-local state is outside the rule inputs"
+
+[cases.unsafe_block]
+source = '''
+pub fn rule(value: u64) -> u64 { unsafe { std::ptr::read(&value) } }
+'''
+diagnostic = "usage of an `unsafe` block"

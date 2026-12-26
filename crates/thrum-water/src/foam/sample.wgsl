@@ -1,0 +1,101 @@
+fn foam_inside(at: vec2<i32>) -> bool {
+    return all(at >= vec2(0)) && all(at < vec2(i32(foam_settings.window.x)));
+}
+fn foam_index(bank: u32, level: u32, at: vec2<i32>) -> u32 {
+    return (2u * bank + level) * u32(FOAM_SIDE * FOAM_SIDE) + u32(at.y * FOAM_SIDE + at.x);
+}
+fn foam_load(bank: u32, level: u32, at: vec2<i32>) -> vec4<f32> {
+    if !foam_inside(at) { return vec4(0.0); }
+    return foam_stocks.stocks[foam_index(bank, level, at)];
+}
+fn foam_level(point: vec2<f32>, endpoint: u32, level: u32) -> vec4<f32> {
+    let coordinate = point / FOAM_SPACING[level] - vec2<f32>(foam_settings.origins[2u * endpoint + level].xy);
+    let centre = coordinate - 0.5;
+    let at = vec2<i32>(floor(centre));
+    let bank = foam_settings.banks[endpoint];
+    let f = fract(centre);
+    return mix(
+        mix(foam_load(bank, level, at), foam_load(bank, level, at + vec2(1, 0)), f.x),
+        mix(foam_load(bank, level, at + vec2(0, 1)), foam_load(bank, level, at + vec2(1, 1)), f.x),
+        f.y);
+}
+fn foam_edge(p: vec2<f32>, level: u32) -> f32 {
+    let edge = min(p, vec2(f32(foam_settings.window.x)) - p);
+    // The coarse level hands over to the far estimator over 80 m, which
+    // spans many rows even from high above the sea.
+    return smoothstep(1.0, select(14.0, 40.0, level == 1u), min(edge.x, edge.y));
+}
+
+fn foam_edge_at(point: vec2<f32>, endpoint: u32, level: u32) -> f32 {
+    return foam_edge(point / FOAM_SPACING[level] -
+        vec2<f32>(foam_settings.origins[2u * endpoint + level].xy), level);
+}
+
+fn coarse_deficit_index(bank: u32, at: vec2<i32>) -> u32 {
+    return bank * u32(FOAM_SIDE * FOAM_SIDE) + u32(at.y * FOAM_SIDE + at.x);
+}
+fn coarse_deficit(bank: u32, at: vec2<i32>) -> f32 {
+    if !foam_inside(at) { return 1.0; }
+    return foam_stocks.coarse_deficit[coarse_deficit_index(bank, at)];
+}
+fn coarse_support(point: vec2<f32>, endpoint: u32) -> f32 {
+    let edge = foam_edge_at(point, endpoint, 1u);
+    if !FOAM_HANDOFF || edge == 0.0 { return edge; }
+    let centre = point / FOAM_SPACING[1] - vec2<f32>(foam_settings.origins[2u * endpoint + 1u].xy) - 0.5;
+    let at = vec2<i32>(floor(centre));
+    let f = fract(centre);
+    let bank = foam_settings.banks[endpoint];
+    let deficit = mix(
+        mix(coarse_deficit(bank, at), coarse_deficit(bank, at + vec2(1, 0)), f.x),
+        mix(coarse_deficit(bank, at + vec2(0, 1)), coarse_deficit(bank, at + vec2(1, 1)), f.x), f.y);
+    return min(edge, 1.0 - deficit);
+}
+// The mean open-sea stocks the coarse level held at each endpoint, with a
+// weight of one once measured. They follow the two banks of cells.
+fn foam_held_index(bank: u32) -> u32 {
+    return 4u * u32(FOAM_SIDE * FOAM_SIDE) + bank;
+}
+fn foam_held() -> vec4<f32> {
+    return mix(foam_stocks.stocks[foam_held_index(foam_settings.banks.x)],
+        foam_stocks.stocks[foam_held_index(foam_settings.banks.y)], foam_settings.time_wind.y);
+}
+struct FoamSample {
+    stocks: vec4<f32>,
+    distant_weight: f32,
+}
+fn foam_endpoint(point: vec2<f32>, endpoint: u32, far: vec4<f32>) -> FoamSample {
+    let fine_weight = foam_edge_at(point, endpoint, 0u);
+    if fine_weight >= 1.0 { return FoamSample(foam_level(point, endpoint, 0u), 0.0); }
+    let coarse_weight = coarse_support(point, endpoint);
+    var coarse = far;
+    if coarse_weight > 0.0 {
+        coarse = mix(far, foam_level(point, endpoint, 1u), coarse_weight);
+    }
+    let distant_weight = (1.0 - coarse_weight) * (1.0 - fine_weight);
+    if fine_weight <= 0.0 { return FoamSample(coarse, distant_weight); }
+    return FoamSample(mix(coarse, foam_level(point, endpoint, 0u), fine_weight), distant_weight);
+}
+fn air_fraction(dt: f32) -> f32 { return exp(-dt / 2.4); }
+fn age_stocks(stocks: vec4<f32>, dt: f32) -> vec4<f32> {
+    let air = air_fraction(dt);
+    let fresh = exp(-dt / 6.0);
+    let aged = exp(-dt / 13.0);
+    let ab = (fresh - air) * 6.0 / (6.0 - 2.4);
+    let bc = (aged - fresh) * 13.0 / (13.0 - 6.0);
+    // Integrate the fresh-to-aged flux of air that surfaced during this step.
+    let ac = (bc - (2.4 / 6.0) * 13.0 / (13.0 - 2.4) * (aged - air)) * 6.0 / (6.0 - 2.4);
+    return vec4(stocks.x * air, stocks.y * fresh + 0.60 * stocks.x * ab,
+        stocks.z * aged + stocks.y * bc + 0.60 * stocks.x * ac, stocks.w * exp(-dt / 8.0));
+}
+fn foam_at(point: vec2<f32>, far: vec4<f32>, drift: vec2<f32>) -> FoamSample {
+    let age = foam_settings.hold.x;
+    let origin = point - drift * age;
+    let a = foam_endpoint(origin, 0u, far);
+    let b = foam_endpoint(origin, 1u, far);
+    let alpha = foam_settings.time_wind.y;
+    var stocks = mix(a.stocks, b.stocks, alpha);
+    if age > 0.0 {
+        stocks = age_stocks(stocks, age);
+    }
+    return FoamSample(stocks, mix(a.distant_weight, b.distant_weight, alpha));
+}

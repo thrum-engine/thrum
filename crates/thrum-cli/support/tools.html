@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thrum Tools</title>
+<link rel="stylesheet" href="/tools.css">
+<script type="module" src="/tools.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark" aria-hidden="true">∿</span><strong>Thrum</strong><span>Game tools</span></div>
+  <output id="connection"><i></i><span>Waiting for game</span></output>
+</header>
+<div id="time" role="group" aria-label="The play so far" hidden>
+  <button id="time-pause" type="button">Pause</button>
+  <button id="time-back" type="button" aria-label="One tick back" title="One tick back">←</button>
+  <input id="time-at" type="range" step="1" aria-label="Where in the play the game stands">
+  <button id="time-next" type="button" aria-label="One tick on" title="One tick on">→</button>
+  <output id="time-tick"></output>
+  <button id="time-over" type="button" title="Forget what came after this tick and play it anew" hidden>Play on from here</button>
+  <button id="time-keep" type="button" title="Keep it as a take, with a marker for your agent. The game goes on meanwhile">Keep the last 30 s</button>
+  <span id="time-kept" role="status"></span>
+  <input id="time-marker" readonly aria-label="Marker of what was kept" hidden>
+  <button id="time-copy" type="button" hidden>Copy marker</button>
+</div>
+<section id="changes" aria-label="What was changed by hand" hidden>
+  <div class="caption"><strong id="changes-count"></strong><span id="changes-hint"></span></div>
+  <ul id="changes-rows"></ul>
+</section>
+<nav aria-label="Game tools">
+  <button data-view="entities" aria-current="page">Entities</button>
+  <button data-view="log">Log</button>
+  <button data-view="minds" id="nav-minds" hidden>Minds</button>
+  <button data-view="profile">Profile</button>
+  <button data-view="settings">Settings</button>
+  <button data-view="review">Review</button>
+  <button data-view="network" id="nav-network" hidden>Network</button>
+</nav>
+<main>
+  <section id="entities">
+    <div class="toolbar">
+      <label>Prefab <select id="prefab"></select></label>
+      <label>Has component <select id="filter"></select></label>
+      <label>Fields from <select id="projection" multiple size="1" aria-label="Components to show as columns"></select></label>
+      <button id="refresh" type="button">Read table</button>
+      <button id="point" type="button" aria-pressed="false" title="Pick things with the pointer in the running game. Esc there stops it">Point in the game</button>
+    </div>
+    <div class="counts" id="census"></div>
+    <div class="split">
+      <div>
+        <div class="caption"><strong>Committed entities</strong><span id="table-tick"></span></div>
+        <div id="grid" tabindex="0" aria-label="Committed entities table">
+          <table><thead id="entity-head"></thead><tbody id="entity-body"></tbody></table>
+        </div>
+      </div>
+      <aside>
+        <div class="caption"><strong>Component fields</strong><span id="entity-tick"></span></div>
+        <div class="history">
+          <button id="review-ticks" type="button" disabled>Review ticks</button>
+          <select id="history-tick" aria-label="Committed tick history" hidden></select>
+          <span id="entity-status" role="status"></span>
+        </div>
+        <div id="pointed" role="status" hidden></div>
+        <div id="entity-detail" class="empty">Pick a row, or point at a thing in the game, to watch and edit its fields.</div>
+      </aside>
+    </div>
+  </section>
+  <section id="log" hidden>
+    <p class="intro">What the game's own code says with <code>log!(entity, "text {value}")</code>. Each line of its source has one row, with what it said last.</p>
+    <div class="toolbar">
+      <label>Rule <input id="log-rule" type="search" size="14"></label>
+      <label>Entity <input id="log-entity" type="search" size="6"></label>
+      <label>Tick <input id="log-tick" type="search" size="6" inputmode="numeric"></label>
+      <label>Words <input id="log-text" type="search" size="18"></label>
+    </div>
+    <div id="log-failed" hidden><div class="caption"><strong>What went wrong</strong></div><pre id="log-faults"></pre></div>
+    <div class="caption"><strong>Said</strong><span id="log-count"></span></div>
+    <table class="minds"><thead><tr><th>Where</th><th>Rule</th><th>Times</th><th>Last</th></tr></thead><tbody id="log-rows"></tbody></table>
+    <div id="log-plain" hidden><div class="caption"><strong>Printed</strong><span>Without a tick or a rule. <code>log!</code> has both</span></div><pre id="log-printed"></pre></div>
+  </section>
+  <section id="minds" hidden>
+    <p class="intro">What each walker and watcher has in mind. While this view is open the game draws the ground, their ways, what each one sees (red when that is somebody) and the places they remember.</p>
+    <div class="caption"><strong>Minds</strong><span id="minds-tick"></span></div>
+    <table class="minds"><thead><tr><th>Who</th><th>Order, and how it goes</th><th>Knows</th><th>Looks</th><th>Before</th></tr></thead><tbody id="mind-rows"></tbody></table>
+  </section>
+  <section id="profile" hidden>
+    <p class="intro">Rule times in written order. The slowest rule in the tick is highlighted.</p>
+    <div class="caption"><strong>Tick profile</strong><span id="profile-tick"></span></div>
+    <table><thead><tr><th>Rule</th><th>Scene / phase</th><th>Time</th></tr></thead><tbody id="rules"></tbody></table>
+    <div class="caption"><strong>Frame profile</strong><span id="frame-id">Waiting for samples</span></div>
+    <table><thead><tr><th>Pass</th><th>Time</th></tr></thead><tbody id="passes"></tbody></table>
+    <div class="caption"><strong>Prefab counts</strong></div><div class="counts" id="profile-counts"></div>
+  </section>
+  <section id="settings" hidden>
+    <p class="intro">Shared controls change the world at a committed tick on every machine. Local controls change only this screen. What you change is listed above, to undo or to keep in your source.</p>
+    <div id="layers" hidden>
+      <div class="caption"><strong>Draw over the game</strong><span>In its own window, until you close it</span></div>
+      <div class="controls">
+        <label class="control"><span>Minds<small>Where walkers can go, the way each one means to take, what each sees and the places they remember</small></span><input type="checkbox" value="minds"></label>
+        <label class="control"><span>Joints and wheels<small>What holds what and how near it is to breaking, what presses what, and how each wheel grips</small></span><input type="checkbox" value="physics"></label>
+      </div>
+    </div>
+    <div class="caption"><strong>Game settings</strong><span id="settings-tick"></span></div>
+    <div id="controls"></div>
+    <div id="scene-values" hidden>
+      <div class="caption"><strong>Light, look and camera</strong><span>Of the scene that runs, on this screen</span></div>
+      <div id="scene-controls" class="controls"></div>
+    </div>
+  </section>
+  <section id="review" hidden>
+    <div id="take-tools" class="toolbar" hidden>
+      <label>Turn <select id="take"></select></label>
+      <label>Compare with <select id="take-with"></select></label>
+      <a id="download" class="button" download hidden>Download sequence</a>
+      <button id="play-beside" type="button" title="Go on from this turn's start under the rules as they are now, beside the turn itself">Play beside</button>
+    </div>
+    <div id="beside" hidden>
+      <div class="pairing" role="status"><strong id="beside-name"></strong><span id="beside-why"></span></div>
+      <figure>
+        <figcaption class="caption"><strong id="beside-left"></strong><strong id="beside-right"></strong></figcaption>
+        <div class="stage"><div class="shot"><img id="beside-shot" alt="" draggable="false" hidden></div></div>
+      </figure>
+      <div class="toolbar">
+        <button id="beside-step" type="button">Step</button>
+        <button id="beside-steps" type="button">Step 10</button>
+        <button id="beside-again" type="button" title="Bring saved edits in and play the turn from its start">Start again with my edits</button>
+        <button id="beside-stop" type="button">Close</button>
+        <output id="beside-place"></output>
+      </div>
+      <table class="facts"><thead><tr><th>Differs</th><th>Now</th><th>The turn</th></tr></thead><tbody id="beside-facts"></tbody></table>
+    </div>
+    <div id="take-empty" class="empty" hidden>
+      <strong>No turn is kept yet</strong>
+      Ask your agent to record one with <code>thrum takes --record fixed --ticks 12</code> or an experiment, and it will appear here.
+    </div>
+    <div id="moment" hidden>
+      <div class="desk">
+      <div id="pairing" class="pairing" role="status" hidden>
+        <strong id="pairing-name"></strong><span id="pairing-why"></span>
+        <button id="open-other" type="button" hidden>Open the other turn</button>
+      </div>
+      <div id="panes" class="panes">
+        <figure id="pane-before">
+          <figcaption class="caption"><strong id="moment-title"></strong><span id="moment-frame"></span></figcaption>
+          <div class="stage"><div class="shot">
+            <img id="shot" alt="" draggable="false">
+            <i id="spot" class="spot" hidden></i>
+          </div>
+          <div id="shot-gone" class="gone" hidden><strong>Picture unavailable</strong>This frame's picture is no longer kept. Its details and marker still work.</div></div>
+        </figure>
+        <figure id="pane-after" hidden>
+          <figcaption class="caption"><strong id="after-title"></strong><span id="after-frame"></span></figcaption>
+          <div class="stage"><div class="shot">
+            <img id="shot-after" alt="" draggable="false">
+            <i id="spot-after" class="spot" hidden></i>
+          </div>
+          <div id="after-gone" class="gone" hidden><strong>Picture unavailable</strong>This frame's picture is no longer kept. Its details still work.</div></div>
+        </figure>
+      </div>
+      <div class="player">
+        <div class="transport">
+          <button id="back" type="button" aria-label="Previous frame" title="Previous frame (←)">←</button>
+          <button id="play" type="button" title="Play or pause (Space)">Play</button>
+          <button id="next" type="button" aria-label="Next frame" title="Next frame (→)">→</button>
+        </div>
+        <div class="scrub">
+          <div class="scrub-head"><span id="mode" class="mode"></span><span id="mode-note"></span><output id="place"></output></div>
+          <div class="track"><div id="frame-marks" aria-hidden="true"></div><input id="scrubber" type="range" min="0" step="any" value="0" aria-label="Place in the turn"></div>
+        </div>
+        <div class="play-options">
+          <label>Speed <select id="speed"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option><option value="0.125">⅛×</option></select></label>
+          <label class="check"><input id="loop" type="checkbox"> Loop</label>
+        </div>
+      </div>
+      <div class="copy">
+        <label>Frame <select id="take-frame"></select></label>
+        <input id="marker" readonly aria-label="Marker">
+        <button id="copy-marker" type="button">Copy marker</button>
+        <button id="clear-spot" type="button" hidden>Whole frame</button>
+        <span id="marker-status" role="status"></span>
+      </div>
+      <p id="marker-names" class="intro"></p>
+      </div>
+      <table class="facts"><thead><tr><th>Frame details</th><th id="facts-before"></th><th id="facts-after"></th></tr></thead><tbody id="facts"></tbody></table>
+    </div>
+  </section>
+  <section id="network" hidden>
+    <p class="intro">Apply one-way delay, jitter and packet loss to this link and inspect live transport and prediction figures.</p>
+    <div class="caption"><strong>Network conditions</strong><span id="network-role"></span></div>
+    <form id="network-form" class="net-controls">
+      <label class="net-field">
+        <span>One-way delay (ms)</span>
+        <div class="net-input-pair">
+          <input id="net-delay-range" type="range" min="0" max="500" step="5" value="0" aria-label="One-way delay slider">
+          <input id="net-delay" type="number" min="0" max="2000" step="5" value="0" aria-label="One-way delay ms">
+        </div>
+      </label>
+      <label class="net-field">
+        <span>Jitter (± ms)</span>
+        <div class="net-input-pair">
+          <input id="net-jitter-range" type="range" min="0" max="200" step="5" value="0" aria-label="Jitter slider">
+          <input id="net-jitter" type="number" min="0" max="500" step="5" value="0" aria-label="Jitter ms">
+        </div>
+      </label>
+      <label class="net-field">
+        <span>Packet loss (%)</span>
+        <div class="net-input-pair">
+          <input id="net-loss-range" type="range" min="0" max="25" step="0.5" value="0" aria-label="Packet loss slider">
+          <input id="net-loss" type="number" min="0" max="50" step="0.5" value="0" aria-label="Packet loss percent">
+        </div>
+      </label>
+      <div class="net-actions">
+        <button id="net-apply" type="submit">Apply conditions</button>
+        <button id="net-reset" type="button">Reset</button>
+      </div>
+    </form>
+    <div class="net-metrics" aria-label="Live link figures">
+      <div class="metric-card">
+        <span class="metric-label">Round trip</span>
+        <output id="net-rtt">0.0 ms</output>
+        <small>Measured RTT</small>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Packet loss</span>
+        <output id="net-loss-rate">0.0%</output>
+        <small>Observed loss</small>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Ticks ahead</span>
+        <output id="net-ticks-ahead">0</output>
+        <small>Predicted lead</small>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Corrections</span>
+        <output id="net-corrections">0</output>
+        <small>Reconciled ticks</small>
+      </div>
+    </div>
+    <p id="net-ahead" aria-label="What is played ahead of the host"></p>
+    <div class="caption"><strong>Link history</strong><span id="network-tick"></span></div>
+    <div class="net-chart-wrap">
+      <svg id="net-chart" viewBox="0 0 600 110" preserveAspectRatio="none" aria-label="Round-trip time over time"></svg>
+      <div class="net-chart-legend"><span id="net-chart-min">0 ms</span><span id="net-chart-max">RTT peak: 0.0 ms</span></div>
+    </div>
+    <table>
+      <thead><tr><th>Tick</th><th>Round trip</th><th>Loss</th><th>Ticks ahead</th><th>Corrections</th></tr></thead>
+      <tbody id="network-rows"></tbody>
+    </table>
+  </section>
+  <div id="error" role="status" hidden></div>
+</main>
+</body>
+</html>

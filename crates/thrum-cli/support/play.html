@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Thrum</title>
+<style>
+:root {
+  --thrum-safe-top: env(safe-area-inset-top, 0px);
+  --thrum-safe-right: env(safe-area-inset-right, 0px);
+  --thrum-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --thrum-safe-left: env(safe-area-inset-left, 0px);
+}
+html, body { margin: 0; width: 100%; height: 100%; background: #080c16; overflow: hidden; }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#safe-area-probe {
+  position: fixed; inset: 0; pointer-events: none; visibility: hidden;
+  padding: var(--thrum-safe-top) var(--thrum-safe-right) var(--thrum-safe-bottom) var(--thrum-safe-left);
+}
+output { color: white; position: absolute; top: 1rem; left: 1rem; }
+#game-settings { position: absolute; right: calc(.6rem + var(--thrum-safe-right)); bottom: calc(.6rem + var(--thrum-safe-bottom)); padding: .3rem .6rem; background: #101417e8; color: #e9eee9; font: 13px system-ui; max-height: 65vh; overflow: auto; }
+#game-settings output { position: static; color: inherit; }
+#game-settings summary { cursor: pointer; }
+/* A game's touch buttons stand along the bottom. */
+@media (pointer: coarse) { #game-settings { top: calc(.6rem + var(--thrum-safe-top)); bottom: auto; } }
+</style>
+<div id="safe-area-probe" aria-hidden="true"></div>
+<canvas id="game" __THRUM_SCENE__ __THRUM_DEV_PAUSED__ aria-label="Game"></canvas><output id="error"></output>
+<details id="game-settings" hidden><summary>Game settings</summary><div id="game-controls"></div></details>
+<script type="module">
+import init from "./game.js";
+window.thrumStore = __THRUM_ASSET_ORIGIN__;
+window.thrumToolsUrl = __THRUM_TOOLS_URL__;
+const generation = window.thrumGeneration = __THRUM_GENERATION__;
+async function syncContent() {
+    const response = await fetch("./__thrum/content.json", {cache: "no-store"});
+    if (!response.ok) throw new Error("Missing development content");
+    window.thrumContent = await response.text();
+}
+async function devInputs() {
+    if (!window.thrumToolsUrl) return;
+    // A code promotion navigates this tab. Data promotions do not navigate.
+    // Keep an ephemeral witness for dev status, outside the game's authority.
+    try {
+        const tab = sessionStorage.getItem("thrumTab") || crypto.randomUUID();
+        const page = Number(sessionStorage.getItem("thrumPage")) + 1;
+        sessionStorage.setItem("thrumTab", tab);
+        sessionStorage.setItem("thrumPage", String(page));
+        window.thrumNavigation = JSON.stringify({tab, page});
+    } catch { /* Storage may be disabled. Editing still works. */ }
+    const [pass, hooks] = await Promise.all([
+        fetch("./__thrum/pass.json", {cache: "no-store"}),
+        fetch("./__thrum/shaders.json", {cache: "no-store"}),
+        syncContent()
+    ]);
+    if (!pass.ok) throw new Error("Missing checked rules receipt");
+    window.thrumRulesPass = await pass.text();
+    if (!hooks.ok) throw new Error("Missing development shaders");
+    window.thrumShaders = await hooks.text();
+}
+const restartPath = "./entry?generation=" + generation;
+const [response, handoff, replay] = await Promise.all([
+    fetch("./resume?generation=" + generation, {cache: "no-store"}),
+    fetch("./handoff?generation=" + generation, {cache: "no-store"}),
+    fetch("./replay?generation=" + generation, {cache: "no-store"}),
+    devInputs()
+]);
+window.thrumRestartRecord = response.ok ? await response.text() : null;
+window.thrumReloadHandoff = handoff.status === 200 ? await handoff.text() : null;
+window.thrumReplay = replay.status === 200 ? new Uint8Array(await replay.arrayBuffer()) : null;
+// What is in doubt about a play that was sent stands over it from before its first picture.
+window.thrumDoubt = async (words) => { document.querySelector("#error").textContent = words; };
+let entryQueue = Promise.resolve();
+window.thrumReportEntry = (record, warning) => {
+    entryQueue = entryQueue.catch(() => {}).then(() => fetch(restartPath, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({record, warning})
+    }));
+};
+let candidate, checking, reloading = false;
+let lastReport = -Infinity;
+async function follow(update) {
+    if (!update || reloading) return;
+    if (update.startsWith("check-")) {
+        if (update === checking) return;
+        candidate?.remove();
+        checking = update;
+        candidate = document.createElement("iframe");
+        candidate.hidden = true;
+        candidate.src = "./__thrum/candidate/?generation=" + update.slice(6);
+        document.body.append(candidate);
+        return;
+    }
+    candidate?.remove();
+    candidate = checking = undefined;
+    if (Number(update) !== generation) {
+        reloading = true;
+        try {
+            await entryQueue;
+            location.reload();
+        } catch { reloading = false; }
+    }
+}
+async function edition() {
+    // A connected game's regular exchanges already tell us when to check
+    // and when to reload. Keep polling during startup and if the link stalls.
+    const started = performance.now();
+    try {
+        if (started - lastReport >= 100) {
+            const response = await fetch("./generation", {cache: "no-store"});
+            const update = response.ok ? await response.text() : "";
+            if (lastReport < started) await follow(update);
+        }
+    } catch {}
+    if (!reloading) setTimeout(edition, checking ? 20 : 100);
+}
+edition();
+// The game's own server relays the same dev link used by the native game.
+if (window.thrumToolsUrl) {
+    let incoming = "";
+    // The first exchange says that this page is new, so that nobody waits for what the last one took along.
+    let joined = false;
+    // When there was last something to send or to answer. A tool that just asked soon asks again.
+    let traffic = 0;
+    async function exchangeDev() {
+        try {
+            if (window.thrum?.exchangeDev) {
+                if (window.thrumReloadOutcome && !window.thrumOutcomeSent) {
+                    const reply = await fetch("./__thrum/outcome?generation=" + generation, {
+                        method: "POST", body: window.thrumReloadOutcome
+                    });
+                    window.thrumOutcomeSent = reply.ok;
+                }
+                if (incoming.split("\n").some(line => line && JSON.parse(line).request === "reload_content")) {
+                    await syncContent();
+                }
+                const outgoing = window.thrum.exchangeDev(incoming);
+                // Poll by GET while there is nothing to send. Chrome keeps every
+                // POST's resource until the page closes; minutes of POST polling
+                // made a reload lose the tab's renderer.
+                const news = joined ? {} : {"X-Thrum-Page": "new"};
+                const report = await fetch("./dev?generation=" + generation, outgoing
+                    ? {method: "POST", headers: news, body: outgoing}
+                    : {headers: {"X-Thrum-Dev": "poll", ...news}, cache: "no-store"});
+                joined ||= report.ok;
+                incoming = report.ok ? await report.text() : "";
+                if (incoming || outgoing) traffic = performance.now();
+                const update = report.headers.get("X-Thrum-Generation");
+                if (update) {
+                    lastReport = performance.now();
+                    await follow(update);
+                }
+            }
+        } catch { incoming = ""; }
+        // Consume queued input now. Poll at the usual rate when idle.
+        if (reloading) return;
+        if (incoming) void exchangeDev();
+        else setTimeout(exchangeDev, performance.now() - traffic < 1000 ? 4 : 15);
+    }
+    exchangeDev();
+}
+const canvas = document.querySelector("#game");
+const safeAreaProbe = document.querySelector("#safe-area-probe");
+window.thrumTouchDevice = () =>
+    (navigator.maxTouchPoints ?? 0) > 0 || (window.matchMedia?.("(pointer: coarse)")?.matches ?? false);
+window.thrumSafeArea = () => {
+    if (Array.isArray(window.thrumSafeAreaOverride) && window.thrumSafeAreaOverride.length === 4) {
+        return window.thrumSafeAreaOverride.map((v) => Math.max(0, Number(v) || 0));
+    }
+    const style = safeAreaProbe ? getComputedStyle(safeAreaProbe) : null;
+    if (!style) return [0, 0, 0, 0];
+    return [
+        parseFloat(style.paddingLeft) || 0,
+        parseFloat(style.paddingTop) || 0,
+        parseFloat(style.paddingRight) || 0,
+        parseFloat(style.paddingBottom) || 0,
+    ];
+};
+const joinTicket = new URLSearchParams(location.search).get("join");
+if (joinTicket !== null && !canvas.hasAttribute("data-join")) canvas.dataset.join = joinTicket;
+const fail = (error) => {
+    // A game that panicked told why. The browser knows only that it stopped.
+    document.querySelector("#error").textContent = window.thrumPanic ? `The game stopped: ${window.thrumPanic}` : String(error);
+};
+addEventListener("error", (event) => { if (window.thrumPanic) fail(event.error); });
+const size = () => {
+    const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
+    const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+};
+size();
+// A game with sound: AUDIO's handle is made before the game starts, and its output opens at the
+// player's first key or click. `?sound-tap=<seconds>` opens it silenced, keeping that much as a tap.
+window.thrumSound = __THRUM_SOUND__;
+if (window.thrumSound) {
+    try {
+        const { AudioHandle } = await import("./sound/audio.mjs");
+        const mix = await fetch("./sound/mix.wasm");
+        window.thrumAudio = await AudioHandle.create(await mix.arrayBuffer(), { emitters: 48, echo: true });
+        window.thrumSoundTap = Number(new URLSearchParams(location.search).get("sound-tap") || 0);
+        let opening;
+        const openSound = () => {
+            opening ??= window.thrumAudio.open(window.thrumSoundTap > 0
+                ? {mode: "silenced", tapFrames: Math.round(window.thrumSoundTap * 48000), followVisibility: true}
+                : {followVisibility: true})
+                .then((output) => { window.thrumAudioOutput = output; })
+                .catch((error) => { opening = undefined; window.thrumSoundError = String(error); });
+        };
+        for (const name of ["keydown", "pointerdown"]) addEventListener(name, openSound, {capture: true});
+    } catch (error) { window.thrumSoundError = String(error); }
+}
+try {
+    const wasm = await init();
+    window.thrumExports = Object.keys(wasm);
+} catch (error) { fail(error); }
+let panel, mounting = false;
+async function mountPanel(game) {
+    if (mounting) return;
+    mounting = true;
+    if (!JSON.parse(game.controls_json()).controls.length) return;
+    const script = URL.createObjectURL(new Blob([game.controlsView], {type: "text/javascript"}));
+    try {
+        const { bindControls } = await import(script);
+        panel = bindControls(document.querySelector("#game-controls"), game, {onError: fail});
+        document.querySelector("#game-settings").hidden = false;
+    } finally { URL.revokeObjectURL(script); }
+}
+// The player's menu asks for the whole screen, which a browser gives only just after a key or a
+// click. While the game has it, a tap of Escape is the game's and a held one leaves.
+const tellFullScreen = () => window.thrum?.fullScreen?.(
+    document.fullscreenEnabled ? document.fullscreenElement !== null : undefined);
+document.addEventListener("fullscreenchange", tellFullScreen);
+let knowsPage = false, askedFullScreen;
+async function followFullScreen() {
+    if (!knowsPage && window.thrum) {
+        knowsPage = true;
+        tellFullScreen();
+    }
+    const wants = window.thrum?.wantsFullScreen?.();
+    if (wants === askedFullScreen) return;
+    askedFullScreen = wants;
+    if (wants === undefined) return;
+    try {
+        if (wants) {
+            await document.documentElement.requestFullscreen({navigationUI: "hide"});
+            await navigator.keyboard?.lock?.(["Escape"]);
+        } else await document.exitFullscreen();
+    } catch { /* The browser said no, and the game hears how the page stands. */ }
+    tellFullScreen();
+}
+function frame(now) {
+    try {
+        size();
+        if (window.thrumError) throw window.thrumError;
+        if (!window.thrumManual) window.thrum?.frame(now);
+        followFullScreen();
+        if (!panel && window.thrum) mountPanel(window.thrum).catch(fail);
+        panel?.refresh();
+        if (document.pointerLockElement === canvas && !window.thrum?.wantsPointer()) {
+            document.exitPointerLock();
+        }
+        requestAnimationFrame(frame);
+    } catch (error) { fail(error); }
+}
+requestAnimationFrame(frame);
+for (const [name, down] of [["keydown", true], ["keyup", false]]) {
+    addEventListener(name, (event) => {
+        if (down && event.repeat && window.thrum?.isToolsKey?.(event.code)) {
+            event.preventDefault();
+            return;
+        }
+        const now = window.thrumManual ? (window.thrumManualTime ?? 0) : event.timeStamp;
+        if (window.thrum?.key(event.code, down, now)) event.preventDefault();
+    });
+}
+let acquiringButton;
+function mousePosition(event) {
+    const box = canvas.getBoundingClientRect();
+    window.thrum?.pointer(0,
+        (event.clientX - box.left) * devicePixelRatio,
+        (event.clientY - box.top) * devicePixelRatio);
+}
+// An aim turns by the mouse's raw movement where the browser gives it. A request the browser
+// refuses, such as one made just after Escape freed the pointer, waits for the next click.
+async function lockPointer() {
+    const waitForClick = () => { acquiringButton = undefined; };
+    if (!window.thrum?.wantsRawPointer?.()) return canvas.requestPointerLock()?.catch(waitForClick);
+    try {
+        await canvas.requestPointerLock({unadjustedMovement: true});
+    } catch (error) {
+        if (error.name !== "NotSupportedError") return waitForClick();
+        await canvas.requestPointerLock()?.catch(waitForClick);
+    }
+}
+function releaseInput() {
+    acquiringButton = undefined;
+    window.thrum?.focusLost();
+}
+addEventListener("blur", releaseInput);
+addEventListener("paste", (event) => {
+    const text = event.clipboardData?.getData("text/plain");
+    if (text && window.thrum?.pasteTicket?.(text)) event.preventDefault();
+});
+canvas.addEventListener("mousedown", (event) => {
+    if (window.thrum?.toolsPointer?.(event.button, true)) {
+        event.preventDefault();
+        return;
+    }
+    if (window.thrum?.wantsPointer() && document.pointerLockElement !== canvas) {
+        acquiringButton = event.button;
+        lockPointer();
+        event.preventDefault();
+        return;
+    }
+    mousePosition(event);
+    window.thrum?.pointer(3, event.button, 1);
+});
+addEventListener("mouseup", (event) => {
+    if (window.thrum?.toolsPointer?.(event.button, false)) {
+        event.preventDefault();
+        return;
+    }
+    if (event.button === acquiringButton) {
+        acquiringButton = undefined;
+        event.preventDefault();
+        return;
+    }
+    mousePosition(event);
+    window.thrum?.pointer(3, event.button, 0);
+});
+for (const [type, phase] of [["pointerdown", 0], ["pointermove", 1], ["pointerup", 2], ["pointercancel", 3]]) {
+    canvas.addEventListener(type, (event) => {
+        if (event.pointerType !== "touch" || !window.thrum?.touch) return;
+        event.preventDefault();
+        if (phase === 0) {
+            try { canvas.setPointerCapture(event.pointerId); } catch {}
+        }
+        const box = canvas.getBoundingClientRect();
+        window.thrum.touch(phase, event.pointerId,
+            (event.clientX - box.left) * devicePixelRatio, (event.clientY - box.top) * devicePixelRatio);
+    });
+}
+canvas.addEventListener("wheel", (event) => {
+    if (!window.thrum?.wheel) return;
+    const notch = [1, 40, 400][event.deltaMode];
+    const box = canvas.getBoundingClientRect();
+    const at = [(event.clientX - box.left) * devicePixelRatio, (event.clientY - box.top) * devicePixelRatio];
+    // A browser tells of a pinch on a trackpad as a wheel with Ctrl held, a hundredth of its logarithm at a time.
+    // The notch of a mouse's wheel comes the same way and is a hundred of those, so no one event goes further than 25.
+    // Where nothing in the game scrolls or zooms, the page that the game stands in does.
+    if (event.ctrlKey ? window.thrum.pinch(...at, Math.exp(Math.max(-25, Math.min(25, -event.deltaY * notch)) / 100))
+        : window.thrum.wheel(...at, -event.deltaX * notch, -event.deltaY * notch)) event.preventDefault();
+}, {passive: false});
+// The right button is the game's, as a key is.
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+document.addEventListener("pointerlockchange", () =>
+    window.thrum?.pointer(2, document.pointerLockElement === canvas ? 1 : 0, 0));
+canvas.addEventListener("mouseleave", (event) => {
+    if (event.buttons && document.pointerLockElement !== canvas) window.thrum?.pointer(0, -1, -1);
+});
+addEventListener("mousemove", (event) => {
+    mousePosition(event);
+    if (document.pointerLockElement === canvas) window.thrum?.pointer(1, event.movementX, event.movementY);
+});
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseInput();
+    if (!window.thrumManual) window.thrum?.visible(!document.hidden, performance.now());
+});
+</script>
+</html>

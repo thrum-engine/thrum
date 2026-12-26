@@ -1,0 +1,35 @@
+[package]
+name = "deformables-run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Replays a recorded cloak on the Mac, in Chrome and on the simulator for one digest, and times it"
+autotests = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = { version = "=0.33.12", default-features = false, features = ["std"] }
+serde_json = "=1.0.154"
+thrum-animation = { path = "../../crates/thrum-animation" }
+thrum-asset = { version = "=0.1.0", path = "../../crates/thrum-asset" }
+thrum-core = { path = "../../crates/thrum-core" }
+thrum-deformables = { path = "../../crates/thrum-deformables" }
+thrum-sim3d = { path = "../../crates/thrum-sim3d" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+web-time = "=1.1.0"
+
+[[bin]]
+name = "deformables-run"
+path = "src/main.rs"
+test = false

@@ -1,0 +1,250 @@
+# Characters with a mind of their own
+
+Finding a way, walking in a crowd, looking, listening and remembering are built, and
+[their chapter](../../../book/minds.md) is in the book. Part 1 is what the rest adds to that chapter, as it reads when the
+work is done. Part 2 is for the builder.
+
+# Part 1. What the book page gains
+
+You say what a character wants and when. Examples start with `use thrum::prelude::*;`.
+
+## What a walker can be told and asked
+
+| Order | What it does | It chooses another place when |
+|---|---|---|
+| `follow(who, 2.5)` | Stays that near, runs when left behind, steps aside | `who` is farther off |
+| `wander(place, 12)` | Strolls about near a place | It has rested, or its stroll ends too far off |
+| `flee(place, 40)` | Runs until that is 40 m of walking away | The danger would be there first |
+| `take_place(MARK)` | Takes the nearest free one of these marks, or waits for one | Never, until another order |
+| `take_cover(from, 12)` | Goes where its eyes and middle can't be seen from there | They could be |
+| `peek(at)` | Steps out, or stands up, to where it sees that | It doesn't. It remembers its cover |
+
+These join `walk_to`, `run_to`, `walk_round`, `search`, `stop`, `face` and `push`. It walks unless you say `flee` or
+`walker.running()` before the order. After `walker.crouching()` it goes at half its pace with its collider at 0.6 of the
+height, and a wall of 1 m hides it. Lower a player's collider when he crouches and it hides him too.
+
+`walker.going()` can also be `Climbing`, `Jumping` or `Riding`. What it can do goes in the spawn:
+`Walker3d::new().climbs().jumps()`. `.keeps_with(DEER)` moves with others on that layer as a herd does.
+
+## A herd that weighs what it wants
+
+Put questions in order when one thing always matters more. Score them when it depends:
+
+```rust
+const WATERSIDE: Mark = Mark::new("waterside");
+#[derive(Data, Copy)] enum Want { Graze, Drink, Bolt }
+#[derive(Component)] struct Deer { thirst: Num, want: Choice<Want> }
+
+fn herd(mut herd: Query<(&Transform3d, &mut Deer, &mut Walker3d, &Senses3d)>, tick: Tick) {
+    let sum = herd.iter().fold(Vec3::ZERO, |sum, (at, ..)| sum + at.position);
+    let middle = sum / (herd.iter().count().max(1) as i32);
+    for (_, deer, walker, senses) in &mut herd {
+        let danger = senses.sees().or(senses.lost()).or(senses.heard());
+        let fear = danger.map_or(Num::ZERO, |it| Num::from(20) / it.distance.max(1));
+        let drinking = deer.want.is(Want::Drink) && walker.arrived();
+        deer.thirst = (deer.thirst + tick.dt() * if drinking { num(-0.06) } else { num(0.004) }).max(0);
+        // Once at the water it drinks its fill.
+        let drink = if drinking && deer.thirst > 0 { Num::ONE } else { deer.thirst };
+        match deer.want.pick([(Want::Graze, num(0.4)), (Want::Drink, drink), (Want::Bolt, fear)]) {
+            Want::Graze => walker.wander(middle, 12),
+            Want::Drink => walker.take_place(WATERSIDE),
+            Want::Bolt => walker.flee(danger.map_or(middle, |it| it.place), 40),
+        }
+    }
+}
+```
+
+`pick` takes the highest score, never a zero, and what it wants already counts a fifth more, so it doesn't dither. What
+has to be finished scores more while it lasts, as `drink` does. Give each deer a first `thirst` of its own, up to a
+half, or all go at once. Left alone they graze nine tenths of the time and drink every two minutes.
+
+## A squad, a friend and a swarm
+
+```rust
+fn squad(mut all: Query<(&Transform3d, &mut Soldier, &mut Walker3d, &Senses3d)>, mut cry: ResMut<Noises3d>, now: Tick) {
+    for (at, soldier, walker, senses) in &mut all {
+        let Some(foe) = senses.sees().or(senses.lost()) else { continue };
+        if soldier.out.running(now) {
+            walker.peek(foe); // Fire here when `senses.sees()`.
+            cry.tell(at.position, 30, foe);
+        } else {
+            walker.running().take_cover(foe, 12);
+            if walker.arrived() && walker.stood() > seconds(2) {
+                soldier.out.start(now, seconds(1.5));
+            }
+        }
+    }
+}
+```
+
+A friend is one line, `walker.follow(*hero, 2.5)`, and with `.climbs().jumps()` he takes ladders and gaps after you. So
+is a swarm in 2D, `bug.run_to(hero.position)` on a `Walker2d`. There the words have `2d` for `3d`, the rule is
+`walkers::step`, solid tiles are walls and the ground is seen from above. A side-on platformer has none.
+
+## Lifts and ladders
+
+- **A lift** is a box with a `Body3d`, ground while it lies still as a crate is, and it carries whoever is on it.
+- **A ladder or a gap** is something you add: `level.ladder(foot, top, GROUND)`, `level.leap(from, to, GROUND)`.
+
+## See what it thinks
+
+`minds` tells a herd's scores too, and the picture shows them over their heads.
+
+# Part 2. Build notes
+
+Timings are from an M3 Max, one worker unless said, at a load average of 15 to 60: medians, or the best of four. "V8" is
+the same code as WebAssembly without SIMD in Node 24, and gave the same digests. **The step is built, all four parts of
+it** ([the chapter](../../../book/minds.md)). No phone has run it. The rest of the page's code compiles and ran over a
+throwaway step. Not tried: `crouching`, lifts, ladders, 2D.
+
+## What exists, and what becomes of it
+
+`thrum-nav` (8,300 lines) makes tiles of ground from a `FixedLevel` and finds ways. `thrum-npc` (20,000) has the parts
+of a character and leaves nine passes, their order and all storage to its host. An SDK game reaches the first through
+`Walker3d`, and of the second only its `Crowd`. Its senses are `crates/thrum-game/src/walkers3d/notice.rs`.
+
+| Part | Becomes |
+|---|---|
+| Nav: tiles and their price, gates, links, overlay geometry | Kept, with a flat graph (`Ground`), trees and sliding beside them |
+| Nav: a search for each character (`route.rs`), `coarse.rs`, the cooked file | Left to `trek-3d` and the valley walk |
+| NPC: steering and flock terms, scoring, spots | Kept behind the page's words |
+| NPC: senses | Replaced by part 4 of the step, whose memory waits for whoever is on his way. Slice 8 deletes them |
+| NPC: ORCA, neighbour search, tiers, cadence, wake | Replaced: decisions 7 and 14 |
+| NPC: routines, day clock, itineraries, holds, mover, pass order, custom senses | Unused: see Still open |
+
+## The shape
+
+```text
+walkers3d::step
+  1 ground   this tick's level recipe against the last one's, and things come to rest -> tiles to make -> flat graph
+  2 ways     new (goal polygon, sort of walker) -> one tree from the goal, shared by all who want it
+  3 move     rank by distance to a player, grid, next corner, steer, push apart, stay on the ground, height, turn
+  4 notice   who is in reach and in the cone -> rays, longest waiting first; noises; memory
+```
+
+It is an ordinary public rule over a hidden provided resource, as `physics3d::step` is over `PhysicsContacts3d`, in
+`crates/thrum-game/src/walkers3d.rs`, with the arithmetic in the two crates. A game that names no step must ship none of it.
+
+| State | Owner | In the digest and a world image |
+|---|---|---|
+| Order and since when, the memory it is for, places chosen, going, velocity | `Walker3d` | Yes |
+| What was noticed and when; noises not yet heard | `Senses3d`; `Noises3d` | Yes |
+| Which tiles are done, which wait and their old polygons, things at rest | Hidden resource | Yes, a few KB |
+| Tiles, flat graph, trees, grid | Hidden resource, shared by `Arc` with a rewind's copies | No, made again |
+
+A tick pays for every tree asked for in it, in memory or not. Otherwise a restored game finds its ways in other ticks.
+What only `minds` shows, such as an order's line (`#[track_caller]`), is kept in `dev` builds and encodes to nothing.
+
+## Decisions
+
+1. **One rule with a stated order.** Nobody can put nine passes in the wrong order if there is one. `profile` times its
+   parts. A step that ran unasked would not say whether a rule reads old places or new ones.
+2. **Rules run for everyone every tick; only the engine's work gives way.** Tiers broke rules at every change of tier.
+3. **Ordered questions make a mind.** The guard, written four ways over the same calls: questions in order, 13 lines,
+   answer anything at once and have no stages, so the engine keeps memory and rounds. An enum of states, 28, has them,
+   but each needs its ways in and out. Scores, 29, are four invented numbers that mean only their order. A behaviour
+   tree, 23 and 26 to run it, asks the same questions and needs a board to carry each answer on. So the book teaches
+   questions, scores where needs compete and an enum for what must finish.
+4. **The same verb is the same order.** Only another verb, or a search outside the old circle, starts its clock and its
+   history again. Against a moving foe each of five soldiers chose 2 to 10 places a minute, and 27 to 50 when a moved
+   goal began anew.
+5. **Memory belongs to the senses, and an order says which memory it is for:** a `Noticed` turns into a goal that
+   carries when it began. That memory's clock waits until the walker first stops for the order, not at each corner of a
+   search. Somebody just lost is followed for half a second more, so a chase turns the corner. A cry carries how old
+   its news is and is remembered only for what that leaves, or two who tell each other all they know never forget.
+6. **One tree for each goal.** Grown from the goal over the flat graph, it gives everybody his next two corners. A way
+   out of a polygon is for the part of a gap from all of which its next corner is seen, and whoever stands elsewhere goes
+   by an end of that part, as in [Polyanya](https://www.ijcai.org/proceedings/2017/70). So its length is one somebody can
+   walk, and what is left falls with every step, whichever ways are dropped. Ways that only guessed where they cross a
+   gap led one in 240 lone walkers to and fro on the line between two tiles for ever, and now none in 4,780 trips among
+   turned blocks. Whoever sees his goal goes straight there. Over a town of 5,300 polygons a tree takes 3.5 ms for any
+   number of people and a walker reads his lead in 0.3 µs; a search takes 1.7 ms for one who goes 110 m. One way for each
+   polygon, from gap to gap, grew ten times faster and sent people 50 degrees off over a plain. A tick settles 10,000
+   ways at most, oldest order first.
+7. **Steer by the time until contact, then push apart what still touches,** by half each. People do the
+   [first](https://arxiv.org/abs/1412.1082). ORCA promises no contact, so it locks: two groups of 30 did not pass each
+   other within 180 s in openings of 0.9, 1.2 and 1.5 m, and this takes 170, 110 and 80. Two groups of 60 take seven
+   minutes or more at 0.9 m. Bodies count as 0.7 of their colliders' width: in squares of 40 to 200, ten minutes each
+   with a player who shoulders through, no two middles came nearer than 0.42 m and nobody else was held up for longer
+   than 16 s. **Who is stopped by those who have arrived has arrived.** Of 2,000 sent to one spot 5 then end 15 cm or
+   more inside a neighbour, and 871 without it. He sets off again when he is moved a metre farther from his goal.
+   **He faces between where he moves and where he wants to go.** Choosing one or the other by his speed turned heads to
+   and fro all over a slow crowd: 63,000 ticks of 720,000 with four swings of two degrees in a second, and now none.
+8. **Walkers ride the ground's surface,** whose edge already keeps a body's width from every wall. The kinematic move
+   takes 10 to 16 µs each, all of part 3 only 1.5. `move_shape` is for the air and lost ground. The mesh's
+   `climb` is rounded up: rounded down it shuts steps of exactly 0.3 m, such as the cloister's.
+9. **Ground is made as the game runs, and paid for by `tile_price`,** known before a tile is built: 12,000 to 23,000 a
+   ms on the Mac, 10,000 to 17,000 in V8, over floors, hills and 0.25 m terrain. Entering a scene spends 4 million,
+   nearest the marks and walkers first, or where an `on_enter` rule asks. Where a level file brings the place it is spent
+   over a second, 60,000 a tick, because the file may be a town. A tick spends 30,000, and 120,000 more on
+   tiles that changed; a dearer tile saves up. Fixed counts keep machines in step. Native builds use every core. Cells
+   are a quarter of the radius, or a 0.9 m door shuts. `Ground::flat` gets tiles round pieces, walkers, goals.
+
+   | Body 0.35 by 1.8 m, load 17 to 25 | Tiles | Price | Mac; on 8 cores | V8 |
+   |---|---|---|---|---|
+   | The first-person cloister, the largest template level, 44 m | 64 | 1.0 M | 53; 13 ms | 81 ms |
+   | A town of 200 by 200 m, 80 houses, flat; on hills | 1,332 | 18.6; 20 M | 1.1, 0.95; 0.2 s | 1.7; 1.4 s |
+   | One tile, median and worst; on 0.25 m terrain | 1 | 14; 18 k | 0.7, 3.5; 1.6, 2.3 ms | 1.2, 3.9; 1.9, 2.9 ms |
+   | A door of 1.2 m changes; a wall of 12 m | 2; 8 | 29; 116 k | 1.4; 4.9 ms | 2.3; 7.2 ms |
+
+10. **A restored world needs all its done tiles before its next tick.** A code reload hands them over beside the world
+    image (`ReloadHandoff`, `NavTile::to_stored`): 485 KB and 55 ms for the town, not a second. The game keeps 16 MB of
+    them by identity for a scene entered again. Loading a player's save is entering. Whoever joins a match makes his own
+    behind the joining screen, 0.2 s on eight cores and 1.7 s in Chrome, and need not believe a host's. A cooked file
+    would not know a rule's level.
+11. **Only boxes and compounds with a `Body3d` become ground,** solids to the tile builder: still for a second, no
+    sensor, no player's character. A door is a gate. All else is steered round, or a man standing in a 1.8 m opening
+    would shut it. [Unity](https://docs.unity3d.com/Packages/com.unity.ai.navigation@2.0/manual/AboutObstacles.html)
+    spares characters too.
+12. **Flight never runs through the danger.** Grow the danger's tree, then one from the runner that enters a polygon
+    only if he is there before a danger at three quarters of his speed. Take the nearest place `length` from the danger,
+    else the farthest. In a yard of 40 m with one opening and a danger in chase, "the farthest place" passed within 2 m
+    of it in 55 of 61 runs, and this in 5. Each choice takes 0.1 to 0.3 ms, paid from the polygons of decision 6.
+13. **Walkers move before `physics3d::step`,** which sweeps their kinematic bodies through the crates. Tried: a cube of
+    100 kg or 5 t thrown at 12 m/s stops at him. Spawn tuples go to eight parts, as the guard fills six.
+14. **What gives way is counted in people, never in milliseconds:** first the steering of those beyond the 400 nearest a
+    player, then looks (64 a tick, two rays of 4 to 13 µs each), new ways, new ground. Never your rules, nor the walls.
+
+    | A tick, whole town: median | 200 | 2,000 | 10,000 |
+    |---|---|---|---|
+    | Part 3 with everyone in full, Mac; V8 | 0.33; 0.37 ms | 3.2; 3.8 ms | 17; 22 ms |
+    | Part 3 with 400 in full, Mac; V8 | the same | 0.8; 0.97 ms | 1.8; 2.2 ms |
+    | The built step, parts 1 to 3 with 400 in full, Mac; Chrome | 0.40; 0.50 ms | 3.0; 4.2 ms | 15; 20 ms |
+
+    Beside part 3 the built step looks up everybody's polygon and tree and writes him back, near or far. New ways can
+    add 1 ms, a changed wall 5. Part 4 is not in it.
+    The price of 400: of 2,000 pressing on one spot 541 stood 5 cm or more into a neighbour, and 10 with all in full.
+15. **Four sorts of ground a scene,** by collider size and `on`; sizes within a tenth share one, and a crouch keeps its
+    own. 2D lays its level flat and shares all but heights and eyes.
+
+## Slices
+
+Slices 1, "Somebody finds the way", and 2, "A square of two hundred", are built. `tests/walkers3d-sdk` is their proof:
+a house whose one visitor is barred again and again, the square, and the town that costs are measured on. So are 3, "A
+guard who looks and listens", and 4, `thrum new night --template stealth`, whose ladder waits for slice 7. Their proof
+is the chapter's own guard, which the engine's tests play in the cloister, and the template's tests.
+[Doors](../../../book/doors.md) of slice 7 are built too. A doorway is a gate whose number its ground keeps, a door that
+somebody found shut is walled up for him alone, and his way is then found on that ground. Six guards in the example's
+manor are their proof.
+
+5. **A herd.** `Choice`, `take_place`, `wander`, `flee`, `keeps_with`. *Proof:* twenty deer and three marks for ten
+   minutes: each grazes three quarters of the time and drinks, never two at a mark, and they are together again within a
+   minute of each fright. In the yard of decision 12 none that has a way out runs past the danger.
+6. **2D.** *Proof:* 2,000 in `top-down` go round two walls at the 3D cost, and so does a copy of the outside swarm game.
+7. **Cover, `crouching`, lifts, ladders, leaps, `follow`.** *Proof:* a friend follows through a door, round a
+   pushed crate, up a ladder, over a gap and onto a lift. Five soldiers, two of them behind walls of 1 m, show a player
+   who walks neither eyes nor middle from cover, and each takes his turns. Finish `stealth`.
+8. **One set of parts.** Move `tests/v1-game`'s wildlife over, delete what decisions 7 and 14 replaced, and rewrite
+   both designs. *Proof:* `./dev check` and the wildlife's visual round pass.
+
+## Still open
+
+- **For the owner: may the routines and the day clock go?** They should: 13,000 lines, for characters who live through a
+  day unseen, which only the scenes `herd-3d` and `npc-run` use. Slice 8 would delete them and both scenes. If a town
+  that lives while you are away is wanted soon, they stay. No slice waits for this.
+- **Bare tiles.** A quarter of the flat town's tiles are only floor and take a fifth of its time. Give each one polygon.
+- **Another door** when a player fills this one: a price for the polygon he stands in. **Hearing round
+  corners:** noise goes through walls, the way there would be fairer. **Cover** from several enemies, and how
+  many places are worth a ray: slice 7 starts with 16.
+- **Water too deep to wade** should cut the ground once [lakes](world.md) land. **Fliers** have no ground: steer them
+  and leave the moving to a rule. **Finding ladders unasked** waits until somebody tires of placing them.

@@ -1,0 +1,296 @@
+[workspace]
+members = [
+    "crates/thrum-game",
+    "crates/thrum-game/named",
+    "crates/thrum-bench",
+    "crates/thrum-build-id",
+    "crates/thrum-derive",
+    "crates/thrum-test-support",
+    "crates/thrum-fixtures",
+    "crates/thrum-core",
+    "crates/thrum-asset",
+    "crates/thrum-animation",
+    "crates/thrum-audio",
+    "crates/thrum-audio-format",
+    "crates/thrum-app",
+    "crates/thrum-app/web",
+    "crates/thrum-asset-gpu",
+    "crates/thrum-controls",
+    "crates/thrum-link",
+    "crates/thrum-cook",
+    "crates/thrum-lightbake",
+    "crates/thrum-network",
+    "crates/thrum-transport",
+    "crates/thrum-matches",
+    "crates/thrum-hearing",
+    "crates/thrum-playtest",
+    "crates/thrum-review",
+    "crates/thrum-render",
+    "crates/thrum-ui",
+    "crates/thrum-sea-model",
+    "crates/thrum-scenery",
+    "crates/thrum-sea",
+    "crates/thrum-water-model",
+    "crates/thrum-river-model",
+    "crates/thrum-rain-model",
+    "crates/thrum-cloud-model",
+    "crates/thrum-clouds",
+    "tests/link-proof",
+    "examples/starter",
+    "tests/release-page",
+    "examples/lighthouse",
+    "tests/mirror",
+    "tests/lighting",
+    "tests/cooked-cliff",
+    "tests/cooked-basin",
+    "tests/contact-grove",
+    "tests/cooked-scroll",
+    "tests/clearing",
+    "examples/stones",
+    "tests/v1-game",
+    "tests/v1-game-ios",
+    "tools/xtask",
+    "tools/dev-features",
+    "crates/thrum-cli",
+    "crates/thrum-cli/templates",
+    "crates/thrum-sim2d",
+    "crates/thrum-sim3d",
+    "crates/thrum-land",
+    "crates/thrum-land-gpu",
+    "crates/thrum-deformables",
+    "crates/thrum-dynamics3d",
+    "crates/thrum-nav",
+    "crates/thrum-nav-fixtures",
+    "crates/thrum-npc",
+    "tests/herd-3d",
+    "tests/npc-run",
+    "tests/sim3d-run",
+    "tests/deformables-run",
+    "tests/dynamics3d-run",
+    "tests/nav-run",
+    "tests/walk-3d",
+    "tests/crowd-2d",
+    "tests/bodies-2d",
+    "tests/bodies-2d-run",
+    "tests/crowd-sdk",
+    "tests/bodies-sdk",
+    "tests/bodies-sdk-run",
+    "tests/bodies3d-sdk",
+    "tests/bodies3d-sdk-run",
+    "tests/walkers3d-sdk",
+    "tests/walkers3d-sdk-run",
+    "tests/course-3d",
+    "tests/course-3d-run",
+    "examples/skylark",
+    "examples/rockfall",
+    "examples/horde-sweep",
+    "examples/night-street",
+    "examples/lamplight",
+    "examples/gunsmoke",
+    "examples/dale",
+    "examples/meadow",
+    "examples/woods",
+    "examples/valley",
+    "examples/town",
+    "tests/helm-course",
+    "tests/crowd-sdk-run",
+    "tests/crowd-2d-run",
+    "tests/crowd-2d-view",
+    "tests/crowd-2d-status",
+    "tests/crowd-2d-status-ios",
+    "crates/thrum-water",
+    "tests/water",
+    "tests/match-proof",
+    "tests/trek-3d",
+    "tests/trek-routes",
+    "tests/valley-walk-3d",
+    "crates/thrum-nav-overlay",
+]
+default-members = ["crates/thrum-core"]
+resolver = "3"
+
+# Everything that is built here while the engine is being made: programs, tests and lints. They share one profile,
+# because Cargo compiles a crate again for each. Those programs are compiled far more often than most tests need speed.
+# Debug assertions and overflow checks stay on at every level, so no test changes meaning with it.
+[profile.dev]
+opt-level = 1
+# Backtraces and profilers need file and line only. Full debug information costs a tenth more processor time and
+# half as much disk again (23 December 2026). For a debugger that shows variables, build with
+# CARGO_PROFILE_DEV_DEBUG=full.
+debug = "line-tables-only"
+# Optimising across each crate's parts costs a quarter more to compile, and no test ran faster for it.
+lto = "off"
+
+# What macros and build scripts are compiled with anyway. Said here, it keeps them apart from what goes into a program.
+# Otherwise a library that both use, such as `unicode-ident`, takes the program's `lto`, and then every macro is compiled
+# for the lint and again for the tests: 97 processor-seconds in a new build folder (25 December 2026).
+[profile.dev.build-override]
+codegen-units = 16
+
+# `cargo test` uses this one. Nothing may be set here, or its crates are compiled apart from those of `cargo build`.
+[profile.test]
+
+[profile.dev.package]
+# Other people's crates are compiled once. Rust 1.99 and 1.100 for the Mac ship a strip tool that cannot start. Cargo
+# runs it on every build script it compiles without debug info, and each run printed a warning and left a crash report.
+"*" = { opt-level = 3, strip = "none" }
+# The large crates that an edit to the renderer or the SDK compiles again, each several times. Unoptimised, the SDK's
+# unit tests take 13 processor-seconds to compile instead of 71, and every test program after a renderer edit takes
+# 44 s instead of 117 (M3 Max, 23 December 2026).
+thrum-app.opt-level = 0
+thrum-asset-gpu.opt-level = 0
+thrum-cli.opt-level = 0
+thrum-game.opt-level = 0
+thrum-render.opt-level = 0
+v1-game.opt-level = 0
+xtask.opt-level = 0
+# Tests that sum or march millions of cells.
+thrum-rain-model.opt-level = 2
+thrum-river-model.opt-level = 3
+thrum-sea-model.opt-level = 2
+thrum-water-model.opt-level = 2
+# A tile of ground takes a function of a dozen octaves at 4,225 points.
+thrum-land.opt-level = 3
+thrum-land-gpu.opt-level = 3
+
+[profile.release.package."*"]
+strip = "none"
+
+# This repository's own macros and build scripts, which the setting for other people's crates leaves out.
+[profile.release.build-override]
+strip = "none"
+
+# `./dev slow long-tests` simulates minutes at a time, so its programs are as fast as a shipped game's. Overflow checks stay
+# on. Debug assertions stay off, because the flights over the field choose their length by them.
+[profile.long-tests]
+inherits = "release"
+overflow-checks = true
+
+# The engine as a game gets it, which `crates/thrum-engine/build.rs` compiles once for every game on a computer. While a
+# game is being made it is optimised, so that only the game's own code runs slowly, and it still checks itself.
+# At level 2 a crate does not hand on the generic code it compiled. Then a new game compiles 8,000 functions at each
+# save where it compiles 3,400 with "s", which costs a saved rule 0.2 s (M3 Max, 24 December 2026).
+# It takes nothing from `dev`, whose levels are chosen for the engine's own tests.
+[profile.game-dev]
+inherits = "release"
+opt-level = "s"
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+incremental = true
+
+[profile.game-dev.package."*"]
+opt-level = 3
+debug = false
+# A debug `objc2` compares the type signature of every Metal call, which is most of a 3D frame's time.
+debug-assertions = false
+overflow-checks = false
+strip = "none"
+
+# They make a million heights for a new valley and choose its squares for ten Sun maps, in the picture's own time.
+[profile.game-dev.package.thrum-land]
+opt-level = 3
+[profile.game-dev.package.thrum-land-gpu]
+opt-level = 3
+
+# Its assertions search again for every pair of shapes that a cheap test found apart, to show that the test was right.
+# The tests ask that. In a game it made the worst tick of 24 people who fall 16.8 ms. Now it is 4.2 ms, as in a shipped
+# game (M3 Max, 25 December 2026).
+[profile.game-dev.package.thrum-sim3d]
+opt-level = 3
+debug-assertions = false
+[profile.game-dev.package.thrum-dynamics3d]
+opt-level = 3
+
+# Every save of a page links the engine and binds it again, so there it is small.
+[profile.game-dev-web]
+inherits = "game-dev"
+opt-level = "s"
+debug = false
+
+[profile.game-dev-web.package."*"]
+opt-level = "s"
+debug = false
+debug-assertions = false
+overflow-checks = false
+strip = "none"
+
+[profile.game-dev-web.package.thrum-land]
+opt-level = 3
+[profile.game-dev-web.package.thrum-land-gpu]
+opt-level = 3
+
+# The engine in a game that is sent to players.
+[profile.game-ship]
+inherits = "release"
+
+# The engine's own macros, which the setting for other people's crates leaves out.
+[profile.game-ship.build-override]
+strip = "none"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.99.1"
+publish = false
+
+# `./dev check` denies every warning. Thresholds and test allowances live in clippy.toml.
+# Suppress a lint only with `#[expect(lint, reason = "...")]` on the narrowest item;
+# `#[allow]` is rejected and an unfulfilled expectation fails the check.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+# Public API stays narrow: `pub` only where the item is actually exported.
+unreachable_pub = "warn"
+let_underscore_drop = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+# Set by the export of a game that has no 3D scene (crates/thrum-render/src/solid.rs).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(thrum_flat)"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Pedantic exceptions. Each is noise for this codebase rather than a defect signal.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+similar_names = "allow"
+doc_markdown = "allow"
+cast_precision_loss = "allow"
+many_single_char_names = "allow"
+# Size gates are generous backstops, not targets (threshold in clippy.toml; file sizes in
+# scripts/repo_check.py). An argument count can force needless parameter structs.
+too_many_lines = "warn"
+too_many_arguments = "allow"
+# Suppression discipline.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# Unfinished or debugging code.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+# Runtime failure discipline: return `Result` or state the invariant with `expect`.
+unwrap_used = "warn"
+mem_forget = "warn"
+lossy_float_literal = "warn"
+# Ownership clarity: reference-count bumps must read as cheap `Arc::clone(&x)`.
+clone_on_ref_ptr = "warn"
+rc_buffer = "warn"
+rc_mutex = "warn"
+# Unsafe is denied by default; any approved exception documents every block.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+# One module layout: `foo.rs` plus `foo/`, never `foo/mod.rs`.
+mod_module_files = "warn"
+
+[patch.crates-io]
+wgpu = { path = "vendor/wgpu-30.0.1" }
+wgpu-hal = { path = "vendor/wgpu-hal-30.0.1" }
+wgpu-core = { path = "vendor/wgpu-core-30.0.1" }
+raw-window-metal = { path = "vendor/raw-window-metal-1.1.0" }

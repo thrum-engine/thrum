@@ -1,0 +1,127 @@
+{
+  "schema": "thrum.forest_herd_pins.v1",
+  "licence": "MIT",
+  "targets": {
+    "mac-metal": "571b259f77bcf7afe5969a0d2b06607341cd0264cb78384f4035b0fc1ac7b8c0",
+    "chrome-webgpu": "571b259f77bcf7afe5969a0d2b06607341cd0264cb78384f4035b0fc1ac7b8c0"
+  },
+  "tools": {
+    "blender": "5.2.3 LTS",
+    "blender_hash": "e13b728c6880",
+    "python": "3.13.13",
+    "numpy": "2.3.4",
+    "deer": {
+      "vertices": 111475,
+      "triangles": 60952
+    },
+    "hind": {
+      "vertices": 109381,
+      "triangles": 58336
+    },
+    "hawk": {
+      "vertices": 25175,
+      "triangles": 29564
+    }
+  },
+  "products": {
+    "herd/deer/skeleton": {
+      "hash": "981d099546da5ad2193c36b5cfab2c9f3f4891f4796a3a4dc1bc21493f81cbce",
+      "bytes": 4468,
+      "kind": 8,
+      "file_sha256": "6f9c8ac74dc2443e3976502faa8c181a16c554fcdbf0ae142346e539a88cf696"
+    },
+    "herd/deer/skin": {
+      "hash": "162ed2c567dacbb8ba14c48f43f546a7af3fb06eac9cb6ece62a46a6410dead2",
+      "bytes": 7866080,
+      "kind": 9,
+      "file_sha256": "d52d45469042e5901274a61694f9ace4fad8da7faf784ed4221b3864704616c0"
+    },
+    "herd/deer/clip": {
+      "hash": "46a57ee6845e0127272b4143a768f30a48ef09e41e7ad72dae42f6a3670cd53e",
+      "bytes": 327680,
+      "kind": 10,
+      "file_sha256": "d3c6c97d75c0c43adbc865353ad098352c703ce6db3d3cf87781f36fd9f06528"
+    },
+    "herd/deer/locomotion": {
+      "hash": "bbe9927bf62c03af5e15fd6646efe6313316b4b5e5ca0eb8ea33e146499d0dd0",
+      "bytes": 6371200,
+      "kind": 11,
+      "file_sha256": "1f6a985bc6394971180aeb593db67c15736250cb68195af4116add6622d79092"
+    },
+    "herd/deer-coat": {
+      "hash": "d3c528ed1ec4eccb610966d37a533934478ff903001e100988b64e951dccc208",
+      "bytes": 22370080,
+      "kind": 2,
+      "file_sha256": "d3a3702df0277704c2da42a188e268dcb7d95e2c42f0df79b992189570da4694"
+    },
+    "herd/hind/skeleton": {
+      "hash": "981d099546da5ad2193c36b5cfab2c9f3f4891f4796a3a4dc1bc21493f81cbce",
+      "bytes": 4468,
+      "kind": 8,
+      "file_sha256": "6f9c8ac74dc2443e3976502faa8c181a16c554fcdbf0ae142346e539a88cf696"
+    },
+    "herd/hind/skin": {
+      "hash": "87c42c59395326de7cbc204278b21c934301ed9bdf85c310e02ea07f749c445c",
+      "bytes": 7700672,
+      "kind": 9,
+      "file_sha256": "71af766fa2144442e3dc5df87d12dc00403eb2f46fd999ae26628ccc132b4393"
+    },
+    "herd/hind/clip": {
+      "hash": "46a57ee6845e0127272b4143a768f30a48ef09e41e7ad72dae42f6a3670cd53e",
+      "bytes": 327680,
+      "kind": 10,
+      "file_sha256": "d3c6c97d75c0c43adbc865353ad098352c703ce6db3d3cf87781f36fd9f06528"
+    },
+    "herd/hind-coat": {
+      "hash": "959f43613871903ed76755fb3d2cca4a9e09843ebbe9fa40e850fee9dcf511fa",
+      "bytes": 22370080,
+      "kind": 2,
+      "file_sha256": "bff12ddd2e37c472fe88bc6a38d675d49c75c1166040abac51755d627984a7c2"
+    },
+    "herd/hawk/skeleton": {
+      "hash": "9848a673e037ef468cc088a344ab2308a83d19fede404cc214b9dcef961a076d",
+      "bytes": 11188,
+      "kind": 8,
+      "file_sha256": "f2530e3186dd9c9568525bd03923cde70daf2580dca7038db73c8069506a2126"
+    },
+    "herd/hawk/skin": {
+      "hash": "0b43765bf2aff37c323895f03b3455e9f06533e680b12e24841e3e6219b6a150",
+      "bytes": 1966224,
+      "kind": 9,
+      "file_sha256": "127e76fccd95b787f86629f8c7bc4ff20a1a726f2ec069e01fdeeeb512f278d8"
+    },
+    "herd/hawk/clip": {
+      "hash": "a26cb4b544265181050abedd9d1bf7dd7fd4ef4442bcada362e015e620270903",
+      "bytes": 1251680,
+      "kind": 10,
+      "file_sha256": "2792c60531333641945c153b14309469e1c66d750015cd7a40dd07c037f1beda"
+    },
+    "herd/hawk/locomotion": {
+      "hash": "cfe9b09a9c12e74ff26aef0c3c27deaab332489c81e56c3df56d99b89342a6b9",
+      "bytes": 8233664,
+      "kind": 11,
+      "file_sha256": "2fd5696a07c9954935696c25956c7e395e73d6de73d3d86295d6ee8b02282e75"
+    },
+    "herd/hawk-coat": {
+      "hash": "a743c4f16d2cb86c33d33b339b1fe2680994666fe7aa58132c04104257c7fd22",
+      "bytes": 22370080,
+      "kind": 2,
+      "file_sha256": "d39044ee60f57d08608e1c4ebeed1e110dff5f49c2bddb24c66b9bb0877640ce"
+    }
+  },
+  "sources": {
+    "herd.json": "c5d6324d3e6fc2ccc8085ea48f2cb5fa75f56d0b2a0b8b77ed13e2823a742c96",
+    "rig.py": "a789620085db710b3f33925c048474a5e10ba865c8c479954cd081a12dc57e64",
+    "deer_motion.py": "0a2e8f934c7dd3000e8344154bb51d18b346f4f1c4cc740450a4826ac2d22075",
+    "hawk_motion.py": "44aa2dbd81f1fd07443acff7cc5dc5f7a274b4fdedf69b2e53028958a75400dd",
+    "sculpt.py": "68c873706bafaa325cf51cdf2490512587bd9ff8ebc8932647d38959565d51f9",
+    "form.py": "f0c3e398977a6cb34fe187bca288d8d47a9f69613ef7d1e534535a278f55615f",
+    "deer_form.py": "944937338dac08ef47d4e55d63db5f21289e0488f8974ed2e1a53cb3ebd079e3",
+    "deer_skin.py": "dbebabd511e99ed21b41a6a275b29d4b9c742a2dbf3ddc426a417889c132ee9d",
+    "hawk_skin.py": "a58a8e82167d77bfb9569e9bf510def991361dbb5dcf161a76e2a054ededcbc3",
+    "glade.py": "65e53efc2b497ea5d6a7a2641fa67aae2663a96975046caa723f87604be8988b",
+    "build_herd.py": "7d21de7e1c79fee22e7c09ad66b21b334647cb1bd6950c5c784ff511122af332",
+    "verify_herd.py": "ff8974945fd3b533b6d4edadb4167d2672f0f46b055cbef53ec7b0d2df2da4aa",
+    "restore.py": "4b8fabb089abbee719afbf01d73609009e61df4b20bc85a8d6de2b956c2b7ce6"
+  }
+}

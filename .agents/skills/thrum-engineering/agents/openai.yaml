@@ -1,0 +1,4 @@
+interface:
+  display_name: "Thrum Engineering"
+  short_description: "Where Thrum's code lives, its adopted patterns, and its engine rules"
+  default_prompt: "Use $thrum-engineering for this Thrum work."

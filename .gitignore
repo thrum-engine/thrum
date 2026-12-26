@@ -1,0 +1,44 @@
+# Rust build products. Keep Cargo.lock for reproducible engine builds.
+**/target/
+# `target` is a link to this folder on a Mac (scripts/build_folder.py).
+/target
+/target.noindex/
+*.profraw
+*.profdata
+
+# Owned scratch experiments and bulk generated output.
+/tmp/
+
+# Records of runs, by module. They stay on the computer that made them.
+/.evidence/
+
+# Local Python tooling and environments.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Editor, IDE and operating-system state.
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Platform build caches and machine-specific configuration, not project source.
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.gradle/
+local.properties
+
+# Local secrets and environment overrides. Commit sample files explicitly.
+.env
+.env.*
+!.env.example

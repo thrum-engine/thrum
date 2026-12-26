@@ -1,0 +1,1102 @@
+# Register real packages and direct workspace dependencies here when introducing them.
+# Module design responsibilities are not a prescription for one crate each.
+[boundaries]
+proving_ground = "v1-game"
+
+[published_manifests]
+roots = ["thrum-game", "thrum-cli"]
+changelog = "crates/thrum-game/CHANGELOG.md"
+
+[published_manifests.exact_exceptions]
+wgpu = "The engine and optional patched backend are built against this wgpu release."
+wgpu-core = "The retained Metal cache patch applies to this exact wgpu release."
+wgpu-hal = "The retained Metal patches apply to this exact wgpu release."
+
+[packages.thrum-test-support]
+manifest = "crates/thrum-test-support/Cargo.toml"
+test_role = "support"
+allowed_workspace_dependencies = ["thrum-render"]
+
+[packages.thrum-audio]
+manifest = "crates/thrum-audio/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-audio-format", "thrum-test-support"]
+
+[packages.thrum-audio-format]
+manifest = "crates/thrum-audio-format/Cargo.toml"
+allowed_workspace_dependencies = []
+
+[packages.thrum-bench]
+manifest = "crates/thrum-bench/Cargo.toml"
+# Benchmark records, stage-partition arithmetic and grouped distribution reporting; CPU-only, no engine dependencies.
+allowed_workspace_dependencies = []
+
+[packages.thrum-build-id]
+manifest = "crates/thrum-build-id/Cargo.toml"
+allowed_workspace_dependencies = []
+
+[packages.thrum-core]
+manifest = "crates/thrum-core/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-test-support"]
+
+[packages.thrum-game]
+manifest = "crates/thrum-game/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-audio", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-derive", "thrum-dynamics3d", "thrum-hearing", "thrum-land", "thrum-land-gpu", "thrum-link", "thrum-named", "thrum-nav", "thrum-nav-overlay", "thrum-network", "thrum-npc", "thrum-playtest", "thrum-render", "thrum-scenery", "thrum-sea-model", "thrum-sim2d", "thrum-sim3d", "thrum-test-support", "thrum-transport", "thrum-ui", "thrum-water", "thrum-water-model"]
+
+[packages.thrum-named]
+manifest = "crates/thrum-game/named/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.thrum-derive]
+manifest = "crates/thrum-derive/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id"]
+
+[packages.thrum-sim2d]
+manifest = "crates/thrum-sim2d/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-core", "thrum-test-support"]
+profile_base = true
+profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.rs", environment_declaration = 'pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");', build_dependency = "thrum-build-id", dev_dependency = "thrum-test-support", reason = "The build script, env! declaration and build dependency fingerprint the crate for match identity. The dev dependency supplies the test-only counting allocator." }
+
+[packages.thrum-sim3d]
+manifest = "crates/thrum-sim3d/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-core"]
+profile_base = true
+profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.rs", environment_declaration = 'pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");', build_dependency = "thrum-build-id", reason = "The build script, env! declaration and build dependency fingerprint the crate for match identity." }
+
+[packages.thrum-land]
+manifest = "crates/thrum-land/Cargo.toml"
+# The ground as numbers: noise, heights and soils by tiles, and what a picture of them is painted from; no GPU.
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-core"]
+
+[packages.thrum-scenery]
+manifest = "crates/thrum-scenery/Cargo.toml"
+# What the rules of a game know of its model files, as the cook writes it and the engine reads it; no dependencies.
+allowed_workspace_dependencies = []
+
+[packages.thrum-land-gpu]
+manifest = "crates/thrum-land-gpu/Cargo.toml"
+# The picture of thrum-land on the scene contribution seam; thrum-core and thrum-test-support only for tests.
+allowed_workspace_dependencies = ["thrum-asset", "thrum-core", "thrum-land", "thrum-render", "thrum-test-support"]
+
+[packages.thrum-deformables]
+manifest = "crates/thrum-deformables/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d"]
+
+[packages.thrum-dynamics3d]
+manifest = "crates/thrum-dynamics3d/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-core", "thrum-sim3d"]
+profile_base = true
+profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.rs", environment_declaration = 'pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");', build_dependency = "thrum-build-id", reason = "The build script, env! declaration and build dependency fingerprint the crate for match identity." }
+
+[packages.thrum-npc]
+manifest = "crates/thrum-npc/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim2d", "thrum-sim3d"]
+
+[packages.herd-3d]
+manifest = "tests/herd-3d/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-npc"]
+
+[packages.npc-run]
+manifest = "tests/npc-run/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-npc", "herd-3d"]
+
+[packages.thrum-nav]
+manifest = "crates/thrum-nav/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-nav-fixtures"]
+
+[packages.thrum-nav-fixtures]
+manifest = "crates/thrum-nav-fixtures/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-nav"]
+
+[packages.thrum-nav-overlay]
+manifest = "crates/thrum-nav-overlay/Cargo.toml"
+# The navigation overlay's one late scene pass, the only renderer of thrum-nav's overlay geometry.
+# thrum-core and thrum-sim3d for the solid shapes' numbers; thrum-test-support only for tests.
+allowed_workspace_dependencies = ["thrum-nav", "thrum-render", "thrum-core", "thrum-sim3d", "thrum-test-support"]
+
+[packages.nav-run]
+manifest = "tests/nav-run/Cargo.toml"
+# thrum-asset reads the stored trek's cooked store; thrum-cook (Mac only) cooks it with the nav cook.
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-nav", "thrum-nav-fixtures", "trek-3d", "trek-routes", "thrum-asset", "thrum-cook"]
+
+[packages.trek-3d]
+manifest = "tests/trek-3d/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-nav", "thrum-nav-fixtures"]
+
+[packages.trek-routes]
+manifest = "tests/trek-routes/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-nav", "thrum-nav-fixtures"]
+
+[packages.valley-walk-3d]
+manifest = "tests/valley-walk-3d/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-nav"]
+
+[packages.sim3d-run]
+manifest = "tests/sim3d-run/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-test-support", "walk-3d"]
+
+[packages.deformables-run]
+manifest = "tests/deformables-run/Cargo.toml"
+# thrum-animation and thrum-asset only to time the pose of a body that wears a cloak.
+allowed_workspace_dependencies = ["thrum-animation", "thrum-asset", "thrum-core", "thrum-sim3d", "thrum-deformables"]
+
+[packages.dynamics3d-run]
+manifest = "tests/dynamics3d-run/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d", "thrum-dynamics3d"]
+
+[packages.walk-3d]
+manifest = "tests/walk-3d/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim3d"]
+
+[packages.crowd-2d]
+manifest = "tests/crowd-2d/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim2d"]
+
+[packages.crowd-2d.conformance]
+runner = "crowd-2d-run"
+sizes = [[2000, 3600], [5000, 3600], [10000, 36000]]
+vectors = "crates/thrum-core/src/profile/vectors.json"
+witnesses = ["reused", "hits", "rewinds", "changed_rewinds"]
+traces = [
+    { name = "crowd", retained = "tests/crowd-2d/retained/crowd.txt", variant = false, witnesses = [] },
+    { name = "mixed", retained = "tests/crowd-2d/retained/mixed.txt", variant = true, witnesses = ["oversize", "capsule_hits", "swept_only_hits"] },
+]
+
+[packages.crowd-2d.conformance.control]
+name = "platform-sine"
+bodies = 2000
+ticks = 240
+
+[packages.bodies-2d]
+manifest = "tests/bodies-2d/Cargo.toml"
+rule_package = true
+allowed_workspace_dependencies = ["thrum-core", "thrum-sim2d"]
+
+[packages.bodies-2d.conformance]
+runner = "bodies-2d-run"
+sizes = [[300, 2000]]
+wire = false
+witnesses = ["rewinds", "changed_rewinds", "poured", "begins", "presses", "ends", "pushes", "strikes", "hardest"]
+traces = [
+    { name = "bodies", retained = "tests/bodies-2d/retained/bodies.txt", variant = false, witnesses = [] },
+    { name = "piles", retained = "tests/bodies-2d/retained/piles.txt", variant = true, witnesses = ["capsule_contacts", "polygon_contacts", "fast_contacts", "slept"] },
+]
+
+[packages.bodies-2d-run]
+manifest = "tests/bodies-2d-run/Cargo.toml"
+allowed_workspace_dependencies = ["bodies-2d"]
+
+[packages.rockfall]
+manifest = "examples/rockfall/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.horde-sweep]
+manifest = "examples/horde-sweep/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.night-street]
+manifest = "examples/night-street/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.lamplight]
+manifest = "examples/lamplight/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.gunsmoke]
+manifest = "examples/gunsmoke/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.dale]
+manifest = "examples/dale/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.meadow]
+manifest = "examples/meadow/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.woods]
+manifest = "examples/woods/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.valley]
+manifest = "examples/valley/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.town]
+manifest = "examples/town/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.helm-course]
+manifest = "tests/helm-course/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.skylark]
+manifest = "examples/skylark/Cargo.toml"
+rule_package = true
+rules_module = true
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.thrum-templates]
+manifest = "crates/thrum-cli/templates/Cargo.toml"
+allowed_workspace_dependencies = ["gunsmoke", "lamplight", "thrum-game"]
+
+[packages.crowd-sdk]
+manifest = "tests/crowd-sdk/Cargo.toml"
+rule_package = true
+rules_module = true
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.crowd-sdk.conformance]
+runner = "crowd-sdk-run"
+sizes = [[64, 40], [10000, 120]]
+wire = false
+witnesses = ["up_mm", "down_mm", "left_mm", "right_mm", "hits", "deaths", "same_tick_gems", "respawns", "rotation_degrees", "refusals", "rewinds"]
+exact_witnesses = { prefabs = 5 }
+traces = [
+    { name = "crowd", retained = "tests/crowd-sdk/retained/crowd.txt", variant = false, witnesses = [] },
+]
+
+[packages.bodies-sdk]
+manifest = "tests/bodies-sdk/Cargo.toml"
+rule_package = true
+rules_module = true
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.bodies-sdk.conformance]
+runner = "bodies-sdk-run"
+sizes = [[300, 2000]]
+wire = false
+witnesses = ["contacts_begun", "contacts_pressed", "shattered", "push_ticks", "lift_ticks", "slept", "woken", "changed_rewinds"]
+traces = [
+    { name = "bodies", retained = "tests/bodies-sdk/retained/bodies.txt", variant = false, witnesses = [] },
+]
+
+[packages.bodies-sdk-run]
+manifest = "tests/bodies-sdk-run/Cargo.toml"
+allowed_workspace_dependencies = ["bodies-sdk"]
+implicit_dependencies = { wasm-bindgen = "the bodies runner's wasm_bindgen export" }
+
+[packages.bodies3d-sdk]
+manifest = "tests/bodies3d-sdk/Cargo.toml"
+rule_package = true
+rules_module = true
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.bodies3d-sdk.conformance]
+runner = "bodies3d-sdk-run"
+sizes = [[60, 1200]]
+wire = false
+witnesses = ["contacts_begun", "contacts_pressed", "entered", "push_ticks", "lift_ticks", "ride_ticks", "slept", "woken", "changed_rewinds"]
+traces = [
+    { name = "yard", retained = "tests/bodies3d-sdk/retained/yard.txt", variant = false, witnesses = [] },
+]
+
+[packages.bodies3d-sdk-run]
+manifest = "tests/bodies3d-sdk-run/Cargo.toml"
+allowed_workspace_dependencies = ["bodies3d-sdk"]
+implicit_dependencies = { wasm-bindgen = "the yard runner's wasm_bindgen export" }
+
+[packages.walkers3d-sdk]
+manifest = "tests/walkers3d-sdk/Cargo.toml"
+rule_package = true
+rules_module = true
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.walkers3d-sdk.conformance]
+runner = "walkers3d-sdk-run"
+# One visitor in the house for half an hour, six guards behind fourteen doors and 200 people in the square for ten
+# minutes, and 1,000 in the town.
+sizes = [[1, 108000], [6, 36000], [200, 36000], [1000, 600]]
+wire = false
+witnesses = ["replays", "rewinds"]
+traces = [
+    { name = "walkers", retained = "tests/walkers3d-sdk/retained/walkers.txt", variant = false, witnesses = [] },
+]
+
+[packages.walkers3d-sdk-run]
+manifest = "tests/walkers3d-sdk-run/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game", "walkers3d-sdk"]
+implicit_dependencies = { wasm-bindgen = "the walkers runner's wasm_bindgen export" }
+
+[packages.course-3d]
+manifest = "tests/course-3d/Cargo.toml"
+rule_package = true
+rules_module = true
+allowed_workspace_dependencies = ["thrum-game"]
+
+[packages.course-3d.conformance]
+runner = "course-3d-run"
+sizes = [[24, 1200], [200, 600]]
+wire = false
+witnesses = ["floors", "walls", "ceilings", "climbs", "jumps", "carried", "hills", "high", "sheltered", "inside_room", "gate_moves", "barred", "changed_rewinds"]
+traces = [
+    { name = "course", retained = "tests/course-3d/retained/course.txt", variant = false, witnesses = ["floors", "walls", "ceilings", "climbs", "jumps", "carried", "hills", "high", "sheltered", "inside_room", "gate_moves", "barred", "changed_rewinds"] },
+]
+
+[packages.course-3d-run]
+manifest = "tests/course-3d-run/Cargo.toml"
+allowed_workspace_dependencies = ["course-3d", "thrum-game", "thrum-test-support"]
+implicit_dependencies = { wasm-bindgen = "the course runner's wasm_bindgen export" }
+
+[packages.crowd-sdk-run]
+manifest = "tests/crowd-sdk-run/Cargo.toml"
+allowed_workspace_dependencies = ["crowd-sdk", "crowd-2d", "thrum-game", "thrum-test-support"]
+implicit_dependencies = { wasm-bindgen = "the crowd runner's wasm_bindgen export" }
+
+[packages.crowd-2d-view]
+manifest = "tests/crowd-2d-view/Cargo.toml"
+allowed_workspace_dependencies = ["crowd-2d", "thrum-app", "thrum-controls", "thrum-core", "thrum-render"]
+implicit_dependencies = { wasm-bindgen-futures = "async wasm_bindgen exports use wasm_bindgen_futures" }
+
+[packages.crowd-2d-status]
+manifest = "tests/crowd-2d-status/Cargo.toml"
+allowed_workspace_dependencies = ["crowd-2d-view", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-controls", "thrum-core", "thrum-render", "thrum-ui"]
+implicit_dependencies = { wasm-bindgen-futures = "the Crowd page's async wasm_bindgen export" }
+
+[packages.crowd-2d-status-ios]
+manifest = "tests/crowd-2d-status-ios/Cargo.toml"
+allowed_workspace_dependencies = ["crowd-2d-status", "thrum-app"]
+
+[packages.crowd-2d-run]
+manifest = "tests/crowd-2d-run/Cargo.toml"
+allowed_workspace_dependencies = ["crowd-2d", "thrum-core", "thrum-network"]
+
+[packages.match-proof]
+manifest = "tests/match-proof/Cargo.toml"
+allowed_workspace_dependencies = ["crowd-2d", "crowd-2d-view", "thrum-app", "thrum-controls", "thrum-core", "thrum-network", "thrum-render", "thrum-transport"]
+implicit_dependencies = { wasm-bindgen-futures = "the windowed proof's async wasm_bindgen export" }
+
+[packages.thrum-sea-model]
+manifest = "crates/thrum-sea-model/Cargo.toml"
+# CPU spectrum and conformance oracle; no graphics or game dependencies.
+allowed_workspace_dependencies = []
+
+[packages.thrum-cloud-model]
+manifest = "crates/thrum-cloud-model/Cargo.toml"
+# Deterministic CPU weather authority and optics oracle, independent of graphics.
+# thrum-core is used only by the F1 pause and replay guard.
+allowed_workspace_dependencies = ["thrum-core"]
+
+[packages.thrum-sea]
+manifest = "crates/thrum-sea/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-sea-model", "thrum-render", "thrum-test-support", "thrum-water-model"]
+
+[packages.thrum-clouds]
+manifest = "crates/thrum-clouds/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-cloud-model", "thrum-render", "thrum-test-support", "thrum-core", "thrum-asset", "thrum-asset-gpu", "thrum-cook"]
+
+[packages.thrum-water-model]
+manifest = "crates/thrum-water-model/Cargo.toml"
+# CPU water map, wave composition and query oracle; no graphics dependencies.
+allowed_workspace_dependencies = ["thrum-sea-model", "thrum-fixtures"]
+
+[packages.thrum-water]
+manifest = "crates/thrum-water/Cargo.toml"
+# thrum-nav-overlay is a dev-dependency only: one case proves that every effect prepared in place leaves a scene its rays.
+allowed_workspace_dependencies = ["thrum-nav-overlay", "thrum-asset-gpu", "thrum-render", "thrum-sea", "thrum-sea-model", "thrum-water-model", "thrum-test-support", "thrum-core", "thrum-fixtures", "thrum-rain-model"]
+
+[packages.water-scene]
+manifest = "tests/water/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-bench", "thrum-cloud-model", "thrum-clouds", "thrum-app", "thrum-render", "thrum-water", "thrum-water-model", "thrum-rain-model", "thrum-sea-model", "thrum-test-support", "thrum-cook", "thrum-river-model", "thrum-sea", "thrum-fixtures"]
+
+[packages.thrum-river-model]
+manifest = "crates/thrum-river-model/Cargo.toml"
+# Steady river flow solver, its energy account and the river file's writer; CPU only, no graphics dependencies.
+# thrum-sea-model only as a test dependency, for the wave field the tests read the surface through.
+allowed_workspace_dependencies = ["thrum-sea-model", "thrum-water-model", "thrum-fixtures"]
+
+[packages.thrum-rain-model]
+manifest = "crates/thrum-rain-model/Cargo.toml"
+# CPU tree of hollows, fill step and account, canopy exposure and the rain state; no graphics dependencies.
+# The committed convective front supplies the spatial rain flux and drop velocity.
+# thrum-sea-model only as a test dependency, for the conformance harness's wave field.
+allowed_workspace_dependencies = ["thrum-cloud-model", "thrum-sea-model", "thrum-water-model"]
+
+[packages.thrum-controls]
+manifest = "crates/thrum-controls/Cargo.toml"
+# G6 typed demo controls: one model, AppKit and DOM views; no game schema, no I/O.
+allowed_workspace_dependencies = []
+
+[packages.thrum-link]
+manifest = "crates/thrum-link/Cargo.toml"
+# The development link's framing, shared by the SDK's `dev` feature and the shell's `dev-link`. No engine types;
+# a shipped build does not depend on it.
+allowed_workspace_dependencies = []
+
+[packages.thrum-app]
+manifest = "crates/thrum-app/Cargo.toml"
+# G6 native macOS shell: window, Metal device recipe, display link, render owner, pause,
+# `gamepad` (macOS): the first extended gamepad through GameController and its Core Haptics rumble,
+# linked as system frameworks with no added crate; engine `play` enables it.
+# device recovery, demo-control panel and frames report. G3b browser shell (`web`, wasm32
+# only): WebGPU canvas surface and device, loss gating and replacement, page clock and frame
+# step. Generic over a game's runtime; it names no game types and no content package. Its sky kit draws cooked meshes through
+# thrum-asset-gpu and the verified G5 browser client (the engine's shipping residency path), so a creator's scene needs no
+# status or store plumbing of its own.
+allowed_workspace_dependencies = ["thrum-asset", "thrum-asset-gpu", "thrum-controls", "thrum-core", "thrum-link", "thrum-render", "thrum-test-support", "thrum-ui"]
+
+[packages.thrum-asset]
+manifest = "crates/thrum-asset/Cargo.toml"
+# Runtime half of G5: shipping games read cooked products through this package only.
+allowed_workspace_dependencies = ["thrum-audio-format"]
+
+[packages.thrum-animation]
+manifest = "crates/thrum-animation/Cargo.toml"
+# ANIMATION's pose from committed motion. Reads cooked skeletons and locomotion sets; no GPU.
+# thrum-deformables moves the clothes a body wears, in thrum-core's and thrum-sim3d's numbers.
+# thrum-cook only for dev-dependencies (tests cooking the clearing's native human rig).
+allowed_workspace_dependencies = ["thrum-asset", "thrum-cook", "thrum-core", "thrum-deformables", "thrum-sim3d"]
+
+[packages.thrum-asset-gpu]
+manifest = "crates/thrum-asset-gpu/Cargo.toml"
+# Shipping GPU residency for cooked products, drawn through thrum-render's scene-contribution seam.
+allowed_workspace_dependencies = ["thrum-animation", "thrum-asset", "thrum-cook", "thrum-core", "thrum-render", "thrum-test-support"]
+
+[packages.thrum-app-web]
+manifest = "crates/thrum-app/web/Cargo.toml"
+# The release page's files, which `thrum-cook release-folder` carries so that it runs from any project's
+# folder. Text only, so that the cooker stays free of the app shell and its renderer.
+allowed_workspace_dependencies = ["thrum-controls"]
+
+[packages.thrum-cook]
+manifest = "crates/thrum-cook/Cargo.toml"
+# Authoring-only G5 cooker; no shipping package may depend on it.
+# The edit-to-visible test and bench host the shipping loader through engine APIs only.
+# thrum-nav for the nav cook (NAVIGATION mechanism 8); thrum-sim3d and thrum-nav-fixtures only for its tests.
+# thrum-audio only for its tests, which play a cooked track through AUDIO's buffer mix.
+# thrum-animation hangs a model's cloak on its idle and its gaits, as a game then does.
+allowed_workspace_dependencies = ["thrum-app-web", "thrum-animation", "thrum-asset", "thrum-asset-gpu", "thrum-audio", "thrum-core", "thrum-render", "thrum-test-support", "thrum-nav", "thrum-nav-fixtures", "thrum-scenery", "thrum-sim3d"]
+
+[packages.thrum-lightbake]
+manifest = "crates/thrum-lightbake/Cargo.toml"
+# Out-of-process optional lighting baker; no workspace package may depend on it.
+# thrum-cook is a dev-dependency only so WP3.3 tests prove the baker against CONTENT-LOOP's layout.
+allowed_workspace_dependencies = ["thrum-asset", "thrum-cook", "thrum-test-support"]
+
+[packages.thrum-render]
+manifest = "crates/thrum-render/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-asset", "thrum-core", "thrum-test-support", "thrum-fixtures", "thrum-cook"]
+implicit_dependencies = { profiling = "Enable native wgpu resource-creation spans for the opt-in creation counter proof", wgpu-core = "Keep the Metal archive cache on the patched core that matches the pinned HAL" }
+
+[packages.thrum-ui]
+manifest = "crates/thrum-ui/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-asset", "thrum-render", "thrum-core", "thrum-test-support", "thrum-cook"]
+
+[packages.thrum-fixtures]
+manifest = "crates/thrum-fixtures/Cargo.toml"
+test_role = "fixtures"
+allowed_workspace_dependencies = []
+
+[packages.thrum-network]
+manifest = "crates/thrum-network/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-build-id", "thrum-core", "thrum-transport"]
+
+[packages.thrum-matches]
+manifest = "crates/thrum-matches/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-transport"]
+
+[packages.thrum-hearing]
+manifest = "crates/thrum-hearing/Cargo.toml"
+# What a listener would say of a mix: loudness, what hid what, and the file that holds both. No game, no device.
+allowed_workspace_dependencies = []
+
+[packages.thrum-playtest]
+manifest = "crates/thrum-playtest/Cargo.toml"
+# Many windowless plays of a game: what its worker says, the runner and the report. No game type, picture, sound or network.
+allowed_workspace_dependencies = []
+
+[packages.thrum-review]
+manifest = "crates/thrum-review/Cargo.toml"
+# Content-addressed take storage, verification, budget expiry and markers for PLAY-REVIEW; CPU-only, no GPU dependency.
+allowed_workspace_dependencies = ["thrum-asset", "thrum-core", "thrum-game"]
+
+[packages.thrum-transport]
+manifest = "crates/thrum-transport/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-test-support"]
+
+[packages.link-proof]
+manifest = "tests/link-proof/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-transport"]
+
+[packages.thrum-cli]
+manifest = "crates/thrum-cli/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-asset", "thrum-build-id", "thrum-cook", "thrum-game", "thrum-hearing", "thrum-land", "thrum-link", "thrum-playtest", "thrum-render", "thrum-review", "thrum-test-support"]
+
+[packages.xtask]
+manifest = "tools/xtask/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-cli"]
+
+[packages.dev-features]
+manifest = "tools/dev-features/Cargo.toml"
+# Turns on what the workspace's own builds need, so that each crate is compiled once (scripts/dev_features.py).
+features_only = true
+allowed_workspace_dependencies = ["bodies-sdk", "bodies3d-sdk", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-build-id", "thrum-cli", "thrum-cook", "thrum-core", "thrum-game", "thrum-link", "thrum-render", "thrum-test-support", "thrum-transport", "v1-game", "walkers3d-sdk"]
+
+[packages.v1-game]
+manifest = "tests/v1-game/Cargo.toml"
+# thrum-asset-gpu draws cooked products (a mapped store natively, a fetched generation on wasm32); thrum-cook and thrum-river-model
+# are dev-dependencies only, for the in-game tests, bench and offline river preparation.
+allowed_workspace_dependencies = ["thrum-bench", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-controls", "thrum-cook", "thrum-core", "thrum-render", "thrum-ui", "thrum-cloud-model", "thrum-clouds", "thrum-test-support", "thrum-fixtures", "thrum-water", "thrum-rain-model", "thrum-river-model", "thrum-sea-model", "thrum-water-model", "thrum-sim3d", "thrum-nav", "thrum-nav-overlay", "thrum-npc", "valley-walk-3d"]
+implicit_dependencies = { wasm-bindgen-futures = "async wasm_bindgen export expansion calls wasm_bindgen_futures" }
+
+[packages.thrum-starter]
+manifest = "examples/starter/Cargo.toml"
+# G6 starter: the sky kit in thrum-app (which re-exports its controls and cooked-mesh types);
+# no engine game types. `./dev starter` cooks and watches its assets with thrum-cook as a
+# separate process, so it never depends on the authoring cooker.
+allowed_workspace_dependencies = ["thrum-app"]
+
+[packages.thrum-lighthouse]
+manifest = "examples/lighthouse/Cargo.toml"
+# G6 creator trial: the third fresh-agent scene (a lighthouse), kept compiling against the kit.
+allowed_workspace_dependencies = ["thrum-app"]
+
+[packages.cooked-cliff]
+manifest = "tests/cooked-cliff/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset-gpu", "thrum-render"]
+
+[packages.cooked-basin]
+manifest = "tests/cooked-basin/Cargo.toml"
+allowed_workspace_dependencies = ["mirror-scene", "thrum-app", "thrum-asset-gpu", "thrum-render"]
+
+[packages.contact-grove]
+manifest = "tests/contact-grove/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-app", "thrum-render"]
+
+[packages.cooked-scroll]
+manifest = "tests/cooked-scroll/Cargo.toml"
+allowed_workspace_dependencies = ["mirror-scene", "thrum-app", "thrum-asset-gpu", "thrum-render"]
+
+[packages.mirror-scene]
+manifest = "tests/mirror/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-render", "thrum-test-support"]
+
+[packages.lighting-scene]
+manifest = "tests/lighting/Cargo.toml"
+# The courtyard and room, a lit load driven by the 3D body step, and a row of metal under cloud.
+allowed_workspace_dependencies = ["thrum-app", "thrum-cloud-model", "thrum-clouds", "thrum-core", "thrum-dynamics3d", "thrum-render"]
+
+[packages.fauna-clearing]
+manifest = "tests/clearing/Cargo.toml"
+allowed_workspace_dependencies = [
+  "mirror-scene", "thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-core", "thrum-render", "thrum-sim3d",
+]
+
+[packages.release-page-scene]
+manifest = "tests/release-page/Cargo.toml"
+# The release page's test scene: an entry, data files and words of its own, as a scene outside this repository has.
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset"]
+
+[packages.thrum-stones]
+manifest = "examples/stones/Cargo.toml"
+# G6 creator trial: the first fresh-agent scene (a stone circle at dawn), ported to the kit.
+allowed_workspace_dependencies = ["thrum-app"]
+
+[packages.v1-game-ios]
+manifest = "tests/v1-game-ios/Cargo.toml"
+allowed_workspace_dependencies = ["v1-game", "thrum-render", "thrum-core", "thrum-asset-gpu", "thrum-app", "thrum-test-support", "thrum-ui"]
+
+# Every direct third-party crate must be listed here with an exact Cargo
+# requirement, its declared license, purpose and target/build cost note.
+# The check validates declarations; license/provenance review remains human work.
+[external_dependencies]
+
+[external_dependencies.rtrb]
+requirement = "=0.4.1"
+license = "MIT OR Apache-2.0"
+purpose = "Bounded single-producer single-consumer audio command queue"
+target_cost = "No runtime allocation after setup, no device or platform dependencies"
+
+[external_dependencies.getrandom]
+requirement = "=0.4.3"
+license = "MIT OR Apache-2.0"
+purpose = "Issue unguessable reconnect tokens and invite codes from platform entropy"
+target_cost = "One 16-byte read per new player, including Web Crypto on Wasm. One five-byte read per invite code draw"
+
+[external_dependencies.accesskit]
+requirement = "=0.24.1"
+license = "MIT OR Apache-2.0"
+purpose = "The words, roles and boxes of a game's interface, as the system's own screen readers take them"
+target_cost = "Mac and iPhone shells with an interface: plain data, made only while a reader listens"
+
+[external_dependencies.accesskit_macos]
+requirement = "=0.26.3"
+license = "MIT OR Apache-2.0"
+purpose = "Give VoiceOver on the Mac what a game's interface says"
+target_cost = "Mac shell with an interface: one adapter for the window, idle until a reader asks"
+
+[external_dependencies.accesskit_ios]
+requirement = "=0.1.2"
+license = "MIT OR Apache-2.0"
+purpose = "Give VoiceOver on the iPhone what a game's interface says"
+target_cost = "iPhone shell with an interface: one adapter for the view, idle until a reader asks"
+
+[external_dependencies.quinn]
+requirement = "=0.11.12"
+license = "MIT OR Apache-2.0"
+purpose = "Opt-in raw QUIC and WebTransport native message carrier"
+target_cost = "Native adapter only: one I/O runtime per host/client, bounded buffers and packet encryption"
+
+[external_dependencies.rustls]
+requirement = "=0.23.46"
+license = "MIT OR Apache-2.0 OR ISC"
+purpose = "QUIC TLS with a mandatory pinned SHA-256 certificate verifier, and the native lobby's https requests to the match service"
+target_cost = "Opt-in native handshake and per-packet crypto through ring; no default core dependency"
+
+[external_dependencies.rustls-platform-verifier]
+requirement = "=0.7.1"
+license = "MIT OR Apache-2.0"
+purpose = "Check an https match service's certificate against the system's trusted certificates"
+target_cost = "Native lobby requests only: one TLS handshake per request to the match service"
+
+[external_dependencies.rcgen]
+requirement = "=0.14.10"
+license = "MIT OR Apache-2.0"
+purpose = "Ephemeral 13-day P-256 host identity"
+target_cost = "Native adapter startup only; private key and certificate remain in memory"
+
+[external_dependencies.time]
+requirement = "=0.3.55"
+license = "MIT OR Apache-2.0"
+purpose = "Set the host certificate's validity interval"
+target_cost = "Native identity startup only"
+
+[external_dependencies.tokio]
+requirement = "=1.54.1"
+license = "MIT"
+purpose = "Single-threaded I/O runtime for opt-in native links, and link-proof's hostile peers"
+target_cost = "One network thread per host/client; no game-thread await"
+
+[external_dependencies.web-transport-quinn]
+requirement = "=0.13.6"
+license = "MIT OR Apache-2.0"
+purpose = "HTTP/3 WebTransport sessions on the host's existing QUIC endpoint; link-proof's hostile peers speak raw QUIC and WebTransport through it"
+target_cost = "Native adapter only; adds HTTP/3 startup and WebTransport datagram prefix"
+
+[external_dependencies.url]
+requirement = "=2.5.8"
+license = "MIT OR Apache-2.0"
+purpose = "Proof tooling only: the hostile WebTransport peer's request URL in link-proof"
+target_cost = "Already locked through web-transport-quinn; link-proof's native binary only, never a shipping closure"
+
+[external_dependencies.serde]
+requirement = "=1.0.228"
+license = "MIT OR Apache-2.0"
+purpose = "Typed showcase scene and sprite-sheet descriptions, SDK content and Cargo target metadata for SDK rule declarations"
+target_cost = "Native scene parsing and the authoring-only cooker; cold SDK content decoding; host-only in thrum-derive"
+
+[external_dependencies.ron]
+requirement = "=0.12.2"
+license = "MIT OR Apache-2.0"
+purpose = "Decode typed game content before play"
+target_cost = "Cold SDK content decoding, outside the tick"
+
+[external_dependencies.libc]
+requirement = "=0.2.191"
+license = "MIT OR Apache-2.0"
+purpose = "Keep Mac merge test capacity leased, install Unix match service stop handlers and read a timed program's peak memory"
+target_cost = "Already locked through the workspace; native tools and the match service binary"
+
+[external_dependencies.serde_json]
+requirement = "=1.0.154"
+license = "MIT OR Apache-2.0"
+purpose = "Decode authored scene recipes and controls; write opt-in native profiler evidence and read temporal witnesses; the contributor tool reads cargo metadata; SDK tests read structured compiler diagnostics"
+target_cost = "Cold scene/control parsing; native profiler evidence serializes only when explicitly requested, four times a second off the render path; host-only in tools/xtask and thrum-derive, and test-only in thrum"
+
+[external_dependencies.log]
+requirement = "=0.4.34"
+license = "MIT OR Apache-2.0"
+purpose = "Print what the engine and wgpu log when a maker asks with --thrum-log"
+target_cost = "None; wgpu and naga already log through it on every target"
+
+[external_dependencies.profiling]
+requirement = "=1.0.18"
+license = "MIT OR Apache-2.0"
+purpose = "Expose wgpu creation calls as thread-local tracing spans through the native creation-counters feature"
+target_cost = "Optional native diagnostic coverage only; already transitive through wgpu"
+
+[external_dependencies.tracing]
+requirement = "=0.1.44"
+license = "MIT"
+purpose = "Observe actual wgpu creation calls on both threads in the Metal resize test"
+target_cost = "The renderer uses it directly only in tests"
+
+[external_dependencies.tracing-subscriber]
+requirement = "=0.3.23"
+license = "MIT"
+purpose = "Register a test observer of wgpu creation spans for the Metal resize proof"
+target_cost = "Test-only registry without formatting or logging features"
+
+[external_dependencies.rayon]
+requirement = "=1.12.0"
+license = "MIT OR Apache-2.0"
+purpose = "Native frame extraction, optional parallel registered simulation jobs and the river solve's rows"
+target_cost = "Native-only worker pool; the V1 simulation measures serial/Rayon crossover and the browser stays serial. Core-class affinity is selected by the platform runtime rather than assumed by a tick"
+
+[external_dependencies.wasm-bindgen]
+requirement = "=0.2.129"
+license = "MIT OR Apache-2.0"
+purpose = "Export the existing V1 frame host to a thin Chrome WebGPU page; bind the global fetch for the G5 Wasm dev-server client"
+target_cost = "Wasm only. V1: JS/Wasm boundary once per animation callback, with no duplicate simulation or render implementation. thrum-asset: two imported functions and one response type, crossed once per HEAD poll and per fetched product"
+
+[external_dependencies.wasm-bindgen-futures]
+requirement = "=0.4.79"
+license = "MIT OR Apache-2.0"
+purpose = "Support the async exported V1 browser game constructor generated by wasm-bindgen; the thrum-app web shell's detached device replacement and its wait for the pipelines of a start; await fetch promises in the G5 Wasm dev-server client"
+target_cost = "Wasm only. V1 and the web shell: startup and device replacement only, no per-frame use. thrum-asset: one promise bridge per HEAD poll and per fetched product, on the loader path, never the frame"
+
+[external_dependencies.js-sys]
+requirement = "=0.3.106"
+license = "MIT OR Apache-2.0"
+purpose = "Promise and Uint8Array bindings for the G5 Wasm dev-server client and opt-in transport adapter"
+target_cost = "Wasm only: one copy of each fetched body into aligned asset memory, and one boundary per whole transport message; proof tools use Date for payload identity"
+
+[external_dependencies.wasm-bindgen-test]
+requirement = "=0.3.79"
+license = "MIT OR Apache-2.0"
+purpose = "Run the G5 Wasm dev-server client end to end under wasm-bindgen-test-runner against thrum-cook serve"
+target_cost = "Wasm-only dev-dependency of thrum-asset; adds five small test-harness crates to the lockfile, nothing to any shipping build"
+
+[external_dependencies.web-sys]
+requirement = "=0.3.106"
+license = "MIT OR Apache-2.0"
+purpose = "Pass the browser canvas to wgpu without a second window framework"
+target_cost = "Browser V1 scene and the thrum-app web shell only, with canvas and diagnostic console bindings; no DOM traversal or per-frame browser object retention"
+
+[external_dependencies.web-time]
+requirement = "=1.1.0"
+license = "MIT OR Apache-2.0"
+purpose = "Measure browser world, frame and cooked-asset stages with the Web Performance monotonic clock"
+target_cost = "Wasm-only timing at measured stage boundaries. Native builds use std::time."
+
+[external_dependencies.divan]
+requirement = "=0.1.21"
+license = "MIT OR Apache-2.0"
+purpose = "Deterministic V1 workload timing and allocation-count benchmarks for simulation, link conditioning and assembled GPU frames"
+target_cost = "Development-only benchmark dependency; no runtime or target-device dependency, with benchmark compilation and timing overhead measured separately"
+
+[external_dependencies.smallvec]
+requirement = "=1.16.4"
+license = "MIT OR Apache-2.0"
+purpose = "Inline storage for up to eight game actions per input frame without steady-tick heap allocation"
+target_cost = "Already transitive in the locked workspace; one direct thrum-core dependency, 8-action inline payload; larger frames remain rejected by the V1 game configuration"
+
+[external_dependencies.glam]
+requirement = "=0.33.12"
+license = "MIT OR Apache-2.0"
+purpose = "Checked right-handed WebGPU perspective views, clustered light bounds, cloud raster-history reprojection and rigid-body math in the water example"
+target_cost = "Minimal std/f32 in the engine; the water example enables f64 for body integration. No optional integration dependencies"
+
+[external_dependencies.winit]
+requirement = "=0.30.13"
+license = "Apache-2.0"
+purpose = "Native iOS and Android window, touch and application event integration for the initial mobile game shell, plus the thrum-app macOS window shell that hosts the V1 surface diagnostic"
+target_cost = "Target-specific platform glue and transitive closure; macOS surface callback and startup measured with the V1 scene, first iOS static-library compile measured separately, Android native build requires NDK and GameActivity packaging"
+
+[external_dependencies.objc2]
+requirement = "=0.6.5"
+license = "MIT OR Apache-2.0"
+purpose = "Narrow macOS AppKit display-link callback and per-view Objective-C bridge in the thrum-app window shell; the `gamepad` feature's GameController reads and Core Haptics rumble; the thrum-controls panel's target/action class; retained Metal protocol handles in the APPLE-TILE boundary fixture"
+target_cost = "Apple-only; already transitive in the locked Metal closure; callback sends one event without frame work; the pad route sends about thirty property reads per frame while a pad is connected; renderer boundary fixture retains preparation-time pipeline handles"
+
+[external_dependencies.objc2-foundation]
+requirement = "=0.3.2"
+license = "MIT OR Apache-2.0"
+purpose = "Main-thread NSObject target and run-loop ownership for the thrum-app macOS view display link; NSString and geometry for the controls panel; Metal fixture shader source and preparation errors, and iOS audio session notification delivery"
+target_cost = "Apple-only framework binding; renderer use is pipeline preparation in the native boundary fixture, no per-frame string construction"
+
+[external_dependencies.objc2-audio-toolbox]
+requirement = "=0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+purpose = "Configure and render through the default output and Remote I/O audio units"
+target_cost = "macOS and iOS only. The direct device-buffer render uses the existing software mix"
+
+[external_dependencies.objc2-core-audio-types]
+requirement = "=0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+purpose = "Typed Apple output client formats, timestamps and audio buffers"
+target_cost = "macOS and iOS only. Plain ABI types passed directly through the callback"
+
+[external_dependencies.objc2-core-audio]
+requirement = "=0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+purpose = "Read default output and device liveness, and read host time in the silent proof"
+target_cost = "macOS only. Route queries stay with the output owner"
+
+[external_dependencies.objc2-avf-audio]
+requirement = "=0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+purpose = "Set the iOS ambient audio session and read interruption and recovery notifications"
+target_cost = "iOS only. Operations occur on the output owner or in notification handlers"
+
+[external_dependencies.block2]
+requirement = "=0.6.2"
+license = "MIT"
+purpose = "Register retained callbacks for Mac route and iOS interruption notifications"
+target_cost = "Apple only. Block storage is allocated when opening a route or session"
+
+[external_dependencies.objc2-app-kit]
+requirement = "=0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+purpose = "Native AppKit demo-control panel (NSPanel, NSStackView, NSSlider, NSButton, NSTextField) in thrum-controls and per-window screen queries in thrum-app"
+target_cost = "macOS-only framework binding with default features off; the EDR window reads its screen each display tick"
+
+[external_dependencies.objc2-quartz-core]
+requirement = "=0.3.2"
+license = "MIT OR Apache-2.0"
+purpose = "CADisplayLink target timestamps and 120 Hz frame-rate range on the Mac display, owned by thrum-app"
+target_cost = "macOS-only framework binding; Winit proxy traffic and callback allocations remain open G3b frame-thread measurements"
+
+[external_dependencies.wgpu]
+requirement = "=30.0.1"
+license = "MIT OR Apache-2.0"
+purpose = "Native mobile clear surface and typed GPU renderer with prepared synthetic scene, optional timestamp queries and portable WGSL"
+target_cost = "Large target-specific graphics closure and device/surface memory; Metal/Vulkan/WebGPU feature sets and startup, GPU timestamps, surface recovery and sustained device costs require named-target measurement"
+
+[external_dependencies.wgpu-core]
+requirement = "=30.0.1"
+license = "MIT OR Apache-2.0"
+purpose = "Keep the patched Metal pipeline cache core in Cargo's pinned resolution"
+target_cost = "No additional crate instance: the normal wgpu Metal backend uses this core"
+
+[external_dependencies.wgpu-hal]
+requirement = "=30.0.1"
+license = "MIT OR Apache-2.0"
+purpose = "Use the pinned Metal stage record, library preparation and side-by-side compiles"
+target_cost = "No additional crate instance: the normal wgpu Metal backend uses this HAL"
+
+[external_dependencies.pollster]
+requirement = "=1.0.1"
+license = "Apache-2.0/MIT"
+purpose = "Wait for native setup, test-device requests and validation scopes around surface configuration"
+target_cost = "Small native/test dependency; surface configuration waits only on setup, resize or recovery"
+
+[external_dependencies.blake3]
+requirement = "=1.8.7"
+license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
+purpose = "G5 content addresses for cooked products, manifests, sources and cook actions; river file keys"
+target_cost = "Runtime: one hash per HEAD/manifest name check and optional product verification; NEON/AVX2/AVX-512 selected internally. Cooker adds the rayon feature for multi-core hashing of large sources"
+
+[external_dependencies.base64]
+requirement = "=0.22.1"
+license = "MIT OR Apache-2.0"
+purpose = "Decode submitted PNG attachments from the existing developer protocol for input trace comparisons"
+target_cost = "CLI only, one decode per requested picture and no game dependency"
+
+[external_dependencies.flate2]
+requirement = "=1.1.11"
+license = "MIT OR Apache-2.0"
+purpose = "Tell a maker what gzip makes of an exported web game's program"
+target_cost = "CLI only, already in its locked closure through png; one pass over the program for each web export"
+
+[external_dependencies.bytemuck]
+requirement = "=1.25.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+purpose = "Checked zero-copy casts between mapped G5 product bytes and repr(C) section element types; whole Pod host/WGSL records in the GPU sea, typed render uniform records and the records of particles, lines and decals"
+target_cost = "Already transitive in the locked closure; derive macro at build time, no runtime cost beyond alignment/length checks once per product open or zero-copy byte views for sea, render and particle uploads"
+
+[external_dependencies.memmap2]
+requirement = "=0.9.12"
+license = "MIT OR Apache-2.0"
+purpose = "Read-only memory mapping of immutable G5 content-addressed products on native targets, and the small file in which a development build notes the rule it is in, so that the tool reads it after a hang or a crash"
+target_cost = "Native-only; one mmap per product open, pages faulted on first touch during GPU upload; one mmap of a page in a development session, and none in a finished game; narrow documented unsafe calls"
+
+[external_dependencies.meshopt]
+requirement = "=0.7.0"
+license = "MIT OR Apache-2.0"
+purpose = "Authoring-only meshoptimizer: vertex welding, cache/overdraw/fetch optimisation, meshlet building and meshlet culling bounds"
+target_cost = "Compiles vendored meshoptimizer C++ for the cooker only; never in a shipping closure"
+
+[external_dependencies.intel_tex_2]
+requirement = "=0.5.0"
+license = "MIT OR Apache-2.0"
+purpose = "Authoring-only ISPC BC7 texture and BC4 volume block compression"
+target_cost = "Prebuilt ISPC kernels linked into the cooker only (macOS link prints a platform-load-command note); its ASTC entry point is unimplemented upstream and unused"
+
+[external_dependencies.astcenc-rs]
+requirement = "=0.2.0"
+license = "Unlicense (bindings); vendored ARM astc-encoder is Apache-2.0"
+purpose = "Authoring-only ASTC 4x4 texture compression with ARM's reference encoder"
+target_cost = "Builds astc-encoder C++ and bindgen bindings (needs libclang) for the cooker only"
+
+[external_dependencies.gltf]
+requirement = "=1.4.1"
+license = "MIT OR Apache-2.0"
+purpose = "glTF 2.0 and GLB import for the mesh and head cookers and tracked SIM-3D cost meshes"
+target_cost = "Cooker: JSON and buffer import plus its image dependency. SIM-3D cost runner only: geometry reader without image import."
+
+[external_dependencies.image]
+requirement = "=0.25.10"
+license = "MIT OR Apache-2.0"
+purpose = "Decode authored images and SDK trace pairs and encode the requested offscreen SDK PNG"
+target_cost = "Cooker, V1 cloud authoring and proof, CLI trace comparisons and the Mac SDK offscreen shot"
+
+[external_dependencies.png]
+requirement = "=0.18.1"
+license = "MIT OR Apache-2.0"
+purpose = "Read and write the reference pictures of ./dev pictures"
+target_cost = "The contributor command only, a second of compiling; already in the lockfile through image"
+
+[external_dependencies.notify]
+requirement = "=8.2.1"
+license = "CC0-1.0"
+purpose = "Authoring-only filesystem watcher (FSEvents on macOS) that drives G5 cook cycles"
+target_cost = "Cooker only; events are hints re-checked by the stat cache"
+
+[external_dependencies.zstd]
+requirement = "=0.13.3"
+license = "MIT"
+purpose = "Fast lossless capture intermediate using bounded two-worker compression of exact temporal XOR RGBA records"
+target_cost = "macOS/iOS thrum-app opt-in capture writer only; native zstd code, two worker threads and bounded compression buffers; measured CPU and byte reduction, no world/render-thread compression"
+
+[external_dependencies.sha2]
+requirement = "=0.10.9"
+license = "MIT OR Apache-2.0"
+purpose = "Hash original RGBA records for independent decoder equality checks, check authored cloud sources, validate the forest fine ground against its pinned binding, derive rule-source and rule-set identities at build time, and check each compiled shader the GPU tests share"
+target_cost = "Capture hashes run on the macOS/iOS writer thread. Session proof and cloud library hashing run in host tools and tests. The cloud renderer computes its form receipt once when a target proof requests it. Forest ground is hashed once on initial attachment on Mac and WebGPU"
+
+[external_dependencies.cpu-time]
+requirement = "=1.0.0"
+license = "MIT OR Apache-2.0"
+purpose = "Separate thread CPU consumption from scheduling waits for render capture and interface input diagnostics"
+target_cost = "macOS diagnostics only: capture opportunities, interface routing and isolated skin sampling"
+
+[external_dependencies.cc]
+requirement = "=1.10.0"
+license = "MIT OR Apache-2.0"
+purpose = "Compile the macOS qualification signpost bridge through public SDK macros for a same-process Instruments clock anchor"
+target_cost = "Build dependency of thrum-app. One small C object on macOS only, using the existing locked compiler helper. Four signpost boundary calls per opt-in qualification run, no ordinary frame calls or GPU work."
+
+[external_dependencies.objc2-metal]
+requirement = "=0.3.2"
+license = "MIT OR Apache-2.0 OR Zlib"
+purpose = "Read generation Metal unified-memory facts and prepared texture storage modes, and prove the APPLE-TILE whole raw encoder boundary with native blits and a storage-writing kernel"
+target_cost = "Apple-only binding already in locked wgpu Metal closure; preparation queries and an isolated native copy/select fixture with one blit and compute encoder, no rival queue"
+[external_dependencies.half]
+requirement = "=2.7.1"
+license = "MIT OR Apache-2.0"
+purpose = "Encode portable filtered Sun-path optical depth and the normalized rain ring lookup"
+target_cost = "Native and Wasm preparation or source replacement only, one conversion per table component, no per-frame conversions"
+
+[external_dependencies.harfrust]
+requirement = "=0.16.0"
+license = "MIT"
+purpose = "Extract outline font kerning through OpenType shaping"
+target_cost = "Authoring-only during font cooking"
+
+[external_dependencies.skrifa]
+requirement = "=0.50.0"
+license = "MIT OR Apache-2.0"
+purpose = "Read outline metrics and draw light-hinted glyph paths"
+target_cost = "Font cooking, and the interface on every target: each letter is drawn once at each size, on the CPU"
+
+[external_dependencies.zeno]
+requirement = "=0.3.3"
+license = "Apache-2.0 OR MIT"
+purpose = "Rasterise glyph paths and their strokes to coverage masks"
+target_cost = "Font cooking, and the interface on every target: each letter is drawn once at each size, on the CPU"
+
+[external_dependencies.unicode-normalization]
+requirement = "=0.1.26"
+license = "(MIT OR Apache-2.0) AND Unicode-3.0"
+purpose = "Build a font's canonical composition table"
+target_cost = "Authoring-only during font cooking"
+
+[registry_patches.wgpu-hal]
+version = "=30.0.1"
+manifest = "vendor/wgpu-hal-30.0.1/Cargo.toml"
+patches = "vendor/wgpu-hal-patches"
+release = "vendor/releases/wgpu-hal-30.0.1.crate"
+sha256 = "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58"
+license = "MIT OR Apache-2.0"
+purpose = "Carry Metal stage records, back the pipeline cache with Metal binary archives and compile pipelines side by side"
+
+[registry_patches.wgpu-core]
+version = "=30.0.1"
+manifest = "vendor/wgpu-core-30.0.1/Cargo.toml"
+patches = "vendor/wgpu-core-patches"
+release = "vendor/releases/wgpu-core-30.0.1.crate"
+sha256 = "14c018fce9b6270aa203c2fdd56f3cce996713534bd757e4ea58c8560b121f14"
+license = "MIT OR Apache-2.0"
+purpose = "Validate Metal pipeline cache headers through the public wgpu cache API"
+
+[registry_patches.wgpu]
+version = "=30.0.1"
+manifest = "vendor/wgpu-30.0.1/Cargo.toml"
+patches = "vendor/wgpu-patches"
+release = "vendor/releases/wgpu-30.0.1.crate"
+sha256 = "527ccdf43dd5b2e8676eed9984ce00e2bbb0a1b85b70c1969dcb6cd2eb55ab9e"
+license = "MIT OR Apache-2.0"
+purpose = "Give a render pass its occlusion queries on the web, where the release leaves them out"
+
+[registry_patches.raw-window-metal]
+version = "=1.1.0"
+manifest = "vendor/raw-window-metal-1.1.0/Cargo.toml"
+patches = "vendor/raw-window-metal-patches"
+release = "vendor/releases/raw-window-metal-1.1.0.crate"
+sha256 = "40d213455a5f1dc59214213c7330e074ddf8114c9a42411eb890c767357ce135"
+license = "MIT OR Apache-2.0"
+purpose = "Name its Objective-C class for the engine, so that a game can bring wgpu, and the released crate with it, beside it"
+
+[external_dependencies.proc-macro2]
+requirement = "=1.0.107"
+license = "MIT OR Apache-2.0"
+purpose = "Parse and generate the game SDK's deterministic world-data and parameter derives"
+target_cost = "Host-only procedural macro dependency, with no game runtime cost"
+
+[external_dependencies.quote]
+requirement = "=1.0.47"
+license = "MIT OR Apache-2.0"
+purpose = "Parse and generate the game SDK's deterministic world-data and parameter derives"
+target_cost = "Host-only procedural macro dependency, with no game runtime cost"
+
+[external_dependencies.syn]
+requirement = "=2.0.119"
+license = "MIT OR Apache-2.0"
+purpose = "Parse and generate the game SDK's deterministic world-data and parameter derives"
+target_cost = "Host-only procedural macro dependency, with no game runtime cost"
+
+[external_dependencies.hound]
+requirement = "=3.5.1"
+license = "Apache-2.0"
+purpose = "Decode WAV PCM source samples"
+target_cost = "Authoring-only audio cooker"
+
+[external_dependencies.lewton]
+requirement = "=0.10.2"
+license = "MIT OR Apache-2.0"
+purpose = "Decode Vorbis source packets"
+target_cost = "Authoring-only audio cooker"
+
+[external_dependencies.ogg]
+requirement = "=0.8.0"
+license = "BSD-3-Clause"
+purpose = "Validate and read Ogg source packets"
+target_cost = "Authoring-only audio cooker"
+
+[external_dependencies.rubato]
+requirement = "=0.16.2"
+license = "MIT"
+purpose = "Band-limited sample-rate conversion with a sinc filter"
+target_cost = "Authoring-only audio cooker, with FFT support disabled"
+
+[external_dependencies.miniz_oxide]
+requirement = "=0.9.1"
+license = "MIT OR Zlib OR Apache-2.0"
+purpose = "Inflate the SDK's font file once when a game declares an interface"
+target_cost = "Mac and Web SDK ui feature only; one startup inflate, no per-picture decode"
+
+[external_dependencies.toml_edit]
+requirement = "=0.25.17"
+license = "MIT OR Apache-2.0"
+purpose = "Point the manifest of a game's earlier version at the engine beside it, and keep the rest as its author wrote it"
+target_cost = "The tool only, at the start of a second version; already locked through the derive macros' crate lookup"

@@ -1,0 +1,49 @@
+# What can be checked on a machine of GitHub's. It needs no secret and may only read. No GPU test runs here:
+# `./dev slow` on a Mac does that.
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  documents:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the compiler this repository names
+        run: |
+          python3 scripts/rust_compiler.py install
+          rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim x86_64-pc-windows-msvc
+      - name: Fetch what the checks read without a network
+        run: ./dev cargo fetch --locked
+      - name: Read the documents, the links and the crates' boundaries
+        run: ./dev check-docs
+  # The whole check compiles every crate, which is much for a small machine. Start it by hand until it has proved itself.
+  check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the compiler and the test runner
+        run: |
+          python3 scripts/rust_compiler.py install
+          rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim x86_64-pc-windows-msvc
+          ./dev cargo install --locked cargo-nextest
+      - name: Fetch what the checks read without a network
+        run: ./dev cargo fetch --locked
+      - name: Check, lint and test on the processor
+        run: ./dev check

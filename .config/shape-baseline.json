@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "rules": {
+    "bench-runner": {
+      "version": 1,
+      "files": {
+        "crates/thrum-core/Cargo.toml": 1,
+        "crates/thrum-water-model/Cargo.toml": 1
+      }
+    },
+    "device-request": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "device-tests": {
+      "version": 2,
+      "files": {
+      }
+    },
+    "display-wake": {
+      "version": 1,
+      "files": {
+        "scripts/apple_display_proof.py": 2,
+        "scripts/apple_governor_proof.py": 2,
+        "scripts/apple_presentation.py": 2,
+        "scripts/check_background_windows.py": 8,
+        "scripts/check_water_browser.mjs": 1,
+        "scripts/cloud_cadence_capture.py": 2,
+        "scripts/game_sdk_proof.py": 1,
+        "scripts/game_ui_crowd.py": 1,
+        "scripts/game_ui_menu.py": 1,
+        "scripts/game_ui_status.py": 3,
+        "scripts/host_lifecycle.py": 3,
+        "scripts/ray_tracing_proof.py": 2,
+        "scripts/render2d_crisp.py": 1,
+        "scripts/render2d_edr.py": 1,
+        "scripts/sdk_crowd_match.py": 1,
+        "scripts/sdk_export.py": 2,
+        "scripts/sdk_invite_match.py": 1,
+        "scripts/sdk_outside_game.py": 3,
+        "scripts/sdk_tools_page.py": 3,
+        "scripts/session_windowed.py": 2
+      }
+    },
+    "doc-example": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "game-names": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "history-names": {
+      "version": 3,
+      "files": {
+        "crates/thrum-asset-gpu/Cargo.toml": 1,
+        "crates/thrum-asset/tests/dev_server_wasm.rs": 1,
+        "crates/thrum-cook/tests/edit_to_visible/mod.rs": 2,
+        "crates/thrum-core/tests/a1_schedule.rs": 1,
+        "crates/thrum-core/tests/g2_edit_ownership.rs": 1,
+        "crates/thrum-core/tests/g2_runtime.rs": 1,
+        "crates/thrum-core/tests/g2s_chunked_kernel.rs": 1,
+        "crates/thrum-render/src/atmosphere/gpu/tests/multiple_interpolation.rs": 1,
+        "crates/thrum-render/src/atmosphere/tests.rs": 1,
+        "tests/v1-game/benches/cooked_edit.rs": 1,
+        "tests/v1-game/src/host/scene_source.rs": 2,
+        "tests/v1-game/src/main.rs": 2,
+        "tests/v1-game/tests/cooked_assets_gpu.rs": 2,
+        "tests/v1-game/tests/cooked_material_gpu.rs": 1,
+        "tests/v1-game/tests/temporal_volume_gpu.rs": 1,
+        "scripts/check_g5_browser_dev_client.sh": 1,
+        "scripts/check_g5_wasm_dev_client.sh": 1,
+        "scripts/mac_m2_presented.py": 1,
+        "scripts/package_mac_m2_window.py": 1,
+        "scripts/qualify_mac_m2.py": 1,
+        "scripts/t2_load.py": 1,
+        "scripts/t2_writer_probe.py": 1,
+        "scripts/test_mac_m2_window.py": 1,
+        "scripts/test_t2_capture.py": 1
+      }
+    },
+    "layering": {
+      "version": 1,
+      "files": {
+        "crates/thrum-render/src/present.rs": 1,
+        "crates/thrum-render/src/runtime.rs": 23,
+        "crates/thrum-render/src/runtime/device.rs": 4,
+        "crates/thrum-render/src/runtime/endpoint.rs": 2,
+        "crates/thrum-render/src/runtime/extent.rs": 1,
+        "crates/thrum-render/src/runtime/extent_transition.rs": 1,
+        "crates/thrum-render/src/runtime/frame_timing.rs": 2,
+        "crates/thrum-render/src/runtime/governor.rs": 1,
+        "crates/thrum-render/src/runtime/interface.rs": 1,
+        "crates/thrum-render/src/runtime/native_provider.rs": 1,
+        "crates/thrum-render/src/runtime/preparation.rs": 7,
+        "crates/thrum-render/src/runtime/recording.rs": 2,
+        "crates/thrum-render/src/runtime/sprites.rs": 1,
+        "crates/thrum-render/src/runtime/submitted_capture.rs": 6,
+        "crates/thrum-render/src/runtime/tokens.rs": 2,
+        "crates/thrum-render/src/runtime/visual.rs": 1
+      }
+    },
+    "library-env": {
+      "version": 2,
+      "files": {
+        "crates/thrum-app/src/app/profile_recording.rs": 2,
+        "crates/thrum-app/src/sky.rs": 2,
+        "crates/thrum-app/src/sky/capture.rs": 2,
+        "crates/thrum-app/src/sky/live_capture.rs": 1,
+        "crates/thrum-render/src/capabilities.rs": 1,
+        "crates/thrum-render/src/synthetic/display.rs": 1,
+        "tests/v1-game-ios/src/ios/cooked_view.rs": 2,
+        "tests/v1-game-ios/src/ios/culling.rs": 1,
+        "tests/v1-game/src/content.rs": 2,
+        "tests/v1-game/src/host/scene_source.rs": 3,
+        "tests/v1-game/src/window.rs": 1,
+        "tests/v1-game/src/window/capture.rs": 8
+      }
+    },
+    "limit-exempt": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "package-reach": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "path-attribute": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "script-caller": {
+      "version": 2,
+      "files": {
+        "scripts/atmosphere_cost.py": 1,
+        "scripts/check_draw_residency.py": 1,
+        "scripts/check_sdk_fixture_arguments.py": 1,
+        "scripts/check_starter_browser.mjs": 1,
+        "scripts/check_texture_profiles.py": 1,
+        "scripts/check_web_profile_choice.py": 1,
+        "scripts/draw_residency_browser.mjs": 1,
+        "scripts/generate_earth_night.c": 1,
+        "scripts/recipe_cost.py": 1,
+        "scripts/reference/cloud/air_reference.py": 1,
+        "scripts/reference/cloud/far_air_fixture.py": 1,
+        "scripts/reference/cloud/transport_fixture.py": 1,
+        "scripts/texture_profiles_browser.mjs": 1,
+        "scripts/view_volume.py": 1,
+        "scripts/view_volume_ridge.py": 1,
+        "scripts/web_profile_choice_browser.mjs": 1
+      }
+    },
+    "shader-brackets": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "shader-text-edit": {
+      "version": 1,
+      "files": {
+        "crates/thrum-asset-gpu/src/draw.rs": 2,
+        "crates/thrum-asset-gpu/src/material.rs": 3,
+        "crates/thrum-asset-gpu/src/mesh_stages.rs": 1,
+        "crates/thrum-render/src/atmosphere/products.rs": 2,
+        "crates/thrum-render/src/shaders.rs": 1,
+        "crates/thrum-render/src/synthetic/scene_source.rs": 8,
+        "crates/thrum-water/src/foam/gpu.rs": 2,
+        "tests/mirror/src/pool.rs": 1
+      }
+    },
+    "string-errors": {
+      "version": 5,
+      "files": {
+        "tests/v1-game/src/camera.rs": 2,
+        "tests/v1-game/src/camera/route.rs": 3,
+        "tests/v1-game/src/content.rs": 3,
+        "tests/v1-game/src/effect/qualification.rs": 2,
+        "tests/v1-game/src/host.rs": 12,
+        "tests/v1-game/src/host/scene_source.rs": 1,
+        "tests/v1-game/src/host/world_thread.rs": 1,
+        "tests/v1-game/src/scene.rs": 1,
+        "tests/v1-game/src/window.rs": 3
+      }
+    },
+    "test-binary": {
+      "version": 4,
+      "files": {
+      }
+    },
+    "test-crate-edges": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "test-deadline": {
+      "version": 1,
+      "files": {
+        "crates/thrum-cook/tests/edit_to_visible/bench.rs": 1,
+        "crates/thrum-cook/tests/serve_and_watch.rs": 1,
+        "crates/thrum-core/src/sim/clocked_world/tests.rs": 1,
+        "crates/thrum-core/src/sim/world_lane/tests.rs": 2,
+        "crates/thrum-core/src/sim/world_lane/tests/lifecycle.rs": 1,
+        "crates/thrum-core/tests/display_phase/world.rs": 4,
+        "crates/thrum-core/tests/error_types/lane.rs": 1,
+        "crates/thrum-render/src/runtime/tests/device.rs": 1,
+        "crates/thrum-render/src/runtime/tests/device/mesh_rows.rs": 1,
+        "tests/link-proof/benches/allocations.rs": 4,
+        "tests/mirror/tests/pool_gpu/retire.rs": 1,
+        "tests/v1-game/src/host/world_thread/tests.rs": 8,
+        "tests/v1-game/tests/capture_display_phase_gpu.rs": 1,
+        "tests/v1-game/tests/clouds_display_phase_gpu.rs": 1,
+        "tests/v1-game/tests/clouds_frame_contract_gpu.rs": 2,
+        "tests/v1-game/tests/clouds_selection_gpu.rs": 1,
+        "tests/v1-game/tests/cooked_assets_gpu.rs": 11,
+        "tests/v1-game/tests/cooked_material_gpu.rs": 5,
+        "tests/v1-game/tests/cooked_rows_gpu.rs": 7,
+        "tests/v1-game/tests/effect_display_phase_gpu.rs": 1,
+        "tests/v1-game/tests/exit_scene_gpu.rs": 1,
+        "tests/v1-game/tests/lent_products_gpu.rs": 4,
+        "tests/v1-game/tests/ray_tracing/proof/cost.rs": 1,
+        "tests/v1-game/tests/temporal_volume_gpu.rs": 1
+      }
+    },
+    "test-flags": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "test-readback": {
+      "version": 1,
+      "files": {
+        "crates/thrum-asset-gpu/tests/cooked_texture_quality.rs": 1,
+        "tests/v1-game/src/host/tests/gpu_support.rs": 1,
+        "tests/v1-game/src/host/tests/reconstruction_gpu.rs": 1,
+        "tests/v1-game/tests/clouds_display_phase_gpu.rs": 1,
+        "tests/v1-game/tests/clouds_frame_contract_gpu.rs": 1,
+        "tests/v1-game/tests/lent_products_gpu.rs": 1,
+        "tests/v1-game/tests/mesh_stage_gpu/support.rs": 1,
+        "tests/v1-game/tests/ray_tracing/proof.rs": 1,
+        "tests/v1-game/tests/surface_gpu.rs": 1
+      }
+    },
+    "whole-file-gpu-gate": {
+      "version": 1,
+      "files": {
+      }
+    }
+  }
+}

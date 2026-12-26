@@ -1,0 +1,36 @@
+//! Hand-worked collision cases at the origin and the corners of the query domain.
+
+mod cases;
+mod compound;
+mod conformance;
+mod convex;
+mod depth;
+mod domain;
+mod fixed_boundaries;
+mod fixed_gate;
+mod fixed_ground;
+mod fixed_queries;
+mod fixed_sources;
+mod fixed_support;
+mod fixed_visit;
+mod index_cases;
+mod index_domain;
+mod manifold;
+mod move_bounds;
+mod move_contacts;
+mod move_initial;
+mod move_path;
+mod move_seams;
+mod move_steps;
+mod move_support;
+mod move_surfaces;
+mod move_walk;
+mod narrow;
+mod oracle;
+mod order;
+mod overlap;
+mod placed_mesh;
+mod ray;
+mod rebuild;
+mod sweep;
+mod sweep_two;

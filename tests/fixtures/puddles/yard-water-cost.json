@@ -1,0 +1,666 @@
+{
+  "capture": false,
+  "dry_vertices": [
+    0,
+    0
+  ],
+  "extent": [
+    2560,
+    1440
+  ],
+  "fills": [
+    {
+      "arms": [
+        {
+          "hollows_bytes": 0,
+          "levels": [
+            18.027835592031444,
+            18.031237444175414
+          ],
+          "reactive_pixels": 0,
+          "vertices": 0,
+          "water": false
+        },
+        {
+          "hollows_bytes": 256928,
+          "levels": [
+            18.027835592031444,
+            18.031237444175414
+          ],
+          "reactive_pixels": 74509,
+          "vertices": 11288,
+          "water": true
+        }
+      ],
+      "name": "first",
+      "yard_pixels": 74509,
+      "summary": [
+        {
+          "water": false,
+          "tick_frame": false,
+          "gpu_ms": 19.2618345,
+          "completion_upper_ms": 9.281187500000001,
+          "passes_ms": {
+            "V1 surface present": 4.7408335,
+            "contribution compute": 0.0620415,
+            "synthetic Sun air shadow heights": 0.266771,
+            "synthetic Sun horizon heights": 0.0435415,
+            "synthetic Sun shadow far": 0.06464600000000001,
+            "synthetic Sun shadow near": 0.0662085,
+            "synthetic exposure resolve": 0.004896,
+            "synthetic forward opaque": 4.4793125,
+            "synthetic tone encode": 4.713271000000001,
+            "temporal exposure texture": 0.1467295,
+            "temporal input witness": 4.6353124999999995
+          },
+          "investigations": [
+            "Pass sum 19.262 ms, largest pass V1 surface present 4.741 ms. Synchronous completion bracket 9.281 ms includes polling and shared-device wait.",
+            "Island 11.434 ms vs yard 19.262 ms. Yard draws 11288 vertices and 74509 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": false,
+          "tick_frame": true,
+          "gpu_ms": 19.8017725,
+          "completion_upper_ms": 9.866999999999999,
+          "passes_ms": {
+            "V1 surface present": 4.9988545,
+            "contribution compute": 0.06443750000000001,
+            "synthetic Sun air shadow heights": 0.272,
+            "synthetic Sun horizon heights": 0.0442705,
+            "synthetic Sun shadow far": 0.06560450000000001,
+            "synthetic Sun shadow near": 0.064521,
+            "synthetic exposure resolve": 0.005229,
+            "synthetic forward opaque": 4.6890835,
+            "synthetic tone encode": 4.746021,
+            "temporal exposure texture": 0.190271,
+            "temporal input witness": 4.6675625
+          },
+          "investigations": [
+            "Pass sum 19.802 ms, largest pass V1 surface present 4.999 ms. Synchronous completion bracket 9.867 ms includes polling and shared-device wait.",
+            "Island 11.457 ms vs yard 19.802 ms. Yard draws 11288 vertices and 74509 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": true,
+          "tick_frame": false,
+          "gpu_ms": 44.8102305,
+          "completion_upper_ms": 16.748375000000003,
+          "passes_ms": {
+            "V1 surface present": 7.876604,
+            "contribution compute": 0.055188,
+            "effect 0: effect 1: sea long waves": 0.3635,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.00525,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.005083,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.0049169999999999995,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.0050834999999999995,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.030917,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.0070834999999999995,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.005521,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.005124999999999999,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.004854000000000001,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.0046255,
+            "effect 1: effect 1: sea cascade evolve": 0.1288535,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.0045205,
+            "effect 2: effect 1: sea cascade rows": 0.227187,
+            "effect 3: effect 1: sea cascade columns": 0.3162295,
+            "effect 4: effect 1: sea cascade unpack": 0.210771,
+            "effect 5: effect 1: sea filtered pack": 0.18462499999999998,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.0577505,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.017875000000000002,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.007146,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.0075,
+            "effect after 0: effect 1: water gather": 0.329625,
+            "effect after 1: effect 1: water surface": 8.312333,
+            "synthetic Sun air shadow heights": 0.3424795,
+            "synthetic Sun horizon heights": 0.046625,
+            "synthetic Sun shadow far": 0.1264795,
+            "synthetic Sun shadow near": 0.1840835,
+            "synthetic exposure resolve": 0.0279995,
+            "synthetic forward opaque": 4.8629169999999995,
+            "synthetic tone encode": 7.8519380000000005,
+            "temporal exposure texture": 3.4092080000000005,
+            "temporal input witness": 7.806417
+          },
+          "investigations": [
+            "Pass sum 44.810 ms, largest pass effect after 1: effect 1: water surface 8.312 ms. Synchronous completion bracket 16.748 ms includes polling and shared-device wait.",
+            "Island 22.218 ms vs yard 44.810 ms. Yard draws 11288 vertices and 74509 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": true,
+          "tick_frame": true,
+          "gpu_ms": 40.557289499999996,
+          "completion_upper_ms": 15.648333000000001,
+          "passes_ms": {
+            "V1 surface present": 7.096895999999999,
+            "contribution compute": 0.05,
+            "effect 0: effect 1: sea long waves": 0.38058349999999996,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.0057079999999999995,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.005563,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.0053955,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.0053545,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.0345415,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.008063,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.007103999999999999,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.0068335,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.005396,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.006146,
+            "effect 1: effect 1: sea cascade evolve": 0.0669165,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.006604499999999999,
+            "effect 2: effect 1: sea cascade rows": 0.218625,
+            "effect 3: effect 1: sea cascade columns": 0.42181199999999996,
+            "effect 4: effect 1: sea cascade unpack": 0.1116665,
+            "effect 5: effect 1: sea filtered pack": 0.23012499999999997,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.053729,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.013604,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.0067915,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.005833,
+            "effect after 0: effect 1: water gather": 0.2307705,
+            "effect after 1: effect 1: water surface": 7.7074584999999995,
+            "synthetic Sun air shadow heights": 0.31497949999999997,
+            "synthetic Sun horizon heights": 0.0515205,
+            "synthetic Sun shadow far": 0.20902150000000003,
+            "synthetic Sun shadow near": 0.206646,
+            "synthetic exposure resolve": 0.087521,
+            "synthetic forward opaque": 4.9180625,
+            "synthetic tone encode": 7.161728999999999,
+            "temporal exposure texture": 0.85225,
+            "temporal input witness": 7.150833499999999
+          },
+          "investigations": [
+            "Pass sum 40.557 ms, largest pass effect after 1: effect 1: water surface 7.707 ms. Synchronous completion bracket 15.648 ms includes polling and shared-device wait.",
+            "Island 23.022 ms vs yard 40.557 ms. Yard draws 11288 vertices and 74509 water pixels. Different cameras and shared load limit attribution."
+          ]
+        }
+      ]
+    },
+    {
+      "arms": [
+        {
+          "hollows_bytes": 0,
+          "levels": [
+            18.047535750430225,
+            18.0459830519555
+          ],
+          "reactive_pixels": 0,
+          "vertices": 0,
+          "water": false
+        },
+        {
+          "hollows_bytes": 256928,
+          "levels": [
+            18.047535750430225,
+            18.0459830519555
+          ],
+          "reactive_pixels": 107809,
+          "vertices": 15764,
+          "water": true
+        }
+      ],
+      "name": "separate",
+      "yard_pixels": 107809,
+      "summary": [
+        {
+          "water": false,
+          "tick_frame": false,
+          "gpu_ms": 19.2140405,
+          "completion_upper_ms": 9.222271,
+          "passes_ms": {
+            "V1 surface present": 4.685875,
+            "contribution compute": 0.0633755,
+            "synthetic Sun air shadow heights": 0.273583,
+            "synthetic Sun horizon heights": 0.0447705,
+            "synthetic Sun shadow far": 0.065583,
+            "synthetic Sun shadow near": 0.06522900000000001,
+            "synthetic exposure resolve": 0.0051459999999999995,
+            "synthetic forward opaque": 4.531499500000001,
+            "synthetic tone encode": 4.568958,
+            "temporal exposure texture": 0.192896,
+            "temporal input witness": 4.4870415
+          },
+          "investigations": [
+            "Pass sum 19.214 ms, largest pass V1 surface present 4.686 ms. Synchronous completion bracket 9.222 ms includes polling and shared-device wait.",
+            "Island 11.434 ms vs yard 19.214 ms. Yard draws 15764 vertices and 107809 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": false,
+          "tick_frame": true,
+          "gpu_ms": 22.699314,
+          "completion_upper_ms": 9.8531245,
+          "passes_ms": {
+            "V1 surface present": 4.950229,
+            "contribution compute": 0.062917,
+            "synthetic Sun air shadow heights": 0.2708125,
+            "synthetic Sun horizon heights": 0.043563,
+            "synthetic Sun shadow far": 0.0640625,
+            "synthetic Sun shadow near": 0.0642295,
+            "synthetic exposure resolve": 0.005521,
+            "synthetic forward opaque": 4.704709,
+            "synthetic tone encode": 4.8242295,
+            "temporal exposure texture": 0.17941649999999998,
+            "temporal input witness": 4.731458
+          },
+          "investigations": [
+            "Pass sum 22.699 ms, largest pass V1 surface present 4.950 ms. Synchronous completion bracket 9.853 ms includes polling and shared-device wait.",
+            "Island 11.457 ms vs yard 22.699 ms. Yard draws 15764 vertices and 107809 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": true,
+          "tick_frame": false,
+          "gpu_ms": 44.4040825,
+          "completion_upper_ms": 16.633562500000004,
+          "passes_ms": {
+            "V1 surface present": 7.766270499999999,
+            "contribution compute": 0.0564995,
+            "effect 0: effect 1: sea long waves": 0.363,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.0049995000000000005,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.0049794999999999996,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.004771,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.0046665000000000005,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.029354,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.007124999999999999,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.0051045,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.0050415,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.0048544999999999994,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.0045415,
+            "effect 1: effect 1: sea cascade evolve": 0.0733745,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.004562500000000001,
+            "effect 2: effect 1: sea cascade rows": 0.2316875,
+            "effect 3: effect 1: sea cascade columns": 0.23725000000000002,
+            "effect 4: effect 1: sea cascade unpack": 0.040979,
+            "effect 5: effect 1: sea filtered pack": 0.3945415,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.048645999999999995,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.012750000000000001,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.0064165,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.0052499999999999995,
+            "effect after 0: effect 1: water gather": 0.419917,
+            "effect after 1: effect 1: water surface": 8.0592915,
+            "synthetic Sun air shadow heights": 2.3421875,
+            "synthetic Sun horizon heights": 0.0956245,
+            "synthetic Sun shadow far": 0.144667,
+            "synthetic Sun shadow near": 0.1079995,
+            "synthetic exposure resolve": 0.031271,
+            "synthetic forward opaque": 5.8320205,
+            "synthetic tone encode": 7.7401455,
+            "temporal exposure texture": 2.182291,
+            "temporal input witness": 7.6654374999999995
+          },
+          "investigations": [
+            "Pass sum 44.404 ms, largest pass effect after 1: effect 1: water surface 8.059 ms. Synchronous completion bracket 16.634 ms includes polling and shared-device wait.",
+            "Island 22.218 ms vs yard 44.404 ms. Yard draws 15764 vertices and 107809 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": true,
+          "tick_frame": true,
+          "gpu_ms": 47.57548,
+          "completion_upper_ms": 16.159833499999998,
+          "passes_ms": {
+            "V1 surface present": 7.9171455,
+            "contribution compute": 0.058041499999999996,
+            "effect 0: effect 1: sea long waves": 0.3737085,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.005271,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.004938,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.004646,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.004791999999999999,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.0302915,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.007021,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.005458,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.0048544999999999994,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.0048330000000000005,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.004687,
+            "effect 1: effect 1: sea cascade evolve": 0.2750205,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.0046665000000000005,
+            "effect 2: effect 1: sea cascade rows": 0.21297899999999997,
+            "effect 3: effect 1: sea cascade columns": 0.233271,
+            "effect 4: effect 1: sea cascade unpack": 0.0425205,
+            "effect 5: effect 1: sea filtered pack": 0.2675625,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.056354,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.014478999999999999,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.0068335,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.0060415,
+            "effect after 0: effect 1: water gather": 0.28179150000000003,
+            "effect after 1: effect 1: water surface": 8.283687,
+            "synthetic Sun air shadow heights": 0.572208,
+            "synthetic Sun horizon heights": 0.14525,
+            "synthetic Sun shadow far": 0.112458,
+            "synthetic Sun shadow near": 0.129708,
+            "synthetic exposure resolve": 0.0303335,
+            "synthetic forward opaque": 6.1138335,
+            "synthetic tone encode": 7.8888335000000005,
+            "temporal exposure texture": 2.513979,
+            "temporal input witness": 7.8137495
+          },
+          "investigations": [
+            "Pass sum 47.575 ms, largest pass effect after 1: effect 1: water surface 8.284 ms. Synchronous completion bracket 16.160 ms includes polling and shared-device wait.",
+            "Island 23.022 ms vs yard 47.575 ms. Yard draws 15764 vertices and 107809 water pixels. Different cameras and shared load limit attribution."
+          ]
+        }
+      ]
+    },
+    {
+      "arms": [
+        {
+          "hollows_bytes": 0,
+          "levels": [
+            18.112874871010384,
+            18.112874871010384
+          ],
+          "reactive_pixels": 0,
+          "vertices": 0,
+          "water": false
+        },
+        {
+          "hollows_bytes": 256928,
+          "levels": [
+            18.112874871010384,
+            18.112874871010384
+          ],
+          "reactive_pixels": 269096,
+          "vertices": 36816,
+          "water": true
+        }
+      ],
+      "name": "brim",
+      "yard_pixels": 269096,
+      "summary": [
+        {
+          "water": false,
+          "tick_frame": false,
+          "gpu_ms": 19.468916,
+          "completion_upper_ms": 9.912208,
+          "passes_ms": {
+            "V1 surface present": 4.946,
+            "contribution compute": 0.058541499999999996,
+            "synthetic Sun air shadow heights": 0.2654375,
+            "synthetic Sun horizon heights": 0.042916499999999996,
+            "synthetic Sun shadow far": 0.062437,
+            "synthetic Sun shadow near": 0.0612915,
+            "synthetic exposure resolve": 0.0050205,
+            "synthetic forward opaque": 4.584625,
+            "synthetic tone encode": 4.6853545,
+            "temporal exposure texture": 0.19314599999999998,
+            "temporal input witness": 4.5668334999999995
+          },
+          "investigations": [
+            "Pass sum 19.469 ms, largest pass V1 surface present 4.946 ms. Synchronous completion bracket 9.912 ms includes polling and shared-device wait.",
+            "Island 11.434 ms vs yard 19.469 ms. Yard draws 36816 vertices and 269096 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": false,
+          "tick_frame": true,
+          "gpu_ms": 21.617624,
+          "completion_upper_ms": 10.564979,
+          "passes_ms": {
+            "V1 surface present": 5.9899165,
+            "contribution compute": 0.0526875,
+            "synthetic Sun air shadow heights": 0.27037500000000003,
+            "synthetic Sun horizon heights": 0.043207999999999996,
+            "synthetic Sun shadow far": 0.06360450000000001,
+            "synthetic Sun shadow near": 0.061437,
+            "synthetic exposure resolve": 0.0050415,
+            "synthetic forward opaque": 4.4733540000000005,
+            "synthetic tone encode": 5.9810625,
+            "temporal exposure texture": 0.13724999999999998,
+            "temporal input witness": 4.582667
+          },
+          "investigations": [
+            "Pass sum 21.618 ms, largest pass V1 surface present 5.990 ms. Synchronous completion bracket 10.565 ms includes polling and shared-device wait.",
+            "Island 11.457 ms vs yard 21.618 ms. Yard draws 36816 vertices and 269096 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": true,
+          "tick_frame": false,
+          "gpu_ms": 41.9458315,
+          "completion_upper_ms": 16.758416,
+          "passes_ms": {
+            "V1 surface present": 8.3782295,
+            "contribution compute": 0.409271,
+            "effect 0: effect 1: sea long waves": 0.368875,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.0054585,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.0053535,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.0047915,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.0047085,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.034604499999999996,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.0069370000000000005,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.0054585,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.0049585,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.0048955000000000005,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.0045005,
+            "effect 1: effect 1: sea cascade evolve": 0.07045850000000001,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.0046455,
+            "effect 2: effect 1: sea cascade rows": 0.1958125,
+            "effect 3: effect 1: sea cascade columns": 0.22060400000000002,
+            "effect 4: effect 1: sea cascade unpack": 0.0485625,
+            "effect 5: effect 1: sea filtered pack": 0.229542,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.0598125,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.012896000000000001,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.006646,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.0054164999999999994,
+            "effect after 0: effect 1: water gather": 0.216646,
+            "effect after 1: effect 1: water surface": 8.957875000000001,
+            "synthetic Sun air shadow heights": 0.2661255,
+            "synthetic Sun horizon heights": 0.050353999999999996,
+            "synthetic Sun shadow far": 0.087479,
+            "synthetic Sun shadow near": 0.1192915,
+            "synthetic exposure resolve": 0.036521,
+            "synthetic forward opaque": 4.7427295,
+            "synthetic tone encode": 8.3911455,
+            "temporal exposure texture": 0.018313,
+            "temporal input witness": 8.419646
+          },
+          "investigations": [
+            "Pass sum 41.946 ms, largest pass effect after 1: effect 1: water surface 8.958 ms. Synchronous completion bracket 16.758 ms includes polling and shared-device wait.",
+            "Island 22.218 ms vs yard 41.946 ms. Yard draws 36816 vertices and 269096 water pixels. Different cameras and shared load limit attribution."
+          ]
+        },
+        {
+          "water": true,
+          "tick_frame": true,
+          "gpu_ms": 42.113936499999994,
+          "completion_upper_ms": 15.871229,
+          "passes_ms": {
+            "V1 surface present": 8.370521,
+            "contribution compute": 0.33320799999999995,
+            "effect 0: effect 1: sea long waves": 0.3647085,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.0063750000000000005,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.005375,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.004791500000000001,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.0049165,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.0343125,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.0068125,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.0053124999999999995,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.004791,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.0048745,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.004625000000000001,
+            "effect 1: effect 1: sea cascade evolve": 0.109771,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.0045000000000000005,
+            "effect 2: effect 1: sea cascade rows": 0.1907085,
+            "effect 3: effect 1: sea cascade columns": 0.2215005,
+            "effect 4: effect 1: sea cascade unpack": 0.0453545,
+            "effect 5: effect 1: sea filtered pack": 0.184062,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.056937,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.018146,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.0082295,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.006729000000000001,
+            "effect after 0: effect 1: water gather": 0.211937,
+            "effect after 1: effect 1: water surface": 8.824729,
+            "synthetic Sun air shadow heights": 0.2709165,
+            "synthetic Sun horizon heights": 0.0979585,
+            "synthetic Sun shadow far": 0.087396,
+            "synthetic Sun shadow near": 0.1537295,
+            "synthetic exposure resolve": 0.039604,
+            "synthetic forward opaque": 4.736,
+            "synthetic tone encode": 8.357729,
+            "temporal exposure texture": 0.080375,
+            "temporal input witness": 8.322625
+          },
+          "investigations": [
+            "Pass sum 42.114 ms, largest pass effect after 1: effect 1: water surface 8.825 ms. Synchronous completion bracket 15.871 ms includes polling and shared-device wait.",
+            "Island 23.022 ms vs yard 42.114 ms. Yard draws 36816 vertices and 269096 water pixels. Different cameras and shared load limit attribution."
+          ]
+        }
+      ]
+    }
+  ],
+  "frame_stride_ns": 8333333,
+  "target": "mac-metal",
+  "commit": "753a8e273f45038c2b415486fc00c3930284fffa",
+  "load": "11:26  up 6 days, 12:38, 3 users, load averages: 86.36 103.86 72.17",
+  "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "island_record": {
+    "path": "tests/fixtures/waters/island-cost.json",
+    "commit": "3d7cb5e4f74f7a4082d79e935789f562433572e8",
+    "summary": [
+      {
+        "water": true,
+        "tick_frame": true,
+        "samples": 12,
+        "gpu_ms": 23.022436499999998,
+        "cpu_wall_ms": 1.0551455,
+        "completion_upper_ms": 8.5011665,
+        "passes_ms": {
+          "V1 surface present": 4.073771,
+          "contribution compute": 0.005958,
+          "effect 0: effect 1: sea long waves": 0.3526045,
+          "effect 10: effect 1: sea moments mip 6": 0.0041465,
+          "effect 11: effect 1: sea moments mip 7": 0.003667,
+          "effect 12: effect 1: sea moments mip 8": 0.003604,
+          "effect 13: effect 1: sea filtered pack": 0.1410415,
+          "effect 14: effect 1: sea filtered 0 mip 1": 0.0413335,
+          "effect 15: effect 1: sea filtered 0 mip 2": 0.011896,
+          "effect 16: effect 1: sea filtered 0 mip 3": 0.006375,
+          "effect 17: effect 1: sea filtered 0 mip 4": 0.0050415,
+          "effect 18: effect 1: sea filtered 0 mip 5": 0.005291499999999999,
+          "effect 19: effect 1: sea filtered 0 mip 6": 0.004875,
+          "effect 1: effect 1: sea cascade evolve": 0.0639795,
+          "effect 20: effect 1: sea filtered 0 mip 7": 0.0046455,
+          "effect 21: effect 1: sea filtered 0 mip 8": 0.0048125,
+          "effect 22: effect 1: sea filtered 1 mip 1": 0.0263545,
+          "effect 23: effect 1: sea filtered 1 mip 2": 0.006562,
+          "effect 24: effect 1: sea filtered 1 mip 3": 0.005333,
+          "effect 25: effect 1: sea filtered 1 mip 4": 0.0048544999999999994,
+          "effect 26: effect 1: sea filtered 1 mip 5": 0.004750000000000001,
+          "effect 27: effect 1: sea filtered 1 mip 6": 0.0047085,
+          "effect 28: effect 1: sea filtered 1 mip 7": 0.0046455,
+          "effect 2: effect 1: sea cascade rows": 0.186979,
+          "effect 3: effect 1: sea cascade columns": 0.2149795,
+          "effect 4: effect 1: sea cascade unpack": 0.059583,
+          "effect 5: effect 1: sea moments mip 1": 0.0378125,
+          "effect 6: effect 1: sea moments mip 2": 0.014521,
+          "effect 7: effect 1: sea moments mip 3": 0.0065,
+          "effect 8: effect 1: sea moments mip 4": 0.004188,
+          "effect 9: effect 1: sea moments mip 5": 0.004167,
+          "effect after 0: effect 1: water surface": 4.776937500000001,
+          "synthetic Sun air shadow heights": 0.280292,
+          "synthetic Sun horizon heights": 0.032583,
+          "synthetic Sun shadow far": 0.0437085,
+          "synthetic Sun shadow near": 0.0472705,
+          "synthetic exposure resolve": 0.0042915,
+          "synthetic forward opaque": 2.9275835,
+          "synthetic tone encode": 4.179042000000001,
+          "temporal exposure texture": 0.08033299999999999,
+          "temporal input witness": 4.246083499999999
+        }
+      },
+      {
+        "water": true,
+        "tick_frame": false,
+        "samples": 12,
+        "gpu_ms": 22.2178955,
+        "cpu_wall_ms": 1.0376455,
+        "completion_upper_ms": 8.527104000000001,
+        "passes_ms": {
+          "V1 surface present": 4.111187,
+          "contribution compute": 0.0059795000000000004,
+          "effect 0: effect 1: sea long waves": 0.352687,
+          "effect 10: effect 1: sea moments mip 6": 0.0039585,
+          "effect 11: effect 1: sea moments mip 7": 0.0036665,
+          "effect 12: effect 1: sea moments mip 8": 0.0035830000000000002,
+          "effect 13: effect 1: sea filtered pack": 0.1414165,
+          "effect 14: effect 1: sea filtered 0 mip 1": 0.0408545,
+          "effect 15: effect 1: sea filtered 0 mip 2": 0.0119165,
+          "effect 16: effect 1: sea filtered 0 mip 3": 0.0061875,
+          "effect 17: effect 1: sea filtered 0 mip 4": 0.005062499999999999,
+          "effect 18: effect 1: sea filtered 0 mip 5": 0.004958,
+          "effect 19: effect 1: sea filtered 0 mip 6": 0.0049375,
+          "effect 1: effect 1: sea cascade evolve": 0.0612085,
+          "effect 20: effect 1: sea filtered 0 mip 7": 0.004958,
+          "effect 21: effect 1: sea filtered 0 mip 8": 0.0047705000000000004,
+          "effect 22: effect 1: sea filtered 1 mip 1": 0.0266245,
+          "effect 23: effect 1: sea filtered 1 mip 2": 0.006979000000000001,
+          "effect 24: effect 1: sea filtered 1 mip 3": 0.005395499999999999,
+          "effect 25: effect 1: sea filtered 1 mip 4": 0.0051455,
+          "effect 26: effect 1: sea filtered 1 mip 5": 0.0047295,
+          "effect 27: effect 1: sea filtered 1 mip 6": 0.004521,
+          "effect 28: effect 1: sea filtered 1 mip 7": 0.004667,
+          "effect 2: effect 1: sea cascade rows": 0.186479,
+          "effect 3: effect 1: sea cascade columns": 0.2131665,
+          "effect 4: effect 1: sea cascade unpack": 0.0595415,
+          "effect 5: effect 1: sea moments mip 1": 0.0384165,
+          "effect 6: effect 1: sea moments mip 2": 0.0145415,
+          "effect 7: effect 1: sea moments mip 3": 0.0064375000000000005,
+          "effect 8: effect 1: sea moments mip 4": 0.0042710000000000005,
+          "effect 9: effect 1: sea moments mip 5": 0.004021,
+          "effect after 0: effect 1: water surface": 4.797229,
+          "synthetic Sun air shadow heights": 0.327792,
+          "synthetic Sun horizon heights": 0.032729,
+          "synthetic Sun shadow far": 0.043,
+          "synthetic Sun shadow near": 0.0479165,
+          "synthetic exposure resolve": 0.004083,
+          "synthetic forward opaque": 2.9324165,
+          "synthetic tone encode": 4.235167000000001,
+          "temporal exposure texture": 0.1067295,
+          "temporal input witness": 4.2618125
+        }
+      },
+      {
+        "water": false,
+        "tick_frame": true,
+        "samples": 12,
+        "gpu_ms": 11.456709,
+        "cpu_wall_ms": 0.391729,
+        "completion_upper_ms": 4.311729000000001,
+        "passes_ms": {
+          "V1 surface present": 2.7640415000000003,
+          "contribution compute": 0.005729,
+          "synthetic Sun air shadow heights": 0.272771,
+          "synthetic Sun horizon heights": 0.0322705,
+          "synthetic Sun shadow far": 0.043854,
+          "synthetic Sun shadow near": 0.0454585,
+          "synthetic exposure resolve": 0.041167,
+          "synthetic forward opaque": 2.6832710000000004,
+          "synthetic tone encode": 2.7412710000000002,
+          "temporal exposure texture": 0.17393750000000002,
+          "temporal input witness": 2.6671455
+        }
+      },
+      {
+        "water": false,
+        "tick_frame": false,
+        "samples": 12,
+        "gpu_ms": 11.43373,
+        "cpu_wall_ms": 0.38656250000000003,
+        "completion_upper_ms": 4.278437,
+        "passes_ms": {
+          "V1 surface present": 2.7626665,
+          "contribution compute": 0.0058955,
+          "synthetic Sun air shadow heights": 0.2712295,
+          "synthetic Sun horizon heights": 0.03225,
+          "synthetic Sun shadow far": 0.042583,
+          "synthetic Sun shadow near": 0.045708,
+          "synthetic exposure resolve": 0.035354000000000003,
+          "synthetic forward opaque": 2.6804585,
+          "synthetic tone encode": 2.7382295,
+          "temporal exposure texture": 0.1477505,
+          "temporal input witness": 2.6647295
+        }
+      }
+    ]
+  }
+}

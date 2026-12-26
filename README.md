@@ -1,0 +1,89 @@
+# Thrum
+
+Thrum is a game engine in Rust, for 2D and 3D, that an AI agent can use as well as you can. An agent finds what the engine
+offers by asking, writes the rules, plays the game, looks at it, listens to it, and can say which line of Rust drew a pixel.
+You see each change in the running game about half a second after it is saved.
+
+![The game that `thrum new --template 3d` makes: a cloaked figure before stairs, towers and the sea](tests/fixtures/pictures/template-3d.png)
+
+## Why we are building it
+
+Most engines are built round an editor. A person clicks, and the game lives in windows and files that only the editor reads.
+An agent that wants to help has to guess. Thrum starts from the other end:
+
+- **Everything can be asked, in words.** What the engine can and can't do, what is in the world, what a player hears, why a
+  rule failed. Nothing that matters is only on a screen.
+- **Nobody waits.** An idea is worth trying when the answer comes in a second, so that is what a saved rule, a colour or a
+  house moved in Blender takes to show.
+- **Each device is used for what it can do.** A fast path of its own for every chip is more than a team of people can keep up.
+  Agents can write one, time it and look after it, so Thrum need not settle for what all devices have in common.
+- **People keep the part that needs them.** The agent does the heavy lifting beside you in the same running game, and you
+  judge whether it looks right and whether it is fun.
+
+[The vision](docs/plans/VISION.md) says this in full, with nine ambitions.
+
+## Where it stands
+
+Thrum is young, and it is not done. This is each ambition on 26 December 2026:
+
+| Ambition | | True today | Missing |
+|---|---|---|---|
+| 1. An agent can find and use everything | Strong | It starts, plays, steps, edits, photographs and hears a game with no window. Two agents that had never seen Thrum each made a 3D game from an empty folder, in 36 and 102 minutes | A crash at a player's leaves nothing to look at |
+| 2. A Rust SDK that is good to write | Strong, and still changing | Rules are plain functions. 2D, 3D, bodies, water, weather, people, sound, interface, saves and online play are taught in a book whose examples all run | Glass, a shader of your own in 3D, split screen, rain you can see |
+| 3. A change shows at once | Strong | A saved rule shows in about half a second, a colour in a tenth, a house moved in Blender in half a second | The first game on a Mac compiles the engine for some minutes. A rule takes 2 to 6 s to show in Chrome |
+| 4. Faster than people alone could keep it | Behind | Metal and WebGPU have paths of their own. Over the whole screen of an M3 Max the simplest of four test scenes holds 120 pictures a second | The other three hold 60. Nothing but that Mac has been measured |
+| 5. The game explains itself | Strong | It names the rule, the line and the thing behind a failure, what drew a pixel, what drowned a sound and what a picture cost | Why one picture came late |
+| 6. People and agents at one running game | Under way | Both work in one open game, point at things in it, go back to any moment of the last five minutes, and write a value tuned by hand into the source | A designer who has made a whole game this way |
+| 7. Looks like a game you would buy | Under way | Skies, clouds, lakes, rivers, woods, bounced light and lamps that stop at walls, with nothing set | The templates look like prototypes. Skin, hair and eyes |
+| 8. A world that behaves the same everywhere | Strong | A recording ends in the same state, to the bit, on the Mac, in Chrome and in the iPhone simulator. An online game answers the hand at once over a slow line | A thousand bodies in contact cost 7.7 ms a tick, and should cost 2 |
+| 9. Open, with nothing locked in | Begun | MIT or Apache-2.0. Models and levels come in as plain glTF files, from Blender or anything else | Games are made on a Mac only. No Windows, Linux, Android or console, and no release in a registry |
+
+[The roadmap](docs/plans/ROADMAP.md) puts what comes next in order, with how each piece will be proved. The book lists every
+gap a game meets, with what to use instead, and `thrum describe capabilities` answers for any one of them.
+
+## Built in public
+
+One person sets the direction and judges the result. AI agents write nearly all of the code, try to break each other's work,
+and say in every commit what changed. The work happens here: the roadmap is the only list of priorities, a number names the
+Mac and the day it was measured, and a thing is called finished when somebody who didn't build it has checked it. Until
+December 2026 it happened in [another repository](https://github.com/ryannel/Thrum), which keeps the history.
+
+Tell us what you miss, or what broke, in [an issue](https://github.com/thrum-engine/thrum/issues).
+
+## Make a game
+
+You need a Mac with Apple silicon, its command line tools (`xcode-select --install`) and Rust from [rustup](https://rustup.rs).
+Three commands take you to the picture above, running:
+
+```sh
+cargo install --locked --git https://github.com/thrum-engine/thrum thrum-cli
+thrum new starboard --template 3d
+cd starboard && thrum run
+```
+
+The first run compiles the engine, which takes a few minutes. Every later game uses that engine.
+
+Making your own game? Start with [Make a game with Thrum](book/README.md). Or give your agent the folder: it finds the tool
+and the book from there. [Examples](examples/README.md) lists the games and scenes worth reading, each with what it shows.
+
+## Work on the engine
+
+You also need Python 3.11 or later.
+
+```sh
+git clone https://github.com/thrum-engine/thrum && cd thrum
+rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim
+./dev starter      # a lit scene that reloads as you edit it; add --web for Chrome
+./dev quick        # checks what you changed
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the commands and the tests, [AGENTS.md](AGENTS.md) how work runs here for people and
+agents alike, [the roadmap](docs/plans/ROADMAP.md) what comes next, and [where things live](docs/plans/ARCHITECTURE.md) which
+crate does what. [All documentation](docs/README.md) is one page of links.
+
+## Licence
+
+Thrum is under the [MIT licence](LICENSE-MIT) or the [Apache licence 2.0](LICENSE-APACHE), as you choose.
+
+Code, fonts and art that came from elsewhere keep their own terms, listed file by file in
+[docs/provenance](docs/provenance).

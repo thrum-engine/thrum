@@ -1,0 +1,725 @@
+{
+  "extent": [
+    1920,
+    1080
+  ],
+  "refresh_hz": 120,
+  "arms": {
+    "off": {
+      "adapter": "Apple M3 Max",
+      "recipe": "Ok(Portable)",
+      "timings": [
+        {
+          "tick": true,
+          "samples": 204,
+          "gpu_ms": 5.215625,
+          "wall_ms": 1.091,
+          "tick_cpu_ms": 0.087771,
+          "passes_ms": {
+            "V1 surface present": 3.9475,
+            "camera visibility": 0.024042,
+            "contribution compute": 0.011833,
+            "portable TAAU": 1.0788955,
+            "synthetic Sun air shadow heights": 0.1887705,
+            "synthetic Sun caster cull": 0.064354,
+            "synthetic Sun horizon heights": 0.1524375,
+            "synthetic Sun shadow far": 0.130021,
+            "synthetic Sun shadow near": 0.025042,
+            "synthetic exposure resolve": 0.004542,
+            "synthetic forward opaque": 2.185271,
+            "synthetic tone encode": 3.4586875,
+            "synthetic transform history": 0.0110625,
+            "temporal exposure texture": 2.045021
+          }
+        },
+        {
+          "tick": false,
+          "samples": 255,
+          "gpu_ms": 5.128,
+          "wall_ms": 0.836417,
+          "tick_cpu_ms": 0.0,
+          "passes_ms": {
+            "V1 surface present": 3.978083,
+            "camera visibility": 0.023625,
+            "contribution compute": 0.011709,
+            "portable TAAU": 1.129209,
+            "synthetic Sun air shadow heights": 0.18975,
+            "synthetic Sun caster cull": 0.063583,
+            "synthetic Sun horizon heights": 0.152166,
+            "synthetic Sun shadow far": 0.129625,
+            "synthetic Sun shadow near": 0.024917,
+            "synthetic exposure resolve": 0.004417,
+            "synthetic forward opaque": 2.258708,
+            "synthetic tone encode": 3.554875,
+            "synthetic transform history": 0.011042,
+            "temporal exposure texture": 2.248667
+          }
+        }
+      ],
+      "rain": null,
+      "resources": [],
+      "forward_ground_wetness_bytes": null,
+      "water_gather_targets": [],
+      "system_load": {
+        "before_load_1_5_15": [
+          13.05322265625,
+          15.525390625,
+          18.16943359375
+        ],
+        "after_load_1_5_15": [
+          11.75390625,
+          15.16259765625,
+          18.00927734375
+        ],
+        "sample_duration_ns": 8536470083,
+        "disk_samples": "system-iostat.txt",
+        "disk_scope": "default devices including spool disk0; first row since boot; subsequent rows 1 s averages",
+        "background_process_snapshot": [
+          "  PID  %CPU COMM",
+          "62114  85.0 program",
+          " 2703  68.8 program",
+          "62119  27.1 program",
+          "  401  21.4 program",
+          "62171  21.0 program",
+          "  456  13.8 program",
+          "73927  10.0 program",
+          "79510   7.7 program",
+          "76733   7.6 program",
+          "62167   7.0 program",
+          "78995   7.0 program",
+          "  331   6.8 program",
+          "69784   6.5 program",
+          "62170   6.3 program",
+          "62148   4.5 program"
+        ],
+        "process_cpu_scope": "ps lifetime CPU snapshot, not interval CPU; load averages are host-wide",
+        "sampler": "iostat -d -C -U -w 1 subprocess plus one ps snapshot, same recipe in each arm"
+      },
+      "source_revision": "f3e3779597130e047913ea32b22d2ed585968b28",
+      "build_source_digest": "bbcde846288740469b2dc0fda89a47e4ebd5c22b43fcbc4ee14e48bd42b97b77"
+    },
+    "soaked": {
+      "adapter": "Apple M3 Max",
+      "recipe": "Ok(Portable)",
+      "timings": [
+        {
+          "tick": true,
+          "samples": 140,
+          "gpu_ms": 14.9308335,
+          "wall_ms": 2.3135205,
+          "tick_cpu_ms": 0.08925,
+          "passes_ms": {
+            "V1 surface present": 10.889791500000001,
+            "camera visibility": 0.023208,
+            "contribution compute": 0.0218125,
+            "effect 0: effect 1: sea long waves": 0.0197085,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.005208,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.004958,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.004875,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.004792,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.037083,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.006895500000000001,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.005333,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.005083,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.004833,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.0048544999999999994,
+            "effect 1: effect 1: sea cascade evolve": 0.0709795,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.004792,
+            "effect 21: effect 1: rain bands": 0.079375,
+            "effect 22: effect 1: rain mip 1": 0.0331665,
+            "effect 23: effect 1: rain mip 2": 0.011,
+            "effect 24: effect 1: rain mip 3": 0.0059585,
+            "effect 25: effect 1: rain mip 4": 0.00475,
+            "effect 26: effect 1: rain mip 5": 0.0045,
+            "effect 27: effect 1: rain mip 6": 0.004354500000000001,
+            "effect 28: effect 1: rain mip 7": 0.0043335000000000005,
+            "effect 29: effect 1: rain mip 8": 0.004166,
+            "effect 2: effect 1: sea cascade rows": 0.1908755,
+            "effect 30: effect 1: rain mip 9": 0.0045000000000000005,
+            "effect 3: effect 1: sea cascade columns": 0.21602100000000002,
+            "effect 4: effect 1: sea cascade unpack": 0.043,
+            "effect 5: effect 1: sea filtered pack": 0.1613125,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.060792,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.017584,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.0076665,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.005417,
+            "effect after 0: effect 1: water gather": 0.1481245,
+            "effect after 1: effect 1: shore film": 6.878021,
+            "effect after 2: effect 1: water surface": 8.056415999999999,
+            "portable TAAU": 1.203041,
+            "synthetic Sun air shadow heights": 0.1883955,
+            "synthetic Sun caster cull": 0.062396,
+            "synthetic Sun horizon heights": 0.152979,
+            "synthetic Sun shadow far": 0.130271,
+            "synthetic Sun shadow near": 0.025229500000000002,
+            "synthetic exposure resolve": 0.0046665000000000005,
+            "synthetic forward opaque": 5.502229,
+            "synthetic tone encode": 10.3619585,
+            "synthetic transform history": 0.0094375,
+            "temporal exposure texture": 4.798208499999999
+          }
+        },
+        {
+          "tick": false,
+          "samples": 76,
+          "gpu_ms": 15.2285835,
+          "wall_ms": 1.9853125,
+          "tick_cpu_ms": 0.0,
+          "passes_ms": {
+            "V1 surface present": 9.8943965,
+            "camera visibility": 0.0339165,
+            "contribution compute": 0.09639600000000001,
+            "effect 0: effect 1: sea long waves": 0.037333,
+            "effect 10: effect 1: sea filtered 0 mip 5": 0.0071245,
+            "effect 11: effect 1: sea filtered 0 mip 6": 0.007354,
+            "effect 12: effect 1: sea filtered 0 mip 7": 0.009270500000000001,
+            "effect 13: effect 1: sea filtered 0 mip 8": 0.009417,
+            "effect 14: effect 1: sea filtered 1 mip 1": 0.0386875,
+            "effect 15: effect 1: sea filtered 1 mip 2": 0.013083500000000001,
+            "effect 16: effect 1: sea filtered 1 mip 3": 0.0093335,
+            "effect 17: effect 1: sea filtered 1 mip 4": 0.0093755,
+            "effect 18: effect 1: sea filtered 1 mip 5": 0.009166500000000001,
+            "effect 19: effect 1: sea filtered 1 mip 6": 0.009062500000000001,
+            "effect 1: effect 1: sea cascade evolve": 0.0763335,
+            "effect 20: effect 1: sea filtered 1 mip 7": 0.009084,
+            "effect 21: effect 1: rain bands": 0.094792,
+            "effect 22: effect 1: rain mip 1": 0.0371455,
+            "effect 23: effect 1: rain mip 2": 0.013271,
+            "effect 24: effect 1: rain mip 3": 0.008833500000000001,
+            "effect 25: effect 1: rain mip 4": 0.0066455,
+            "effect 26: effect 1: rain mip 5": 0.0081665,
+            "effect 27: effect 1: rain mip 6": 0.0075625,
+            "effect 28: effect 1: rain mip 7": 0.0075415,
+            "effect 29: effect 1: rain mip 8": 0.007521,
+            "effect 2: effect 1: sea cascade rows": 0.316125,
+            "effect 30: effect 1: rain mip 9": 0.0079585,
+            "effect 3: effect 1: sea cascade columns": 0.4678335,
+            "effect 4: effect 1: sea cascade unpack": 0.1137915,
+            "effect 5: effect 1: sea filtered pack": 0.35075,
+            "effect 6: effect 1: sea filtered 0 mip 1": 0.062,
+            "effect 7: effect 1: sea filtered 0 mip 2": 0.018917,
+            "effect 8: effect 1: sea filtered 0 mip 3": 0.010395999999999999,
+            "effect 9: effect 1: sea filtered 0 mip 4": 0.007667,
+            "effect after 0: effect 1: water gather": 0.14035399999999998,
+            "effect after 1: effect 1: shore film": 7.3820630000000005,
+            "effect after 2: effect 1: water surface": 8.352583,
+            "portable TAAU": 1.0378125,
+            "synthetic Sun air shadow heights": 0.304937,
+            "synthetic Sun caster cull": 0.1045,
+            "synthetic Sun horizon heights": 0.1709795,
+            "synthetic Sun shadow far": 0.138646,
+            "synthetic Sun shadow near": 0.050646,
+            "synthetic exposure resolve": 0.00625,
+            "synthetic forward opaque": 5.9162915,
+            "synthetic tone encode": 9.700354,
+            "synthetic transform history": 0.0240205,
+            "temporal exposure texture": 0.7294585
+          }
+        }
+      ],
+      "rain": {
+        "open_pores_fill": 1.0,
+        "open_surface_m": 0.0006500000017695129,
+        "rain_drops": [
+          803,
+          1035
+        ],
+        "resources": [
+          [
+            "sea parameters",
+            176
+          ],
+          [
+            "sea spectrum",
+            6291456
+          ],
+          [
+            "sea long components",
+            6144
+          ],
+          [
+            "sea query points",
+            32768
+          ],
+          [
+            "sea transform A",
+            9437184
+          ],
+          [
+            "sea transform B",
+            9437184
+          ],
+          [
+            "sea final transform",
+            9437184
+          ],
+          [
+            "sea transform twiddles",
+            1024
+          ],
+          [
+            "sea cascades",
+            9437184
+          ],
+          [
+            "sea long field",
+            6488064
+          ],
+          [
+            "sea upload staging",
+            39088
+          ],
+          [
+            "sea filtered 0",
+            53127800
+          ],
+          [
+            "sea filtered 1",
+            6990400
+          ],
+          [
+            "water parameters",
+            352
+          ],
+          [
+            "water mesh",
+            1032192
+          ],
+          [
+            "water hollows tile indices",
+            387072
+          ],
+          [
+            "water gather regions",
+            3216
+          ],
+          [
+            "water map lattice",
+            258048
+          ],
+          [
+            "water map records",
+            2096
+          ],
+          [
+            "water hollows",
+            129872
+          ],
+          [
+            "rain bands",
+            47805980
+          ]
+        ],
+        "submitted_hollow_vertices": 10948,
+        "tick": 209,
+        "wet_depths_m": [
+          0.0425567626953125,
+          0.03986358642578125
+        ]
+      },
+      "resources": [
+        [
+          "sea parameters",
+          176
+        ],
+        [
+          "sea spectrum",
+          6291456
+        ],
+        [
+          "sea long components",
+          6144
+        ],
+        [
+          "sea query points",
+          32768
+        ],
+        [
+          "sea transform A",
+          9437184
+        ],
+        [
+          "sea transform B",
+          9437184
+        ],
+        [
+          "sea final transform",
+          9437184
+        ],
+        [
+          "sea transform twiddles",
+          1024
+        ],
+        [
+          "sea cascades",
+          9437184
+        ],
+        [
+          "sea long field",
+          6488064
+        ],
+        [
+          "sea upload staging",
+          39088
+        ],
+        [
+          "sea filtered 0",
+          53127800
+        ],
+        [
+          "sea filtered 1",
+          6990400
+        ],
+        [
+          "water parameters",
+          352
+        ],
+        [
+          "water mesh",
+          1032192
+        ],
+        [
+          "water hollows tile indices",
+          387072
+        ],
+        [
+          "water gather regions",
+          3216
+        ],
+        [
+          "water map lattice",
+          258048
+        ],
+        [
+          "water map records",
+          2096
+        ],
+        [
+          "water hollows",
+          129872
+        ],
+        [
+          "rain bands",
+          47805980
+        ],
+        [
+          "forward ground wetness",
+          33832960
+        ],
+        [
+          "water gather colour",
+          16588800
+        ],
+        [
+          "water gather depth",
+          8294400
+        ]
+      ],
+      "forward_ground_wetness_bytes": 33832960,
+      "water_gather_targets": [
+        {
+          "extent": [
+            1920,
+            1080
+          ],
+          "format": "Rgba16Float",
+          "layers": 1,
+          "mips": 1,
+          "nominal_bytes": 16588800,
+          "samples": 1,
+          "transient_slot": 10
+        },
+        {
+          "extent": [
+            1920,
+            1080
+          ],
+          "format": "R32Float",
+          "layers": 1,
+          "mips": 1,
+          "nominal_bytes": 8294400,
+          "samples": 1,
+          "transient_slot": 11
+        }
+      ],
+      "system_load": {
+        "before_load_1_5_15": [
+          11.75390625,
+          15.16259765625,
+          18.00927734375
+        ],
+        "after_load_1_5_15": [
+          11.00341796875,
+          14.892578125,
+          17.8798828125
+        ],
+        "sample_duration_ns": 9541708625,
+        "disk_samples": "system-iostat.txt",
+        "disk_scope": "default devices including spool disk0; first row since boot; subsequent rows 1 s averages",
+        "background_process_snapshot": [
+          "  PID  %CPU COMM",
+          "76733  57.1 program",
+          "62259  46.0 program",
+          "62167  39.0 program",
+          "62263  29.1 program",
+          "78995  25.3 program",
+          "  401  19.9 program",
+          "73927  10.0 program",
+          "79510   4.5 program",
+          "  331   3.4 program",
+          "  402   2.8 program",
+          "  456   1.7 program",
+          "28575   1.4 program",
+          "62131   1.4 program",
+          "  327   0.8 program",
+          "92651   0.6 program"
+        ],
+        "process_cpu_scope": "ps lifetime CPU snapshot, not interval CPU; load averages are host-wide",
+        "sampler": "iostat -d -C -U -w 1 subprocess plus one ps snapshot, same recipe in each arm"
+      },
+      "source_revision": "f3e3779597130e047913ea32b22d2ed585968b28",
+      "build_source_digest": "bbcde846288740469b2dc0fda89a47e4ebd5c22b43fcbc4ee14e48bd42b97b77"
+    }
+  },
+  "investigations": [
+    {
+      "wire": "GPU span exceeds a 120 Hz interval",
+      "selection": "soaked",
+      "tick": true,
+      "measurement": {
+        "gpu_ms": 14.9308335,
+        "dominant_passes_ms": [
+          [
+            "V1 surface present",
+            10.889791500000001
+          ],
+          [
+            "synthetic tone encode",
+            10.3619585
+          ],
+          [
+            "effect after 2: effect 1: water surface",
+            8.056415999999999
+          ],
+          [
+            "effect after 1: effect 1: shore film",
+            6.878021
+          ]
+        ],
+        "rain_and_water_pass_sum_ms": 15.2386655,
+        "paired_gpu_ms": 5.215625
+      },
+      "finding": "The paired span and named passes account for shared scene work and the extra effect. Shared machine load is recorded alongside each arm."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": true,
+      "measurement": {
+        "pass": "V1 surface present",
+        "off_ms": 3.9475,
+        "soaked_ms": 10.889791500000001,
+        "delta_ms": 6.942291500000001
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": true,
+      "measurement": {
+        "pass": "contribution compute",
+        "off_ms": 0.011833,
+        "soaked_ms": 0.0218125,
+        "delta_ms": 0.009979499999999999
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": true,
+      "measurement": {
+        "pass": "synthetic forward opaque",
+        "off_ms": 2.185271,
+        "soaked_ms": 5.502229,
+        "delta_ms": 3.3169579999999996
+      },
+      "finding": "The forward pass evaluates wetness on each cooked and entity fragment and draws the added ground."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": true,
+      "measurement": {
+        "pass": "synthetic tone encode",
+        "off_ms": 3.4586875,
+        "soaked_ms": 10.3619585,
+        "delta_ms": 6.903271
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": true,
+      "measurement": {
+        "pass": "temporal exposure texture",
+        "off_ms": 2.045021,
+        "soaked_ms": 4.798208499999999,
+        "delta_ms": 2.7531874999999992
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "GPU span exceeds a 120 Hz interval",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "gpu_ms": 15.2285835,
+        "dominant_passes_ms": [
+          [
+            "V1 surface present",
+            9.8943965
+          ],
+          [
+            "synthetic tone encode",
+            9.700354
+          ],
+          [
+            "effect after 2: effect 1: water surface",
+            8.352583
+          ],
+          [
+            "effect after 1: effect 1: shore film",
+            7.3820630000000005
+          ]
+        ],
+        "rain_and_water_pass_sum_ms": 16.0744375,
+        "paired_gpu_ms": 5.128
+      },
+      "finding": "The paired span and named passes account for shared scene work and the extra effect. Shared machine load is recorded alongside each arm."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "V1 surface present",
+        "off_ms": 3.978083,
+        "soaked_ms": 9.8943965,
+        "delta_ms": 5.916313499999999
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "camera visibility",
+        "off_ms": 0.023625,
+        "soaked_ms": 0.0339165,
+        "delta_ms": 0.010291500000000002
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "contribution compute",
+        "off_ms": 0.011709,
+        "soaked_ms": 0.09639600000000001,
+        "delta_ms": 0.08468700000000001
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic Sun air shadow heights",
+        "off_ms": 0.18975,
+        "soaked_ms": 0.304937,
+        "delta_ms": 0.11518700000000001
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic Sun caster cull",
+        "off_ms": 0.063583,
+        "soaked_ms": 0.1045,
+        "delta_ms": 0.040916999999999995
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic Sun shadow near",
+        "off_ms": 0.024917,
+        "soaked_ms": 0.050646,
+        "delta_ms": 0.025728999999999995
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic exposure resolve",
+        "off_ms": 0.004417,
+        "soaked_ms": 0.00625,
+        "delta_ms": 0.0018330000000000004
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic forward opaque",
+        "off_ms": 2.258708,
+        "soaked_ms": 5.9162915,
+        "delta_ms": 3.6575835
+      },
+      "finding": "The forward pass evaluates wetness on each cooked and entity fragment and draws the added ground."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic tone encode",
+        "off_ms": 3.554875,
+        "soaked_ms": 9.700354,
+        "delta_ms": 6.145479000000001
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    },
+    {
+      "wire": "paired pass at least 25% slower",
+      "selection": "soaked",
+      "tick": false,
+      "measurement": {
+        "pass": "synthetic transform history",
+        "off_ms": 0.011042,
+        "soaked_ms": 0.0240205,
+        "delta_ms": 0.0129785
+      },
+      "finding": "This pass shares its algorithm with the dry arm. The paired timestamps bound its absolute contribution under the recorded load."
+    }
+  ],
+  "scope": "Metal offscreen submissions, no capture tap, shared machine load"
+}

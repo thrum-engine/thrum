@@ -1,0 +1,15 @@
+[package]
+name = "thrum-scenery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "What a game's rules know of its model files: how solid each model is, and what stands where in a level"
+autotests = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

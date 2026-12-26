@@ -1,0 +1,44 @@
+[package]
+readme = "README.md"
+name = "thrum-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+description = "Thrum's shared simulation identities, clock and provisional world"
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+conformance-control = []
+
+[dependencies]
+smallvec = "1.16.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1.12.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1.1.0"
+
+[dev-dependencies]
+divan = "0.1.21"
+thrum-test-support = { path = "../thrum-test-support" }
+
+[[bench]]
+name = "v1_workload"
+path = "tests/support/workload_bench.rs"
+harness = false
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[build-dependencies]
+thrum-build-id = { version = "=0.1.0", path = "../thrum-build-id" }

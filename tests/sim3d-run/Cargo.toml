@@ -1,0 +1,49 @@
+[package]
+name = "sim3d-run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Native, browser and simulator runner for 3D collision conformance"
+autotests = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thrum-core = { path = "../../crates/thrum-core" }
+thrum-sim3d = { path = "../../crates/thrum-sim3d" }
+walk-3d = { path = "../walk-3d" }
+serde_json = "=1.0.154"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[[bin]]
+name = "sim3d-run"
+path = "src/main.rs"
+test = false
+
+[dev-dependencies]
+gltf = { version = "=1.4.1", default-features = false, features = ["utils"] }
+thrum-test-support = { path = "../../crates/thrum-test-support" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+web-time = "=1.1.0"
+web-sys = { version = "=0.3.106", features = ["XmlHttpRequest"] }
+
+[[example]]
+name = "sim3d-costs"
+path = "examples/sim3d-costs/main.rs"
+test = false

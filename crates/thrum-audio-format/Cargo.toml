@@ -1,0 +1,18 @@
+[package]
+readme = "README.md"
+name = "thrum-audio-format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+description = "Portable cooked audio layouts and allocation-free QOA reader"
+
+[lib]
+test = false
+doctest = false
+
+[lints]
+workspace = true

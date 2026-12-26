@@ -1,0 +1,55 @@
+[package]
+name = "mirror-scene"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A flat mirror pool with scene-local lighting and aerial composition"
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thrum-app = { path = "../../crates/thrum-app" }
+thrum-render = { path = "../../crates/thrum-render" }
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl"] }
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+glam = { version = "=0.33.12", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+pollster = "=1.0.1"
+
+[dev-dependencies]
+thrum-test-support = { path = "../../crates/thrum-test-support", features = ["render"] }
+half = "=2.7.1"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+thrum-asset = { path = "../../crates/thrum-asset" }
+thrum-asset-gpu = { path = "../../crates/thrum-asset-gpu" }
+js-sys = "=0.3.106"
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+web-time = "=1.1.0"
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+# Apart: scripts/check_mirror_browser.mjs builds this file for wasm32 and loads it in Chrome as a page,
+# so it holds the pool's cases and nothing that needs the native scene.
+[[test]]
+name = "pool_gpu"
+path = "tests/pool_gpu/main.rs"
+
+# The binary holds no test, so the test runner neither builds nor starts it as one.
+[[bin]]
+name = "mirror-scene"
+path = "src/main.rs"
+test = false

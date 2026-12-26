@@ -1,0 +1,29 @@
+[package]
+readme = "README.md"
+name = "thrum-derive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+description = "Internal part of the Thrum game SDK (derive)"
+exclude = ["/tests/", "/benches/", "/examples/"]
+
+[lib]
+proc-macro = true
+doctest = false
+
+[dependencies]
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+thrum-build-id = { version = "=0.1.0", path = "../thrum-build-id", features = ["rules"] }
+syn = { version = "2.0.119", features = ["full"] }
+
+[lints]
+workspace = true
+
+[build-dependencies]
+thrum-build-id = { version = "=0.1.0", path = "../thrum-build-id" }

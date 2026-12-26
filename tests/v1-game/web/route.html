@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Thrum V1 moving route</title>
+    <style>
+      html, body { margin: 0; background: #101824; color: #e8eef8; font: 14px system-ui, sans-serif; }
+      canvas { display: block; }
+      output { display: block; margin: .5rem; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Thrum V1 moving route"></canvas>
+    <output id="status">Starting the moving route…</output>
+    <!--
+      The moving route: ?route=<route file url>&assets=<thrum-cook watch --serve origin>.
+      This page never schedules requestAnimationFrame, attaches no input, button or timer
+      handlers to the game, and does not follow later cooked publications. The clock origin
+      is page time 0; each step's target comes from the game (tick + 1 + φ)·P. Wall time
+      only paces steps, with one route-owned timer per step, and never reaches the game. Where
+      no frame slot is free yet, the page waits in short timer steps (requested at 1 ms; Chrome
+      clamps nested timers to about 4 ms), bounded by the route's slot-wait limit,
+      for GPU completions instead of dropping that step's view.
+      Cooked admission on this page is by generation only: install_route refuses unless the drawn
+      cooked generation is the route's. The served store's root is checked by the moving-route
+      checker before the page runs; opened outside the checker, nothing here checks the root.
+    -->
+    <script type="module">
+      import init, { create_route_game, fetch_cooked_valley } from "./v1_game.js";
+
+      // Phase tolerance on each logged presentation alpha, as on the native driver.
+      const ALPHA_TOLERANCE = 1e-4;
+      const PERIOD_MS = 1000 / 60;
+      const DRAIN_STEPS = 4;
+      // Bound on waiting for GPU completions to free a frame slot before a step. Waiting never changes a step's
+      // world time, so the bound only refuses a stalled GPU; a shared, contended GPU can stall for some periods.
+      const SLOT_WAIT_MS = 500;
+      const status = document.querySelector("#status");
+      const record = { done: false, error: null, header: null, steps: [], samples: {}, checkpoints: [], waiting: null };
+      // @proving
+      window.thrumRoute = record;
+      // @end
+      let hidden = document.hidden;
+      document.addEventListener("visibilitychange", () => { hidden = hidden || document.hidden; });
+
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      // One route-owned timer to the next earliest real-time step, rechecked on wake.
+      // Then, only where needed, bounded short timer waits (1 ms requested, about 4 ms once Chrome clamps) so WebGPU completion
+      // callbacks run and free a frame slot. Returns the number of those waits and their duration.
+      const pace = async (game, deadline, slotWaitMs) => {
+        for (;;) {
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) break;
+          await wait(remaining);
+        }
+        let waits = 0;
+        const started = performance.now();
+        while (!game.route_slot_ready()) {
+          // A lost device frees no slot: refuse for the loss itself, not as a stalled GPU.
+          const fault = game.graphics_fault();
+          if (fault) fail(`graphics fault: ${fault}`);
+          if (performance.now() - started > slotWaitMs) fail(`no frame slot freed within ${slotWaitMs} ms (${waits} waits) before the step after tick ${game.committed_tick()}`);
+          waits += 1;
+          await wait(1);
+        }
+        return { waits, ms: waits ? performance.now() - started : 0 };
+      };
+      const fail = (message) => { throw new Error(message); };
+
+      try {
+        const query = new URL(location.href).searchParams;
+        if (!query.has("route") || !query.has("assets")) fail("route mode needs ?route and ?assets");
+        if (hidden) fail("the page started hidden");
+        await init();
+        const text = await (await fetch(query.get("route"), { cache: "no-store" })).text();
+        const route = JSON.parse(text);
+        const canvas = document.querySelector("#scene");
+        const exit = query.get('scene') === 'exit';
+        let slotWaitMs = SLOT_WAIT_MS;
+        // @proving
+        // This draws pictures at fixed ticks. Give a contended device more time
+        // to complete an already submitted frame, without stepping its clock.
+        if (query.has('culling-proof')) slotWaitMs = 20000;
+        // @end
+        record.slot_wait_limit_ms = slotWaitMs;
+        const game = await create_route_game(canvas, text, false, query.get('culling') ?? undefined, query.get('meshes') === 'on', query.get('reconstruction') === 'taau', exit);
+        const dpr = window.devicePixelRatio;
+        canvas.style.width = `${route.render_extent[0] / dpr}px`;
+        canvas.style.height = `${route.render_extent[1] / dpr}px`;
+        const valley = await fetch_cooked_valley(query.get("assets"));
+        game.attach_cooked_valley(valley);
+        game.set_visible(true, 0);
+        // @proving
+        const governed = query.has('g4-route');
+        // @shipping
+        const governed = false;
+        // @end
+        if (exit || governed) {
+          const deadline = performance.now() + 15000;
+          while (JSON.parse(game.cooked_status()).drawn !== route.cooked_generation) {
+            if (performance.now() > deadline) fail('cooked residency deadline');
+            if (game.route_slot_ready()) game.frame(0);
+            await wait(1);
+          }
+          if (game.committed_tick() !== 0) fail('world advanced during residency');
+        }
+        // @proving
+        // The route's phase; ?phi replaces it only for the negative control, and the header logs the one used.
+        const phi = query.has("phi") ? Number(query.get("phi")) : route.phase[0] / route.phase[1];
+        const recordedPhase = query.has("phi") ? [phi, 1] : route.phase;
+        // @shipping
+        const phi = route.phase[0] / route.phase[1];
+        const recordedPhase = route.phase;
+        // @end
+        if (!(phi > 0 && phi < 1)) fail(`phase ${phi} is not inside a tick`);
+        const origin = route.origin_tick;
+        const last = origin + route.keys[route.keys.length - 1].tick;
+        const checkpoints = new Map(route.checkpoints.map((c) => [origin + c.tick, c.name]));
+        record.header = {
+          target: "chrome", image_label: "Chrome presented canvas", render_extent: [canvas.width, canvas.height],
+          device_pixel_ratio: dpr, phase: recordedPhase, origin_tick: origin, overlay: route.overlay,
+          user_agent: navigator.userAgent,
+          cooked_admission: "generation only; the served root is checked outside the page, by the checker",
+          culling: game.report(),
+          reconstruction: JSON.parse(game.route_report(0)).reconstruction,
+        };
+        // @proving
+        const scaleProof = query.has('scale-proof');
+        const creations = () => window.thrumScaleCreations();
+        if (scaleProof) record.creation_baseline = creations();
+        // @end
+        let before = JSON.parse(game.route_report(Number.MAX_SAFE_INTEGER));
+        if (before.timestamp_clamps !== 0) fail("the clock clamped before the route");
+        // Exit residency submits at tick zero before the half-phase route driver starts.
+        let nextSample = exit || governed ? 1 : 0;
+        let frames = 0;
+        record.slot_waits = 0;
+        record.slot_wait_max_ms = 0;
+        let deadline = performance.now();
+        // Only the route's own steps may move authority: any other frame call is refused.
+        let expectedTick = game.committed_tick();
+        status.textContent = "Running the moving route…";
+        // @proving
+        if (query.has('no-compile-proof')) record.compile_creations = [window.thrumCompileCreations()];
+        // @end
+        for (let drain = 0; ; ) {
+          if (hidden || document.hidden) fail("the page was hidden during the route");
+          const tick = game.committed_tick();
+          if (tick !== expectedTick) fail(`the committed tick moved from ${expectedTick} to ${tick} outside the route's steps`);
+          if (tick === origin - 1) {
+            game.install_route(text);
+            // @proving
+            if (governed) {
+              game.route_render_scale(108);
+              if (!game.enable_route_governor()) fail('the prepared route refused the governor');
+            }
+            // @end
+          }
+          const routed = tick >= last;
+          if (routed) {
+            const missing = [];
+            for (let t = origin; t <= last; t += 1) if (!(t in record.samples)) missing.push(t);
+            if (missing.length === 0) break;
+            if (drain === DRAIN_STEPS) fail(`routed ticks without a sample after ${DRAIN_STEPS} drain steps: ${missing.join(",")}`);
+            drain += 1;
+          }
+          if (++frames > last + DRAIN_STEPS) fail(`the route exceeded ${last + DRAIN_STEPS} frames`);
+          const slot = await pace(game, deadline, slotWaitMs);
+          if (hidden || document.hidden) fail("the page was hidden during the route");
+          record.slot_waits += slot.waits;
+          record.slot_wait_max_ms = Math.max(record.slot_wait_max_ms, slot.ms);
+          deadline = performance.now() + PERIOD_MS;
+          // @proving
+          const checkpointCapture = query.has('culling-proof') && checkpoints.has(tick + 1) && !routed;
+          if (checkpointCapture) game.begin_submitted_capture(tick + 1);
+          if (scaleProof && !governed) game.route_render_scale(Math.max(0, tick + 1 - origin));
+          const creationBefore = scaleProof && creations();
+          // @end
+          game.frame(game.route_step_ms(phi));
+          // @proving
+          if (scaleProof) {
+            (record.creations ??= {})[tick + 1] = [creationBefore, creations()];
+          }
+          // @end
+          const report = JSON.parse(game.route_report(nextSample));
+          const step = {
+            tick: report.tick, callbacks: report.callbacks - before.callbacks, presented: report.presented - before.presented,
+            timestamp_clamps: report.timestamp_clamps, overload_events: report.overload_events, dropped_reports: report.dropped_reports,
+            dropped_views: report.dropped_views, generation: report.generation, extent: report.extent,
+            committed_solar_hours: report.committed_solar_hours, committed_solar_bits: report.committed_solar_bits,
+            slot_waits: slot.waits, slot_wait_ms: slot.ms,
+          };
+          if (step.timestamp_clamps !== 0 || step.overload_events !== 0 || step.dropped_reports !== 0 || step.dropped_views !== 0) {
+            fail(`step at tick ${step.tick} clamped, overloaded or dropped: ${JSON.stringify(step)}`);
+          }
+          if (step.tick !== tick + 1 || step.callbacks !== 1 || step.presented !== 1) {
+            fail(`step after tick ${tick} did not present exactly one fresh tick: ${JSON.stringify(step)}`);
+          }
+          if (step.extent[0] !== route.render_extent[0] || step.extent[1] !== route.render_extent[1]) {
+            fail(`step at tick ${step.tick} rendered ${step.extent.join("x")}, not the route extent`);
+          }
+          for (const sample of report.samples) {
+            if (Math.abs(sample.alpha - phi) > ALPHA_TOLERANCE) fail(`tick ${sample.tick} drifted to alpha ${sample.alpha}`);
+            record.samples[sample.tick] = sample;
+            nextSample = Math.max(nextSample, sample.tick + 1);
+          }
+          // The shell holds one report. Keep its latest sample for exit status
+          // and release earlier samples once the page has copied them.
+          if (exit && frames % 400 === 0 && nextSample > 1) game.discard_route_samples_before(nextSample - 1);
+          expectedTick = step.tick;
+          if (step.tick >= origin) record.steps.push(step);
+          before = report;
+          const name = checkpoints.get(step.tick);
+          if (name && !routed) {
+            const checkpoint = { name, tick: step.tick };
+            if (exit) checkpoint.mover = JSON.parse(game.exit_status()).mover;
+            // @proving
+            if (checkpointCapture) {
+              const deadline = performance.now() + 15000;
+              let image;
+              while (!(image = game.next_submitted_image())) {
+                if (performance.now() > deadline) fail('checkpoint submitted capture timed out');
+                game.route_slot_ready();
+                await wait(1);
+              }
+              checkpoint.submitted = JSON.parse(image.metadata);
+              // The page has not stepped again. Read the residency committed by
+              // this draw, not the route declaration or the server's HEAD.
+              if (exit) {
+                const drawn = JSON.parse(game.cooked_status());
+                checkpoint.drawn = { cooked_root: drawn?.cooked_root, generation: drawn?.drawn };
+              }
+              checkpoint.bytes = image.pixels.length;
+              checkpoint.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', image.pixels)), b => b.toString(16).padStart(2, '0')).join('');
+              const png = document.createElement('canvas');
+              png.width = route.render_extent[0]; png.height = route.render_extent[1];
+              png.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(image.pixels), png.width, png.height), 0, 0);
+              window.thrumCheckpointPng = png.toDataURL('image/png');
+              game.end_submitted_capture();
+            }
+            // @end
+            record.checkpoints.push(checkpoint);
+            // @proving
+            record.waiting = name;
+            await new Promise((resolve) => { record.resume = resolve; });
+            window.thrumCheckpointPng = null;
+            record.waiting = null;
+            // @end
+            deadline = performance.now() + PERIOD_MS;
+          }
+        }
+        const fault = game.graphics_fault();
+        if (fault) fail(`graphics fault: ${fault}`);
+        if (exit) record.exit = JSON.parse(game.exit_status());
+        // @proving
+        if (query.has('no-compile-proof')) record.compile_creations.push(window.thrumCompileCreations());
+        if (governed) record.final_creations = creations();
+        // @end
+        record.done = true;
+        status.textContent = "Moving route complete.";
+      } catch (error) {
+        record.error = String(error);
+        record.done = true;
+        status.textContent = `Moving route refused: ${error}`;
+      }
+    </script>
+  </body>
+</html>

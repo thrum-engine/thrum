@@ -1,0 +1,344 @@
+{
+  "camera": {
+    "position_m": [
+      -0.6,
+      241.66,
+      4.35
+    ],
+    "target_m": [
+      0.05,
+      240.2,
+      -0.2
+    ],
+    "vertical_fov_degrees": 53,
+    "near_m": 0.08,
+    "far_m": 800
+  },
+  "placements": [
+    {
+      "mesh": "bank-floor.gltf",
+      "texture": "floor-colour",
+      "detail_normal": "floor-normal",
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.86,
+          0.81,
+          0.74,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.8849
+      }
+    },
+    {
+      "mesh": "bank-rock.gltf",
+      "texture": "rock-colour",
+      "detail_normal": "rock-normal",
+      "translation_m": [
+        -1.42,
+        240,
+        -0.7
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.8471
+      }
+    },
+    {
+      "mesh": "bank-deadwood.gltf",
+      "texture": "deadwood-colour",
+      "detail_normal": "deadwood-normal",
+      "translation_m": [
+        1.75,
+        240,
+        -0.44
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.771
+      }
+    },
+    {
+      "mesh": "bank-rock.gltf",
+      "texture": "rock-colour",
+      "detail_normal": "rock-normal",
+      "translation_m": [
+        -4.1,
+        239.8,
+        -4.9
+      ],
+      "scale": [
+        0.57,
+        0.57,
+        0.57
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.81,
+          0.86,
+          0.76,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.8471
+      }
+    },
+    {
+      "mesh": "bank-rock.gltf",
+      "texture": "rock-colour",
+      "detail_normal": "rock-normal",
+      "translation_m": [
+        4.1,
+        240.3,
+        -4.8
+      ],
+      "scale": [
+        0.63,
+        0.63,
+        0.63
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.89,
+          0.88,
+          0.81,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.8471
+      }
+    },
+    {
+      "mesh": "bank-rock.gltf",
+      "texture": "rock-colour",
+      "detail_normal": "rock-normal",
+      "translation_m": [
+        1.47,
+        240.02,
+        -2.6
+      ],
+      "scale": [
+        0.21,
+        0.21,
+        0.21
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.85,
+          0.87,
+          0.79,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.8471
+      }
+    },
+    {
+      "mesh": "bank-stand-context.gltf",
+      "texture": "deadwood-colour",
+      "detail_normal": "deadwood-normal",
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.6,
+          0.65,
+          0.62,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.93
+      }
+    },
+    {
+      "mesh": "bank-ground-cover.gltf",
+      "texture": "ground-cover-colour",
+      "detail_normal": null,
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.91
+      }
+    },
+    {
+      "mesh": "bank-floor-close.gltf",
+      "texture": "floor-close-colour",
+      "detail_normal": "floor-close-normal",
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.86,
+          0.81,
+          0.74,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.8849
+      }
+    },
+    {
+      "mesh": "bank-gravel-scatter.gltf",
+      "texture": "rock-colour",
+      "detail_normal": "rock-normal",
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.76,
+          0.75,
+          0.73,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.79
+      }
+    },
+    {
+      "mesh": "bank-litter-context.gltf",
+      "texture": "deadwood-colour",
+      "detail_normal": "deadwood-normal",
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.87
+      }
+    },
+    {
+      "mesh": "bank-branches-context.gltf",
+      "texture": "branch-colour",
+      "detail_normal": "branch-normal",
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          0.93,
+          0.89,
+          0.82,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.9
+      }
+    },
+    {
+      "mesh": "bank-floor-loose.gltf",
+      "texture": "floor-loose-colour",
+      "detail_normal": null,
+      "translation_m": [
+        0,
+        240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.91
+      }
+    }
+  ]
+}

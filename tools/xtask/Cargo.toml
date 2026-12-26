@@ -1,0 +1,27 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Only `dev play` embeds the creator CLI. Checking prose must not build the asset cooker.
+[features]
+default = ["play"]
+play = ["dep:thrum-cli"]
+
+[dependencies]
+thrum-cli = { path = "../../crates/thrum-cli", optional = true }
+# Reads the workspace's packages from `cargo metadata` for the merge selection.
+serde_json = "=1.0.154"
+# Reads and writes the reference pictures.
+png = "=0.18.1"
+# Checks each compiled shader that the GPU tests share.
+sha2 = "=0.10.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.191"

@@ -1,0 +1,160 @@
+[package]
+name = "v1-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Thrum's external-consumer V1 test game"
+default-run = "v1-game"
+autotests = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["proving"]
+proving = ["dep:cpu-time", "dep:thrum-ui", "thrum-app/interface"]
+creation-counters = ["thrum-app/creation-counters"]
+draw-probe = ["proving", "thrum-asset-gpu/draw-probe", "thrum-render/creation-counters"]
+# The browser page's material hook reload (`?material=`), a development control that compiles
+# shaders synchronously; only `web/build.sh --dev` enables it.
+dev-material = ["proving"]
+
+[dependencies]
+sha2 = "=0.10.9"
+thrum-nav = { path = "../../crates/thrum-nav" }
+thrum-nav-overlay = { path = "../../crates/thrum-nav-overlay" }
+thrum-npc = { path = "../../crates/thrum-npc" }
+valley-walk-3d = { path = "../valley-walk-3d" }
+thrum-sim3d = { path = "../../crates/thrum-sim3d" }
+thrum-rain-model = { path = "../../crates/thrum-rain-model" }
+thrum-sea-model = { path = "../../crates/thrum-sea-model" }
+thrum-water = { path = "../../crates/thrum-water" }
+thrum-water-model = { path = "../../crates/thrum-water-model" }
+glam = { version = "=0.33.12", default-features = false, features = ["std"] }
+thrum-fixtures = { path = "../../crates/thrum-fixtures" }
+pollster = "=1.0.1"
+serde = { version = "=1.0.228", features = ["derive", "rc"] }
+serde_json = "=1.0.154"
+thrum-asset-gpu = { path = "../../crates/thrum-asset-gpu" }
+thrum-asset = { path = "../../crates/thrum-asset" }
+thrum-controls = { path = "../../crates/thrum-controls" }
+thrum-core = { path = "../../crates/thrum-core" }
+thrum-render = { path = "../../crates/thrum-render", features = ["pinned-metal"] }
+thrum-ui = { path = "../../crates/thrum-ui", optional = true }
+thrum-cloud-model = { path = "../../crates/thrum-cloud-model" }
+thrum-clouds = { path = "../../crates/thrum-clouds" }
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpu-time = { version = "=1.0.0", optional = true }
+thrum-app = { path = "../../crates/thrum-app", features = ["pinned-metal"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+thrum-app = { path = "../../crates/thrum-app", optional = true, features = ["pinned-metal"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+half = { version = "=2.7.1", default-features = false }
+js-sys = "=0.3.106"
+thrum-app = { path = "../../crates/thrum-app", features = ["pinned-metal"] }
+wgpu = { version = "=30.0.1", default-features = false, features = ["webgpu"] }
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+web-sys = { version = "=0.3.106", features = ["HtmlCanvasElement", "Location", "Performance", "UrlSearchParams", "Window", "console"] }
+
+[dev-dependencies]
+thrum-asset-gpu = { path = "../../crates/thrum-asset-gpu", features = ["fault-probe", "staging-probe"] }
+# The view-volume witnesses read the renderer's creation counters.
+thrum-render = { path = "../../crates/thrum-render", features = ["pinned-metal", "creation-counters"] }
+bytemuck = "=1.25.2"
+half = { version = "=2.7.1", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+thrum-bench = { path = "../../crates/thrum-bench" }
+thrum-test-support = { path = "../../crates/thrum-test-support", features = ["render-registry", "creation-trace"] }
+thrum-cook = { path = "../../crates/thrum-cook", features = ["fault-probe"] }
+thrum-river-model = { path = "../../crates/thrum-river-model" }
+# Tests that prove a route across threads ask for a pool of their own width (GATE-TIME WP35).
+rayon = "=1.12.0"
+
+[[bench]]
+name = "cooked_edit"
+harness = false
+required-features = ["proving"]
+
+[[bench]]
+name = "valley_culling"
+path = "tests/valley_route_bench.rs"
+harness = false
+required-features = ["proving"]
+
+[[bench]]
+name = "recipe_cost"
+harness = false
+required-features = ["draw-probe"]
+
+[[bin]]
+name = "cooked_draw_probe"
+path = "src/bin/cooked_draw_probe.rs"
+required-features = ["draw-probe"]
+test = false
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[[example]]
+name = "paired_walks"
+required-features = ["proving"]
+
+[[example]]
+name = "atmosphere_cost"
+required-features = ["proving"]
+
+[[example]]
+name = "lighting_cost"
+required-features = ["proving"]
+
+[[example]]
+name = "exit_sweep"
+required-features = ["proving"]
+
+# The binary holds no test, so the test runner neither builds nor starts it as one.
+[[bin]]
+name = "v1-game"
+path = "src/main.rs"
+test = false
+
+# The binary holds no test, so the test runner neither builds nor starts it as one.
+[[bin]]
+name = "apple_tile_residency"
+required-features = ["proving"]
+path = "src/bin/apple_tile_residency.rs"
+test = false
+
+[[example]]
+name = "interface_cost"
+required-features = ["proving"]
+
+[[example]]
+name = "font_cost"
+required-features = ["proving"]
+
+[[example]]
+name = "interface_status"
+required-features = ["proving"]
+
+[[example]]
+name = "interface_guide"
+required-features = ["proving"]

@@ -1,0 +1,40 @@
+[package]
+readme = "README.md"
+name = "thrum-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository = "https://github.com/thrum-engine/thrum"
+exclude = ["/tests/", "/benches/", "/examples/"]
+autotests = false
+description = "Paint lists for Thrum's in-frame game interface"
+
+[lib]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }
+thrum-render = { version = "=0.1.0", path = "../thrum-render" }
+
+skrifa = "0.50.0"
+zeno = "0.3.3"
+
+[dev-dependencies]
+thrum-cook = { path = "../thrum-cook" }
+thrum-core = { path = "../thrum-core" }
+thrum-render = { path = "../thrum-render", features = ["creation-counters"] }
+thrum-test-support = { path = "../thrum-test-support", features = ["render"] }
+half = { version = "2.7.1", default-features = false }
+pollster = "1.0.1"
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "metal"] }
+
+# The package's one test program. Each file of `tests/` is a module of `it.rs`.
+[[test]]
+name = "it"
+path = "tests/it.rs"
