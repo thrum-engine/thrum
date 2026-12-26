@@ -91,6 +91,7 @@ def games(folder, some=False):
         game["bytes"] = sum(sent(path) for path in start)
         game["unpacked"] = sum(path.stat().st_size for path in start)
         game["film"] = (SITE / "films" / f"{game['slug']}.mp4").is_file()
+        game["source_bytes"] = (here / "source.zip").stat().st_size if "demo" in game else 0
     return found
 
 
@@ -184,20 +185,26 @@ def picture(name, up, alt, sizes, eager=False):
 
 
 def stage(game, up, cover):
+    """The picture that becomes the game. What went wrong stands under it, where it hides nothing of a film."""
     film = f' data-film="{up}films/{game["slug"]}.mp4"' if game["film"] else ""
+    watch = f' <a href="{up}films/{game["slug"]}.mp4">Watch a film of it</a> instead.' if game["film"] else ""
     return f"""<div class="stage" data-game="{up}games/{game['slug']}/index.html" data-title="{esc(game['title'])}"{film}>
 {picture(game['slug'], up, game['picture'], '100vw', eager=True)}
 <div class="cover">
 {cover}
 </div>
 </div>
-<div class="controls"><button class="whole" type="button">Full screen</button><button class="stop" type="button">Stop</button></div>"""
+<div class="controls"><button class="whole" type="button">Full screen</button><button class="stop" type="button">Stop</button></div>
+<p class="told" role="status"></p><noscript><p class="told">This needs JavaScript.{watch}</p></noscript>"""
 
 
-def play_button(game, text="Play"):
-    return (f'<button class="play" type="button"><span>{text} <small>{megabytes(game["bytes"])} MB, unpacks to '
-            f'{megabytes(game["unpacked"])}</small></span></button>'
-            f'<p class="told" role="status"></p><noscript><p class="told">The game needs JavaScript.</p></noscript>')
+def play_button(game, text=""):
+    text = text or ("Watch" if game["kind"] == "scene" else "Play")
+    return f'<button class="play" type="button"><span>{text} <small>{megabytes(game["bytes"])} MB</small></span></button>'
+
+
+# With no script a button does nothing, so there is none.
+NO_BUTTON = "<noscript><style>button.play { display: none; }</style></noscript>\n"
 
 
 def cards(chosen, up, shapes):
@@ -242,19 +249,20 @@ def standing(state):
 def first_page(found, entries):
     by = {game["slug"]: game for game in found}
     hero = found[0]
-    chosen = [by[slug] for slug in ("evenfall", "long-corridor", "rollaway") if slug in by]
+    chosen = [by[slug] for slug in ("long-corridor", "rollaway", "evenfall") if slug in by]
     day, ambitions, _ = story.progress()
     rows = "\n".join(f'<li><a href="progress/#a{at}">{esc(each["name"])}</a> {standing(each["state"])}</li>'
                      for at, each in enumerate(ambitions, 1))
     body = words_of(
         "first.html",
         stage=stage(hero, "", f"""<h1>{esc(FACTS['sentence'])}</h1>
-<div class="act">{play_button(hero, 'Play this evening')}
-<a href="play/">Or choose a game</a></div>"""),
+<div class="act">{play_button(hero, 'Watch the squall come in')}
+<a class="play other" href="play/">Play a game</a></div>"""),
         change=read("pages/change.html").replace("$film", story.figure(*FILM, "", "looks")),
-        games=cards(chosen, "", ["wide", "", ""]), count=count(len(found)), commands=commands(),
+        games=cards(chosen, "", ["wide", "", ""]), count=count(sum(game["kind"] != "scene" for game in found)), commands=commands(),
         far=f'<ol class="far">\n{rows}\n</ol>', day=day, changed=listed(entries[:3], "log/", 3))
-    return shell(title="Thrum, a game engine in Rust", at="", body=body, about=FACTS["about"], scripts=["play.js"], top=False)
+    return shell(title="Thrum, a game engine in Rust", at="", body=body, about=FACTS["about"], scripts=["play.js"], top=False,
+                 head=NO_BUTTON)
 
 
 def why_page():
@@ -341,7 +349,8 @@ def showcase(found):
     shapes = ["wide"] + ["", ""] * ((len(found) - 1) // 2) + (["wide"] if len(found) % 2 == 0 else [])
     body = f"""<main id="main" class="part" style="padding-top: 1rem">
 <h1 style="font-size: clamp(2rem, 1.4rem + 2vw, 3.2rem); margin: 1rem 0 .4rem">Play something</h1>
-<p>All of these run in the page, on your own graphics chip. A game is fetched when you press its button and not before.
+<p>{count(sum(game["kind"] != "scene" for game in found)).capitalize()} games, and a coast to watch. They run in the page, on your
+own graphics chip. Each is fetched when you press its button and not before, and its first start can take some seconds more.
 They were last checked in {esc(FACTS['checked']['browser'])}. A browser that can’t draw them shows a film.</p>
 {cards(found, '../', shapes)}
 </main>"""
@@ -353,8 +362,8 @@ def game_page(game, following):
     keys = "\n".join(f"<dt>{esc(key)}</dt><dd>{esc(does)}</dd>" for key, does in game["keys"])
     source = (f'<p><a href="{esc(source_link(game["source"]))}">Read its source</a>, in <code>{esc(game["source"])}</code>.</p>'
               if game["source"] else "")
-    archive = (f'<p><a href="{up}games/{game["slug"]}/source.zip">Take its source</a>: the Rust, and the scripts that drew its '
-               'art and made its sound.</p>' if "demo" in game else "")
+    archive = (f'<p><a href="{up}games/{game["slug"]}/source.zip">Take its source</a>, {megabytes(game["source_bytes"])} MB: all it takes to '
+               'run it and to change it, under MIT or Apache 2.0.</p>' if "demo" in game else "")
     note = f"<p>{esc(game['note'])}</p>" if game.get("note") else ""
     body = f"""<main id="main">
 <div>
@@ -366,7 +375,8 @@ def game_page(game, following):
 <p>{words(game['line'])}</p>
 {note}
 {source}{archive}
-<p>{megabytes(game['bytes'])} MB come over the line and unpack to {megabytes(game['unpacked'])}. Your browser keeps them for a while.</p>
+<p>{megabytes(game['bytes'])} MB come over the line and unpack to {megabytes(game['unpacked'])} MB. The first start can take some seconds more,
+while your browser makes ready to draw it. Your browser keeps all of it for a while.</p>
 </div>
 <dl class="keys">
 {keys}
@@ -375,7 +385,7 @@ def game_page(game, following):
 <p class="next"><a href="../{following['slug']}/">Next: {esc(following['title'])}</a></p>
 </main>"""
     return shell(title=f"{game['title']}. Thrum", at=f"play/{game['slug']}/", body=body, here="play",
-                 about=game["line"].replace("`", ""), scripts=["play.js"], kind="game",
+                 about=game["line"].replace("`", ""), scripts=["play.js"], kind="game", head=NO_BUTTON,
                  shown=(f"pictures/{game['slug']}-1600.webp", 1600, 900, game["picture"]))
 
 
@@ -449,7 +459,7 @@ def book_page(title, body, chapters, current, pager="", about=""):
 </div>"""
     # With no script nothing opens the contents on a wide screen, so their own handle stays.
     alone = ("<noscript><style>.contents summary { display: list-item !important; } .search { display: none; }</style></noscript>\n")
-    return shell(title=f"{title}. Thrum", at=f"book/{page_name}", body=page, here="book", scripts=["book.js"], about=about,
+    return shell(title=title if "Thrum" in title else f"{title}. Thrum", at=f"book/{page_name}", body=page, here="book", scripts=["book.js"], about=about,
                  head=alternate + alone)
 
 
@@ -486,7 +496,9 @@ def book(out):
         (folder / (file[:-3] + ".html")).write_text(page)
         index += sections(file, title, source)
     readme = sdk_site.render((sdk_book.BOOK / "README.md").read_text())[1]
-    (folder / "index.html").write_text(book_page("Make a game with Thrum", readme, chapters, "", about=sdk_book.SUMMARY.split(". ")[0]))
+    (folder / "index.html").write_text(book_page("Make a game with Thrum", readme, chapters, "", about=(
+        "The book that teaches Thrum, a game engine in Rust: from the first rule to 2D and 3D games with light, weather, sound, saves "
+        "and online play.")))
     (folder / "search.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")))
     # An agent asks for these at the root. There the chapters are one folder down.
     listed = (sdk_book.BOOK / "llms.txt").read_text()

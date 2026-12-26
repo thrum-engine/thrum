@@ -11,10 +11,11 @@ slug = "coast"
 title = "The Coast"
 kind = "scene"
 line = "Stand on a beach while a squall comes in at sunset. The Sun, the cloud, the rain and the surf are all worked out as you watch."
-keys = [["Nothing", "Only watch. The rain is here within a minute, and an hour passes in five"]]
+keys = [["Nothing", "Only watch. The rain comes after about a minute, and it is night after five"]]
+note = "This is a scene of the engine’s own and not a game. A game of yours can have its sky today. No game can call its sea and its rain yet."
 source = "tests/water"
 picture = "Sunset over the sea. A tall cloud still stands in the sunlight over a long grey bank, and the Sun comes out under it and lies on the waves and the wet sand."
-made = "The coast, its rocks and its trees are made by scripts in the repository, and the clouds grow from noise volumes that the engine’s author made for an earlier project."
+made = "The coast, its rocks, its trees and its clouds are made by scripts and shaders in the repository."
 
 [[game]]
 slug = "long-corridor"
@@ -26,7 +27,7 @@ source = "site/games/night"
 still = 15.6
 film = [8.8, 15.9]
 picture = "A dark corridor with red striped wallpaper, seen past a hand that holds up a lantern. A tall hooded figure with a pale face and holes for eyes is coming down the carpet."
-note = "An agent that had never seen Thrum made this in 102 minutes, from an empty folder and the book."
+note = "An agent that had never seen Thrum made this in 102 minutes, from an empty folder and the book. We have since set its sound again and mended a wall that flickered, and it runs on a newer engine that lights its rooms better."
 made = "Everything seen is built from shapes in code, and every sound is synthesised by a script beside the game."
 
 [[game]]
@@ -76,7 +77,7 @@ slug = "emberline"
 title = "Emberline"
 kind = "export"
 line = "The Sun has gone out and one ember is left. Walk it across a drowned valley with a thread of light that burns what crosses it."
-keys = [["Play alone", "Press it first"], ["W A S D", "Walk"], ["Space", "Flare"], ["Touch", "A stick and a button"]]
+keys = [["W A S D", "Walk"], ["Space", "Flare"], ["Touch", "A stick and a button"]]
 source = ""
 demo = "swarm-redux"
 still = 18.6

@@ -3,9 +3,9 @@
 # What Thrum is, in one sentence. It stands on the first picture.
 sentence = "Thrum is a game engine in Rust that an AI agent can use as well as you can."
 # What a link to the first page says beside its picture.
-about = "A game engine in Rust for people and AI agents who make a game together, built in public. Play eight games, see why we build it and how far it is."
+about = "A game engine in Rust for people and AI agents who make a game together, built in public. Play seven games in the page, see why we build it and how far it is."
 # What is on card.jpg, the picture that a link shows when its page has none of its own.
-card = "A grey cloud over the sea at sunset, with the words: Thrum is a game engine in Rust that an AI agent can use as well as you can."
+card = "A tall cloud in the last sunlight over the sea, with the words: Thrum is a game engine in Rust that an AI agent can use as well as you can."
 # Where the site is. A link that somebody sends, and the feed, need the whole address.
 address = "https://thrum-engine.github.io"
 # The path the site is served from there. The page for a missing file is the one that needs it.

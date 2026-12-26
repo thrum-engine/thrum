@@ -71,7 +71,7 @@ for a turn first: `python3 scripts/device_lock.py gpu chrome -- node site/look.m
 ## Put it online
 
 An organisation's own address belongs to a repository of that name, so the site goes out from
-`thrum-engine/thrum-engine.github.io`, which holds nothing but the workflow. It has never run. To switch it on:
+`thrum-engine/thrum-engine.github.io`, which holds nothing but the workflow. This is all it takes:
 
 1. In the engine's repository, make a release called `site-games` and give it the file that
    `python3 site/games.py --pack games.tar` writes. The games are too large for Git and need a Mac to build.

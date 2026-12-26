@@ -1,10 +1,14 @@
 // Turns a picture into the game when somebody asks for it. Nothing of a game is fetched before that.
 // The game's own page, in a frame, shows how far it is and says why when it cannot go on.
-const told = (stage, words) => { stage.querySelector('.told').textContent = words; };
+function told(stage, words) {
+  const place = stage.parentElement.querySelector('.told');
+  place.textContent = words;
+  if (words) place.scrollIntoView({ block: 'nearest' });
+}
 
 async function refusal() {
   if (!isSecureContext) return 'A browser draws games only for a page with an https address, and this one has none.';
-  if (!navigator.gpu) return 'This browser has no WebGPU, which draws the game. Chrome or Edge on a computer has it.';
+  if (!navigator.gpu) return 'This browser has no WebGPU, which draws the picture. Chrome or Edge on a computer has it.';
   if (!await navigator.gpu.requestAdapter().catch(() => null)) {
     return 'This browser found no graphics chip to draw the game with. Its hardware acceleration may be turned off.';
   }
@@ -32,12 +36,13 @@ async function start(stage, button) {
   if (no) {
     told(stage, `${no}${stage.dataset.film ? ' Here is a film of it instead.' : ''}`);
     button.hidden = true;
+    stage.dataset.state = 'refused';
     return showFilm(stage);
   }
   const page = new URL(stage.dataset.game, document.baseURI);
   // A frame does not say that its page is missing, so the page is asked for first.
   const there = await fetch(page).then(reply => reply.ok, () => false);
-  if (!there) return told(stage, 'The game did not answer. Look at your connection and press Play again.');
+  if (!there) return told(stage, 'It did not answer. Look at your connection and press the button again.');
   const frame = document.createElement('iframe');
   frame.title = stage.dataset.title;
   frame.allow = 'fullscreen; gamepad; autoplay; keyboard-lock';

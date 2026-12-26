@@ -3,7 +3,9 @@
 %TOP%
 $stage
 </div>
-<p class="about-picture">A squall at sunset, as the engine draws it. The light, the cloud, the rain and the sea are worked out while you watch.</p>
+<p class="about-picture">A squall at sunset, as the engine draws it while you watch. The rain comes after about a minute. A game of yours can have
+this sky today. The sea and the rain are still a scene of the engine’s own, and no game can call them yet:
+<a href="progress/#next">rain is among the next things we build</a>.</p>
 
 <section class="part side" aria-labelledby="why">
 <div>
@@ -12,7 +14,8 @@ $stage
 editor in which a person clicks. An AI agent can’t see in there, so it guesses.</p>
 <p>We are building an engine that answers. An agent asks what it can do, what is in the world, or which line of Rust drew a
 pixel. It plays the game, looks, listens and mends what is wrong. You play the same game beside it, and say whether it is fun.</p>
-<p><a href="why/">Our four reasons, and who builds it</a></p>
+<p>It is early. For now you make a game on a Mac, and only there. It plays on a Mac and in Chrome.</p>
+<p><a href="why/">Our four reasons, why not Bevy or Unity, and who builds it</a></p>
 </div>
 <dl class="exchange">
 <dt>Ask what it can do</dt>
@@ -34,8 +37,8 @@ $change
 
 <section class="part" aria-labelledby="play">
 <h2 id="play">Play one now</h2>
-<p>The last two were made by agents that had never seen Thrum. They had an empty folder, the tool and its book.
-<a href="play/">All $count are here</a>.</p>
+<p>The first two were <a href="log/two-strangers/">made by agents that had never seen Thrum</a>. They had an empty folder, the tool
+and its book. <a href="play/">All $count games are here</a>.</p>
 $games
 </section>
 
@@ -43,8 +46,9 @@ $games
 <div>
 <h2 id="far">How far it is</h2>
 <p>Thrum began in November 2026, and it is not done. We hold it against nine ambitions, and this is each of them on $day.</p>
-<p>You make games on a Mac, and only there. They play on Macs, in Chrome and in the iPhone simulator. No real phone has
-run one yet.</p>
+<p>Strong means that it does what we are after wherever we tried it. Behind means that it works, and falls short of what we set
+out to do.</p>
+<p>Games play on Macs, in Chrome and in the iPhone simulator. No real phone has run one yet.</p>
 <p><a href="progress/">What is true and what is missing</a><br>
 <a href="progress/#next">What comes next</a><br>
 <a href="limits/">What you would miss first, and how fast it is</a></p>
@@ -61,12 +65,18 @@ $changed
 <section class="part side" aria-labelledby="start">
 <div>
 <h2 id="start">Start in three lines</h2>
-<p>You need a Mac with Apple silicon, its command line tools and Rust. The game you get is a small island to climb, and yours
-to change. <code>thrum export --web</code> makes it a page like the ones here.</p>
+<p><strong>You need a Mac with Apple silicon,</strong> its command line tools and Rust. The game you get is a small island to climb,
+and yours to change. <code>thrum export --web</code> makes it a page like the ones here.</p>
 <p><a href="book/">Read the book</a></p>
 </div>
 <div class="commands">
 $commands
+<h3>Then hand it to your agent</h3>
+<p>Open the folder in your coding agent and point it at <code>AGENTS.md</code>, which says where to start. Add <code>thrum mcp</code> as
+an MCP server, and it can also play the game, look at it and listen to it. In Claude Code, which made the games on this site, that is
+one line in the game’s folder:</p>
+<pre><code><b aria-hidden="true">$$ </b>claude mcp add thrum -- thrum mcp</code></pre>
+<p>Other agents that speak MCP start the same command. <a href="book/agent.html">What an agent can ask</a></p>
 </div>
 </section>
 
@@ -75,8 +85,8 @@ $commands
 <h2 id="who">Who builds it</h2>
 </div>
 <div>
-<p>One person sets the direction and judges the result. AI agents write nearly all of the code, and other agents try to break it
-before it goes in.</p>
+<p>One person sets the direction and judges the result. AI agents write nearly all of the code, and other agents try to break it,
+mostly before it goes in.</p>
 <p>It happens in <a href="$repository">the repository</a>, where <a href="$repository/blob/main/docs/plans/ROADMAP.md">the roadmap</a>
 is the only list of what comes next. Tell us what you miss or what broke in <a href="$repository/issues">an issue</a>.</p>
 </div>

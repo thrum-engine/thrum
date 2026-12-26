@@ -20,6 +20,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 5rem; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 1.125rem/1.6 var(--serif); font-optical-sizing: auto; }
 img, video { display: block; max-width: 100%; height: auto; }
@@ -50,25 +51,39 @@ code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; }
 .play::before { content: ""; flex: none; border-left: .72em solid var(--go, #08646b); border-block: .45em solid transparent; }
 .play:hover { background: #dff1f0; }
 .play small { margin-left: .45em; font-size: inherit; font-weight: 400; color: #48545b; white-space: nowrap; }
-@media (max-width: 26rem) { .first .play small { display: block; margin: .15rem 0 0; } }
+.play.other { padding-left: 1.5rem; border: 2px solid #fff; background: #0a121680; color: #fff; }
+.play.other::before { content: none; }
+.play.other:hover { background: #0a1216c4; }
 .stage :focus-visible, .first .top :focus-visible { outline-color: #fff; }
-.stage .told { max-width: 34rem; margin: 0; font: 1rem/1.5 var(--sans); text-shadow: 0 1px 8px #000a; }
-.stage .told:empty { display: none; }
+/* Nothing of ours lies over a film that has its own controls. */
+.stage[data-state=refused] .cover { background: none; pointer-events: none; }
+.stage[data-state=refused] .cover a { pointer-events: auto; }
+.told { max-width: 44rem; margin: .8rem var(--edge) 0; font: 1rem/1.5 var(--sans); }
+.first .told { margin-inline: var(--side); }
+.told:empty { display: none; }
 .controls { display: none; gap: 1.25rem; padding: .7rem var(--edge); font: 1rem/1.4 var(--sans); }
 .stage[data-state=playing] ~ .controls { display: flex; }
 .controls button { padding: .3rem 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 
 /* The first page */
 .first { position: relative; }
-.first .top { position: absolute; inset: 0 0 auto; padding-inline: var(--side); z-index: 2; color: #fff; text-shadow: 0 1px 10px #0007; }
+.first .top { position: absolute; inset: 0 0 auto; padding: 1.1rem var(--side) 4rem; z-index: 2; color: #fff; text-shadow: 0 1px 6px #0009; background: linear-gradient(#0a121694, #0a121670 45%, #0a121600); pointer-events: none; }
+.first .top a { pointer-events: auto; }
 .first .top a:hover, .first .top a[aria-current] { text-decoration-color: #fff; }
 .first .stage { height: max(34rem, min(100svh, 62vw)); }
 @media (max-width: 45rem) { .first .stage { height: 88svh; min-height: 32rem; } }
+/* What stands under it then is in the window too. */
+.first .stage[data-state] { height: min(62vw, 100svh - 3.2rem); min-height: 0; }
+.first .stage[data-state=refused] { height: min(62vw, 100svh - 5.2rem); }
+@media (max-width: 45rem) { .first .stage:is([data-state=playing], [data-state=refused]) { height: calc(88svh - 3.2rem); } }
+.first .controls { padding-inline: var(--side); }
+.first .stage[data-state=refused] .cover { padding-bottom: 5.5rem; background: linear-gradient(#0a121600 20%, #0a12168c 60%, #0a121600 92%); }
 .first .stage .cover { padding: 0 var(--side) clamp(1.75rem, 5vh, 4rem); background: linear-gradient(#0a121600 40%, #0a12169c); }
 .first h1 { max-width: 19em; margin: 0 0 1.4rem; font-size: clamp(1.9rem, 1.1rem + 2.9vw, 3.9rem); font-weight: 600; text-shadow: 0 1px 18px #0006; }
 .first .act { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.6rem; }
-.first .act a:not(.play) { color: #fff; font: 500 1.0625rem/1.4 var(--sans); }
-.about-picture { margin: .7rem var(--side) 0; color: var(--quiet); font: .9375rem/1.5 var(--sans); }
+@media (max-width: 64rem) { .first .stage .cover { background: linear-gradient(#0a121600 30%, #0a1216a6 65%, #0a1216cc); } }
+@media (max-width: 45rem) { .first .act { gap: .7rem; } }
+.about-picture { max-width: 52rem; margin: .7rem 0 0 var(--side); padding-right: var(--edge); color: var(--quiet); font: 1rem/1.5 var(--sans); }
 .part { max-width: 90rem; margin: 0 auto; padding: clamp(3.5rem, 8vw, 7rem) var(--edge) 0; }
 .part > h2 { margin: 0 0 .5rem; font-size: clamp(1.6rem, 1.2rem + 1.5vw, 2.6rem); }
 .part > p { max-width: 38rem; margin: .4rem 0 0; }
@@ -83,6 +98,8 @@ pre { margin: 1.1rem 0; padding: 1rem 1.2rem; overflow-x: auto; border-radius: .
 @media (min-width: 30rem) { .commands pre span { white-space: nowrap; } }
 .commands pre b { color: var(--accent); font-weight: 400; user-select: none; }
 .commands p { color: var(--quiet); font: 1rem/1.55 var(--sans); }
+.commands h3 { margin: 2.2rem 0 .4rem; font-size: 1.35rem; }
+.commands h3 ~ pre { margin: .9rem 0; }
 .exchange { margin: 0; }
 .exchange dt { margin: 1.1rem 0 .3rem; font: 600 .9375rem/1.4 var(--sans); color: var(--quiet); }
 .exchange dd { margin: 0; }
@@ -171,6 +188,7 @@ caption { padding: 0 0 .8rem; color: var(--quiet); font: .9375rem/1.5 var(--sans
 
 /* One game's page */
 .game .stage { height: min(56.25vw, calc(100svh - 8.5rem)); min-height: 17rem; }
+.game .stage :is(img, video) { object-position: top; }
 .game .stage .cover { align-items: flex-start; gap: 1rem; padding: 1.5rem var(--edge); background: linear-gradient(#0a121600 55%, #0a121680); }
 .text { display: grid; gap: 1.5rem clamp(2rem, 6vw, 6rem); max-width: 76rem; padding: 2.2rem var(--edge) 0; }
 @media (min-width: 56rem) { .text { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); } }

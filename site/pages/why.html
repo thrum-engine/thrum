@@ -48,8 +48,9 @@ for the engine to be compiled.</p>
 <p>A Mac, a phone and a browser can each do something that the others can’t. A fast path of its own for each is more code than a
 team of people can look after, so engines settle for what all have in common. We think that agents can write such a path, time it
 and keep it.</p>
-<p>So far that is a hope with some evidence. In one night agents took a third off the time that a picture takes over a whole screen.
-One of our four test scenes now shows 120 pictures a second there, and the other three show 60.</p>
+<p>So far that is a hope with some evidence. In one night agents took a third off the time that a frame takes over the whole
+screen of our Mac. The simplest of our four test scenes is now quick enough for 120 frames a second there, and the other three
+are not. Nobody has timed them on the screen itself yet, or on any chip but that one.</p>
 <p><a href="../log/a-third-less/">What they did, and what it broke</a></p>
 </div>
 $chip
@@ -67,6 +68,26 @@ $keep
 </section>
 
 <div class="plain">
+<h2 id="others">Why not an engine that is there already</h2>
+<p>Unity, Unreal and Godot are built round an editor. Bevy is not. It is written in Rust, it has no editor, and an agent can
+read and write a game for it as it does for Thrum. If you know Bevy, our rules will look familiar.</p>
+<p>Thrum is not built on any of them. Its world, physics, light, sound, interface and online play are code of its own. Some of
+that follows known work, such as Box2D for bodies and Recast for finding a way, and it borrows libraries where they do the job,
+such as wgpu to reach the graphics chip. We went to that trouble for three things that have to go all the way down:</p>
+<ul>
+<li><strong>Answers.</strong> There are add-ons that let an agent reach into other engines, press Play and take a picture. Here the
+engine itself keeps what it takes to say which line of Rust drew a pixel, which sound covered another, and which rule failed at
+which moment.</li>
+<li><strong>The same world every time.</strong> The same keys give the same game, to the last bit. So an agent goes back to a moment,
+changes a line and compares, or plays a thousand games to see which of two numbers is better.</li>
+<li><strong>One thing that fits together.</strong> With Bevy you choose the physics, the online play and more from what others wrote.
+Here an agent finds all of it in one book, whose examples are run by a test.</li>
+</ul>
+<p>They do a great deal better today. All of them make games on Windows and Linux too, have people who can help you, and have
+years of finished games behind them. Unity, Unreal and Godot let you lay out a place by eye, and the first two have shops full of
+ready art. One of <a href="../log/two-strangers/">the two agents</a> that made a game with Thrum compared it with those three and wrote: “For a
+person who builds by eye it is behind all three.” If that is you, take one of them.</p>
+
 <h2 id="never">What it will not become</h2>
 <ul>
 <li>An editor with an agent added on. Nothing about a game is kept where only a window can show it.</li>
@@ -77,7 +98,8 @@ asks nothing of us.</li>
 
 <h2 id="who">Who builds it</h2>
 <p>One person sets the direction and judges the result. AI agents write nearly all of the code. One builds a thing, another who has
-not seen the work tries to break it, and what is found is mended before it goes in. <a href="../log/one-lamp/">The lantern</a> shows
+not seen the work tries to break it, and what is found is mended, usually before it goes in and otherwise within hours.
+<a href="../log/one-lamp/">The lantern</a> shows
 why: its maker was content with it, and the second agent stood in the middle of a closed house and saw the light come out through
 the walls.</p>
 <p><a href="$repository">The repository</a> holds the code, the book, this site and
