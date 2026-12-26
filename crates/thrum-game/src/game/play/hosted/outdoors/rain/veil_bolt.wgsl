@@ -208,7 +208,8 @@ fn soft_particle_fade(clip: vec4<f32>, world: vec3<f32>, deep: f32, range: f32) 
 }
 
 // Fullscreen volumetric atmosphere pass:
-// 1. Height-stratified, wind-drifted volumetric fog/mist with true shadow-cascade Sun shafts on every tier.
+// 1. Height-stratified, wind-drifted volumetric fog/mist with shadow-cascade Sun shafts when sunlit,
+//    and a fast 2-step analytic mist integral when overcast or at dusk/night.
 // 2. Smooth, shelter-aware height-stratified amber dust/sandstorm veil.
 // 3. Shelter-aware rain & blizzard distance curtains.
 // 4. Tier-scaled equi-angular volumetric spotlight/lantern raymarch with roof isolation & HDR shoulder.
@@ -245,84 +246,117 @@ fn veil(pixel: vec4<f32>) -> vec4<f32> {
     let strike_dir_mid = normalize(vec3(falls.bolt.x - eye.x, 30.0, falls.bolt.z - eye.z));
     let strike_align = max(dot(way, strike_dir_mid), 0.0);
 
-    // A. Volumetric ground fog / valley mist with true shadow-cascade Sun shafts on every quality tier.
+    // A. Volumetric ground fog / valley mist: shadow-cascade Sun shafts when sunlit & clear of heavy storm decks,
+    //    and a fast 2-step height-stratified analytic mist integral for overcast storms, blizzards, and dusk/night fog.
     if fog_density > 0.005 {
-        var steps = 4u;
-        if detail == 1u {
-            steps = 7u;
-        } else if detail == 2u {
-            steps = 10u;
-        } else if detail >= 3u {
-            steps = 16u;
-        }
         // Smooth elevation-clamped sky march depth keeps ridge pine silhouettes free of bright sky-step fringes.
         let mist_top = fog_base + eff_scale_h * 2.4;
         let sky_depth = clamp(max(mist_top - eye.y, 14.0) / max(way.y, 0.22), 24.0, 120.0);
         let march_max = select(min(far, 120.0), sky_depth, is_sky);
 
         let sun_dir = light.direction_to_light.xyz;
-        let cos_sun = dot(way, sun_dir);
         let sun_up = smoothstep(-0.02, 0.08, sun_dir.y);
-        let shaft_active = smoothstep(0.05, 0.20, fog_density) * sun_up;
-        let phase_sun = 0.14 / (4.0 * HALF_TURN)
-            + 0.64 * hg_phase(cos_sun, 0.72)
-            + 0.22 * hg_phase(cos_sun, 0.38);
-        let low_sun = 1.0 - smoothstep(0.10, 0.42, sun_dir.y);
-        let shaft_tint = mix(vec3(1.06, 0.99, 0.90), vec3(1.26, 0.94, 0.60), low_sun);
+        let shafts_possible = sun_up > 0.04 && (falls.goes.w + falls.snow_goes.w) < 0.55;
         let shadow_tint = vec3(0.84, 0.92, 1.06);
-        let shaft_gain = mix(1.30, 2.45, shaft_active);
 
         let amb_at = eye + way * min(far, 18.0);
         let amb_base = (0.68 * late_ambient(amb_at, vec3(0.0, 1.0, 0.0), 1.0)
             + 0.32 * late_ambient(amb_at, vec3(0.0, -1.0, 0.0), 1.0)) / HALF_TURN;
         let amb_in = amb_base * 0.62 * shadow_tint;
-        let strike_a2 = strike_align * strike_align;
-        let flash_base = vec3(0.68, 0.80, 1.05) * (falls.bolt.w * 920.0 / HALF_TURN)
-            * (0.22 + 0.78 * strike_a2 * sqrt(strike_align));
+        var flash_base = vec3(0.0);
+        if falls.bolt.w > 0.005 {
+            let strike_a2 = strike_align * strike_align;
+            flash_base = vec3(0.68, 0.80, 1.05) * (falls.bolt.w * 920.0 / HALF_TURN)
+                * (0.22 + 0.78 * strike_a2 * sqrt(strike_align));
+        }
 
-        var prev_sun = vec3(0.0);
-        var has_prev_sun = false;
-        for (var i = 0u; i < steps; i++) {
-            let s0 = f32(i) / f32(steps);
-            let s1 = f32(i + 1u) / f32(steps);
-            let t0 = march_max * (0.72 * s0 + 0.28 * s0 * s0);
-            let t1 = march_max * (0.72 * s1 + 0.28 * s1 * s1);
-            let dt = t1 - t0;
-            // Golden-ratio per-step offset decorrelates quadrature centroids across pixels (no hillside checkerboard).
-            let step_dither = fract(dither + f32(i) * 0.61803399);
-            let jitter = select(step_dither, mix(0.15, 0.85, step_dither), steps <= 4u);
-            let t = mix(t0, t1, jitter);
-            let pos = eye + way * t;
-            let height_above = max(pos.y - fog_base, 0.0);
-            let h_norm = height_above / eff_scale_h;
-            let h_falloff = exp(-h_norm * (1.0 + 0.35 * h_norm));
-            // Wind-drifted wispy turbulence makes mist roll and billow past trees and water.
-            let drift = pos.xz - falls.air.xy * 0.42;
-            let wisp1 = rain_noise(drift * 0.048 + vec2(pos.y * 0.08, -pos.y * 0.05));
-            let wisp2 = rain_noise(drift * 0.13 - vec2(falls.air.z * 0.05, pos.y * 0.14));
-            let local_sigma = sigma_base * h_falloff * (0.58 + 0.55 * wisp1 + 0.30 * wisp2);
-            if local_sigma < 1e-5 { continue; }
-            let d_tau = local_sigma * dt;
-            let step_t = exp(-d_tau);
-            // Always evaluate shadowed + cloud-attenuated sunlight on every tier (Low..Ultra parity).
-            let shaft_range = mix(1.0, 0.42, smoothstep(45.0, 100.0, t));
-            let sun_raw = late_sunlight(pos) * (phase_sun * shaft_gain * shaft_range) * shaft_tint;
-            var sun_in = sun_raw;
-            if steps <= 4u && has_prev_sun {
-                sun_in = mix(sun_raw, prev_sun, 0.25);
+        if shafts_possible {
+            var steps = 3u;
+            if detail == 1u {
+                steps = 5u;
+            } else if detail == 2u {
+                steps = 7u;
+            } else if detail >= 3u {
+                steps = 12u;
             }
-            prev_sun = sun_raw;
-            has_prev_sun = true;
-            var flash_in = vec3(0.0);
-            if falls.bolt.w > 0.005 {
-                let d_strike = length(pos.xz - falls.bolt.xz);
-                let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
-                flash_in = flash_base * (0.25 + 0.75 * flash_prox);
+
+            let cos_sun = dot(way, sun_dir);
+            let shaft_active = smoothstep(0.05, 0.20, fog_density) * sun_up;
+            let phase_sun = 0.14 / (4.0 * HALF_TURN)
+                + 0.64 * hg_phase(cos_sun, 0.72)
+                + 0.22 * hg_phase(cos_sun, 0.38);
+            let low_sun = 1.0 - smoothstep(0.10, 0.42, sun_dir.y);
+            let shaft_tint = mix(vec3(1.06, 0.99, 0.90), vec3(1.26, 0.94, 0.60), low_sun);
+            let shaft_gain = mix(1.30, 2.45, shaft_active);
+
+            var prev_sun = vec3(0.0);
+            var has_prev_sun = false;
+            for (var i = 0u; i < steps; i++) {
+                let s0 = f32(i) / f32(steps);
+                let s1 = f32(i + 1u) / f32(steps);
+                let t0 = march_max * (0.72 * s0 + 0.28 * s0 * s0);
+                let t1 = march_max * (0.72 * s1 + 0.28 * s1 * s1);
+                let dt = t1 - t0;
+                // Golden-ratio per-step offset decorrelates quadrature centroids across pixels (no hillside checkerboard).
+                let step_dither = fract(dither + f32(i) * 0.61803399);
+                let jitter = select(step_dither, mix(0.15, 0.85, step_dither), steps <= 3u);
+                let t = mix(t0, t1, jitter);
+                let pos = eye + way * t;
+                let height_above = max(pos.y - fog_base, 0.0);
+                let h_norm = height_above / eff_scale_h;
+                let h_falloff = exp(-h_norm * (1.0 + 0.35 * h_norm));
+                // Wind-drifted wispy turbulence makes mist roll and billow past trees and water.
+                let drift = pos.xz - falls.air.xy * 0.42;
+                let wisp1 = rain_noise(drift * 0.048 + vec2(pos.y * 0.08, -pos.y * 0.05));
+                let wisp2 = rain_noise(drift * 0.13 - vec2(falls.air.z * 0.05, pos.y * 0.14));
+                let local_sigma = sigma_base * h_falloff * (0.58 + 0.55 * wisp1 + 0.30 * wisp2);
+                if local_sigma < 1e-5 { continue; }
+                let d_tau = local_sigma * dt;
+                let step_t = exp(-d_tau);
+                // Always evaluate shadowed + cloud-attenuated sunlight on every tier (Low..Ultra parity).
+                let shaft_range = mix(1.0, 0.42, smoothstep(45.0, 100.0, t));
+                let sun_raw = late_sunlight(pos) * (phase_sun * shaft_gain * shaft_range) * shaft_tint;
+                var sun_in = sun_raw;
+                if steps <= 3u && has_prev_sun {
+                    sun_in = mix(sun_raw, prev_sun, 0.25);
+                }
+                prev_sun = sun_raw;
+                has_prev_sun = true;
+                var flash_in = vec3(0.0);
+                if falls.bolt.w > 0.005 {
+                    let d_strike = length(pos.xz - falls.bolt.xz);
+                    let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
+                    flash_in = flash_base * (0.25 + 0.75 * flash_prox);
+                }
+                let in_scatter = amb_in + sun_in + flash_in;
+                scatter_sum += trans * in_scatter * (1.0 - step_t);
+                trans *= step_t;
+                if trans < 0.02 { break; }
             }
-            let in_scatter = amb_in + sun_in + flash_in;
-            scatter_sum += trans * in_scatter * (1.0 - step_t);
-            trans *= step_t;
-            if trans < 0.02 { break; }
+        } else {
+            // Fast 2-step height-stratified analytic mist integral with zero shadow-cascade fetches.
+            // Weights (0.62, 0.38) at nodes (0.33, 0.78) integrate linear profiles exactly and match the
+            // full raymarch's mean optical depth (0.73 + 0.55 * 0.5 == 1.005).
+            for (var k = 0u; k < 2u; k++) {
+                let frac_t = select(0.33, 0.78, k == 1u);
+                let frac_dt = select(0.62, 0.38, k == 1u);
+                let pos = eye + way * (frac_t * march_max);
+                let height_above = max(pos.y - fog_base, 0.0);
+                let h_norm = height_above / eff_scale_h;
+                let h_falloff = exp(-h_norm * (1.0 + 0.35 * h_norm));
+                let drift = pos.xz - falls.air.xy * 0.42;
+                let wisp = rain_noise(drift * 0.048 + vec2(pos.y * 0.08, -pos.y * 0.05));
+                let local_sigma = sigma_base * h_falloff * (0.73 + 0.55 * wisp);
+                let step_t = exp(-local_sigma * (frac_dt * march_max));
+                var flash_in = vec3(0.0);
+                if falls.bolt.w > 0.005 {
+                    let d_strike = length(pos.xz - falls.bolt.xz);
+                    let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
+                    flash_in = flash_base * (0.25 + 0.75 * flash_prox);
+                }
+                scatter_sum += trans * (amb_in + flash_in) * (1.0 - step_t);
+                trans *= step_t;
+            }
         }
     }
 
@@ -511,7 +545,7 @@ fn veil(pixel: vec4<f32>) -> vec4<f32> {
                     );
                 }
             }
-            lamp_glow += lamp.light_outer.rgb * (sum * (d_theta / d_perp) * 0.34);
+            lamp_glow += lamp.light_outer.rgb * (sum * (d_theta / d_perp) * 0.45);
         }
         // Color-preserving HDR shoulder keeps intense fog cones luminous & translucent, never solid white.
         let peak = max(lamp_glow.r, max(lamp_glow.g, lamp_glow.b));
@@ -610,12 +644,12 @@ fn veil(pixel: vec4<f32>) -> vec4<f32> {
     // Snowflake or ground spindrift plume with crisp cool-white tint & soft geometry depth feathering.
     if mode < -2.5 {
         let r2 = dot(drop.local, drop.local);
-        let flake = exp(-r2 * 3.4) * (1.0 - smoothstep(0.45, 1.0, r2));
+        let flake = exp(-r2 * 2.6) * (1.0 - smoothstep(0.55, 1.0, r2));
         var cover = flake * drop.shows.x;
         if cover < 0.004 { discard; }
         cover *= soft_particle_fade(drop.clip, drop.world, deep, 0.45);
         if cover < 0.004 { discard; }
-        let snow_tint = vec3(0.90, 0.95, 1.04);
+        let snow_tint = vec3(0.92, 0.96, 1.04);
         let air = late_air(drop.world, drop.clip);
         let colour = ((drop.light + sky_light(drop.world) * 1.12) * snow_tint * air.transmission + air.scatter) * scene_storage_scale();
         return Output(vec4(colour * cover, cover), vec4(0.0), vec4(cover, 0.0, 0.0, cover));

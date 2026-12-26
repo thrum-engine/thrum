@@ -29,7 +29,7 @@ pub(super) const VEIL: u32 = 65_536;
 
 /// Snow boxes (0..2) and wind-blown ground spindrift (3).
 pub(super) const SNOW_FIRST: [u32; 4] = [65_537, 81_921, 98_305, 114_689];
-pub(super) const SNOW_MOST: [u32; 4] = [7_500, 9_000, 9_000, 1_200];
+pub(super) const SNOW_MOST: [u32; 4] = [8_500, 10_000, 10_000, 1_500];
 
 /// Wind-driven saltating sand & airborne dust streaks.
 pub(super) const SAND_FIRST: u32 = 118_785;

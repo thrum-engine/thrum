@@ -20,7 +20,7 @@
 pub mod rules;
 
 use rules::{Battery, Fire, Lamp, SteamWisp};
-use thrum::{WeatherDetail, prelude::*};
+use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 
 /// Describe the weather battery with `WeatherDetail::High`.
 pub fn game() -> Game {
@@ -29,10 +29,43 @@ pub fn game() -> Game {
 
 /// Describe the weather battery with an explicit [`WeatherDetail`] tier.
 pub fn game_with_detail(detail: WeatherDetail) -> Game {
+    game_with_look(Look::standard().weather(detail))
+}
+
+/// Describe the weather battery with an explicit [`Look`] quality configuration.
+pub fn game_with_look(look: Look) -> Game {
     Game::new("Weather Battery")
         .add(rules_module!(crate::rules))
-        .look(Look::standard().weather(detail))
+        .look(look)
         .scene(valley)
+}
+
+/// Map a named quality preset (`"standard"`, `"balanced"`, `"performance"`, or `"ultra"`) to its
+/// public [`Look`] configuration.
+///
+/// - `"standard"` (default): preserves full [`Look::standard`] fidelity with `detail`.
+/// - `"balanced"` (60+ FPS target): keeps smooth edges, SSR wet puddles/ice, SSAO contact shadows,
+///   clouds, volumetric sun shafts, falling precipitation, and parallax lake ice while shedding
+///   ray-traced bounce light, planar water reflections, and lamp shadow maps.
+/// - `"performance"` (weaker devices / 90-120 FPS goal): lightweight [`Look::plain`] base with
+///   smooth edges, gentle bloom, and [`WeatherDetail::Low`] across all weather systems.
+/// - `"ultra"`: maximum [`WeatherDetail::Ultra`] and [`WaterDetail::Fine`] fidelity.
+pub fn look_for_preset(preset: &str, detail: WeatherDetail) -> Look {
+    match preset.trim().to_ascii_lowercase().as_str() {
+        "balanced" => Look::standard()
+            .weather(WeatherDetail::Medium)
+            .water(WaterDetail::Simple)
+            .bounce(false)
+            .lamp_shadows(false),
+        "performance" => Look::plain()
+            .edges(Edges::Smooth)
+            .bloom(0.6)
+            .weather(WeatherDetail::Low),
+        "ultra" => Look::standard()
+            .weather(WeatherDetail::Ultra)
+            .water(WaterDetail::Fine),
+        _ => Look::standard().weather(detail),
+    }
 }
 
 fn valley(scene: &mut Scene<Battery>) {

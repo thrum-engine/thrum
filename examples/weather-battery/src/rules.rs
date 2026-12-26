@@ -335,8 +335,9 @@ pub fn build(mut level: LevelMut3d<'_>) {
 
     // Main stone yard terrace around (-3, -4.5), top surface at y = 0.86, south edge at z = 0.0.
     put(&mut level, [12.0, 0.36, 9.0], [-3.0, 0.68, -4.5], stone);
-    // Dark slate/asphalt test strip beside the yard to showcase porous darkening & specular sheen.
-    put(&mut level, [3.4, 0.34, 4.6], [1.0, 0.70, -3.2], slate);
+    // Dark slate/asphalt test strip beside the yard (top y = 0.862, 2 mm proud to avoid z-fighting
+    // while keeping terrace puddles & meltwater flush across the joint).
+    put(&mut level, [3.4, 0.34, 4.6], [1.0, 0.692, -3.2], slate);
     // Stone hearth pad under the sheltered fire and firepit pad under the outdoor fire.
     put(&mut level, [1.5, 0.08, 1.5], [-7.4, 0.98, -5.0], stone);
     put(&mut level, [1.3, 0.04, 1.3], [0.8, 0.86, -4.6], stone);

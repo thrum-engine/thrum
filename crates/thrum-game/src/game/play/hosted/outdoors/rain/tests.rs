@@ -517,3 +517,53 @@ fn quality_tier_budgets_scale_progressively_from_low_to_ultra() {
     assert_eq!(tier_budget(WeatherDetail::High), (82, 12));
     assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 16));
 }
+
+#[test]
+fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
+    assert_eq!(gpu::SNOW_MOST, [8_500, 10_000, 10_000, 1_500]);
+    assert!(gpu::SNOW_MOST.into_iter().sum::<u32>() <= 30_000);
+
+    let view = look_view();
+    let tick = TICK0;
+
+    // Steady windy snowfall drives both snowflakes and spindrift.
+    let steady = yard(
+        Weather::snowy()
+            .snow(18)
+            .wind(vec3(9, 0, 3))
+            .snow_cover(0.60),
+    );
+    let (rains, _) = prepare(&steady);
+    rains.over(&steady, tick, &view).expect("steady snow view");
+    let falls = rains
+        .shared
+        .lock()
+        .expect("lock")
+        .expect("steady snow uniform");
+    let active = gpu::active_draws(&falls);
+    assert!(
+        active.has(gpu::FLAG_SNOW) && active.has(gpu::FLAG_SPINDRIFT) && active.has(gpu::FLAG_VEIL),
+        "steady windy snowfall should draw snow, spindrift, and veil"
+    );
+
+    // Calm snowfall below spindrift wind threshold draws falling snow without ground spindrift.
+    let calm_snow = yard(
+        Weather::snowy()
+            .snow(14)
+            .wind(vec3(4, 0, 1))
+            .snow_cover(0.75),
+    );
+    let (rains, _) = prepare(&calm_snow);
+    rains.over(&calm_snow, tick, &view).expect("calm snow view");
+    let falls = rains
+        .shared
+        .lock()
+        .expect("lock")
+        .expect("calm snow uniform");
+    let active = gpu::active_draws(&falls);
+    assert!(active.has(gpu::FLAG_SNOW));
+    assert!(
+        !active.has(gpu::FLAG_SPINDRIFT),
+        "calm snow below 7.5 m/s must keep spindrift off"
+    );
+}

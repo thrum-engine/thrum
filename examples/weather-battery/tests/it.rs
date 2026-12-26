@@ -1,8 +1,8 @@
 //! Verify every scenario in the weather test battery runs deterministically without a window.
 
-use thrum::{WeatherDetail, prelude::*};
+use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 use weather_battery::{
-    game, game_with_detail,
+    game, game_with_detail, game_with_look, look_for_preset,
     rules::{Battery, FIRES, Fire, WindSock},
 };
 
@@ -230,6 +230,71 @@ fn mode_8_transitions_sweep_all_states_smoothly_and_recover_clear() -> Result {
         final_w.ice_now(),
         0,
         "mode 8 must clear ice by end of cycle"
+    );
+    Ok(())
+}
+
+#[test]
+fn quality_presets_configure_expected_looks_and_step_cleanly() -> Result {
+    let cases = [
+        ("standard", Look::standard().weather(WeatherDetail::High)),
+        (
+            "balanced",
+            Look::standard()
+                .weather(WeatherDetail::Medium)
+                .water(WaterDetail::Simple)
+                .bounce(false)
+                .lamp_shadows(false),
+        ),
+        (
+            "performance",
+            Look::plain()
+                .edges(Edges::Smooth)
+                .bloom(0.6)
+                .weather(WeatherDetail::Low),
+        ),
+        (
+            "ultra",
+            Look::standard()
+                .weather(WeatherDetail::Ultra)
+                .water(WaterDetail::Fine),
+        ),
+    ];
+
+    for (name, expected) in cases {
+        let look = look_for_preset(name, WeatherDetail::High);
+        assert_eq!(look, expected, "preset {name:?} produced unexpected Look");
+
+        let mut test_game = game_with_look(look).test_in(Battery {
+            mode: 4,
+            ..Battery::default()
+        })?;
+        test_game.step_for(seconds(0.25))?;
+        assert!(
+            test_game.resource::<Weather>()?.rain_now() > 0,
+            "preset {name:?} should run weather rules cleanly"
+        );
+    }
+
+    assert_eq!(
+        look_for_preset("standard", WeatherDetail::Low),
+        Look::standard().weather(WeatherDetail::Low),
+    );
+    assert_eq!(
+        look_for_preset("", WeatherDetail::Medium),
+        Look::standard().weather(WeatherDetail::Medium),
+    );
+    assert_eq!(
+        look_for_preset(" BALANCED ", WeatherDetail::High),
+        look_for_preset("balanced", WeatherDetail::High),
+    );
+    assert_eq!(
+        look_for_preset("balanced", WeatherDetail::High).weather(WeatherDetail::High),
+        Look::standard()
+            .weather(WeatherDetail::High)
+            .water(WaterDetail::Simple)
+            .bounce(false)
+            .lamp_shadows(false),
     );
     Ok(())
 }

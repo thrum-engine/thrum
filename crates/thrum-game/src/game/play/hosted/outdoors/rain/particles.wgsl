@@ -98,28 +98,31 @@ fn sky_light(at: vec3<f32>) -> vec3<f32> {
         1.0,
     );
     let scatter_phase = 0.24 + 0.38 * sun_up + 0.25 * (4.0 * HALF_TURN * hg_phase(cos_sun, 0.35));
-    // Keep snow/spindrift solar scatter modest so winter flakes read as crisp cool white, never yellow glow.
-    let toned_scatter = scatter_phase * mix(1.0, 0.32, snow_drive);
+    // Keep snow/spindrift solar scatter crisp and controlled so winter flakes pop cool-white, never yellow glow.
+    let toned_scatter = scatter_phase * mix(1.0, 0.52, snow_drive);
     let sun_phase = mix(rain_phase, max(rain_phase, toned_scatter), diffuse_drive);
-    let overcast_atten = (1.0 - 0.85 * falls.goes.w) * (1.0 - 0.72 * falls.snow_goes.w);
+    let overcast_atten = (1.0 - 0.85 * falls.goes.w) * (1.0 - 0.42 * falls.snow_goes.w);
     let sun_raw = sun_irradiance(at);
     let sun_lum = dot(sun_raw, vec3(0.2126, 0.7152, 0.0722));
     // Neutralize low-angle warm solar scatter on snow while keeping dust warm sunlit ochre.
-    let sun_colored = mix(sun_raw, vec3(sun_lum), 0.65 * snow_drive);
+    let sun_colored = mix(sun_raw, vec3(sun_lum), 0.90 * snow_drive);
     let raw_through = sun_colored * sun_phase * overcast_atten;
-    // Soft-compress direct solar lift relative to ambient sky on snow so flakes never self-glow.
-    let sky_lum = max(dot(sky, vec3(0.2126, 0.7152, 0.0722)), 1.0);
+    // Lift ambient sky bounce and soft-compress direct solar lift on snow so flakes & spindrift
+    // read as crisp, luminous cool winter-white (~1.55..1.85x ambient sky), never mid-grey or glowing yellow.
+    let sky_lum_raw = max(dot(sky, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    let sky_lum = max(sky_lum_raw, 1.0);
+    let sky_base = mix(sky, vec3(sky_lum_raw), 0.45 * snow_drive) * mix(1.0, 1.38, snow_drive);
     let through_lum = dot(raw_through, vec3(0.2126, 0.7152, 0.0722));
-    let snow_cap = sky_lum * 0.55;
+    let snow_cap = sky_lum * 0.64;
     let compressed_lum = snow_cap * through_lum / (snow_cap + through_lum);
     let snow_scale = select(1.0, compressed_lum / max(through_lum, 1e-4), through_lum > 1e-4);
     let through = raw_through * mix(1.0, snow_scale, snow_drive);
-    // Warm sunlit ochre lift during dust storms; cool neutral winter-white tint for snow/spindrift.
+    // Warm sunlit ochre lift during dust storms; crisp cool winter-white tint for snow/spindrift.
     let dust_warm = mix(vec3(1.0), vec3(1.02, 1.12, 1.22), dust_drive);
-    let snow_cool = mix(vec3(1.0), vec3(0.86, 0.91, 0.98), snow_drive);
+    let snow_cool = mix(vec3(1.0), vec3(0.90, 0.94, 1.0), snow_drive);
     // Lightning flashes illuminate falling raindrops, snowflakes, and curtains immediately.
     let flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 2200.0);
-    return ((sky + through) * dust_warm * snow_cool + flash) / HALF_TURN;
+    return ((sky_base + through) * dust_warm * snow_cool + flash) / HALF_TURN;
 }
 
 fn lamp_light(at: vec3<f32>) -> vec3<f32> {
@@ -289,24 +292,26 @@ fn snowflake(corner: vec2<f32>, number: u32) -> Drop {
     let middle = eye + away + swirl;
     let far = ahead(middle);
     // Hard near-plane cull prevents oversized blobs directly in front of the lens.
-    if far < 1.25 || kept_off(middle) { return nothing(); }
+    if far <= 1.05 || kept_off(middle) { return nothing(); }
 
     let off = length(away);
     let detail = f32(falls.snow_laps.w);
-    let tier_boost = mix(1.18, 0.95, clamp(detail / 3.0, 0.0, 1.0));
-    var shows = min(array(0.88, 0.80, 0.62)[kind] * tier_boost, 0.98)
+    let tier_frac = clamp(detail / 3.0, 0.0, 1.0);
+    let tier_boost = mix(1.18, 1.0, tier_frac);
+    let tier_size = mix(1.10, 1.0, tier_frac);
+    var shows = min(array(0.95, 0.88, 0.70)[kind] * tier_boost, 0.98)
         * smoothstep(0.5 * side, 0.32 * side, off);
     if kind > 0u { shows *= smoothstep(0.28, 0.46, off / falls.snow_boxes[kind - 1u].w); }
-    shows *= smoothstep(1.25, 2.8, far);
+    shows *= smoothstep(1.05, 2.2, far);
 
-    // Crisp natural flake radii: near (0.007..0.015), mid (0.013..0.025), far (0.024..0.044).
-    let min_r = array(0.007, 0.013, 0.024)[kind];
-    let max_r = array(0.015, 0.025, 0.044)[kind];
-    let radius = mix(min_r, max_r, r0.z);
-    let draw_r = radius;
+    // Natural crisp flake radii: near (0.011..0.021), mid (0.020..0.036), far (0.036..0.062).
+    let min_r = array(0.011, 0.020, 0.036)[kind];
+    let max_r = array(0.021, 0.036, 0.062)[kind];
+    let draw_r = mix(min_r, max_r, r0.z) * tier_size;
 
-    let half_w = max(draw_r, 0.72 * pixel_at(far));
-    shows *= clamp(draw_r / half_w, 0.35, 1.0);
+    let min_px = pixel_at(far);
+    let half_w = max(draw_r, 0.90 * min_px);
+    shows *= clamp(draw_r / half_w, 0.38, 1.0);
     if shows < 0.005 { return nothing(); }
 
     let wind_speed = length(falls.wind_meta.xy);
@@ -317,10 +322,12 @@ fn snowflake(corner: vec2<f32>, number: u32) -> Drop {
     let along = select(vec3(0.0, 1.0, 0.0), proj_vel / max(proj_len, 1e-4), proj_len > 0.02);
     let right = normalize(cross(to_flake, along) + vec3(1e-5, 0.0, 0.0));
     let up = normalize(cross(right, to_flake));
-    // In strong blizzard winds, fast snowflakes elongate tastefully (<= 1.75x) along their trajectory.
-    let stretch = 1.0 + clamp((wind_speed - 7.0) / 14.0, 0.0, 0.75) * proj_len;
+    // In strong blizzard winds (> 10 m/s), flakes elongate crisply up to 2.35x along slanted wind velocity.
+    let blizzard_wind = smoothstep(10.0, 18.0, wind_speed);
+    let stretch = 1.0 + (clamp((wind_speed - 6.5) / 14.0, 0.0, 0.25) + 1.10 * blizzard_wind) * proj_len;
+    let half_across = max(half_w * mix(1.0, 0.84, blizzard_wind), 0.85 * min_px);
     var drop: Drop;
-    drop.world = middle + right * (half_w * corner.x) + up * (half_w * stretch * corner.y);
+    drop.world = middle + right * (half_across * corner.x) + up * (half_w * stretch * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -3.0);
@@ -334,8 +341,8 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     let idx = number - SPINDRIFT;
     let wind = falls.wind_meta.xy;
     let wind_speed = length(wind);
-    let drift_on = (falls.medium.z >= 0.35 && wind_speed >= 7.5)
-        || (falls.snow_goes.w >= 0.35 && wind_speed >= 8.5);
+    let drift_on = (falls.medium.z > 0.35 && wind_speed > 7.5)
+        || (falls.snow_goes.w > 0.35 && wind_speed > 8.5);
     if !drift_on { return nothing(); }
     let w_dir = wind / wind_speed;
     let side = 36.0;
@@ -345,7 +352,7 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     let snow_supply = max(falls.medium.z, falls.snow_goes.w * 0.85);
     let drift_drive = clamp((wind_speed - 7.5) / 10.5, 0.0, 1.0)
         * smoothstep(0.30, 0.85, snow_supply);
-    if r.z > 0.22 + 0.78 * drift_drive { return nothing(); }
+    if r.z > 0.24 + 0.76 * drift_drive { return nothing(); }
 
     let eye = view.camera_xyz_time.xyz;
     let move_xz = falls.air.xy * (0.68 + 0.24 * r2.x);
@@ -356,15 +363,15 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     // Over a dug frozen lake bed (below y=0), skim cleanly across the frozen lake surface.
     let surface_y = select(hit.y, 0.0, hit.y < 0.0 && hit.y > -4.0);
     let wave = 0.5 + 0.5 * sin(falls.air.z * (2.6 + 1.8 * r2.y) + r2.z * 18.0);
-    let lift = mix(0.06, 0.42, (0.10 + 0.90 * r2.z * (0.45 + 0.55 * drift_drive)) * (0.55 + 0.45 * wave));
+    let lift = mix(0.08, 0.52, (0.12 + 0.88 * r2.z * (0.45 + 0.55 * drift_drive)) * (0.55 + 0.45 * wave));
     let at = vec3(hit.x, surface_y + lift, hit.z);
     let far = ahead(at);
     let off = distance(at, eye);
-    let half_l = mix(0.45, 0.95, r2.y * (0.55 + 0.45 * drift_drive));
-    let half_h = mix(0.08, 0.15, r2.x);
+    let half_l = mix(0.65, 1.35, r2.y * (0.55 + 0.45 * drift_drive));
+    let half_h = mix(0.10, 0.19, r2.x);
     let w_step = vec3(w_dir.x, 0.0, w_dir.y) * (0.5 * half_l);
     // Keep open slopes free of self-shadowing while stopping spindrift cleanly outside sheltered eaves.
-    if far <= 2.2
+    if far <= 1.8
         || kept_off(at + vec3(0.0, 0.16, 0.0))
         || kept_off(at - w_step + vec3(0.0, 0.40, 0.0))
         || kept_off(at + w_step + vec3(0.0, 0.40, 0.0))
@@ -373,12 +380,12 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     }
 
     let detail = f32(falls.snow_laps.w);
-    let tier_boost = mix(1.15, 0.96, clamp(detail / 3.0, 0.0, 1.0));
+    let tier_boost = mix(1.16, 1.0, clamp(detail / 3.0, 0.0, 1.0));
     let gust = 0.60 + 0.65 * rain_noise((at.xz - falls.air.xy * 0.82) / 10.0);
-    let peak = mix(0.13, 0.20, drift_drive) * tier_boost;
-    let shows = clamp(peak * gust, 0.0, 0.22)
+    let peak = mix(0.16, 0.28, drift_drive) * tier_boost;
+    let shows = clamp(peak * gust, 0.0, 0.34)
         * smoothstep(0.5 * side, 0.22 * side, off)
-        * smoothstep(2.2, 5.5, far);
+        * smoothstep(1.8, 4.5, far);
     if shows < 0.005 { return nothing(); }
 
     let along_w = normalize(vec3(w_dir.x, 0.04 + 0.07 * sin(falls.air.z * 2.4 + r2.x * 11.0), w_dir.y));
