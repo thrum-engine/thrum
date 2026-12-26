@@ -111,7 +111,7 @@ fn birch() -> Plants {
 /// The rules of the walk.
 pub fn lake(scene: &mut Scene) {
     scene.ground(land().on(GROUND));
-    scene.weather(Weather::fair().cover(0.75).wind(vec3(-2, 0, num(1.5))));
+    scene.weather(Weather::fair().cover(0.5).wind(vec3(-2, 0, num(1.5))));
     scene.resource(Evening::default());
     scene.on_enter((build, hang));
     scene.players().spawn(walker).control(walk);
