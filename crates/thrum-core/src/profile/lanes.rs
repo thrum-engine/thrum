@@ -34,10 +34,8 @@ use super::Number;
 mod register;
 
 #[cfg(test)]
-#[path = "lanes/plain.rs"]
 mod plain;
 #[cfg(test)]
-#[path = "lanes/tests.rs"]
 mod tests;
 
 /// Four numbers.

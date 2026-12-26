@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use thrum_test_support::wait::until;
+
 use crate::{ClockConfig, TickClock, WorldEpoch, sim::SnapshotId};
 
 use super::{WorldLane, WorldPublication, WorldTask, WorldUpdate};
@@ -103,15 +105,14 @@ impl WorldTask for ScriptedWorld {
 }
 
 fn poll_until(lane: &mut WorldLane<ScriptedWorld>, origin: Instant, tick: u64) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        let report = lane.poll(origin.elapsed()).expect("healthy world");
-        if report.tick == tick {
-            return report.completed_ticks;
-        }
-        assert!(Instant::now() < deadline, "scripted world did not advance");
-        thread::sleep(Duration::from_millis(1));
-    }
+    until(
+        "the scripted world to advance",
+        Duration::from_secs(1),
+        || {
+            let report = lane.poll(origin.elapsed()).expect("healthy world");
+            (report.tick == tick).then_some(report.completed_ticks)
+        },
+    )
 }
 
 /// The threads that ran the hook, by name.
@@ -137,15 +138,11 @@ fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
     crate::sim::Executor::of(2).with_crew(|_| ());
 
     // Nobody waits for a helper, so it may come after all is done.
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let mut hooked = Vec::new();
-    while !hooked
-        .iter()
-        .any(|name: &String| name.starts_with("thrum helper"))
-    {
-        assert!(Instant::now() < deadline, "{hooked:?}");
-        hooked.clone_from(&HOOKED.lock().expect("hooked"));
-    }
+    let hooked = until("a helper to run the hook", Duration::from_secs(1), || {
+        let hooked = HOOKED.lock().expect("hooked").clone();
+        let helped = hooked.iter().any(|name| name.starts_with("thrum helper"));
+        helped.then_some(hooked)
+    });
     assert!(
         hooked.iter().any(|name| name == "thrum-world"),
         "{hooked:?}"
@@ -267,14 +264,11 @@ fn panicking_wake_stops_owner_without_retrying_callback_during_unwind() {
     notified
         .recv_timeout(Duration::from_secs(1))
         .expect("wake callback entered");
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while controls.check_health().is_ok() {
-        assert!(
-            Instant::now() < deadline,
-            "failed callback did not stop owner"
-        );
-        thread::yield_now();
-    }
+    until(
+        "the failed callback to stop the owner",
+        Duration::from_secs(1),
+        || controls.check_health().err().map(|_| ()),
+    );
     assert_eq!(
         wake_count.load(Ordering::Acquire),
         1,
