@@ -27,7 +27,7 @@ const LAKE: (i32, i32) = (0, -46);
 pub const START: (i32, i32) = (5, 16);
 const CABIN: (i32, i32) = (-17, 25);
 /// The lanterns, in the order of a walk round the lake to the left.
-pub const LANTERNS: [(i32, i32); 6] = [(-6, 10), (-52, -14), (-63, -66), (-22, -106), (40, -94), (60, -30)];
+pub const LANTERNS: [(i32, i32); 6] = [(-6, 10), (-52, -14), (-63, -66), (-32, -103), (40, -94), (60, -30)];
 
 pub const LAMPLIGHT: Color = Color::hex(0xff_b45c);
 
@@ -65,17 +65,17 @@ pub fn prefabs(game: Game) -> Game {
     game.prefab(WALKER, PrefabDef::new((Model::new(art::PERSON), Figure::new().on(GROUND), body)))
 }
 
-/// A bowl with the lake in its bottom and hills all round it, which open to the north-east for the river.
+/// A bowl with the lake in its bottom and hills all round it, which open to the north for the river and the last of the Sun.
 fn height(x: Num, z: Num) -> Num {
     let from = vec3(x - LAKE.0, 0, z - LAKE.1).length();
     let hollow = (Num::ONE - from * from / 2_900).max(Num::ZERO) * 7;
     let away = ((from - 58) / 150).clamp(0, 1);
-    let hills = LAND.hills(x, z, 130) * 9 + LAND.hills(z, x, 46) * 2;
+    let hills = LAND.hills(x, z, 130) * 14 + LAND.hills(z, x, 46) * 4;
     let (east, north) = (x - LAKE.0, LAKE.1 - z);
-    let (along, across) = ((east + north) * num(0.7), ((east - north) * num(0.7)).abs());
-    let open = (Num::ONE - across / 80).max(Num::ZERO) * (along / 40).clamp(0, 1);
-    let rise = away * away * (3 - 2 * away) * (Num::ONE - open * num(0.8));
-    LAND.hills(x, z, 34) * num(0.35) - hollow + rise * (30 + hills)
+    let (along, across) = (north * num(0.98) - east * num(0.2), (east * num(0.98) + north * num(0.2)).abs());
+    let open = (num(1.3) - across / 80).clamp(0, 1) * (along / 40).clamp(0, 1);
+    let rise = away * away * (3 - 2 * away) * (Num::ONE - open * num(0.95));
+    LAND.hills(x, z, 34) * num(0.35) - hollow + rise * (44 + hills)
 }
 
 /// The ground before any water cuts it: grass with flowers in it, the wood's floor, and rock on the steep.
@@ -84,17 +84,20 @@ pub fn land() -> Terrain {
         .material(SoilAsset::GRASS)
         .soil(Soil::new(SoilAsset::GRASS).patchy(26, 0.35).grass(0.55).flowers(Color::hex(0xf2_e6_c8), 5))
         .soil(Soil::new(SoilAsset::GRASS).patchy(40, 0.3).grass(0.6).dry(0.6))
-        .soil(Soil::new(SoilAsset::MUD).patchy(15, 0.12))
         .soil(Soil::new(SoilAsset::ROCK).steep(30, 40).repeats(4))
         .shore(SoilAsset::GRAVEL)
 }
 
+/// A spruce's boughs from the lowest to the tip, as how far out and how high: tiers that hang over one another.
+const BOUGHS: [[f32; 2]; 17] = [
+    [0.20, 1.50], [2.30, 1.10], [0.97, 2.55], [2.03, 2.35], [0.85, 3.80], [1.76, 3.60],
+    [0.74, 5.05], [1.49, 4.85], [0.63, 6.30], [1.22, 6.10], [0.51, 7.55], [0.95, 7.35],
+    [0.40, 8.80], [0.68, 8.60], [0.29, 10.05], [0.41, 9.85], [0.00, 11.60],
+];
+
 fn pine() -> Plants {
-    let needles = |width: Num, tall: Num, green: u32| Model::cone(width, tall).standing().material(Color::hex(green));
-    Plants::of(Model::cylinder(0.3, 4).material(Color::hex(0x4d_3a_2d)))
-        .with(needles(num(2.1), num(4.6), 0x24_44_2c), vec3(0, num(1.7), 0))
-        .with(needles(num(1.65), num(4.2), 0x2a_4e_31), vec3(0, num(4.4), 0))
-        .with(needles(num(1.1), num(3.9), 0x31_58_36), vec3(0, num(7.0), 0))
+    let boughs = Model::lathe(BOUGHS).standing().material(Color::hex(0x24_44_2c));
+    Plants::of(Model::cylinder(0.24, 3).material(Color::hex(0x4d_3a_2d))).with(boughs, Vec3::ZERO)
 }
 
 fn birch() -> Plants {
@@ -108,7 +111,7 @@ fn birch() -> Plants {
 /// The rules of the walk.
 pub fn lake(scene: &mut Scene) {
     scene.ground(land().on(GROUND));
-    scene.weather(Weather::fair().cover(0.4).wind(vec3(-2, 0, num(1.5))));
+    scene.weather(Weather::fair().cover(0.75).wind(vec3(-2, 0, num(1.5))));
     scene.resource(Evening::default());
     scene.on_enter((build, hang));
     scene.players().spawn(walker).control(walk);
@@ -118,7 +121,7 @@ pub fn lake(scene: &mut Scene) {
 /// Pour the lake and the river that feeds it, build the cabin, and plant round them.
 fn build(mut level: LevelMut3d) {
     level.pour(Water::lake(LAKE).height(-0.9));
-    level.pour(Water::river([(164, -206), (118, -166), (92, -122), (52, -88), (28, -66)]).width(7).depth(0.6));
+    level.pour(Water::river([(-28, -212), (-40, -190), (-12, -158), (-24, -126), (-9, -86)]).width(7).depth(0.6));
     let foot = height(CABIN.0.into(), CABIN.1.into()) - num(0.5);
     let turned = |at: Vec3| Transform3d::from(at).turned_y(Angle::degrees(-28));
     let (x, z) = CABIN;
@@ -128,7 +131,7 @@ fn build(mut level: LevelMut3d) {
     let clear = |plants: Plants| {
         LANTERNS.iter().fold(plants.keep_clear((2, 4), 20).keep_clear(CABIN, 9), |plants, place| plants.keep_clear(*place, 7))
     };
-    level.plant(clear(pine().apart(9).solid(0.32, TREES)));
+    level.plant(clear(pine().apart(7).solid(0.32, TREES)));
     level.plant(clear(birch().apart(13).solid(0.26, TREES).seed(4)));
 }
 
@@ -136,13 +139,13 @@ fn build(mut level: LevelMut3d) {
 fn hang(level: Level3d, mut entities: Entities) {
     for (x, z) in LANTERNS {
         let foot = level.ground_height(x, z).unwrap_or(Num::ZERO);
-        let post = Model::cylinder(0.07, 2.1).standing().material(Color::hex(0x2c_2a_2a));
+        let post = Model::cylinder(0.045, 2.1).standing().material(Color::hex(0x2c_2a_2a));
         entities.spawn((Transform3d::at(x, foot, z), post));
-        let hood = Model::cone(0.26, 0.22).standing().material(Color::hex(0x2c_2a_2a));
-        entities.spawn((Transform3d::at(x, foot + num(2.42), z), hood));
+        let hood = Model::cone(0.2, 0.16).standing().material(Color::hex(0x2c_2a_2a));
+        entities.spawn((Transform3d::at(x, foot + num(2.36), z), hood));
         entities.spawn((
-            Transform3d::at(x, foot + num(2.26), z),
-            Model::cuboid(0.24, 0.32, 0.24).material(Color::hex(0x3a_2c_22)),
+            Transform3d::at(x, foot + num(2.23), z),
+            Model::cuboid(0.18, 0.26, 0.18).rounded(0.02).material(Color::hex(0x3a_2c_22)),
             Lantern { lit: false },
         ));
     }
@@ -191,13 +194,13 @@ fn light(
     tick: Tick,
 ) {
     for (dark, at, lantern) in &lanterns {
-        if lantern.lit || !walkers.iter().any(|walker| walker.position.distance(at.position) < num(3.4)) {
+        if lantern.lit || !walkers.iter().any(|walker| walker.position.distance(at.position) < num(3.8)) {
             continue;
         }
         entities.despawn(dark);
         entities.spawn((
             *at,
-            Model::cuboid(0.24, 0.32, 0.24).material(Material::glowing(LAMPLIGHT).glow(3)),
+            Model::cuboid(0.18, 0.26, 0.18).rounded(0.02).material(Material::glowing(LAMPLIGHT).glow(3)),
             Light3d::glow(30).lumens(90_000),
             Lantern { lit: true },
         ));
