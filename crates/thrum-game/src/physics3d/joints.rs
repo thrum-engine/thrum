@@ -271,7 +271,7 @@ trait Jointed: crate::data::WritableComponent + Copy {
 }
 
 /// What a scene's bodies are fitted with, for its one step: the joints between them and the wheels
-/// under them.
+/// under them, and the workers that help with it.
 ///
 /// ```
 /// use thrum::prelude::*;
@@ -302,6 +302,7 @@ pub struct Joints<'t> {
         crate::With<super::Body3d>,
     >,
     broken: Emit<'t, Broke3d>,
+    pub(super) workers: crate::rule::workers::Workers,
 }
 
 /// What the step keeps of the joints between calls: work, and nothing a later tick depends on.
