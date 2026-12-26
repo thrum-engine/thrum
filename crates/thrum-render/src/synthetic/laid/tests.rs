@@ -24,7 +24,7 @@ fn laid(pattern: Pattern) -> Laid {
 }
 
 /// Parse and check a shader as the device would.
-fn sound_shader(name: &str, source: &str) {
+fn sound_shader(name: &str, source: &str) -> naga::Module {
     let module = naga::front::wgsl::parse_str(source)
         .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
     naga::valid::Validator::new(
@@ -33,6 +33,25 @@ fn sound_shader(name: &str, source: &str) {
     )
     .validate(&module)
     .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+    module
+}
+
+/// Whether a `switch` of these steps returns from one of its cases.
+fn returns_from_a_case(steps: &naga::Block, in_a_case: bool) -> bool {
+    use naga::Statement as Step;
+    steps.iter().any(|step| match step {
+        Step::Return { .. } => in_a_case,
+        Step::Switch { cases, .. } => {
+            let mut cases = cases.iter();
+            cases.any(|case| returns_from_a_case(&case.body, true))
+        }
+        Step::Block(inner) => returns_from_a_case(inner, in_a_case),
+        Step::If { accept, reject, .. } => {
+            returns_from_a_case(accept, in_a_case) || returns_from_a_case(reject, in_a_case)
+        }
+        Step::Loop { body, .. } => returns_from_a_case(body, in_a_case),
+        _ => false,
+    })
 }
 
 #[test]
@@ -60,7 +79,11 @@ fn every_scene_can_ask_what_is_laid_on_a_surface() {
                 let own = entry(plain, true);
                 assert!(own != plain && source.contains(&format!("fn {own}(")));
             }
-            sound_shader(name, &source);
+            // A case that returns halves the speed of the whole program in Chrome on a Mac.
+            for (_, function) in sound_shader(name, &source).functions.iter() {
+                let slow = returns_from_a_case(&function.body, false);
+                assert!(!slow, "{name}: a case returns from {:?}", function.name);
+            }
         }
         let plain = variant.contributed(Shader::Scene, String::new());
         assert!(

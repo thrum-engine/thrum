@@ -273,6 +273,14 @@ pub fn compose_translucent(mut source: String) -> String {
         "sum += direct_brdf_translucent(base,metalness,roughness,n,l,v,irradiance,h,fresnel_power,transmission);",
         "local_radiance direct_brdf call",
     );
+    if source.contains("fn lamp_seen(") {
+        source = splice_once(
+            &source,
+            "let unasked = own || dot(n,l) <= 0.0;",
+            "let unasked = own || (dot(n,l) <= 0.0 && transmission.w <= 0.0);",
+            "the lamps that local_radiance asks no map about",
+        );
+    }
 
     // 3. Keep `indirect_radiance` with its 8 parameters by forwarding to
     //    `indirect_radiance_translucent`, and extend `ambient_indirect` with `transmission`.
@@ -718,6 +726,11 @@ mod tests {
                 compose_translucent(on_source.clone()),
                 on_source,
                 "compose_translucent must be idempotent"
+            );
+            assert_eq!(
+                on_source.contains("dot(n,l) <= 0.0 && transmission.w <= 0.0"),
+                lamps,
+                "a lamp behind a leaf shines through it, so its map is asked there too"
             );
             // Preserves external signatures for water shaders.
             assert!(on_source.contains(

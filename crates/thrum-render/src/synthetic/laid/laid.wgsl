@@ -455,23 +455,27 @@ fn laid_picture(laid: LaidRecord, side: LaidSide, hung: bool) -> LaidLook {
         vec2(-lean.x, lean.y) / up);
 }
 
+// Every case fills one answer, and none returns. In Chrome on a Mac, cases that return cost a program half its
+// speed at every pixel, whether or not anything is laid there: a room in one colour took 8.4 ms and not 4.5.
 fn laid_look(laid: LaidRecord, side: LaidSide, edge: f32) -> LaidLook {
+    var look: LaidLook;
     switch laid.kind {
-        case LAID_STRIPES: { return laid_stripes(laid, side); }
-        case LAID_CHECKS: { return laid_tiles(laid, side, true); }
-        case LAID_PAPER: { return laid_paper(laid, side); }
-        case LAID_WOOD: { return laid_wood(laid, side); }
-        case LAID_PLANKS: { return laid_planks(laid, side); }
-        case LAID_TILES: { return laid_tiles(laid, side, false); }
-        case LAID_BRICK: { return laid_brick(laid, side); }
-        case LAID_STONE: { return laid_stone(laid, side); }
-        case LAID_PLASTER: { return laid_plaster(laid, side); }
-        case LAID_CLOTH: { return laid_cloth(laid, side); }
-        case LAID_RUST: { return laid_rust(laid, side, edge); }
-        case LAID_COAT: { return LaidLook(laid.first, laid.rough, laid.metal, 1.0, vec2(0.0)); }
-        case LAID_PICTURE: { return laid_picture(laid, side, false); }
-        default: { return laid_picture(laid, side, true); }
+        case LAID_STRIPES: { look = laid_stripes(laid, side); }
+        case LAID_CHECKS: { look = laid_tiles(laid, side, true); }
+        case LAID_PAPER: { look = laid_paper(laid, side); }
+        case LAID_WOOD: { look = laid_wood(laid, side); }
+        case LAID_PLANKS: { look = laid_planks(laid, side); }
+        case LAID_TILES: { look = laid_tiles(laid, side, false); }
+        case LAID_BRICK: { look = laid_brick(laid, side); }
+        case LAID_STONE: { look = laid_stone(laid, side); }
+        case LAID_PLASTER: { look = laid_plaster(laid, side); }
+        case LAID_CLOTH: { look = laid_cloth(laid, side); }
+        case LAID_RUST: { look = laid_rust(laid, side, edge); }
+        case LAID_COAT: { look = LaidLook(laid.first, laid.rough, laid.metal, 1.0, vec2(0.0)); }
+        case LAID_PICTURE: { look = laid_picture(laid, side, false); }
+        default: { look = laid_picture(laid, side, true); }
     }
+    return look;
 }
 
 // What the years do to any of them: stains, and scratches that a low light finds.
