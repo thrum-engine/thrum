@@ -9,7 +9,10 @@
 // picture, and the longest late picture. Everything is kept in tmp/visit/results.jsonl, and each run's pipelines beside it.
 //
 //   --cold      begin with an empty shader cache, --both do that and then a warm one. The system's own cache is deleted for
-//               "Google Chrome for Testing" and for no other browser, so CHROME has to name that one.
+//               "Google Chrome for Testing" and for no other browser, so CHROME has to name that one. Playwright keeps it in
+//               ~/Library/Caches/ms-playwright/chromium-*/, and `npx @puppeteer/browsers install chrome@stable` gets it.
+//               Evenfall's 7 seconds were taken like that, without --rate, with the Mac at a load of 14. Its 26 and the coast's
+//               22 before them came from the website itself, with a script like this one.
 //   --after 20  seconds of play that are watched        --keys KeyW:3,Space:0.2   what is pressed meanwhile
 //   --list 12   the pipelines that took longest         --serial   make them one after another, to time each by itself
 //   --rate N    bytes a second over the line            --stills P  a picture at the end      --unused  made and not used
@@ -19,6 +22,7 @@ import { delay, openChrome, openTab } from '../scripts/release_page_browser.mjs'
 const { values: f, positionals: [folder, label, ...slugs] } = parseArgs({ allowPositionals: true, options: {
   cold: { type: 'boolean' }, both: { type: 'boolean' }, serial: { type: 'boolean' }, after: { type: 'string', default: '6' },
   rate: { type: 'string' }, keys: { type: 'string' }, limit: { type: 'string', default: '90' }, list: { type: 'string', default: '0' }, query: { type: 'string' }, stills: { type: 'string' }, trace: { type: 'string' }, unused: { type: 'boolean' } } });
+if ((f.cold || f.both) && !/for Testing/.test(process.env.CHROME ?? '')) throw Error('--cold and --both need CHROME to name Google Chrome for Testing');
 const HERE = 'tmp/visit';
 await fs.mkdir(HERE, { recursive: true });
 const C = `${execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim()}com.google.chrome.for.testing.helper`;
