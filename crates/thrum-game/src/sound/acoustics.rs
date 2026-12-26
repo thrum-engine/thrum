@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::{Entity, Layers, Level3d, Num, doors3d::Doorway, vec3};
 
-use super::{EntityVoice, place::Ear};
+use super::{EntityVoice, RainOn, SoundAsset, place::Ear};
 
 /// How the place of a 3D scene changes what is heard in it: `scene.acoustics` says it, and a
 /// frame function changes it with `Screen<Acoustics>`.
@@ -19,6 +19,10 @@ pub struct Acoustics {
     /// The layers that muffle, or every layer.
     walls: Option<Layers>,
     echo: Option<Echo>,
+    /// How loud the rain is, or as it comes.
+    rain: Option<f32>,
+    /// The game's own recordings of it, by [`RainOn`].
+    rain_on: [Option<SoundAsset>; 4],
 }
 
 /// What a place gives back of the sounds in it.
@@ -88,6 +92,8 @@ impl Acoustics {
         Self {
             walls: None,
             echo: None,
+            rain: None,
+            rain_on: [None; 4],
         }
     }
 
@@ -95,6 +101,8 @@ impl Acoustics {
         Self {
             walls: None,
             echo: Some(echo),
+            rain: None,
+            rain_on: [None; 4],
         }
     }
 
@@ -190,6 +198,47 @@ impl Acoustics {
 
     /// What the place gives back, if anything.
     #[cfg(feature = "sound")]
+    /// How loud the rain of the [weather](crate::Weather) is, from 0 for none. It is 1 at first. It is
+    /// heard by itself: on the ground, on roofs, on leaves and on water, each from where it falls, and
+    /// dull through a wall.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn cellar(mut acoustics: Screen<Acoustics>) { *acoustics = Acoustics::room().rain(0.3); }
+    /// ```
+    #[must_use]
+    pub const fn rain(mut self, loud: f32) -> Self {
+        self.rain = Some(loud);
+        self
+    }
+
+    /// Hear a recording of the game's own, which loops, where rain falls on this. The engine computes a
+    /// plain sound for each until then.
+    ///
+    /// ```
+    /// use thrum::{RainOn, prelude::*};
+    /// const TIN: SoundAsset = SoundAsset::new("sounds/rain_on_tin");
+    /// fn barn(scene: &mut Scene) { scene.acoustics(Acoustics::hall().rain_on(RainOn::Roof, TIN)); }
+    /// ```
+    #[must_use]
+    pub const fn rain_on(mut self, what: RainOn, recording: SoundAsset) -> Self {
+        self.rain_on[what as usize] = Some(recording);
+        self
+    }
+
+    pub(super) fn rain_volume(&self) -> f32 {
+        let loud = self.rain.unwrap_or(1.0);
+        if loud.is_finite() {
+            loud.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub(super) const fn rain_sound(&self, on: RainOn) -> Option<SoundAsset> {
+        self.rain_on[on as usize]
+    }
+
     pub(super) fn gives_back(&self) -> Option<Echo> {
         self.echo
             .filter(|echo| echo.answers > 0.0 || echo.wash > 0.0)
@@ -279,7 +328,7 @@ pub(crate) struct Place<'a> {
 
 impl Place<'_> {
     /// How much of a sound is taken on its way to the ear: all by the level, and some by a door.
-    fn muffles(&self, place: [f32; 3]) -> f32 {
+    pub(super) fn muffles(&self, place: [f32; 3]) -> f32 {
         let Some((level, acoustics)) = self.level else {
             return 0.0;
         };

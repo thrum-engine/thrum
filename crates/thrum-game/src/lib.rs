@@ -171,7 +171,8 @@ pub use settings::Settings;
 pub use solid_layer::SolidLayer;
 pub use sound::{
     Acoustics, Audio, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlaySound, PlayedSound,
-    PlayingMusic, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard, UnheardSound,
+    PlayingMusic, RainOn, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard,
+    UnheardSound,
 };
 pub use space::{
     CellSize, Collider2d, Found, Hit, Layer, Layers, Motion, Move2d, Moved2d, Near, Rect, Side,

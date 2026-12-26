@@ -58,6 +58,8 @@ fn keep_sound(
     assets: &crate::game::assets::Assets,
 ) {
     let deep = next.is_3d();
+    #[cfg(not(target_arch = "wasm32"))]
+    let rains = next.has_weather();
     let speaker = next.screen.speaker.get_mut();
     speaker.carry_on(current.screen.speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
@@ -67,8 +69,7 @@ fn keep_sound(
             &assets.sounds,
             &assets.tracks,
             assets.store.as_deref(),
-            deep,
-            true,
+            [deep, rains, true],
         );
     }
     if let Some(output) = &mut speaker.output {

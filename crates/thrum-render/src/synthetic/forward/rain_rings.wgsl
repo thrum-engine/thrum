@@ -2,9 +2,9 @@
 // `shadows`, which holds how hard it rains and a clock.
 
 // Metres between the drops of one layer of rings, how long a ring lives and how thick it is.
-const RAIN_RING_CELL: f32 = 0.21;
+const RAIN_RING_CELL: f32 = 0.34;
 const RAIN_RING_LIFE: f32 = 0.65;
-const RAIN_RING_WIDTH: f32 = 0.0075;
+const RAIN_RING_WIDTH: f32 = 0.013;
 
 fn rain_random(cell: vec2<i32>, turn: u32) -> vec3<f32> {
     var v = vec3(bitcast<u32>(cell.x), bitcast<u32>(cell.y), turn) * 1664525u + 1013904223u;
@@ -32,18 +32,18 @@ fn rain_noise(at: vec2<f32>) -> f32 {
 fn rain_rings(at: vec2<f32>, footprint: f32) -> vec3<f32> {
     let falling = shadows.rain_state.y;
     if falling <= 0.0 { return vec3(0.0); }
-    let seen = 1.0 - smoothstep(0.35, 1.6, footprint / RAIN_RING_WIDTH);
+    let seen = 1.0 - smoothstep(0.5, 2.4, footprint / RAIN_RING_WIDTH);
     let unseen = 0.24 * sqrt(falling) * (1.0 - seen);
     var slope = vec2(0.0);
     if seen > 0.0 {
-        for (var layer = 0u; layer < 4u; layer++) {
+        for (var layer = 0u; layer < 5u; layer++) {
             let angle = 0.7 + 1.9 * f32(layer);
             let across = vec2(cos(angle), sin(angle));
             let along = vec2(-across.y, across.x);
             let turned = vec2(dot(at, across), dot(at, along)) / RAIN_RING_CELL + 17.3 * f32(layer);
             let cell = vec2<i32>(floor(turned));
             let clock = shadows.rain_state.z / RAIN_RING_LIFE + rain_random(cell, layer).x;
-            let drop = rain_random(cell, layer + 4u * u32(clock) + 4u);
+            let drop = rain_random(cell, layer + 5u * u32(clock) + 5u);
             // A light rain leaves most places alone at any moment.
             if drop.z > 0.15 + 0.85 * sqrt(falling) { continue; }
             let age = fract(clock);

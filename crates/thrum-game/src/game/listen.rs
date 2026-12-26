@@ -34,7 +34,12 @@ impl TestGame {
             Some(module) => super::assets::Assets::load(module)?,
             None => super::assets::Assets::default(),
         };
-        if assets.sounds.is_empty() && assets.tracks.is_empty() {
+        let silent = assets.sounds.is_empty() && assets.tracks.is_empty();
+        if silent && self.has_weather() {
+            // Its rain is heard with no recording.
+            return self.listen_to(Box::new(Given::named(Vec::new())), &[], &[]);
+        }
+        if silent {
             return Err(Error::invalid(
                 "listen",
                 "this game has no cooked sounds or music. Put recordings in assets/sounds and run `thrum check --cook` in the game's folder",
@@ -79,7 +84,7 @@ impl TestGame {
         let mut output = Output::new(Box::new(mixer), products, sounds, tracks, deep);
         output.begins(self.screen.seconds_f64);
         output.keep_all();
-        self.screen.speaker.get_mut().output = Some(output);
+        self.screen.speaker.get_mut().hear_through(output);
         self.listening = true;
         Ok(())
     }

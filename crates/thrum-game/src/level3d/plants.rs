@@ -714,22 +714,22 @@ impl Wood {
             })
     }
 
-    /// Whether a point is under the crown of a tree, which is a plant with a trunk.
-    pub(super) fn covers(&self, at: Vec3) -> bool {
-        if self.plants.trunk.is_none() {
-            return false;
-        }
+    /// How high the middle of the crown over a point is, if a tree stands there. A tree is a plant with a
+    /// trunk.
+    pub(super) fn crown_over(&self, at: Vec3) -> Option<Num> {
+        self.plants.trunk?;
         // Leaves are thin at the edge of a crown, and rain comes through.
         let (crown, tall) = (self.plants.crown() * num(0.75), self.plants.tall());
         self.lattice
             .near([at.x, at.z], crown * SIZES[1])
             .filter_map(|slot| self.places.get(self.lattice.held[slot] as usize))
-            .any(|place| {
+            .find_map(|place| {
                 let away = at - place.position;
-                let crown = crown * place.scale;
-                away.x * away.x + away.z * away.z <= crown * crown
-                    && away.y >= 0
-                    && away.y <= tall * place.scale / 2
+                let (crown, middle) = (crown * place.scale, tall * place.scale / 2);
+                let under = away.x * away.x + away.z * away.z <= crown * crown
+                    && away.y >= num(-0.5)
+                    && away.y <= middle;
+                under.then_some(place.position.y + middle)
             })
     }
 }

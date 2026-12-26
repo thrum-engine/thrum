@@ -304,6 +304,8 @@ impl Hosted {
         let keeps = game.dev_link.is_some();
         #[cfg(all(feature = "sound", not(feature = "dev")))]
         let keeps = false;
+        #[cfg(feature = "sound")]
+        let hears = [deep, game.has_weather(), keeps];
         #[cfg(all(feature = "sound", any(target_os = "macos", target_os = "ios")))]
         {
             game.screen.speaker.get_mut().hearer = assets.hearer.clone();
@@ -312,8 +314,7 @@ impl Hosted {
                 &assets.sounds,
                 &assets.tracks,
                 assets.store.as_deref(),
-                deep,
-                keeps,
+                hears,
             );
         }
         #[cfg(all(feature = "sound", target_arch = "wasm32"))]
@@ -322,8 +323,7 @@ impl Hosted {
             &assets.sounds,
             &assets.tracks,
             cooked.as_ref(),
-            deep,
-            keeps,
+            hears,
         );
         #[cfg(feature = "dev")]
         let (controls, settings_count) = Self::makers_controls(&game)?;

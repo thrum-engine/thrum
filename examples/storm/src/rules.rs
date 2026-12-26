@@ -25,8 +25,8 @@ impl Default for Storm {
     fn default() -> Self {
         Self {
             view: 1,
-            sun: 38,
-            bearing: 215,
+            sun: 24,
+            bearing: 300,
             rests: false,
         }
     }
@@ -91,24 +91,30 @@ pub fn build(mut level: LevelMut3d<'_>) {
     let tin = Material::rust(Color::hex(0x8a_8d8c)).aged(0.35);
     level.add(Model::cuboid(6.2, 0.08, 5.8).material(tin), roof, GROUND);
     furnish(&mut level);
-    let bark = Material::matte(Color::hex(0x5a_4330));
-    let leaf = Material::matte(Color::hex(0x3d_5a2c));
-    let oak = Plants::of(Model::cylinder(0.45, 6).standing().material(bark))
-        .with(
-            Model::ellipsoid(5.6, 4.4, 5.6).material(leaf),
-            Transform3d::at(0, 5, 0),
-        )
-        .with(
-            Model::ellipsoid(3.6, 3, 3.6).material(leaf),
-            Transform3d::at(1, 7, 0),
-        )
-        .apart(11)
-        .keep_clear((0, 4), 17)
-        .solid(0.25, TREES);
-    level.plant(oak);
+    level.plant(oak().apart(11).keep_clear((0, 4), 17).solid(0.3, TREES));
 }
 
-/// A table, barrels, a cart and the gate with its lamp.
+/// An oak: a trunk and a crown of six rounds.
+fn oak() -> Plants {
+    let bark = Material::matte(Color::hex(0x4e_3d_2e));
+    let rounds = [
+        ([0.0, 4.6, 0.0], 2.1, 0x35_52_24),
+        ([1.6, 5.4, 0.5], 1.6, 0x40_60_2a),
+        ([-1.5, 5.1, 0.9], 1.7, 0x3a_59_27),
+        ([0.3, 5.3, -1.6], 1.6, 0x31_4d_22),
+        ([-0.5, 6.7, -0.2], 1.7, 0x46_67_2e),
+        ([0.7, 6.2, 1.5], 1.2, 0x42_62_2b),
+    ];
+    let trunk = Model::cylinder(0.3, 4.4).standing().material(bark);
+    rounds
+        .into_iter()
+        .fold(Plants::of(trunk), |tree, (at, radius, green)| {
+            let leaves = Model::sphere(radius).material(Material::matte(Color::hex(green)));
+            tree.with(leaves, vec3(num(at[0]), num(at[1]), num(at[2])))
+        })
+}
+
+/// A table, barrels and the gate with its lamp.
 fn furnish(level: &mut LevelMut3d<'_>) {
     let board = Material::planks(Color::hex(0x7a_5a3c))
         .aged(0.6)

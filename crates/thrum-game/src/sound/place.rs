@@ -93,7 +93,6 @@ impl Ear {
         (square(0) + square(1) + square(2)).sqrt()
     }
 
-    #[cfg(feature = "sound")]
     pub(super) fn is_finite(self) -> bool {
         self.at
             .iter()

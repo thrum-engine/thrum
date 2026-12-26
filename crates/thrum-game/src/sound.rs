@@ -23,6 +23,7 @@ mod heard;
 #[cfg(feature = "sound")]
 pub(crate) mod output;
 mod place;
+mod rain;
 mod unheard;
 
 pub use acoustics::Acoustics;
@@ -32,6 +33,7 @@ pub use heard::{Heard, HeardSound};
 pub(crate) use place::Ear;
 pub use place::SoundSpot;
 use place::Spot;
+pub use rain::RainOn;
 pub use unheard::{Unheard, UnheardSound};
 
 pub use crate::frame::look::SoundAsset;
@@ -992,6 +994,7 @@ pub(crate) struct Speaker {
     travelling: Vec<(f64, Queued)>,
     takes: HashMap<Location<'static>, usize>,
     walls: acoustics::Walls,
+    rain: rain::Rain,
     entities: BTreeMap<Entity, EntityVoice>,
     /// The entities' places are in a 3D scene.
     deep: bool,
@@ -1108,6 +1111,14 @@ impl Speaker {
         self.tally = std::mem::take(&mut from.tally);
         self.next_event = from.next_event;
         self.seed = from.seed;
+        self.rain = std::mem::take(&mut from.rain);
+    }
+
+    /// Hear the rest of the run through another mix, which knows no sound yet.
+    #[cfg(feature = "sound")]
+    pub(crate) fn hear_through(&mut self, output: output::Output) {
+        self.output = Some(output);
+        self.rain = rain::Rain::default();
     }
 
     /// The scene ended, or the game went back: what was on its way does not arrive.
@@ -1283,6 +1294,9 @@ impl Speaker {
             .loops(around.place, around.dt, &mut self.entities, |entity| {
                 shown.get(&entity).is_some_and(|over| over.muffle.is_some())
             });
+        let weather = world.resources.get::<crate::Weather>();
+        let held = crate::runtime::State::paused(world) && !self.stepped;
+        self.rain.hear(around.place, weather, held, around.dt);
         let mut said = std::mem::take(&mut self.said);
         said.clear();
         #[cfg(feature = "sound")]
@@ -1302,9 +1316,23 @@ impl Speaker {
         if let Some(output) = &mut self.output {
             self.unanswered
                 .extend(said.iter().map(|&(event, play, _)| (event, play.sound)));
+            // The engine's own sound of rain is computed while the weather turns to it.
+            if self.deep
+                && weather.is_some_and(crate::Weather::may_rain)
+                && let Some(product) = self.rain.drops.more()
+            {
+                output.give(vec![product]);
+            }
+            let mut loops = self.entities.clone();
+            loops.extend(
+                self.rain
+                    .voices()
+                    .iter()
+                    .filter(|(_, voice)| output.has(voice.sound)),
+            );
             output.picture(&Said {
                 plays: &said,
-                entities: &self.entities,
+                entities: &loops,
                 music: (music.track, gains, music.fade),
                 ear: around.place.ear,
                 echo: around
