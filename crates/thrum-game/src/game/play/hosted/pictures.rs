@@ -15,11 +15,18 @@ use thrum_render::{
 #[derive(Default)]
 pub(super) struct Pictures {
     pub(super) request: Option<u64>,
+    /// Counts the times that the picture asked for could be taken. Code that is taken over, or a model
+    /// that has yet to load, can put it off when a frame was already to be read back for it, and what
+    /// that frame shows is then not wanted. The host reads a frame back once for each number.
+    turn: u64,
+    /// Whether the next frame may be taken.
+    ready: bool,
     pub(super) reply: Option<(u64, crate::Result<Value>)>,
     pub(super) endpoints: VecDeque<(SourceTick, u64)>,
     /// What a picture taken now would lack, because it is still loading.
     missing: Option<Vec<String>>,
-    asked: Option<Instant>,
+    /// The last picture that was asked for, and since when. One that is put off keeps its time.
+    asked: Option<(u64, Instant)>,
     /// What the picture shows over the game: what each layer of it says in words.
     named: BTreeMap<&'static str, Value>,
 }
@@ -30,12 +37,27 @@ const WAITS: Duration = Duration::from_secs(8);
 impl Pictures {
     /// Take the request that the tools have made, and what is missing now.
     pub(super) fn ask(&mut self, request: Option<u64>, missing: Option<Vec<String>>) {
-        if self.request != request {
-            self.asked = request.map(|_| Instant::now());
+        let another = self.request != request;
+        if another {
             self.named.clear();
+        }
+        if let Some(id) = request
+            && self.asked.is_none_or(|(asked, _)| asked != id)
+        {
+            self.asked = Some((id, Instant::now()));
         }
         self.request = request;
         self.missing = missing;
+        let ready = self.asked() && !self.too_early();
+        if ready && (another || !self.ready) {
+            self.turn += 1;
+        }
+        self.ready = ready;
+    }
+
+    /// The number of the frame that is to be read back, once somebody waits for one that can be taken.
+    pub(super) fn wanted(&self) -> Option<u64> {
+        self.ready.then_some(self.turn)
     }
 
     /// Whether somebody waits for a picture.
@@ -52,7 +74,8 @@ impl Pictures {
 
     /// Whether the picture that was asked for should still wait.
     pub(super) fn too_early(&self) -> bool {
-        self.missing.is_some() && self.asked.is_some_and(|asked| asked.elapsed() < WAITS)
+        let waits = |(_, since): (u64, Instant)| since.elapsed() < WAITS;
+        self.asked() && self.missing.is_some() && self.asked.is_some_and(waits)
     }
 
     /// Retire the submitted picture once, whether the next opportunity
@@ -61,6 +84,7 @@ impl Pictures {
         if let Some((id, result)) = self.reply.take() {
             game.publish_dev_picture(id, result);
             self.request = None;
+            self.ready = false;
         }
     }
 
@@ -87,11 +111,20 @@ impl Pictures {
     }
 }
 
+/// Take the frame that was read back for a number that [`Pictures::wanted`] gave, unless the picture
+/// was put off since.
 pub(super) fn receive(
     shared: &Mutex<Pictures>,
-    id: u64,
+    turn: u64,
     image: Result<SubmittedImage, FrameError>,
 ) {
+    let wanted = {
+        let pictures = shared.lock().expect("dev pictures");
+        pictures.request.filter(|_| pictures.wanted() == Some(turn))
+    };
+    let Some(id) = wanted else {
+        return;
+    };
     let invalid = |message: String| crate::Error::invalid("dev picture", message);
     let result = image
         .map_err(|error| invalid(error.to_string()))
@@ -113,7 +146,7 @@ pub(super) fn receive(
             let png = thrum_link::picture::png(&image.rgba, image.extent)
                 .map_err(|error| invalid(error.to_string()))?;
             let mut picture = json!({
-                "session": image.session,
+                "session": id,
                 "submission": image.sample.submission_order,
                 "device_generation": image.device_generation,
                 "world_epoch": image.source.epoch.to_string(),
@@ -150,11 +183,43 @@ mod tests {
         pictures.ask(None, missing());
         assert!(!pictures.too_early(), "nobody asked");
         pictures.ask(Some(7), missing());
-        assert!(pictures.too_early());
+        assert!(pictures.too_early() && pictures.wanted().is_none());
         pictures.ask(Some(7), None);
         assert!(!pictures.too_early(), "the cart is here");
         pictures.ask(Some(7), missing());
-        pictures.asked = pictures.asked.and_then(|asked| asked.checked_sub(WAITS));
+        let asked = pictures.asked.take();
+        pictures.asked = asked.and_then(|(id, since)| Some((id, since.checked_sub(WAITS)?)));
+        pictures.ask(Some(7), missing());
         assert!(!pictures.too_early(), "it is taken, and says what it lacks");
+        assert!(pictures.wanted().is_some());
+    }
+
+    #[test]
+    fn a_picture_that_is_put_off_is_taken_of_a_later_frame() {
+        let mut pictures = Pictures::default();
+        pictures.ask(Some(7), None);
+        let first = pictures.wanted();
+        pictures.ask(Some(7), None);
+        assert!(
+            first.is_some() && pictures.wanted() == first,
+            "one frame is read back"
+        );
+        // The code of a save is taken over in the very frame that was to be read back, and its first
+        // pictures are not whole yet.
+        pictures.ask(None, None);
+        assert_eq!(pictures.wanted(), None);
+        let since = pictures.asked;
+        pictures.ask(Some(7), None);
+        assert!(pictures.wanted() > first, "another frame is read back");
+        assert_eq!(
+            pictures.asked, since,
+            "it has waited since it was asked for"
+        );
+        // So it is when a model has yet to load.
+        let before = pictures.wanted();
+        pictures.ask(Some(7), Some(vec!["assets/cart".to_owned()]));
+        assert_eq!(pictures.wanted(), None);
+        pictures.ask(Some(7), None);
+        assert!(pictures.wanted() > before);
     }
 }

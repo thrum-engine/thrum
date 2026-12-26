@@ -708,22 +708,22 @@ impl Game for Hosted {
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
     fn picture_request(&self) -> Option<u64> {
         let frames = self.dev_frames.as_ref()?;
-        if frames.pictures.lock().expect("dev pictures").too_early() {
-            return None;
+        let pictures = frames.pictures.lock().expect("dev pictures");
+        let turn = pictures.wanted();
+        if turn.is_some() || !pictures.asked() {
+            frames.costs.lock().expect("frame costs").armed_picture = pictures.request;
         }
-        let request = frames.pictures.lock().expect("dev pictures").request;
-        frames.costs.lock().expect("frame costs").armed_picture = request;
-        request
+        turn
     }
 
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
     fn observe_picture(
         &mut self,
-        id: u64,
+        turn: u64,
         image: Result<thrum_render::runtime::SubmittedImage, FrameError>,
     ) {
         if let Some(frames) = &self.dev_frames {
-            pictures::receive(&frames.pictures, id, image);
+            pictures::receive(&frames.pictures, turn, image);
         }
     }
 
