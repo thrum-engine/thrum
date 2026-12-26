@@ -17,6 +17,7 @@ mod pairs;
 mod seams;
 mod solver;
 mod touch;
+mod wide;
 
 use std::{fmt, ops::Range};
 
@@ -36,6 +37,7 @@ use self::{
     seams::Surface,
     solver::{Constraint, Motion, Rates, solve},
     touch::Given,
+    wide::Wide,
 };
 use crate::{
     Body, BodyKind, CarEntry, JointEntry, JointId,
@@ -351,6 +353,7 @@ pub struct BodyStep {
     sensor_pairs: Vec<(usize, usize)>,
     near: Vec<Surface>,
     constraints: Vec<Constraint>,
+    wide: Wide,
     motions: Vec<Motion>,
     /// The moving floor under each body, by rank, and what presses it down.
     floors: Vec<Option<Floor>>,
@@ -654,7 +657,7 @@ impl BodyStep {
             &rates,
             &movers,
             &mut self.motions,
-            &mut self.constraints,
+            (&mut self.constraints, &mut self.wide),
             &mut self.joints,
             &mut self.cars,
         );

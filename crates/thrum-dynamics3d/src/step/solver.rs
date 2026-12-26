@@ -2,11 +2,12 @@
 //!
 //! Each sub-step advances velocities, applies the impulses each contact point held last time,
 //! solves each contact as a soft constraint, advances positions and relaxes. Bounce is applied
-//! at the end of the tick. Contacts are solved serially in the order they are given.
-use thrum_core::profile::Number as N;
+//! at the end of the tick. Contacts are solved in the order they are given, four at a time where that
+//! comes to the same (`wide.rs`).
+use thrum_core::profile::{Four, Number as N};
 use thrum_sim3d::{ContactManifold, Vector3};
 
-use super::{SLOP, Settings, cars::Cars, joints::Joints, seams::unit};
+use super::{SLOP, Settings, cars::Cars, joints::Joints, seams::unit, wide::Wide};
 use crate::{
     Body, BodyKind, BodyState, Inertia, Turn,
     contacts::{ContactEntry, ContactKey, ContactPoint, Press},
@@ -21,11 +22,17 @@ const CONTACT_STIFFNESS: N = N::literal(0.18);
 /// Damping ratio of a contact.
 const DAMPING_RATIO: N = N::literal(20.0);
 /// Fastest an overlap is pushed apart, in metres a second.
-const PUSH_OUT: N = N::literal(3.0);
+pub(super) const PUSH_OUT: N = N::literal(3.0);
 /// Below this speed of approach a pair does not bounce.
 const RESTITUTION_THRESHOLD: N = N::ONE;
 /// How far a contact point may shift on a body in one tick and still be the same point.
 const SAME_POINT: N = N::literal(0.02);
+
+/// A vector, and one number more.
+#[inline]
+pub(super) fn four(v: Vector3, more: N) -> Four {
+    Four::new([v.x, v.y, v.z, more])
+}
 
 /// The lengths and stiffnesses every contact of one tick shares.
 #[derive(Clone, Copy)]
@@ -34,9 +41,9 @@ pub(super) struct Rates {
     pub(super) h: N,
     pub(super) inverse_h: N,
     /// Between two dynamic bodies.
-    moving: Soft,
+    pub(super) moving: Soft,
     /// Against a body or level piece that is not pushed.
-    fixed: Soft,
+    pub(super) fixed: Soft,
 }
 
 impl Rates {
@@ -75,18 +82,22 @@ impl Soft {
     }
 }
 
-/// A body's solver state for one tick, held by rank in identity order.
+/// A body's solver state for one tick, held by rank in identity order. What contacts need of it over
+/// and over lies in fours, as `wide.rs` loads it.
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 pub(super) struct Motion {
     pub(super) linear: Vector3,
+    pub(super) inverse_mass: N,
     pub(super) angular: Vector3,
+    beside_angular: N,
     /// How far the centre of mass has moved since the start of the tick.
     pub(super) moved: Vector3,
+    beside_moved: N,
     pub(super) turn: Turn,
     pub(super) start_turn: Turn,
-    pub(super) inverse_mass: N,
     /// In world axes, at the start of the tick.
-    inverse_inertia: Inertia,
+    pub(super) inverse_inertia: Inertia,
     /// How fast the moving floor under it goes, for a body that its floor takes along. Damping slows
     /// it toward this.
     pub(super) floor: Vector3,
@@ -99,7 +110,9 @@ impl Motion {
     pub(super) const FIXED: Self = Self {
         linear: Vector3::ZERO,
         angular: Vector3::ZERO,
+        beside_angular: N::ZERO,
         moved: Vector3::ZERO,
+        beside_moved: N::ZERO,
         turn: Turn::IDENTITY,
         start_turn: Turn::IDENTITY,
         inverse_mass: N::ZERO,
@@ -113,7 +126,9 @@ impl Motion {
         Self {
             linear: body.linear,
             angular: body.angular,
+            beside_angular: N::ZERO,
             moved: Vector3::ZERO,
+            beside_moved: N::ZERO,
             turn: body.turn,
             start_turn: body.turn,
             inverse_mass: body.inverse_mass(),
@@ -125,6 +140,35 @@ impl Motion {
             floor: Vector3::ZERO,
             stands: false,
         }
+    }
+
+    /// Its velocities, each with what lies beside it.
+    #[inline]
+    pub(super) fn velocities(&self) -> [Four; 2] {
+        [
+            four(self.linear, self.inverse_mass),
+            four(self.angular, self.beside_angular),
+        ]
+    }
+
+    /// Take velocities that [`Self::velocities`] gave, changed.
+    #[inline]
+    pub(super) fn set_velocities(&mut self, velocities: [Four; 2]) {
+        let [linear, angular] = velocities.map(Four::parts);
+        self.linear = Vector3::new(linear[0], linear[1], linear[2]);
+        self.inverse_mass = linear[3];
+        self.angular = Vector3::new(angular[0], angular[1], angular[2]);
+        self.beside_angular = angular[3];
+    }
+
+    /// Where it has moved, with what lies beside that, and its turn with the axis first.
+    #[inline]
+    pub(super) fn pose(&self) -> [Four; 2] {
+        let turn = &self.turn;
+        [
+            four(self.moved, self.beside_moved),
+            Four::new([turn.w, turn.x, turn.y, turn.z]),
+        ]
     }
 
     /// Go on for a sub-step at the velocities it has.
@@ -226,6 +270,20 @@ impl Row {
         }
     }
 
+    pub(super) fn from_parts(
+        axis: Vector3,
+        arms: [Vector3; 2],
+        spins: [Vector3; 2],
+        mass: N,
+    ) -> Self {
+        Self {
+            axis,
+            arms,
+            spins,
+            mass,
+        }
+    }
+
     /// The same row the other way round.
     pub(super) fn flipped(mut self) -> Self {
         self.axis = -self.axis;
@@ -281,15 +339,14 @@ impl Row {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Point {
     pub(super) position: Vector3,
-    /// The contact point in each side's own axes, from its centre of mass.
+    /// The contact point from each side's centre of mass.
+    arms: [Vector3; 2],
+    /// The same in that side's own axes.
     local_anchors: [Vector3; 2],
     base_separation: N,
     pub(super) separation: N,
-    /// Along the normal, then along the two tangents.
-    rows: [Row; 3],
     pub(super) normal_impulse: N,
     pub(super) tangent_impulse: [N; 2],
-    max_normal_impulse: N,
     pub(super) relative_velocity: N,
     lift: N,
     pub(super) total_impulse: N,
@@ -300,6 +357,18 @@ impl Point {
     /// Whether the point pressed this tick, or started it within a resting contact's overlap.
     pub(super) fn touches(&self) -> bool {
         self.total_impulse > N::ZERO || self.separation <= SLOP
+    }
+
+    /// The two arms, the two anchors, and beside them the separation where both bodies stood and
+    /// what the point pushes with along the normal and the two tangents.
+    #[inline]
+    pub(super) fn fours(&self) -> [Four; 4] {
+        [
+            four(self.arms[0], self.base_separation),
+            four(self.arms[1], self.normal_impulse),
+            four(self.local_anchors[0], self.tangent_impulse[0]),
+            four(self.local_anchors[1], self.tangent_impulse[1]),
+        ]
     }
 
     fn current_separation(&self, a: &Motion, b: &Motion, normal: Vector3) -> N {
@@ -328,14 +397,13 @@ pub(super) struct Constraint {
     pub(super) key: ContactKey,
     pub(super) ranks: (usize, usize),
     pub(super) normal: Vector3,
-    friction: N,
+    pub(super) friction: N,
     restitution: N,
     /// What to add to the speed at which side `b` slides over `a`, along each tangent, for a moving
     /// floor that has yet to give a part of its speed to the body on it.
-    held_back: [N; 2],
-    soft: Soft,
+    pub(super) held_back: [N; 2],
     /// Whether no point carried an impulse in, as when two bodies have just met.
-    fresh: bool,
+    pub(super) fresh: bool,
     /// The side whose axes the points are remembered in.
     held: usize,
     count: usize,
@@ -356,7 +424,6 @@ impl Constraint {
     pub(super) fn new(input: &ContactInput, motions: &[Motion], rates: &Rates) -> Self {
         let sides = [&motions[input.ranks.0], &motions[input.ranks.1]];
         let normal = input.manifold.normal;
-        let [across, along] = tangents(normal);
         let pull = (input.falls.0 - input.falls.1).dot(normal);
         let mut points = [Point::default(); 4];
         for (slot, found) in points.iter_mut().zip(input.manifold.points()) {
@@ -371,13 +438,13 @@ impl Constraint {
                 .dot(sides[1].point_velocity(anchors[1]) - sides[0].point_velocity(anchors[0]));
             *slot = Point {
                 position: found.point,
+                arms: anchors,
                 local_anchors: [
                     sides[0].start_turn.unrotate(cores[0]),
                     sides[1].start_turn.unrotate(cores[1]),
                 ],
                 base_separation: found.separation - (cores[1] - cores[0]).dot(normal),
                 separation: found.separation,
-                rows: [normal, across, along].map(|axis| Row::new(sides, anchors, axis)),
                 feature: found.feature,
                 // The speed the pair will meet at: the speed of approach at the start of the
                 // tick, quickened by gravity across the gap. Bounce keeps this speed, so a ball
@@ -403,11 +470,6 @@ impl Constraint {
             friction: input.friction,
             restitution: input.restitution,
             held_back: [N::ZERO; 2],
-            soft: if sides[0].is_pushed() && sides[1].is_pushed() {
-                rates.moving
-            } else {
-                rates.fixed
-            },
             fresh: true,
             held: usize::from(!sides[0].is_pushed()),
             count: input.manifold.points().len(),
@@ -548,99 +610,15 @@ impl Constraint {
         self.ranks
     }
 
-    /// How hard its points press on each body, times how far from its centre of mass they do.
-    pub(super) fn presses(&self) -> impl Iterator<Item = (usize, N)> {
-        let ranks = [self.ranks.0, self.ranks.1];
-        self.points().iter().flat_map(move |point| {
-            let arms = point.local_anchors.map(Vector3::length);
-            let push = point.normal_impulse;
-            ranks.into_iter().zip(arms.map(|arm| arm * push))
-        })
+    /// How far from the centre of mass of each body, by rank, a point presses it.
+    pub(super) fn arms(&self, point: usize) -> [(usize, N); 2] {
+        let [a, b] = self.points[point].local_anchors.map(Vector3::length);
+        [(self.ranks.0, a), (self.ranks.1, b)]
     }
 
-    /// Write its rows again for how its bodies now resist turning.
-    pub(super) fn brace(&mut self, motions: &[Motion]) {
-        let sides = [&motions[self.ranks.0], &motions[self.ranks.1]];
-        for point in self.points_mut() {
-            for row in &mut point.rows {
-                *row = Row::with_arms(sides, row.axis, row.arms);
-            }
-        }
-    }
-
-    fn warm_start(&self, motions: &mut [Motion]) {
-        for point in self.points() {
-            let [normal, across, along] = &point.rows;
-            normal.push(motions, self.ranks, point.normal_impulse);
-            across.push(motions, self.ranks, point.tangent_impulse[0]);
-            along.push(motions, self.ranks, point.tangent_impulse[1]);
-        }
-    }
-
-    /// Solve the contact once. `reverse` alternates the order of its points from one sub-step to
-    /// the next, so a box on several points does not lean toward the first.
-    fn solve(&mut self, motions: &mut [Motion], rates: &Rates, bias: bool, reverse: bool) {
-        let ranks = self.ranks;
-        let (a, b) = (&motions[ranks.0], &motions[ranks.1]);
-        // Per point: the velocity that closes a gap or parts an overlap, and how softly.
-        let mut aims = [(N::ZERO, N::ONE, N::ZERO); 4];
-        for (aim, point) in aims.iter_mut().zip(self.points()) {
-            let separation = point.current_separation(a, b, self.normal);
-            if separation > N::ZERO {
-                aim.0 = separation * rates.inverse_h;
-            } else if bias {
-                *aim = (
-                    (self.soft.bias_rate * separation).max(-PUSH_OUT),
-                    self.soft.mass_scale,
-                    self.soft.impulse_scale,
-                );
-            }
-        }
-        let count = self.count;
-        let slot = |at: usize, reverse: bool| if reverse { count - 1 - at } else { at };
-        // The points of a face that has just landed share the blow evenly only after a second
-        // pass. In a resting contact they start from their shares.
-        for pass in 0..if self.fresh { count.min(2) } else { 1 } {
-            for at in 0..count {
-                let at = slot(at, reverse ^ (pass == 1));
-                let (point, (bias, mass_scale, impulse_scale)) = (&mut self.points[at], aims[at]);
-                let row = &point.rows[0];
-                let speed = row.speed(motions, ranks);
-                let change = -(row.mass * mass_scale * (speed + bias))
-                    - impulse_scale * point.normal_impulse;
-                let total = (point.normal_impulse + change).max(N::ZERO);
-                let applied = total - point.normal_impulse;
-                row.push(motions, ranks, applied);
-                point.normal_impulse = total;
-                point.max_normal_impulse = point.max_normal_impulse.max(applied);
-            }
-        }
-        for at in 0..count {
-            let point = &mut self.points[slot(at, reverse)];
-            let limit = self.friction * point.normal_impulse;
-            let rows = [&point.rows[1], &point.rows[2]];
-            let was = point.tangent_impulse;
-            let mut now = [0, 1].map(|i| {
-                let mut speed = rows[i].speed(motions, ranks);
-                if self.held_back[i] != N::ZERO {
-                    speed = speed + self.held_back[i];
-                }
-                was[i] - rows[i].mass * speed
-            });
-            // A cone, so that friction is the same whichever way the tangents lie.
-            let square = now[0] * now[0] + now[1] * now[1];
-            if square > limit * limit {
-                let size = square.sqrt();
-                now = now.map(|along| along * (limit / size));
-            }
-            for i in 0..2 {
-                rows[i].push(motions, ranks, now[i] - was[i]);
-            }
-            point.tangent_impulse = now;
-        }
-    }
-
-    fn bounce(&mut self, motions: &mut [Motion]) {
+    /// Give back the speed that the pair met with, or a part. `solved` gives the most that a point
+    /// pushed in one go, and its row along the normal.
+    pub(super) fn bounce(&mut self, motions: &mut [Motion], solved: impl Fn(usize) -> (N, Row)) {
         if self.restitution == N::ZERO {
             return;
         }
@@ -653,12 +631,10 @@ impl Constraint {
                     at
                 };
                 let point = &mut self.points[at];
-                if point.relative_velocity > -RESTITUTION_THRESHOLD
-                    || point.max_normal_impulse == N::ZERO
-                {
+                let (most, row) = solved(at);
+                if point.relative_velocity > -RESTITUTION_THRESHOLD || most == N::ZERO {
                     continue;
                 }
-                let row = &point.rows[0];
                 let speed = row.speed(motions, self.ranks);
                 let change =
                     -(row.mass * (speed + self.restitution * point.relative_velocity - point.lift));
@@ -691,7 +667,7 @@ pub(super) fn solve<'a>(
     rates: &Rates,
     movers: &(impl Iterator<Item = (usize, &'a Body)> + Clone),
     motions: &mut [Motion],
-    constraints: &mut [Constraint],
+    (constraints, wide): (&mut [Constraint], &mut Wide),
     joints: &mut Joints,
     cars: &mut Cars,
 ) {
@@ -705,32 +681,22 @@ pub(super) fn solve<'a>(
         }
         if substep == 0 {
             joints.brace(motions, rates, constraints);
+            wide.fill(constraints, motions, rates);
         }
         joints.start(motions, rates, settings.tick, substep == 0);
-        for contact in constraints.iter() {
-            contact.warm_start(motions);
-        }
+        wide.warm_start(motions);
         cars.solve(motions, rates);
-        for contact in constraints.iter_mut() {
-            contact.solve(motions, rates, true, reverse);
-        }
+        wide.solve(motions, rates, true, reverse);
         // Joints come after the contacts, or crates on a hinged platform never come to rest.
-        joints.solve(motions, rates, constraints, true);
+        joints.solve(motions, rates, (constraints, wide), true);
         for (rank, _) in movers.clone() {
             motions[rank].advance(h);
         }
-        for contact in constraints.iter_mut() {
-            contact.solve(motions, rates, false, reverse);
-            for point in contact.points_mut() {
-                point.total_impulse = point.total_impulse + point.normal_impulse;
-            }
-        }
-        joints.solve(motions, rates, constraints, false);
+        wide.solve(motions, rates, false, reverse);
+        joints.solve(motions, rates, (constraints, wide), false);
         joints.add_up(rates);
     }
-    for contact in constraints {
-        contact.bounce(motions);
-    }
+    wide.finish(constraints, motions);
 }
 
 fn advance_velocity(motion: &mut Motion, body: &Body, gravity: Vector3, h: N) {

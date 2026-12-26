@@ -2,9 +2,11 @@
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
+mod lanes;
 mod reader;
 mod runs;
 mod turn;
+pub use lanes::{Four, Mask};
 pub use reader::{StateDecodeError, StateReader};
 pub(crate) use runs::{Countdown, Repeated};
 pub use turn::{
