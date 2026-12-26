@@ -113,8 +113,9 @@ left. To take one up:
 
 1. Read its commits, `git log -p origin/main..origin/<branch>`. What they call open and this list does not has been done since.
 2. Go to it: `git switch <branch>`, or on the Mac they were made on into its worktree beside the main clone,
-   `thrum-engine-<branch>`, which has its scripts, timings and pictures in `tmp/<branch>/`. Then `git merge origin/main`. `storm` meets it in `weather.rs` and `shade3d` in `game/play/hosted/reload.rs`. Those two also meet
-   each other in four files, so `storm` comes first.
+   `thrum-engine-<branch>`, which has its scripts, timings and pictures in `tmp/<branch>/`. Then `git merge origin/main`.
+   `storm` meets it in `weather.rs` and `shade3d` in `game/play/hosted/reload.rs`. Those two also meet each other in four files,
+   so `storm` comes first.
 3. Make `./dev quick` pass. It does on `visit`, `bodies` and `storm`. On `shade3d` it stops at the guard against editing the
    text of a shader, before any test. No GPU test has run on the last commits of the four.
 4. Finish what is open, have somebody who did not build it try to break it, [join it](../../CONTRIBUTING.md#join-a-branch), and
