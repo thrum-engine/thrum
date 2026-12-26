@@ -129,9 +129,10 @@ python3 scripts/device_lock.py gpu --wait 60m -- \
   python3 scripts/iteration_bench.py --tool "$PWD/target/debug/thrum" --new 1 --runs 1 --reopened 1
 ```
 
-When all of it passes, `git push origin HEAD:main`. A tier that ends with 75 was too busy to judge: run it again. A change
-to a game of the website, or to how one looks or starts, also needs [the website put online
-again](site/README.md#put-it-online).
+After a change to the simulation, compare the kept digests too, on the Mac, in Chrome and in the iPhone simulator
+([how](docs/SIM2D-RULES.md#prove-it-on-every-target)). When all of it passes, `git push origin HEAD:main`, and then
+`./dev long-tests`. A tier that ends with 75 was too busy to judge: run it again. A change to a game of the website, or to how
+one looks or starts, also needs [the website put online again](site/README.md#put-it-online).
 
 ## Send a change
 
