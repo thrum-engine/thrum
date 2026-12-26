@@ -24,20 +24,6 @@ struct LocalSource {
 @group(0) @binding(2) var<uniform> shadows: ShadowCascades;
 @group(0) @binding(3) var shadow_maps: texture_depth_2d_array;
 @group(0) @binding(8) var shadow_filter_sampler: sampler;
-struct MaterialRecord {
-    base: vec4<f32>,
-    emissive_cutoff: vec4<f32>,
-    surface: vec4<f32>,
-    flags: vec4<u32>,
-    texture_layers: vec4<u32>,
-    transmission: vec4<f32>,
-}
-@group(2) @binding(0) var<storage, read> materials: array<MaterialRecord>;
-@group(2) @binding(1) var base_textures: texture_2d_array<f32>;
-@group(2) @binding(2) var normal_textures: texture_2d_array<f32>;
-@group(2) @binding(3) var orm_textures: texture_2d_array<f32>;
-@group(2) @binding(4) var emissive_textures: texture_2d_array<f32>;
-@group(2) @binding(5) var material_sampler: sampler;
 @group(3) @binding(0) var<storage, read> instances: array<InstanceRecord>;
 // Camera-visible physical slots, read only by `compacted_vertex`.
 @group(0) @binding(5) var<storage, read> visible: array<u32>;
@@ -46,20 +32,6 @@ struct MaterialRecord {
 // One mesh-arena vertex (`mesh_arena::MeshVertex`, 48 bytes): position and
 // normal.x, normal.yz and uv, then tangent and bitangent sign.
 @group(3) @binding(3) var<storage, read> mesh_vertices: array<MeshVertex>;
-struct VertexOutput {
-    // Invariant, so the depth prepass rasterizes the depth the forward pass writes.
-    @builtin(position) @invariant position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) material: u32,
-    @location(2) normal: vec3<f32>,
-    @location(3) world_position: vec3<f32>,
-    @location(4) clip_delta: vec4<f32>,
-    @location(5) @interpolate(flat) history_valid: u32,
-    @location(6) current_clip: vec4<f32>,
-    // Contributed foliage's coverage interval [lo, hi) of the steady screen noise
-    // (`plant_dissolve.wgsl`); read only when `scene_plant_dissolve` is set.
-    @location(8) @interpolate(flat) plant_cover: vec2<f32>,
-}
 // Direct draws read the physical slot; compacted draws fetch it from the
 // camera-visible list. History always uses the physical slot.
 @vertex fn vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {

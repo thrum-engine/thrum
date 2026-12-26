@@ -1905,7 +1905,7 @@ pub(super) struct Source {
     rows: Vec<SpriteRow>,
     changes: Vec<SpriteAppearanceChange>,
     lights: Vec<SpriteLight>,
-    shader_values: Vec<thrum_render::sprite::SpriteShaderValue<'static>>,
+    shader_values: Vec<thrum_render::hook::HookValue<'static>>,
     prior_submission: Cell<Option<u64>>,
     // The shell only reports changes. Keep the last observation across game libraries,
     // including the interval between removing and reintroducing a UI.
@@ -1941,7 +1941,7 @@ struct Picture {
     lights: Vec<SpriteLight>,
     /// The picture's clocks and the values for its scene's sprite shader.
     clocks: [f32; 2],
-    shader_values: Vec<thrum_render::sprite::SpriteShaderValue<'static>>,
+    shader_values: Vec<thrum_render::hook::HookValue<'static>>,
 }
 
 impl Source {

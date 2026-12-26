@@ -17,7 +17,7 @@
 
 use super::mesh_arena::MeshId;
 use super::upload::{DEGENERATE_DETERMINANT, determinant};
-use crate::abi::InstanceRecord;
+use crate::{abi::InstanceRecord, hook::Part};
 
 /// A member-list entry that names no instance.
 pub(super) use crate::shader_constants::MEMBER_PADDING as PADDING;
@@ -52,21 +52,28 @@ impl PipelineClass {
 pub(super) struct BucketKey {
     pub(super) mesh: MeshId,
     pub(super) class: PipelineClass,
+    /// Whether the scene draws it, or a contribution with a game's own shader.
+    pub(super) part: Part,
 }
 
 impl BucketKey {
-    /// This key's place among every row's three classes.
-    fn index(self) -> usize {
-        self.mesh.row() as usize * CLASSES.len() + self.class.index()
+    /// This key's place among every row's three classes, plain ones before the others.
+    fn index(self, rows: usize) -> usize {
+        let whole = self.mesh.row() as usize * CLASSES.len() + self.class.index();
+        self.part as usize * rows * CLASSES.len() + whole
     }
 
-    fn at(index: usize) -> Self {
+    fn at(index: usize, rows: usize) -> Self {
+        let whole = index % (rows * CLASSES.len());
         Self {
-            mesh: MeshId::at(index / CLASSES.len()),
-            class: CLASSES[index % CLASSES.len()],
+            mesh: MeshId::at(whole / CLASSES.len()),
+            class: CLASSES[whole % CLASSES.len()],
+            part: PARTS[index / (rows * CLASSES.len())],
         }
     }
 }
+
+const PARTS: [Part; 3] = [Part::Plain, Part::Lit, Part::Shaped];
 
 /// The classes in pipeline-array and draw order.
 pub(super) const CLASSES: [PipelineClass; 3] = [
@@ -153,22 +160,28 @@ pub(super) struct Buckets {
     capacity: usize,
     /// The admitted worst-case member list, in bytes.
     worst_member_bytes: u64,
+    /// Mesh rows of the arena.
+    rows: usize,
 }
 
 impl Buckets {
     /// Hold `slots` slots over an arena of `rows` mesh rows, of which a slot can
-    /// draw `drawable`, and admit the worst case against `limits`.
+    /// draw `drawable`, and admit the worst case against `limits`. In a `shaded` scene some rows wear a
+    /// game's own shader, and have buckets of their own.
     pub(super) fn new(
         rows: usize,
         drawable: usize,
         slots: usize,
         limits: BucketLimits,
+        shaded: bool,
     ) -> Result<Self, BucketError> {
-        let keys = rows * CLASSES.len();
-        let capacity = (drawable * CLASSES.len()).min(slots.max(1));
-        if capacity == 0 || capacity > MAX_BUCKETS {
+        let parts = if shaded { PARTS.len() } else { 1 };
+        let keys = rows * CLASSES.len() * parts;
+        let plain = (drawable * CLASSES.len()).min(slots.max(1));
+        if plain == 0 || plain > MAX_BUCKETS {
             return Err(BucketError::BucketCount);
         }
+        let capacity = (plain * parts).min(slots.max(1)).min(MAX_BUCKETS);
         u32::try_from(slots).map_err(|_| BucketError::Capacity)?;
         let members = worst_members(slots, capacity).ok_or(BucketError::Capacity)?;
         let groups = members / u64::from(SEGMENT_ALIGN);
@@ -194,13 +207,14 @@ impl Buckets {
             next_members: Vec::new(),
             capacity,
             worst_member_bytes: member_bytes,
+            rows,
         })
     }
 
     /// Set a slot's key, or `None` for an inactive slot. A key past the arena
     /// is refused and leaves the slot unchanged.
     pub(super) fn set(&mut self, slot: u32, key: Option<BucketKey>) -> Result<(), BucketError> {
-        let key = key.map(BucketKey::index);
+        let key = key.map(|key| key.index(self.rows));
         if key.is_some_and(|key| key >= self.counts.len()) {
             return Err(BucketError::UnknownBucket);
         }
@@ -244,7 +258,7 @@ impl Buckets {
                 .checked_next_multiple_of(SEGMENT_ALIGN)
                 .ok_or(BucketError::Capacity)?;
             self.next_segments.push(Segment {
-                key: BucketKey::at(key),
+                key: BucketKey::at(key, self.rows),
                 start: end,
                 len: *count,
                 capacity,

@@ -106,7 +106,10 @@ fn verify_shader_uploads(
     queue: &wgpu::Queue,
     mut scene: SpriteScene,
 ) {
-    use crate::sprite::{SpritePictureShader, SpriteShader, SpriteShaderValue};
+    use crate::{
+        hook::HookValue,
+        sprite::{SpritePictureShader, SpriteShader},
+    };
     let prepare = |scene| pollster::block_on(PreparedSprites::prepare(caps, queue, scene)).unwrap();
     assert!(prepare(scene.clone()).sprites.hooks.is_none());
     let shader = |prefix: &str, gain: &str| {
@@ -136,7 +139,7 @@ fn verify_shader_uploads(
             SpritePictureShader {
                 time,
                 scene_time,
-                inputs: &[SpriteShaderValue {
+                inputs: &[HookValue {
                     name: "level",
                     components: 1,
                     value: [level, 0.0, 0.0, 0.0],

@@ -24,6 +24,7 @@ use super::{
     MESH_COORDINATE_LIMIT, RenderError, SyntheticMesh, SyntheticMeshChoice, SyntheticScene,
 };
 use crate::abi::InstanceRecord;
+use crate::hook::{Part, SurfaceShaders};
 use crate::visibility::{MemberCounts, MemberInputs, MemberShape};
 
 /// `Buckets` in `visibility.wgsl`: four words, then `MAX_BUCKETS` segments.
@@ -236,6 +237,25 @@ pub(super) struct BucketRoute {
     aloft: Vec<MeshId>,
     /// The horizon reuses the cascade draws when there are no aloft rows.
     height_caster_draws: Option<Vec<CasterDraw>>,
+    parts: Parts,
+}
+
+/// Which rows a contribution draws in the scene's place, with a game's own shaders.
+#[derive(Default)]
+struct Parts {
+    /// The answer of [`SurfaceShaders::parts`] that this follows.
+    parted: Option<u64>,
+    /// By the row of the material table.
+    of: Vec<Part>,
+    /// They are another than when the slots were last keyed.
+    changed: bool,
+}
+
+impl Parts {
+    fn of(&self, instance: &InstanceRecord) -> Part {
+        let of = self.of.get(instance.material() as usize);
+        of.copied().unwrap_or_default()
+    }
 }
 
 impl BucketRoute {
@@ -288,6 +308,7 @@ impl BucketRoute {
         instances: &[InstanceRecord],
         pipeline: impl Fn(wgpu::PrimitiveState, CameraDraw) -> crate::runtime::RenderPipeline,
         (occlusion, ambient): (bool, bool),
+        shaders: Option<&SurfaceShaders>,
     ) -> Result<Self, RenderError> {
         if selection.slots.len() != instances.len()
             || selection
@@ -305,8 +326,18 @@ impl BucketRoute {
             .filter(|mesh| *mesh == MeshId::CUBE || *mesh == MeshId::CUBE_REVERSED)
             .collect();
         let drawable = arena.selected_count() + cubes.len();
-        let mut buckets = Buckets::new(arena.rows().len(), drawable, instances.len(), limits)
-            .map_err(bucket_error)?;
+        let rows = arena.rows().len();
+        let shaded = shaders.is_some();
+        let mut buckets =
+            Buckets::new(rows, drawable, instances.len(), limits, shaded).map_err(bucket_error)?;
+        let mut parts = Parts::default();
+        if let Some((parted, of)) = shaders.and_then(|shaders| shaders.parts(None)) {
+            parts = Parts {
+                parted: Some(parted),
+                of,
+                changed: false,
+            };
+        }
         let slots =
             u64::try_from(instances.len()).map_err(|_| RenderError::BucketMemberCapacity)?;
         let segment_bytes = slots
@@ -341,7 +372,7 @@ impl BucketRoute {
             .collect();
         for ((slot, instance), &mesh) in (0..).zip(instances).zip(&slot_meshes) {
             buckets
-                .set(slot, Self::key(mesh, instance))
+                .set(slot, Self::key(mesh, instance, parts.of(instance)))
                 .map_err(bucket_error)?;
         }
         let pipelines = |draw| {
@@ -363,6 +394,7 @@ impl BucketRoute {
             caster_draws: Vec::new(),
             aloft: selection.aloft.clone(),
             height_caster_draws: (!selection.aloft.is_empty()).then(Vec::new),
+            parts,
         };
         route.lay_out_casters();
         route.publish(queue, upload)?;
@@ -378,11 +410,35 @@ impl BucketRoute {
         );
     }
 
-    fn key(mesh: MeshId, instance: &InstanceRecord) -> Option<BucketKey> {
+    fn key(mesh: MeshId, instance: &InstanceRecord, part: Part) -> Option<BucketKey> {
         instance.is_active().then(|| BucketKey {
             mesh,
             class: PipelineClass::of(instance),
+            part,
         })
+    }
+
+    /// Learn which rows of the material table a contribution draws, for the next [`Self::update`].
+    pub(super) fn follow_parts(&mut self, shaders: &SurfaceShaders) {
+        if let Some((parted, of)) = shaders.parts(self.parts.parted) {
+            self.parts.changed |= self.parts.of != of;
+            (self.parts.parted, self.parts.of) = (Some(parted), of);
+        }
+    }
+
+    /// Whether any material is drawn by a game's own shader.
+    pub(super) fn has_shaded(&self) -> bool {
+        self.parts.of.iter().any(|part| *part != Part::Plain)
+    }
+
+    /// Who draws a row.
+    pub(super) fn part_of(&self, instance: &InstanceRecord) -> Part {
+        self.parts.of(instance)
+    }
+
+    /// The triangles that a slot draws among the arena's indices, and the vertex they count from.
+    pub(super) fn range_for_slot(&self, slot: u32) -> DrawRange {
+        self.ranges[self.mesh_for_slot(slot).row() as usize].clone()
     }
 
     /// Take each changed row's mesh, and give the slot that mesh's caster box.
@@ -422,6 +478,12 @@ impl BucketRoute {
         instances: &[InstanceRecord],
         changed_slots: &[u32],
     ) -> Result<(), RenderError> {
+        let every: Vec<u32>;
+        let mut changed_slots = changed_slots;
+        if std::mem::take(&mut self.parts.changed) {
+            every = (0..).take(self.slot_meshes.len()).collect();
+            changed_slots = &every;
+        }
         for &slot in changed_slots {
             let (mesh, instance) = self
                 .slot_meshes
@@ -429,7 +491,7 @@ impl BucketRoute {
                 .zip(instances.get(slot as usize))
                 .ok_or(RenderError::InvalidInstanceUpdate)?;
             self.buckets
-                .set(slot, Self::key(*mesh, instance))
+                .set(slot, Self::key(*mesh, instance, self.parts.of(instance)))
                 .map_err(bucket_error)?;
         }
         self.publish(queue, upload)
@@ -454,7 +516,8 @@ impl BucketRoute {
 
     fn lay_out_casters(&mut self) {
         self.caster_draws.clear();
-        for (bucket, segment) in (0..).zip(self.buckets.segments()) {
+        let segments = (0..).zip(self.buckets.segments());
+        for (bucket, segment) in segments.filter(|(_, segment)| segment.key.part != Part::Shaped) {
             let (indices, base_vertex) = &self.ranges[segment.key.mesh.row() as usize];
             self.caster_draws.push(CasterDraw {
                 bucket,
@@ -568,7 +631,8 @@ impl BucketRoute {
         .ok_or(RenderError::GraphPassMismatch)?;
         let buffers = arena.buffers().ok_or(RenderError::GraphPassMismatch)?;
         pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (bucket, segment) in (0_u64..).zip(self.segments()) {
+        let segments = (0_u64..).zip(self.segments());
+        for (bucket, segment) in segments.filter(|(_, segment)| segment.key.part == Part::Plain) {
             let (indices, base) = &self.ranges[segment.key.mesh.row() as usize];
             if let Some((materials, default)) = materials {
                 use super::mesh_rows::material::RowMaterial;

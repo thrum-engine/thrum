@@ -257,6 +257,7 @@ impl PreparedSynthetic {
                 .lamp_shadows
                 .as_ref()
                 .map(super::lamp_shadows::LampShadows::faces),
+            surfaces: self.surfaces.as_ref().map(|surfaces| &surfaces.stage),
         }
     }
 

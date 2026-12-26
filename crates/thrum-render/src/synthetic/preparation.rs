@@ -894,6 +894,7 @@ impl PreparedSynthetic {
                         create_route_pipeline(module, "compacted_vertex", primitive, draw)
                     },
                     (camera_mode == CullMode::Occlusion, ambient.is_some()),
+                    scene.surfaces.as_ref(),
                 )
             })
             .transpose()?;
@@ -915,6 +916,21 @@ impl PreparedSynthetic {
                 )
             })
         });
+        let surfaces = scene
+            .surfaces
+            .clone()
+            .zip(mesh_arena.buffers())
+            .map(|(shaders, arena)| {
+                super::surfaces::Prepared::new(
+                    device,
+                    shaders,
+                    [&arena.vertices, &arena.indices],
+                    &materials,
+                    (&shader_source, dry_shader_source.as_deref()),
+                    shadow.is_some(),
+                    [&view_layout, &light_layout],
+                )
+            });
         let visibility = camera_culling::prepare(
             device,
             queue,
@@ -1248,6 +1264,7 @@ impl PreparedSynthetic {
             map_light_layout,
             materials,
             laid,
+            surfaces,
             row_materials,
             history,
             visibility,

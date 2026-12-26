@@ -7,7 +7,11 @@ use crate::synthetic::mesh_arena::MeshId;
 use crate::synthetic::upload::{InstanceUpload, PackedInstances, Tables};
 
 fn key(mesh: MeshId, class: PipelineClass) -> BucketKey {
-    BucketKey { mesh, class }
+    BucketKey {
+        mesh,
+        class,
+        part: crate::hook::Part::Plain,
+    }
 }
 
 const LIMITS: BucketLimits = BucketLimits {
@@ -49,7 +53,7 @@ fn the_determinant_picks_the_pipeline_class() {
 #[test]
 fn segments_are_aligned_ordered_and_padded() {
     let slots = 600_u32;
-    let mut buckets = Buckets::new(2, 2, slots as usize, LIMITS).expect("admitted");
+    let mut buckets = Buckets::new(2, 2, slots as usize, LIMITS, false).expect("admitted");
     // Nothing active: no draws, and one padded step for the dispatch.
     let identity: Vec<u32> = (0..slots).collect();
     buckets.layout(&identity).expect("layout");
@@ -103,7 +107,7 @@ fn segments_are_aligned_ordered_and_padded() {
 
 #[test]
 fn unknown_keys_are_refused_and_leave_the_slot() {
-    let mut buckets = Buckets::new(1, 1, 4, LIMITS).expect("admitted");
+    let mut buckets = Buckets::new(1, 1, 4, LIMITS, false).expect("admitted");
     buckets
         .set(1, Some(key(MeshId::CUBE, PipelineClass::Ordinary)))
         .expect("known");
@@ -141,7 +145,7 @@ fn members_follow_upload_activity_churn() {
     for slot in (0..count).step_by(4) {
         instances[slot as usize].deactivate();
     }
-    let mut buckets = Buckets::new(2, 2, count as usize, LIMITS).expect("admitted");
+    let mut buckets = Buckets::new(2, 2, count as usize, LIMITS, false).expect("admitted");
     let packed = PackedInstances::new(&instances, Tables::ONE).expect("pack");
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("bucket test instances"),
@@ -200,7 +204,7 @@ fn members_follow_upload_activity_churn() {
 
 #[test]
 fn admission_bounds_buckets_ranges_and_device_limits() {
-    let refusal = |rows, slots, limits| Buckets::new(rows + 2, rows, slots, limits).err();
+    let refusal = |rows, slots, limits| Buckets::new(rows + 2, rows, slots, limits, false).err();
     assert_eq!(refusal(0, 4, LIMITS), Some(BucketError::BucketCount));
     // A thousand meshes fit in every class at once; four slots never need more
     // than four buckets, however many meshes they choose among.
@@ -238,7 +242,7 @@ fn admission_bounds_buckets_ranges_and_device_limits() {
 #[test]
 fn a_bad_mapping_leaves_the_live_layout_and_an_unchanged_one_is_reused() {
     let ordinary = key(MeshId::CUBE, PipelineClass::Ordinary);
-    let mut buckets = Buckets::new(1, 1, 4, LIMITS).expect("admitted");
+    let mut buckets = Buckets::new(1, 1, 4, LIMITS, false).expect("admitted");
     for slot in 0..4 {
         buckets.set(slot, Some(ordinary)).expect("known");
     }

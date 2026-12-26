@@ -445,6 +445,7 @@ fn bucket_admission_preserves_storage_and_dispatch_refusals() {
                 max_storage_binding,
                 max_workgroups,
             },
+            false,
         )
         .map_err(bucket_error)
     };

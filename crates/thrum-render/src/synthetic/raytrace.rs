@@ -449,7 +449,7 @@ impl SceneStructure {
             let moved = motion_classes(row, since_record, reach);
             let drawn = arena.row(mesh).is_some_and(|row| row.index_count != 0);
             let mask = if drawn && row.casts_shadow() {
-                entity_mask | moved
+                scene.met_by_rays(row, entity_mask | moved)
             } else {
                 0
             };

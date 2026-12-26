@@ -135,6 +135,11 @@ impl PreparedSynthetic {
             CameraDraw::Forward,
         )?;
         self.draw_camera(&mut pass, target, CameraDraw::Forward)?;
+        if contribution.is_some_and(SceneContribution::shades) {
+            self.light_shaded(&mut pass, target, &target.view_bind_group, exposure_side)?;
+            // A contribution draws with the scene's own groups.
+            self.bind_forward_groups(&mut pass, target, &target.view_bind_group, exposure_side)?;
+        }
         if !defer_contribution_to_identity && let Some(contribution) = contribution {
             contribution.draw(&mut pass);
         }

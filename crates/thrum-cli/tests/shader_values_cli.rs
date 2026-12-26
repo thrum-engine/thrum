@@ -9,7 +9,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use thrum_render::sprite::{SpriteShader, SpriteShaderValue, pack_shader_inputs};
+use thrum_render::{
+    hook::{HookValue, pack_shader_inputs},
+    sprite::SpriteShader,
+};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -182,22 +185,22 @@ fn a_reload_keeps_the_value_of_every_field_that_kept_its_name_and_type() {
     )
     .expect("the saved edition");
     let values = [
-        SpriteShaderValue {
+        HookValue {
             name: "level",
             components: 1,
             value: [0.5, 0.0, 0.0, 0.0],
         },
-        SpriteShaderValue {
+        HookValue {
             name: "gone",
             components: 2,
             value: [7.0, 8.0, 0.0, 0.0],
         },
-        SpriteShaderValue {
+        HookValue {
             name: "tint",
             components: 4,
             value: [0.1, 0.2, 0.3, 0.4],
         },
-        SpriteShaderValue {
+        HookValue {
             name: "kind",
             components: 1,
             value: [9.0, 0.0, 0.0, 0.0],

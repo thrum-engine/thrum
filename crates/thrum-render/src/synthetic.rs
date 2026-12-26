@@ -113,6 +113,7 @@ pub(crate) mod secondary;
 mod shadow;
 pub(crate) mod stars;
 mod sun_passes;
+pub mod surfaces;
 mod taau;
 mod target;
 mod target_inputs;
@@ -226,6 +227,8 @@ pub struct SyntheticScene {
     /// Draw surfaces made by rule, whose rows of the table [`laid::Laid::on`] writes, with these pictures
     /// beside them. Presence is fixed at preparation.
     pub laid: Option<laid::Pictures>,
+    /// The game's own surface shaders, which what stands here may wear.
+    pub surfaces: Option<crate::hook::SurfaceShaders>,
     /// Optional immutable unit equatorial directions with incident lux in w.
     pub star_catalogue: Option<&'static [[f32; 4]]>,
     /// The text of a lens, for a scene that some pictures look through one at. A view says what it
@@ -368,6 +371,7 @@ impl SyntheticScene {
             camera_culling: CullMode::Direct,
             star_catalogue: None,
             laid: None,
+            surfaces: None,
             lens: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
@@ -508,6 +512,7 @@ impl SyntheticScene {
             camera_culling: CullMode::Direct,
             star_catalogue: None,
             laid: None,
+            surfaces: None,
             lens: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
@@ -634,6 +639,8 @@ pub struct PreparedSynthetic {
     map_light_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
     materials: wgpu::BindGroup,
     laid: Option<laid::Grains>,
+    /// For a scene whose things may wear a game's own shaders.
+    surfaces: Option<surfaces::Prepared>,
     row_materials: Option<mesh_rows::material::RowMaterials>,
     history: TransformHistory,
     exposure: ExposureResolve,
@@ -759,6 +766,9 @@ impl SceneContext<'_> {
 
     fn contribution_upload(&mut self) -> Result<(), RenderError> {
         if let Some(contribution) = self.contribution.as_deref_mut() {
+            if self.prepared.surfaces.is_some() {
+                contribution.place_shaded(&self.prepared.shaded_rows());
+            }
             contribution.encode_upload(self.encoder, &self.contribution_frame);
             if !self.prepared.secondary.is_empty() {
                 let (views, count) = self.prepared.upload_secondary_views()?;
@@ -1689,6 +1699,7 @@ impl PreparedSynthetic {
         if let Some(visibility) = &mut self.visibility {
             visibility.set_active(queue, self.instance_upload.active_count());
         }
+        self.follow_surfaces(queue);
         if let Some(route) = &mut self.bucket_route {
             route.update(queue, &self.instance_upload, instances, changed_slots)?;
             if let Some(visibility) = &mut self.visibility {
@@ -2012,6 +2023,9 @@ impl PreparedSynthetic {
             .zip(self.instance_upload.active_rows())
             .filter_map(move |(row, (slot, instance))| {
                 let mesh = match &self.bucket_route {
+                    Some(route) if route.part_of(instance) == crate::hook::Part::Shaped => {
+                        return None;
+                    }
                     Some(route) => lamp_shadows::Caster::mesh_of(
                         self.mesh_arena.row(route.mesh_for_slot(slot))?,
                     ),
@@ -2124,6 +2138,7 @@ struct TargetResources {
     reactive: ResourceId,
     identity: Option<ResourceId>,
     ambient_receiver: Option<ResourceId>,
+    surfaces: Option<surfaces::Resources>,
     screen_occlusion: Option<screen_occlusion::Resources>,
     bloom: Option<camera_bloom::BloomResources>,
     output: ResourceId,
@@ -2167,6 +2182,7 @@ pub struct OffscreenTarget {
     motion_view: wgpu::TextureView,
     reactive_view: wgpu::TextureView,
     ambient_receiver_view: Option<wgpu::TextureView>,
+    surfaces: Option<surfaces::Target>,
     temporal: temporal::TemporalTarget,
     taau: Option<taau::TaauTarget>,
     display: PreparedPreToneInput,
@@ -2408,6 +2424,10 @@ impl OffscreenTarget {
                 &prepared.exposure_samples,
             )
         });
+        let surfaces = (prepared.surfaces.as_ref())
+            .zip(ids.surfaces.as_ref())
+            .map(|(lighting, ids)| lighting.target(device, &textures, ids))
+            .transpose()?;
         let temporal = prepared.temporal.target(
             device,
             &textures,
@@ -2527,6 +2547,7 @@ impl OffscreenTarget {
             motion_view,
             reactive_view,
             ambient_receiver_view,
+            surfaces,
             temporal,
             taau,
             display,

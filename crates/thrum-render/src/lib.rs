@@ -26,6 +26,7 @@ pub mod governor;
 pub mod graph;
 mod graph_record;
 pub mod history;
+pub mod hook;
 #[cfg(any(live_shaders, test))]
 mod joined_text;
 mod light;

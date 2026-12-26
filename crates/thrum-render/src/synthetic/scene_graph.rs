@@ -565,6 +565,8 @@ impl super::SyntheticTargetInputs {
             &mut prepared_keys,
         )?;
         camera.stats.extend(caster_args.into_iter().flatten());
+        let shaded_reads = accesses[..geometry_end].to_vec();
+        let shaded_view = view.clone();
         let ambient_receiver = self
             .ambient
             .as_ref()
@@ -599,6 +601,27 @@ impl super::SyntheticTargetInputs {
                 Ok::<_, RenderError>((receiver, pass))
             })
             .transpose()?;
+        let surfaces = match &self.surfaces {
+            Some(_) => {
+                let mut reads = shaded_reads;
+                reads.extend(contribution_reads);
+                reads.push(Access::new(
+                    shaded_view,
+                    0..VIEW_BYTES as u64,
+                    AccessKind::UniformRead,
+                ));
+                Some(super::surfaces::append_graph(
+                    &mut graph,
+                    &mut prepared_keys,
+                    self.key,
+                    [width, height],
+                    reads,
+                    &effect_resources.simulate,
+                    &mut accesses,
+                )?)
+            }
+            None => None,
+        };
         let mut incident_sun = Vec::new();
         if let (Some(cloud), Some((_, observer))) = (&self.cloud, &atmosphere_inputs)
             && (cloud.band.is_some()
@@ -1184,6 +1207,7 @@ impl super::SyntheticTargetInputs {
                 reactive,
                 identity,
                 ambient_receiver: ambient_receiver.map(|(id, _)| id),
+                surfaces,
                 screen_occlusion: screen_occlusion.map(|(resources, _)| resources),
                 bloom,
                 output,
@@ -2053,6 +2077,9 @@ impl super::SyntheticTargetInputs {
             }),
             PassKey::AmbientReceiver => B::new(id, PassKind::Render, |frame, pass| {
                 frame.ambient_receiver(pass)
+            }),
+            PassKey::ShadedSurfaces => B::new(id, PassKind::Render, |frame, pass| {
+                frame.shaded_surfaces(pass)
             }),
             PassKey::ScreenOcclusion(stage) => B::new(id, PassKind::Compute, move |frame, pass| {
                 frame.screen_occlusion(stage, pass)

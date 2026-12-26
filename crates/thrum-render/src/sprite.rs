@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 mod cooked;
 mod hook;
-pub use hook::{SpriteShader, SpriteShaderError, SpriteShaderUpdate};
+pub use hook::{SpriteShader, SpriteShaderUpdate};
 pub(crate) mod graph;
 pub(crate) mod interface;
 mod light;
@@ -22,9 +22,7 @@ pub use light::{
     CONE_FULL_FRACTION, DEFAULT_LIGHT_CAPACITY, SpriteCone, SpriteLight, SpriteLighting,
     SpritePictureLighting,
 };
-pub use values::{
-    MAX_SHADER_INPUTS, ShaderInputField, SpritePictureShader, SpriteShaderValue, pack_shader_inputs,
-};
+pub use values::SpritePictureShader;
 pub use world::{SpritePose, SpriteSink};
 
 pub(crate) use thrum_asset::layout::{SHEET_GUTTER, SHEET_MAX_MIP};
