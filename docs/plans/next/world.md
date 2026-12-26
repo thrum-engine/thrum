@@ -213,7 +213,7 @@ An M3 Max, and none of it quiet. [The clouds' cost](#weather) is above.
 
 Slice 1, weather, clouds and wind, slice 2, a lake, slice 3, a river, and slice 4, trees, are built. Each of the rest lands alone, with its part of the page. A look review by somebody who did not build it closes slices 1, 3 and 4, in motion, at noon and low Sun. All three still wait for theirs: `examples/valley` has six views to judge the water in, and `examples/woods` five to judge a wood in.
 
-5. **Rain.** Streaks, wet ground, rings, `open_sky`. Say in the outdoors chapter that the picture shows rain. *Proof:* a shed in a storm: dry floor, wet yard, a fire outside that dies and one inside that does not.
+5. **Rain,** begun on the branch `storm` ([in hand](../ROADMAP.md#in-hand)). Streaks, wet ground, rings, `open_sky`. Say in the outdoors chapter that the picture shows rain. *Proof:* a shed in a storm: dry floor, wet yard, a fire outside that dies and one inside that does not.
 6. **A moving lake and a boat.** `set_height`, `ride_waves`. *Proof:* a boat rides a storm while the lake climbs 2 m, and its deck stays dry.
 7. **Ports.** `examples/starter` moves to the SDK with `scene.weather`; its models and lamp come from the other branches. `examples/valley` replaces `tests/water/examples/surveyed_river.rs`, whose lines build a bed, levels and currents by hand. The rest of `tests/water` stays: it tests what the SDK does not offer. Move what is still true in `docs/WATER.md` and `docs/RAIN.md` to `docs/ENGINE-SCENES.md` and delete both. *Proof:* neither example names `thrum-app`.
 

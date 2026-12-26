@@ -3,11 +3,16 @@
 What Thrum works on now, in order, and how each piece is known to be finished. [The vision](VISION.md) holds the goal
 and only the owner changes it. This page holds the priorities, and whoever leads the work keeps it short and true.
 
-**How to use it.** Take the highest item nobody is on. Read its files, then the module's `DESIGN.md` if you need the
-reasons behind them. An item is finished when its proof holds on `main`. Then delete the item and put what is now true
-under [Where it stands](#where-it-stands). Git keeps the history, so nothing here is a log.
+**How to use it.** Finish what is [in hand](#in-hand) first, then take the highest item nobody is on. Read its files, then the
+module's `DESIGN.md` if you need the reasons behind them, and look whether it is [thought through already](next/ready.md). An
+item is finished when its proof holds on `main`. Then delete the item and put what is now true under
+[Where it stands](#where-it-stands). Git keeps the history, so nothing here is a log. What is broken and not planned is in
+[Known faults](FAULTS.md).
 
 ## Where it stands
+
+*On 26 December 2026, the day Thrum became public. [The README](../../README.md#where-it-stands) holds the nine ambitions
+against it in one table, and the website shows the same.*
 
 - **2D games are in good shape.** The public crate `thrum` covers rules, levels, bodies, lights, sound, saves, online play,
   replay and live reload, and four outside games use it. A save the game cannot read is kept beside the new one, and a match
@@ -92,9 +97,63 @@ under [Where it stands](#where-it-stands). Git keeps the history, so nothing her
   `./dev slow` runs the rest.
 - **A game's window keeps its rate beside a build.** With the Mac at a load of 100, the slowest twentieth of frames took
   8 to 17 ms to prepare instead of 102 to 124 ms.
-- **Thrum has a website,** built from [site/](../../site/README.md): seven games and a scene that run in the page, why we build
-  this, how far it is, a log and the book.
+- **Thrum is public and has a website,** https://thrum-engine.github.io, built from [site/](../../site/README.md): seven games
+  and a scene that run in the page, why we build this, how far it is, a log and the book. A stranger who follows the README
+  has a game running after about eight minutes, nearly all of it compiling. The first visit to a scene with water is slow:
+  the coast starts after 22 s and Evenfall after 26, where the other games take 3 to 4.
+- **Any line about light can be saved into a running game,** and the clouds have their light from the first picture. An agent's
+  picture that is asked for during a save is answered with one of the new code.
 - [The maturity ledger](../design/maturity.json) says what each capability has proved.
+
+## In hand
+
+Begun and not finished, in the order to finish them. Each is a branch of this repository, made from `main` of 26 December 2026,
+that compiles for the Mac and for a page. Nobody is on them: their builders stopped that day, and nobody has reviewed what they
+left. To take one up:
+
+1. Read its commits, `git log -p origin/main..origin/<branch>`. They say how it works, what was measured and what was tried and
+   dropped. On the Mac they were made on, each has a worktree beside the main clone, `thrum-engine-<branch>`, with its scripts,
+   timings and pictures in `tmp/<branch>/`.
+2. Merge `main` into it. `storm` meets it in `weather.rs` and `shade3d` in `game/play/hosted/reload.rs`. Those two also meet
+   each other in four files, so `storm` comes first.
+3. Make `./dev quick` pass. It does on `visit`, `bodies` and `storm`. On `shade3d` it stops at the guard against editing the
+   text of a shader, before any test. No GPU test has run on the last commits of the four.
+4. Finish what is open, have somebody who did not build it try to break it, [join it](../../CONTRIBUTING.md#join-a-branch), and
+   take its entry and the branch away.
+
+- **`visit`: a first visit to a scene with water starts in seconds.** What a camera meets only at the water's surface is made
+  after the first picture, and the water, foam and surf shaders are written so that a compiler gets through them quickly.
+  - *So far:* Evenfall plays 7 s after the press of Play with an empty shader cache, where it took 26.
+  - *Open:* the coast (it took 22 s, and 10 with a warm cache) and the other six games timed again with `site/first_visit.mjs`
+    on the branch, and [the Mac's first start](next/ready.md#a-first-picture-in-a-second); Evenfall, the coast and a swim looked
+    at beside today's; a test that holds the shaders of a first picture to a limit, for which
+    `crates/thrum-test-support/src/weight.rs` counts what one costs to compile; then [the website's
+    games](../../site/README.md#put-it-online) made again.
+  - *Done when* Evenfall plays within 6 s and the coast within 8 with an empty cache, the coast within 4 s of its last byte with
+    a warm one, three runs each, and nothing looks worse or comes in with a hitch.
+- **`bodies`: a thousand bodies in contact, four at a time and by a crew of threads,** to the same bit whoever is in it.
+  - *So far:* mixed 7.7 ms a tick to 1.6 with eight threads and 4.6 with one, stacked 1.0, a settling pile 2.5. In Chrome, before
+    the threads, mixed 7.3 to 6.0.
+  - *Open:* the game's own step on the crew (`physics3d::step`, in the last commit), the pile, the table of five yards in
+    Chrome, digests on three targets, [the design](DYNAMICS-3D/DESIGN.md).
+  - *Done when* the mixed yard and the pile take 2 ms or less, one thread and ten give one digest on the Mac, in Chrome and in
+    the iPhone simulator, and stacks, chains, cars and people on moving decks stand as they do now.
+- **`storm`: when it rains, it rains.** Drops fall near and far and slant in the wind, the ground gets wet and dries, water stands
+  in puddles and rings the lake, a roof keeps it off, and a rule asks `Level3d::open_sky`.
+  - *So far:* the branch's `examples/storm`, a yard by a lake and a shed with a dry floor.
+  - *Open:* its sound on what it hits (begun in `crates/thrum-game/src/sound/rain`), films on the Mac and in Chrome from the
+    first drops to sunshine on wet ground, its cost by pass, the outdoors chapter. Not begun, and no reason to wait: a lake that
+    rises, boats and bodies that float.
+  - *Done when* [the design's proof for rain](next/world.md#slices) holds.
+- **`shade3d`: a game's own shader on what stands in 3D,** with the inputs, live errors and words that 2D has
+  ([effects](../../book/effects.md)); then one over the finished picture, a grade that eases and an outline in one word.
+  - *So far:* `shade_surface` works on shapes and models, in the light, the shadows, what moved and under `pixel`.
+  - *Open:* the picture, the grade and the outline are written and were never tried (`synthetic/marks.rs`, `hook/picture.rs`,
+    `display/made.rs`, `frame/{grade,outline}.rs`); soils and a maker's own pictures laid on built-in shapes at their true size;
+    how long a saved change takes; a page of examples; a trial by somebody who has only the book; the chapters.
+  - *Done when* a dissolve, a force field, lava, an outline, a toon picture and textured blocks take under thirty lines each and
+    move on one page on the Mac and in Chrome, a wrong shader keeps the last good one and names the maker's line, and a game that
+    uses none of it pays nothing.
 
 ## Now
 
@@ -115,8 +174,8 @@ designer, and as a player's machine. Their findings set this order.
 
 | Slice | What a game maker gets | Known by |
 |---|---|---|
-| Outdoors | Rain that falls and wets, boats and crates that float ([design](next/world.md)), beside the [woods](../../book/worlds.md#plant-a-wood) that are there | A shed in a storm: dry floor, wet yard; a boat on a lake that climbs two metres |
-| Surfaces | A maker's own surface and picture shaders in 3D, and glass | A dissolve, an outline and a window at dusk, each in under thirty lines |
+| Outdoors | Rain that falls and wets ([in hand](#in-hand)), then boats and crates that float ([design](next/world.md)), beside the [woods](../../book/worlds.md#plant-a-wood) that are there | A shed in a storm: dry floor, wet yard; a boat on a lake that climbs two metres |
+| Surfaces | A maker's own surface and picture shaders in 3D ([in hand](#in-hand)), then glass | A dissolve, an outline and a window at dusk, each in under thirty lines |
 
 River Gun, which patches the engine today, then builds without its patches.
 
@@ -152,6 +211,9 @@ command from a registry fetches the engine compiled, for the Mac, Chrome and the
 side. What is left:
 
 - **The first release.** Nothing goes out before [the owner says when, and who holds the keys](#waiting-for-the-owner).
+- **A release out of this repository.** `./dev release` comes from the time when the public repository was a second one, and
+  still writes a copy of it beside itself (`release/public/`). A release is now a tag on `main` here. After that, one whole
+  trial.
 - **A finished game too:** its icon, name and version, signed and notarised with the maker's own identity, and a page that
   shows a picture when its link is sent.
 
@@ -222,7 +284,6 @@ In rough order, by what each does for the vision. Take one when the item before 
   [with the cloth](next/cloth.md#slices).
 - **What meets what,** and shapes from models: layers that pass through each other, hulls for moving bodies, and in 2D the
   joints, sensors and compound shapes that 3D has.
-- **A thousand bodies in contact in 2 ms a tick,** to the same bit on every device. Today it takes 7.7 on a busy Mac.
 - **Shots:** a scene written like a shot list, with focus and blur by motion.
 - **Rooms without walls for the maker:** a world that grows by itself, names and lists in components, one kind of place in
   rules and frame functions.
@@ -261,17 +322,23 @@ In rough order, by what each does for the vision. Take one when the item before 
 
 ## Waiting for the owner
 
-1. Who holds the keys to the packages `thrum-engine` and `thrum-cli` on crates.io, and when does the first release go out? A release there can
-   never be taken back.
+1. Who holds the keys to the packages `thrum-engine` and `thrum-cli` on crates.io, whose name does the licence bear, and when
+   does the first release go out? A release there can never be taken back. Before it, the whole
+   [trial](../../CONTRIBUTING.md#a-release) has to pass once in this repository. It passed on 26 December in the one before it.
 2. May free characters, motions and sounds (CC0) and four photographed soils come into the repository? Templates look like
    prototypes without them, and people have only been tried on bodies that a script wrote.
 3. Is there an iPhone to try games on, with a signing team, and a Windows PC with a graphics card of its own? No phone and
    nothing beyond a Mac has run Thrum yet.
+4. May the repositories of assets that the book links to, and the valley, move into the organisation?
+5. May four faults be reported to the projects they are in: object files that `rustc` leaves behind, its crash on one of our
+   derives, the job slots that `sccache` loses, and an occlusion query of `wgpu` in Chrome?
 
 ## How work runs
 
-- One item, one outcome, one proof. Commit working steps and push them once `./dev check` passes.
+- One item, one outcome, one proof. Commit working steps and push them once `./dev check` passes. A whole branch takes
+  [more than that](../../CONTRIBUTING.md#join-a-branch).
 - Design follows building: change the module's `DESIGN.md` in place when code makes it untrue, and keep it short.
 - A look is judged in the running picture, by somebody who did not build it.
 - A claim about speed comes with a paired measurement. A busy Mac proves nothing.
-- Defects a player would notice go before features.
+- Defects a player would notice go before features. [Known faults](FAULTS.md) has them, and what was seen or measured comes
+  before what was only read.

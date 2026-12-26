@@ -1,16 +1,29 @@
 # Thrum — contributor instructions
 
-Thrum is an AI-first, native-first Rust 2D and 3D game engine. These pages say what to work on and where it is:
+Thrum is an AI-first, native-first Rust 2D and 3D game engine, built in public.
 
-- [The vision](docs/plans/VISION.md) holds the goal. Only the owner changes it, and every decision is held against it.
-- [The roadmap](docs/plans/ROADMAP.md) holds the priorities: what is true now, what comes next and how it is proved.
-- [Where things live](docs/plans/ARCHITECTURE.md) maps each job to its crates and its design.
-- [The SDK book](book/README.md) teaches making a game. Start there if you are making one.
+## Pick up here
+
+A new session has these pages and nothing else, and they are kept so that it needs nothing else. Read the first two whole
+before you choose what to do:
+
+1. **[The vision](docs/plans/VISION.md)** holds the goal. Only the owner changes it, and every decision is held against it.
+2. **[The roadmap](docs/plans/ROADMAP.md)** holds the state: [where it stands](docs/plans/ROADMAP.md#where-it-stands),
+   [what is in hand](docs/plans/ROADMAP.md#in-hand) and on which branch, [what comes now](docs/plans/ROADMAP.md#now) and how it is
+   proved, and [what waits for the owner](docs/plans/ROADMAP.md#waiting-for-the-owner).
+3. **[Known faults](docs/plans/FAULTS.md)** and **[pieces ready to build](docs/plans/next/ready.md)** hold what somebody found out
+   and nobody has done yet. Look there before you search the code or design anything.
+4. [Where things live](docs/plans/ARCHITECTURE.md) maps each job to its crates and its design. [The SDK book](book/README.md)
+   teaches making a game. Start there if you are making one.
+
+**Asked to carry on,** finish what is in hand, then take the highest roadmap item. **Before you stop,** make these pages true
+again: what you finished goes under *Where it stands*, what you did not under *In hand* with its branch, its numbers and what
+is left, and a fault you leave goes to *Known faults*.
 
 ## How work runs
 
-- **Take the highest roadmap item nobody is on.** It has one outcome and one proof. Write no plan, log or status record:
-  commit messages and the roadmap are the record. What a visitor of the website would notice gets
+- **Take one piece at a time,** what is in hand before what is new, and from the top. It has one outcome and one proof.
+  Write no plan, log or status record: commit messages and the roadmap are the record. What a visitor of the website would notice gets
   [an entry in its log](site/README.md#the-log).
 - **Read what you touch, not the library.** [thrum-engineering](.agents/skills/thrum-engineering/SKILL.md) holds the shapes
   the code has adopted, and [CONTRIBUTING](CONTRIBUTING.md) the commands and tests. A design explains why; correct it in
@@ -21,8 +34,9 @@ Thrum is an AI-first, native-first Rust 2D and 3D game engine. These pages say w
   ([the three commands](CONTRIBUTING.md#the-three-commands)).
 - **Run Cargo as `./dev cargo`.** It has the compiler the checks use and builds incrementally. A plain `cargo` may be another
   compiler, and then everything is built twice.
-- **Commit working steps.** A maintainer pushes a checkpoint to `main` once `./dev check` passes. Everybody else opens a pull
-  request ([how](CONTRIBUTING.md#send-a-change)). Publish or deploy nothing.
+- **Commit working steps.** A maintainer, or a session that works for one, pushes a checkpoint to `main` once `./dev check`
+  passes, and [joins a branch](CONTRIBUTING.md#join-a-branch) after more than that. Everybody else opens a pull request
+  ([how](CONTRIBUTING.md#send-a-change)). Publish or deploy nothing that the owner has not agreed to.
 - **Keep building.** Ask the person you work for only about the vision, spending, publishing, licensing, deploying or
   something that can't be undone, and carry on with other work meanwhile.
 - **Look at the picture.** Judge visual work in motion, in the running scene, and have somebody who didn't build it look too
@@ -52,7 +66,8 @@ Thrum is an AI-first, native-first Rust 2D and 3D game engine. These pages say w
 
 ## Repository hygiene
 
-- Work only in this repository and preserve unrelated changes.
+- Work only in this repository and preserve unrelated changes. [The website](site/README.md) reads three games from folders
+  beside it and changes nothing there.
 - Experiments go in `tmp/<task>/`, and records and captures in `.evidence/<MODULE>/`. Git holds neither. Data a
   check reads goes in `tests/fixtures/<module>/` or beside the crate's tests, and where something was copied from in
   `docs/provenance/<MODULE>.md`. Clean up what you made, including outside the repository

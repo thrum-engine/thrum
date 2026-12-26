@@ -71,15 +71,30 @@ for a turn first: `python3 scripts/device_lock.py gpu chrome -- node site/look.m
 
 ## Put it online
 
-An organisation's own address belongs to a repository of that name, so the site goes out from
-`thrum-engine/thrum-engine.github.io`, which holds nothing but the workflow. This is all it takes:
+The site has been online since 26 December 2026, at https://thrum-engine.github.io. An organisation's own address belongs to a
+repository of that name, so it goes out from `thrum-engine/thrum-engine.github.io`, which holds nothing but
+[pages.yml](pages.yml) as its workflow and the variable `PUBLISH`. The workflow builds what is on the engine's `main`:
 
-1. In the engine's repository, make a release called `site-games` and give it the file that
-   `python3 site/games.py --pack games.tar` writes. The games are too large for Git and need a Mac to build.
-2. Create the public repository `thrum-engine.github.io` with [pages.yml](pages.yml) as `.github/workflows/pages.yml`, and
-   under Settings, Pages, choose *GitHub Actions* as the source.
-3. Under Settings, Secrets and variables, Actions, Variables, add `PUBLISH` with the value `yes`. Then press *Run workflow*
-   under Actions.
+```sh
+gh workflow run pages.yml -R thrum-engine/thrum-engine.github.io    # after a change to words or pictures alone
+```
+
+The games are too large for Git and need a Mac to build, so they lie in a release of the engine's repository called
+`site-games`. When a game or the engine under it changed, make them again and play each before you send it. Push `main` first,
+because each game's `source.zip` names the newest commit that everybody can get:
+
+```sh
+git fetch origin                        # name every game: one that is not named stays as it lies in target/site-games
+python3 site/games.py coast long-corridor rollaway evenfall waterbearer emberline gull-point island
+python3 site/build.py
+python3 scripts/device_lock.py gpu chrome -- node site/look.mjs play tmp/site evenfall        # and so each of them
+gh release download site-games -p games.tar -D tmp/before -R thrum-engine/thrum    # keep it until the new ones are played
+python3 site/games.py --pack target/games.tar
+gh release upload site-games target/games.tar --clobber -R thrum-engine/thrum
+gh workflow run pages.yml -R thrum-engine/thrum-engine.github.io
+```
+
+Then open the site as a visitor does, and play a game from it. The first minutes after a run can still show the old pages.
 
 The workflow hands the folder over as an artifact, which adds nothing to any history. GitHub takes a site of 1 GB, no file
 of 100 MB, and 100 GB of traffic a month before it writes a polite letter. The build stops at the first two.
