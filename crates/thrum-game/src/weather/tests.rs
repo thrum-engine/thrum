@@ -701,3 +701,83 @@ fn presets_transition_smoothly_without_jumps() {
         assert_eq!(weather.now(), pair[1].to);
     }
 }
+
+#[test]
+fn fresh_weather_join_preserves_snow_ice_and_wetness_in_aged_world() -> Result {
+    let mut aged = Weather::clear();
+    run(&mut aged, 60 * 30);
+
+    let mut blizzard = Weather::blizzard().snow_cover(0.92).ice(0.60);
+    blizzard.join(aged.air);
+    assert_eq!(blizzard.snow_cover_now(), num(0.92));
+    assert_eq!(blizzard.ice_now(), num(0.60));
+    assert_eq!(blizzard.air.age, aged.air.age);
+    assert_eq!(blizzard.air.travel, aged.air.travel);
+
+    // Also prove an on_enter rule setting *weather = Weather::blizzard()... keeps its surface state.
+    let mut game = Game::new("BlizzardEnter")
+        .scene(|scene: &mut Scene| {
+            scene.weather(Weather::clear());
+            scene.on_enter(|mut weather: ResMut<'_, Weather>| {
+                *weather = Weather::blizzard().snow_cover(0.92).ice(0.60);
+            });
+        })
+        .test()?;
+    let entered = game.resource::<Weather>()?;
+    assert_eq!(entered.snow_cover_now(), num(0.92));
+    assert_eq!(entered.ice_now(), num(0.60));
+
+    // Replacing mid-run preserves explicit snow/ice/wetness and keeps clouds continuous.
+    game.step_ticks(120)?;
+    let before = game.resource::<Weather>()?;
+    game.set_resource(Weather::freezing().ice(0.92).snow_cover(0.30).wetness(0.75))?;
+    let switched = game.resource::<Weather>()?;
+    assert_eq!(switched.ice_now(), num(0.92));
+    assert_eq!(switched.snow_cover_now(), num(0.30));
+    assert_eq!(switched.wetness_now(), num(0.75));
+    assert!(switched.air.age >= before.air.age);
+
+    // Explicit zero resets surface state, while untouched Weather::clear() keeps accumulated state.
+    game.set_resource(Weather::clear())?;
+    let kept = game.resource::<Weather>()?;
+    assert_eq!(kept.snow_cover_now(), num(0.30));
+    assert_eq!(kept.ice_now(), num(0.92));
+    assert_eq!(kept.wetness_now(), num(0.75));
+
+    game.set_resource(Weather::clear().snow_cover(0).ice(0).wetness(0))?;
+    let cleared = game.resource::<Weather>()?;
+    assert_eq!(cleared.snow_cover_now(), Num::ZERO);
+    assert_eq!(cleared.ice_now(), Num::ZERO);
+    assert_eq!(cleared.wetness_now(), Num::ZERO);
+    Ok(())
+}
+
+#[test]
+fn in_place_surface_setters_survive_rule_writeback() -> Result {
+    let mut game = Game::new("InPlaceSurface")
+        .scene(|scene: &mut Scene| {
+            scene.weather(Weather::clear());
+        })
+        .test()?;
+    game.step_ticks(90)?;
+    game.run(|mut weather: ResMut<'_, Weather>| {
+        weather.set_snow_cover(0.84);
+        weather.set_ice(0.55);
+        weather.set_wetness(0.70);
+    })?;
+    let after = game.resource::<Weather>()?;
+    assert_eq!(after.snow_cover_now(), num(0.84));
+    assert_eq!(after.ice_now(), num(0.55));
+    assert_eq!(after.wetness_now(), num(0.70));
+
+    game.run(|mut weather: ResMut<'_, Weather>| {
+        weather.set_snow_cover(0);
+        weather.set_ice(0);
+        weather.set_wetness(0);
+    })?;
+    let reset = game.resource::<Weather>()?;
+    assert_eq!(reset.snow_cover_now(), Num::ZERO);
+    assert_eq!(reset.ice_now(), Num::ZERO);
+    assert_eq!(reset.wetness_now(), Num::ZERO);
+    Ok(())
+}

@@ -77,12 +77,28 @@ fn hg_phase(cos_theta: f32, g: f32) -> f32 {
 
 fn sky_light(at: vec3<f32>) -> vec3<f32> {
     let from_eye = normalize(at - view.camera_xyz_time.xyz);
-    let sky = 0.62 * late_ambient(at, vec3(0.0, 1.0, 0.0), 1.0) + 0.38 * late_ambient(at, vec3(0.0, -1.0, 0.0), 1.0);
-    let sun = max(dot(from_eye, light.direction_to_light.xyz), 0.0);
-    let through = sun_irradiance(at) * (0.06 + 0.5 * pow(sun, 6.0)) * (1.0 - 0.85 * falls.goes.w);
+    let sky = 0.62 * late_ambient(at, vec3(0.0, 1.0, 0.0), 1.0)
+        + 0.38 * late_ambient(at, vec3(0.0, -1.0, 0.0), 1.0);
+    let cos_sun = dot(from_eye, light.direction_to_light.xyz);
+    let sun_fwd = max(cos_sun, 0.0);
+    let sun_up = max(light.direction_to_light.y, 0.0);
+    let rain_phase = 0.06 + 0.5 * pow(sun_fwd, 6.0);
+    // Opaque/diffusely scattering airborne particles (dust, snow, spindrift, dry wind leaves)
+    // scatter direct sunlight broadly with warm Mie forward scattering instead of narrow glare.
+    let leaf_dry = smoothstep(0.02, 0.20, falls.medium.w) * (1.0 - falls.goes.w);
+    let diffuse_drive = clamp(
+        max(falls.medium.y, max(falls.medium.z, max(falls.snow_goes.w, leaf_dry))),
+        0.0,
+        1.0,
+    );
+    let scatter_phase = 0.24 + 0.38 * sun_up + 0.25 * (4.0 * HALF_TURN * hg_phase(cos_sun, 0.35));
+    let sun_phase = mix(rain_phase, max(rain_phase, scatter_phase), diffuse_drive);
+    // Warm sunlit ochre lift during dust storms so sand plumes glow golden rather than murky brown.
+    let dust_warm = mix(vec3(1.0), vec3(1.02, 1.12, 1.22), clamp(falls.medium.y, 0.0, 1.0));
+    let through = sun_irradiance(at) * sun_phase * (1.0 - 0.85 * falls.goes.w);
     // Lightning flashes illuminate falling raindrops, snowflakes, and curtains immediately.
-    let flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 28000.0);
-    return (sky + through + flash) / HALF_TURN;
+    let flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 2200.0);
+    return ((sky + through) * dust_warm + flash) / HALF_TURN;
 }
 
 fn lamp_light(at: vec3<f32>) -> vec3<f32> {
@@ -240,35 +256,47 @@ fn snowflake(corner: vec2<f32>, number: u32) -> Drop {
     let lap = falls.snow_laps[kind] + u32(floor(high / side) + 8.0);
     let place = rain_random(cell, 5u + lap);
     let gust_band = rain_noise((eye.xz + place.xy * side - falls.air.xy) / 14.0);
-    if place.z > falls.snow_goes.w * (0.52 + 0.95 * gust_band) { return nothing(); }
+    if place.z > falls.snow_goes.w * (0.62 + 0.88 * gust_band) { return nothing(); }
 
     let flat_at = place.xy * side + falls.snow_boxes[kind].xz;
     let within = vec3(flat_at.x, high, flat_at.y);
     let away = within - side * floor(within / side) - 0.5 * side;
     // Per-flake aerodynamic flutter & swirling eddy motion.
-    let phase = falls.air.z * (1.8 + 1.4 * r0.y) + r0.z * 6.28318;
-    let sway_amp = 0.22 + 0.28 * r0.y;
+    let phase = falls.air.z * (1.9 + 1.5 * r0.y) + r0.z * 6.28318;
+    let sway_amp = 0.24 + 0.30 * r0.y;
     let swirl = vec3(sin(phase), 0.18 * sin(phase * 1.7 + 1.0), cos(phase * 0.85)) * sway_amp;
     let middle = eye + away + swirl;
     let far = ahead(middle);
-    if far <= 0.12 || kept_off(middle) { return nothing(); }
+    if far <= 0.18 || kept_off(middle) { return nothing(); }
 
     let off = length(away);
-    var shows = array(0.92, 0.78, 0.52)[kind] * smoothstep(0.5 * side, 0.34 * side, off);
-    if kind > 0u { shows *= smoothstep(0.30, 0.48, off / falls.snow_boxes[kind - 1u].w); }
-    shows *= smoothstep(0.25, 0.85, far);
+    var shows = array(0.95, 0.86, 0.64)[kind] * smoothstep(0.5 * side, 0.32 * side, off);
+    if kind > 0u { shows *= smoothstep(0.28, 0.46, off / falls.snow_boxes[kind - 1u].w); }
+    shows *= smoothstep(0.25, 1.05, far);
 
-    let radius = array(0.011, 0.022, 0.055)[kind] * (0.65 + 0.75 * r0.z);
-    let wind_speed = length(falls.wind_meta.xy);
-    // In strong blizzard winds, fast snowflakes elongate slightly along motion blur direction.
-    let stretch = 1.0 + clamp((wind_speed - 8.0) / 12.0, 0.0, 1.6);
-    let half_w = max(radius, 0.72 * pixel_at(far));
-    shows *= clamp(radius / half_w, 0.25, 1.0);
+    // Readable flake radii across near (0.022..0.042), mid (0.036..0.068), far (0.065..0.11).
+    let min_r = array(0.022, 0.036, 0.065)[kind];
+    let max_r = array(0.042, 0.068, 0.110)[kind];
+    let radius = mix(min_r, max_r, r0.z);
+    // Soft near-camera bokeh enlargement and gentler alpha near the lens.
+    let near_lens = 1.0 - smoothstep(0.5, 2.0, far);
+    let draw_r = radius * (1.0 + 0.35 * near_lens);
+    shows *= mix(1.0, 0.72, near_lens);
+
+    let half_w = max(draw_r, 0.85 * pixel_at(far));
+    shows *= clamp(draw_r / half_w, 0.35, 1.0);
     if shows < 0.005 { return nothing(); }
 
+    let wind_speed = length(falls.wind_meta.xy);
+    let to_flake = normalize(middle - eye);
     let vel_dir = normalize(falls.snow_goes.xyz + vec3(1e-5, -0.1, 0.0));
-    let right = normalize(cross(vel_dir, middle - eye) + vec3(1e-5, 0.0, 0.0));
-    let up = normalize(cross(middle - eye, right));
+    let proj_vel = vel_dir - to_flake * dot(vel_dir, to_flake);
+    let proj_len = length(proj_vel);
+    let along = select(vec3(0.0, 1.0, 0.0), proj_vel / max(proj_len, 1e-4), proj_len > 0.02);
+    let right = normalize(cross(to_flake, along) + vec3(1e-5, 0.0, 0.0));
+    let up = normalize(cross(right, to_flake));
+    // In strong blizzard winds, fast snowflakes elongate along their screen-space wind trajectory.
+    let stretch = 1.0 + clamp((wind_speed - 7.0) / 11.0, 0.0, 1.45) * proj_len;
     var drop: Drop;
     drop.world = middle + right * (half_w * corner.x) + up * (half_w * stretch * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
@@ -284,33 +312,49 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     let idx = number - SPINDRIFT;
     let wind = falls.wind_meta.xy;
     let wind_speed = length(wind);
-    if wind_speed < 4.5 || falls.medium.z < 0.20 { return nothing(); }
+    if wind_speed < 4.5 || falls.medium.z < 0.18 { return nothing(); }
     let w_dir = wind / wind_speed;
-    let w_perp = vec2(-w_dir.y, w_dir.x);
-    let side = 34.0;
+    let side = 36.0;
     let cell = vec2(i32(idx), 53);
     let r = rain_random(cell, 11u);
-    let drift_drive = clamp((wind_speed - 4.5) / 13.0, 0.0, 1.0) * falls.medium.z;
-    if r.z > drift_drive { return nothing(); }
+    let r2 = rain_random(cell, 29u);
+    let drift_drive = clamp((wind_speed - 4.5) / 11.5, 0.0, 1.0) * smoothstep(0.18, 0.75, falls.medium.z);
+    if r.z > 0.25 + 0.75 * drift_drive { return nothing(); }
 
     let eye = view.camera_xyz_time.xyz;
-    let move_xz = falls.air.xy * 0.72;
+    let move_xz = falls.air.xy * (0.68 + 0.24 * r2.x);
     let pos_xz = fract(r.xy + (move_xz - eye.xz) / side) - 0.5;
     let over = vec3(eye.x + pos_xz.x * side, eye.y, eye.z + pos_xz.y * side);
     let hit = surface_under(over);
     if hit.w < 0.5 { return nothing(); }
-    let lift = 0.08 + 0.55 * r.z * drift_drive + 0.14 * sin(falls.air.z * 3.5 + r.x * 12.0);
-    let at = hit.xyz + vec3(0.0, lift, 0.0);
+    // Over a dug frozen lake bed (below y=0), skim cleanly across the frozen lake surface.
+    let surface_y = select(hit.y, 0.0, hit.y < 0.0 && hit.y > -4.0);
+    let wave = 0.5 + 0.5 * sin(falls.air.z * (2.6 + 1.8 * r2.y) + r2.z * 18.0);
+    let lift = mix(0.08, 0.85, (0.12 + 0.88 * r2.z * (0.45 + 0.55 * drift_drive)) * (0.55 + 0.45 * wave));
+    let at = vec3(hit.x, surface_y + lift, hit.z);
     let far = ahead(at);
     let off = distance(at, eye);
-    if far <= 0.35 || kept_off(at + vec3(0.0, 0.25, 0.0)) { return nothing(); }
-    let shows = 0.28 * drift_drive * smoothstep(0.5 * side, 0.22 * side, off) * smoothstep(0.4, 1.5, far);
+    let half_l = (0.75 + 1.45 * r2.y) * (0.75 + 0.45 * drift_drive);
+    let half_h = 0.14 + 0.22 * r2.x;
+    // Keep open slopes free of self-shadowing while stopping spindrift cleanly outside sheltered eaves.
+    if far <= 0.35
+        || kept_off(at + vec3(0.0, 0.16, 0.0))
+        || kept_off(at - vec3(w_dir.x, 0.0, w_dir.y) * (0.5 * half_l) + vec3(0.0, 0.45, 0.0))
+    {
+        return nothing();
+    }
+
+    let gust = 0.55 + 0.75 * rain_noise((at.xz - falls.air.xy * 0.82) / 10.0);
+    let shows = clamp(0.52 * (0.30 + 0.70 * drift_drive) * gust, 0.0, 0.68)
+        * smoothstep(0.5 * side, 0.22 * side, off)
+        * smoothstep(0.4, 1.4, far);
     if shows < 0.005 { return nothing(); }
 
-    let along_w = vec3(w_dir.x, 0.04, w_dir.y);
-    let across_w = normalize(cross(along_w, at - eye) + vec3(0.0, 1.0, 0.0));
-    let half_l = 0.55 + 1.15 * r.y;
-    let half_h = 0.10 + 0.16 * r.x;
+    let along_w = normalize(vec3(w_dir.x, 0.04 + 0.07 * sin(falls.air.z * 2.4 + r2.x * 11.0), w_dir.y));
+    let to_eye = normalize(eye - at);
+    let raw_across = cross(along_w, to_eye);
+    let across_len = length(raw_across);
+    let across_w = select(vec3(0.0, 1.0, 0.0), raw_across / max(across_len, 1e-4), across_len > 0.05);
     var drop: Drop;
     drop.world = at + along_w * (half_l * corner.x) + across_w * (half_h * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
@@ -321,7 +365,7 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     return drop;
 }
 
-// Saltating ground sand streamers and airborne swirling dust streaks.
+// Saltating ground sand streamers and billowing airborne dust clouds.
 fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     let idx = number - SAND_FIRST;
     let dust = falls.medium.y;
@@ -330,44 +374,61 @@ fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     let w_dir = select(vec2(1.0, 0.0), wind / max(wind_speed, 1e-4), wind_speed > 0.1);
     let cell = vec2(i32(idx), 67);
     let r = rain_random(cell, 19u);
-    if r.z > dust * (0.55 + 0.55 * rain_noise((view.camera_xyz_time.xz - falls.air.xy) * 0.06 + r.xy * 5.0)) {
+    let r2 = rain_random(cell, 37u);
+    let gust_patch = rain_noise((view.camera_xyz_time.xz - falls.air.xy * 0.6) * 0.055 + r.xy * 4.5);
+    if r.z > dust * (0.50 + 0.65 * gust_patch) {
         return nothing();
     }
     let eye = view.camera_xyz_time.xyz;
     let is_saltating = (idx & 1u) == 0u;
-    let side = select(40.0, 26.0, is_saltating);
-    let speed_mul = select(0.75, 0.52, is_saltating);
+    let side = select(38.0, 28.0, is_saltating);
+    let speed_mul = select(0.72, 0.50, is_saltating) * (0.85 + 0.30 * r2.x);
     let move_xz = falls.air.xy * speed_mul;
     let rel_xz = (fract(r.xy + (move_xz - eye.xz) / side) - 0.5) * side;
+    let over = vec3(eye.x + rel_xz.x, eye.y, eye.z + rel_xz.y);
+    let hit = surface_under(over);
 
     var at: vec3<f32>;
     var half_l: f32;
     var half_h: f32;
     var shows: f32;
     if is_saltating {
-        let over = vec3(eye.x + rel_xz.x, eye.y, eye.z + rel_xz.y);
-        let hit = surface_under(over);
-        if hit.w < 0.5 { return nothing(); }
-        let bounce = abs(sin(falls.air.z * (4.2 + 3.0 * r.x) + r.y * 15.0));
-        at = hit.xyz + vec3(0.0, 0.06 + 0.85 * r.z * bounce, 0.0);
-        half_l = 0.45 + 0.85 * r.y;
-        half_h = 0.08 + 0.14 * r.x;
-        shows = 0.34 * dust;
+        // Saltating sand skips open lake water and waterline (y <= 0.12).
+        if hit.w < 0.5 || hit.y <= 0.12 { return nothing(); }
+        let bounce = abs(sin(falls.air.z * (3.6 + 2.8 * r2.x) + r2.y * 15.0));
+        at = hit.xyz + vec3(0.0, 0.14 + 0.72 * r2.z * bounce, 0.0);
+        half_l = 0.42 + 0.68 * r2.y;
+        half_h = 0.20 + 0.26 * r2.x;
+        shows = 0.14 * dust * smoothstep(0.12, 0.36, hit.y);
     } else {
-        let h_rel = (fract(r.z + (0.25 * sin(falls.air.z * 0.8 + r.x * 9.0) - eye.y / 14.0)) - 0.35) * 14.0;
-        at = vec3(eye.x + rel_xz.x, eye.y + h_rel, eye.z + rel_xz.y);
-        half_l = 0.75 + 1.35 * r.y;
-        half_h = 0.18 + 0.32 * r.x;
-        shows = 0.24 * dust;
+        // Airborne dust puffs stay clear of liquid lake water and blend softly into billowing clouds.
+        if hit.w > 0.5 && hit.y <= 0.12 { return nothing(); }
+        let base_y = select(eye.y - 1.5, max(hit.y + 0.45, 0.55), hit.w > 0.5);
+        let drift_h = 0.35 + 4.8 * r2.z + 0.45 * sin(falls.air.z * (0.9 + 0.7 * r2.x) + r2.y * 11.0);
+        at = vec3(eye.x + rel_xz.x, base_y + drift_h, eye.z + rel_xz.y);
+        half_l = 0.72 + 1.05 * r2.y;
+        half_h = 0.38 + 0.46 * r2.x;
+        let shore_fade = select(1.0, smoothstep(0.12, 0.38, hit.y), hit.w > 0.5);
+        shows = 0.10 * dust * shore_fade;
     }
     let far = ahead(at);
     let off = distance(at, eye);
-    if far <= 0.3 || kept_off(at + vec3(0.0, 0.3, 0.0)) { return nothing(); }
-    shows *= smoothstep(0.5 * side, 0.24 * side, off) * smoothstep(0.35, 1.4, far);
-    if shows < 0.005 { return nothing(); }
+    // Strictly keep sand/dust streamers out of sheltered interiors and overhanging eaves.
+    if far <= 0.45
+        || kept_off(at)
+        || kept_off(at - vec3(w_dir.x, 0.0, w_dir.y) * (0.5 * half_l) + vec3(0.0, 0.45, 0.0))
+    {
+        return nothing();
+    }
+    shows *= smoothstep(0.5 * side, 0.22 * side, off) * smoothstep(0.5, 2.0, far);
+    if shows < 0.004 { return nothing(); }
 
-    let along_w = vec3(w_dir.x, 0.06 * sin(falls.air.z * 2.1 + r.x * 8.0), w_dir.y);
-    let across_w = normalize(cross(along_w, at - eye) + vec3(0.0, 1.0, 0.0));
+    let pitch = 0.14 * sin(falls.air.z * 1.9 + r2.x * 10.0) + 0.16 * (r2.z - 0.5);
+    let along_w = normalize(vec3(w_dir.x, pitch, w_dir.y));
+    let to_eye = normalize(eye - at);
+    let raw_across = cross(along_w, to_eye);
+    let across_len = length(raw_across);
+    let across_w = select(vec3(0.0, 1.0, 0.0), raw_across / max(across_len, 1e-4), across_len > 0.05);
     var drop: Drop;
     drop.world = at + along_w * (half_l * corner.x) + across_w * (half_h * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
@@ -384,36 +445,46 @@ fn wind_leaf(corner: vec2<f32>, number: u32) -> Drop {
     let drive = falls.medium.w;
     let cell = vec2(i32(idx), 89);
     let r0 = rain_random(cell, 23u);
+    let r1 = rain_random(cell, 41u);
     if r0.z > drive { return nothing(); }
     let side = 28.0;
     let eye = view.camera_xyz_time.xyz;
     let t = falls.air.z;
     // Leaves ride gusts at ~0.68 of wind speed, lifting in eddies and fluttering down.
-    let travel_xz = falls.air.xy * (0.58 + 0.22 * r0.x);
+    let travel_xz = falls.air.xy * (0.56 + 0.24 * r1.x);
     let rel_xz = (fract(r0.xy + (travel_xz - eye.xz) / side) - 0.5) * side;
-    let eddy = sin(t * (1.5 + 1.2 * r0.y) + r0.x * 19.0);
+    let eddy = sin(t * (1.4 + 1.3 * r1.y) + r1.z * 19.0);
     let hit = surface_under(vec3(eye.x + rel_xz.x, eye.y, eye.z + rel_xz.y));
-    let base_y = select(eye.y - 1.2, hit.y, hit.w > 0.5);
-    let lift = 0.25 + (1.2 + 3.4 * drive * r0.z) * (0.5 + 0.5 * eddy);
+    let base_y = select(eye.y - 1.2, max(hit.y, 0.0), hit.w > 0.5);
+    let lift = 0.28 + (1.1 + 3.2 * drive * r1.z) * (0.5 + 0.5 * eddy);
     let at = vec3(eye.x + rel_xz.x, base_y + lift, eye.z + rel_xz.y);
     let far = ahead(at);
     let off = distance(at, eye);
-    if far <= 0.3 || kept_off(at) { return nothing(); }
-    let shows = smoothstep(0.5 * side, 0.28 * side, off) * smoothstep(0.35, 1.0, far);
+    if far <= 0.55 || kept_off(at) { return nothing(); }
+    let shows = smoothstep(0.5 * side, 0.28 * side, off) * smoothstep(0.6, 1.5, far);
     if shows < 0.01 { return nothing(); }
 
-    // 3D tumbling orientation (spin + pitch + roll).
-    let spin = t * (4.5 + 4.0 * r0.x) + r0.y * 6.28;
-    let pitch = t * (3.1 + 2.5 * r0.z) + r0.x * 6.28;
-    let cs = cos(spin);
-    let sn = sin(spin);
+    // Orthonormal 3D tumbling orientation (yaw, fluttering pitch, continuous roll) without shear.
+    let yaw = t * (3.6 + 3.2 * r1.x) + r1.y * 6.28318;
+    let pitch = 0.68 * sin(t * (2.7 + 2.3 * r1.y) + r1.z * 6.28318);
+    let roll = t * (4.2 + 3.4 * r1.z) + r1.x * 6.28318;
+    let cy = cos(yaw);
+    let sy = sin(yaw);
     let cp = cos(pitch);
     let sp = sin(pitch);
-    let axis_u = vec3(cs, sp * 0.6, sn);
-    let axis_v = vec3(-sn * cp, cp, cs * cp);
-    let size = max(0.055 + 0.05 * r0.y, 1.3 * pixel_at(far));
+    let cr = cos(roll);
+    let sr = sin(roll);
+    let f0 = vec3(cy * cp, sp, sy * cp);
+    let r_vec = vec3(-sy, 0.0, cy);
+    let u0 = cross(r_vec, f0);
+    let axis_u = f0 * cr + u0 * sr;
+    let axis_v = -f0 * sr + u0 * cr;
+
+    // Realistic full leaf length 0.045..0.095 m (half-length 0.0225..0.0475 m).
+    let half_len = max(mix(0.0225, 0.0475, r1.y), 1.05 * pixel_at(far));
+    let half_wid = half_len * (0.54 + 0.14 * r1.z);
     var drop: Drop;
-    drop.world = at + axis_u * (size * corner.x) + axis_v * (size * 0.65 * corner.y);
+    drop.world = at + axis_u * (half_len * corner.x) + axis_v * (half_wid * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -5.0);

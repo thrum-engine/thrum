@@ -87,15 +87,28 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
     let detail = shadows.weather_surface.w;
     let dust = shadows.rain_from.w;
 
-    if wet <= 0.0 && falling <= 0.0 && snow_cover <= 0.0 && ice_cover <= 0.0 && dust <= 0.0 {
+    // Downward-facing undersides (ceilings, eaves, soffits, beam bottoms) stay 100% dry, bare, and matte.
+    if facing.y <= -0.05 || (wet <= 0.0 && falling <= 0.0 && snow_cover <= 0.0 && ice_cover <= 0.0 && dust <= 0.0) {
         return out;
     }
 
-    let faces_precip = smoothstep(-0.2, 0.4, dot(facing, shadows.rain_from.xyz));
-    // Splashes, wind eddies, and drift feathering leave no ruler-straight edge under a roof.
+    // Separate upward surfaces from vertical walls:
+    // - Upward faces (facing.y >= 0.05) receive top rain, puddles, runoff, frost, snow, and dust.
+    // - Vertical walls (-0.05 < facing.y < 0.05) only get wind-driven rain dampness/streaks on their
+    //   windward face, never on ceilings or downward overhangs.
+    let wall_ok = smoothstep(-0.05, -0.005, facing.y);
+    let top_up = smoothstep(0.05, 0.28, facing.y);
+    let windward_wall = wall_ok * (1.0 - top_up)
+        * smoothstep(0.02, 0.30, max(dot(facing.xz, shadows.rain_from.xz), 0.0));
+    let top_catch = top_up * smoothstep(-0.05, 0.35, dot(facing, shadows.rain_from.xyz));
+    let faces_precip = clamp(top_catch + windward_wall * 0.78, 0.0, 1.0);
+
+    // Splashes and drift feathering keep edges natural without smearing deeply under a shed roof.
+    let fray_amp = mix(0.42, 0.22, snow_cover);
     let fray = vec2(rain_noise(at.xz * 2.3), rain_noise(at.zx * 2.3 + 31.0)) - 0.5;
-    let reach = rain_reach(at + vec3(fray.x, 0.0, fray.y) * (0.55 * max(facing.y, 0.0)), facing);
+    let reach = rain_reach(at + vec3(fray.x, 0.0, fray.y) * (fray_amp * max(facing.y, 0.0)), facing);
     let exposed = reach.open;
+    let exposed_up = exposed * top_up;
     let caught = exposed * faces_precip;
     let footprint = sqrt(max(length(dx) * length(dy), 1e-8));
 
@@ -105,18 +118,22 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             + 0.35 * rain_noise(at.zx * 1.7 + at.y);
     }
 
-    // 1. Dry wind-blown sand / dust settling lightly in flat crevices during dust storms.
-    if dust > 0.15 && wet < 0.25 && snow_cover < 0.1 && exposed > 0.01 {
-        let flat = smoothstep(0.55, 0.92, facing.y);
+    // 1. Dry wind-blown ochre sand / dust settling on exposed horizontal surfaces in dust storms.
+    if dust > 0.10 && wet < 0.28 && snow_cover < 0.25 && exposed_up > 0.005 {
+        let flat = smoothstep(0.50, 0.90, facing.y);
         let wind_dir = weather_wind_dir();
         let wind_perp = vec2(-wind_dir.y, wind_dir.x);
         let along = dot(at.xz, wind_dir);
         let across = dot(at.xz, wind_perp);
         let streak = rain_noise(vec2(along * 0.22, across * 1.15));
-        let dust_mask = exposed * flat * smoothstep(0.15, 0.95, dust) * (0.22 + 0.30 * streak) * (1.0 - wet * 3.0);
-        let sand_albedo = vec3(0.42, 0.30, 0.17);
-        out.base = mix(out.base, sand_albedo, dust_mask * 0.55);
-        out.roughness = mix(out.roughness, max(out.roughness, 0.82), dust_mask * 0.5);
+        let grain = rain_noise(at.xz * 4.5 + at.y * 2.0);
+        let dry_share = clamp(1.0 - wet * 3.5, 0.0, 1.0) * (1.0 - smoothstep(0.05, 0.25, snow_cover));
+        let dust_mask = exposed_up * flat * smoothstep(0.10, 0.90, dust)
+            * (0.28 + 0.36 * streak + 0.14 * grain) * dry_share;
+        let sand_albedo = vec3(0.48, 0.35, 0.20);
+        out.base = mix(out.base, sand_albedo, clamp(dust_mask * 0.58, 0.0, 0.62));
+        out.roughness = mix(out.roughness, max(out.roughness, 0.88), clamp(dust_mask * 0.72, 0.0, 0.75));
+        out.metalness = mix(out.metalness, out.metalness * 0.55, clamp(dust_mask * 0.60, 0.0, 0.60));
     }
 
     // 2. Rain wetting: porous absorption/saturation, specular film, sloped runoff rivulets, and puddles.
@@ -132,9 +149,24 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         out.roughness = mix(out.roughness, min(out.roughness, 0.10 + 0.22 * out.roughness), film);
         out.normal = normalize(mix(out.normal, facing, 0.45 * film));
 
-        // Overland runoff rivulets streaming downhill on sloped rocks, roofs, and walls.
-        let sloped = smoothstep(0.20, 0.42, facing.y) * (1.0 - smoothstep(0.88, 0.97, facing.y));
-        let runoff_drive = max(falling, max(0.0, eff_wet - 0.42) * 1.4) * (1.0 - smoothstep(0.15, 0.6, ice_cover));
+        // Wind-driven vertical rain streaks on exposed windward walls (never on ceilings/undersides).
+        if windward_wall > 0.05 && falling > 0.05 && detail >= 1.0 {
+            let wall_across = dot(at.xz, vec2(-facing.z, facing.x));
+            let w_streak = rain_noise(vec2(wall_across * 6.5, at.y * 1.15 + clock * 1.6));
+            let drip = exposed * windward_wall * falling
+                * smoothstep(0.58, 0.84, w_streak)
+                * (1.0 - smoothstep(0.03, 0.18, footprint));
+            if drip > 0.01 {
+                out.base = mix(out.base, 0.76 * soaked, drip * 0.45);
+                out.roughness = mix(out.roughness, 0.08, drip * 0.72);
+            }
+        }
+
+        // Overland runoff rivulets streaming downhill on sloped stone ramps, rocks, and roofs.
+        // Covers 10..55 deg slopes cleanly, giving full strength across a 16 deg ramp (facing.y = 0.961).
+        let sloped = smoothstep(0.35, 0.78, facing.y) * (1.0 - smoothstep(0.972, 0.992, facing.y));
+        let runoff_drive = max(falling, max(0.0, eff_wet - 0.35) * 1.35)
+            * (1.0 - smoothstep(0.15, 0.55, ice_cover));
         if sloped > 0.01 && runoff_drive > 0.02 && detail >= 1.0 {
             let down_raw = vec3(0.0, -1.0, 0.0) - facing * (-facing.y);
             let down_len = length(down_raw);
@@ -143,112 +175,154 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                 let across = normalize(cross(facing, down));
                 let s_along = dot(at, down);
                 let s_across = dot(at, across);
-                let wobble = 0.22 * sin(s_along * 3.1 + rain_noise(vec2(s_across * 2.5, s_along * 0.8)) * 5.0);
-                let speed = (0.65 + 1.35 * down_len) * (0.45 + 0.85 * runoff_drive);
-                let ch1 = rain_noise(vec2((s_across + wobble) * 5.5, s_along * 1.15 - clock * speed));
-                let ch2 = rain_noise(vec2((s_across - wobble * 0.6) * 11.0 + 13.0, s_along * 2.2 - clock * speed * 1.35));
-                let rivulet = caught * sloped * runoff_drive
-                    * smoothstep(0.56, 0.80, 0.65 * ch1 + 0.35 * ch2)
-                    * (1.0 - smoothstep(0.03, 0.16, footprint));
+                let warp = 0.18 * sin(s_along * 2.6 + rain_noise(vec2(s_across * 2.2, s_along * 0.7)) * 5.5);
+                let speed = (0.75 + 1.45 * down_len) * (0.48 + 0.88 * runoff_drive);
+                let lane = (s_across + warp) * 3.8 + 0.35 * rain_noise(vec2(s_across * 1.8, s_along * 0.45));
+                let lane_f = fract(lane);
+                let braid = smoothstep(0.60, 0.92, 1.0 - abs(2.0 * lane_f - 1.0));
+                let pulse = rain_noise(vec2((s_across + warp) * 4.5, s_along * 2.6 - clock * speed * 1.9));
+                let fine = rain_noise(vec2((s_across - warp * 0.5) * 7.8 + 11.0, s_along * 1.6 - clock * speed * 1.4));
+                let rivulet_raw = max(braid * (0.55 + 0.45 * pulse), smoothstep(0.60, 0.84, fine) * 0.75);
+                let rivulet = caught * sloped * runoff_drive * rivulet_raw
+                    * (1.0 - smoothstep(0.04, 0.22, footprint));
                 if rivulet > 0.01 {
-                    let ridge = (ch2 - 0.5) * 0.28 * rivulet;
-                    out.base = mix(out.base, 0.72 * soaked, rivulet * 0.5);
-                    out.roughness = mix(out.roughness, 0.055, rivulet * 0.88);
-                    out.normal = normalize(out.normal + across * ridge);
+                    let cross_ridge = (lane_f - 0.5) * 0.55;
+                    let flow_ripple = (pulse - 0.5) * 0.30;
+                    out.base = mix(out.base, 0.58 * soaked, rivulet * 0.68);
+                    out.roughness = mix(out.roughness, 0.032, rivulet * 0.94);
+                    out.normal = normalize(out.normal + (across * cross_ridge + down * flow_ripple) * rivulet);
                 }
             }
         }
 
-        // Standing puddles in level or hollow ground.
-        let level = smoothstep(0.968, 0.994, facing.y);
+        // Standing puddles in level or hollow upward-facing ground.
+        let level = smoothstep(0.976, 0.995, facing.y);
         if reach.stands && level > 0.0 {
-            let stood = mix(-0.15, 0.44, smoothstep(0.28, 1.0, eff_wet))
+            let stood = mix(-0.12, 0.52, smoothstep(0.22, 0.95, eff_wet))
                 + clamp(9.0 * reach.hollow, -0.4, 0.52);
-            pool = caught * level * smoothstep(0.0, 0.055, stood - pattern);
+            pool = caught * top_up * level * smoothstep(0.0, 0.055, stood - pattern);
             if pool > 0.0 {
                 let rings = rain_rings(at.xz, footprint);
-                out.base = mix(out.base, 0.55 * soaked, pool);
+                out.base = mix(out.base, 0.52 * soaked, pool);
                 out.roughness = mix(out.roughness, min(out.roughness, 0.035 + rings.z), pool);
                 out.normal = normalize(mix(out.normal, normalize(vec3(-rings.x, 1.0, -rings.y)), pool));
             }
         }
     }
 
-    // 3. Puddle freezing & cold surface hoarfrost / rime glaze.
-    if ice_cover > 0.01 || (temp < 1.0 && wet > 0.05) {
+    // 3. Puddle freezing & cold surface hoarfrost / rime glaze (upward surfaces only).
+    if exposed_up > 0.005 && (ice_cover > 0.05 || (temp < 1.0 && wet > 0.05)) {
         let cold = clamp((1.0 - temp) / 6.0, 0.0, 1.0);
-        // Frozen puddles freeze from shallow rims inward with crystalline fractures.
-        if pool > 0.01 && ice_cover > 0.01 {
-            let rim_bias = (1.0 - pool) * 0.26;
-            let puddle_ice = smoothstep(0.06, 0.58, ice_cover + rim_bias);
-            let vor = weather_voronoi(at.xz * 3.8 + vec2(pattern * 0.4));
-            let crack = (1.0 - smoothstep(0.0, 0.055, vor.x)) * (1.0 - smoothstep(0.04, 0.22, footprint));
-            let rim_frost = smoothstep(0.0, 0.35, puddle_ice) * (1.0 - smoothstep(0.35, 0.85, puddle_ice));
-            let melt_sheen = melt * smoothstep(0.15, 0.85, pattern);
-            let ice_tint = mix(vec3(0.18, 0.26, 0.34), vec3(0.68, 0.78, 0.88), clamp(crack * 0.75 + rim_frost * 0.55, 0.0, 1.0));
-            let blend_ice = pool * puddle_ice * (1.0 - 0.55 * melt_sheen);
-            out.base = mix(out.base, ice_tint, blend_ice * 0.72);
-            out.roughness = mix(out.roughness, mix(0.09, 0.34, clamp(crack + rim_frost * 0.6, 0.0, 1.0)), blend_ice);
-            let micro = vec2(rain_noise(at.xz * 18.0) - 0.5, rain_noise(at.zx * 18.0 + 9.0) - 0.5) * 0.07;
-            out.normal = normalize(mix(out.normal, normalize(vec3(micro.x, 1.0, micro.y)), blend_ice));
+        let thaw_open = smoothstep(0.05, 0.45, melt);
+        // Freeze flat puddles into frosted/translucent ice sheets that visibly thaw back into glossy dark pools.
+        if pool > 0.02 && ice_cover > 0.05 {
+            let rim_bias = (1.0 - pool) * 0.28;
+            let puddle_ice = smoothstep(0.05, 0.52, ice_cover + rim_bias);
+            let vor = weather_voronoi(at.xz * 4.2 + vec2(pattern * 0.35));
+            let detail_fade = 1.0 - smoothstep(0.03, 0.22, footprint);
+            let crack = (1.0 - smoothstep(0.0, 0.065, vor.x)) * detail_fade;
+            let rim_frost = smoothstep(0.0, 0.40, puddle_ice) * (1.0 - smoothstep(0.40, 0.92, puddle_ice))
+                + (1.0 - smoothstep(0.02, 0.35, pool)) * 0.55;
+            let crystal_grain = rain_noise(at.xz * 22.0 + vec2(3.7, 8.1));
+            // Active melt opens dark glossy meltwater pools across the frozen sheet.
+            let thaw_pool = thaw_open * smoothstep(0.10, 0.72, pattern + 0.25 * melt);
+            let blend_ice = pool * puddle_ice * (1.0 - 0.88 * thaw_pool);
+            let ice_tint = mix(
+                vec3(0.44, 0.56, 0.66),
+                vec3(0.80, 0.88, 0.95),
+                clamp(crack * 0.85 + rim_frost * 0.60 + (vor.y - 0.5) * 0.16, 0.0, 1.0),
+            );
+            let frosty_rough = mix(0.26, 0.42, clamp(crack * 0.65 + rim_frost * 0.50 + crystal_grain * 0.45, 0.0, 1.0));
+            let ice_rough = mix(frosty_rough, 0.11, thaw_open * 0.65);
+            out.base = mix(out.base, ice_tint, blend_ice * 0.82);
+            out.roughness = mix(out.roughness, ice_rough, blend_ice);
+            let micro_n = vec2(
+                rain_noise(at.xz * 20.0) - 0.5,
+                rain_noise(at.zx * 20.0 + 9.0) - 0.5,
+            ) * (0.10 + 0.18 * crack) * detail_fade;
+            out.normal = normalize(mix(out.normal, normalize(vec3(micro_n.x, 1.0, micro_n.y)), blend_ice));
             out.ice = blend_ice;
         }
-        // Subtle hoarfrost on exposed cold surfaces (grass/stone/wood rims).
-        let frost_strength = exposed * smoothstep(0.35, 0.9, facing.y) * max(ice_cover * 0.65, cold * wet * 0.6) * (1.0 - melt * 0.8);
-        if frost_strength > 0.02 && snow_cover < 0.85 {
-            let crystal = rain_noise(at.xz * 9.5 + at.y * 4.0);
-            let frost = frost_strength * smoothstep(0.35, 0.85, crystal) * (1.0 - pool);
-            out.base = mix(out.base, vec3(0.76, 0.83, 0.90), frost * 0.52);
-            out.roughness = mix(out.roughness, 0.38, frost * 0.5);
-            out.ice = max(out.ice, frost * 0.5);
+        // Crisp crystalline hoarfrost rim on cold exposed stone, wood, and ground (melts away above 0 C).
+        let frost_drive = max(smoothstep(0.05, 0.75, ice_cover) * 0.82, cold * wet * 0.55) * (1.0 - thaw_open * 0.92);
+        let frost_strength = exposed_up * smoothstep(0.28, 0.85, facing.y) * frost_drive;
+        if frost_strength > 0.02 && snow_cover < 0.82 {
+            let crystal = rain_noise(at.xz * 13.5 + at.y * 5.0);
+            let cluster = rain_noise(at.xz * 2.6 + at.y * 1.5);
+            let puddle_rim = smoothstep(0.0, 0.08, pool) * (1.0 - smoothstep(0.08, 0.38, pool));
+            let frost = frost_strength
+                * clamp(smoothstep(0.32, 0.82, 0.55 * crystal + 0.45 * cluster) + puddle_rim * 0.65, 0.0, 1.0)
+                * (1.0 - pool * 0.85);
+            out.base = mix(out.base, vec3(0.78, 0.85, 0.93), frost * 0.62);
+            out.roughness = mix(out.roughness, 0.38, frost * 0.60);
+            out.ice = max(out.ice, frost * 0.65);
         }
     }
 
-    // 4. Snow accumulation: shelter-masked, slope-shedding, wind-sculpted drifts & sastrugi ridges, slushy melt.
-    if snow_cover > 0.005 && exposed > 0.005 {
+    // 4. Snow accumulation: shelter-masked, steep-cliff shedding, windward drifts & sastrugi ripples, slushy melt.
+    if snow_cover > 0.005 && exposed_up > 0.005 {
         let wind_dir = weather_wind_dir();
         let wind_perp = vec2(-wind_dir.y, wind_dir.x);
         let along = dot(at.xz, wind_dir);
         let across = dot(at.xz, wind_perp);
         let wind_speed = length(shadows.weather_wind.xy);
         let wind_sculpt = clamp(wind_speed / 12.0, 0.0, 1.0);
+        // Slow micro-creep along wind travel for surface sastrugi ripples while macro drifts stay anchored.
+        let travel_along = dot(shadows.weather_wind.zw, wind_dir) * 0.008;
 
-        // Wind-aligned macro drift mounds & elongated sastrugi ridges.
+        // Wind-aligned macro drift mounds & sculpted sastrugi ripples.
         let drift_macro = rain_noise(vec2(along * 0.09, across * 0.24) + vec2(3.1, 7.4));
-        let sastrugi = rain_noise(vec2(along * 0.38, across * 1.25) + vec2(drift_macro * 1.4, -drift_macro * 0.8));
+        let ripple_phase = vec2(along * 0.42 - travel_along, across * 1.45)
+            + vec2(drift_macro * 1.35, -drift_macro * 0.75);
+        let sastrugi = rain_noise(ripple_phase);
+        let fine_ripple = rain_noise(ripple_phase * 2.4 + vec2(11.3, 5.7));
         let fine_pack = rain_noise(at.xz * 3.4 + at.y * 2.1);
 
-        // Upward surfaces catch snow; cliffs shed it. Leeward slopes and hollows drift deeper.
-        let upward = smoothstep(0.36, 0.84, facing.y);
-        let leeward = -dot(facing.xz, wind_dir) * (0.28 * wind_sculpt);
-        let hollow_drift = clamp(6.0 * reach.hollow, -0.22, 0.42);
-        let drift_height = 0.52 * drift_macro + 0.30 * sastrugi + 0.18 * fine_pack + leeward + hollow_drift;
+        // Steep faces (facing.y < 0.45) shed snow naturally so cliff rock & stone faces poke out dramatically.
+        let upward = smoothstep(0.45, 0.80, facing.y);
+        // Windward faces (facing into incoming wind, i.e. -dot(facing.xz, wind_dir) > 0) and hollows bank deeper.
+        let windward = -dot(facing.xz, wind_dir) * (0.30 * wind_sculpt);
+        let hollow_drift = clamp(7.0 * reach.hollow, -0.18, 0.45);
+        let drift_height = 0.50 * drift_macro + 0.32 * sastrugi + 0.18 * fine_pack + windward + hollow_drift;
 
-        // Progressive threshold: thin snow collects in hollows & leeward crevices first, then blankets all.
-        let melt_patch = melt * (0.35 + 0.30 * (1.0 - drift_macro));
+        // Crisp sheltered edge around roofs and eaves; warm melt recedes snow into patchy slush.
+        let snow_open = smoothstep(0.10, 0.76, exposed);
+        let melt_patch = melt * (0.14 + 0.16 * (1.0 - drift_macro));
         let threshold = mix(0.92, -0.18, snow_cover) + melt_patch;
-        let snow_depth = exposed * upward * smoothstep(threshold - 0.16, threshold + 0.22, drift_height);
+        let snow_depth = snow_open * upward * smoothstep(threshold - 0.16, threshold + 0.20, drift_height);
 
         if snow_depth > 0.005 {
-            // Active melt leaves a wet dark slush collar at receding snow margins.
-            let slush = melt * snow_depth * (1.0 - smoothstep(0.18, 0.65, snow_depth));
-            let fresh_snow = vec3(0.84, 0.88, 0.94);
-            let slush_col = vec3(0.36, 0.42, 0.49);
-            let snow_col = mix(fresh_snow, slush_col, slush * 0.72);
+            // Active melt turns receding snow margins and thawed patches into dark-grey glossy wet slush.
+            let melt_active = smoothstep(0.05, 0.35, melt);
+            let margin = 1.0 - smoothstep(0.20, 0.85, snow_depth);
+            let slush = melt_active * clamp(0.32 + 0.68 * margin, 0.0, 1.0);
+            let crest = smoothstep(0.25, 0.80, 0.65 * sastrugi + 0.35 * drift_macro);
+            let fresh_snow = mix(vec3(0.80, 0.85, 0.93), vec3(0.87, 0.90, 0.95), crest);
+            let slush_col = vec3(0.30, 0.35, 0.41);
+            let snow_col = mix(fresh_snow, slush_col, slush * 0.78);
 
-            // Soften underlying bumpy normals under thick snow and add wind-carved sastrugi ripple normals.
-            let d_eps = 0.22;
-            let s_dx = rain_noise(vec2((along + d_eps) * 0.38, across * 1.25) + vec2(drift_macro * 1.4, -drift_macro * 0.8)) - sastrugi;
-            let s_dz = rain_noise(vec2(along * 0.38, (across + d_eps) * 1.25) + vec2(drift_macro * 1.4, -drift_macro * 0.8)) - sastrugi;
-            let ripple_amp = (0.14 + 0.24 * wind_sculpt) * snow_depth * (1.0 - smoothstep(0.06, 0.35, footprint));
-            let wind_n = vec3(wind_dir.x * s_dx + wind_perp.x * s_dz, 0.0, wind_dir.y * s_dx + wind_perp.y * s_dz) * (-ripple_amp);
-            let pillow_n = normalize(mix(out.normal, facing, 0.75 * snow_depth) + wind_n);
+            // Soften underlying bumpy normals under pillowy snow and add wind-carved sastrugi micro-normals.
+            let d_eps = 0.18;
+            let r_dx = rain_noise(ripple_phase + vec2(d_eps * 0.42, 0.0)) - sastrugi;
+            let r_dz = rain_noise(ripple_phase + vec2(0.0, d_eps * 1.45)) - sastrugi;
+            let f_dx = rain_noise((ripple_phase + vec2(d_eps * 0.42, 0.0)) * 2.4 + vec2(11.3, 5.7)) - fine_ripple;
+            let f_dz = rain_noise((ripple_phase + vec2(0.0, d_eps * 1.45)) * 2.4 + vec2(11.3, 5.7)) - fine_ripple;
+            let g_along = r_dx * 1.2 + f_dx * 0.45;
+            let g_across = r_dz * 1.4 + f_dz * 0.50;
+            let ripple_amp = (0.18 + 0.30 * wind_sculpt) * snow_depth
+                * (1.0 - smoothstep(0.05, 0.32, footprint));
+            let wind_n = vec3(
+                wind_dir.x * g_along + wind_perp.x * g_across,
+                0.0,
+                wind_dir.y * g_along + wind_perp.y * g_across,
+            ) * (-ripple_amp);
+            let pillow_n = normalize(mix(out.normal, facing, 0.78 * snow_depth) + wind_n);
 
             out.base = mix(out.base, snow_col, snow_depth);
             out.metalness = mix(out.metalness, 0.0, snow_depth);
-            out.roughness = mix(out.roughness, mix(0.62, 0.26, slush), snow_depth);
+            out.roughness = mix(out.roughness, mix(0.64, 0.18, slush), snow_depth);
             out.normal = normalize(mix(out.normal, pillow_n, snow_depth));
-            out.snow = snow_depth * (1.0 - 0.7 * slush);
+            out.snow = snow_depth * (1.0 - 0.85 * slush);
         }
     }
 

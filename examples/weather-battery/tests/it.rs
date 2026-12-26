@@ -8,7 +8,7 @@ use weather_battery::{
 
 #[test]
 fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Result {
-    // Mode 4 (Rain): open-sky fire douses while shed fire survives.
+    // Mode 4 (Rain): open-sky fire quenches rapidly within 1.5 s while shed fire survives.
     let mut rain = game().test_in(Battery {
         mode: 4,
         ..Battery::default()
@@ -16,7 +16,7 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
     let level = rain.level3d();
     assert!(!level.open_sky(FIRES[0]), "shed fire must be sheltered");
     assert!(level.open_sky(FIRES[1]), "yard fire must be open to sky");
-    rain.step_for(seconds(5))?;
+    rain.step_for(seconds(1.5))?;
     let heats = rain.run(|fires: Query<'_, (&Transform3d, &Fire)>| {
         let mut out: Vec<_> = fires
             .iter()
@@ -26,26 +26,59 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         out.into_iter().map(|(_, h)| h).collect::<Vec<_>>()
     })?;
     assert_eq!(heats[0], Num::ONE, "sheltered shed fire must stay burning");
-    assert!(heats[1] < Num::ONE, "open-sky rain must douse yard fire");
+    assert_eq!(
+        heats[1],
+        Num::ZERO,
+        "open-sky rain must rapidly quench yard fire within 1.5 s"
+    );
 
-    // Mode 2 (Wind/Sand): windsock lifts strongly in gale.
+    // Mode 2 (Wind/Sand): windsock extends strongly horizontally downwind in gale.
     let mut wind = game().test_in(Battery {
         mode: 2,
         ..Battery::default()
     })?;
     wind.step_for(seconds(1))?;
-    let strain = wind.run(|socks: Query<'_, &WindSock>| socks.iter().next().unwrap().strain)?;
+    let (strain, mouth_tip_y_delta) = wind.run(|socks: Query<'_, (&Transform3d, &WindSock)>| {
+        let mut segs: Vec<_> = socks
+            .iter()
+            .map(|(at, s)| (s.segment, s.strain, at.rotation.rotate(Vec3::UP)))
+            .collect();
+        segs.sort_by_key(|(idx, _, _)| *idx);
+        let strain = segs[0].1;
+        let count = i32::try_from(segs.len()).expect("segment count fits");
+        let avg_y = segs
+            .iter()
+            .map(|(_, _, dir)| dir.y.abs())
+            .fold(Num::ZERO, |a, b| a + b)
+            / Num::from(count);
+        (strain, avg_y)
+    })?;
     assert!(strain > num(0.7), "windsock should extend in windstorm");
+    assert!(
+        mouth_tip_y_delta < num(0.35),
+        "windsock segments should extend horizontally in gale, got |y|={mouth_tip_y_delta:?}"
+    );
 
-    // Mode 5 (Thunderstorm): scripted lightning fires deterministically at 0.4 s.
+    // Mode 5 (Thunderstorm): scripted bolts fire deterministically over the lake & recur in 3 s.
     let mut thunder = game().test_in(Battery {
         mode: 5,
         ..Battery::default()
     })?;
-    thunder.step_for(seconds(0.45))?;
+    thunder.step_for(seconds(0.30))?;
+    let early = thunder
+        .resource::<Weather>()?
+        .lightning_now()
+        .expect("early scripted lightning should be active at 0.30 s");
+    assert!(early.is_ground, "scripted bolt must be cloud-to-ground");
+    thunder.step_for(seconds(0.45))?; // 0.75 s
     assert!(
         thunder.resource::<Weather>()?.lightning_now().is_some(),
-        "thunderstorm should have active scripted lightning"
+        "second scripted lightning bolt should be active at 0.75 s"
+    );
+    thunder.step_for(seconds(0.95))?; // 1.70 s
+    assert!(
+        thunder.resource::<Weather>()?.lightning_now().is_some(),
+        "recurring scripted lightning bolt should fire mid-clip"
     );
 
     // Mode 7 (Freeze/Melt): lake shallows freeze while river rapids stay open at partial freeze.
@@ -73,15 +106,78 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         w.surface_ice_at(river_mid),
     );
 
-    // Mode 8 (Transitions): sweeps all states smoothly and ends back in clear weather.
+    // Mode 8 (Transitions): sweeps all states smoothly over 20 s and returns cleanly to Clear.
     let mut trans = game_with_detail(WeatherDetail::Low).test_in(Battery {
         mode: 8,
         ..Battery::default()
     })?;
-    trans.step_for(seconds(19))?;
+    trans.step_for(seconds(2.0))?;
+    let clear_start = trans.resource::<Weather>()?;
+    assert_eq!(clear_start.fog_now(), 0);
+    assert_eq!(clear_start.rain_now(), 0);
+    assert_eq!(clear_start.snow_now(), 0);
+    assert_eq!(clear_start.cover_now(), 0);
+
+    trans.step_for(seconds(4.0))?; // 6.0 s: peak storm rain & wetness
+    let storm_mid = trans.resource::<Weather>()?;
+    assert!(
+        storm_mid.rain_now() > 20,
+        "mode 8 should reach heavy rain, got {:?}",
+        storm_mid.rain_now()
+    );
+    assert!(
+        storm_mid.wetness_now() > Num::ZERO,
+        "mode 8 should wet ground, got {:?}",
+        storm_mid.wetness_now()
+    );
+
+    trans.step_for(seconds(5.0))?; // 11.0 s: sub-zero snow & shoreline ice
+    let snow_mid = trans.resource::<Weather>()?;
+    assert!(
+        snow_mid.snow_now() > 20,
+        "mode 8 should transition to snow, got {:?}",
+        snow_mid.snow_now()
+    );
+    assert!(
+        snow_mid.temperature_now() < Num::ZERO
+            && snow_mid.snow_cover_now() > Num::ZERO
+            && snow_mid.ice_now() > Num::ZERO,
+        "mode 8 should freeze and accumulate snow/ice, got temp={:?} snow={:?} ice={:?}",
+        snow_mid.temperature_now(),
+        snow_mid.snow_cover_now(),
+        snow_mid.ice_now()
+    );
+
+    trans.step_for(seconds(3.5))?; // 14.5 s: warm active thaw
+    let thaw_mid = trans.resource::<Weather>()?;
+    assert!(
+        thaw_mid.temperature_now() > Num::ZERO && thaw_mid.snow_now() == 0,
+        "mode 8 should warm into thaw, got temp={:?} snow={:?}",
+        thaw_mid.temperature_now(),
+        thaw_mid.snow_now()
+    );
+
+    trans.step_for(seconds(5.0))?; // 19.5 s: full recovery back to crisp Clear
     let final_w = trans.resource::<Weather>()?;
-    assert_eq!(final_w.rain_now(), 0);
-    assert_eq!(final_w.snow_now(), 0);
-    assert!(final_w.cover_now() < num(0.15));
+    assert_eq!(
+        final_w.fog_now(),
+        0,
+        "mode 8 must clear fog by end of cycle"
+    );
+    assert_eq!(
+        final_w.rain_now(),
+        0,
+        "mode 8 must clear rain by end of cycle"
+    );
+    assert_eq!(
+        final_w.snow_now(),
+        0,
+        "mode 8 must clear snow by end of cycle"
+    );
+    assert_eq!(
+        final_w.cover_now(),
+        0,
+        "mode 8 must clear clouds by end of cycle"
+    );
     Ok(())
 }

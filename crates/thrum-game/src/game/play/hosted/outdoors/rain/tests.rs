@@ -192,3 +192,163 @@ fn drops_go_with_the_wind_and_the_nearest_lamps_light_them() {
     let step = (falls.boxes[1][0] - on.boxes[1][0]).rem_euclid(26.0);
     assert!((step - 1.0).abs() < 1e-3, "{step}");
 }
+
+const TICK0: (SourceTick, f32) = (
+    SourceTick {
+        epoch: 0,
+        tick: 0,
+        timeline: 0,
+    },
+    0.0,
+);
+
+fn look_view() -> SyntheticView {
+    SyntheticView::perspective(
+        [0.0, 1.7, -8.0],
+        [0.0, 1.4, 8.0],
+        [0.0, 1.0, 0.0],
+        58.0_f32.to_radians(),
+        16.0 / 9.0,
+        0.1,
+        500.0,
+    )
+    .expect("view")
+}
+
+#[test]
+fn blizzard_snow_dust_and_gale_rain_keep_shelter_lean_steep_while_flakes_blow_sideways() {
+    let view = look_view();
+    let tick = TICK0;
+
+    // Blizzard: shelter lean stays steep (<= 0.28, >= 74 deg) while snow velocity stays wind-driven.
+    let blizzard = yard(
+        Weather::blizzard()
+            .snow(36)
+            .wind(vec3(18, 0, 5))
+            .snow_cover(0.92),
+    );
+    let (rains, _) = prepare(&blizzard);
+    let seen = rains.over(&blizzard, tick, &view).expect("blizzard view");
+    let shown = seen.rain().expect("blizzard rain state");
+    let snow_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
+    assert!(
+        snow_lean <= SNOW_MAX_LEAN + 1e-4 && snow_lean > 0.2,
+        "snow shelter lean should clamp cleanly at {SNOW_MAX_LEAN}, got {snow_lean}"
+    );
+    let falls = rains
+        .shared
+        .lock()
+        .expect("lock")
+        .expect("blizzard uniform");
+    assert!(
+        falls.snow_goes[0] > 14.0 && falls.snow_goes[1] < -1.0,
+        "snowflakes must stay wind-driven: {:?}",
+        falls.snow_goes
+    );
+    let active = gpu::active_draws(&falls);
+    assert!(
+        active.has(gpu::FLAG_SNOW) && active.has(gpu::FLAG_SPINDRIFT) && active.has(gpu::FLAG_VEIL),
+        "blizzard must draw snow, spindrift, and veil"
+    );
+
+    // Dust storm: shelter lean stays <= 0.25 (>= 76 deg).
+    let dust = yard(Weather::dust_storm().wind(vec3(19, 0, 5)));
+    let (rains, _) = prepare(&dust);
+    let seen = rains.over(&dust, tick, &view).expect("dust view");
+    let shown = seen.rain().expect("dust rain state");
+    let dust_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
+    assert!(
+        dust_lean <= DUST_MAX_LEAN + 1e-4 && dust_lean > 0.2,
+        "dust shelter lean should clamp cleanly at {DUST_MAX_LEAN}, got {dust_lean}"
+    );
+    let falls = rains.shared.lock().expect("lock").expect("dust uniform");
+    assert!(gpu::active_draws(&falls).has(gpu::FLAG_SAND));
+
+    // Gale rainstorm: shelter lean stays <= 0.55 (>= 61 deg) while rain velocity stays wind-driven.
+    let gale = yard(Weather::storm().rain(36).wind(vec3(24, 0, 8)));
+    let (rains, _) = prepare(&gale);
+    let seen = rains.over(&gale, tick, &view).expect("gale view");
+    let shown = seen.rain().expect("gale rain state");
+    let rain_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
+    assert!(
+        rain_lean <= RAIN_MAX_LEAN + 1e-4 && rain_lean > 0.5,
+        "rain shelter lean should clamp cleanly at {RAIN_MAX_LEAN}, got {rain_lean}"
+    );
+    let falls = rains.shared.lock().expect("lock").expect("gale uniform");
+    assert!(
+        falls.goes[0] > 9.0,
+        "rain velocity stays wind-driven: {:?}",
+        falls.goes
+    );
+}
+
+#[test]
+fn shelter_stays_active_for_settled_snow_wetness_and_dust_but_off_when_clear_and_dry() {
+    let view = look_view();
+    let tick = TICK0;
+
+    // Clear dry weather: no shelter map, nothing attached.
+    for preset in [Weather::clear(), Weather::fair()] {
+        let game = yard(preset);
+        let (rains, _) = prepare(&game);
+        let seen = rains.over(&game, tick, &view).expect("clear view");
+        assert!(seen.rain().is_none(), "dry clear weather stays off");
+        assert!(!drawn(&rains), "drawer stays unattached when clear and dry");
+    }
+
+    // Settled snow, lingering wetness, and calm dust keep shelter_active true.
+    for weather in [
+        Weather::clear().wind(vec3(0, 0, 0)).snow_cover(0.88),
+        Weather::clear().wind(vec3(0, 0, 0)).wetness(0.5),
+        Weather::clear().wind(vec3(0, 0, 0)).dust(0.25),
+    ] {
+        let game = yard(weather);
+        let (rains, _) = prepare(&game);
+        let seen = rains
+            .over(&game, tick, &view)
+            .expect("surface weather view");
+        let shown = seen.rain().expect("surface weather activates shelter");
+        assert!(
+            shown.shelter_active,
+            "shelter_active must stay true for settled surface weather"
+        );
+    }
+}
+
+#[test]
+fn lightning_bolt_and_surface_flash_fire_in_lockstep_from_frame_zero() {
+    let view = look_view();
+    let tick = TICK0;
+    let mut storm = Weather::storm().rain(28).wetness(0.9);
+    storm.strike_lightning(vec3(4, 0, 32));
+    let mut game = yard(storm);
+    let (rains, _) = prepare(&game);
+    assert!(
+        drawn(&rains),
+        "frame-0 lightning must attach drawer upfront"
+    );
+
+    let seen = rains.over(&game, tick, &view).expect("strike view");
+    let shown = seen.rain().expect("strike rain");
+    let falls = rains.shared.lock().expect("lock").expect("strike uniform");
+    let active = gpu::active_draws(&falls);
+    assert!(shown.flash[3] > BOLT_MIN_INTENSITY);
+    assert_eq!(falls.bolt, shown.flash);
+    assert_eq!(falls.bolt_meta[1], 1);
+    assert!(active.has(gpu::FLAG_BOLT) && active.has(gpu::FLAG_VEIL));
+
+    // Once the strike ends, both Rain::flash and FLAG_BOLT turn off together.
+    game.step_for(seconds(0.5)).expect("step past strike");
+    let seen = rains.over(&game, tick, &view).expect("post-strike view");
+    let shown = seen.rain().expect("post-strike rain");
+    let falls = rains
+        .shared
+        .lock()
+        .expect("lock")
+        .expect("post-strike uniform");
+    let active = gpu::active_draws(&falls);
+    assert_eq!(shown.flash[3], 0.0);
+    assert_eq!(falls.bolt[3], 0.0);
+    assert_eq!(falls.bolt_meta[1], 0);
+    assert!(!active.has(gpu::FLAG_BOLT));
+}

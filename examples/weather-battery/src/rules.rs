@@ -42,6 +42,15 @@ pub struct Fire {
     pub heat: Num,
 }
 
+/// A pale rising wisp of steam or smoke drifting off a rain-quenched campfire.
+#[derive(Component)]
+pub struct SteamWisp {
+    /// Staggered phase slot `0..3` along the rising plume.
+    pub slot: u32,
+    /// Visibility/size factor from `0` (hidden) to `1` (active plume).
+    pub active: Num,
+}
+
 /// A street or porch lamp.
 #[derive(Component)]
 pub struct Lamp;
@@ -50,18 +59,24 @@ pub struct Lamp;
 #[derive(Component)]
 pub struct RiverLeaf;
 
-/// A windsock banner reacting to `weather.wind_at`.
+/// One articulated segment of the orange-and-white striped windsock reacting to `weather.wind_at`.
 #[derive(Component)]
 pub struct WindSock {
     /// Normalized wind deflection `0..=1`.
     pub strain: Num,
+    /// Segment index from wide mast mouth (`0`) to tapered downwind tail (`3`).
+    pub segment: u32,
 }
 
 /// Sheltered fire inside the shed and exposed fire in the open yard.
 pub const FIRES: [Vec3; 2] = [Vec3::lit(-7.4, 1.02, -5.0), Vec3::lit(0.8, 0.88, -4.6)];
 
-/// Sculpted valley height: gentle southward slope toward a lake amphitheatre, with flanking ridges
-/// and shallow micro-hollows for rain puddles and wind-drifted snow.
+/// Swivel pivot at the top of the windsock mast beside the shed.
+pub const WINDSOCK_PIVOT: Vec3 = Vec3::lit(-3.8, 4.02, -7.8);
+
+/// Sculpted valley height: gentle southward slope toward a lake amphitheatre, with flanking ridges,
+/// a natural downhill grade beneath the stone runoff ramp, and shallow micro-hollows for puddles
+/// and wind-drifted snow.
 pub fn height(x: Num, z: Num) -> Num {
     let valley_z = (num(22.0) - z).max(Num::ZERO);
     let fall = valley_z / 38;
@@ -73,7 +88,13 @@ pub fn height(x: Num, z: Num) -> Num {
     let south_rise = dz_south * dz_south / 130;
     let wave = |at: Num, period: f32| Angle::turns(at / num(period)).sin();
     let hollows = wave(x + z / 3, 7.5) * wave(z - x / 4, 9.0) * num(0.045);
-    fall + east_rise + west_rise + south_rise + hollows
+    // Gentle downhill drainage apron beneath the stone runoff ramp (x ~ -2.6, z > 0.2)
+    // so the sloped stone face extends cleanly toward the lake while staying above lake level (0 m).
+    let ramp_x = (Num::ONE - (x + num(2.6)).abs() / num(3.4)).clamp(Num::ZERO, Num::ONE);
+    let ramp_in = ((z - num(0.2)) / num(1.6)).clamp(Num::ZERO, Num::ONE);
+    let ramp_out = ((num(17.0) - z) / num(11.0)).clamp(Num::ZERO, Num::ONE);
+    let ramp_grade = ramp_x * ramp_in * ramp_out * num(0.32);
+    fall - ramp_grade + east_rise + west_rise + south_rise + hollows
 }
 
 /// The valley's terrain with grass meadow, sandy beach shore, and steep rocky cliffs.
@@ -93,41 +114,51 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
     *weather = match place.mode {
         1 => Weather::overcast(),
         2 => match place.phase {
-            0 => Weather::dust_storm().wind(vec3(19, 0, 5)),
-            _ => Weather::windy().wind(vec3(17, 0, 4)).dust(0.45),
+            0 => Weather::dust_storm().wind(vec3(18, 0, 4)),
+            _ => Weather::windy().wind(vec3(16, 0, 4)).dust(0.45),
         },
-        3 => match place.phase {
-            0 => Weather::misty().fog(0.55).wind(vec3(3, 0, 1)),
-            _ => Weather::foggy().fog(0.88).wind(vec3(2, 0, 1)),
-        },
+        3 => {
+            if place.view == 2 || place.phase >= 1 {
+                Weather::foggy().cover(0.35).fog(0.88).wind(vec3(2, 0, 1))
+            } else {
+                Weather::misty().cover(0.18).fog(0.62).wind(vec3(3, 0, 1))
+            }
+        }
         4 => Weather::storm().rain(32).wind(vec3(11, 0, 4)).wetness(0.92),
         5 => {
-            let mut storm = Weather::thunderstorm().wind(vec3(16, 0, 5)).wetness(0.95);
-            storm.strike_lightning(vec3(4, 0, 32));
-            storm
+            // Scripted in-frustum bolts in `drive_weather` keep every flash and bolt in 1:1 sync.
+            Weather::thunderstorm()
+                .lightning(0)
+                .wind(vec3(16, 0, 5))
+                .wetness(0.95)
         }
-        6 => match place.phase {
-            0 => Weather::snowy()
-                .snow(18)
-                .wind(vec3(9, 0, 3))
-                .snow_cover(0.55)
-                .ice(0.25),
-            1 => Weather::blizzard()
-                .snow(36)
-                .wind(vec3(18, 0, 5))
-                .snow_cover(0.92)
-                .ice(0.60),
-            _ => Weather::fair()
-                .temperature(-5)
-                .wind(vec3(11, 0, 3))
-                .snow_cover(0.88)
-                .ice(0.55),
-        },
+        6 => {
+            if place.phase == 2 || (place.view == 2 && place.phase == 0) {
+                Weather::fair()
+                    .cover(0.15)
+                    .temperature(-5)
+                    .wind(vec3(5, 0, 1))
+                    .snow_cover(0.92)
+                    .ice(0.55)
+            } else if place.phase == 1 {
+                Weather::blizzard()
+                    .snow(36)
+                    .wind(vec3(18, 0, 5))
+                    .snow_cover(0.92)
+                    .ice(0.60)
+            } else {
+                Weather::snowy()
+                    .snow(18)
+                    .wind(vec3(9, 0, 3))
+                    .snow_cover(0.60)
+                    .ice(0.25)
+            }
+        }
         7 => match place.phase {
             0 => Weather::clear()
                 .temperature(-6)
                 .wind(vec3(5, 0, 1))
-                .ice(0.46)
+                .ice(0.52)
                 .snow_cover(0.28)
                 .wetness(0.55),
             1 => Weather::freezing()
@@ -147,7 +178,8 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
     };
 }
 
-/// Drive dynamic weather behaviour: scripted thunderstorm bolts and Mode 8's full transition cycle.
+/// Drive dynamic weather behaviour: scripted in-frustum thunderstorm bolts and Mode 8's smooth
+/// 20-second transition cycle.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "rule parameters are lent by value"
@@ -155,60 +187,97 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
 pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, tick: Tick) {
     let gone = tick.in_scene();
     if place.mode == 5 {
-        // Trigger crisp deterministic cloud-to-ground lightning bolts across the valley & lake.
-        if gone == seconds(0.4) {
-            weather.strike_lightning(vec3(6, 0, 34));
-        } else if gone == seconds(1.8) {
-            weather.strike_lightning(vec3(-8, 0, 26));
-        } else if gone == seconds(3.2) {
-            weather.strike_lightning(vec3(14, 0, 28));
+        // Trigger crisp deterministic cloud-to-ground lightning bolts prominently over the lake
+        // and far shore inside both (5, 0) and (5, 1) camera frustums, with bolt and flash in sync.
+        if gone == seconds(0.25) {
+            weather.strike_lightning(vec3(5, 0, 36));
+        } else if gone == seconds(0.70) {
+            weather.strike_lightning(vec3(3, 0, 38));
+        } else if gone == seconds(1.65) {
+            weather.strike_lightning(vec3(-6, 0, 32));
+        } else if gone == seconds(2.60) {
+            weather.strike_lightning(vec3(9, 0, 34));
         }
         return;
     }
     if place.mode == 7 && place.animate && place.phase == 0 {
         // Gently progress freezing from shore inward during partial-freeze animation.
-        let ice = (num(0.32) + gone.num() * num(0.08)).min(num(0.72));
+        let ice = (num(0.38) + gone.num() * num(0.08)).min(num(0.76));
         weather.set_ice(ice);
         return;
     }
     if place.mode != 8 {
         return;
     }
-    // Mode 8: 18-second continuous weather showcase cycle with accelerated surface responses.
+    // Mode 8: smooth 20-second weather showcase cycle using continuous 3-3.5 s `turn_to` ramps:
+    //   0.0-2.5 s : Crisp sunny Clear baseline (0% fog/rain/snow/wet)
+    //   2.5-6.5 s : Clouds build -> Overcast -> Rain + Thunderstorm gusts & wet puddles
+    //   6.5-11.5 s: Temperature drops below 0 C -> Rain -> falling Snow, snowpack & shoreline ice
+    //  11.5-15.5 s: Storm clears, Sun warms -> active Freeze/Melt thaw (glossy meltwater, receding snow/ice)
+    //  15.5-20.0 s: Full recovery to crystal-clear dry sunny Clear by 18.5-20.0 s
     let t = gone.num();
     if t < num(2.5) {
-        weather.turn_to(Weather::overcast(), seconds(2.5));
-    } else if t < num(5.5) {
-        weather.turn_to(Weather::storm().rain(30).wind(vec3(12, 0, 4)), seconds(2.5));
-        let wet = (weather.wetness_now() + tick.dt() / 3).min(Num::ONE);
+        return;
+    }
+    if t < num(6.5) {
+        weather.turn_to(
+            Weather::thunderstorm()
+                .lightning(0)
+                .rain(32)
+                .fog(0.14)
+                .wind(vec3(15, 0, 4))
+                .temperature(8),
+            seconds(3.5),
+        );
+        let rain_share = (weather.rain_now() / 32).clamp(Num::ZERO, Num::ONE);
+        let wet = (weather.wetness_now() + rain_share * tick.dt() * num(0.85)).min(num(0.95));
         weather.set_wetness(wet);
-    } else if t < num(8.5) {
-        weather.turn_to(Weather::thunderstorm(), seconds(2.0));
-        if (t - num(6.2)).abs() < num(0.012) {
-            weather.strike_lightning(vec3(5, 0, 30));
+        if gone == seconds(5.3) {
+            weather.strike_lightning(vec3(4, 0, 32));
+        } else if gone == seconds(6.05) {
+            weather.strike_lightning(vec3(-5, 0, 28));
         }
-        if (t - num(7.6)).abs() < num(0.012) {
-            weather.strike_lightning(vec3(-6, 0, 24));
+    } else if t < num(11.5) {
+        weather.turn_to(
+            Weather::blizzard()
+                .snow(32)
+                .fog(0.28)
+                .wind(vec3(14, 0, 4))
+                .temperature(-10),
+            seconds(3.5),
+        );
+        if weather.snow_now() > Num::ZERO || weather.temperature_now() < Num::ZERO {
+            let snow_rate = (weather.snow_now() / 32).clamp(num(0.25), Num::ONE);
+            let snow =
+                (weather.snow_cover_now() + snow_rate * tick.dt() * num(0.30)).min(num(0.90));
+            weather.set_snow_cover(snow);
         }
-    } else if t < num(12.5) {
-        weather.turn_to(Weather::blizzard(), seconds(2.5));
-        let snow = (weather.snow_cover_now() + tick.dt() / 4).min(num(0.9));
-        let ice = (weather.ice_now() + tick.dt() / 5).min(num(0.85));
-        weather.set_snow_cover(snow);
-        weather.set_ice(ice);
+        if weather.temperature_now() < Num::ZERO {
+            let ice = (weather.ice_now() + tick.dt() * num(0.28)).min(num(0.84));
+            weather.set_ice(ice);
+        }
     } else if t < num(15.5) {
-        weather.turn_to(Weather::misty().temperature(9), seconds(2.5));
-        let snow = (weather.snow_cover_now() - tick.dt() / 4).max(Num::ZERO);
-        let ice = (weather.ice_now() - tick.dt() / 4).max(Num::ZERO);
-        let wet = (weather.wetness_now() + tick.dt() / 4).min(num(0.80));
-        weather.set_snow_cover(snow);
-        weather.set_ice(ice);
-        weather.set_wetness(wet);
+        weather.turn_to(
+            Weather::fair()
+                .cover(0.32)
+                .fog(0.06)
+                .wind(vec3(5, 0, 1))
+                .temperature(12),
+            seconds(3.5),
+        );
+        if weather.temperature_now() > Num::ZERO {
+            let snow = (weather.snow_cover_now() - tick.dt() * num(0.28)).max(Num::ZERO);
+            let ice = (weather.ice_now() - tick.dt() * num(0.26)).max(Num::ZERO);
+            let wet = (weather.wetness_now() + tick.dt() * num(0.15)).min(num(0.86));
+            weather.set_snow_cover(snow);
+            weather.set_ice(ice);
+            weather.set_wetness(wet);
+        }
     } else {
-        weather.turn_to(Weather::clear(), seconds(2.5));
-        let snow = (weather.snow_cover_now() - tick.dt() / 2).max(Num::ZERO);
-        let ice = (weather.ice_now() - tick.dt() / 2).max(Num::ZERO);
-        let wet = (weather.wetness_now() - tick.dt() / 2).max(Num::ZERO);
+        weather.turn_to(Weather::clear(), seconds(3.0));
+        let snow = (weather.snow_cover_now() - tick.dt() * num(0.55)).max(Num::ZERO);
+        let ice = (weather.ice_now() - tick.dt() * num(0.55)).max(Num::ZERO);
+        let wet = (weather.wetness_now() - tick.dt() * num(0.45)).max(Num::ZERO);
         weather.set_snow_cover(snow);
         weather.set_ice(ice);
         weather.set_wetness(wet);
@@ -233,21 +302,29 @@ pub fn build(mut level: LevelMut3d<'_>) {
 
     let stone = Material::stone(Color::hex(0x7c_7971)).sized(0.7);
     let slate = Material::stone(Color::hex(0x45_484d)).sized(0.45);
-    let board = Material::planks(Color::hex(0x6e_4d31))
-        .aged(0.5)
+    let board = Material::planks(Color::hex(0x88_6240))
+        .aged(0.45)
         .sized(0.18);
     let beam = Material::wood(Color::hex(0x4a_3524)).aged(0.4);
-    let tin = Material::rust(Color::hex(0x88_8c8d)).aged(0.35);
+    // Clean deep dark charcoal slate roof so dry Clear, glossy Rain sheen, frost, and white Snow read unmistakably.
+    let roof_slate = Material::tiles(Color::hex(0x20_252c))
+        .and(Color::hex(0x14_181e))
+        .roughness(0.82)
+        .sized(0.42);
     let steel = Material::metal(Color::hex(0x75_7c82)).roughness(0.35);
     let brick = Material::brick(Color::hex(0x8c_4e3e)).aged(0.3);
 
-    // Main stone yard terrace around (-4, -4), slightly above the meadow.
+    // Main stone yard terrace around (-3, -4.5), top surface at y = 0.86, south edge at z = 0.0.
     put(&mut level, [12.0, 0.36, 9.0], [-3.0, 0.68, -4.5], stone);
     // Dark slate/asphalt test strip beside the yard to showcase porous darkening & specular sheen.
     put(&mut level, [3.4, 0.34, 4.6], [1.0, 0.70, -3.2], slate);
-    // Sloped stone driveway ramp (16 deg) descending from yard so rain forms overland runoff rivulets.
-    let ramp = Transform3d::at(num(-2.6), num(0.32), num(3.4)).turned_x(Angle::degrees(16));
-    level.add(Model::cuboid(4.6, 0.24, 7.2).material(stone), ramp, GROUND);
+    // Stone hearth pad under the sheltered fire and firepit pad under the outdoor fire.
+    put(&mut level, [1.5, 0.08, 1.5], [-7.4, 0.98, -5.0], stone);
+    put(&mut level, [1.3, 0.04, 1.3], [0.8, 0.86, -4.6], stone);
+    // Downward-sloping stone runoff ramp (19 deg) joining flush with the stone terrace edge
+    // (z = 0.0, y_top = 0.86) and descending cleanly toward the lake/pier for overland rivulets.
+    let ramp = Transform3d::at(num(-2.6), num(0.23), num(1.43)).turned_x(Angle::degrees(19));
+    level.add(Model::cuboid(4.6, 0.24, 3.2).material(stone), ramp, GROUND);
 
     // Open-front shelter shed at (-7.4, 0.86, -5.0): plank floor, three walls, timber posts, pitched roof.
     put(&mut level, [4.8, 0.14, 4.8], [-7.4, 0.90, -5.0], board);
@@ -259,7 +336,11 @@ pub fn build(mut level: LevelMut3d<'_>) {
     }
     put(&mut level, [0.18, 0.20, 5.4], [-5.1, 3.70, -5.0], beam);
     let roof = Transform3d::at(num(-7.0), num(3.96), num(-5.0)).turned_z(Angle::degrees(-7));
-    level.add(Model::cuboid(6.4, 0.10, 6.0).material(tin), roof, GROUND);
+    level.add(
+        Model::cuboid(6.4, 0.10, 6.0).material(roof_slate),
+        roof,
+        GROUND,
+    );
 
     // Wooden pier jutting out over the lake shallows well clear of storm waves (deck at +0.37 m).
     put(&mut level, [2.2, 0.14, 9.6], [2.4, 0.30, 16.8], board);
@@ -295,12 +376,32 @@ pub fn build(mut level: LevelMut3d<'_>) {
         );
         put(&mut level, [0.75, 0.08, 0.08], [arm_x, arm_y, z], steel);
     }
-    // Windsock mast beside the shed.
+    // Windsock mast beside the shed with swivel mount cap.
     level.add(
         Model::cylinder(0.05, 3.2).standing().material(steel),
         vec3(num(-3.8), num(0.86), num(-7.8)),
         GROUND,
     );
+    level.add(
+        Model::sphere(0.07).material(steel),
+        vec3(num(-3.8), num(4.06), num(-7.8)),
+        GROUND,
+    );
+
+    // Sculpted boulders along the western meadow and slope to catch sunlit snowdrifts and shadows.
+    for ([x, z], [rx, ry, rz], yaw) in [
+        ([-7.6, 7.2], [1.55, 0.96, 1.25], 24),
+        ([-11.0, 13.4], [1.85, 1.15, 1.45], 68),
+        ([-8.4, 16.0], [1.30, 0.85, 1.10], 112),
+    ] {
+        let foot = height(num(x), num(z));
+        level.add(
+            Model::ellipsoid(rx, ry, rz).material(stone),
+            Transform3d::at(num(x), foot + num(ry) * num(0.32), num(z))
+                .turned_y(Angle::degrees(yaw)),
+            GROUND,
+        );
+    }
 
     // Planted woods framing the valley while leaving clear sightlines over yard, river, and lake.
     level.plant(
@@ -355,9 +456,9 @@ fn oak() -> Plants {
         })
 }
 
-/// Spawn campfires, warm porch lantern, and downward streetlamp cones.
+/// Spawn campfires, rising steam wisps, warm porch lantern, and downward streetlamp cones.
 pub fn light(mut entities: Entities<'_>) {
-    let ember = Color::hex(0xff_8a3a);
+    let ember = Color::hex(0xff_7624);
     for at in FIRES {
         for turn in 0..3 {
             let log = Model::cylinder(0.06, 0.72).material(Material::wood(Color::hex(0x3a_2a1c)));
@@ -367,39 +468,51 @@ pub fn light(mut entities: Entities<'_>) {
             entities.spawn((lies, log));
         }
         entities.spawn((
-            Transform3d::from(at + vec3(0, 0.22, 0)),
-            Model::ellipsoid(0.26, 0.42, 0.26).material(Material::glowing(ember)),
-            Light3d::glow(10).lumens(360),
+            Transform3d::from(at + vec3(0, 0.24, 0)),
+            Model::ellipsoid(0.28, 0.46, 0.28).material(Material::glowing(ember).glow(2.4)),
+            Light3d::glow(12).lumens(2200),
             Fire { heat: Num::ONE },
         ));
     }
-    // Porch lantern under the shed eave.
+    // Thin vertical wisps of steam hissing off the exposed yard firepit while rain quenches it.
+    let wisp_mat = Material::matte(Color::hex(0x9a_a4ae)).roughness(0.96);
+    for slot in 0..3_u32 {
+        entities.spawn((
+            Transform3d::from(FIRES[1] + vec3(0, 0.20, 0)),
+            Model::ellipsoid(0.05, 0.14, 0.05).material(wisp_mat),
+            SteamWisp {
+                slot,
+                active: Num::ZERO,
+            },
+        ));
+    }
+    // Warm porch lantern under the shed eave.
     entities.spawn((
         Transform3d::at(num(-4.9), num(3.35), num(-4.2)),
-        Model::cylinder(0.09, 0.24).material(Material::glowing(Color::hex(0xff_d494))),
-        Light3d::glow(14).lumens(900),
+        Model::cylinder(0.09, 0.24).material(Material::glowing(Color::hex(0xff_cc7a)).glow(2.0)),
+        Light3d::glow(16).lumens(1400),
         Lamp,
     ));
     // Two downward cone streetlamps for dramatic volumetric fog, rain, and snow cones.
-    let warm = Color::hex(0xff_c778);
+    let warm = Color::hex(0xff_c470);
     for [x, y, z] in [[2.1, 4.85, -6.8], [-0.3, 4.25, 11.4]] {
         entities.spawn((
             Transform3d::at(num(x), num(y), num(z)).facing(vec3(0, -1, 0)),
-            Model::sphere(0.14).material(Material::glowing(warm)),
-            Light3d::cone(warm, 18, Angle::degrees(110)).lumens(4200),
+            Model::sphere(0.14).material(Material::glowing(warm).glow(2.0)),
+            Light3d::cone(warm, 20, Angle::degrees(100)).lumens(4500),
             Lamp,
         ));
     }
 }
 
-/// Populate standing figures (sheltered vs exposed), dynamic windsock, and river leaves.
+/// Populate standing figures (sheltered vs exposed), articulated windsock, and river leaves.
 pub fn populate(mut entities: Entities<'_>) {
     const LEAF_COLOURS: [u32; 4] = [0xc8_612c, 0xd9_a03a, 0x9c_3f22, 0xb8_862f];
-    // Two figures: one sheltered inside shed, one clearly exposed east of the slanted roof shadow.
+    // Two figures: one sheltered inside shed, one clearly exposed east of the shed roof beside the yard firepit.
     let skin = Material::matte(Color::hex(0xb9_8a6c)).roughness(0.55);
     for (at, coat) in [
         (vec3(num(-6.8), num(0.97), num(-6.2)), 0x8a_4a34),
-        (vec3(num(0.4), num(0.86), num(-3.2)), 0x3b_556e),
+        (vec3(num(1.6), num(0.86), num(-6.2)), 0x3b_556e),
     ] {
         let coat = Material::cloth(Color::hex(coat)).and(Color::hex(0x2c_3036));
         let boots = Material::matte(Color::hex(0x28_2420)).roughness(0.7);
@@ -418,13 +531,38 @@ pub fn populate(mut entities: Entities<'_>) {
             Model::ellipsoid(0.20, 0.26, 0.22).material(skin),
         ));
     }
-    // High-contrast orange/white windsock cone mounted at top of mast.
-    entities.spawn((
-        Transform3d::at(num(-3.8), num(4.05), num(-7.8)),
-        Model::cone(0.22, 1.35)
-            .material(Material::cloth(Color::hex(0xe8_5b24)).and(Color::hex(0xee_eeea))),
-        WindSock { strain: Num::ZERO },
-    ));
+    // Articulated orange-and-white striped windsock mounted by its wide mouth to the top of the mast,
+    // tapering horizontally downwind with `.standing()` so each segment pivots from its upwind mouth.
+    let sock_orange = Material::cloth(Color::hex(0xf0_581c));
+    let sock_white = Material::cloth(Color::hex(0xf2_f2ee));
+    let segments = [
+        (
+            0_u32,
+            Model::cylinder(0.22, 0.36).standing().material(sock_orange),
+        ),
+        (
+            1_u32,
+            Model::cylinder(0.18, 0.35).standing().material(sock_white),
+        ),
+        (
+            2_u32,
+            Model::cylinder(0.14, 0.35).standing().material(sock_orange),
+        ),
+        (
+            3_u32,
+            Model::cone(0.11, 0.44).standing().material(sock_white),
+        ),
+    ];
+    for (segment, model) in segments {
+        entities.spawn((
+            Transform3d::from(WINDSOCK_PIVOT),
+            model,
+            WindSock {
+                strain: Num::ZERO,
+                segment,
+            },
+        ));
+    }
     // Drifting leaves along the river mouth into the lake shallows (freeze when ice forms).
     for (index, colour) in (0..48_i32).zip(LEAF_COLOURS.into_iter().cycle()) {
         let across = Num::from((index * 7) % 10) * num(0.35) - num(1.6);
@@ -439,7 +577,8 @@ pub fn populate(mut entities: Entities<'_>) {
     }
 }
 
-/// Open-sky rain and heavy snow extinguish exposed campfires while sheltered fires stay warm.
+/// Open-sky rain, wetness, and snow rapidly extinguish exposed campfires while sheltered fires
+/// keep blazing warmly, raising faint steam wisps off the quenched yard logs.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "rule parameters are lent by value"
@@ -448,13 +587,50 @@ pub fn drown_fires(
     level: Level3d<'_>,
     weather: Res<'_, Weather>,
     mut fires: Query<'_, (&Transform3d, &mut Fire)>,
+    mut wisps: Query<'_, (&mut Transform3d, &mut SteamWisp)>,
     tick: Tick,
 ) {
+    let mut outdoor_heat = Num::ONE;
     for (at, fire) in &mut fires {
-        if fire.heat > 0 && level.open_sky(at.position) {
-            let falls = weather.rain_at(at.position) + weather.snow_now() * num(0.6);
-            fire.heat = (fire.heat - falls / 120 * tick.dt()).max(Num::ZERO);
+        if level.open_sky(at.position) {
+            if fire.heat > 0 {
+                let falls = weather.rain_at(at.position) + weather.snow_now() * num(0.6);
+                let wet_quench = (weather.wetness_now() - num(0.25)).max(Num::ZERO) * num(0.9);
+                let rate = falls / 24 + wet_quench;
+                if rate > Num::ZERO {
+                    fire.heat = (fire.heat - rate * tick.dt()).max(Num::ZERO);
+                }
+            }
+            outdoor_heat = fire.heat;
         }
+    }
+
+    let wet_or_raining = weather.rain_at(FIRES[1]) > num(1.0)
+        || weather.wetness_now() > num(0.25)
+        || weather.snow_now() > num(2.0);
+    // Emit thin steam wisps while the logs are actively quenching, fading away once cold.
+    let steaming = outdoor_heat > num(0.02) && outdoor_heat < num(0.92) && wet_or_raining;
+    let wind = weather.wind_at(FIRES[1]);
+    let t = tick.in_scene().num();
+    for (at, wisp) in &mut wisps {
+        if !steaming {
+            wisp.active = Num::ZERO;
+            continue;
+        }
+        let raw = t * num(0.65) + Num::from(wisp.slot) / 3;
+        let phase = raw - raw.floor();
+        let drift_x = (wind.x * num(0.04)).clamp(num(-0.45), num(0.45));
+        let drift_z = (wind.z * num(0.04)).clamp(num(-0.45), num(0.45));
+        let sway = Angle::turns(phase + Num::from(wisp.slot) / 3).sin() * num(0.06);
+        at.position = FIRES[1]
+            + vec3(
+                drift_x * phase + sway,
+                num(0.14) + phase * num(0.75),
+                drift_z * phase,
+            );
+        let fade_in = (phase * 4).min(Num::ONE);
+        let fade_out = ((Num::ONE - phase) * num(1.6)).min(Num::ONE);
+        wisp.active = (fade_in * fade_out).clamp(Num::ZERO, Num::ONE);
     }
 }
 
@@ -482,7 +658,11 @@ pub fn drift_river_leaves(
     }
 }
 
-/// Align and lift the windsock according to `weather.wind_at`.
+/// Orient and animate the articulated windsock horizontally downwind according to `weather.wind_at`.
+///
+/// The wide mouth stays pinned to `WINDSOCK_PIVOT` at the top of the mast; in calm air (`2 m/s`)
+/// the tapered segments extend downwind with a natural gentle sag, and in gales (`15-18 m/s`)
+/// they snap horizontal and flutter vigorously downwind.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "rule parameters are lent by value"
@@ -490,19 +670,43 @@ pub fn drift_river_leaves(
 pub fn blow_windsock(
     weather: Res<'_, Weather>,
     mut socks: Query<'_, (&mut Transform3d, &mut WindSock)>,
+    tick: Tick,
 ) {
+    const STEP_LEN: [Num; 3] = [num(0.33), num(0.32), num(0.32)];
+
+    let wind = weather.wind_at(WINDSOCK_PIVOT);
+    let speed = wind.length();
+    let strain = (speed / 15).clamp(Num::ZERO, Num::ONE);
+    let base_yaw = if speed > num(0.1) {
+        Angle::of(vec2(wind.z, wind.x))
+    } else {
+        Angle::degrees(90)
+    };
+    let t = tick.in_scene().num();
+    let freq = num(1.1) + strain * num(2.9);
+
+    let segment_rot = |seg: u32| {
+        let phase = Angle::turns(t * freq - Num::from(seg) * num(0.18));
+        let reach = (Num::from(seg) + num(0.6)) / 3;
+        let droop = (Num::ONE - strain) * (num(16.0) + Num::from(seg) * num(10.0));
+        let pitch_flutter = phase.sin() * (num(1.2) + strain * num(6.5)) * reach;
+        let yaw_flutter =
+            (phase + Angle::degrees(75)).sin() * (num(1.2) + strain * num(8.0)) * reach;
+        // Local +Y of each `.standing()` segment runs from wide upwind mouth to tapered downwind tip;
+        // tilting +90 deg about X lays +Y horizontally along +Z, and `base_yaw` aligns +Z with +wind.
+        let tilt = Angle::degrees(num(90.0) + droop + pitch_flutter);
+        let yaw = base_yaw + Angle::degrees(yaw_flutter);
+        Rot3::about_y(yaw) * Rot3::about(Vec3::X, tilt)
+    };
+
     for (at, sock) in &mut socks {
-        let wind = weather.wind_at(at.position);
-        let speed = wind.length();
-        let strain = (speed / 16).clamp(Num::ZERO, Num::ONE);
         sock.strain = strain;
-        let yaw = if speed > num(0.1) {
-            Angle::of(vec2(wind.z, wind.x))
-        } else {
-            Angle::ZERO
-        };
-        // Hangs nearly straight down in calm air, stands out horizontally in a gale.
-        let lift = Angle::degrees(num(170.0) - strain * num(82.0));
-        at.rotation = Rot3::about_y(yaw) * Rot3::about(Vec3::X, lift);
+        let mut pos = WINDSOCK_PIVOT;
+        for prev in 0..sock.segment.min(3) {
+            let rot = segment_rot(prev);
+            pos += rot.rotate(Vec3::UP) * STEP_LEN[prev as usize];
+        }
+        at.position = pos;
+        at.rotation = segment_rot(sock.segment);
     }
 }

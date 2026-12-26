@@ -31,6 +31,10 @@ const WIND_LIMIT: f32 = 200.0;
 /// Air temperature bounds, in degrees Celsius.
 const TEMP_MIN: f32 = -50.0;
 const TEMP_MAX: f32 = 50.0;
+/// Surface state bits set explicitly by a caller before joining into a world's air.
+const EXPLICIT_WETNESS: u8 = 1 << 0;
+const EXPLICIT_SNOW: u8 = 1 << 1;
+const EXPLICIT_ICE: u8 = 1 << 2;
 
 /// What the air has done since the game's first weather.
 #[derive(Data, Copy)]
@@ -43,6 +47,8 @@ pub(crate) struct Air {
     wetness: Num,
     snow_cover: Num,
     ice_cover: Num,
+    /// Bitmask of surface fields set explicitly since the last join or step.
+    explicit: u8,
     rate: u32,
     /// The thunderhead that a rule called up.
     tower: Option<thunderhead::Called>,
@@ -61,6 +67,7 @@ impl Air {
             wetness: Num::ZERO,
             snow_cover: Num::ZERO,
             ice_cover: Num::ZERO,
+            explicit: 0,
             rate,
             tower: None,
             strike: None,
@@ -120,6 +127,7 @@ impl Air {
             (self.wetness - num(0.1) * minutes).max(Num::ZERO)
         };
 
+        self.explicit = 0;
         self.tower = self.tower.filter(|called| !called.is_gone(self));
         lightning::step(self, now.lightning);
     }
@@ -761,6 +769,7 @@ impl Weather {
     /// ```
     pub fn set_snow_cover(&mut self, amount: impl Into<Num>) {
         self.air.snow_cover = amount.into().clamp(Num::ZERO, Num::ONE);
+        self.air.explicit |= EXPLICIT_SNOW;
     }
 
     /// Set water and puddle freezing progression directly, from 0 to 1.
@@ -769,6 +778,7 @@ impl Weather {
     /// ```
     pub fn set_ice(&mut self, amount: impl Into<Num>) {
         self.air.ice_cover = amount.into().clamp(Num::ZERO, Num::ONE);
+        self.air.explicit |= EXPLICIT_ICE;
     }
 
     /// Set open-ground wetness directly, from 0 to 1.
@@ -777,6 +787,7 @@ impl Weather {
     /// ```
     pub fn set_wetness(&mut self, amount: impl Into<Num>) {
         self.air.wetness = amount.into().clamp(Num::ZERO, Num::ONE);
+        self.air.explicit |= EXPLICIT_WETNESS;
     }
 
     /// Change the share of the sky in cloud from this tick, and leave the rest of a turn alone.
@@ -1021,10 +1032,13 @@ impl Weather {
     ///
     /// The air that has blown for longer stays. A weather just made, or one that a rule kept from
     /// earlier, takes the world's, so no cloud jumps. A world that a save is restored to starts with
-    /// new air, so the weather from the save brings its own.
+    /// new air, so the weather from the save brings its own. Explicit surface settings on a fresh
+    /// weather (`age == 0`) or an in-place rule update (`age == world.age`) are preserved.
     pub(crate) fn join(&mut self, world: Air) {
         self.gone = in_rate(self.gone, self.air.rate, world.rate);
-        let own = self.air.at(world.rate);
+        let mut own = self.air.at(world.rate);
+        let explicit = own.explicit;
+        own.explicit = 0;
         self.air = if own.age > world.age {
             own
         } else {
@@ -1036,7 +1050,20 @@ impl Weather {
                 own.strike
                     .and_then(|strike| strike.just_struck(&own, &world))
             };
+            let surface = |bit: u8, own_val: Num, world_val: Num| {
+                if ((explicit & bit) != 0 && (own.age == 0 || own.age == world.age))
+                    || (own.age == 0 && own_val > Num::ZERO)
+                {
+                    own_val
+                } else {
+                    world_val
+                }
+            };
             Air {
+                wetness: surface(EXPLICIT_WETNESS, own.wetness, world.wetness),
+                snow_cover: surface(EXPLICIT_SNOW, own.snow_cover, world.snow_cover),
+                ice_cover: surface(EXPLICIT_ICE, own.ice_cover, world.ice_cover),
+                explicit: 0,
                 tower: world.tower.or_else(called),
                 strike: world.strike.or_else(struck),
                 ..world
@@ -1105,7 +1132,10 @@ pub(crate) fn enter(state: &mut crate::runtime::State, rate: u32, restored: bool
         state.air = None;
     }
     if let Some(weather) = state.resources.get_mut::<Weather>() {
-        let air = *state.air.get_or_insert_with(|| weather.air.at(rate));
+        let air = *state.air.get_or_insert_with(|| Air {
+            explicit: 0,
+            ..weather.air.at(rate)
+        });
         weather.join(air);
     }
 }

@@ -29,7 +29,7 @@ pub(super) const VEIL: u32 = 65_536;
 
 /// Snow boxes (0..2) and wind-blown ground spindrift (3).
 pub(super) const SNOW_FIRST: [u32; 4] = [65_537, 81_921, 98_305, 114_689];
-pub(super) const SNOW_MOST: [u32; 4] = [10_000, 12_000, 12_000, 2_400];
+pub(super) const SNOW_MOST: [u32; 4] = [13_500, 15_000, 15_000, 3_600];
 
 /// Wind-driven saltating sand & airborne dust streaks.
 pub(super) const SAND_FIRST: u32 = 118_785;
@@ -43,23 +43,64 @@ pub(super) const LEAVES_MOST: u32 = 1_600;
 pub(super) const BOLT_FIRST: u32 = 131_073;
 pub(super) const BOLT_SEGMENTS: u32 = 128;
 
-const FLAG_VEIL: u8 = 1 << 0;
-const FLAG_RAIN: u8 = 1 << 1;
-const FLAG_SNOW: u8 = 1 << 2;
-const FLAG_SPINDRIFT: u8 = 1 << 3;
-const FLAG_SAND: u8 = 1 << 4;
-const FLAG_LEAVES: u8 = 1 << 5;
-const FLAG_BOLT: u8 = 1 << 6;
+pub(super) const FLAG_VEIL: u8 = 1 << 0;
+pub(super) const FLAG_RAIN: u8 = 1 << 1;
+pub(super) const FLAG_SNOW: u8 = 1 << 2;
+pub(super) const FLAG_SPINDRIFT: u8 = 1 << 3;
+pub(super) const FLAG_SAND: u8 = 1 << 4;
+pub(super) const FLAG_LEAVES: u8 = 1 << 5;
+pub(super) const FLAG_BOLT: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Default)]
-struct ActiveDraws {
+pub(super) struct ActiveDraws {
     flags: u8,
     tier_percent: u32,
 }
 
 impl ActiveDraws {
-    const fn has(self, flag: u8) -> bool {
+    pub(super) const fn has(self, flag: u8) -> bool {
         (self.flags & flag) != 0
+    }
+}
+
+/// Decide which airborne weather sub-passes should run for a uniform record.
+pub(super) fn active_draws(falling: &Falling) -> ActiveDraws {
+    let wind_speed = falling.wind_meta[0].hypot(falling.wind_meta[1]);
+    let rain = falling.goes[3] > 0.002;
+    let snow = falling.snow_goes[3] > 0.002;
+    let spindrift = falling.medium[2] > 0.18 && wind_speed > 4.5;
+    let fog = falling.medium[0] > 0.005;
+    let dust = falling.medium[1] > 0.01;
+    let leaves = falling.medium[3] > 0.02;
+    let flash = falling.bolt[3] > super::BOLT_MIN_INTENSITY;
+    let bolt = flash && falling.bolt_meta[1] != 0;
+    let veil = rain || snow || fog || dust || flash;
+    let tier_percent = falling.bolt_meta[3].clamp(10, 100);
+    let mut flags = 0_u8;
+    if veil {
+        flags |= FLAG_VEIL;
+    }
+    if rain {
+        flags |= FLAG_RAIN;
+    }
+    if snow {
+        flags |= FLAG_SNOW;
+    }
+    if spindrift {
+        flags |= FLAG_SPINDRIFT;
+    }
+    if dust {
+        flags |= FLAG_SAND;
+    }
+    if leaves {
+        flags |= FLAG_LEAVES;
+    }
+    if bolt {
+        flags |= FLAG_BOLT;
+    }
+    ActiveDraws {
+        flags,
+        tier_percent,
     }
 }
 
@@ -261,17 +302,7 @@ impl SceneContribution for Drawer {
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         let falling = *self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         self.active = if let Some(mut falling) = falling {
-            let wind_speed = falling.wind_meta[0].hypot(falling.wind_meta[1]);
-            let rain = falling.goes[3] > 0.002;
-            let snow = falling.snow_goes[3] > 0.002;
-            let spindrift = falling.medium[2] > 0.22 && wind_speed > 5.0;
-            let fog = falling.medium[0] > 0.005;
-            let dust = falling.medium[1] > 0.01;
-            let leaves = falling.medium[3] > 0.02;
-            let bolt = falling.bolt[3] > 0.01 && falling.bolt_meta[1] != 0;
-            let flash = falling.bolt[3] > 0.005;
-            let veil = rain || snow || fog || dust || flash;
-            let tier_percent = falling.bolt_meta[3].clamp(10, 100);
+            let active = active_draws(&falling);
             if let Some(gpu) = &self.gpu {
                 #[expect(clippy::cast_precision_loss, reason = "a picture's height in pixels")]
                 let pixel = 1.0 / frame.render_extent[1].max(1) as f32;
@@ -279,32 +310,7 @@ impl SceneContribution for Drawer {
                 gpu.queue
                     .write_buffer(&gpu.falling, 0, bytemuck::bytes_of(&falling));
             }
-            let mut flags = 0_u8;
-            if veil {
-                flags |= FLAG_VEIL;
-            }
-            if rain {
-                flags |= FLAG_RAIN;
-            }
-            if snow {
-                flags |= FLAG_SNOW;
-            }
-            if spindrift {
-                flags |= FLAG_SPINDRIFT;
-            }
-            if dust {
-                flags |= FLAG_SAND;
-            }
-            if leaves {
-                flags |= FLAG_LEAVES;
-            }
-            if bolt {
-                flags |= FLAG_BOLT;
-            }
-            ActiveDraws {
-                flags,
-                tier_percent,
-            }
+            active
         } else {
             ActiveDraws::default()
         };

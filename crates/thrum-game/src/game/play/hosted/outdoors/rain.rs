@@ -38,10 +38,19 @@ const LAMPS: usize = 8;
 /// The precipitation that draws every drop/flake there is, in millimetres an hour.
 const HARDEST: f32 = 40.0;
 const HARDEST_SNOW: f32 = 36.0;
+/// Maximum horizontal shelter-projection lean for gale rain (elevation >= 61 deg).
+const RAIN_MAX_LEAN: f32 = 0.55;
+/// Maximum horizontal shelter-projection lean for snow (elevation >= 74 deg) so roofs shelter
+/// windward eaves while distant valley hillsides never shadow the open floor.
+const SNOW_MAX_LEAN: f32 = 0.28;
+/// Maximum horizontal shelter-projection lean for dust storms (elevation >= 76 deg).
+const DUST_MAX_LEAN: f32 = 0.25;
+/// Minimum lightning intensity that activates both the surface flash and airborne bolt pass.
+pub(super) const BOLT_MIN_INTENSITY: f32 = 0.01;
 /// Seconds after which animated weather clocks wrap.
 const CLOCK: f64 = 512.0;
 
-/// A lamp as `drops.wgsl` reads it.
+/// A lamp as `rain/particles.wgsl` reads it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Lamp {
@@ -50,7 +59,7 @@ struct Lamp {
     toward_inner: [f32; 4],
 }
 
-/// One picture's airborne weather uniform. `rain/drops.wgsl` declares the exact same layout.
+/// One picture's airborne weather uniform. `rain/particles.wgsl` declares the exact same layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Falling {
@@ -99,9 +108,33 @@ pub(super) fn prepare(game: &TestGame) -> (Rains, ScenePlace) {
         drawn: Cell::new(false),
         came: Cell::new([0.0, 1.0, 0.0]),
     };
-    rains.follow(game.authority.state.resources.get::<Weather>());
+    let weather = game.authority.state.resources.get::<Weather>();
+    rains.follow(weather);
+    if let Some(weather) = weather {
+        let has_land = game.authority.state.level3d.land().is_some();
+        let wind = weather.wind_now();
+        let wind_speed = wind.x.float().hypot(wind.z.float());
+        if has_land && wind_speed > 6.0 {
+            rains.attach();
+        }
+    }
     let place = rains.place.clone();
     (rains, place)
+}
+
+/// Compute a bounded horizontal shelter-projection lean from wind so roofs shelter realistically
+/// under windward eaves without valley ridges shadowing the open yard.
+fn shelter_lean(wind: [f32; 2], factor: f64, max_lean: f32) -> [f32; 3] {
+    #[expect(clippy::cast_possible_truncation, reason = "a bounded slope")]
+    let raw = glam::Vec2::new(
+        -(f64::from(wind[0]) * factor) as f32,
+        -(f64::from(wind[1]) * factor) as f32,
+    );
+    if !raw.is_finite() {
+        return [0.0, 1.0, 0.0];
+    }
+    let lean = raw.clamp_length_max(max_lean);
+    [lean.x, 1.0, lean.y]
 }
 
 /// Nonlinear rainfall share so light rain still reads clearly.
@@ -184,22 +217,17 @@ impl Rains {
         let snow_falling = snow_share(snap.snow);
         let wind_speed = air.wind[0].hypot(air.wind[1]);
 
-        if snap.rain > 0.0 {
-            #[expect(clippy::cast_possible_truncation, reason = "a slope")]
-            let lean = air
-                .wind
-                .map(|axis| -(f64::from(axis) * CARRIED / FALLS) as f32);
-            self.came.set([lean[0], 1.0, lean[1]]);
+        if snap.rain > 0.0 && snap.rain >= snap.snow {
+            self.came
+                .set(shelter_lean(air.wind, CARRIED / FALLS, RAIN_MAX_LEAN));
         } else if snap.snow > 0.0 {
-            #[expect(clippy::cast_possible_truncation, reason = "a slope")]
-            let lean = air
-                .wind
-                .map(|axis| -(f64::from(axis) * SNOW_CARRIED * 0.45 / SNOW_FALLS) as f32);
-            self.came.set([lean[0], 1.0, lean[1]]);
+            self.came.set(shelter_lean(
+                air.wind,
+                SNOW_CARRIED * 0.06 / SNOW_FALLS,
+                SNOW_MAX_LEAN,
+            ));
         } else if snap.dust > 0.05 {
-            #[expect(clippy::cast_possible_truncation, reason = "a slope")]
-            let lean = air.wind.map(|axis| -(f64::from(axis) * 0.08) as f32);
-            self.came.set([lean[0], 1.0, lean[1]]);
+            self.came.set(shelter_lean(air.wind, 0.02, DUST_MAX_LEAN));
         }
 
         let detail = game.look.weather;
@@ -210,17 +238,17 @@ impl Rains {
         } else {
             0.0
         };
-        if leaf_drive > 0.02 {
-            self.attach();
-        }
-        let spindrift = (snap.snow_cover > 0.22 && wind_speed > 5.0) || snow_falling > 0.0;
+        let spindrift = snap.snow_cover > 0.18 && wind_speed > 4.5;
         let any_airborne = falling > 0.0
             || snow_falling > 0.0
             || spindrift
             || snap.fog > 0.005
             || snap.dust > 0.01
             || leaf_drive > 0.02
-            || snap.bolt[3] > 0.005;
+            || snap.bolt[3] > BOLT_MIN_INTENSITY;
+        if any_airborne {
+            self.attach();
+        }
 
         let looks = game.screen.looks.borrow();
         let falls = any_airborne.then(|| {
@@ -237,6 +265,11 @@ impl Rains {
         });
         *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = falls;
 
+        let shelter_active = any_airborne
+            || snap.snow_cover > 0.01
+            || snap.wet > 0.01
+            || snap.dust > 0.01
+            || snap.ice_cover > 0.01;
         let shown = Rain {
             from: self.came.get(),
             // Under a thunderhead's own shaft the ground is wet even if broad weather is dry.
@@ -252,7 +285,7 @@ impl Rains {
             wind: air.wind,
             travel: [within(air.travel[0], 4096.0), within(air.travel[1], 4096.0)],
             flash: snap.bolt,
-            shelter_active: any_airborne,
+            shelter_active,
         };
         view.with_rain(Some(shown)).map_err(FrameError::Render)
     }
@@ -287,11 +320,15 @@ fn snapshot(weather: Option<&Weather>, eye: [f32; 3]) -> WeatherSnapshot {
     };
     let (bolt, bolt_seed, bolt_ground) =
         weather.lightning_now().map_or(([0.0; 4], 0, 0), |strike| {
+            let intensity = strike.intensity.float();
+            if intensity <= BOLT_MIN_INTENSITY {
+                return ([0.0; 4], 0, 0);
+            }
             let pos = strike.position.f32();
             let y = if strike.is_ground { 90.0 } else { 260.0 };
             (
-                [pos[0], y, pos[2], strike.intensity.float()],
-                strike.seed,
+                [pos[0], y, pos[2], intensity],
+                strike.seed.max(1),
                 u32::from(strike.is_ground),
             )
         });

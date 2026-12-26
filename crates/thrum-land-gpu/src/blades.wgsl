@@ -50,11 +50,21 @@ fn grass_out(row: GrassRow, world: vec4<f32>, was: vec3<f32>) -> GrassOutput {
     return output;
 }
 
+fn grass_snow_lean(lean: vec2<f32>, faces: vec2<f32>, snow_load: f32) -> vec2<f32> {
+    let bent = lean + faces * (0.65 * snow_load);
+    let len = length(bent);
+    return select(bent, bent * (2.15 / len), len > 2.15);
+}
+
 @vertex fn grass_vertex(@builtin(vertex_index) index: u32, row: GrassRow) -> GrassOutput {
     let parts = row.parts & 255u;
     let along = f32(index >> 1u) / f32(parts);
     let side = select(f32(index & 1u) * 2.0 - 1.0, 0.0, index == 2u * parts);
-    let curve = grass_curve(row.leans, row.size.x, along);
+    let snow_load = grass_snow_weight(row.root);
+    let blade_len = row.size.x * (1.0 - 0.38 * snow_load);
+    let leans = grass_snow_lean(row.leans, row.faces, snow_load);
+    let leant = grass_snow_lean(row.leant, row.faces, snow_load);
+    let curve = grass_curve(leans, blade_len, along);
     let middle = row.root + curve.at;
     let v = normalize(view.camera_xyz_time.xyz - middle);
     // Its width lies across the way it faces. One seen edge on turns toward the eye a little, or
@@ -71,7 +81,7 @@ fn grass_out(row: GrassRow, world: vec4<f32>, was: vec3<f32>) -> GrassOutput {
     let least = fewer * ground.grass_pixel * distance(view.camera_xyz_time.xyz, middle);
     let half = 0.5 * max(max(row.size.y, least) * tapers, 0.7 * least * step(along, 0.99)) * side;
     let world = vec4(middle + across * half, 1.0);
-    var output = grass_out(row, world, grass_curve(row.leant, row.size.x, along).at - curve.at);
+    var output = grass_out(row, world, grass_curve(leant, blade_len, along).at - curve.at);
     // Round across, so that it is not lit as one flat strip.
     output.normal = cross(across, curve.along) + across * side * 0.45;
     output.place = vec3(side, along, row.colour.a);
@@ -80,7 +90,11 @@ fn grass_out(row: GrassRow, world: vec4<f32>, was: vec3<f32>) -> GrassOutput {
 
 // The flower on the tip of a blade: six petals in a shallow cup, or one square seen from far off.
 @vertex fn grass_flower_vertex(@builtin(vertex_index) index: u32, row: GrassRow) -> GrassOutput {
-    let curve = grass_curve(row.leans, row.size.x, 1.0);
+    let snow_load = grass_snow_weight(row.root);
+    let blade_len = row.size.x * (1.0 - 0.38 * snow_load);
+    let leans = grass_snow_lean(row.leans, row.faces, snow_load);
+    let leant = grass_snow_lean(row.leant, row.faces, snow_load);
+    let curve = grass_curve(leans, blade_len, 1.0);
     let middle = row.root + curve.at;
     let v = normalize(view.camera_xyz_time.xyz - middle);
     let small = (row.parts & 255u) == 1u;
@@ -102,8 +116,9 @@ fn grass_out(row: GrassRow, world: vec4<f32>, was: vec3<f32>) -> GrassOutput {
         out = vec2(cos(turn + aside), sin(turn + aside)) * far;
         lift = 0.34 * far * far;
     }
-    let world = vec4(middle + (east * out.x + south * out.y + up * lift) * row.size.y, 1.0);
-    var output = grass_out(row, world, grass_curve(row.leant, row.size.x, 1.0).at - curve.at);
+    let petal_scale = row.size.y * (1.0 - 0.75 * snow_load);
+    let world = vec4(middle + (east * out.x + south * out.y + up * lift) * petal_scale, 1.0);
+    var output = grass_out(row, world, grass_curve(leant, blade_len, 1.0).at - curve.at);
     output.normal = up - (east * out.x + south * out.y) * 0.6;
     output.place = vec3(2.0, 0.85, row.colour.a);
     return output;
@@ -158,16 +173,50 @@ fn grass_shade(input: GrassOutput, shadowed: bool) -> FragmentOutput {
     // A blade is lighter towards its tip. A petal is one colour, and gives back less than falls on it.
     let bright = select(0.80 + 0.55 * along, 0.72, input.place.x > 1.5);
     var colour = input.colour * bright;
-    // Rain wets blades darker and glossier; frost & snow dust blade tips and blanket meadow in deep snow.
-    if gw.x > 0.01 {
-        colour *= mix(1.0, 0.68, gw.x);
-        rough = mix(rough, 0.16, gw.x * 0.75);
+    var canopy_col = canopy.colour;
+    // Rain wets blades darker and glossier.
+    if gw.wet > 0.01 {
+        colour *= mix(1.0, 0.68, gw.wet);
+        canopy_col *= mix(1.0, 0.72, gw.wet);
+        rough = mix(rough, 0.16, gw.wet * 0.75);
     }
-    let winter_frost = clamp(gw.z * 0.55 * smoothstep(0.35, 1.0, along) + gw.y * smoothstep(0.05, 0.85, gw.y + 0.35 * along), 0.0, 1.0);
-    if winter_frost > 0.01 {
-        colour = mix(colour, vec3(0.83, 0.88, 0.94), winter_frost);
-        rough = mix(rough, 0.60, winter_frost);
+    // Blowing sand and dust storms warm and ochre-mute exposed dry grass blades.
+    let dust_coat = smoothstep(0.25, 0.90, gw.dust)
+        * (1.0 - gw.wet * 0.70)
+        * (1.0 - smoothstep(0.05, 0.25, gw.snow));
+    if dust_coat > 0.01 {
+        let dry_ochre = vec3(0.46, 0.34, 0.20);
+        colour = mix(colour, dry_ochre, dust_coat * (0.28 + 0.26 * along));
+        canopy_col = mix(canopy_col, dry_ochre, dust_coat * 0.40);
+        rough = mix(rough, max(rough, 0.78), dust_coat * 0.55);
     }
+    // Freezing air with low snow coats blade tips in crisp silvery-blue hoarfrost.
+    let frost_drive = smoothstep(0.35, 0.90, gw.ice) * (1.0 - smoothstep(0.35, 0.75, gw.snow));
+    let frost_tip = frost_drive * smoothstep(0.28, 0.92, along);
+    if frost_drive > 0.01 {
+        let frost_col = vec3(0.76, 0.85, 0.95);
+        let chilled = mix(colour, vec3(dot(colour, vec3(0.30, 0.55, 0.15))) * vec3(0.88, 0.95, 1.04), frost_drive * 0.35);
+        colour = mix(chilled, frost_col, frost_tip * 0.78);
+        canopy_col = mix(canopy_col, frost_col, frost_drive * 0.42);
+        rough = mix(rough, 0.36, frost_tip * 0.65);
+    }
+    // Deepening snow winterizes blades (muting green) and blankets upper blades & tips in crisp snow.
+    let snow_drive = smoothstep(0.25, 0.88, gw.snow);
+    let snow_blanket = clamp(
+        snow_drive * (0.48 + 0.48 * smoothstep(0.05, 0.75, along))
+        + smoothstep(0.65, 0.95, gw.snow) * 0.38,
+        0.0,
+        0.96,
+    );
+    if snow_drive > 0.01 {
+        let dormant = vec3(dot(colour, vec3(0.35, 0.50, 0.15))) * vec3(0.82, 0.85, 0.88);
+        colour = mix(colour, dormant, snow_drive * 0.72);
+        let snow_albedo = mix(vec3(0.80, 0.85, 0.92), vec3(0.88, 0.91, 0.96), along);
+        colour = mix(colour, snow_albedo, snow_blanket);
+        canopy_col = mix(canopy_col, vec3(0.84, 0.88, 0.94), clamp(snow_drive * 0.75 + smoothstep(0.65, 0.95, gw.snow) * 0.25, 0.0, 0.96));
+        rough = mix(rough, 0.64, snow_blanket);
+    }
+    let winter_cover = clamp(max(snow_blanket, frost_tip * 0.65), 0.0, 1.0);
     let normal = grass_faced(normalize(n + slope * 0.25), v);
     let level = grass_faced(canopy.normal, v);
     var arrives = vec3(0.0);
@@ -184,18 +233,21 @@ fn grass_shade(input: GrassOutput, shadowed: bool) -> FragmentOutput {
     // What comes through a blade from the Sun on its other side is yellower than what it throws back.
     // Petals lie over one another and let less of it through.
     let through = max(-dot(n, sun), 0.0) * mix(1.0, 0.6, input.ground.w)
-        * select(1.0, 0.35, input.place.x > 1.5) * (1.0 - 0.85 * winter_frost);
+        * select(1.0, 0.35, input.place.x > 1.5) * (1.0 - 0.92 * winter_cover);
     lit += input.colour * vec3(1.9, 1.75, 0.45) * through * arrives / 3.14159265;
-    // Lightning flash illuminates grass blades directly.
-    if gw.w > 0.001 {
-        lit += colour * vec3(0.74, 0.86, 1.05) * (gw.w * 14000.0 / 3.14159265);
-    }
     // As a part of a whole meadow it is lit as the ground there is. Each is worked out by itself,
     // because a normal half way between the two may face no light at all.
-    let canopy_col = mix(canopy.colour, vec3(0.83, 0.88, 0.94), winter_frost);
-    let whole = direct_brdf(canopy_col, 0.0, mix(0.92, 0.64, winter_frost), level, sun, v, arrives, h, 0.0);
+    let canopy_rough = mix(0.92, 0.64, winter_cover);
+    var whole = direct_brdf(canopy_col, 0.0, canopy_rough, level, sun, v, arrives, h, 0.0);
     lit = mix(lit * reached, whole, far);
-    let radiance = grass_radiance(input, mix(colour, canopy_col, far), mix(rough, mix(0.92, 0.64, winter_frost), far),
+    // Exposure-balanced lightning flash matching weather_light.wgsl on adjacent ground.
+    if gw.flash > 0.001 {
+        let flash_col = vec3(0.72, 0.85, 1.08) * (gw.flash / 3.14159265);
+        let blade_flash = colour * flash_col * open * (1.0 + 0.25 * gw.wet);
+        let canopy_flash = canopy_col * flash_col;
+        lit += mix(blade_flash, canopy_flash, far);
+    }
+    let radiance = grass_radiance(input, mix(colour, canopy_col, far), mix(rough, canopy_rough, far),
         normalize(mix(normal, level, far)), v, mix(open, canopy.occlusion, far), lit);
     return FragmentOutput(radiance, motion_vector(plain), select(0.0, 1.0, plain.history_valid == 0u));
 }

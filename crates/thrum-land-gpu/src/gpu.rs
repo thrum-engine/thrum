@@ -296,17 +296,49 @@ fn forward_source(scene: &str, entries: &str) -> String {
         ""
     };
     let grass_weather = if scene.contains("fn rain_wetted(") {
-        "fn grass_weather_factors(at: vec3<f32>, slope: vec3<f32>) -> vec4<f32> {
+        "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32 }
+        fn grass_weather_factors(at: vec3<f32>, slope: vec3<f32>) -> GrassWeather {
             let wet = shadows.rain_state.x;
             let snow = shadows.weather_surface.x;
             let ice = shadows.weather_surface.y;
+            let melt = shadows.weather_surface.z;
+            let dust = shadows.rain_from.w;
             let flash = shadows.weather_flash.w;
-            if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && flash <= 0.0 { return vec4(0.0); }
+            if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && dust <= 0.0 && flash <= 0.0 {
+                return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0);
+            }
             let open = rain_reach(at, slope).open;
-            return vec4(wet * open, snow * open, ice * open, flash * mix(0.25, 1.0, open));
+            let ice_eff = ice * (1.0 - smoothstep(0.05, 0.55, melt));
+            var flash_lux = 0.0;
+            if flash > 0.001 {
+                let to_bolt = shadows.weather_flash.xyz - at;
+                let dist2 = dot(to_bolt, to_bolt);
+                let l_bolt = to_bolt / sqrt(max(dist2, 1.0));
+                let l_flash = normalize(mix(vec3(0.0, 1.0, 0.0), l_bolt, 0.78));
+                let ci = clamp(dot(slope, l_flash), 0.0, 1.0);
+                let atten = 1.0 / (1.0 + dist2 / 14000.0);
+                flash_lux = flash * (1200.0 + 3800.0 * atten) * mix(0.14, 1.0, open) * (0.45 * ci);
+            }
+            return GrassWeather(wet * open, snow * open, ice_eff * open, dust * open, flash_lux);
+        }
+        fn grass_snow_weight(root: vec3<f32>) -> f32 {
+            let snow = shadows.weather_surface.x;
+            if snow <= 0.25 { return 0.0; }
+            let metrics = shadows.rain_metrics;
+            var open = 1.0;
+            if metrics.x > 0.0 && distance(root, shadows.eye.xyz) < metrics.x {
+                let p = (shadows.rain_view_proj * vec4(root + vec3(0.0, 2.0 * metrics.y, 0.0), 1.0)).xyz;
+                let texel = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
+                open = f32(rain_depth(vec2<i32>(floor(texel))) <= p.z + metrics.w);
+            }
+            return smoothstep(0.25, 0.92, snow) * open;
         }"
     } else {
-        "fn grass_weather_factors(_at: vec3<f32>, _slope: vec3<f32>) -> vec4<f32> { return vec4(0.0); }"
+        "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32 }
+        fn grass_weather_factors(_at: vec3<f32>, _slope: vec3<f32>) -> GrassWeather {
+            return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0);
+        }
+        fn grass_snow_weight(_root: vec3<f32>) -> f32 { return 0.0; }"
     };
     [
         scene,

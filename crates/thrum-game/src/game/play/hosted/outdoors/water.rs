@@ -23,9 +23,13 @@ use crate::{TestGame, WaterDetail, Weather, level3d::Flooded};
 
 /// The wind that the waves are made for. A calmer one is a share of them, so that a turn of the
 /// weather makes no new waves.
-const STORM: f64 = 16.0;
+const STORM: f64 = 22.0;
 /// The wind over water in a scene without weather, in metres a second.
 const BREEZE: f64 = 2.5;
+/// Wind speed above which gale chop, steepness, and whitecaps intensify strongly.
+const GALE_ONSET: f64 = 9.5;
+/// Wind speed where gale-force lake chop reaches full prepared amplitude.
+const GALE_FULL: f64 = 16.5;
 /// How rough a bed is, for the ripples its current raises.
 const MANNING: f64 = 0.04;
 /// What a river's fall must pass before its water turns white, over the distance.
@@ -150,19 +154,18 @@ impl Shown {
             ..Self::default()
         };
         let [x, z] = wind;
+        let speed = x.hypot(z);
+        let breadth = f64::from(land.lattice().breadth).max(4.0);
         let forcing = Forcing {
             wind_speed: STORM,
             wind_direction: z.atan2(x),
-            fetch: f64::from(land.lattice().breadth).max(4.0),
+            fetch: storm_fetch(breadth),
             swells: Vec::new(),
         };
-        let spectrum = chop(&forcing, STORM)?;
-        let waves = Waves::of(&forcing, &spectrum)?;
+        let spectrum = storm_spectrum(&forcing)?;
+        let waves = Waves::of(&forcing, breadth, &spectrum)?;
         let mut map = chart(land)?;
-        let damp = (1.0 - ice * 0.94).clamp(0.02, 1.0);
-        let gains = waves
-            .in_wind(x.hypot(z))
-            .map(|g| (g * damp * 64.0).round() / 64.0);
+        let gains = damped_gains(&waves, speed, ice);
         map.set_wave_gains(0, gains).map_err(|error| said(&error))?;
         let map = Arc::new(Mutex::new(map));
         let steepness =
@@ -179,30 +182,79 @@ impl Shown {
             underwater: true,
             ..thrum_water::Profile::default()
         };
-        profile.waves.choppiness = (0.85 / steepness).min(4.0);
+        profile.waves.choppiness = (0.88 / steepness).min(4.0);
         let mut water = thrum_water::Water::mapped(Arc::clone(&map), spectrum, profile)
             .map_err(|error| error.to_string())?
             .with_quality(quality(detail));
-        #[expect(clippy::cast_possible_truncation, reason = "a wind is a few metres")]
-        let drift = wind.map(|axis| axis as f32);
-        water.enable_foam(drift)?;
+        water.enable_foam(foam_drift(wind))?;
         self.map = Some(map);
         self.waves = Some(waves);
         Ok(water)
     }
 
-    /// Raise or lower the waves with the wind and damp them as ice freezes over the water.
+    /// Raise or lower the waves with the wind and damp them smoothly toward glass-still as ice freezes.
     fn blow(&self, [x, z]: [f64; 2], ice: f64) {
         if let (Some(map), Some(waves)) = (&self.map, &self.waves) {
             let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
-            let damp = (1.0 - ice * 0.94).clamp(0.02, 1.0);
-            let gains = waves
-                .in_wind(x.hypot(z))
-                .map(|g| (g * damp * 64.0).round() / 64.0);
+            let gains = damped_gains(waves, x.hypot(z), ice);
             // Gains between none and all are always taken, and the same ones write nothing.
             drop(map.set_wave_gains(0, gains));
         }
     }
+}
+
+/// Effective storm fetch so modest scenic lakes still build steep wind chop and whitecaps in gales.
+fn storm_fetch(breadth: f64) -> f64 {
+    (breadth * 20.0).clamp(140.0, 2600.0).max(breadth)
+}
+
+/// Build the storm spectrum with crisp short-wave steepness so gale crests break cleanly into whitecaps.
+fn storm_spectrum(forcing: &Forcing) -> Result<Spectrum, String> {
+    let base = chop(forcing, STORM)?;
+    let mut amplitudes = Vec::with_capacity(
+        base.long.len()
+            + base
+                .cascades
+                .iter()
+                .map(|band| band.components().len())
+                .sum::<usize>(),
+    );
+    amplitudes.extend(base.long.iter().map(|mode| mode.amplitude));
+    // Emphasize steep mid/short chop cascades for vivid gale whitecaps without overtopping lake piers.
+    let cascade_boost = [1.18, 1.55, 1.45];
+    for (band, boost) in base.cascades.iter().zip(cascade_boost) {
+        amplitudes.extend(band.components().iter().map(|mode| mode.amplitude * boost));
+    }
+    let tail = base.tail_slope_variance * 1.55;
+    base.with_amplitudes(&amplitudes, tail)
+        .map_err(|error| format!("storm waves: {error:?}"))
+}
+
+/// Wind vector fed to transported foam so strong winds (`>= 10 m/s`) trigger responsive whitecaps.
+fn foam_drift(wind: [f64; 2]) -> [f32; 2] {
+    let [x, z] = wind;
+    let speed = x.hypot(z);
+    let scale = if speed >= 10.0 {
+        (speed * 1.25).max(18.0) / speed
+    } else {
+        1.0
+    };
+    #[expect(clippy::cast_possible_truncation, reason = "a wind is a few metres")]
+    [x * scale, z * scale].map(|axis| axis as f32)
+}
+
+/// Smooth Hermite interpolation over `[edge0, edge1]`.
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Combine wind-driven wave gains with smooth ice damping (`damp = 1.0 - ice`).
+fn damped_gains(waves: &Waves, speed: f64, ice: f64) -> [f64; 4] {
+    let damp = (1.0 - ice.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    waves
+        .in_wind(speed)
+        .map(|g| (g * damp * 64.0).round() / 64.0)
 }
 
 fn said(error: &thrum_water_model::WaterError) -> String {
@@ -218,7 +270,7 @@ fn chop(forcing: &Forcing, speed: f64) -> Result<Spectrum, String> {
 }
 
 impl Waves {
-    fn of(forcing: &Forcing, storm: &Spectrum) -> Result<Self, String> {
+    fn of(forcing: &Forcing, calm_fetch: f64, storm: &Spectrum) -> Result<Self, String> {
         const STEPS: u32 = 8;
         let energy = |spectrum: &Spectrum| {
             let of = |waves: &[thrum_sea_model::Component]| -> f64 {
@@ -237,10 +289,21 @@ impl Waves {
         let step = STORM / f64::from(STEPS);
         let mut shares = vec![[0.0; 4]];
         for index in 1..=STEPS {
-            let here = energy(&chop(forcing, step * f64::from(index))?);
+            let speed = step * f64::from(index);
+            let gale = smoothstep(GALE_ONSET, GALE_FULL, speed);
+            let fetch = calm_fetch + (forcing.fetch - calm_fetch) * gale;
+            let here = energy(&chop(
+                &Forcing {
+                    fetch,
+                    ..forcing.clone()
+                },
+                speed,
+            )?);
+            // Gentle breezes keep small physical ripples; strong winds surge smoothly into storm chop.
+            let breeze_tame = 0.45 + 0.55 * smoothstep(3.0, GALE_ONSET, speed);
             shares.push(std::array::from_fn(|layer| {
                 if full[layer] > 0.0 {
-                    (here[layer] / full[layer]).sqrt().min(1.0)
+                    ((here[layer] / full[layer]).sqrt() * breeze_tame).min(1.0)
                 } else {
                     0.0
                 }
@@ -250,7 +313,8 @@ impl Waves {
     }
 
     /// The gains in a wind, in steps that nobody sees and that write the map a few times in a turn
-    /// of the weather.
+    /// of the weather. Gentle breezes (`2..4 m/s`) keep calm ripples, while gales (`>= 10 m/s`)
+    /// surge responsively into full steep chop.
     fn in_wind(&self, speed: f64) -> [f64; 4] {
         let at = (speed / self.step).min((self.shares.len() - 1) as f64);
         #[expect(
@@ -260,9 +324,16 @@ impl Waves {
         )]
         let first = (at as usize).min(self.shares.len() - 2);
         let part = at - first as f64;
+        let gale = smoothstep(GALE_ONSET, GALE_FULL, speed);
         std::array::from_fn(|layer| {
             let [low, high] = [first, first + 1].map(|index| self.shares[index][layer]);
-            ((low + (high - low) * part) * 64.0).round() / 64.0
+            let base = low + (high - low) * part;
+            let responsive = if base > 0.0 {
+                (base + (1.0 - base) * gale).min(1.0)
+            } else {
+                0.0
+            };
+            (responsive * 64.0).round() / 64.0
         })
     }
 }
@@ -488,5 +559,80 @@ mod tests {
             assert!(wet > 1000, "{which}: {wet}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn gale_waves_surge_while_calm_stays_gentle_and_ice_damps_to_still() {
+        let breadth = 37.2;
+        let forcing = super::Forcing {
+            wind_speed: super::STORM,
+            wind_direction: 0.25,
+            fetch: super::storm_fetch(breadth),
+            swells: Vec::new(),
+        };
+        let spectrum = super::storm_spectrum(&forcing).expect("storm spectrum");
+        let waves = super::Waves::of(&forcing, breadth, &spectrum).expect("wave shares");
+
+        let hs = 4.0 * spectrum.variance().sqrt();
+        let jac_var: f64 = spectrum
+            .cascades
+            .iter()
+            .flat_map(thrum_sea_model::Cascade::components)
+            .map(|mode| {
+                let [kx, kz] = mode.wave_vector;
+                0.5 * mode.amplitude.powi(2) * (kx * kx + kz * kz)
+            })
+            .sum();
+        let steepness =
+            thrum_sea_model::contraction_bound(&spectrum.long, 1.0).unwrap_or(f64::INFINITY);
+        let choppiness = (0.88 / steepness).min(4.0);
+        assert!(
+            thrum_sea_model::contraction_bound(&spectrum.long, choppiness)
+                .is_ok_and(|bound| bound < 0.9),
+            "long-wave contraction must stay strictly below 0.9"
+        );
+        let calm = super::damped_gains(&waves, 3.0, 0.0);
+        let gale15 = super::damped_gains(&waves, 15.0, 0.0);
+        let gale18 = super::damped_gains(&waves, 18.0, 0.0);
+
+        // Calm breeze (2..4 m/s) remains gentle and rippled rather than stormy.
+        for layer in 1..4 {
+            assert!(
+                calm[layer] < 0.35,
+                "calm breeze layer {layer} should stay gentle: {calm:?}"
+            );
+            assert!(
+                gale15[layer] > 0.85,
+                "15 m/s gale layer {layer} should be choppy: {gale15:?}"
+            );
+            assert!(
+                gale18[layer] >= gale15[layer] && gale18[layer] > 0.95,
+                "18 m/s gale layer {layer} should reach full chop: {gale18:?}"
+            );
+        }
+
+        // Ice cover damps waves monotonically down to glass-still at ice = 1.0.
+        let half_ice = super::damped_gains(&waves, 16.0, 0.5);
+        let deep_ice = super::damped_gains(&waves, 16.0, 0.92);
+        let solid_ice = super::damped_gains(&waves, 16.0, 1.0);
+        for layer in 1..4 {
+            assert!(half_ice[layer] < gale15[layer] * 0.65);
+            assert!(deep_ice[layer] <= 0.12);
+            assert_eq!(solid_ice[layer], 0.0);
+        }
+
+        // Verify significant wave height stays energetic yet safely below the pier deck (+0.37 m).
+        assert!(
+            (0.26..=0.48).contains(&hs),
+            "storm Hs should be visibly choppy without overtopping piers: {hs:.3} m"
+        );
+        // Verify cascade Jacobian variance is strong enough for gale whitecaps.
+        assert!(
+            jac_var > 0.06,
+            "gale Jacobian variance should trigger whitecaps: {jac_var:.4}"
+        );
+        // Foam wind vector boosts strong winds into full whitecap regime while leaving calm untouched.
+        assert!(super::foam_drift([15.0, 0.0])[0] >= 18.0);
+        assert!((super::foam_drift([3.0, 0.0])[0] - 3.0).abs() < 1e-4);
     }
 }
