@@ -66,9 +66,10 @@ pub(super) fn prepare(
     shadowed: SunShadows,
     selection: ShadowSelection,
     mapped_sun: MappedSunFilter,
-    (soft_sun, occlusion, bounce, probes, translucent, reflections, laid): (
+    (soft_sun, occlusion, bounce, probes, translucent, reflections, laid, rain): (
         bool,
         Option<AmbientOcclusionMethod>,
+        bool,
         bool,
         bool,
         bool,
@@ -103,6 +104,7 @@ pub(super) fn prepare(
         translucent,
         reflections,
         laid,
+        rain,
     };
     let (source, module) = crate::shaders::Shader::Scene(variant).compile_with_source(
         device,
@@ -166,6 +168,32 @@ fn traced(
         );
     }
     source
+}
+
+/// Let the rain wet a surface before it is lit.
+fn rained(source: &str) -> String {
+    let mut wetted = source.to_owned();
+    let facing = "    var n = select(shading_normal, -shading_normal, scene_two_sided_material && !front_facing);\n";
+    let touched = format!(
+        "{facing}{}",
+        wgsl!(@bytes "synthetic/forward/rain_surface.wgsl")
+    );
+    for (from, to) in [
+        ("    let surface_base =", "    var surface_base ="),
+        (
+            "    let roughness = material",
+            "    var roughness = material",
+        ),
+        (facing, touched.as_str()),
+    ] {
+        // Ground that stays dry in a storm looks plausible, so a line that no longer fits is an error.
+        let parts: Vec<_> = wetted.split(from).collect();
+        assert!(parts.len() > 1, "the light step has no place for `{to}`");
+        wetted = parts.join(to);
+    }
+    wetted.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
+    wetted.push_str(wgsl!("synthetic/forward/rain.wgsl"));
+    wetted
 }
 
 /// Ask the lamps' maps how much of each lamp's light arrives. A lamp behind the surface lights nothing, and is not
@@ -643,6 +671,11 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
     } else {
         source
     };
+    let source = if variant.rain {
+        rained(&source)
+    } else {
+        source
+    };
     let source = if variant.reflections {
         super::screen_reflection::compose_reflections(
             source,
@@ -1002,6 +1035,7 @@ mod ambient_occlusion_selection {
                 translucent: false,
                 reflections: false,
                 laid: false,
+                rain: false,
             };
             let source = |request| {
                 let selection =
@@ -1082,6 +1116,7 @@ mod ambient_occlusion_selection {
                     translucent: false,
                     reflections,
                     laid,
+                    rain: false,
                 });
                 // With occlusion, the light contact leaves is dimmed as the whole of it is. A surface
                 // that asks what the frame shows there asks the sky once.

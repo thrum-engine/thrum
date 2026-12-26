@@ -117,6 +117,7 @@ mod taau;
 mod target;
 mod target_inputs;
 pub(crate) use target_inputs::SyntheticTargetInputs;
+mod rain;
 mod target_storage;
 mod temporal;
 pub mod translucent;
@@ -153,6 +154,7 @@ pub(crate) use frame_stats::{SceneTimingLayout, validate_pass_timings};
 use history_gpu::TransformHistory;
 use mesh_arena::{ArenaLimits, MeshArena};
 use mesh_route::{BucketRoute, MeshSelection, admit_meshes};
+pub use rain::Rain;
 pub use scene_apply::{PictureRows, SceneApplyReport};
 use shadow::{CasterBox, ShadowPrepared, ShadowTarget};
 use stars::{StarPrepared, StarTarget};
@@ -231,6 +233,11 @@ pub struct SyntheticScene {
     /// The text of a lens, for a scene that some pictures look through one at. A view says what it
     /// does with [`SyntheticView::with_lens`].
     pub lens: Option<LensShader>,
+    /// The slots of what stands still in the level, for a scene that it can rain on: in two ranges,
+    /// of which one may be empty. They keep the rain off what is under them. A view says how it rains
+    /// with [`SyntheticView::with_rain`]. Rain needs the Sun's shadow maps, and a scene without them
+    /// stays dry.
+    pub rain: Option<[std::ops::Range<u32>; 2]>,
     /// Each instance slot's stable mesh choice. A live selection prepares the
     /// newest committed geometry on reconstruction. `None` draws the unit cube.
     pub meshes: Option<Arc<SyntheticMeshes>>,
@@ -369,6 +376,7 @@ impl SyntheticScene {
             star_catalogue: None,
             laid: None,
             lens: None,
+            rain: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
             applied: None,
@@ -509,6 +517,7 @@ impl SyntheticScene {
             star_catalogue: None,
             laid: None,
             lens: None,
+            rain: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
             applied: None,

@@ -54,6 +54,9 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     let (look, reconstruction) = solids.look();
     let limit = solids.limit();
     let mut scene = solids.scene().map_err(FrameError::Render)?;
+    if source.game.borrow_mut().has_weather() {
+        scene.rain = Some(solids.standing());
+    }
     let outdoors = outdoors::prepare(&source.game.borrow_mut(), &mut scene)?;
     let (outdoors, parts) = outdoors.unzip();
     source.outdoors = outdoors;
@@ -267,6 +270,10 @@ impl Source {
         solids.show_grass(&self.game.borrow_mut(), source, alpha);
         let mut frame = solids.frame(&self.game.borrow_mut(), extent)?;
         frame.view = frame.view.with_picture_seconds(seconds);
+        if let Some(outdoors) = &self.outdoors {
+            let moment = (source, alpha);
+            frame.view = outdoors.rain(&self.game.borrow_mut(), moment, &frame.view)?;
+        }
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
             drawn.write(&game, &self.assets.catalog);

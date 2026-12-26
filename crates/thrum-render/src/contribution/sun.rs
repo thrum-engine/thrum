@@ -104,6 +104,9 @@ pub enum SunLayerKey {
     Height,
     /// Nearby casters seen along the main view's refracted Sun path.
     Refracted,
+    /// What stands near the main view's eye, seen along the falling rain. A contribution draws only
+    /// what stands still in the level: nobody who walks leaves a dry place behind.
+    Rain,
     /// Zero-based cascade and outline sample. A single sample has index zero.
     Cascade {
         /// Stable secondary slot, or None for the main camera.

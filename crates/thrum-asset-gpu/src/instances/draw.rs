@@ -386,6 +386,8 @@ struct Copied {
     traced: bool,
     /// See [`ModelInstance::of_carrier`](super::ModelInstance::of_carrier).
     of_carrier: bool,
+    /// See [`ModelInstance::stands`](super::ModelInstance::stands).
+    stands: bool,
 }
 
 impl Shape {
@@ -658,6 +660,8 @@ impl State {
             .iter()
             .map(|view| Frustum::new(view.record.view_proj))
             .collect();
+        let mut layers = frame.sun_layers.as_slice().iter();
+        let rained = layers.find(|layer| layer.key == SunLayerKey::Rain);
         for copy in &list.copies {
             let Some(shapes) = self.shapes.get_mut(copy.model) else {
                 continue;
@@ -703,8 +707,11 @@ impl State {
                         && posed.is_none()
                 })
             };
+            // A roof overhead keeps the rain off a floor whether or not its shadow is seen.
+            let roofs = copy.stands && rained.is_some_and(|layer| layer.overlaps(bounds));
             let casts = copy.casts_shadows
                 && (in_main
+                    || roofs
                     || rests()
                     || frame
                         .sun_casters
@@ -772,6 +779,7 @@ impl State {
                     by_lamp,
                     traced: copy.casts_shadows,
                     of_carrier: copy.of_carrier,
+                    stands: copy.stands,
                 });
                 self.data.extend(was.transform);
                 self.data
@@ -828,7 +836,9 @@ impl State {
         let locals = views.iter().flat_map(|view| view.sun_layers.as_slice());
         for layer in frame.sun_layers.as_slice().iter().chain(locals) {
             list(entries, List::Sun(layer.key), &|copy| {
-                copy.casts && layer.overlaps(copy.bounds)
+                copy.casts
+                    && (copy.stands || layer.key != SunLayerKey::Rain)
+                    && layer.overlaps(copy.bounds)
             });
         }
         list(entries, List::Casters, &|copy| copy.casts);

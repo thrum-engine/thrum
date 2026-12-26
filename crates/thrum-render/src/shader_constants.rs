@@ -19,6 +19,8 @@ pub(crate) const SHADOW_MAP_LAYERS: u32 = SUN_CASCADE_COUNT + 1;
 pub(crate) const SHADOW_HEIGHT_SIZE: u32 = 1024;
 /// The near view under water, beside the height map on its layer.
 pub(crate) const SHADOW_REFRACTED_SIZE: u32 = 1280;
+/// What stands in the way of falling rain, below the near view on the same layer.
+pub(crate) const SHADOW_RAIN_SIZE: u32 = 1024;
 pub(crate) const SHADOW_HEIGHT_LAYER: u32 = SHADOW_MAP_LAYERS - 1;
 pub(crate) const HISTORY_WORKGROUP: u32 = 64;
 pub(crate) const RECONSTRUCTION_WORKGROUP_EDGE: u32 = 8;

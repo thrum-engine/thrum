@@ -108,6 +108,7 @@ impl Faces {
                 light_view_proj: matrix(&refresh.maps[tile / 6], tile % 6).to_cols_array_2d(),
                 // Every caster counts, and one that crosses the near plane is cut there.
                 minimum_cast_width: [0.0, 0.0, 1.0, 0.0],
+                standing: [0; 4],
                 drawn_part: shadow::kept::Patch::WHOLE.corners(),
             };
             view[..size_of::<ShadowView>()].copy_from_slice(bytemuck::bytes_of(&record));

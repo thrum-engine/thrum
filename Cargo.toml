@@ -91,6 +91,7 @@ members = [
     "examples/meadow",
     "examples/woods",
     "examples/valley",
+    "examples/storm",
     "examples/town",
     "tests/helm-course",
     "tests/crowd-sdk-run",

@@ -8,7 +8,7 @@ use crate::synthetic::{
     SyntheticScene,
 };
 
-fn box_at(slot: u32, centre: Vec3, size: Vec3) -> InstanceRecord {
+pub(super) fn box_at(slot: u32, centre: Vec3, size: Vec3) -> InstanceRecord {
     let mut instance = InstanceRecord::identity(slot, 0);
     instance.current =
         Mat4::from_scale_rotation_translation(size * 0.5, glam::Quat::IDENTITY, centre)
@@ -17,7 +17,7 @@ fn box_at(slot: u32, centre: Vec3, size: Vec3) -> InstanceRecord {
     instance
 }
 
-fn scene(count: u32) -> SyntheticScene {
+pub(super) fn scene(count: u32) -> SyntheticScene {
     let mut scene = SyntheticScene::grid(count).unwrap();
     scene.view = SyntheticView::perspective(
         [0.0; 3],
@@ -63,7 +63,7 @@ fn observe(
     )
 }
 
-fn observe_using(
+pub(super) fn observe_using(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
@@ -104,7 +104,7 @@ fn visibility_observer(receivers: &[Vec3]) -> String {
     )
 }
 
-fn receiver_observer(receivers: &[Vec3], observation: &str) -> String {
+pub(super) fn receiver_observer(receivers: &[Vec3], observation: &str) -> String {
     let mut source = format!(
         "@group(2) @binding(6) var<storage,read_write> result: array<f32>;
          const points = array<vec3<f32>, {}>(",

@@ -562,6 +562,12 @@ impl Weather {
         }
     }
 
+    /// Whether it rains, or will by the end of a turn, or a thunderhead may bring its own.
+    #[cfg(feature = "outdoors")]
+    pub(crate) fn may_rain(&self) -> bool {
+        self.from.rain.max(self.to.rain) > Num::ZERO || self.air.tower.is_some()
+    }
+
     /// The sky a picture shows. A paused game shows its last tick, and the clouds stand still.
     #[cfg(feature = "outdoors")]
     pub(crate) fn shown(&self, paused: bool) -> Shown {

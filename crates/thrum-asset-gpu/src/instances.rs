@@ -57,6 +57,8 @@ pub struct ModelInstance {
     /// Whether it is somebody who carries a lamp, or is worn or held by them. The lamp they stand round
     /// ([`Carrier`](thrum_render::synthetic::Carrier)) shines through it.
     pub of_carrier: bool,
+    /// Whether it stands still in the level, and so keeps the rain off what is under it.
+    pub stands: bool,
 }
 
 /// What one copy of a model wears.

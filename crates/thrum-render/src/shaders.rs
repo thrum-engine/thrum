@@ -582,6 +582,8 @@ pub(crate) struct SceneVariant {
     pub(crate) reflections: bool,
     /// Surfaces made by rule, asked for before the light step.
     pub(crate) laid: bool,
+    /// Rain wets every surface that it reaches.
+    pub(crate) rain: bool,
 }
 
 impl SceneVariant {
@@ -1316,6 +1318,7 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
                     translucent: false,
                     reflections: false,
                     laid: false,
+                    rain: false,
                 };
                 sources.push(("SecondaryScene", of(Shader::SecondaryScene(variant))));
                 for sun in [SunShadowMethod::Maps, SunShadowMethod::Traced] {
@@ -1380,7 +1383,7 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
 }
 
 // Exercise the provider seams without depending on the crates that implement them.
-pub(crate) fn light_variants() -> [SceneVariant; 5] {
+pub(crate) fn light_variants() -> [SceneVariant; 6] {
     use crate::atmosphere::overlay::Lighting;
     const PATH: &str = "fn sun_path(point: vec3<f32>, toward_sun: vec3<f32>) -> SunPathSample {
         let uv = point.xz * sun_path_mapping.window.w;
@@ -1409,6 +1412,7 @@ pub(crate) fn light_variants() -> [SceneVariant; 5] {
         translucent: false,
         reflections: false,
         laid: false,
+        rain: false,
     };
     [
         SceneVariant {
@@ -1435,6 +1439,7 @@ pub(crate) fn light_variants() -> [SceneVariant; 5] {
             sun_path: Some(PATH),
             ..base
         },
+        SceneVariant { rain: true, ..base },
     ]
 }
 

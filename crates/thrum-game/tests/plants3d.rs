@@ -386,3 +386,44 @@ fn a_wood_rewinds() -> Result {
     assert_eq!(game.digest(), digest);
     Ok(())
 }
+
+#[test]
+fn rain_falls_where_no_roof_and_no_crown_is_overhead() -> Result {
+    fn yard(level: &mut LevelMut3d<'_>) {
+        level.load(&Terrain::flat(64), GROUND);
+        // A shed, a crate to stand on, and a sign that is only to look at.
+        level.add_box(vec3(0, 3, 0), vec3(6, 0.2, 6), GROUND);
+        level.add_box(vec3(10, 0.5, 0), vec3(1, 1, 1), GROUND);
+        level.place(Model::cuboid(2, 0.1, 2), vec3(20, 4, 0));
+    }
+    fn oaks() -> Plants {
+        let crown = Model::sphere(6);
+        let trunk = Model::cylinder(0.4, 5).standing();
+        let tree = Plants::of(trunk).with(crown, Transform3d::at(0, 5, 0));
+        tree.apart(20).solid(0.2, TREES)
+    }
+    let mut game = opened(yard)?;
+    let trees = game.run(|level: Level3d<'_>| {
+        assert!(
+            level.open_sky(vec3(20, 0, 0)),
+            "what is only looked at keeps nothing off"
+        );
+        let places = level.scatter(oaks());
+        places.map(|at| at.position).collect::<Vec<_>>()
+    })?;
+    game.run(|mut level: LevelMut3d<'_>| {
+        level.plant(oaks());
+    })?;
+    game.step()?;
+    let level = game.level3d();
+    let open = |x: f32, y: f32, z: f32| level.open_sky(vec3(num(x), num(y), num(z)));
+    // On the ground, on a crate and on the roof itself, though each touches what it stands on.
+    assert!(open(5.0, 0.0, 0.0) && open(10.0, 1.0, 0.0) && open(0.0, 3.1, 0.0));
+    assert!(!open(0.0, 0.0, 0.0) && !open(2.9, 1.5, -2.9));
+    assert_ne!(trees.len(), 0);
+    for foot in trees {
+        let beside = foot + vec3(1.5, 0, 0);
+        assert!(!level.open_sky(beside) && level.open_sky(beside + Vec3::UP * 9));
+    }
+    Ok(())
+}

@@ -13,6 +13,8 @@ use thrum_render::{
 #[cfg(feature = "outdoors")]
 mod clouds;
 #[cfg(feature = "outdoors")]
+mod rain;
+#[cfg(feature = "outdoors")]
 mod water;
 #[cfg(feature = "outdoors")]
 mod wood;
@@ -26,7 +28,8 @@ pub(super) use missing::{Outdoors, Parts, darker, prepare};
 
 /// Attach what is drawn beside the rows of a scene: the game's model files, the hills it stands on, its
 /// woods, its water, the clouds over that, and what is drawn `late`: a sea of cloud below it all, then
-/// what `Draw3d` drew, which hangs before all of them, and over the whole picture what the tools show.
+/// what `Draw3d` drew, which hangs before all of them, the falling rain, and over the whole picture what
+/// the tools show.
 pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
     host: &mut FrameHost<W, V>,
     models: Option<thrum_asset_gpu::CookedAssets>,
@@ -37,7 +40,13 @@ pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
     let beside = models.map(member).into_iter().chain(hills.map(member));
     let mut members: Vec<_> = beside.collect();
     #[cfg(feature = "outdoors")]
-    if let Some(Parts { wood, water, sky }) = parts {
+    if let Some(Parts {
+        wood,
+        water,
+        sky,
+        rain,
+    }) = parts
+    {
         // A wood hides much of the ground, which is then never lit.
         let mut list = SceneContributions::new(Vec::new());
         list.push_place(wood);
@@ -45,12 +54,13 @@ pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
             list.push(part);
         }
         list.push_place(water);
-        for part in sky
-            .map(member)
-            .into_iter()
-            .chain(late.into_iter().flatten())
-        {
+        let [below, drawn, over] = late;
+        for part in sky.map(member).into_iter().chain(below).chain(drawn) {
             list.push(part);
+        }
+        list.push_place(rain);
+        if let Some(over) = over {
+            list.push(over);
         }
         return Ok(host.set_scene_contribution(Box::new(list))?);
     }
@@ -75,12 +85,15 @@ fn member(part: impl SceneContribution + 'static) -> Box<dyn SceneContribution> 
 mod drawn {
     use thrum_app::GameError;
     use thrum_render::{
-        contribution::ScenePlace, extract::SourceTick, runtime::FrameError,
-        synthetic::SyntheticScene,
+        contribution::ScenePlace,
+        extract::SourceTick,
+        runtime::FrameError,
+        synthetic::{SyntheticScene, SyntheticView},
     };
 
     use super::{
-        super::super::hosted_assets::AssetReader, clouds::Clouds, water::Lakes, wood::Woods,
+        super::super::hosted_assets::AssetReader, clouds::Clouds, rain::Rains, water::Lakes,
+        wood::Woods,
     };
     use crate::TestGame;
 
@@ -89,6 +102,7 @@ mod drawn {
         clouds: Option<Clouds>,
         lakes: Lakes,
         woods: Woods,
+        rains: Rains,
     }
 
     /// The parts that draw, for the scene to hold.
@@ -96,6 +110,7 @@ mod drawn {
         pub(super) wood: ScenePlace,
         pub(super) water: ScenePlace,
         pub(super) sky: Option<thrum_clouds::Shade>,
+        pub(super) rain: ScenePlace,
     }
 
     /// Make the clouds, the water and the woods of a game's 3D scenes.
@@ -106,12 +121,20 @@ mod drawn {
         let (clouds, sky) = super::clouds::prepare(game, scene)?.unzip();
         let (lakes, water) = super::water::prepare(game, scene)?;
         let (woods, wood) = super::wood::prepare(game);
+        let (rains, rain) = super::rain::prepare(game);
         let outdoors = Outdoors {
             clouds,
             lakes,
             woods,
+            rains,
         };
-        Ok(Some((outdoors, Parts { wood, water, sky })))
+        let parts = Parts {
+            wood,
+            water,
+            sky,
+            rain,
+        };
+        Ok(Some((outdoors, parts)))
     }
 
     impl Outdoors {
@@ -130,6 +153,16 @@ mod drawn {
             Ok(())
         }
 
+        /// Let the weather rain on a picture that this view sees.
+        pub(in super::super) fn rain(
+            &self,
+            game: &TestGame,
+            moment: (SourceTick, f32),
+            view: &SyntheticView,
+        ) -> Result<SyntheticView, FrameError> {
+            self.rains.over(game, moment, view)
+        }
+
         /// Whether the parts that stand can draw this game's weather too.
         #[cfg(all(feature = "dev", target_os = "macos"))]
         pub(in super::super) fn draws(&self, game: &TestGame) -> bool {
@@ -146,7 +179,11 @@ mod drawn {
 #[cfg(not(feature = "outdoors"))]
 mod missing {
     use thrum_app::GameError;
-    use thrum_render::{extract::SourceTick, runtime::FrameError, synthetic::SyntheticScene};
+    use thrum_render::{
+        extract::SourceTick,
+        runtime::FrameError,
+        synthetic::{SyntheticScene, SyntheticView},
+    };
 
     use super::super::super::hosted_assets::AssetReader;
     use crate::TestGame;
@@ -188,6 +225,15 @@ mod missing {
             _: &AssetReader,
             _: (SourceTick, f32),
         ) -> Result<(), FrameError> {
+            match *self {}
+        }
+
+        pub(in super::super) fn rain(
+            &self,
+            _: &TestGame,
+            _: (SourceTick, f32),
+            _: &SyntheticView,
+        ) -> Result<SyntheticView, FrameError> {
             match *self {}
         }
 

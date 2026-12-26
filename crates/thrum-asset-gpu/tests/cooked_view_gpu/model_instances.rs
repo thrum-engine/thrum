@@ -57,6 +57,7 @@ fn copy(at: [f32; 3], look: InstanceLook, pose: Option<InstancePose>) -> ModelIn
         normals: None,
         casts_shadows: true,
         of_carrier: false,
+        stands: false,
     }
 }
 

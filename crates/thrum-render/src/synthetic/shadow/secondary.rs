@@ -41,10 +41,12 @@ impl ShadowPrepared {
             member_layout: self.member_layout.clone(),
             cascades,
             refracted: None,
+            rained: None,
             queue: self.queue.clone(),
             view_layout: self.view_layout.clone(),
             inputs: FitInputs {
                 refraction: None,
+                rain: None,
                 ..self.inputs
             },
             maps,

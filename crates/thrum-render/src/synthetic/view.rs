@@ -91,6 +91,7 @@ pub struct SyntheticView {
     picture_seconds: f32,
     hand: f32,
     lens: super::LensPicture,
+    rain: Option<super::Rain>,
     #[cfg(feature = "creation-counters")]
     sun_shadow_readback: SunShadowReadback,
 }
@@ -132,6 +133,7 @@ impl Default for SyntheticView {
             picture_seconds: PICTURE_SECONDS,
             hand: 0.0,
             lens: super::LensPicture::default(),
+            rain: None,
             #[cfg(feature = "creation-counters")]
             sun_shadow_readback: SunShadowReadback::Disabled,
         }
@@ -172,6 +174,25 @@ impl SyntheticView {
 
     pub(super) const fn lens(&self) -> super::LensPicture {
         self.lens
+    }
+
+    /// Let rain fall on the picture, or leave wet what it fell on. A scene that was prepared without
+    /// [rain](super::SyntheticScene::rain) stays dry.
+    ///
+    /// # Errors
+    /// Refuses rain that comes from below, and a number that is not finite.
+    pub fn with_rain(mut self, rain: Option<super::Rain>) -> Result<Self, RenderError> {
+        if rain.is_some_and(|rain| !rain.valid()) {
+            return Err(RenderError::InvalidView);
+        }
+        self.rain = rain.filter(super::Rain::shows);
+        Ok(self)
+    }
+
+    /// The rain that falls on this picture, or that fell before it and has not dried.
+    #[must_use]
+    pub const fn rain(&self) -> Option<super::Rain> {
+        self.rain
     }
 
     pub(crate) fn is_perspective(&self) -> bool {
@@ -318,6 +339,7 @@ impl SyntheticView {
             picture_seconds: PICTURE_SECONDS,
             hand: 0.0,
             lens: super::LensPicture::default(),
+            rain: None,
             #[cfg(feature = "creation-counters")]
             sun_shadow_readback: SunShadowReadback::Disabled,
         })

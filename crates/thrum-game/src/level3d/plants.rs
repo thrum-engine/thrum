@@ -713,9 +713,36 @@ impl Wood {
                     && dy <= self.plants.tall() * place.scale
             })
     }
+
+    /// Whether a point is under the crown of a tree, which is a plant with a trunk.
+    pub(super) fn covers(&self, at: Vec3) -> bool {
+        if self.plants.trunk.is_none() {
+            return false;
+        }
+        // Leaves are thin at the edge of a crown, and rain comes through.
+        let (crown, tall) = (self.plants.crown() * num(0.75), self.plants.tall());
+        self.lattice
+            .near([at.x, at.z], crown * SIZES[1])
+            .filter_map(|slot| self.places.get(self.lattice.held[slot] as usize))
+            .any(|place| {
+                let away = at - place.position;
+                let crown = crown * place.scale;
+                away.x * away.x + away.z * away.z <= crown * crown
+                    && away.y >= 0
+                    && away.y <= tall * place.scale / 2
+            })
+    }
 }
 
 impl Plants {
+    /// How far its widest shape reaches from its middle.
+    fn crown(&self) -> Num {
+        let side =
+            |(shape, at): &(Model, Transform3d)| shape.size.x.min(shape.size.z) / 2 * at.scale;
+        let own = self.model.size.x.min(self.model.size.z) / 2;
+        self.more.iter().map(side).fold(own, Num::max)
+    }
+
     /// How high it reaches over its foot.
     fn tall(&self) -> Num {
         let top = |(shape, at): &(Model, Transform3d)| {
