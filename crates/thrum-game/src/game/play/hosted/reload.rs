@@ -268,5 +268,6 @@ fn govern_again(host: &mut FrameHost<World, Source>, last: Option<Look>) -> Resu
         return Ok(());
     }
     host.stop_governing();
+    host.set_render_scale(thrum_render::synthetic::RenderScale::Native)?;
     device_picture::govern(&look, reconstruction, host)
 }
