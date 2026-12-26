@@ -8,6 +8,9 @@ use thrum_sim2d::{
 
 use crate::{Data, Entity, Error, Num, Vec2, vec2};
 
+#[cfg(feature = "dev")]
+use crate::dev::seen::{self, Asked, Met, Reach};
+
 use super::path::{Path, times};
 use super::{
     Body, Geometry, Layer, Move2d, Rect, Space2d, Standing, from_planar, planar, spatial_error,
@@ -206,6 +209,7 @@ impl Found<'_> {
     /// use thrum::prelude::*;
     /// fn closest(space: Space2d) -> Option<thrum::Near> { space.nearest(Vec2::ZERO).first() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn first(&self) -> Option<Near> {
         let mut result = None;
         let mut nearer = |candidate: &Body| {
@@ -218,7 +222,10 @@ impl Found<'_> {
         } else {
             self.visit(nearer);
         }
-        result.map(|body| self.near(&body))
+        let result = result.map(|body| self.near(&body));
+        #[cfg(feature = "dev")]
+        self.tell(result.iter().map(|near| (near.entity, near.position)));
+        result
     }
 
     /// Visit enough of every centre that the nearest is among them, in circles that grow.
@@ -278,6 +285,7 @@ impl Found<'_> {
     /// use thrum::prelude::*;
     /// fn occupied(space: Space2d) -> bool { space.within(Vec2::ZERO, 1).any() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn any(&self) -> bool {
         self.first().is_some()
     }
@@ -287,7 +295,12 @@ impl Found<'_> {
     /// use thrum::prelude::*;
     /// fn nearby(space: Space2d) -> usize { space.within(Vec2::ZERO, 3).count() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn count(&self) -> usize {
+        #[cfg(feature = "dev")]
+        if seen::listens() {
+            return self.sorted().len();
+        }
         let mut count = 0;
         self.visit(|_| count += 1);
         count
@@ -298,6 +311,7 @@ impl Found<'_> {
     /// use thrum::prelude::*;
     /// fn collect(space: Space2d) -> Vec<Entity> { space.within(Vec2::ZERO, 2).iter().map(|near| near.entity).collect() }
     /// ```
+    #[cfg_attr(feature = "dev", track_caller)]
     pub fn iter(&self) -> impl Iterator<Item = Near> + use<> {
         self.sorted()
             .into_iter()
@@ -324,6 +338,37 @@ impl Found<'_> {
         }
     }
 
+    /// Keep the question for the picture of what is solid, with what it met.
+    #[cfg(feature = "dev")]
+    #[track_caller]
+    fn tell(&self, met: impl Iterator<Item = (Entity, Vec2)>) {
+        seen::asked(|| {
+            let reach = match (&self.area, self.radius) {
+                (Some(Area::Exact(Shape::Circle { radius, .. })), None) => {
+                    Reach::Ball(Num(*radius).float())
+                }
+                (Some(Area::Exact(Shape::Box { minimum, maximum })), _) => {
+                    let half = (from_planar(*maximum) - from_planar(*minimum)) / 2;
+                    Reach::Box(half.f32())
+                }
+                (_, Some(radius)) => Reach::Ball(radius.float()),
+                _ => Reach::Thin,
+            };
+            let call = match (&self.area, self.subject) {
+                (_, Some(_)) => "touching",
+                (Some(Area::Centres), _) => "nearest",
+                (Some(Area::Exact(Shape::Box { .. })), _) => "in_rect",
+                _ => "within",
+            };
+            Asked::new(call, self.centre, reach).met(met.map(|(entity, at)| Met {
+                at: at.into(),
+                entity: Some(entity),
+                layer: None,
+            }))
+        });
+    }
+
+    #[cfg_attr(feature = "dev", track_caller)]
     fn sorted(&self) -> SmallVec<[(Num, Entity, Vec2); 8]> {
         let mut rows = SmallVec::<[(Num, Entity, Vec2); 8]>::new();
         self.visit(|row| {
@@ -339,6 +384,8 @@ impl Found<'_> {
                 .unwrap_or(Ordering::Equal)
                 .then_with(|| a.cmp(b))
         });
+        #[cfg(feature = "dev")]
+        self.tell(rows.iter().map(|&(_, entity, at)| (entity, at)));
         rows
     }
 
@@ -404,6 +451,7 @@ impl IntoIterator for Found<'_> {
     type Item = Near;
     type IntoIter = std::vec::IntoIter<Near>;
 
+    #[cfg_attr(feature = "dev", track_caller)]
     fn into_iter(self) -> Self::IntoIter {
         self.iter().collect::<Vec<_>>().into_iter()
     }
@@ -748,6 +796,15 @@ pub struct Hit {
 }
 
 impl Hit {
+    #[cfg(feature = "dev")]
+    pub(super) fn seen(&self) -> Met {
+        Met {
+            at: self.point.into(),
+            entity: self.entity,
+            layer: Some(self.layer),
+        }
+    }
+
     pub(crate) fn at(
         contact: CircleContact,
         entity: Option<Entity>,
@@ -819,7 +876,10 @@ impl<'t> Swept<'t> {
     /// ```
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn first_hit(&self) -> Option<Hit> {
-        self.contacts().min_by(|a, b| hit_order(*a, *b))
+        let hit = self.contacts().min_by(|a, b| hit_order(*a, *b));
+        #[cfg(feature = "dev")]
+        self.tell(hit.iter());
+        hit
     }
 
     /// Contacts ordered by time, with ties by spawn order.
@@ -831,7 +891,27 @@ impl<'t> Swept<'t> {
     pub fn hits(&self) -> impl Iterator<Item = Hit> + use<> {
         let mut results: Vec<_> = self.contacts().collect();
         results.sort_unstable_by(|a, b| hit_order(*a, *b));
+        #[cfg(feature = "dev")]
+        self.tell(results.iter());
         results.into_iter()
+    }
+
+    /// Keep the question for the picture of what is solid, with what it met.
+    #[cfg(feature = "dev")]
+    #[track_caller]
+    fn tell<'h>(&self, hits: impl Iterator<Item = &'h Hit>) {
+        let Some(path) = &self.path else { return };
+        seen::asked(|| {
+            let (half, round) = path.core();
+            let (reach, call) = match (self.mover, half == Vec2::ZERO, round == 0) {
+                (Some(_), true, _) => (Reach::Ball(round.float()), "sweep"),
+                (_, true, true) => (Reach::Thin, "ray"),
+                (_, true, _) => (Reach::Ball(round.float()), "sweep_circle"),
+                _ => (Reach::Box((half + vec2(round, round)).f32()), "sweep"),
+            };
+            let asked = Asked::new(call, path.start(), reach).to(path.end());
+            asked.met(hits.map(Hit::seen))
+        });
     }
 
     #[cfg_attr(feature = "dev", track_caller)]

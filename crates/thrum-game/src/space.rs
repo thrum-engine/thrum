@@ -26,6 +26,7 @@ use crate::{
 
 /// A stable name for a collision layer.
 #[derive(Data, Copy, Eq, Ord, PartialOrd)]
+#[data(own_word)]
 /// ```
 /// use thrum::prelude::*;
 /// const WALLS: Layer = Layer::new("walls");
@@ -259,9 +260,22 @@ impl Collider2d {
         Self::new(Geometry::Polygon(held, count))
     }
 
+    #[cfg(feature = "dev")]
+    pub(crate) const fn layer_now(self) -> Layer {
+        self.layer
+    }
+
     pub(crate) const fn offset_now(self) -> Vec2 {
         self.offset
     }
+
+    /// How far its middle is on the ground from an entity of a 3D world that stands so.
+    pub(crate) fn shift_on(self, at: Transform3d) -> Vec2 {
+        let offset = self.offset * at.scale;
+        let shift = at.rotation.rotate(crate::vec3(offset.x, 0, offset.y));
+        vec2(shift.x, shift.z)
+    }
+
     /// Place the shape relative to its entity's origin.
     #[must_use]
     /// ```
@@ -608,12 +622,9 @@ impl<'t> SpaceColumns<'t> {
             } else {
                 local.0
             };
-            let shift =
-                at.rotation
-                    .rotate(crate::vec3(offset.x * at.scale, 0, offset.y * at.scale));
             (
                 vec2(local.0.position.x, local.0.position.z),
-                vec2(at.position.x + shift.x, at.position.z + shift.z),
+                vec2(at.position.x, at.position.z) + collider.shift_on(at),
                 at.scale,
             )
         } else {
@@ -774,7 +785,9 @@ impl Default for SpaceLoan {
 
 impl ReadOnly for Space2d<'_> {}
 
+mod layer;
 mod movement;
+pub use layer::name_layers;
 mod standing;
 use standing::Standing;
 pub(crate) mod path;

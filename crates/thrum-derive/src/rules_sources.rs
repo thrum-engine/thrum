@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs, io,
     path::{Path, PathBuf},
 };
@@ -135,6 +135,36 @@ pub(super) fn dependency(root: &Path) -> io::Result<TokenStream> {
         files.insert("lib.rs".to_owned(), bytes);
     }
     Ok(fingerprint(&files, &tracked))
+}
+
+/// The names that the crate's source gives its layers, as `Layer::new("walls")` writes them.
+pub(super) fn layers() -> TokenStream {
+    let root = env::args_os()
+        .map(PathBuf::from)
+        .find(|argument| is_rust_source(argument) && argument.is_file());
+    let mut files = BTreeMap::new();
+    // What can't be read has no names to give, and the compiler says what else is wrong with it.
+    if let Some(root) = root {
+        match root.parent() {
+            Some(source) if source.ends_with("src") => drop(collect(source, source, &mut files)),
+            // A program of one file may lie among anything.
+            _ => drop(fs::read(&root).map(|text| files.insert(String::new(), text))),
+        }
+    }
+    let names = files.values().flat_map(|text| layers_of(text));
+    let names: BTreeSet<_> = names.collect();
+    quote!(&[#(#names),*])
+}
+
+fn layers_of(text: &[u8]) -> Vec<String> {
+    const MADE: &str = "Layer::new(";
+    let text = String::from_utf8_lossy(text);
+    let made = text.split(MADE).skip(1).filter_map(|rest| {
+        let rest = rest.trim_start().strip_prefix('"')?;
+        let (name, _) = rest.split_once('"')?;
+        (!name.contains(['\\', '\n'])).then(|| name.to_owned())
+    });
+    made.collect()
 }
 
 fn is_rust_source(path: &Path) -> bool {

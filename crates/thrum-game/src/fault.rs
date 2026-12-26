@@ -10,7 +10,7 @@ use std::{any::Any, fmt};
 
 use crate::{Error, error::Diagnostic, made::Made};
 #[cfg(feature = "dev")]
-pub(crate) use dev::{Hand, hand, lend, missing, refused};
+pub(crate) use dev::{Hand, hand, here, lend, missing, refused};
 
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 pub(crate) use dev::{beat, tell_hangs};

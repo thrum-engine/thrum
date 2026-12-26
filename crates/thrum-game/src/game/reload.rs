@@ -482,12 +482,14 @@ pub(super) fn restore_reload_image(
     };
     let input = &authority.program.input;
     let other_actions = image.input.as_ref().filter(|part| !part.fits(input));
+    // The game's own `max_entities` says how much room it has, so that part is no surprise of the image's.
+    let limit = IMAGE_LIMIT.saturating_add(runtime.image_storage());
     let (decoded, issue) = crate::data::with_image_context(context, || {
         crate::library::with_set(authority.program.library_set, || {
             runtime.restore_world_image_with(
                 RELOAD_IDENTITY,
                 &image.bytes,
-                IMAGE_LIMIT,
+                limit,
                 |tick, reader| {
                     if tick != image.tick {
                         return Err(StateDecodeError::Invalid);

@@ -33,8 +33,9 @@
 //! vertex data of a part only when that part changed, on the caller's thread. The contribution copies a
 //! changed part to the GPU in bounded staged copies, at most [`OverlayStyle::upload_budget`] bytes a frame,
 //! into the side of a double buffer it is not drawing, and draws the new side from the frame that copies the
-//! last of it. So what fits in one frame's copies is on the screen in the frame after the setter, and marks keep
-//! up with what moves. A discarded frame commits nothing.
+//! last of it. So what fits in one frame's copies is on the screen in the frame after the setter. The marks are
+//! copied whole however many they are, so that they stand where that frame has what they mark. A discarded frame
+//! commits nothing.
 //!
 //! ```no_run
 //! use thrum_nav_overlay::{NavOverlay, OverlayLayers, OverlaySolid, OverlayStyle};

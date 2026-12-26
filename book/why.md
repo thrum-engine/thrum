@@ -9,8 +9,10 @@ A rule did nothing, a key was ignored, a picture came late or a corner is too da
 | A rule did nothing, or a value is wrong | [`trace_input`](#trace-a-key-press-or-touch) for the tick |
 | A key, a click or a touch did nothing | `trace_input` with that `input` |
 | What was held in a turn somebody played | [`trace_input` with `ticks`](#read-the-controls-for-a-turn) |
+| Something stops where nothing is, falls through, or does not fit | [`picture` with `show` of `["solid"]`](tools.md#see-what-is-solid) |
 | A character stands still | [`minds`](minds.md#see-what-they-think-and-test-it) |
-| The game is slow | [`picture` with `costs`](#read-what-a-frame-cost), [`profile`](#find-a-slow-rule-in-a-crowd) |
+| The game hitched, stuttered or stood still for a moment | [`frame_costs` with `operation` of `late`](#find-out-why-it-hitched) |
+| The game is slow all the time | [`picture` with `costs`](#read-what-a-frame-cost), [`profile`](#find-a-slow-rule-in-a-crowd) |
 | Something in the picture is wrong, and you want its name and its line | [`pixel`](#ask-what-a-pixel-is) |
 | A place in 3D is too dark, too bright or the wrong colour | [`pixel` with `parts`](#ask-why-it-looks-as-it-does) |
 | A sound was not heard | [`status`](sound.md#find-out-why-a-sound-was-not-heard) |
@@ -141,6 +143,47 @@ newer one, unless the game deliberately cuts the object's presentation
 history. A setting or edit acknowledged before a picture request is in
 the newer commit named by that picture or an earlier commit.
 
+## Find out why it hitched
+
+"It just hitched" can be asked about afterwards. A game that a tool is attached to remembers the last five minutes of
+its pictures: how long each took, its tick, the rules, the passes, what was made ready and which shaders were built in
+it. That is every game that `thrum run` or [`thrum mcp`](agent.md) plays, on the Mac and in Chrome, and there is
+nothing to switch on first. Call `frame_costs` with the arguments `{"operation": "late"}`:
+
+```text
+{"pictures": 18000, "seconds": 300, "usual_ms": 16.7, "99_of_100_within_ms": 17.4, "late": 3, "worst": [
+  {"tick": 9201, "seconds_ago": 12.4, "ms": 164,
+   "why": "the rule `game::rules::flood` had just spawned 20000 entities, and putting the tick's changes into the world took 103 ms"},
+  {"tick": 4502, "seconds_ago": 90.7, "ms": 71, "why": "the frame function `game::hud` took 68 ms"}]}
+```
+
+`worst` has the worst picture for each cause, and `why` is what took most more than it usually does. `also` lists what else
+took a good part, and `pictures_late_for_this` how many pictures waited for the same. A cause is one of these:
+
+| It names | What to do |
+|---|---|
+| A rule, with how often it ran and how many entities it spawned | Do less in one tick, or spread it over several. [Find a slow rule](#find-a-slow-rule-in-a-crowd) |
+| A frame function | Move the work into a rule, or do it once |
+| Something made ready: a shape made in code, models and pictures that arrived, the solid shapes of the level | Show the thing earlier, behind a menu or far away |
+| `the recording that only a tool has` | Nothing. A finished game keeps no recording to go back by, and this one grows with the number of entities |
+| Shaders built and used for the first time | Show one of each material before play begins |
+| The graphics chip | [Read what the frame cost](#read-what-a-frame-cost) at that tick |
+| A tool that had the game | Nothing. An agent or the tools page asked for something, or a saved change came in |
+| Something else that had the processor or the display | Nothing in the game. Another program was at work, or a browser was still building the shaders that it names |
+
+`seconds_ago` tells which one somebody means. Go there with `time`, `operation` of `go` and the `tick`, a few ticks before
+it, and [step through it](compare.md#go-to-any-tick-of-the-play). `tick` in the same call to `frame_costs` lists each picture about
+one tick, with what its parts took. `all` lists every late picture, and what the graphics chip took for each pass when it
+was last timed, which is once in 256 pictures.
+
+Remembering costs a game about 7 millionths of a second a picture on a Mac and 13 in Chrome, and under 2 MB. `all` says
+under `keeping_this_takes_us` what it is in yours. A finished game has none of it.
+
+A picture is late when it took half as long again as usual, and at least 4 ms more. A game that runs off screen has no
+display to be late for, so there a picture is late when making it took that long and more than 16.7 ms. A game that was paused, or whose
+window or tab was hidden, was not late. Rust collects no garbage, so there is no such pause to name: what a rule frees, it
+frees in its own time. `thrum tools` lists the same under **Profile**, with a button to each tick.
+
 ## Read what a frame cost
 
 A frame cost report explains one submitted picture in numbers.
@@ -157,9 +200,12 @@ later, while the game keeps it (its last eight pictured submissions), call
 
 An unknown or expired session is refused. `frame_costs` with `operation` of
 `start` keeps costs for every later picture, `gpu: false` leaves GPU timing
-off, and `stop` ends it. Until you ask, the game reads no clock and keeps no
-table for it: `status` reports `frame_cost_work` and `profile_work` once either
-is above zero.
+off, and `stop` ends it. Until you ask, the game keeps no table for it, and
+`status` reports `frame_cost_work` once that is above zero.
+
+A report is short: it holds the eight longest passes, each with `ns` and `alone_ns`, and the eight longest
+rules. `passes_left_out` and `rules_left_out` say how many more there were. Call `frame_costs` with `all` of
+`true`, the `session` and the `submission` for every one of them in order, with all that the tables below name.
 
 A report has `schema` `thrum.frame_costs/1`, `state` of `ready` or `pending`
 (the frame has not finished on the GPU yet; read again), the drawn `tick`,

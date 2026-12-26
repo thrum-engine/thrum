@@ -1,13 +1,14 @@
-//! What the tools draw over a 3D game: what its characters have in mind, and what holds and carries
-//! its bodies. In mind they have the ground they know, their ways, what each one sees of the scene and
-//! the places he remembers.
+//! What the tools draw over a game: what is solid, and over a 3D one what its characters have in mind and
+//! what holds and carries its bodies. In mind they have the ground they know, their ways, what each one
+//! sees of the scene and the places he remembers.
 //!
 //! What they have in mind stands still between ticks, so it is worked out as a frame begins. What
-//! holds a body moves with it, so that is worked out for each picture, where the picture shows the
-//! body.
+//! holds a body moves with it, and so does its collider, so those are worked out for each picture,
+//! where the picture shows the body.
 mod physics;
+pub(super) mod solid;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use thrum_core::profile::Number;
 use thrum_nav::OverlayPolygon;
@@ -28,16 +29,24 @@ const HEARD: [f32; 4] = [0.1, 0.6, 0.95, 1.0];
 
 #[derive(Clone)]
 pub(super) struct Overlay {
-    feed: OverlayFeed,
+    /// What draws in the scene of a 3D game, and is hidden by what stands in front of it.
+    feed: Option<OverlayFeed>,
     frames: Arc<DevFrames>,
+    /// What the interface paints over this picture of what is solid.
+    solid: Arc<Mutex<solid::Shown>>,
 }
 
-/// What the tools can ask to see, to be drawn over the scene of a game that has any of it, when
-/// there are tools to ask.
+/// What the tools can ask to see, to be drawn over the scene, when there are tools to ask.
 pub(super) fn over(game: &TestGame, world: &mut World) -> Option<Box<dyn SceneContribution>> {
     world.overlay = None;
     let frames = world.dev_frames.as_ref()?;
-    if game.layers() == Layers::default() {
+    let mut made = Overlay {
+        feed: None,
+        frames: Arc::clone(frames),
+        solid: Arc::default(),
+    };
+    if !game.is_3d() {
+        world.overlay = Some(made);
         return None;
     }
     let overlay = NavOverlay::new(OverlayStyle {
@@ -50,10 +59,8 @@ pub(super) fn over(game: &TestGame, world: &mut World) -> Option<Box<dyn SceneCo
     });
     let feed = overlay.feed();
     feed.set_visible(false);
-    world.overlay = Some(Overlay {
-        feed,
-        frames: Arc::clone(frames),
-    });
+    made.feed = Some(feed);
+    world.overlay = Some(made);
     Some(Box::new(overlay))
 }
 
@@ -63,13 +70,16 @@ impl Overlay {
     pub(super) fn begin(&self, game: &mut TestGame) -> crate::Result<bool> {
         let link = game.dev_link.as_deref();
         let wanted = link.map_or_default(Connection::shows);
-        self.feed.set_visible(wanted != Layers::default());
-        self.feed.set_layers(OverlayLayers {
+        let Some(feed) = &self.feed else {
+            return Ok(true);
+        };
+        feed.set_visible(wanted != Layers::default());
+        feed.set_layers(OverlayLayers {
             mesh: wanted.minds,
             portals: wanted.minds,
             path: wanted.minds,
             solids: wanted.minds,
-            marks: wanted.physics,
+            marks: wanted.physics || wanted.solid,
             ..OverlayLayers::default()
         });
         if !wanted.minds {
@@ -77,11 +87,11 @@ impl Overlay {
         }
         #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
         game.step_for_minds()?;
-        Ok(self.show_minds(game))
+        Ok(Self::show_minds(feed, game))
     }
 
     /// Show what everybody has in mind as the world stands. Returns whether the next frame draws it so.
-    fn show_minds(&self, game: &TestGame) -> bool {
+    fn show_minds(feed: &OverlayFeed, game: &TestGame) -> bool {
         let ground = game.authority.state.resource::<WalkersGround3d>();
         let (mut mesh, mut ways) = (thrum_nav::OverlayGeometry::default(), Vec::new());
         let around = Around::new(game.dev_things(false), &game.authority.state.tree);
@@ -121,17 +131,20 @@ impl Overlay {
                 }
             }));
         }
-        self.feed.set_mesh(&mesh.polygons, &mesh.portals);
-        self.feed.set_paths(&ways);
-        self.feed.set_solids(&places);
+        feed.set_mesh(&mesh.polygons, &mesh.portals);
+        feed.set_paths(&ways);
+        feed.set_solids(&places);
         // The marks of the bodies are not known until the picture is.
-        let (drawn, asked) = (self.feed.stats().drawn, self.feed.revisions());
+        let (drawn, asked) = (feed.stats().drawn, feed.revisions());
         drawn[..4] == asked[..4]
     }
 
-    /// Show what holds and carries the bodies, each where this picture has it.
-    fn show_physics(&self, game: &TestGame, source: SourceTick, alpha: f32, extent: [u32; 2]) {
-        if !self.feed.visible() || !self.feed.layers().marks {
+    /// Show what is solid, and what holds and carries the bodies, each where this picture has it.
+    fn show_bodies(&self, game: &TestGame, source: SourceTick, alpha: f32, extent: [u32; 2]) {
+        let wanted = game.dev_link.as_deref().map_or_default(Connection::shows);
+        let mut painted = self.solid.lock().unwrap_or_else(PoisonError::into_inner);
+        if !(wanted.physics || wanted.solid) {
+            painted.clear();
             return;
         }
         let Some(page) = game.runtime.latest() else {
@@ -142,14 +155,47 @@ impl Overlay {
         }
         let looks = game.screen.looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
-        let seen = physics::Seen::of(game, &page, showing);
-        self.feed.set_marks(&seen.marks);
-        let mut pictures = self.frames.pictures.lock().expect("dev pictures");
-        if let Some(view) = game.screen.view3d
-            && pictures.request.is_some()
-        {
-            pictures.name(seen.named(view, extent));
+        let mut marks = Vec::new();
+        let mut told = Vec::new();
+        let asked = self.frames.pictures.lock().expect("dev pictures").asked();
+        if wanted.physics && self.feed.is_some() {
+            let seen = physics::Seen::of(game, &page, showing);
+            if let Some(view) = game.screen.view3d.filter(|_| asked) {
+                told.push(("physics", seen.named(view, extent)));
+            }
+            marks = seen.marks;
         }
+        if wanted.solid {
+            let solid = game.dev_solid(&page, showing);
+            let through = solid::Through::of(game, extent);
+            painted.show(
+                game,
+                &solid,
+                through,
+                self.feed.is_some().then_some(&mut marks),
+            );
+            if asked {
+                let pixel = |at, height| through.pixel_in_sight(at, height);
+                let mut words = game.dev_solid_told(&solid, through.middle(), pixel);
+                painted.tell_left_out(&mut words);
+                told.push(("solid", words));
+            }
+        } else {
+            painted.clear();
+        }
+        if let Some(feed) = &self.feed {
+            feed.set_marks(&marks);
+        }
+        let mut pictures = self.frames.pictures.lock().expect("dev pictures");
+        for (name, told) in told {
+            pictures.name(name, told);
+        }
+    }
+
+    /// What the interface paints of it.
+    #[cfg(feature = "ui")]
+    pub(super) fn painted(&self) -> std::sync::MutexGuard<'_, solid::Shown> {
+        self.solid.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -157,7 +203,7 @@ impl Source {
     /// Show over this picture what the tools want to see of it.
     pub(super) fn show_overlay(&self, source: SourceTick, alpha: f32, extent: [u32; 2]) {
         if let Some(overlay) = &self.overlay {
-            overlay.show_physics(&self.game.borrow_mut(), source, alpha, extent);
+            overlay.show_bodies(&self.game.borrow_mut(), source, alpha, extent);
         }
     }
 }

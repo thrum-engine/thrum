@@ -6,6 +6,7 @@ use std::{
 };
 
 use glam::Vec3;
+use thrum_core::noted::{self, Work};
 use thrum_render::synthetic::{
     SyntheticMesh, SyntheticVertex,
     mesh_rows::{MeshRowGeometry, MeshRows},
@@ -382,6 +383,11 @@ pub(super) fn planted(made: Made) -> SyntheticMesh {
 
 /// A made shape that fills one metre on each axis, as every mesh of a model does.
 fn surface(shape: &Shape, near: Near) -> SyntheticMesh {
+    let name = || "a shape made in code, for its first picture".into();
+    noted::time(Work::Load, name, || surface_of(shape, near))
+}
+
+fn surface_of(shape: &Shape, near: Near) -> SyntheticMesh {
     let built = shape.build(|radius| near.sides(radius));
     let size = Vec3::from_array(shape.size().f32());
     let own = size.max(Vec3::splat(1e-6));

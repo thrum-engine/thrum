@@ -51,6 +51,9 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
+#[cfg(feature = "dev")]
+use thrum_core::noted::{self, Work};
+
 use events::{EventCounts, EventRing, at_the_end};
 
 #[cfg(feature = "dev")]
@@ -1611,6 +1614,8 @@ impl ScreenState {
             let plays = context.speaker.borrow().plays();
             let at = At::picture(callback.name, page.id().tick);
             let call = || (callback.call)(&context, &mut callback.cursor);
+            #[cfg(feature = "dev")]
+            let call = || noted::time(Work::Frame, || callback.name.into(), call);
             let ran = crate::fault::run(at, call).flatten();
             #[cfg(feature = "sound")]
             if let Some(sounded) = &mut self.sounded

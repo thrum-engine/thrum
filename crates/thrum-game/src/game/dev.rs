@@ -18,6 +18,7 @@ mod point;
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 )))]
 mod point_nowhere;
+pub(super) mod solid;
 pub(crate) mod stopped;
 pub(crate) mod tuned;
 mod world;
@@ -343,6 +344,8 @@ impl TestGame {
         dev::Layers {
             minds: walks || has(std::any::TypeId::of::<crate::Senses3d>()),
             physics: has(std::any::TypeId::of::<crate::Body3d>()),
+            // A level can be all that a game has, and a rule can make it at any time.
+            solid: true,
         }
     }
 
@@ -383,7 +386,8 @@ impl TestGame {
             return None;
         }
         let profile = self.authority.profile.as_ref()?;
-        Some(self.authority.program.call_costs(profile))
+        let (ticks, ran) = profile.take_call();
+        Some(self.authority.program.call_costs(ticks, &ran))
     }
 
     fn sync_profile_activity(&mut self) {
@@ -392,29 +396,21 @@ impl TestGame {
             .as_ref()
             .is_some_and(|link| !link.profiles.is_empty() || link.costs.armed());
         if wanted {
-            self.authority
-                .profile
-                .get_or_insert_with(|| dev::Profile::new(self.authority.program.profile_slots()))
-                .active = true;
+            self.authority.time_rules();
         } else if let Some(profile) = &mut self.authority.profile {
             profile.active = false;
         }
     }
 
-    fn dev_frame_costs(
-        &mut self,
-        operation: dev::CostOperation,
-        gpu: bool,
-        session: Option<u64>,
-        submission: Option<u64>,
-    ) -> Result<Value> {
+    fn dev_frame_costs(&mut self, asked: dev::CostsAsked) -> Result<Value> {
+        let gpu = asked.gpu.unwrap_or(true);
         let link = self.dev_link.as_mut().expect("attached tool");
-        match operation {
+        match asked.operation {
             dev::CostOperation::Start => {
                 link.costs.arm(gpu);
                 if let Some(profile) = &self.authority.profile {
                     // Rule time before this request belongs to no picture taken with costs.
-                    drop(self.authority.program.call_costs(profile));
+                    drop(profile.take_call());
                 }
                 self.sync_profile_activity();
                 Ok(json!({"armed": true, "gpu": gpu, "retained": dev::costs::RETAINED}))
@@ -424,8 +420,9 @@ impl TestGame {
                 self.sync_profile_activity();
                 Ok(json!({"armed": false}))
             }
+            dev::CostOperation::Late => Ok(link.late.told(asked.all, asked.tick)),
             dev::CostOperation::Read => {
-                let (Some(session), Some(submission)) = (session, submission) else {
+                let (Some(session), Some(submission)) = (asked.session, asked.submission) else {
                     return Err(Error::invalid(
                         "frame costs",
                         "name the session and submission of a picture taken after starting frame costs",
@@ -439,6 +436,9 @@ impl TestGame {
                 report["observer"]["report_ns"] = u64::try_from(started.elapsed().as_nanos())
                     .unwrap_or(u64::MAX)
                     .into();
+                if !asked.all {
+                    dev::costs::shorten(&mut report);
+                }
                 Ok(report)
             }
         }
@@ -923,14 +923,7 @@ impl TestGame {
             )),
             Request::Pixel(pointed) => self.ask_pixel(id, &pointed),
             Request::WatchPointing => self.watch_pointing(id),
-            Request::FrameCosts {
-                operation,
-                gpu,
-                session,
-                submission,
-            } => self
-                .dev_frame_costs(operation, gpu.unwrap_or(true), session, submission)
-                .map(Reply::Now),
+            Request::FrameCosts(asked) => self.dev_frame_costs(asked).map(Reply::Now),
             #[cfg(all(
                 feature = "play",
                 feature = "ui",
@@ -1341,6 +1334,7 @@ impl TestGame {
             let layers = [
                 ("minds", can.minds, on.minds),
                 ("physics", can.physics, on.physics),
+                ("solid", can.solid, on.solid),
             ];
             let listed = layers.iter().filter(|(_, can, _)| *can);
             let listed = listed.map(|(name, _, on)| ((*name).to_owned(), Value::from(*on)));
@@ -1979,4 +1973,12 @@ fn lives<'a>(world: &'a WorldRead<'_>) -> impl Iterator<Item = (Entity, Handle)>
         let slot = world.live_at_slot(u32::try_from(slot).expect("checked capacity"))?;
         Some((Entity(slot.stable_id().0), slot.handle()))
     })
+}
+
+impl crate::runtime::Authority {
+    pub(crate) fn time_rules(&mut self) {
+        let slots = self.program.profile_slots();
+        let profile = self.profile.get_or_insert_with(|| dev::Profile::new(slots));
+        profile.active = true;
+    }
 }

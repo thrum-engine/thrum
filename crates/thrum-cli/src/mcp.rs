@@ -651,7 +651,7 @@ impl<'a> Session<'a> {
         Ok(reply)
     }
 
-    /// Start, stop or read frame costs.
+    /// Start, stop or read frame costs, or tell of the pictures that came late.
     fn frame_costs(&mut self, input: &Value) -> Result<Value> {
         let wait = input["wait_ms"].as_u64().unwrap_or(2000).min(10_000);
         match input["operation"].as_str().unwrap_or("read") {
@@ -666,18 +666,30 @@ impl<'a> Session<'a> {
                 else {
                     return Err("read names a picture's session and submission".into());
                 };
-                self.read_costs(session, submission, Duration::from_millis(wait))
+                let all = input["all"] == true;
+                self.read_costs(session, submission, all, Duration::from_millis(wait))
             }
-            _ => Err("operation must be start, stop or read".into()),
+            "late" => {
+                let request = json!({"request":"frame_costs","operation":"late",
+                    "all":input["all"] == true,"tick":input["tick"]});
+                Ok(self.batch(vec![request])?.pop().expect("one reply"))
+            }
+            _ => Err("operation must be start, stop, read or late".into()),
         }
     }
 
     /// Read a report, waiting while its frame sample has not completed.
-    fn read_costs(&mut self, session: u64, submission: u64, wait: Duration) -> Result<Value> {
+    fn read_costs(
+        &mut self,
+        session: u64,
+        submission: u64,
+        all: bool,
+        wait: Duration,
+    ) -> Result<Value> {
         let start = Instant::now();
         loop {
             let request = json!({"request":"frame_costs","operation":"read",
-                "session":session,"submission":submission});
+                "session":session,"submission":submission,"all":all});
             let reply = self.batch(vec![request])?.pop().expect("one reply");
             if reply["result"]["state"] != "pending" || start.elapsed() >= wait {
                 return Ok(reply);
@@ -791,7 +803,8 @@ impl<'a> Session<'a> {
             else {
                 return Err("the picture named no session and submission".into());
             };
-            let report = self.read_costs(session, submission, Duration::from_secs(2))?;
+            let wait = Duration::from_secs(2);
+            let report = self.read_costs(session, submission, false, wait)?;
             picture["costs"] = report.get("result").cloned().unwrap_or(report);
         }
         if input["small"] == true

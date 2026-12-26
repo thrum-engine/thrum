@@ -364,13 +364,13 @@ fn a_tool_asks_to_see_what_a_game_has() -> Result {
     let shows = |status: Value| status["result"]["shows"].clone();
     assert_eq!(
         shows(ask(json!({"request": "status"}))),
-        json!({"physics": false})
+        json!({"physics": false, "solid": false})
     );
     let shown = ask(json!({"request": "show", "show": ["physics"]}));
     assert_eq!(shown["result"], json!({}), "{shown}");
     assert_eq!(
         shows(ask(json!({"request": "status"}))),
-        json!({"physics": true})
+        json!({"physics": true, "solid": false})
     );
     let none = ask(json!({"request": "show", "show": ["minds"]}));
     assert!(

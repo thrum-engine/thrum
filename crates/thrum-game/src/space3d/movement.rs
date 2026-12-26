@@ -180,7 +180,21 @@ impl<'t> Move3d<'t> {
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn on(mut self, layers: impl Into<Layers>) -> Moved3d {
         self.filter.layers = Some(layers.into());
-        self.resolve()
+        let moved = self.resolve();
+        #[cfg(feature = "dev")]
+        self.tell(&moved);
+        moved
+    }
+
+    /// Keep the move for the picture of what is solid, with what it met.
+    #[cfg(feature = "dev")]
+    #[track_caller]
+    fn tell(&self, moved: &Moved3d) {
+        use crate::dev::seen::{Asked, Reach, asked};
+        asked(|| {
+            let asked = Asked::new("move_shape", self.from, Reach::Thin).to(moved.position);
+            asked.met(moved.hits.iter().map(Hit3d::seen))
+        });
     }
 
     /// Advance against every layer.
