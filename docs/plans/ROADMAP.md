@@ -35,8 +35,7 @@ against it in one table, and the website shows the same.*
   device, Chrome too, lamps stop at walls and light bounces: a wall lights who stands before it, a closed room is dark,
   and one lamp in the player's hand lights a dark house. It holds an even rate by itself, and says which part of the
   picture gave way.
-- **A 3D game can have a lake and a river.** Two calls pour them. The river cuts its own bed in the scene's hills, and a rule asks
-  how high and deep the water is and where it runs ([weather, lakes and rivers](../../book/outdoors.md)).
+- **A 3D game has full dynamic weather, lakes and rivers.** Two calls pour lakes and rivers that cut their own beds in the scene's hills, and `scene.weather(..)` drives smooth transitions across clear skies, overcast decks, wind/dust/sandstorms, volumetric ground fog with sun shafts and shelter-occluded lamp cones, slanted rain with shelter cutoffs, puddles, ripples and sloped runoff rivulets, thunderstorms with branching lightning bolts, snowfall with pillowed snowpack, wind-aligned drifts and spindrift, and below-zero water freezing/thawing with shore-first parallax lake ice and frozen puddles ([weather, lakes and rivers](../../book/outdoors.md)). `Look::weather(WeatherDetail)` and `Look` quality knobs scale cost cleanly across device tiers, proved by `examples/weather-battery` and `examples/storm` on Mac Metal (Chrome films and rising lake levels remain open).
 - **Somebody new can make a 3D game in an hour or two.** Two agents that had never seen Thrum, with only the installed tool
   and its book, each went from an empty folder to a finished game on a Mac that other builds kept busy. The first made a
   marble course in 36 minutes, with rigid bodies, sound, checkpoints and a saved best time. The second made a
@@ -138,13 +137,6 @@ left. To take one up:
     Chrome, digests on three targets, [the design](DYNAMICS-3D/DESIGN.md).
   - *Done when* the mixed yard and the pile take 2 ms or less, one thread and ten give one digest on the Mac, in Chrome and in
     the iPhone simulator, and stacks, chains, cars and people on moving decks stand as they do now.
-- **`storm`: when it rains, it rains.** Drops fall near and far and slant in the wind, the ground gets wet and dries, water stands
-  in puddles and rings the lake, a roof keeps it off, and a rule asks `Level3d::open_sky`.
-  - *So far:* the branch's `examples/storm`, a yard by a lake and a shed with a dry floor.
-  - *Open:* its sound on what it hits (begun in `crates/thrum-game/src/sound/rain`), films on the Mac and in Chrome from the
-    first drops to sunshine on wet ground, its cost by pass, the outdoors chapter. Not begun, and no reason to wait: a lake that
-    rises, boats and bodies that float.
-  - *Done when* [the design's proof for rain](next/world.md#slices) holds.
 - **`shade3d`: a game's own shader on what stands in 3D,** with the inputs, live errors and words that 2D has
   ([effects](../../book/effects.md)); then one over the finished picture, a grade that eases and an outline in one word.
   - *So far:* `shade_surface` works on shapes and models, in the light, the shadows, what moved and under `pixel`.
