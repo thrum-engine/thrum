@@ -1,0 +1,9 @@
+--- a/tests/arc.rs
++++ b/tests/arc.rs
+@@ -2,5 +2,6 @@
+ //! title. It follows a hand-written route through each chapter, waits out drips, spray and gusts,
+ //! and starts again from the last lamp when the ember gutters.
+ 
++use gull_point::rules::Weather;
+ use gull_point::rules::*;
+ use thrum::prelude::*;

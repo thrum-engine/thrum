@@ -121,7 +121,7 @@ error code and setting.
 ## Take Thrum from its repository
 
 For a change that is in no version yet, install the tool of one commit. Write the commit's full ID in place of
-`REVISION`. For a game that names a commit already, take that one.
+`REVISION`. For a game that names a commit already, take that one. To begin with the newest, leave `--rev REVISION` out.
 
 ```sh
 cargo install --locked --force --git https://github.com/thrum-engine/thrum.git --rev REVISION thrum-cli

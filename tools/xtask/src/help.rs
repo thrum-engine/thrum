@@ -62,10 +62,11 @@ slow --continue [<tier>...] What did not pass the last time",
         detail: "\
 check-docs
 
-Runs the repository guards and the checks that read the SDK book. The book's examples compile, and
-the book is compared with the built SDK and tool, only when book, crates/thrum-game,
-crates/thrum-derive, the thrum new templates or the book's scripts differ from the merge base with
-origin/main. ./dev check-all compiles them for every whole run.",
+Runs the repository guards, holds the website's words to README.md and the roadmap, and runs the
+checks that read the SDK book. The book's examples compile, and the book is compared with the
+built SDK and tool, only when book, crates/thrum-game, crates/thrum-derive, the thrum new
+templates or the book's scripts differ from the merge base with origin/main. ./dev check-all
+compiles them for every whole run.",
     },
     Entry {
         usage: "gpu-tests",

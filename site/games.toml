@@ -3,16 +3,19 @@
 # kind     "export" for a folder that `thrum export --web` wrote, "scene" for one of `thrum-cook release-folder`
 # source   where its source is: a path in this repository
 # made     who made what is seen and heard, for the page of credits
+# demo     the folder of a game with a repository of its own. Its source is offered whole, under the engine's licence
+# scripts  what draws its art and plays its sound, for the README beside that source
 
 [[game]]
 slug = "coast"
 title = "The Coast"
 kind = "scene"
 line = "Stand on a beach while a squall comes in at sunset. The Sun, the cloud, the rain and the surf are all worked out as you watch."
-keys = [["Nothing", "Only watch. An hour passes in a few minutes"]]
+keys = [["Nothing", "Only watch. The rain comes after about a minute, and it is night after five"]]
+note = "This is a scene of the engine’s own and not a game. A game of yours can have its sky today. No game can call its sea and its rain yet."
 source = "tests/water"
-picture = "Sunset over the sea. A heavy grey cloud reaches in from the hills, and the orange light under it lies on the waves and the wet shore."
-made = "The coast, its rocks and its trees are made by scripts in the repository, and the clouds grow from noise volumes that the engine’s author made for an earlier project."
+picture = "Sunset over the sea. A tall cloud still stands in the sunlight over a long grey bank, and the Sun comes out under it and lies on the waves and the wet sand."
+made = "The coast, its rocks, its trees and its clouds are made by scripts and shaders in the repository."
 
 [[game]]
 slug = "long-corridor"
@@ -24,7 +27,7 @@ source = "site/games/night"
 still = 15.6
 film = [8.8, 15.9]
 picture = "A dark corridor with red striped wallpaper, seen past a hand that holds up a lantern. A tall hooded figure with a pale face and holes for eyes is coming down the carpet."
-note = "An agent that had never seen Thrum made this in 102 minutes, from an empty folder and the book."
+note = "An agent that had never seen Thrum made this in 102 minutes, from an empty folder and the book. We have since set its sound again and mended a wall that flickered, and it runs on a newer engine that lights its rooms better."
 made = "Everything seen is built from shapes in code, and every sound is synthesised by a script beside the game."
 
 [[game]]
@@ -47,9 +50,9 @@ kind = "export"
 line = "Six lanterns stand round a lake, and the Sun is going down. Walk to each and it lights."
 keys = [["W A S D", "Walk, wade and swim"], ["Mouse", "Look round"], ["Touch", "A stick, and drag to look round"]]
 source = "site/games/evenfall"
-still = 5.4
-film = [0.5, 8.5]
-picture = "Somebody in a green cloak stands beside a lit lantern on the shore of a lake at dusk, with a dark wood across the water."
+still = 8.1
+film = [3.0, 12.0]
+picture = "Somebody in a green cloak stands beside a lit lantern on the shore of a lake. The Sun has gone down behind a wooded valley under heavy clouds, and the water carries its light."
 note = "Written for this page: a valley, a river, a lake, a wood and the evening in some three hundred lines of Rust."
 made = "The hills, the water, the trees and the light come from the engine and from shapes in code. The walker and the two sounds are those of the engine’s 3D template."
 
@@ -61,19 +64,20 @@ line = "You are a comet. Carry your ice down past the wells and the Sun to a wor
 keys = [["W A S D or arrows", "Fire the jets that way"], ["Space", "Burst, which costs ice"]]
 source = ""
 demo = "systems-2d"
-still = 7
-film = [2, 12.5]
-scene = "Chapter(index: 2)"
-picture = "A blue comet trails ice across a star chart on cream paper, between grey rocks drawn in ink. A dotted red line shows where it is going."
+still = 27.1
+film = [21.5, 31.5]
+scene = "Chapter(index: 1)"
+picture = "A blue comet with a tail of ice swings round a great banded planet, drawn in ink and colour on a chart of cream paper. A dotted red line shows where it is going."
 note = "It needs a keyboard or a gamepad. There is nothing to touch on a phone yet."
 made = "Every plate, sound and piece of music is drawn and played by scripts of the game’s own."
+scripts = "`python3 tools/make_art.py` draws the pictures again and `python3 tools/make_audio.py` plays the sounds and the music again. Python’s own library is enough."
 
 [[game]]
 slug = "emberline"
 title = "Emberline"
 kind = "export"
 line = "The Sun has gone out and one ember is left. Walk it across a drowned valley with a thread of light that burns what crosses it."
-keys = [["Play alone", "Press it first"], ["W A S D", "Walk"], ["Space", "Flare"], ["Touch", "A stick and a button"]]
+keys = [["W A S D", "Walk"], ["Space", "Flare"], ["Touch", "A stick and a button"]]
 source = ""
 demo = "swarm-redux"
 still = 18.6
@@ -82,6 +86,7 @@ scene = "Night(act: 2)"
 picture = "A small lamplighter at night, joined by a bright thread to a brazier, while two eyes watch from the dark."
 note = "Up to four can carry the ember together. That needs one of them to host from a Mac, so on this page you walk alone."
 made = "Art, sound and music come from scripts of the game’s own. The letters are Cinzel by Natanael Gama, under the SIL Open Font License."
+scripts = "`python3 tools/art/build_all.py` draws the pictures again and `python3 tools/audio/build_all.py` plays the sounds and the music again. They need numpy, and the pictures Pillow too. The licence of the letters is `tools/art/fonts/OFL.txt`, beside them."
 
 [[game]]
 slug = "gull-point"
@@ -96,6 +101,7 @@ film = [0.8, 8.8]
 scene = "Chapter(def: \"lane\")"
 picture = "A small flame in a stone lane at night, in the rain, under two lit windows."
 made = "Every sheet, sound and piece of music is written by scripts of the game’s own."
+scripts = "`python3 tools/make_art.py` draws the pictures again, `python3 tools/make_audio.py` plays the sounds and the music again, and `python3 tools/make_levels.py` lays out the chapters. Python’s own library is enough."
 
 [[game]]
 slug = "island"
@@ -104,7 +110,7 @@ kind = "export"
 line = "Climb, jump the gaps, gather the embers and light the beacon. This is what `thrum new --template 3d` gives you to change."
 keys = [["W A S D", "Run"], ["Space", "Jump"], ["Mouse", "Look round"], ["Touch", "A stick and a button, and drag to look round"]]
 source = "crates/thrum-cli/templates/3d"
-still = 1.9
-film = [0.3, 8.8]
-picture = "Somebody in a green cloak runs up pale steps in the sun, toward coral and teal towers and a stone gate by the sea."
+still = 1.3
+film = [0.4, 8.2]
+picture = "Somebody in a green cloak runs over a sunlit terrace toward stone steps, with coral and teal towers and a stone gate behind them and the sea all round."
 made = "The person, her clothes and her motion are written by a Python script in the template. The sounds are the template’s own."

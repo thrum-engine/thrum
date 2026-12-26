@@ -8,11 +8,11 @@ use crate::{
 };
 
 /// The Sun as the walk begins, and how many degrees it sinks each second.
-const SUN: f32 = -0.5;
-const SINKS: f32 = 0.02;
+const SUN: f32 = 0.2;
+const SINKS: f32 = 0.03;
 
 pub fn lake(scene: &mut Scene) {
-    scene.sky(Sky::clear().sun(SUN, 344.0).haze(0.3));
+    scene.sky(Sky::clear().sun(SUN, 351.0).haze(0.15));
     scene.lens(Lens::clean().vignette(0.2));
     scene.camera(
         Camera3d::orbiting_my_character()
@@ -37,10 +37,11 @@ fn dusk(evening: &Evening, frame: &Frame) -> f32 {
     ((sun(evening, frame) + 9.0) / 9.0).clamp(0.0, 1.0)
 }
 
-/// The eye opens as the night comes.
+/// The picture comes up out of the dark, while the clouds gather their light, and the eye opens as the night comes.
 fn sundown(mut sky: Screen<Sky>, mut lens: Screen<Lens>, evening: Res<Evening>, frame: Frame) {
     sky.sun_height = sun(&evening, &frame);
-    lens.exposure = -1.3 * dusk(&evening, &frame);
+    let dark = (1.0 - (frame.in_scene() - 1.4) / 1.4).clamp(0.0, 1.0);
+    lens.exposure = -1.25 * dusk(&evening, &frame) - 6.0 * dark * dark;
 }
 
 /// The lanterns waver, and burn lower as the eye opens.

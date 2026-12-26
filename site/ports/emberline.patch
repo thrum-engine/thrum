@@ -1,6 +1,55 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -6,15 +6,23 @@
+ 
+ pub use rules::*;
+ 
++/// Where somebody goes who leaves the night: to the lobby, and on a page, which can host no match, to a new night.
++#[cfg(not(target_arch = "wasm32"))]
++pub type Home = Lobby;
++#[cfg(target_arch = "wasm32")]
++pub type Home = Night;
++
+ pub fn game() -> Game {
+-    Game::new("Emberline")
++    let game = Game::new("Emberline")
+         .add(rules_module!(crate::rules))
+         .max_entities(3000)
+         .multiplayer(Multiplayer::players(1..=4).pause(Pausing::Anyone))
+         .resource(rules::Kept::default())
+-        .save(rules::capture)
+-        .lobby(Lobby::standard().starts(rules::Night::default()).continues_with(Slot::AUTO, rules::resume_scene))
+-        .scene((rules::night, view::night))
++        .save(rules::capture);
++    // On a page the night begins at once, with the title over it.
++    #[cfg(not(target_arch = "wasm32"))]
++    let game = game.lobby(Lobby::standard().starts(rules::Night::default()).continues_with(Slot::AUTO, rules::resume_scene));
++    game.scene((rules::night, view::night))
+         .scene((rules::lost, view::lost))
+         .scene((rules::morning, view::morning))
+ }
 --- a/src/view/hud.rs
 +++ b/src/view/hud.rs
-@@ -77,7 +77,7 @@
+@@ -8,7 +8,7 @@
+ use super::sheet::*;
+ use super::{Look, f};
+ use crate::rules::route::STOPS;
+-use crate::rules::*;
++use crate::{Home, rules::*};
+ 
+ #[derive(LocalActions)]
+ pub struct Menu {
+@@ -16,6 +16,9 @@
+     pub open: Button,
+ }
+ 
++/// What the button says that goes to [`Home`].
++const HOME: &str = if cfg!(target_arch = "wasm32") { "Begin again" } else { "Leave to the title" };
++
+ const ACT_NAMES: [&str; 5] = [
+     "The Shore",
+     "I — The Reeds",
+@@ -77,7 +80,7 @@
                      }
                      ui.bar(f(journey.kindle / need).clamp(0.0, 1.0));
                  }
@@ -9,3 +58,73 @@
                  _ => {
                      if let Some(hearth) = hearths.iter().next() {
                          let from = if act == 0 { 0 } else { STOPS[act - 1] };
+@@ -226,8 +229,8 @@
+         if ui.button("Effects louder").clicked() {
+             mix.effects = (mix.effects + 0.1).min(1.0);
+         }
+-        if ui.button("Leave to the title").clicked() {
+-            request.scene(Lobby);
++        if ui.button(HOME).clicked() {
++            request.scene(Home::default());
+             close = true;
+         }
+     })
+@@ -257,8 +260,8 @@
+         if ui.button("Try again").clicked() {
+             request.scene(Night { act: lost.act });
+         }
+-        if ui.button("Leave to the title").clicked() {
+-            request.scene(Lobby);
++        if ui.button(HOME).clicked() {
++            request.scene(Home::default());
+         }
+     });
+ }
+@@ -281,8 +284,8 @@
+     let _ = draw.sprite(CREDITS_CARD, vec2(0.0, -1.5 + rise)).alpha(fade).layer(3);
+     if t > 6.0 {
+         ui.bottom_center(|ui| {
+-            if ui.button("Back to the title").clicked() {
+-                request.scene(Lobby);
++            if ui.button(if cfg!(target_arch = "wasm32") { HOME } else { "Back to the title" }).clicked() {
++                request.scene(Home::default());
+             }
+         });
+     }
+--- a/src/view/mod.rs
++++ b/src/view/mod.rs
+@@ -5,7 +5,7 @@
+ //! bursts 5, captions 9.
+ use thrum::prelude::*;
+ 
+-use crate::rules::*;
++use crate::{Home, rules::*};
+ 
+ pub mod sheet;
+ pub mod hud;
+@@ -15,7 +15,7 @@
+ 
+ pub fn night(scene: &mut Scene<Night>) {
+     // Leaving to the title is the screen's request, so the view says the scene accepts it.
+-    scene.accepts::<Lobby>();
++    scene.accepts::<Home>();
+     scene.background(Color::rgb(0.001, 0.003, 0.008));
+     scene.camera(Camera2d::fit(30.0, 17.0).following_my_character().damping(seconds(0)));
+     scene.each_frame(find_me);
+@@ -596,14 +596,14 @@
+ }
+ 
+ pub fn lost(scene: &mut Scene<Lost>) {
+-    scene.accepts::<Lobby>();
++    scene.accepts::<Home>();
+     scene.background(Color::rgb(0.02, 0.02, 0.05));
+     scene.camera(Camera2d::fit(16.0, 9.0).centered_on(vec2(0, 0)));
+     scene.each_frame(hud::lost_page);
+ }
+ 
+ pub fn morning(scene: &mut Scene<Morning>) {
+-    scene.accepts::<Lobby>();
++    scene.accepts::<Home>();
+     scene.background(Color::rgb(0.10, 0.045, 0.04));
+     scene.camera(Camera2d::fit(20.0, 11.25).centered_on(vec2(0, 0)));
+     scene.each_frame(hud::credits);

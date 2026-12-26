@@ -177,21 +177,22 @@ fn panels(level: &mut LevelMut3d, wall: &Wall, along: [Num; 2], side: i32, paint
     }
 }
 
-/// The wood round an opening, and the bars of a window.
+/// The wood round an opening, and the bars of a window. It reaches a little into the opening: where its face lay in one
+/// plane with the cut end of the wall, the two flickered.
 fn frame(level: &mut LevelMut3d, wall: &Wall, hole: &Hole) {
     let wood = Material::matte(DARK_WOOD).roughness(0.5);
     let deep = THICK + num(0.12);
     let high = hole.high - hole.low;
     let middle = (hole.high + hole.low) / 2;
     for side in [-1, 1] {
-        let post = wall.run.block(num(0.09), high + num(0.09), deep).material(wood);
-        let at = hole.at + (hole.wide / 2 + num(0.045)) * side;
+        let post = wall.run.block(num(0.096), high + num(0.09), deep).material(wood);
+        let at = hole.at + (hole.wide / 2 + num(0.042)) * side;
         level.place(post, wall.run.place(at, middle + num(0.045), wall.line));
     }
-    let lintel = wall.run.block(hole.wide + num(0.28), num(0.1), deep + num(0.04)).material(wood);
-    level.place(lintel, wall.run.place(hole.at, hole.high + num(0.05), wall.line));
+    let lintel = wall.run.block(hole.wide + num(0.28), num(0.106), deep + num(0.04)).material(wood);
+    level.place(lintel, wall.run.place(hole.at, hole.high + num(0.047), wall.line));
     if hole.low > 0 {
-        level.place(lintel, wall.run.place(hole.at, hole.low - num(0.05), wall.line));
+        level.place(lintel, wall.run.place(hole.at, hole.low - num(0.047), wall.line));
         let post = wall.run.block(num(0.05), high, num(0.05)).material(wood);
         level.place(post, wall.run.place(hole.at, middle, wall.line));
         for up in [0.33, 0.66] {
@@ -379,7 +380,7 @@ fn corridor(level: &mut LevelMut3d) {
     // A runner with a border, all the way to the front door.
     dress(level, [1.24, 0.012, 23.6], [0.0, 0.0, -12.6], Color::hex(0x6e1f22));
     for x in [-0.54, 0.54] {
-        dress(level, [0.05, 0.016, 23.6], [x, 0.0, -12.6], Color::hex(0xa98545));
+        dress(level, [0.05, 0.016, 23.62], [x, 0.0, -12.6], Color::hex(0xa98545));
     }
     let faces = [
         (-1.17, -6.2, 1, [0.6, 0.8], 0x41506a),
@@ -626,9 +627,9 @@ pub fn garden(mut level: LevelMut3d) {
     let glass = varnished(Color::hex(0x10151c));
     for (x, up) in [(-5.4, 0.95), (-3.0, 0.95), (3.0, 0.95), (5.4, 0.95), (0.0, 4.3)] {
         dress(level, [1.24, 1.64, 0.1], [x, up, 0.12], trim);
-        dress(level, [1.06, 1.46, 0.12], [x, up, 0.125], glass);
-        level.place(cuboid([0.05, 1.46, 0.14]).material(trim), vec3(x, up, 0.125));
-        level.place(cuboid([1.06, 0.05, 0.14]).material(trim), vec3(x, num(up) + num(0.8), 0.125));
+        level.place(cuboid([1.06, 1.46, 0.12]).material(glass), vec3(x, num(up) + num(0.09), 0.125));
+        level.place(cuboid([0.05, 1.48, 0.14]).material(trim), vec3(x, num(up) + num(0.08), 0.125));
+        level.place(cuboid([1.08, 0.05, 0.14]).material(trim), vec3(x, num(up) + num(0.8), 0.125));
     }
     // Corner boards, a hood over the door on two posts, the steps and the path.
     for x in [-7.3, 7.3] {

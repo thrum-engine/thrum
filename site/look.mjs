@@ -2,11 +2,13 @@
 //
 //   python3 scripts/device_lock.py gpu chrome -- node site/look.mjs pages OUT [--only play/] [--widths 390,1440]
 //   python3 scripts/device_lock.py gpu chrome -- node site/look.mjs play OUT SLUG... [--seconds 8] [--film] [--at 5] [--stills 9]
+//   python3 scripts/device_lock.py gpu chrome -- node site/look.mjs card site
 //
 // `pages` takes every page of ours at each width, light and dark, and `play` presses Play on a game's page as often as it
 // can, waits for the one game, presses its keys and says how long a picture took. Both fail on an error in the page and on
 // any request to another host. `--film` keeps what the game draws as OUT/SLUG.film.mp4, for site/pictures.py, from `--at` seconds on, and
-// `--stills` takes so many pictures of the window, one a second.
+// `--stills` takes so many pictures of the window, one a second. `card` writes OUT/card.jpg, which a link to the site shows: the
+// first page's picture and sentence.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -26,7 +28,7 @@ const HEIGHTS = { 390: 844, 820: 1180, 1440: 900, 2560: 1440 };
 // What a hand does in each game: keys held one after another, in seconds. `@0.5,0.9` clicks there in the stage.
 const HANDS = {
   evenfall: [['KeyW', 1.5], ['KeyA', 2], ['KeyW', 4]], 'long-corridor': [['Enter', 0.2], ['', 5], ['KeyW', 2]], rollaway: [['KeyW', 3], ['KeyD', 0.6]],
-  waterbearer: [['@0.5,0.93', 4], ['KeyD', 0.6], ['', 1], ['Space', 0.3], ['', 1.5], ['KeyA', 0.6]], emberline: [['@0.5,0.576', 6], ['KeyD', 1], ['', 2], ['Space', 0.2]],
+  waterbearer: [['@0.5,0.93', 4], ['KeyD', 0.6], ['', 1], ['Space', 0.3], ['', 1.5], ['KeyA', 0.6]], emberline: [['', 6], ['KeyD', 1], ['', 2], ['Space', 0.2]],
   'gull-point': [['Enter', 0.2], ['', 4], ['KeyD', 2], ['Space', 0.3]], island: [['KeyW', 1.5], ['Space', 0.3], ['KeyW', 1]],
 };
 const CODES = { Enter: ['Enter', 13], Space: [' ', 32] };
@@ -99,6 +101,12 @@ async function press(tab, code, down) {
   await tab.call('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code, key, windowsVirtualKeyCode, text: down && key.length === 1 ? key : undefined });
 }
 
+/** A picture of the window or of a part of it. A lossless one of a large window is over the 4 MB that Node takes in one message. */
+async function still(tab, to, clip) {
+  const { data } = await tab.call('Page.captureScreenshot', { format: 'webp', quality: 100, ...(clip ? { clip } : {}) });
+  await fs.writeFile(`${to}.webp`, Buffer.from(data, 'base64'));
+}
+
 /** Keep every picture the tab shows from now on. The function it returns cuts them to a box and joins them. */
 async function filming(tab, folder) {
   await fs.rm(folder, { recursive: true, force: true });
@@ -119,11 +127,22 @@ async function filming(tab, folder) {
     await Promise.all(written);
     const list = shown.slice(0, -1).map(({ name, at }, count) => `file '${name}'\nduration ${(shown[count + 1].at - at).toFixed(4)}`);
     await fs.writeFile(path.join(folder, 'list.txt'), `ffconcat version 1.0\n${list.join('\n')}\n`);
-    const even = side => 2 * Math.floor(side / 2);
-    await exec('ffmpeg', ['-v', 'error', '-y', '-i', path.join(folder, 'list.txt'), '-vf', `crop=${even(width)}:${even(height)}:${x}:${y},fps=30`,
+    // Whole pixels, and at the edge none of the page, which the film blurs into the first two.
+    const even = side => 2 * Math.floor(side / 2) - 4;
+    await exec('ffmpeg', ['-v', 'error', '-y', '-i', path.join(folder, 'list.txt'), '-vf', `crop=${even(width)}:${even(height)}:${Math.ceil(x) + 2}:${Math.ceil(y) + 2},fps=30`,
       '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', to]);
     await fs.rm(folder, { recursive: true, force: true });
   };
+}
+
+async function card() {
+  const tab = await open(1200, 630, false);
+  await go(tab, 'index.html');
+  await tab.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.first .top nav, .first .act { display: none } .first .top { background: none }</style>');
+    document.querySelector('.stage img').decode().then(() => 0)`);
+  const { data } = await tab.call('Page.captureScreenshot', { format: 'jpeg', quality: 86, clip: { x: 0, y: 0, width: 1200, height: 630, scale: 1 } });
+  await fs.writeFile(path.join(out, 'card.jpg'), Buffer.from(data, 'base64'));
+  await tab.close();
 }
 
 const FRAME = 'document.querySelector(".stage iframe")';
@@ -164,16 +183,14 @@ async function play(slug) {
       film = flags.film && await filming(tab, path.join(out, `${slug}-frames`));
     }
     // A still each second, to choose the best of.
-    for (let still = 0; still < Number(flags.stills ?? 0); still++) {
+    for (let count = 0; count < Number(flags.stills ?? 0); count++) {
       await delay(1000);
-      const { data } = await tab.call('Page.captureScreenshot', { format: 'png' });
-      await fs.writeFile(path.join(out, `${slug}-${still}.png`), Buffer.from(data, 'base64'));
+      await still(tab, path.join(out, `${slug}-${count}`));
     }
     await delay(Math.max(flags.at ? Number(flags.seconds) * 1000 : 0, Number(flags.seconds) * 1000 - (Date.now() - start)));
     const times = (await tab.evaluate('__t.slice(20)')).sort((a, b) => a - b);
     const part = share => times[Math.floor(times.length * share)]?.toFixed(1);
-    const { data } = await tab.call('Page.captureScreenshot', { format: 'png', ...(flags.whole ? {} : { clip: { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 } }) });
-    await fs.writeFile(path.join(out, `${slug}.png`), Buffer.from(data, 'base64'));
+    await still(tab, path.join(out, slug), flags.whole ? undefined : { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 });
     if (film) await film(box, path.join(out, `${slug}.film.mp4`));
     const frames = () => tab.evaluate('document.querySelectorAll(".stage iframe").length');
     if (await frames() !== 1) wrong.push(`${slug}: ${await frames()} games run after some presses on Play`);
@@ -185,6 +202,7 @@ async function play(slug) {
 try {
   chrome = await openChrome(profile, { width: 1440, height: 900 });
   if (mode === 'pages') await pages();
+  else if (mode === 'card') await card();
   else for (const slug of names) {
     // A page that has stopped answering would hold the graphics chip for ever.
     const late = delay(Number(flags.patience) * 1000).then(() => { throw Error(`${slug} did not end within ${flags.patience} s`); });

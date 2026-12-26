@@ -1,7 +1,8 @@
 # Thrum's website
 
-The pages at https://thrum-game.github.io: a first page, games to play, the book and what Thrum can't do yet. It is
-plain files, made by Python's own library, and it loads nothing from another site.
+The pages at https://thrum-engine.github.io: a first page, games to play, why we build Thrum, how far it is, a log of
+what changed, the book, and what it can't do yet. It is plain files, made by Python's own library, and it loads nothing from
+another site.
 
 ```sh
 python3 site/games.py     # export the games that are missing. The first one builds the engine
@@ -13,11 +14,38 @@ python3 site/serve.py     # serve that folder at http://localhost:8000 as GitHub
 
 | To change | Edit |
 |---|---|
-| The sentence, the commands, whether Thrum is out, the licence, the repository's address | [facts.toml](facts.toml), and nothing else |
+| The sentence, the licence, the site's address and the repository's | [facts.toml](facts.toml), and nothing else |
+| How far each ambition is, what is true and what is missing | The table in the repository's [README.md](../README.md#where-it-stands), with its day |
+| What comes next, and in what order | [The roadmap](../docs/plans/ROADMAP.md#now) |
+| What a visitor reads beside either | [progress.toml](progress.toml). It is refused when a name there has changed |
+| What changed | [log/](log), as [below](#the-log) |
+| The commands under *Start* | The repository's [README.md](../README.md#make-a-game) |
 | Which games there are, and what is said of them | [games.toml](games.toml) |
-| The first page, the limits, the credits | [pages/](pages) |
+| The first page, the reasons, the limits, the credits | [pages/](pages). Their pictures and films are in [looks/](looks) |
 | How it looks | [style.css](style.css) |
+| What the README in a game's `source.zip` says | [ports/README.md](ports/README.md), and its row in games.toml |
 | The book | [book](../book/README.md). The site shows the same Markdown |
+
+## The log
+
+When something lands that a visitor would notice, or that taught us something, write an entry. It is one Markdown file
+named by its day, its place in that day and its address, such as `log/2026-12-26-3-one-sky.md`. In it stand:
+
+- a title that says what changed, and a first paragraph that says it to somebody who has never heard of Thrum. Both are
+  shown in the list.
+- a picture, a film or a chart on a line of its own, as below. A film has its first picture beside it, as a WebP of the
+  same name. It waits for somebody to start it, so it needs no sound and few megabytes: 1280 pixels wide at most, as
+  H.264.
+- the number that proves it, with the machine and the day, and what went wrong on the way or what we learned.
+
+```markdown
+![What somebody who can't see it should know](one-sky.mp4 "What stands under it.")
+```
+
+Links to the repository's own files work here and on the site. [The feed](https://thrum-engine.github.io/log/feed.xml)
+and the first page take the entry by themselves.
+
+## Pictures
 
 **A picture and a film** of a game come from one command, which plays [its script](shots) without a window:
 
@@ -25,22 +53,30 @@ python3 site/serve.py     # serve that folder at http://localhost:8000 as GitHub
 python3 site/pictures.py shoot rollaway site/games/marble
 ```
 
+The coast is a scene of the engine's and not a game, so its film is taken from its page: `node site/look.mjs play tmp/coast
+coast --at 4 --film --seconds 200 --patience 290 --width 1600 --height 1100`. `pictures.py moments` then joins the calm, the red
+sky, the rain and the night, which begin at `0 36 48 72 100 195`.
+Its picture is one with `--at 5 --seconds 0 --width 2560 --height 1700`, and `pictures.py picture`.
+
 The three games that have repositories of their own are looked for beside this one, in `../thrum-projects/thrum-demos`, or
 where `python3 site/games.py --demos` says.
 
-`node site/look.mjs play tmp/site rollaway` presses Play as a visitor does, plays for some seconds and says how much came
-over the line and how long a picture took. `node site/look.mjs pages tmp/site/show` takes every page at four widths, light and dark. Both
-fail on an error in a page and on any request that leaves the site, and both draw, so ask for a turn first:
-`python3 scripts/device_lock.py gpu chrome -- node site/look.mjs …`.
+**The picture that a link shows** is the game's or the entry's own, and for every other page `card.jpg`. After the first
+page's picture or sentence has changed, make it anew with `node site/look.mjs card site`.
+
+`node site/look.mjs play tmp/site rollaway` presses Play as a visitor does, plays for some seconds and says how much
+came over the line and how long a picture took. `node site/look.mjs pages tmp/site/show` takes every page at four
+widths, light and dark. Both fail on an error in a page and on any request that leaves the site, and both draw, so ask
+for a turn first: `python3 scripts/device_lock.py gpu chrome -- node site/look.mjs …`.
 
 ## Put it online
 
 An organisation's own address belongs to a repository of that name, so the site goes out from
-`thrum-engine/thrum-game.github.io`, which holds nothing but the workflow. It has never run. To switch it on:
+`thrum-engine/thrum-engine.github.io`, which holds nothing but the workflow. This is all it takes:
 
 1. In the engine's repository, make a release called `site-games` and give it the file that
    `python3 site/games.py --pack games.tar` writes. The games are too large for Git and need a Mac to build.
-2. Create the public repository `thrum-game.github.io` with [pages.yml](pages.yml) as `.github/workflows/pages.yml`, and
+2. Create the public repository `thrum-engine.github.io` with [pages.yml](pages.yml) as `.github/workflows/pages.yml`, and
    under Settings, Pages, choose *GitHub Actions* as the source.
 3. Under Settings, Secrets and variables, Actions, Variables, add `PUBLISH` with the value `yes`. Then press *Run workflow*
    under Actions.

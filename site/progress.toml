@@ -1,0 +1,133 @@
+# A visitor's words for the page "How far it is". What is true, what is missing and how far each ambition is stand in the
+# table of README.md, and what comes next, in its order, in docs/plans/ROADMAP.md under Now. The page takes them from there.
+# When a name or a heading there changes, `site/build.py` and scripts/test_site.py stop until this file has the same.
+#
+# after   what the ambition is after, in a sentence or two
+# picture a picture of the site that belongs to it, or none
+# see     where it is shown: the words of the link, and a page of the site or a file of the repository
+
+[[ambition]]
+name = "An agent can find and use everything"
+picture = "pictures/long-corridor-800.webp"
+after = "Whatever a person would look up in a window, an agent can ask for in words. No step of making a game needs a mouse or a screen."
+see = [
+  ["The Long Corridor, which one of the two agents made", "https://thrum-engine.github.io/play/long-corridor/"],
+  ["What got in their way", "site/log/2026-12-25-1-two-strangers.md"],
+  ["What an agent can ask a running game", "book/agent.md"],
+]
+
+[[ambition]]
+name = "A Rust SDK that is good to write"
+after = "What a game is written with should read well. A small game takes a few clear lines, and a large one grows out of it without being written again."
+see = [
+  ["The first 3D game, from its first line", "book/first3d.md"],
+  ["All chapters of the book", "book/README.md"],
+  ["What is not built, and what to use instead", "book/not-built.md"],
+]
+
+[[ambition]]
+name = "A change shows at once"
+picture = "looks/change.webp"
+after = "Nothing slow stands between an idea and seeing it, be it a rule, a colour, a place or a shader."
+see = [
+  ["Five changes, filmed", "https://thrum-engine.github.io/#change"],
+  ["Every time we measured", "https://thrum-engine.github.io/limits/#a-change"],
+  ["A house that moves while people walk past it", "site/log/2026-12-26-1-a-village.md"],
+]
+
+[[ambition]]
+name = "Faster than people alone could keep it"
+picture = "log/a-third-less.webp"
+after = "Each chip is driven in the way that suits it best. That is more code than a team of people could look after, and agents can."
+see = [
+  ["A third less time for a frame over the whole screen", "site/log/2026-12-26-4-a-third-less.md"],
+  ["What each part of a picture costs", "book/light3d.md#the-look"],
+  ["Every number, with its machine and its day", "https://thrum-engine.github.io/limits/"],
+]
+
+[[ambition]]
+name = "The game explains itself"
+after = "When something looks, sounds or plays wrong, the game says what did it and in which line. Nobody has to guess."
+see = [
+  ["An agent finds out why a footstep is easy to miss", "https://thrum-engine.github.io/why/#guess"],
+  ["Ask what a pixel is", "book/why.md#ask-what-a-pixel-is"],
+  ["When a rule fails", "book/errors.md#when-a-rule-fails-hangs-or-crashes"],
+]
+
+[[ambition]]
+name = "People and agents at one running game"
+picture = "looks/keep.webp"
+after = "Both of you look at the same game while it runs. The agent does the heavy lifting, and you keep to what looks right and what is fun."
+see = [
+  ["Tune by hand and keep the number", "https://thrum-engine.github.io/why/#people"],
+  ["Go back to what just happened", "book/tools.md#go-back-and-keep-what-just-happened"],
+]
+
+[[ambition]]
+name = "Looks like a game you would buy"
+picture = "pictures/evenfall-800.webp"
+after = "Sky, weather, water, light and people that hold up beside the games in a shop, in a browser too."
+see = [
+  ["The Coast, a scene of the engine’s own to watch in the page", "https://thrum-engine.github.io/play/coast/"],
+  ["Evenfall, a lake in the evening", "https://thrum-engine.github.io/play/evenfall/"],
+  ["One sky for every game", "site/log/2026-12-26-3-one-sky.md"],
+]
+
+[[ambition]]
+name = "A world that behaves the same everywhere"
+picture = "pictures/rollaway-800.webp"
+after = "The same game gives the same world on every device and every time. So it can be recorded, played a thousand times by itself, and shared with somebody far away."
+see = [
+  ["What answers at once in a match", "book/multiplayer.md#what-answers-at-once"],
+  ["Play a game a thousand times", "book/testing.md#play-it-a-thousand-times"],
+  ["Rollaway, whose ball and crates are such bodies", "https://thrum-engine.github.io/play/rollaway/"],
+]
+
+[[ambition]]
+name = "Open, with nothing locked in"
+after = "Free to use and to change, with art from any tool, and with no claim on the games that are made with it."
+see = [
+  ["The source", "https://github.com/thrum-engine/thrum"],
+  ["Where borrowed code and art came from", "docs/provenance"],
+  ["What an exported game holds", "book/ship.md"],
+]
+
+[[next]]
+item = "A designer and an agent at one running game"
+title = "You and an agent at one running game."
+words = "A number that you save shows in a tenth of a second. Today it takes about a second, as any line of Rust in a 3D game does."
+
+[[next]]
+item = "What an ambitious 3D game misses"
+title = "What an ambitious 3D game still misses."
+words = "Rain that falls and wets the ground, boats and crates that float, glass, and surfaces with a shader of your own."
+
+[[next]]
+item = "The full rate, for a game somebody makes"
+title = "The full rate over the whole screen."
+words = "A street, a town and a lamplit room at 120 frames a second over the whole screen of our Mac. Today they are too slow for that, and are meant to hold 60."
+
+[[next]]
+item = "Hand it over ready to use"
+title = "An engine that arrives compiled."
+words = "One command installs it, and a new game shows its first picture within 30 seconds of the download. A finished game gets its own icon, name and signature."
+
+[[next]]
+item = "See every change in under a second"
+title = "Every change in under a second."
+words = "On a Mac a saved rule takes half a second to a second. In Chrome it still takes 2 to 6."
+
+[[next]]
+item = "A game that finds its own faults"
+title = "A game that finds its own faults."
+words = "The tool already plays a game by itself and says where somebody falls out of the world or gets stuck. Next it does so with several players."
+
+[[next]]
+item = "Good to look at with nothing set"
+title = "Good to look at with nothing set."
+words = "A new game should look well before its maker has chosen anything. Today its trees are cones and its hills are blocks."
+
+[[next]]
+item = "Release River Bend"
+title = "River Bend."
+words = "A valley with a river to walk through in the browser, and a lake with a boat beside it."
