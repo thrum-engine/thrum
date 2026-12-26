@@ -8,7 +8,8 @@ thrum mcp
 
 Set your MCP client's command to `thrum`, its argument to `mcp`, and its
 working directory to the game. It uses standard input and output, so a client
-starts it directly and talks to it without a port or a browser extension.
+starts it directly and talks to it without a port or a browser extension. In
+Claude Code, `claude mcp add thrum -- thrum mcp` in the game's folder does all of that.
 An exported game has none of this.
 
 A first look takes three calls. `start` with `{}` opens this folder's game with no window and pauses

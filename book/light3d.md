@@ -354,8 +354,9 @@ A slow rule or a slow frame function costs no quality, because a plainer picture
 quicker. When nothing is left to give and pictures still miss refreshes of a screen of more than 90 Hz,
 the game shows every second refresh, evenly, until its pictures would fit again.
 
-This is where an M3 Max stands on its own screen with `Look::standard()`, at 67 parts of that screen's size. 120
-pictures a second leave 8.3 milliseconds for each.
+This is where an M3 Max stands at the size of its own screen with `Look::standard()`, at 67 parts of a hundred of it. 120
+pictures a second leave 8.3 milliseconds for each. The last column is what 20 seconds with everything given up came to,
+off-screen: nobody has timed a minute on the screen itself yet.
 
 | Scene | Only size given up, ms | Everything given up, ms | Pictures a second |
 | --- | --- | --- | --- |
