@@ -29,6 +29,7 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 OUT = ROOT / "target/site-games"
 WORK = ROOT / "target/site-work"
+FACTS = tomllib.loads((SITE / "facts.toml").read_text())
 THRUM = ROOT / "target/debug/thrum"
 
 
@@ -82,7 +83,7 @@ def everybodys_engine():
 def source_zip(game, folder, to, revision):
     """All it takes to run the game and to change it, with the same bytes each time. The notes of its maker stay out, and
     so do the scripts that only drive the tool."""
-    repository = tomllib.loads((SITE / "facts.toml").read_text())["repository"] + ".git"
+    repository = FACTS["repository"] + ".git"
     files = {path.relative_to(folder).as_posix(): path.read_bytes()
              for part in ("src", "tests", "tools", "assets") for path in (folder / part).rglob("*")
              if path.is_file() and path.suffix != ".pyc" and path.name not in (".gitignore", "mcp.py", "fly.py", "shots.sh")}
@@ -108,7 +109,7 @@ def readme(game, repository, revision):
     """What a game's row and `ports/README.md` say, for whoever unpacks its source."""
     keys = "".join(f"| {key} | {does} |\n" for key, does in game["keys"])
     said = {"TITLE": game["title"], "LINE": game["line"], "KEYS": keys, "MADE": game["made"], "SCRIPTS": game["scripts"],
-            "REPOSITORY": repository, "REVISION": revision}
+            "SITE": FACTS["address"], "REPOSITORY": repository, "REVISION": revision}
     text = (SITE / "ports/README.md").read_text()
     for word, meant in said.items():
         text = text.replace(f"@{word}@", meant.rstrip("\n"))

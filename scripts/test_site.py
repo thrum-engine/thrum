@@ -76,12 +76,16 @@ class StoryTests(unittest.TestCase):
                 self.assertIn(name, page)
 
     def test_the_address_is_one(self):
-        """The site's address stands in facts.toml. Whoever publishes it reads it in two other files."""
+        """The site's address stands in facts.toml, and no file of the site or of a game on it names another."""
         host = story.FACTS["address"].removeprefix("https://")
-        for name in ("README.md", "pages.yml"):
-            text = (SITE / name).read_text()
-            self.assertIn(host, text)
-            self.assertEqual({host}, set(re.findall(r"[\w-]+\.github\.io", text)), name)
+        named = set()
+        for path in SITE.rglob("*"):
+            if path.is_file() and path.suffix in (".css", ".html", ".js", ".json", ".md", ".mjs", ".patch", ".py", ".rs", ".svg", ".toml", ".yml"):
+                found = set(re.findall(r"[\w-]+\.github\.io", path.read_text()))
+                self.assertLessEqual(found, {host}, path.relative_to(SITE))
+                named |= {path.relative_to(SITE).as_posix()} if found else set()
+        # Whoever publishes the site reads it in these two.
+        self.assertLessEqual({"README.md", "pages.yml"}, named)
 
     def test_an_entry_without_a_day_or_a_picture_is_refused(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -178,6 +182,15 @@ class SiteTests(unittest.TestCase):
         for page in ("why/", "progress/", "progress/#next", "log/", "play/", "limits/"):
             self.assertTrue(f'href="{page}"' in text, page)
 
+    def test_what_cannot_be_played_is_not_called_a_game(self):
+        """The coast is only watched, so no page counts it among the games."""
+        games = sum(game["kind"] != "scene" for game in tomllib.loads((SITE / "games.toml").read_text())["game"])
+        said = f"{build.count(games)} games"
+        for page in ("index.html", "play/index.html"):
+            self.assertIn(said, (self.work / "site" / page).read_text().lower())
+        self.assertIn(said, story.FACTS["about"])
+        self.assertIn("<span>Watch <small>", (self.work / "site/play/coast/index.html").read_text())
+
     def test_a_dead_link_and_a_file_of_another_site_stop_the_build(self):
         with tempfile.TemporaryDirectory() as scratch:
             page = Path(scratch) / "index.html"
@@ -215,6 +228,7 @@ class SiteTests(unittest.TestCase):
                                          "LICENSE-MIT", "LICENSE-APACHE", ".gitignore"})
             self.assertIn('rev = "a1b2c3"', held["Cargo.toml"])
             self.assertIn("--rev a1b2c3 thrum-cli", held["README.md"])
+            self.assertIn(f"[Thrum]({story.FACTS['address']})", held["README.md"])
             self.assertNotRegex(held["README.md"], "@[A-Z]+@")
             (folder / "src/main.rs").write_text("// /Users/somebody/game")
             with self.assertRaisesRegex(SystemExit, "src/main.rs"):
