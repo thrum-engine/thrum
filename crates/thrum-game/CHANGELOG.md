@@ -22,9 +22,6 @@ which `thrum docs` prints, teaches what is in it.
   Use `thrum tools` from the game's folder or bind a different key with `Game::dev_key`.
   Inspect live and recent committed entity fields, sort a prefab's table, edit a running world,
   and tune the game's shared and local settings alongside its tick and frame profiles.
-
-## Unreleased
-
 - "It just hitched" has an answer afterwards. A game that a tool is attached to remembers the last five minutes of its
   pictures, and `frame_costs` with `{"operation": "late"}` lists the worst with the rule, frame function, load, shader or
   crowd that held each up and the tick to go to. The tools page lists them under Profile. A cost report holds the eight

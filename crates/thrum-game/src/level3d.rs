@@ -1,9 +1,6 @@
 use std::{
     collections::BTreeMap,
-    sync::{
-        Arc, LazyLock, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use smallvec::SmallVec;
@@ -538,6 +535,7 @@ pub(crate) struct Built {
     woods: Vec<(usize, Arc<Wood>)>,
     /// Which building of any level this is, for what is worked out from it on the screen's side. A piece
     /// can have the name of one that a jump back in time took away.
+    #[cfg(all(feature = "dev", feature = "play"))]
     serial: u64,
 }
 
@@ -550,7 +548,6 @@ impl Built {
 
     /// Build a recipe's collision, taking what stands unchanged from an earlier build.
     pub(crate) fn compile(recipe: &Recipe, floor: Floor, earlier: &Self) -> Result<Self> {
-        static SERIAL: AtomicU64 = AtomicU64::new(1);
         let flooded = flooded(recipe, &floor, earlier.flooded.as_ref())?;
         let (layer, mut solid) = (floor.layer, floor.solid());
         // What water cut is what is stood on, so a level whose water goes builds the ground it had
@@ -562,7 +559,12 @@ impl Built {
         let mut out = Self {
             floor,
             flooded,
-            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            #[cfg(all(feature = "dev", feature = "play"))]
+            serial: {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static BUILT: AtomicU64 = AtomicU64::new(1);
+                BUILT.fetch_add(1, Ordering::Relaxed)
+            },
             ..Self::default()
         };
         out.woods = plants::woods(
