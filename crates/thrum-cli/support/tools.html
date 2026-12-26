@@ -85,6 +85,9 @@
     <table class="minds"><thead><tr><th>Who</th><th>Order, and how it goes</th><th>Knows</th><th>Looks</th><th>Before</th></tr></thead><tbody id="mind-rows"></tbody></table>
   </section>
   <section id="profile" hidden>
+    <p class="intro">What made the game hitch in the last minutes, the worst first. A game remembers it whether or not this page is open.</p>
+    <div class="caption"><strong>Late pictures</strong><span id="late-of"></span></div>
+    <table><thead><tr><th>Took</th><th>Why</th><th>When</th></tr></thead><tbody id="late"></tbody></table>
     <p class="intro">Rule times in written order. The slowest rule in the tick is highlighted.</p>
     <div class="caption"><strong>Tick profile</strong><span id="profile-tick"></span></div>
     <table><thead><tr><th>Rule</th><th>Scene / phase</th><th>Time</th></tr></thead><tbody id="rules"></tbody></table>
@@ -97,6 +100,7 @@
     <div id="layers" hidden>
       <div class="caption"><strong>Draw over the game</strong><span>In its own window, until you close it</span></div>
       <div class="controls">
+        <label class="control"><span>Solid things<small>Every collider, sensor and piece of level by what it does and its layer, and what the last tick's rays and searches met</small></span><input type="checkbox" value="solid"></label>
         <label class="control"><span>Minds<small>Where walkers can go, the way each one means to take, what each sees and the places they remember</small></span><input type="checkbox" value="minds"></label>
         <label class="control"><span>Joints and wheels<small>What holds what and how near it is to breaking, what presses what, and how each wheel grips</small></span><input type="checkbox" value="physics"></label>
       </div>

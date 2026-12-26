@@ -143,6 +143,8 @@ Short answers by task. Each names what to use and the chapter that teaches it.
 | Let an agent press keys, buttons and a pad, and read the screen | `screen` in `thrum mcp` | [Look into a running game with an agent](agent.md#play-as-a-player-does) |
 | Find the names a running game uses | `catalog` in `thrum mcp` | [Look into a running game with an agent](agent.md) |
 | Print a value from a rule | `log!(entity, "holds {held}")` | [Write your first rule](rules.md#say-something-from-a-rule) |
+| See every collider, sensor and ray over the picture | `picture` with `show` of `["solid"]` in `thrum mcp`, or **Solid things** in `thrum tools` | [Tune a running game](tools.md#see-what-is-solid) |
+| Draw a line or a ring of my own to see what a rule thinks | `sketch::line(from, to, "aims")` | [Tune a running game](tools.md#see-what-is-solid) |
 | Find the line that crashed, or a rule that hangs | `thrum run`, which names it and waits for the correction | [When something goes wrong](errors.md#when-a-rule-fails-hangs-or-crashes) |
 | Ask what a thing in the picture is, and which line made it | `pixel` in `thrum mcp`, or **Point in the game** in `thrum tools` | [Find out why it did that](why.md#ask-what-a-pixel-is) |
 | Find out why a rule did nothing | `thrum trace --live --tick 42`, and read what its queries matched | [Find out why it did that](why.md#trace-a-key-press-or-touch) |
@@ -336,6 +338,7 @@ shows its section first.
 | screenshot, promotional picture, gameplay film, trailer | `thrum shot frame.png`, or a folder for a film | [Run on the Mac, in Chrome and on the simulator](run.md) |
 | profiler, performance, frame rate, slow frame, FPS counter, 60 fps, optimization, optimize, frame budget, GPU time, how fast it runs, draw call count, benchmark, memory use, memory usage, memory profiler, show FPS, FPS overlay, FPS display | `thrum tools` | [Tune a running game](tools.md#find-out-what-is-slow) |
 | print, printf, printing from a rule, println, debug log, Debug.Log, console log, log a message, logging | `log!` | [Write your first rule](rules.md#say-something-from-a-rule) |
+| show colliders, collision debug view, physics debugger, debug draw, debug draw in a rule, debug line, Debug.DrawRay, debug draw line, DrawDebugLine, collider outline | `sketch::line`, or `picture` with `show` of `["solid"]` | [Tune a running game](tools.md#see-what-is-solid) |
 | crash, panic, exception, stack trace, infinite loop, freeze, stack overflow | `thrum run`, which names the rule and the line and waits for a correction | [When something goes wrong](errors.md#when-a-rule-fails-hangs-or-crashes) |
 | breakpoint, debugger, step through a frame | `thrum trace --live --tick 42`, `thrum mcp` | [Look into a running game with an agent](agent.md) |
 | tuning variable, cvar, tweakable, SerializeField, export variable | `#[derive(Settings)]` | [Tune a running game](tools.md) |
@@ -353,6 +356,7 @@ shows its section first.
 | web build, browser game, HTML5, WASM, WebAssembly, WebGPU, itch.io, browser, web, web game, web page, play in the browser, web export, HTML, embed in a website, iframe | `thrum export --web` | [Ship a game and host its matches](ship.md#the-web-folder) |
 | iPhone, iPad, iOS, App Store, Xcode, mobile export, mobile, mobile game, phone, phone game, tablet, TestFlight | `thrum export --ios` | [Ship a game and host its matches](ship.md#the-xcode-project) |
 | macOS app, Mac build, export, desktop app, desktop game, standalone build, release build, distribute the game, publish the game, macOS | `thrum export --mac` | [Ship a game and host its matches](ship.md#the-mac-app) |
+| hitch, hitching, stutter, stuttering, judder, freeze for a moment, frame spike, lag spike, dropped frames, frame drops, frame pacing, shader compilation stutter, garbage collection pause, 1% low, frame time graph | `thrum tools`, under Profile, or `frame_costs` in `thrum mcp` | [Find out why it did that](why.md#find-out-why-it-hitched) |
 | vsync, 120 Hz, ProMotion, frame rate cap, high refresh rate, refresh rate, 144 Hz, 120 fps, 120fps, unlock the frame rate, battery, power saving, low power mode | `PauseMenu`, whose Picture page has them | [Make menus and pages](menus.md#give-the-game-its-options-menu) |
 | add-on, addon, plugin, third party library, crate | `cargo add` | [Pin the SDK in your game](manifest.md#use-cargo-as-you-always-do) |
 | free assets, 3D models to download, texture library, sound library, AI generated art, art, assets, where to get art | `thrum view stump.glb` looks a file over, and the chapter names the places | [Get art and sound](art.md) |

@@ -30,10 +30,23 @@ fn properties(name: &str) -> Vec<String> {
 fn the_tool_offers_frame_costs_by_picture_and_by_replay() {
     assert_eq!(
         properties("frame_costs"),
-        ["gpu", "operation", "session", "submission", "wait_ms"]
+        [
+            "all",
+            "gpu",
+            "operation",
+            "session",
+            "submission",
+            "tick",
+            "wait_ms"
+        ]
     );
     let description = tool("frame_costs").to_string();
-    for part in ["rule", "GPU passes", "memory by owner"] {
+    for part in [
+        "rule",
+        "GPU passes",
+        "memory by owner",
+        "why the game hitched",
+    ] {
         assert!(description.contains(part), "{description}");
     }
     assert_eq!(

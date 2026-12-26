@@ -50,6 +50,7 @@ pub use save::{Keep, Kept, Loaded, Restored, SaveStatus, SaveType, Saves, Saving
 mod scene;
 mod scenery;
 mod settings;
+pub mod sketch;
 mod solid_layer;
 mod sound;
 /// What one submitted frame cost, for the dev link's `frame_costs` request.
@@ -390,7 +391,7 @@ pub mod prelude {
         SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
         Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui, Unheard, Vec2, Vec3,
         Water, WaterAt, Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics,
-        prefabs, rules_module, seconds, test_id, vec2, vec3,
+        prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
     };
     pub use crate::{
         Axle, Ball3d, Body3d, Bounds3d, Broke3d, Car, Collider3d, Contact3d, Hinge3d, Hit3d,
@@ -494,5 +495,6 @@ pub mod __derive {
     pub use crate::settings::{
         Panel, ReadoutField, SettingFields, SettingValue, SliderField, StoredReadout,
     };
-    pub use thrum_derive::{rules_dependency, rules_sources};
+    pub use crate::space::name_layers;
+    pub use thrum_derive::{layer_names, rules_dependency, rules_sources};
 }

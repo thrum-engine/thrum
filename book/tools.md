@@ -162,6 +162,11 @@ and compare the next run. Check the frame table separately. A slow rule
 costs simulation time, whereas an expensive render pass can slow the
 picture even when the rules are fast.
 
+**Late pictures**, at the top of **Profile**, lists what made the game hitch in the last five minutes, the worst first: how
+long the picture took, the rule, frame function, load or shader that held it up, and a button that stops the game and goes
+to its tick. The game remembers this whether or not the page is open. See
+[find out why it hitched](why.md#find-out-why-it-hitched).
+
 ## Find the enemy with the wrong value
 
 In **Entities**, select the `enemy` prefab. There should be 2,000 rows.
@@ -286,12 +291,67 @@ neither undid nor kept lists them in the terminal, so you can still write them d
 
 ## Draw over the game
 
-In a 3D game, **Settings** begins with what can be drawn over its picture:
+**Settings** begins with what can be drawn over the game's picture:
 
+- **Solid things** shows [every collider, sensor and piece of level](#see-what-is-solid), and what the last tick asked of
+  them.
 - **Minds** shows where its [walkers](minds.md) can go, the way each one means to take, what each one sees and the places
   they remember. The view of that name draws the same while it is open, and says it in words.
 - **Joints and wheels** shows what holds what, how near it is to breaking, what presses what and how each wheel of a
   [car](cars.md) grips. [The joints chapter](joints.md#see-what-holds-what) says what each mark means.
 
-A box is there only if a rule of the game has something for it to show. It changes the picture in the game's own window
+The last two are for 3D games. A box is there only if a rule of the game has something for it to show. It changes the picture in the game's own window
 and never the world, so it is in no recording. It goes when you clear the box or the game ends.
+
+### See what is solid
+
+Somebody who stops in front of nothing, or falls through a floor, has met a shape other than the one you see. **Solid
+things** draws the shapes that the rules and the physics test, where the picture has them, in 2D and in 3D. A colour says
+what each one does and a name says its layer. The key at the bottom left counts them:
+
+| Colour | What it is |
+|---|---|
+| Grey blue | It stands still: a piece of the level, or a fixed body |
+| Teal | A platform that holds only what comes from above |
+| Blue | A rule moves it |
+| Orange, and brown once it rests | [The physics](bodies.md) move it |
+| Green | A sensor, which reports and stops nothing |
+| Pink, or violet if it met nothing | What the last tick asked: a `ray`, a `sweep`, a `move_shape`, a `within`. A dot is on each thing that it met |
+| Yellow | Your own marks |
+
+In 3D a line that stands behind something is fainter. Of a 3D level you see what is about the middle of the picture, and
+of a terrain the ground nearest to it. In a crowd only some are named, and more than forty questions are drawn faintly.
+The key says how many there were too many of to draw. In 3D those are the farthest off.
+
+While a game plays, a picture has everything on its way between two ticks, and the questions are those of the newer one. So
+the ray of something fast begins a little ahead of it. Stop the game and step it, and they agree.
+
+A rule or a frame function adds a mark of its own with `sketch`, for what is in no collider: how far a guard hears, or
+where a drone means to go.
+
+```rust
+use thrum::prelude::*;
+
+#[derive(Component)]
+struct Drone {
+    goal: Vec3,
+    hears: Num,
+}
+
+fn fly(drones: Query<(&Transform3d, &Drone)>) {
+    for (at, drone) in &drones {
+        sketch::line(at.position, drone.goal, "goes to");
+        sketch::ball(at.position, drone.hears, "hears");
+    }
+}
+```
+
+`sketch::point` marks a place and `sketch::area` a box of a size about its middle. Each takes a `Vec2` or a `Vec3`, a
+transform, or the raw numbers of a frame function, and a name to show. What a rule draws stands until the next tick, and
+what a frame function draws until the next picture. A finished game draws none of it, and does not work out the name.
+
+An agent gets the picture from `thrum mcp`'s [`picture`](agent.md) with `show` of `["solid"]`, and `solid` beside it says
+the same in numbers. `in_sight` has the colliders nearest the middle of the picture, each with its layer and its size as
+its constructor takes it, such as a `capsule` of 0.32 and 1.7. `asked` has each line of your rules that asked something,
+what it met, and `times_met` of how many `times`. `shapes_left_out`, `level_edges_left_out` and `marks_left_out` count
+what the picture had no room for.

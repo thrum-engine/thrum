@@ -16,7 +16,7 @@ const layerBoxes = [...document.querySelectorAll("#layers input")];
 const client = crypto.randomUUID();
 const replies = new Map(), subscriptions = new Map(), networkReplies = new Set();
 let serial = 0, outbox = [], connected = false, view = "entities";
-let catalog, rows = [], fields = [], ordered = [], sort, selection, entityWatch, profileWatch, mindsWatch, mindsPending = false;
+let catalog, rows = [], fields = [], ordered = [], sort, selection, entityWatch, profileWatch, mindsWatch, mindsPending = false, latePending = false;
 const historyLimit = 120;
 let history = [], review, entityDirty = false;
 let entityShape, generation = 0, reading = false, refreshDue = 0, settingsNodes = new Map();
@@ -79,7 +79,7 @@ function reset() {
     networkSynced = false;
     reading = false;
     entityWatch = profileWatch = mindsWatch = null;
-    mindsPending = false;
+    mindsPending = latePending = false;
     pointing(null);
     replies.clear();
     subscriptions.clear();
@@ -122,6 +122,7 @@ async function pump() {
             changes.read();
             if (view === "entities") readTable();
             if (view === "settings") readSettings();
+            if (view === "profile") readLate();
             if (view === "minds") readMinds();
             if (view === "log") readLog();
             if (view === "network" && gameStatus?.in_match) readNetwork();
@@ -263,6 +264,7 @@ function activate() {
             });
         }
     } else if (view === "profile") {
+        readLate();
         profileWatch = send("watch_profile", {}, undefined, profile);
     } else if (view === "minds") {
         mindsWatch = send("watch_minds", {}, undefined, () => {});
@@ -622,6 +624,32 @@ function profile(message) {
         $("frame-id").textContent = `Submission ${frame.submission} · ${tick(frame.tick)}`;
         $("passes").replaceChildren(...frame.rows.map(([name, time]) => row(name, time)));
     }
+}
+/** The pictures of play that came late, each with what held it up and a way to its tick. */
+function readLate() {
+    if (latePending) return;
+    latePending = true;
+    send("frame_costs", { operation: "late" }, message => {
+        latePending = false;
+        // A tool's own scene has no pictures of play to remember.
+        if (!message.result || view !== "profile") return;
+        const { pictures, seconds, usual_ms, late, worst } = message.result;
+        $("late-of").textContent = pictures
+            ? `${late} of ${pictures} in ${seconds} s · usually ${usual_ms} ms`
+            : "No picture yet";
+        $("late").replaceChildren(...worst.map(picture => {
+            const tr = row(`${picture.ms} ms`), why = el("td"), when = el("td");
+            why.append(...[picture.why, ...picture.also ?? []].map(text => el("div", text)));
+            const go = el("button", tick(picture.tick));
+            go.type = "button";
+            go.title = "Stop the game and go to this tick";
+            go.onclick = () => time.go(picture.tick);
+            when.append(go);
+            tr.append(why, when);
+            return tr;
+        }));
+        if (worst.length === 0) $("late").append(row("", "Nothing came late", ""));
+    });
 }
 function readMinds() {
     if (mindsPending) return;

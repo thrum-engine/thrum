@@ -221,6 +221,7 @@ impl RulesModule {
 macro_rules! rules_module {
     (crate::rules) => {{
         use crate::rules as _;
+        $crate::__derive::name_layers($crate::__derive::layer_names!());
         let (source, tokens, entry) = $crate::__derive::rules_sources!(rules);
         $crate::RulesModule::declared(
             module_path!(),
@@ -232,10 +233,12 @@ macro_rules! rules_module {
     }};
     (crate::$($module:ident)::+) => {{
         use crate::$($module)::+ as _;
+        $crate::__derive::name_layers($crate::__derive::layer_names!());
         $crate::RulesModule::declared(module_path!(), stringify!(crate::$($module)::+), None, None, (None, None, match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")))
     }};
     ($dependency:ident) => {{
         use ::$dependency as _;
+        $crate::__derive::name_layers($crate::__derive::layer_names!());
         let (name, (source,tokens,entry)) = $crate::__derive::rules_dependency!($dependency);
         $crate::RulesModule::dependency(
             stringify!($dependency),

@@ -73,17 +73,7 @@ pub(crate) enum Request {
     Pixel(Pointed),
     /// Have the person's pointer pick things until this subscription ends, and hear what it finds.
     WatchPointing,
-    FrameCosts {
-        #[serde(default)]
-        operation: CostOperation,
-        /// GPU timing for armed frames; absent means on.
-        #[serde(default)]
-        gpu: Option<bool>,
-        #[serde(default)]
-        session: Option<u64>,
-        #[serde(default)]
-        submission: Option<u64>,
-    },
+    FrameCosts(CostsAsked),
     #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
     ReloadContent,
     #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
@@ -341,7 +331,7 @@ pub(crate) struct Pointed {
     pub(crate) parts: Option<bool>,
 }
 
-/// Something that is drawn over a 3D game for whoever makes it.
+/// Something that is drawn over a game for whoever makes it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Layer {
@@ -349,6 +339,8 @@ pub(crate) enum Layer {
     Minds,
     /// The joints between bodies, how hard things press each other, and the wheels of cars.
     Physics,
+    /// Every collider, sensor and piece of level, what the last tick asked of them and what it met.
+    Solid,
 }
 
 /// Which layers are drawn.
@@ -356,6 +348,7 @@ pub(crate) enum Layer {
 pub(crate) struct Layers {
     pub(crate) minds: bool,
     pub(crate) physics: bool,
+    pub(crate) solid: bool,
 }
 
 impl Layers {
@@ -363,6 +356,7 @@ impl Layers {
         Self {
             minds: layers.contains(&Layer::Minds),
             physics: layers.contains(&Layer::Physics),
+            solid: layers.contains(&Layer::Solid),
         }
     }
 }
@@ -378,6 +372,26 @@ pub(crate) struct PixelAsk {
     pub(crate) identity: Value,
 }
 
+/// What a tool asks of the costs of pictures.
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) struct CostsAsked {
+    #[serde(default)]
+    pub(crate) operation: CostOperation,
+    /// GPU timing for armed frames; absent means on.
+    #[serde(default)]
+    pub(crate) gpu: Option<bool>,
+    #[serde(default)]
+    pub(crate) session: Option<u64>,
+    #[serde(default)]
+    pub(crate) submission: Option<u64>,
+    /// Every pass and rule, and every late picture. Otherwise the most expensive.
+    #[serde(default)]
+    pub(crate) all: bool,
+    /// The late pictures and all others about this tick.
+    #[serde(default)]
+    pub(crate) tick: Option<u64>,
+}
+
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CostOperation {
@@ -385,6 +399,8 @@ pub(crate) enum CostOperation {
     Stop,
     #[default]
     Read,
+    /// The worst pictures of the last minutes, and what held each of them up.
+    Late,
 }
 
 #[derive(Clone, Debug)]
@@ -431,6 +447,10 @@ pub(crate) struct Connection {
     pub(crate) picture: Option<u64>,
     /// Ticks to step once the outstanding picture's capture is armed.
     pub(crate) picture_steps: u32,
+    /// The pictures of the last minutes, and why some came late.
+    pub(crate) late: super::late::Late,
+    /// What the last tick asked of the solid things, and the marks of the game's own.
+    pub(crate) seen: std::sync::Arc<super::seen::Seen>,
     /// Who watches the minds, which draws them for as long.
     pub(crate) minds: BTreeSet<u64>,
     /// What the outstanding picture shows over the game.
@@ -538,6 +558,7 @@ impl Connection {
         Layers {
             minds: self.always_shows.minds || asked.minds || !self.minds.is_empty(),
             physics: self.always_shows.physics || asked.physics,
+            solid: self.always_shows.solid || asked.solid,
         }
     }
 
@@ -556,6 +577,8 @@ impl Connection {
             pictures: VecDeque::new(),
             picture: None,
             picture_steps: 0,
+            late: super::late::Late::default(),
+            seen: std::sync::Arc::default(),
             minds: BTreeSet::new(),
             picture_shows: Layers::default(),
             always_shows: Layers::default(),

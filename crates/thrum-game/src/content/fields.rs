@@ -434,6 +434,7 @@ impl ContentField for Layer {
     }
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let name: String = input.parse()?;
+        crate::space::name_layers(&[&name]);
         Ok(Self::new(&name))
     }
 }

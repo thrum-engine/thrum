@@ -43,6 +43,13 @@ pub fn rules_sources(input: TokenStream) -> TokenStream {
     rules_sources::local(&module).into()
 }
 
+/// The names of the layers in the source of the game that is compiled.
+#[doc(hidden)]
+#[proc_macro]
+pub fn layer_names(_: TokenStream) -> TokenStream {
+    rules_sources::layers().into()
+}
+
 /// Declare portable world data.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it. An enum of plain
@@ -888,7 +895,20 @@ fn expand_data_with(
         );
         quote!(#pattern => { #(::thrum::Data::update_players(#values, players, new_tick);)* })
     });
-    let dev_fields = expand_dev_fields(&variants, matches!(input.data, Data::Enum(_)));
+    let dev_fields = if says(input, OWN_WORD) {
+        quote! {
+            ::thrum::__derive::dev_fields! {
+                fn dev_read(&self) -> ::thrum::__derive::FieldValue {
+                    self.word().into()
+                }
+                fn dev_decode(value: &::thrum::__derive::FieldValue) -> ::thrum::Result<Self> {
+                    Self::of_word(value)
+                }
+            }
+        }
+    } else {
+        expand_dev_fields(&variants, matches!(input.data, Data::Enum(_)))
+    };
     let codec = data_codec(input)?;
     let (write, decoded) = if let Some(codec) = codec {
         (
@@ -957,7 +977,7 @@ fn data_codec(input: &DeriveInput) -> syn::Result<Option<syn::Path>> {
         .filter(|attr| attr.path().is_ident("data"))
     {
         attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident(OWN_DEBUG) {
+            if meta.path.is_ident(OWN_DEBUG) || meta.path.is_ident(OWN_WORD) {
                 return Ok(());
             }
             if !meta.path.is_ident("codec") || codec.is_some() {
@@ -1045,13 +1065,20 @@ fn construct(
 /// What `data` says of a type that writes its own `Debug`.
 const OWN_DEBUG: &str = "own_debug";
 
+/// What `data` says of a type that a tool reads and writes as one word, with its own `word` and `of_word`.
+const OWN_WORD: &str = "own_word";
+
 fn has_own_debug(input: &DeriveInput) -> bool {
+    says(input, OWN_DEBUG)
+}
+
+fn says(input: &DeriveInput, asked: &str) -> bool {
     let data = input
         .attrs
         .iter()
         .filter(|attr| attr.path().is_ident("data"));
     let mut words = data.filter_map(|attr| attr.parse_args::<Ident>().ok());
-    words.any(|word| word == OWN_DEBUG)
+    words.any(|word| word == asked)
 }
 
 fn value_traits(

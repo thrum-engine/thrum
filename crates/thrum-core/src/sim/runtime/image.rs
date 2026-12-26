@@ -134,6 +134,15 @@ impl<G: TickGame> GameRuntime<G> {
         Ok(())
     }
 
+    /// The heap that an image of this world takes for its capacity alone, however few entities it holds.
+    ///
+    /// Whoever restores an image that it made itself adds this to its limit, so that a world of many places is not
+    /// refused for being roomy.
+    #[must_use]
+    pub fn image_storage(&self) -> usize {
+        self.world.image_storage()
+    }
+
     /// Install a complete image in an unseeded runtime before publishing its
     /// first endpoint. Use a new world epoch when constructing that runtime.
     /// Publish the installed endpoint with `publish_initial` before stepping.

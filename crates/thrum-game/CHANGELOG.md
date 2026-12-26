@@ -7,6 +7,16 @@
 
 ## Unreleased
 
+- "It just hitched" has an answer afterwards. A game that a tool is attached to remembers the last five minutes of its
+  pictures, and `frame_costs` with `{"operation": "late"}` lists the worst with the rule, frame function, load, shader or
+  crowd that held each up and the tick to go to. The tools page lists them under Profile. A cost report holds the eight
+  longest passes and rules, and all of them with `all`. See [find out why it hitched](../../book/why.md#find-out-why-it-hitched).
+- A game with a high `Game::max_entities`, such as 32,768, goes on where it was after a saved change, and `time` goes to any tick
+  of it. It began again before, and refused each tick with "authority byte limit exceeded".
+- What is solid can be seen over the running game, in 2D and 3D: `picture` with `show` of `["solid"]`, or **Solid things** on
+  the tools page. It draws every collider, sensor and piece of level by what it does and names its layer, with the rays and
+  searches of the last tick and what they met. `sketch::line` and the others add a mark of your own from a rule or a frame
+  function. See [see what is solid](../../book/tools.md#see-what-is-solid).
 - A place made in Blender is a place in the game. `scene.level(art::VILLAGE, WALLS)` brings in `village.level.glb` with
   its houses, lamps, marks and cameras, `spawns` and `property` say which objects are prefabs and what their custom
   properties set, and a save of the file changes in the running game what changed in it. See

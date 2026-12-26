@@ -59,7 +59,7 @@ struct Panic {
 }
 
 /// The rule or frame function that this thread is in, and the number of this call of it.
-pub(super) fn here() -> (Option<At>, u64) {
+pub(crate) fn here() -> (Option<At>, u64) {
     (AT.get(), CALL.get())
 }
 
@@ -230,12 +230,22 @@ thread_local! {
 }
 
 /// What a rule tells the threads that work for it.
-pub(crate) struct Lent(Option<At>, u64, super::said::Lent);
+pub(crate) struct Lent(
+    Option<At>,
+    u64,
+    super::said::Lent,
+    Option<std::sync::Arc<crate::dev::seen::Seen>>,
+);
 
 /// Tell the threads that work for this rule what they are part of.
 pub(crate) fn lend() -> Lent {
     let (at, call) = here();
-    Lent(at, call, super::said::Lent::here())
+    Lent(
+        at,
+        call,
+        super::said::Lent::here(),
+        crate::dev::seen::here(),
+    )
 }
 
 impl Lent {
@@ -264,6 +274,7 @@ impl Lent {
         AT.set(self.0);
         CALL.set(self.1);
         self.2.take();
+        crate::dev::seen::stay(self.3.clone());
     }
 }
 

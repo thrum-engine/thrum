@@ -810,6 +810,43 @@ fn gpu(bound: &Bound, completed: &Completed) -> Value {
     }
 }
 
+/// The most passes and rules of a report that was not asked for all of them.
+const SHORT: usize = 8;
+
+/// Leave the rows of a report that took the most, and say how many are left out.
+pub fn shorten(report: &mut Value) {
+    let took = |row: &Value| row["ns"].as_f64().unwrap_or(0.0);
+    let shorten = |of: &mut Value, name: &str| {
+        let Some(rows) = of.get_mut(name).and_then(Value::as_array_mut) else {
+            return;
+        };
+        let all = rows.len();
+        rows.sort_by(|a, b| took(b).total_cmp(&took(a)));
+        rows.truncate(SHORT);
+        rows.retain(|row| took(row) > 0.0);
+        let left = all - rows.len();
+        if left > 0 {
+            of[format!("{name}_left_out")] = left.into();
+        }
+    };
+    let gpu = &mut report["gpu"];
+    shorten(gpu, "passes");
+    for pass in gpu["passes"].as_array_mut().into_iter().flatten() {
+        let Some(pass) = pass.as_object_mut() else {
+            continue;
+        };
+        pass.retain(|name, _| matches!(name.as_str(), "name" | "ns" | "alone_ns"));
+    }
+    if let Some(split) = gpu.get_mut("split").and_then(Value::as_object_mut) {
+        split.remove("shared");
+    }
+    shorten(&mut report["host"]["tick"], "rules");
+    if let Some(report) = report.as_object_mut() {
+        // What the renderer never counts is the same in every report.
+        report.remove("inapplicable");
+    }
+}
+
 /// One timed pass's share of the span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassSplit {

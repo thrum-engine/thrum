@@ -1,9 +1,13 @@
 use std::{
     collections::BTreeMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use smallvec::SmallVec;
+use thrum_core::noted::{self, Work};
 use thrum_core::profile::Number;
 use thrum_sim3d::{
     FixedLevel, Piece as Fixed, PieceBuilder, QueryError, Shape, SourceError, Vector3,
@@ -532,6 +536,9 @@ pub(crate) struct Built {
     flooded: Option<Arc<Flooded>>,
     /// Where the plants of each planting stand, by its place in the recipe.
     woods: Vec<(usize, Arc<Wood>)>,
+    /// Which building of any level this is, for what is worked out from it on the screen's side. A piece
+    /// can have the name of one that a jump back in time took away.
+    serial: u64,
 }
 
 impl Built {
@@ -543,6 +550,7 @@ impl Built {
 
     /// Build a recipe's collision, taking what stands unchanged from an earlier build.
     pub(crate) fn compile(recipe: &Recipe, floor: Floor, earlier: &Self) -> Result<Self> {
+        static SERIAL: AtomicU64 = AtomicU64::new(1);
         let flooded = flooded(recipe, &floor, earlier.flooded.as_ref())?;
         let (layer, mut solid) = (floor.layer, floor.solid());
         // What water cut is what is stood on, so a level whose water goes builds the ground it had
@@ -554,6 +562,7 @@ impl Built {
         let mut out = Self {
             floor,
             flooded,
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
             ..Self::default()
         };
         out.woods = plants::woods(
@@ -1371,6 +1380,12 @@ impl<'t> Level3d<'t> {
         (&self.built.index, self.built.sources.iter().map(name))
     }
 
+    /// Another number for every building of a level.
+    #[cfg(all(feature = "dev", feature = "play"))]
+    pub(crate) const fn serial(&self) -> u64 {
+        self.built.serial
+    }
+
     /// What each piece of the level's collision is to a body that touches it, in the order of
     /// [`Self::pieces`].
     pub(crate) fn feels(&self) -> impl Iterator<Item = Feel> + 't {
@@ -2034,7 +2049,11 @@ unsafe impl Param for LevelMut3d<'_> {
         let built = if recipe.pieces == held.pieces {
             Arc::clone(&prior)
         } else {
-            candidate.level3d_cache.build(&recipe, &prior)?
+            noted::time(
+                Work::Load,
+                || noted::LEVEL.into(),
+                || candidate.level3d_cache.build(&recipe, &prior),
+            )?
         };
         let recipe = Arc::new(recipe);
         if !Arc::ptr_eq(&built, &prior) {
