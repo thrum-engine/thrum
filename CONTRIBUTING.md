@@ -109,6 +109,25 @@ a chapter or the script alone, `--again` keeps the compiled engines, and
 `python3 scripts/sdk_arrival.py release/trial/0.2.0 web` tries one thing again. Both work in `/private/tmp/thrum-release`,
 which grows to 20 GB: delete it when you are done. [The delivery design](docs/plans/next/deliver.md) says why it is made so.
 
+## Join a branch
+
+A branch that took a day needs more than `./dev check`, because two branches that each work can break each other. Have
+somebody who did not write it try to break it first. Then, on a branch made from `main`:
+
+```sh
+git merge --no-ff <branch>          # keep the meaning of both sides, and one "## Unreleased" in the changelog
+python3 scripts/sdk_book.py write   # when the book or a comment of the SDK changed on either side
+./dev check-all                     # every CPU test and every build, in 5 to 20 minutes
+./dev pictures                      # look at each picture that changed, then --accept it by name
+./dev gpu-tests --changed
+./dev cargo build -p thrum-cli      # then see that a new game really starts, and takes a saved line
+python3 scripts/device_lock.py gpu --wait 60m -- \
+  python3 scripts/iteration_bench.py --tool "$PWD/target/debug/thrum" --new 1 --runs 1 --reopened 1
+```
+
+Push `main` when all of it passes. A change to a game of the website, or to how one looks or starts, also needs
+[the website put online again](site/README.md#put-it-online).
+
 ## Send a change
 
 Open a pull request from a fork, with one outcome in it and `./dev check` passing. Say what you ran and what it showed, and
