@@ -1,24 +1,28 @@
-### A picture
+### A frame
 
-Milliseconds of the graphics chip for one picture at 1920 by 1080, with everything on. At 8.3 the screen gets 120 a second, and at 16.7 it gets 60.
+Milliseconds of the graphics chip for one frame, which we also call a picture, at 1920 by 1080 and with everything on. At 8.3 the screen gets 120 a second (120 fps), and at 16.7 it gets 60.
 
 | Scene | On the Mac | In Chrome | Measured |
 |---|---|---|---|
-| A yard by day | 6.4 | 5.6 | 26 Dec 2026 |
-| A street with twelve lamps | 9.3 | 9.0 | 26 Dec 2026 |
-| A room with four lamps | 10.3 | 11.8 | 26 Dec 2026 |
+| A yard by day | 6.4 | 5.2 | 26 Dec 2026 |
+| A street with twelve lamps | 9.2 | 6.7 | 26 Dec 2026 |
+| A room with four lamps | 9.8 | 7.6 | 26 Dec 2026 |
 
-The whole of that Mac's own screen has more points. Drawn at two thirds of its size there, the yard takes 7.7 ms and holds 120 on a Mac that does nothing else. The street takes 12.0 and the room 13.5, so they settle at an even 60 (26 Dec 2026). A game that can't keep up gives way in small steps and holds its rate.
+The whole of that Mac's own screen has more points. Drawn at two thirds of its size and stretched over it, the yard takes 7.7 ms, the street 11.5 and the room 12.7 (26 Dec 2026, off-screen). With the costly parts of the picture turned down the yard kept 120 a second for 20 seconds, with 4 frames of 2,400 late. The other two are too slow for that and are meant to settle at an even 60. Nobody has timed a minute of them on the screen itself yet.
+
+A game that can't keep up gives way in small steps: first it is drawn a little smaller, and then its costly parts get plainer.
 
 ### A change
 
-From saving a file to seeing it, as the middle of many tries.
+From saving a file to seeing it in the running game, as the middle of many tries.
 
 | What you change | You see it after | Measured |
 |---|---|---|
-| A rule of the game | 0.5 s | 24 Dec 2026 |
-| A colour or a light | 0.1 s | 24 Dec 2026 |
-| A rule, in Chrome | 2 to 6 s | 24 Dec 2026 |
+| A shader of your game | 0.1 s | 24 Dec 2026 |
+| A house, moved in the level's file | 0.5 s | 26 Dec 2026 |
+| A line of Rust in a small 2D game | 0.5 s | 24 Dec 2026 |
+| A line of Rust in a 3D game, a colour or a light too | 1.1 s | 26 Dec 2026 |
+| A line of Rust, in Chrome | 2 to 6 s | 24 Dec 2026 |
 | Nothing: a new game's first picture | 1.7 s | 24 Dec 2026 |
 | Nothing: the first game on a Mac, which builds the engine | 3 to 5 minutes | 24 Dec 2026 |
 
