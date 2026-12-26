@@ -481,6 +481,8 @@ fn dispatch() -> Result<u8, Box<dyn Error>> {
         "help" | "--help" | "-h" => println!("{}", help::text(args.get(1).map(String::as_str))?),
         "check-docs" => {
             python(&["scripts/repo_check.py"])?;
+            // The website shows how far Thrum is from README.md and what comes next from the roadmap.
+            python(&["scripts/test_site.py", "StoryTests"])?;
             let change = selection::change(&root, selection::MAIN_BRANCH);
             if let Some(why) = selection::steps::book_changed(&change) {
                 println!("SDK book: compiled against the SDK, because {why}");
