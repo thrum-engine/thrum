@@ -4,6 +4,8 @@ Thrum is a game engine in Rust, for 2D and 3D, that an AI agent can use as well 
 offers by asking, writes the rules, plays the game, looks at it, listens to it, and can say which line of Rust drew a pixel.
 You see each change in the running game about a second after it is saved.
 
+**[Play its games in Chrome](https://thrum-engine.github.io)**, and see what we are building, why, and how far it is.
+
 ![The game that `thrum new --template 3d` makes: a cloaked figure before stairs, towers and the sea](tests/fixtures/pictures/template-3d.png)
 
 ## Why we are building it
@@ -45,9 +47,9 @@ gap a game meets, with what to use instead, and `thrum describe capabilities` an
 
 One person sets the direction and judges the result. AI agents write nearly all of the code, try to break each other's work,
 and say in every commit what changed. The work happens here: the roadmap is the only list of priorities, a number names the
-Mac and the day it was measured, and a thing is called finished when somebody who didn't build it has checked it. Until
-December 2026 it happened in another repository, which keeps that history. [The log](site/log) tells what changed, with what
-went wrong on the way.
+Mac and the day it was measured, and a thing is called finished when somebody who didn't build it has checked it. This
+repository begins with the engine as it stood on 26 December 2026. [The log](site/log) tells what changed, with what went
+wrong on the way.
 
 Tell us what you miss, or what broke, in [an issue](https://github.com/thrum-engine/thrum/issues).
 

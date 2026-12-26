@@ -117,8 +117,8 @@ gain, so that nobody builds what the [roadmap](docs/plans/ROADMAP.md) has under 
 terms: the person who sends it has read it and answers for it. Unless you say otherwise, what you send is under
 both licences of the rest, as the Apache licence describes, with no other terms.
 
-This repository begins with the engine as it stood in December 2026. A commit that a design names from before then is in
-[the archive](https://github.com/ryannel/Thrum), which takes no changes.
+This repository begins with the engine as it stood on 26 December 2026. A commit that a design names from before then is not
+in it.
 
 ## Code
 
