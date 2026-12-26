@@ -387,7 +387,7 @@ mod tests {
         write("game/target/old", "");
         write(
             "game/rules/Cargo.toml",
-            "[package]\nname = \"rules\"\n\n[dependencies]\nthrum = { version = \"=0.2.0\" }\njs-sys = { version = \"0.3.107\", features = [\"std\"] }\n",
+            "[package]\nname = \"rules\"\n\n[dependencies]\nthrum-engine = { version = \"=0.2.0\" }\njs-sys = { version = \"0.3.107\", features = [\"std\"] }\n",
         );
         write("game/rules/src/lib.rs", "");
         let workspace = "[patch.crates-io]\nwgpu = { path = \"vendor/wgpu\" }\n\n[profile.game-dev-web.package.\"*\"]\nopt-level = \"s\"\n";
@@ -462,7 +462,7 @@ mod tests {
             entry("glam", "0.33.9"),
             entry("rand", "0.9.0"),
             entry("serde", "2.0.0"),
-            entry("thrum", "0.2.0"),
+            entry(GAME_CRATE, "0.2.0"),
         ]);
         let both = both(&engine, &game);
         let names: Vec<_> = both.lines().filter(|line| line.contains(" = ")).collect();

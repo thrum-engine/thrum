@@ -303,7 +303,7 @@ fn a_game_whose_line_changed_starts_the_tool_of_that_version() {
         run(Command::new("ln").args(["-s", "/bin/sh"]).arg(tool));
     }
     let found = format!(
-        "{{\"packages\":[{{\"name\":\"thrum\",\"version\":\"0.3.0\",\"manifest_path\":\"{}/crate/Cargo.toml\"}}]}}",
+        "{{\"packages\":[{{\"name\":\"thrum-engine\",\"version\":\"0.3.0\",\"manifest_path\":\"{}/crate/Cargo.toml\"}}]}}",
         release.0.display()
     );
     release.write("found.json", &found);
@@ -328,7 +328,7 @@ fn a_game_whose_line_changed_starts_the_tool_of_that_version() {
     assert_eq!(told("thrum-engine = \"=0.2.0\""), same);
     assert_eq!(told("thrum-engine = \"=0.3.0\""), moved);
     assert_eq!(
-        told("thrum = { version = \"=0.3.0\", features = [] }"),
+        told("thrum-engine = { version = \"=0.3.0\", features = [] }"),
         moved
     );
     // A line that allows several versions leaves the choice to the lock file.
