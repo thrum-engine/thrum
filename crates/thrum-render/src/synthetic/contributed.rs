@@ -205,6 +205,10 @@ impl PreparedSynthetic {
             secondary_views: &self.secondary_handles,
             sun_optical_depth: self.cloud.is_some(),
             wetness: self.wetness.as_ref(),
+            rain: self
+                .shadow
+                .as_ref()
+                .is_some_and(super::shadow::ShadowPrepared::has_rain),
             sun_path: self.sun_path.as_ref(),
             cloud: self.cloud.as_ref(),
             environment: self.atmosphere.as_ref(),

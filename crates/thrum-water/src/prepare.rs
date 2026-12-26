@@ -1919,6 +1919,26 @@ fn overlay_source(
     )
 }
 
+/// What rings the surface as it rains, and the step of the light that asks it. Where it cannot rain the
+/// source has no word of it.
+fn rain_rings(surface: &SceneSurface<'_>, shadowed: bool) -> [&'static str; 2] {
+    if surface.rain {
+        let asks = include_str!("surface/rain_rings.wgsl");
+        [surface.rain_rings_shader(shadowed), asks]
+    } else {
+        [""; 2]
+    }
+}
+
+/// The Sun's light at the surface, through the clouds of a scene that has them.
+const fn water_sun(surface: &SceneSurface<'_>) -> &'static str {
+    if surface.sun_optical_depth {
+        "fn water_sun(point: vec3<f32>) -> vec3<f32> { return sun_irradiance(point) * cloud_factor(point); }"
+    } else {
+        "fn water_sun(point: vec3<f32>) -> vec3<f32> { return sun_irradiance(point); }"
+    }
+}
+
 fn shader_source(
     surface: &SceneSurface<'_>,
     library: &str,
@@ -1933,15 +1953,12 @@ fn shader_source(
     let gather = matches!(optics, ShaderOptics::Surface);
     let rain = matches!(waves, SurfaceWaves::RainAndWind);
     let waves = !matches!(waves, SurfaceWaves::Still);
-    let sun = if surface.sun_optical_depth {
-        "fn water_sun(point: vec3<f32>) -> vec3<f32> { return sun_irradiance(point) * cloud_factor(point); }"
-    } else {
-        "fn water_sun(point: vec3<f32>) -> vec3<f32> { return sun_irradiance(point); }"
-    };
+    let sun = water_sun(surface);
     let has_hollows = map.is_some_and(|map| map.hollows_entry().is_some());
     let has_rivers = map.is_some_and(MapGpu::has_rivers);
-    let sun_visibility = surface
-        .point_sun_visibility_shader(has_hollows || has_rivers || surface.sun_path.is_some());
+    let shadowed = has_hollows || has_rivers || surface.sun_path.is_some();
+    let sun_visibility = surface.point_sun_visibility_shader(shadowed);
+    let [ring, ringed] = rain_rings(surface, shadowed);
     // The opt-out composition reproduces the existing surface source byte for byte.
     let (rain_geometry, rain_normal) = if rain {
         (
@@ -1975,7 +1992,7 @@ fn shader_source(
         "{}\n{sun}\n{sun_visibility}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         library,
         super::VIEW_RECORDS,
-        include_str!("fresnel.wgsl"),
+        include_str!("fresnel.wgsl").to_owned() + ring,
         if rain {
             if flow {
                 concat!(include_str!("sampling_weights.wgsl"),
@@ -2059,6 +2076,7 @@ fn shader_source(
                 else { include_str!("surface/still_shading.wgsl") }
             + rain_normal
             + if flow { include_str!("flow/normal.wgsl") } else { "" }
+            + ringed
             + include_str!("surface_lighting.wgsl")
             + if flow { include_str!("foam/river_contact.wgsl") } else { "" }
             + include_str!("surface/radiance.wgsl")

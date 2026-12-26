@@ -11256,7 +11256,8 @@ Each is a value to start from. `.wind(vec3(8, 0, 0))` is the way the air moves a
 clouds cover: `Weather::cloudy()` covers 0.6 of it, and from there `.cover(share)` goes from a few banks to a closed
 sky. `Weather::overcast().cover(0.5)` is a deck that ends half way across the sky, and `Weather::storm().cover(0.5)` is a
 storm that is coming or going. Heaps stand apart, so `Weather::fair()` leaves most of the sky blue at any share. The
-winds in the table blow toward `+x`. The picture does not show falling rain yet: `rain_now` and `wetness_now` are for your rules.
+winds in the table blow toward `+x`. When it rains, drops fall and slant with the wind, splashes rise where they land,
+wet ground darkens and shines, puddles gather and ring with drops, and solid level roofs keep what stands beneath them dry.
 
 The weather is the resource `Weather`. `turn_to` changes it over a time. Say it every tick if that is
 simplest: asking for the same weather again changes nothing, and the turn keeps the time it was first given.
@@ -11342,6 +11343,31 @@ fn hud(mut ui: Ui, weather: Res<Weather>) {
 There is one wind, and it is the wind that moves the clouds. A gust is 0.6 to 1.4 of it and rides with the
 air. Wetness rises in minutes of rain and takes longer to dry, which makes it a good number for how a tyre
 grips. The Sun, haze, dusk and stars stay with [`Sky`](light3d.md).
+
+## Shelter and rain sound
+
+`level.open_sky(point)` tells a rule whether a place lies open to the sky or under a solid piece of the level
+or a tree crown. Rain falls on open ground and stops at roofs, and [`Acoustics::rain_on`](sound.md) lets a scene
+supply its own sound for each [`RainOn`] surface (`Ground`, `Roof`, `Leaves`, `Water`).
+
+```rust
+use thrum::{Acoustics, RainOn, SoundAsset, prelude::*};
+
+#[derive(Component)]
+struct Fire { heat: Num }
+
+fn burn(weather: Res<Weather>, level: Level3d, mut fires: Query<(&Transform3d, &mut Fire)>, tick: Tick) {
+    for (at, fire) in &mut fires {
+        if level.open_sky(at.position) {
+            fire.heat = (fire.heat - weather.rain_at(at.position) / 5 * tick.dt()).max(Num::ZERO);
+        }
+    }
+}
+
+fn shed(scene: &mut Scene) {
+    scene.acoustics(Acoustics::room().rain_on(RainOn::Roof, SoundAsset::new("sounds/tin_roof")));
+}
+```
 
 A few clouds leave the picture as bright as a clear sky does. A deck darkens it, by half a stop under an
 overcast sky and by nearly two in a storm, by day and at sunset alike, and dusk under one is dim and blue. Things
@@ -17136,6 +17162,37 @@ Only these layers of the level muffle, so glass or a hedge on another lets sound
 ```rust
 use thrum::prelude::*;
 let _town = Acoustics::open().walls((Layer::new("brick"), Layer::new("roof")));
+```
+
+### `Acoustics::rain`
+
+```rust
+pub const fn rain(self, loud: f32) -> Self
+```
+
+What the place gives back, if anything.
+How loud the rain of the [weather](crate::Weather) is, from 0 for none. It is 1 at first. It is
+heard by itself: on the ground, on roofs, on leaves and on water, each from where it falls, and
+dull through a wall.
+
+```rust
+use thrum::prelude::*;
+fn cellar(mut acoustics: Screen<Acoustics>) { *acoustics = Acoustics::room().rain(0.3); }
+```
+
+### `Acoustics::rain_on`
+
+```rust
+pub const fn rain_on(self, what: RainOn, recording: SoundAsset) -> Self
+```
+
+Hear a recording of the game's own, which loops, where rain falls on this. The engine computes a
+plain sound for each until then.
+
+```rust
+use thrum::{RainOn, prelude::*};
+const TIN: SoundAsset = SoundAsset::new("sounds/rain_on_tin");
+fn barn(scene: &mut Scene) { scene.acoustics(Acoustics::hall().rain_on(RainOn::Roof, TIN)); }
 ```
 
 ## `thrum::Action`
@@ -27178,6 +27235,27 @@ fn fellable(level: Level3d, mut entities: Entities) {
 }
 ```
 
+### `Level3d::open_sky`
+
+```rust
+pub fn open_sky(&self, point: Vec3) -> bool
+```
+
+Whether nothing of the level is over a place: no solid piece on any layer and no
+crown of a [planted](crate::Plants) tree with a trunk. Rain falls there. An entity is no cover,
+and neither is a piece that is only [placed](crate::LevelMut3d::place) to be looked at.
+
+Rain in a wind also comes in from the side, which this does not tell.
+```rust
+use thrum::prelude::*;
+#[derive(Component)] struct Fire { heat: Num }
+fn drown(level: Level3d, weather: Res<Weather>, mut fires: Query<(&Transform3d, &mut Fire)>, tick: Tick) {
+    for (at, mut fire) in &mut fires {
+        if level.open_sky(at.position) { fire.heat -= weather.rain_now() / 100 * tick.dt(); }
+    }
+}
+```
+
 ### `Level3d::water`
 
 ```rust
@@ -36060,6 +36138,28 @@ Where its hips are while it is down, for a camera or a rescuer.
 use thrum::prelude::*;
 fn aid(body: &Ragdoll, at: &Transform3d) -> Vec3 { body.hips().unwrap_or(at.position) }
 ```
+
+## `thrum::RainOn`
+
+```rust
+pub enum RainOn {
+    Ground,
+    Roof,
+    Leaves,
+    Water,
+}
+```
+
+What rain falls on, for its sound: [`Acoustics::rain_on`](crate::Acoustics::rain_on) gives each a
+recording of the game's own.
+
+```rust
+use thrum::{RainOn, SoundAsset, prelude::*};
+const TIN: SoundAsset = SoundAsset::new("sounds/rain_on_tin");
+fn barn(scene: &mut Scene) { scene.acoustics(Acoustics::room().rain_on(RainOn::Roof, TIN)); }
+```
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `StructuralPartialEq`, `TrivialClone`.
 
 ## `thrum::Random`
 

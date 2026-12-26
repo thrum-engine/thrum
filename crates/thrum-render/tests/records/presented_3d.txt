@@ -36,48 +36,48 @@ synthetic Sun shadow near
   buffer 288 bytes, imported, to synthetic forward opaque
   texture 2304x2304 20 layers Depth16Unorm, persistent (transient descriptor requires one layer and mip), to synthetic forward opaque
   buffer 32 bytes, imported, to synthetic Sun horizon heights
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun shadow far
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 2
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 3
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 4
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 5
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 6
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 7
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 8
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 9
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 0 outline 1
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 0 outline 2
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 0 outline 3
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 1 outline 1
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 1 outline 2
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 1 outline 3
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 2 outline 1
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 2 outline 2
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun cascade 2 outline 3
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun horizon heights
-  buffer 96 bytes, imported, here only
+  buffer 112 bytes, imported, here only
 synthetic Sun air shadow heights
   buffer 64 bytes, imported, to synthetic forward opaque
-  buffer 1008 bytes, imported, here only
+  buffer 1120 bytes, imported, here only
   texture 512x512 Rg32Float, persistent (retained/imported/history), to synthetic forward opaque
 camera visibility
   buffer 240 bytes, imported, to synthetic forward opaque
@@ -93,7 +93,7 @@ synthetic forward opaque
   buffer 80 bytes, history, here only
   buffer 144 bytes, imported, here only
   buffer 208 bytes, imported, here only
-  buffer 1008 bytes, imported, here only
+  buffer 1120 bytes, imported, here only
   buffer 64 bytes, imported, here only
   buffer 8 bytes, imported, here only
   buffer 4 bytes, imported, here only

@@ -68,7 +68,8 @@ pub(crate) struct SyntheticTargetInputs {
     pub(super) shadow: Option<TargetSun>,
     pub(super) sun_cascade_count: u32,
     pub(super) sun_outline_count: u32,
-    pub(super) refracted_sun: bool,
+    /// The near views beside the height map: under water, and what stands in the rain.
+    pub(super) near_suns: u32,
     pub(super) air_shadow: Option<AirShadowPrepared>,
     pub(super) atmosphere: Option<AtmospherePrepared>,
     pub(super) contribution_passes: ContributionPasses,
@@ -174,10 +175,10 @@ impl PreparedSynthetic {
             }),
             sun_cascade_count: self.shadow_cascade_count(),
             sun_outline_count: self.shadow_outline_count(),
-            refracted_sun: self
+            near_suns: self
                 .shadow
                 .as_ref()
-                .is_some_and(super::ShadowPrepared::has_refracted_view),
+                .map_or(0, super::ShadowPrepared::near_views),
             air_shadow: self.air_shadow.clone(),
             atmosphere: self.atmosphere.clone(),
             contribution_passes: self.contribution_passes,

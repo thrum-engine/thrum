@@ -194,6 +194,12 @@ impl PreparedSynthetic {
         if refraction.is_some_and(|index| !index.is_finite() || index < 1.0) {
             return Err(RenderError::InvalidLighting);
         }
+        // The rain reads what stands in its way from the Sun's maps.
+        let standing = scene
+            .rain
+            .as_ref()
+            .filter(|_| shadow_enabled)
+            .map(super::rain::Standing::new);
         let mut features = LightFeatures {
             atmosphere: atmosphere_lit,
             overlay: scene.sky_overlay,
@@ -389,10 +395,12 @@ impl PreparedSynthetic {
         let view_entries = forward::view_entries(
             meshes.is_some(),
             camera_mode,
-            shadow_enabled.then_some(if sun_path.is_some() {
-                wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE
-            } else {
-                wgpu::ShaderStages::FRAGMENT
+            shadow_enabled.then(|| {
+                let mut stages = wgpu::ShaderStages::FRAGMENT;
+                stages.set(wgpu::ShaderStages::COMPUTE, sun_path.is_some());
+                // A falling drop asks in its vertices what is over it.
+                stages.set(wgpu::ShaderStages::VERTEX, standing.is_some());
+                stages
             }),
             !view_volume && matches!(lighting, FrameLighting::Atmosphere(_)),
         );
@@ -624,7 +632,7 @@ impl PreparedSynthetic {
                 &scene.view,
                 (&scene.instances, caster_boxes.as_deref()),
                 direction,
-                refraction,
+                (refraction, standing),
                 &instance_layout,
                 shadow_selection.sun == SunShadowMethod::Maps || sun_path.is_some() || view_volume,
             )?)
@@ -773,6 +781,7 @@ impl PreparedSynthetic {
                     translucent,
                     reflections_enabled,
                     scene.laid.is_some(),
+                    standing.is_some(),
                 ),
                 fail_traced_pipeline,
                 atmosphere.as_ref(),

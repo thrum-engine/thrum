@@ -12,13 +12,16 @@
 use glam::{Mat4, Vec3, Vec4};
 
 use super::super::InstanceRecord;
+use super::super::rain::Standing;
 use super::{CasterBox, HEIGHT_LAYER, MAPS};
 use crate::contribution::{CasterChanges, ShadowBounds};
 
-/// Every cascade, the height map, and the near view under water.
-pub(in crate::synthetic) const SHEETS: usize = MAPS + 1;
+/// Every cascade, the height map, the near view under water and what stands in the rain.
+pub(in crate::synthetic) const SHEETS: usize = MAPS + 2;
 /// The near view under water, which shares the height map's layer.
 pub(in crate::synthetic) const REFRACTED: usize = MAPS;
+/// What stands in the way of the rain, on that layer too.
+pub(in crate::synthetic) const RAINED: usize = MAPS + 1;
 
 /// How far a caster moves, in texels of a map, before the map is drawn again. A receiver on the
 /// caster itself allows a quarter of a texel before it reads its own old depth as a blocker.
@@ -154,6 +157,8 @@ pub(in crate::synthetic) struct Raster {
     pub(in crate::synthetic) least_width: f32,
     /// The part of it that this picture reads. The rest waits for the camera to move.
     pub(in crate::synthetic) read: Patch,
+    /// The only slots it draws. What sways is drawn as it stood.
+    pub(in crate::synthetic) standing: Option<Standing>,
 }
 
 impl Raster {
@@ -182,6 +187,16 @@ impl Raster {
         } else {
             patch
         }
+    }
+
+    /// Whether what moved can be on this map. One that draws only what stands still is not drawn
+    /// again for what sways where it stands.
+    fn may_draw(&self, change: &Change) -> bool {
+        self.standing.is_none_or(|standing| {
+            change
+                .slot
+                .map_or(!change.sways, |slot| standing.holds(slot))
+        })
     }
 
     /// Whether what goes on moving over most of this map has it drawn again within a picture or two.
@@ -257,6 +272,8 @@ struct Change {
     width: f32,
     /// It moves again in the next picture.
     sways: bool,
+    /// The slot of the scene's own row that moved.
+    slot: Option<u32>,
 }
 
 /// Everything that casts and does not stand where the last submitted picture drew it.
@@ -271,7 +288,7 @@ struct Changes {
 }
 
 impl Changes {
-    fn stood(&mut self, stand: Stand, moved: f32, sways: bool) {
+    fn stood(&mut self, slot: u32, stand: Stand, moved: f32, sways: bool) {
         if let Some((bounds, width)) = stand {
             let (low, high) = corners(bounds);
             self.push(Change {
@@ -280,6 +297,7 @@ impl Changes {
                 moved,
                 width,
                 sways,
+                slot: Some(slot),
             });
         }
     }
@@ -291,6 +309,7 @@ impl Changes {
             moved: all.moved.max(change.moved),
             width: all.width.max(change.width),
             sways: all.sways || change.sways,
+            slot: None,
         }));
         self.moved.push(change);
     }
@@ -498,7 +517,7 @@ impl Kept {
                 // Casters nobody vouches for may stand anywhere in the next picture.
                 let mut lasts = !contributed.unknown();
                 // Other views read the height map too, all of it, and see other casters.
-                if redraw == Redraw::Whole && index != HEIGHT_LAYER {
+                if redraw == Redraw::Whole && !matches!(index, HEIGHT_LAYER | RAINED) {
                     lasts = lasts && !raster.sways(&changes);
                     if !lasts {
                         redraw = Redraw::Passing(raster.read);
@@ -578,11 +597,11 @@ impl Kept {
                 if moved > 0.0 {
                     let both = (before.union(after), was_width.max(width));
                     let goes_on = self.paces[was.slot as usize] == Pace::Moves;
-                    changes.stood(Some(both), moved, goes_on);
+                    changes.stood(was.slot, Some(both), moved, goes_on);
                 }
             } else {
-                changes.stood(was.stand, f32::INFINITY, false);
-                changes.stood(stand, f32::INFINITY, false);
+                changes.stood(was.slot, was.stand, f32::INFINITY, false);
+                changes.stood(was.slot, stand, f32::INFINITY, false);
             }
         }
         let passed = (self.alpha - self.drawn_alpha).abs();
@@ -590,7 +609,7 @@ impl Kept {
             for &slot in &self.moving {
                 if self.paces[slot as usize] == Pace::Moves && !self.noted[slot as usize] {
                     let farthest = farthest_in_a_tick(rows.row(slot), rows.caster(slot));
-                    changes.stood(self.stands[slot as usize], farthest * passed, true);
+                    changes.stood(slot, self.stands[slot as usize], farthest * passed, true);
                 }
             }
         }
@@ -602,6 +621,7 @@ impl Kept {
                 moved: went.metres,
                 width: f32::INFINITY,
                 sways: went.sways,
+                slot: None,
             });
         }
         changes
@@ -614,6 +634,7 @@ impl Kept {
                 moved: f32::INFINITY,
                 width: f32::INFINITY,
                 sways: false,
+                slot: None,
             });
         }
         changes
@@ -670,10 +691,15 @@ impl Sheet {
         }
         let visible = VISIBLE_TEXELS * raster.texel;
         // The vertex stage throws a narrower caster out. Leave it a little room to differ.
-        let draws = |change: &&Change| change.width >= raster.least_width * 0.999;
-        match changes.all.as_ref().filter(draws) {
+        let wide = |change: &&Change| change.width >= raster.least_width * 0.999;
+        let draws = |change: &&Change| wide(change) && raster.may_draw(change);
+        match changes.all.as_ref().filter(wide) {
             // None went far enough to matter yet, so there is no need to look at each.
-            Some(all) if self.waited < patience && self.owed + all.moved < visible => {
+            Some(all)
+                if raster.standing.is_none()
+                    && self.waited < patience
+                    && self.owed + all.moved < visible =>
+            {
                 let patch = raster.patch_of(all.low, all.high);
                 if !patch.is_empty() {
                     self.stale = self.stale.union(patch);

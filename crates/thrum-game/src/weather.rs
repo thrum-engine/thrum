@@ -562,6 +562,12 @@ impl Weather {
         }
     }
 
+    /// Whether it rains, or will by the end of a turn, or a thunderhead may bring its own.
+    #[cfg(any(feature = "outdoors", feature = "sound"))]
+    pub(crate) fn may_rain(&self) -> bool {
+        self.from.rain.max(self.to.rain) > Num::ZERO || self.air.tower.is_some()
+    }
+
     /// The sky a picture shows. A paused game shows its last tick, and the clouds stand still.
     #[cfg(feature = "outdoors")]
     pub(crate) fn shown(&self, paused: bool) -> Shown {
@@ -629,19 +635,28 @@ pub(crate) struct Shown {
     pub(crate) tower: Option<thrum_cloud_model::Tower>,
 }
 
-#[cfg(all(
-    feature = "play",
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+#[cfg(any(
+    feature = "sound",
+    all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    )
 ))]
 impl crate::TestGame {
-    /// Whether any scene of the game can have weather to draw.
+    /// Whether any scene of the game can have weather.
     pub(crate) fn has_weather(&self) -> bool {
         self.authority
             .program
             .scenes_bring(std::any::TypeId::of::<Weather>())
             || self.authority.state.resources.get::<Weather>().is_some()
     }
+}
 
+#[cfg(all(
+    feature = "play",
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl crate::TestGame {
     pub(crate) fn weather(&self) -> Option<&Weather> {
         self.authority.state.resources.get::<Weather>()
     }

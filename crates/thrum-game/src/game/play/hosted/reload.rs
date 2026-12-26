@@ -208,6 +208,9 @@ pub(super) fn install_program(
             .map(thrum_asset_gpu::CookedAssets::lease);
         solids.read_assets(&new_test_game, soils, lease);
         let mut scene = solids.scene().map_err(FrameError::Render)?;
+        if new_test_game.has_weather() {
+            scene.rain = Some(solids.standing());
+        }
         (outside, parts) = outdoors::prepare(&new_test_game, &mut scene)?.unzip();
         scene3d = Some(scene);
     }

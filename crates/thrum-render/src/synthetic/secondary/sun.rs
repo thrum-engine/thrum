@@ -363,6 +363,7 @@ impl SceneContext<'_> {
                     contribution,
                 }),
                 None,
+                None,
             ],
         };
         sun.prepared

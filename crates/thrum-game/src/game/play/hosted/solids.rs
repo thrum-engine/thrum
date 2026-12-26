@@ -593,6 +593,12 @@ impl Solids {
         (0..POOLS).map(move |pool| self.slot(pool, slot))
     }
 
+    /// The rows of what stands still: the level ground, and the level's pieces.
+    pub(super) fn standing(&self) -> [std::ops::Range<u32>; 2] {
+        let pieces = 1 + self.capacity * POOLS;
+        [0..1, pieces..pieces + self.retained.borrow().level.rows()]
+    }
+
     /// The scene to prepare: row 0 is the ground, and every other row waits for an entity.
     #[cfg_attr(
         target_arch = "wasm32",

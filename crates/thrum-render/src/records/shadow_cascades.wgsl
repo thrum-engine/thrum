@@ -15,6 +15,14 @@ struct ShadowCascades {
     // cascade convention above. Zero radius leaves the segment unshadowed.
     refracted_view_proj: mat4x4<f32>,
     refracted_metrics: vec4<f32>,
+    // What stands in the way of the rain near the eye, seen along the drops. Its
+    // metrics follow the cascade convention above. Zero radius lets all of it through.
+    rain_view_proj: mat4x4<f32>,
+    rain_metrics: vec4<f32>,
+    // Which way the drops come from.
+    rain_from: vec4<f32>,
+    // How wet what they reach is, how hard they fall from 0 to 1, seconds.
+    rain_state: vec4<f32>,
 }
 
 const SUN_OUTLINE_PHASES = array(

@@ -710,6 +710,7 @@ mod tests {
                 translucent: false,
                 reflections: false,
                 laid: false,
+                rain: false,
             };
             let off_source = main_source(base);
             assert!(

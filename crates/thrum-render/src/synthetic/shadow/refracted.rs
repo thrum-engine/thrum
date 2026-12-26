@@ -58,6 +58,7 @@ impl FittedShadow {
             // This is a finite segment. Clip triangles at both depth planes.
             minimum_cast_width: [CAST_WIDTH_TEXELS * texel, 0.0, 1.0, 0.0],
             drawn_part: kept::Patch::WHOLE.corners(),
+            standing: [0; 4],
         })
     }
 

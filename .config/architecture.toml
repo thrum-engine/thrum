@@ -230,6 +230,10 @@ allowed_workspace_dependencies = ["thrum-game"]
 manifest = "examples/valley/Cargo.toml"
 allowed_workspace_dependencies = ["thrum-game"]
 
+[packages.storm]
+manifest = "examples/storm/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-game"]
+
 [packages.town]
 manifest = "examples/town/Cargo.toml"
 allowed_workspace_dependencies = ["thrum-game"]

@@ -13,6 +13,7 @@ use crate::binding;
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
+use super::rain::Standing;
 use super::view::SyntheticView;
 use super::{InstanceRecord, RenderError};
 use crate::contribution::{
@@ -22,8 +23,9 @@ use crate::contribution::{
 use crate::graph::{CompiledPass, GraphDepthAttachment, ResourceId};
 use crate::records::{ShadowCascades, ShadowView};
 use crate::shader_constants::{
-    SHADOW_HEIGHT_LAYER, SHADOW_HEIGHT_SIZE, SHADOW_REFRACTED_SIZE, SUN_ANGULAR_RADIUS,
-    SUN_CASCADE_COUNT, SUN_OUTLINE_OFFSETS, SUN_OUTLINE_RADIUS, SUN_OUTLINE_SAMPLES,
+    SHADOW_HEIGHT_LAYER, SHADOW_HEIGHT_SIZE, SHADOW_RAIN_SIZE, SHADOW_REFRACTED_SIZE,
+    SUN_ANGULAR_RADIUS, SUN_CASCADE_COUNT, SUN_OUTLINE_OFFSETS, SUN_OUTLINE_RADIUS,
+    SUN_OUTLINE_SAMPLES,
 };
 
 /// Texels across a map. A cascade needs 2,048 of them to hold its receivers with a guard round
@@ -66,9 +68,11 @@ const UPSTREAM_RADII: f32 = 3.0;
 const LAST_UPSTREAM_DOUBLINGS: i32 = 4;
 pub(super) mod cast_width;
 pub(super) mod kept;
+pub(super) mod rained;
 mod refracted;
 mod secondary;
 mod upload;
+use rained::Rained;
 pub(super) use upload::layer_volume;
 
 pub(super) const OUTLINE_EXTRA: u32 = SUN_OUTLINE_SAMPLES - 1;
@@ -359,6 +363,8 @@ pub(super) struct FittedShadow {
     matrices: [Mat4; MAPS],
     samples: ShadowCascades,
     held: bool,
+    /// What alone stops the rain, in a scene that can have some.
+    standing: Option<Standing>,
 }
 
 impl FittedShadow {
@@ -392,6 +398,7 @@ impl FittedShadow {
                 0.0,
             ],
             drawn_part: kept::Patch::WHOLE.corners(),
+            standing: [0; 4],
         }
     }
 
@@ -417,6 +424,7 @@ impl FittedShadow {
     fn sheets(&self, cascades: bool) -> [Option<kept::Raster>; kept::SHEETS] {
         std::array::from_fn(|sheet| {
             let (view, texel) = match sheet {
+                kept::RAINED => return self.rain_raster(),
                 kept::REFRACTED => (
                     self.refracted_view().filter(|_| cascades)?,
                     self.samples.refracted_metrics[1],
@@ -431,7 +439,7 @@ impl FittedShadow {
             let matrix = Mat4::from_cols_array_2d(&view.light_view_proj);
             Some(kept::Raster {
                 matrix,
-                size: sheet_place(sheet)[1],
+                size: sheet_place(sheet).size,
                 texel,
                 least_width: view.minimum_cast_width[0],
                 read: if sheet < HEIGHT_LAYER {
@@ -439,6 +447,7 @@ impl FittedShadow {
                 } else {
                     kept::Patch::WHOLE
                 },
+                standing: None,
             })
         })
     }
@@ -476,6 +485,7 @@ pub(super) struct ShadowPrepared {
     member_layout: Option<wgpu::BindGroupLayout>,
     cascades: Vec<Cascade>,
     refracted: Option<Cascade>,
+    rained: Option<Cascade>,
     queue: wgpu::Queue,
     view_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
     pub(super) inputs: FitInputs,
@@ -518,7 +528,7 @@ impl ShadowPrepared {
         view: &SyntheticView,
         (instances, casters): (&[InstanceRecord], Option<&[CasterBox]>),
         light_direction: Vec3,
-        refraction: Option<f32>,
+        (refraction, standing): (Option<f32>, Option<Standing>),
         instance_layout: &wgpu::BindGroupLayout,
         cascades: bool,
     ) -> Result<Self, RenderError> {
@@ -529,6 +539,10 @@ impl ShadowPrepared {
         let mut kept = kept::Kept::new(instances, casters);
         let mut inputs = FitInputs::new(view, kept.bounds(), light_direction, store);
         inputs.refraction = refraction;
+        inputs.rain = standing.map(|standing| Rained {
+            standing,
+            now: view.rain(),
+        });
         let fitted = inputs.fit(None)?;
         let view_layout = caster_view_layout(device);
         let (count, reach) = inputs
@@ -572,6 +586,8 @@ impl ShadowPrepared {
             Cascade { buffer, view_group }
         };
         let refracted = fitted.refracted_view().map(allocate);
+        // It is written before each picture that draws it.
+        let rained = standing.map(|_| allocate(bytemuck::Zeroable::zeroed()));
         let cascades = (0..layers)
             .map(|index| allocate(fitted.caster_view(index, MAPS)))
             .collect();
@@ -679,6 +695,7 @@ impl ShadowPrepared {
             member_layout: members.map(|(layout, _)| layout),
             cascades,
             refracted,
+            rained,
             queue: queue.clone(),
             view_layout,
             inputs,
@@ -731,10 +748,14 @@ impl ShadowPrepared {
     /// Each pass's caster view (light matrix and upstream clip flag), the
     /// bytes its draw reads, for the caster cull to test against.
     pub(super) fn caster_views(&self) -> Vec<&wgpu::Buffer> {
+        // The lists are in the sheets' order, so the rain's comes after one for the view under
+        // water, wanted or not.
+        let refracted = self.refracted.as_ref().or(self.rained.as_ref());
         self.cascades
             .iter()
             .take(MAPS)
-            .chain(&self.refracted)
+            .chain(refracted)
+            .chain(&self.rained)
             .map(|cascade| &cascade.buffer)
             .collect()
     }
@@ -747,6 +768,7 @@ impl ShadowPrepared {
             .chain(std::iter::once(HEIGHT_LAYER))
             .map(|index| &self.cascades[index].buffer)
             .chain(self.refracted.iter().map(|view| &view.buffer))
+            .chain(self.rained.iter().map(|view| &view.buffer))
             .collect()
     }
 
@@ -764,6 +786,10 @@ impl ShadowPrepared {
         let inputs = FitInputs {
             profile: self.inputs.profile,
             refraction: self.inputs.refraction,
+            rain: self.inputs.rain.map(|rained| Rained {
+                now: view.rain(),
+                ..rained
+            }),
             ..FitInputs::new(view, casters, light_direction, self.store)
         };
         *self.fitted = inputs.fit(None)?;
@@ -839,7 +865,12 @@ impl ShadowPrepared {
             .as_ref()
             .zip(recording.fit.refracted_view())
             .map(|(cascade, view)| (kept::REFRACTED, cascade, view));
-        for (sheet, cascade, view) in layers.chain(refracted) {
+        let rained = self
+            .rained
+            .as_ref()
+            .zip(recording.fit.rain_view())
+            .map(|(cascade, view)| (kept::RAINED, cascade, view));
+        for (sheet, cascade, view) in layers.chain(refracted).chain(rained) {
             if let Some(patch) = recording.redraws[sheet].patch() {
                 let view = ShadowView {
                     drawn_part: patch.corners(),
@@ -910,6 +941,7 @@ impl ShadowPrepared {
         for sheet in layer.sheets.iter().flatten() {
             let cascade = match sheet.sheet {
                 kept::REFRACTED => self.refracted.as_ref(),
+                kept::RAINED => self.rained.as_ref(),
                 _ => self.cascades.get(index),
             }
             .ok_or(RenderError::StaleTarget)?;
@@ -919,9 +951,9 @@ impl ShadowPrepared {
             }
             .choose(&sheet.casters)
             .ok_or(RenderError::GraphPassMismatch)?;
-            let [left, size] = sheet_place(sheet.sheet);
+            let SheetPlace { left, top, size } = sheet_place(sheet.sheet);
             let [x, y, width, height] = sheet.patch.texels(size);
-            render.set_viewport(left as f32, 0.0, size as f32, size as f32, 0.0, 1.0);
+            render.set_viewport(left as f32, top as f32, size as f32, size as f32, 0.0, 1.0);
             // The pass empties a layer that it renews. One texel is drawn even so: a tile-based GPU
             // writes no timestamps for a pass in which every caster turns out to be elsewhere.
             let [emptied_width, emptied_height] = if layer.renewed {
@@ -929,10 +961,10 @@ impl ShadowPrepared {
             } else {
                 [width, height]
             };
-            render.set_scissor_rect(left + x, y, emptied_width, emptied_height);
+            render.set_scissor_rect(left + x, top + y, emptied_width, emptied_height);
             render.set_pipeline(&self.blank);
             render.draw(0..3, 0..1);
-            render.set_scissor_rect(left + x, y, width, height);
+            render.set_scissor_rect(left + x, top + y, width, height);
             contributed |= Self::draw_casters(&mut render, pipeline, cascade, instances, sheet);
         }
         Ok(contributed)
@@ -992,14 +1024,22 @@ impl ShadowPrepared {
     }
 }
 
-/// Where a sheet starts on its layer, and its size. The height map and the near view under water
-/// share one, side by side.
-fn sheet_place(sheet: usize) -> [u32; 2] {
-    match sheet {
-        HEIGHT_LAYER => [0, SHADOW_HEIGHT_SIZE],
-        kept::REFRACTED => [SHADOW_HEIGHT_SIZE, SHADOW_REFRACTED_SIZE],
-        _ => [0, SIZE],
-    }
+/// Where a sheet starts on its layer, and its size.
+struct SheetPlace {
+    left: u32,
+    top: u32,
+    size: u32,
+}
+
+/// The height map, the near view under water and what stands in the rain share one layer.
+fn sheet_place(sheet: usize) -> SheetPlace {
+    let [left, top, size] = match sheet {
+        HEIGHT_LAYER => [0, 0, SHADOW_HEIGHT_SIZE],
+        kept::REFRACTED => [SHADOW_HEIGHT_SIZE, 0, SHADOW_REFRACTED_SIZE],
+        kept::RAINED => [0, SHADOW_REFRACTED_SIZE, SHADOW_RAIN_SIZE],
+        _ => [0, 0, SIZE],
+    };
+    SheetPlace { left, top, size }
 }
 
 fn maps_usage(device: &wgpu::Device, view: &SyntheticView) -> wgpu::TextureUsages {
@@ -1045,12 +1085,13 @@ impl Recording {
         )
     }
 
-    /// What a contribution draws of a layer's own sheet, or of the near view under water, if it
-    /// has casters.
+    /// What a contribution draws of a layer's own sheet, or of another that shares the layer, if
+    /// it has casters.
     pub(super) fn volume(&self, sheet: usize, layer: usize) -> Option<SecondaryShadowCascade> {
         let patch = self.patch(sheet).filter(|_| self.contributes)?;
         let volume = match sheet {
             kept::REFRACTED => self.fit.refracted_volume()?,
+            kept::RAINED => self.fit.rain_volume()?,
             _ => self.fit.caster_volume(layer),
         }
         .within(patch.corners());
@@ -1074,7 +1115,7 @@ pub(super) struct LayerDraw<'a> {
     pub(super) index: usize,
     /// Nothing the layer held is kept, so the pass clears it instead of loading it.
     pub(super) renewed: bool,
-    pub(super) sheets: [Option<SheetDraw<'a>>; 2],
+    pub(super) sheets: [Option<SheetDraw<'a>>; 3],
 }
 
 /// The graph's pass for a layer, and who is timed for it.
@@ -1133,6 +1174,7 @@ pub(super) struct FitInputs {
     casters: Option<ShadowBounds>,
     profile: Option<(u32, f32)>,
     refraction: Option<f32>,
+    rain: Option<Rained>,
     store: DepthStore,
 }
 
@@ -1149,6 +1191,7 @@ impl FitInputs {
             casters,
             profile: view.sun_shadow_profile(),
             refraction: None,
+            rain: None,
             store,
         }
     }
@@ -1200,6 +1243,7 @@ impl FitInputs {
             samples.cascade_metrics[index] = cascade.metrics(radius, self.store);
         }
         self.fit_refracted(&mut samples)?;
+        self.fit_rained(casters, &mut samples)?;
         if let Some((_, max_y)) = caster_height {
             let sun_y = sun.y;
             let minimum_sun_y = sun_y * SUN_ANGULAR_RADIUS.cos()
@@ -1218,6 +1262,7 @@ impl FitInputs {
             matrices,
             samples,
             held: self.store == DepthStore::Held,
+            standing: self.rain.map(|rained| rained.standing),
         })
     }
 }
@@ -1402,6 +1447,7 @@ mod tests {
     mod nested;
     mod observer;
     mod penumbra;
+    mod rained;
     mod scene_view_anchor;
     mod sun_layer_upload;
 

@@ -386,3 +386,49 @@ fn one_sound_is_heard_by_itself_with_what_takes_from_it() -> Result {
     assert!(all.contains("sounds/rain all the time"), "{all}");
     Ok(())
 }
+
+/// Six seconds of a storm heard from here, in a yard with a hut that is open on no side.
+fn storm_heard(eye: [f32; 3], acoustics: Acoustics) -> Result<thrum::Heard> {
+    const GROUND: Layer = Layer::new("ground");
+    let mut game = Game::new("Yard")
+        .scene(move |scene: &mut Scene| {
+            scene.weather(Weather::storm());
+            scene.acoustics(acoustics.clone());
+            scene.ground(Terrain::flat(64).on(GROUND));
+            let [x, y, z] = eye;
+            scene.camera(Camera3d::looking_at(eye, [x, y, z - 1.0]));
+            scene.on_enter(|mut level: LevelMut3d<'_>| {
+                level.add_box(vec3(0, 3, 0), vec3(6, 0.2, 6), GROUND);
+                for side in [-3, 3] {
+                    level.add_box(vec3(side, 1.5, 0), vec3(0.2, 3, 6), GROUND);
+                    level.add_box(vec3(0, 1.5, side), vec3(6, 3, 0.2), GROUND);
+                }
+            });
+        })
+        .test()?;
+    game.listen()?;
+    game.step_for(seconds(6))?;
+    Ok(game.heard())
+}
+
+#[test]
+fn rain_is_heard_on_what_it_hits_and_duller_indoors_with_no_recording() -> Result {
+    let [ground, roof] = ["rain on the ground", "rain on a roof"].map(SoundAsset::new);
+    let outside = storm_heard([20.0, 1.6, 20.0], Acoustics::open())?;
+    let inside = storm_heard([0.0, 1.6, 0.0], Acoustics::open())?;
+    assert_eq!(outside.of(ground).times(), 1, "{outside}");
+    assert_eq!(outside.of(roof).times(), 0, "{outside}");
+    assert!(
+        outside.loudness() > -32.0 && outside.peak() < 0.0,
+        "{outside}"
+    );
+    let duller = outside.of(ground).loudness() - inside.of(ground).loudness();
+    assert!(duller > 8.0, "{duller} dB. {inside}");
+    assert!(
+        inside.of(roof).loudness() > inside.of(ground).loudness(),
+        "{inside}"
+    );
+    let silent = storm_heard([20.0, 1.6, 20.0], Acoustics::open().rain(0.0))?;
+    assert_eq!(silent.of(ground).times(), 0, "{silent}");
+    Ok(())
+}

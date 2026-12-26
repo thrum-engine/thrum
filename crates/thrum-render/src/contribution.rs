@@ -333,6 +333,8 @@ pub struct SceneSurface<'a> {
     pub sun_optical_depth: bool,
     /// Optional ground wetness field shared with the forward material.
     pub wetness: Option<&'a crate::wetness::PreparedWetness>,
+    /// Whether it can rain on the scene, whose light group then says how hard it does.
+    pub rain: bool,
     /// The field filled by the scene's Sun-path provider.
     pub sun_path: Option<&'a crate::sun_path::SunPathTarget>,
     pub(crate) cloud: Option<&'a crate::atmosphere::CloudPrepared>,
@@ -559,6 +561,19 @@ impl SceneSurface<'_> {
             "fn point_sun_visibility(_point: vec3<f32>) -> f32 { return 1.0; }\n\
              fn point_sun_visibility_footprint(_point: vec3<f32>) -> f32 { return 1.0; }\n\
              fn submerged_sun_visibility(_p: vec3<f32>, _exit: vec3<f32>, _dx: vec3<f32>, _dy: vec3<f32>) -> f32 { return 1.0; }"
+        }
+    }
+
+    /// `rain_rings(at, footprint)`: the slope that falling drops give level water at a place in the
+    /// world, and how rough the rings leave it that are smaller than `footprint` metres. Nothing where it
+    /// cannot rain. `shadowed` says that the draw's source has
+    /// [`Self::point_sun_visibility_shader`] enabled, which declares the record that it reads.
+    #[must_use]
+    pub fn rain_rings_shader(&self, shadowed: bool) -> &'static str {
+        if self.rain && shadowed && self.shadow.is_some() {
+            crate::shaders::wgsl!("synthetic/forward/rain_rings.wgsl")
+        } else {
+            "fn rain_rings(_at: vec2<f32>, _footprint: f32) -> vec3<f32> { return vec3(0.0); }\n"
         }
     }
 
@@ -901,12 +916,12 @@ pub struct ContributionFrame {
     pub unjittered_view_proj: [[f32; 4]; 4],
     /// Main receiver influence before fitting caster depth, when Sun maps exist.
     pub sun_casters: Option<SunCasterVolume>,
-    /// Main cascades, the shared height map and any refracted view at ordinary upload.
+    /// Main cascades, the shared height map and any refracted or rained view at ordinary upload.
     pub sun_layers: SunLayers<
         {
             (crate::shader_constants::SUN_CASCADE_COUNT
                 * crate::shader_constants::SUN_OUTLINE_SAMPLES
-                + 2) as usize
+                + 3) as usize
         },
     >,
     /// The lamps whose shadows are made for this frame.

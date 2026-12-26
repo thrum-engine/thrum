@@ -108,6 +108,7 @@ impl Props {
             key: 0,
             life: 0,
             of_carrier: false,
+            stands: false,
         };
         index.map(|index| (index, transform(&shown, &models[index], asset)))
     }
@@ -136,6 +137,8 @@ pub(super) struct Shown<'a> {
     pub(super) life: u64,
     /// It is somebody who carries a lamp, or is attached to them.
     pub(super) of_carrier: bool,
+    /// It is a piece of the level.
+    pub(super) stands: bool,
 }
 
 /// The level's pieces that show an asset, where the level holds them.
@@ -156,6 +159,7 @@ fn pieces(level: &Held, time: (u64, f32, u32)) -> impl Iterator<Item = Shown<'_>
             key: PIECES | piece.0,
             life: 1,
             of_carrier: false,
+            stands: true,
         })
     })
 }
@@ -288,6 +292,7 @@ impl Props {
                 .map(|_| Mat3::from_mat4(transform).to_cols_array_2d()),
             casts_shadows: shown.held.is_none(),
             of_carrier: shown.of_carrier,
+            stands: shown.stands,
         });
     }
 
@@ -346,6 +351,7 @@ impl Props {
                 key: u64::from(handle.slot),
                 life: solids.life(handle, shown.held.is_some()),
                 of_carrier: looks.lamps.carries(entity),
+                stands: false,
             };
             self.add((&mut list, &mut joints), models, &shown);
         });
@@ -361,6 +367,7 @@ impl Props {
                 key: wheel.key,
                 life: solids.life(handle, false),
                 of_carrier: false,
+                stands: false,
             };
             self.add((&mut list, &mut joints), models, &shown);
         });
@@ -442,6 +449,7 @@ mod tests {
             key: 0,
             life: 1,
             of_carrier: false,
+            stands: false,
         };
         transform(&shown, &cart(), CART).transform_point3(point)
     }

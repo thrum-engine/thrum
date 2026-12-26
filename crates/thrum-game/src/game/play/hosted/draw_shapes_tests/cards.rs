@@ -226,7 +226,8 @@ fn closes_evenly(bounce: Bounce) -> Outcome {
             scene.camera(Camera3d::looking_at([0.0, 3.0, 0.0], [0.0, 0.0, -4.0]).fov(20.0));
             scene.weather(Weather::overcast());
             scene.rules(|mut weather: ResMut<'_, Weather>| {
-                weather.turn_to(Weather::storm(), seconds(3));
+                // Keep the ground dry so the check measures only the sky's own light.
+                weather.turn_to(Weather::storm().rain(0), seconds(3));
             });
         });
     let [mut first, mut before, mut least] = [0.0, 0.0, 1.0_f32];
@@ -256,7 +257,7 @@ fn closes_evenly(bounce: Bounce) -> Outcome {
 pub(super) fn check() -> Outcome {
     for (name, weather, sun, bounce) in [
         ("overcast", Weather::overcast(), 20.0, Bounce::Hardware),
-        ("a storm", Weather::storm(), 50.0, Bounce::Off),
+        ("a storm", Weather::storm().rain(0), 50.0, Bounce::Off),
     ] {
         let seen = seen(weather, sun, bounce)?;
         let sky = luminance(seen.sky);

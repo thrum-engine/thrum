@@ -1,14 +1,14 @@
 //! Share the drawing layout and fitted caster matrices with contribution upload.
 use super::{
     FitInputs, FittedShadow, HEIGHT_LAYER, MAPS, Mat4, OUTLINE_EXTRA, RenderError,
-    SECONDARY_CASCADES, SECONDARY_LAYERS, SHADOW_HEIGHT_SIZE, SHADOW_REFRACTED_SIZE, SIZE,
-    SecondaryShadowCascade, ShadowPrepared, SyntheticView, Vec3, drawing_layers, layer_sample,
-    outline_count,
+    SECONDARY_CASCADES, SECONDARY_LAYERS, SHADOW_HEIGHT_SIZE, SHADOW_RAIN_SIZE,
+    SHADOW_REFRACTED_SIZE, SIZE, SecondaryShadowCascade, ShadowPrepared, SyntheticView, Vec3,
+    drawing_layers, layer_sample, outline_count,
 };
 use crate::contribution::{SunLayerKey, SunLayers};
 use crate::shader_constants::{SUN_CASCADE_COUNT, SUN_OUTLINE_SAMPLES};
 
-const MAIN_LAYERS: usize = (SUN_CASCADE_COUNT * SUN_OUTLINE_SAMPLES + 2) as usize;
+const MAIN_LAYERS: usize = (SUN_CASCADE_COUNT * SUN_OUTLINE_SAMPLES + 3) as usize;
 
 pub(in crate::synthetic) fn layer_volume(
     slot: Option<usize>,
@@ -52,6 +52,9 @@ impl FittedShadow {
         if cascades && let Some(view) = self.refracted_volume() {
             layers.push(&view, SHADOW_REFRACTED_SIZE);
         }
+        if let Some(view) = self.rain_volume() {
+            layers.push(&view, SHADOW_RAIN_SIZE);
+        }
         layers
     }
 }
@@ -66,6 +69,7 @@ impl FitInputs {
             camera: Vec3::from_array(camera.camera_position()),
             profile: Some(profile),
             refraction: None,
+            rain: None,
             ..*self
         }
     }

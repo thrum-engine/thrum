@@ -1,6 +1,8 @@
 //! What each picture draws of the Sun's maps, without a device.
 
 use super::super::super::SyntheticView;
+use super::super::super::rain::{Rain, Standing};
+use super::super::rained::Rained;
 use super::super::{DepthStore, FitInputs};
 use super::*;
 
@@ -27,6 +29,8 @@ struct World {
     wanted: [Option<Raster>; SHEETS],
     /// Whether the last picture made the air's shadow heights.
     heights: bool,
+    /// Whether it rains, on a scene in which the second row alone stands still.
+    rain: bool,
 }
 
 impl World {
@@ -40,6 +44,7 @@ impl World {
             sun: Vec3::new(0.35, 0.6, 0.4).normalize(),
             wanted: [None; SHEETS],
             heights: false,
+            rain: false,
         }
     }
 
@@ -72,9 +77,17 @@ impl World {
             4000.0,
         )
         .unwrap();
-        let fit = FitInputs::new(&view, self.kept.bounds(), self.sun, DepthStore::Held)
-            .fit(None)
-            .unwrap();
+        let mut inputs = FitInputs::new(&view, self.kept.bounds(), self.sun, DepthStore::Held);
+        inputs.rain = self.rain.then(|| Rained {
+            standing: Standing::new(&[1..2, 0..0]),
+            now: Some(Rain {
+                from: [0.2, 1.0, 0.0],
+                wet: 1.0,
+                falling: 1.0,
+                seconds: 0.0,
+            }),
+        });
+        let fit = inputs.fit(None).unwrap();
         self.wanted = fit.sheets(true);
         let rows = Rows {
             records: &self.rows,
@@ -98,8 +111,8 @@ fn drawn(redraws: &[Redraw; SHEETS]) -> usize {
     redraws.iter().filter(|&&r| r != Redraw::Keep).count()
 }
 
-/// Every cascade and the height map. Nothing here stands in water.
-const DRAWN: usize = SHEETS - 1;
+/// Every cascade and the height map. Nothing here stands in water or in the rain.
+const DRAWN: usize = SHEETS - 2;
 
 #[test]
 fn sun_maps_kept_a_still_scene_is_drawn_once_however_the_camera_turns() {
@@ -557,4 +570,26 @@ fn sun_maps_kept_every_map_shows_every_body_where_it_is() {
             }
         }
     }
+}
+
+#[test]
+fn sun_maps_kept_only_what_stands_in_the_level_draws_the_rain_again() {
+    let walker = body(0, Vec3::new(2.0, 1.0, 0.0), 1.0);
+    let roof = body(1, Vec3::new(0.0, 3.0, 0.0), 2.0);
+    let mut world = World::new(vec![walker, roof]);
+    world.rain = true;
+    world.picture();
+    assert_eq!(world.picture(), [Redraw::Keep; SHEETS]);
+    world.change(0, body(0, Vec3::new(5.0, 1.0, 0.0), 1.0));
+    let walked = world.picture();
+    assert_ne!(walked[0], Redraw::Keep);
+    assert_eq!(walked[RAINED], Redraw::Keep);
+    // A tree that sways in the storm keeps off what it kept off before.
+    let mut swaying = CasterChanges::default();
+    let crown = ShadowBounds::new([-2.0, 2.0, -2.0], [2.0, 6.0, 2.0]).unwrap();
+    swaying.swayed(crown, 3.0);
+    assert_eq!(world.record(Some(&swaying))[RAINED], Redraw::Keep);
+    world.kept.submitted();
+    world.change(1, body(1, Vec3::new(0.0, 3.0, 4.0), 2.0));
+    assert!(matches!(world.picture()[RAINED], Redraw::Part(_)));
 }

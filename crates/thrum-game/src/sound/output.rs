@@ -454,7 +454,12 @@ impl Output {
         }
     }
 
-    /// Products a test hands over as if they had been saved.
+    /// Whether a sound can start in this picture.
+    pub(super) fn has(&self, sound: super::SoundAsset) -> bool {
+        self.sounds.contains_key(&sound.id)
+    }
+
+    /// Products a test or the engine itself hands over as if they had been saved.
     pub(crate) fn give(&mut self, products: Vec<Product>) {
         self.waiting.extend(products);
     }
@@ -668,7 +673,7 @@ impl Output {
             let name = self.names.get(&voice.sound.id).cloned();
             let fact = Fact {
                 held: voice.held,
-                on: Some(entity.0.to_string()),
+                on: whose(*entity),
                 at: voice
                     .place
                     .zip(self.ear)
@@ -888,7 +893,7 @@ impl Output {
                             let name = self.names.get(&voice.sound.id).cloned();
                             let name = name.unwrap_or_else(|| format!("{:?}", voice.sound));
                             let fact = Fact {
-                                on: Some(entity.0.to_string()),
+                                on: whose(entity),
                                 ..kept::fact(Kind::Loop, name)
                             };
                             self.backend.tell_emitter(started, fact);
@@ -948,6 +953,11 @@ impl Output {
     }
 }
 
+/// The entity a loop is on, if it is not the rain's.
+fn whose(entity: Entity) -> Option<String> {
+    (!super::RainOn::is_key(entity)).then(|| entity.0.to_string())
+}
+
 /// Who hears the mix of a game on this machine.
 #[derive(Clone, Debug, Default)]
 #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
@@ -982,29 +992,32 @@ fn and_kept(device: Box<dyn Backend>, keeps: bool) -> Box<dyn Backend> {
 }
 
 /// Give a live shell's screen its mix: the device its [`Hearer`] needs, and the catalog's products
-/// from the store.
+/// from the store. `rains` says that the game has weather, whose rain is heard with no recording.
 #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
 pub(crate) fn attach(
     speaker: &mut super::Speaker,
     sounds: &[String],
     tracks: &[(String, Vec<String>)],
     store: Option<&std::path::Path>,
-    deep: bool,
-    keeps: bool,
+    [deep, rains, keeps]: [bool; 3],
 ) {
-    if sounds.is_empty() && tracks.is_empty() {
+    if sounds.is_empty() && tracks.is_empty() && !rains {
         return;
     }
-    let Some(store) = store else {
-        return;
+    // A game with none of its own sounds has no store, and the rain needs none.
+    let products = |live: bool| -> Box<dyn Products> {
+        match store {
+            Some(store) if live => Box::new(store::Loader::start(store.to_path_buf())),
+            Some(store) => Box::new(store::Loader::ahead(store.to_path_buf())),
+            None => Box::new(Given(Vec::new())),
+        }
     };
     let tap = match &speaker.hearer {
         Hearer::Speakers => None,
         Hearer::Tap(tap) => Some(tap.clone()),
         Hearer::Nobody => {
             if let Ok(mixer) = Mixer::unheard() {
-                let products = Box::new(store::Loader::ahead(store.to_path_buf()));
-                let output = Output::new(Box::new(mixer), products, sounds, tracks, deep);
+                let output = Output::new(Box::new(mixer), products(false), sounds, tracks, deep);
                 speaker.output = Some(output);
             }
             return;
@@ -1016,7 +1029,7 @@ pub(crate) fn attach(
     let mixer = Mixer::with(handle, mixer::Sink::Apple(apple::Device::new(mix, tap)));
     speaker.output = Some(Output::new(
         and_kept(Box::new(mixer), keeps),
-        Box::new(store::Loader::start(store.to_path_buf())),
+        products(true),
         sounds,
         tracks,
         deep,
@@ -1042,21 +1055,22 @@ pub(crate) fn attach(
     sounds: &[String],
     tracks: &[(String, Vec<String>)],
     cooked: Option<&thrum_asset_gpu::CookedSource>,
-    deep: bool,
-    keeps: bool,
+    [deep, rains, keeps]: [bool; 3],
 ) {
-    if sounds.is_empty() && tracks.is_empty() {
+    if sounds.is_empty() && tracks.is_empty() && !rains {
         return;
     }
-    let Some(thrum_asset_gpu::CookedSource::Remote(feed)) = cooked else {
-        return;
+    // A game with none of its own sounds has no store, and the rain needs none.
+    let products: Box<dyn Products> = match cooked {
+        Some(thrum_asset_gpu::CookedSource::Remote(feed)) => Box::new(web::Feed::new(feed.clone())),
+        _ => Box::new(Given(Vec::new())),
     };
     let Some(mixer) = web::WebMixer::from_page() else {
         return;
     };
     speaker.output = Some(Output::new(
         and_kept(Box::new(mixer), keeps),
-        Box::new(web::Feed::new(feed.clone())),
+        products,
         sounds,
         tracks,
         deep,

@@ -21,6 +21,8 @@ engine](../README.md#work-on-the-engine). To make a game of your own, start from
 - **[meadow](meadow)** Grass, hay and flowers in the wind, seen on foot, on the run and from the air.
 - **[woods](woods)** A wood by one call, with a river, a cabin and a kite, still and in a gale.
 - **[valley](valley)** A lake to wade into and a river that carries leaves to it, from two calls to `pour`.
+- **[storm](storm)** A yard beside a lake as a storm comes up and goes over: what is wet, what stays dry, and which fire
+  lives.
 - **[town](town)** Two hundred houses with a lamp at every gate, and what a scene costs when most of it is out of sight.
 
 ## On the engine's own crates

@@ -170,8 +170,17 @@ records! {
         horizon: [f32; 4],
         refracted_view_proj: Matrix,
         refracted_metrics: [f32; 4],
+        rain_view_proj: Matrix,
+        rain_metrics: [f32; 4],
+        rain_from: [f32; 4],
+        rain_state: [f32; 4],
     }
-    ShadowView { light_view_proj: Matrix, minimum_cast_width: [f32; 4], drawn_part: [f32; 4] }
+    ShadowView {
+        light_view_proj: Matrix,
+        minimum_cast_width: [f32; 4],
+        drawn_part: [f32; 4],
+        standing: [u32; 4],
+    }
     SoftSunFrame {
         inverse: Matrix,
         previous: Matrix,

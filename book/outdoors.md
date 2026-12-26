@@ -29,7 +29,8 @@ Each is a value to start from. `.wind(vec3(8, 0, 0))` is the way the air moves a
 clouds cover: `Weather::cloudy()` covers 0.6 of it, and from there `.cover(share)` goes from a few banks to a closed
 sky. `Weather::overcast().cover(0.5)` is a deck that ends half way across the sky, and `Weather::storm().cover(0.5)` is a
 storm that is coming or going. Heaps stand apart, so `Weather::fair()` leaves most of the sky blue at any share. The
-winds in the table blow toward `+x`. The picture does not show falling rain yet: `rain_now` and `wetness_now` are for your rules.
+winds in the table blow toward `+x`. When it rains, drops fall and slant with the wind, splashes rise where they land,
+wet ground darkens and shines, puddles gather and ring with drops, and solid level roofs keep what stands beneath them dry.
 
 The weather is the resource `Weather`. `turn_to` changes it over a time. Say it every tick if that is
 simplest: asking for the same weather again changes nothing, and the turn keeps the time it was first given.
@@ -115,6 +116,31 @@ fn hud(mut ui: Ui, weather: Res<Weather>) {
 There is one wind, and it is the wind that moves the clouds. A gust is 0.6 to 1.4 of it and rides with the
 air. Wetness rises in minutes of rain and takes longer to dry, which makes it a good number for how a tyre
 grips. The Sun, haze, dusk and stars stay with [`Sky`](light3d.md).
+
+## Shelter and rain sound
+
+`level.open_sky(point)` tells a rule whether a place lies open to the sky or under a solid piece of the level
+or a tree crown. Rain falls on open ground and stops at roofs, and [`Acoustics::rain_on`](sound.md) lets a scene
+supply its own sound for each [`RainOn`] surface (`Ground`, `Roof`, `Leaves`, `Water`).
+
+```rust
+use thrum::{Acoustics, RainOn, SoundAsset, prelude::*};
+
+#[derive(Component)]
+struct Fire { heat: Num }
+
+fn burn(weather: Res<Weather>, level: Level3d, mut fires: Query<(&Transform3d, &mut Fire)>, tick: Tick) {
+    for (at, fire) in &mut fires {
+        if level.open_sky(at.position) {
+            fire.heat = (fire.heat - weather.rain_at(at.position) / 5 * tick.dt()).max(Num::ZERO);
+        }
+    }
+}
+
+fn shed(scene: &mut Scene) {
+    scene.acoustics(Acoustics::room().rain_on(RainOn::Roof, SoundAsset::new("sounds/tin_roof")));
+}
+```
 
 A few clouds leave the picture as bright as a clear sky does. A deck darkens it, by half a stop under an
 overcast sky and by nearly two in a storm, by day and at sunset alike, and dusk under one is dim and blue. Things

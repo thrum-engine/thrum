@@ -66,8 +66,11 @@ impl SceneContext<'_> {
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
         let (cascade, _) = shadow::layer_sample(index, shadow::MAPS);
-        let refracted = (index == shadow::HEIGHT_LAYER && shadow.has_refracted_view())
-            .then_some(shadow::kept::REFRACTED);
+        let shares = |sheet, prepared| (index == shadow::HEIGHT_LAYER && prepared).then_some(sheet);
+        let beside = [
+            shares(shadow::kept::REFRACTED, shadow.has_refracted_view()),
+            shares(shadow::kept::RAINED, shadow.has_rain()),
+        ];
         let arena = &prepared.mesh_arena;
         let buffers = arena.buffers().ok_or(RenderError::GraphPassMismatch)?;
         // Every admitted caster draws, on screen or not: the route's members,
@@ -121,10 +124,11 @@ impl SceneContext<'_> {
         let layer = shadow::LayerDraw {
             target,
             index,
-            renewed: sun.whole(cascade) && refracted.is_none_or(|sheet| sun.whole(sheet)),
+            renewed: sun.whole(cascade) && beside.iter().flatten().all(|&sheet| sun.whole(sheet)),
             sheets: [
                 sheet_draw(cascade)?,
-                refracted.map(sheet_draw).transpose()?.flatten(),
+                beside[0].map(sheet_draw).transpose()?.flatten(),
+                beside[1].map(sheet_draw).transpose()?.flatten(),
             ],
         };
         let due = || layer.sheets.iter().flatten();

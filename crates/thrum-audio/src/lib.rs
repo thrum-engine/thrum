@@ -35,4 +35,4 @@ pub use types::{
     Play, PlayNumber, ProgressiveStatus, Record, SoundId, VoiceSettings, Volumes,
 };
 
-pub use thrum_audio_format::SAMPLE_RATE;
+pub use thrum_audio_format::{SAMPLE_RATE, sound_header};

@@ -30,6 +30,7 @@ mod image;
 mod plants;
 mod shapes;
 mod shown;
+mod sky;
 mod soil;
 mod survey;
 mod terrain;
