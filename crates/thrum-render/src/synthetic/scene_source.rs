@@ -170,7 +170,7 @@ fn traced(
     source
 }
 
-/// Let the rain wet a surface before it is lit.
+/// Let the weather wet, snow, frost, freeze, and flash a surface before and during lighting.
 fn rained(source: &str) -> String {
     let mut wetted = source.to_owned();
     let facing = "    var n = select(shading_normal, -shading_normal, scene_two_sided_material && !front_facing);\n";
@@ -180,11 +180,16 @@ fn rained(source: &str) -> String {
     );
     for (from, to) in [
         ("    let surface_base =", "    var surface_base ="),
+        ("    let metalness =", "    var metalness ="),
         (
             "    let roughness = material",
             "    var roughness = material",
         ),
         (facing, touched.as_str()),
+        (
+            "    let sun = direct_brdf(",
+            "    let sun = weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor) + direct_brdf(",
+        ),
     ] {
         // Ground that stays dry in a storm looks plausible, so a line that no longer fits is an error.
         let parts: Vec<_> = wetted.split(from).collect();
@@ -193,6 +198,7 @@ fn rained(source: &str) -> String {
     }
     wetted.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
     wetted.push_str(wgsl!("synthetic/forward/rain.wgsl"));
+    wetted.push_str(wgsl!("synthetic/forward/weather_light.wgsl"));
     wetted
 }
 

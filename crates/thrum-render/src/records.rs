@@ -174,6 +174,9 @@ records! {
         rain_metrics: [f32; 4],
         rain_from: [f32; 4],
         rain_state: [f32; 4],
+        weather_surface: [f32; 4],
+        weather_wind: [f32; 4],
+        weather_flash: [f32; 4],
     }
     ShadowView {
         light_view_proj: Matrix,

@@ -1,5 +1,6 @@
-// Rings on level water under falling drops, for puddles and for lakes. Whoever uses them declares
-// `shadows`, which holds how hard it rains and a clock.
+// Rings on level water under falling drops, plus shared hash/noise/Voronoi helpers for
+// puddles, snow drifts, frozen ice fractures, and water freezing. Whoever uses them declares
+// `shadows`, which holds precipitation, surface weather, wind, and clock state.
 
 // Metres between the drops of one layer of rings, how long a ring lives and how thick it is.
 const RAIN_RING_CELL: f32 = 0.34;
@@ -27,16 +28,43 @@ fn rain_noise(at: vec2<f32>) -> f32 {
         mix(rain_random(c + vec2(0, 1), 7u).x, rain_random(c + vec2(1, 1), 7u).x, s.x), s.y);
 }
 
+// 2D Voronoi returning (distance to nearest plate boundary, cell hash 0..1) for crystalline
+// ice stress fractures and frost plates.
+fn weather_voronoi(p: vec2<f32>) -> vec2<f32> {
+    let base = vec2<i32>(floor(p));
+    let local = fract(p);
+    var d1 = 8.0;
+    var d2 = 8.0;
+    var id = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let cell = base + vec2(dx, dy);
+            let h = rain_random(cell, 41u);
+            let pt = vec2(f32(dx), f32(dy)) + 0.15 + 0.70 * h.xy - local;
+            let d = dot(pt, pt);
+            if d < d1 {
+                d2 = d1;
+                d1 = d;
+                id = h.z;
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+    }
+    return vec2(sqrt(d2) - sqrt(d1), id);
+}
+
 // The slope of level water under falling drops, and beside it how rough the rings leave it that are too
 // far off to be seen one by one. `footprint` is the size of a pixel on the water, in metres.
 fn rain_rings(at: vec2<f32>, footprint: f32) -> vec3<f32> {
-    let falling = shadows.rain_state.y;
+    let falling = shadows.rain_state.y * (1.0 - smoothstep(0.12, 0.55, shadows.weather_surface.y));
     if falling <= 0.0 { return vec3(0.0); }
     let seen = 1.0 - smoothstep(0.5, 2.4, footprint / RAIN_RING_WIDTH);
     let unseen = 0.24 * sqrt(falling) * (1.0 - seen);
     var slope = vec2(0.0);
     if seen > 0.0 {
-        for (var layer = 0u; layer < 5u; layer++) {
+        let layers = select(3u, 5u, shadows.weather_surface.w >= 1.0);
+        for (var layer = 0u; layer < layers; layer++) {
             let angle = 0.7 + 1.9 * f32(layer);
             let across = vec2(cos(angle), sin(angle));
             let along = vec2(-across.y, across.x);

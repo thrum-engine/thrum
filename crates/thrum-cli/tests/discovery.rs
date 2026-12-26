@@ -209,7 +209,7 @@ fn docs_and_describe_answer_the_same_over_mcp() {
             ("more", json!({"tool": "takes"})),
             ("describe", json!({"name": "two cameras"})),
             ("describe", json!({"section": "capabilities", "name": " "})),
-            ("describe", json!({"name": "rain"})),
+            ("describe", json!({"name": "hail"})),
         ],
     );
     for (index, reply) in replies.iter().enumerate() {
@@ -236,7 +236,7 @@ fn docs_and_describe_answer_the_same_over_mcp() {
     // Words alone are a question, and none of them is the list to choose from.
     assert_eq!(told(7)["capabilities"][0]["answer"], "no");
     assert!(told(8)["capabilities"]["tasks"].is_object());
-    assert_eq!(told(9)["capabilities"][0]["not_built"], "rain");
+    assert_eq!(told(9)["capabilities"][0]["not_built"], "hail");
     assert!(told(6)["input_schema"]["properties"]["marker"].is_object());
     let (_, line, _) = thrum(&["docs", "T0305", "--message-format", "json"]);
     let line: Value = serde_json::from_str(&line).unwrap();

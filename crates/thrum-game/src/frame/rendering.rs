@@ -26,6 +26,7 @@ pub struct Look {
     pub(crate) lamp_shadows: bool,
     pub(crate) lamps: u32,
     pub(crate) water: WaterDetail,
+    pub(crate) weather: WeatherDetail,
     pub(crate) bloom: f32,
     pub(crate) exposure: f32,
 }
@@ -118,6 +119,55 @@ pub enum WaterDetail {
     /// let _cove = thrum::Look::standard().water(thrum::WaterDetail::Fine);
     /// ```
     Fine,
+}
+
+/// How finely a [`Look`] draws its [weather](crate::Weather): clouds, falling precipitation,
+/// volumetric fog shafts, wind-blown particles, snow sparkle, and ice parallax layers.
+/// Lower tiers trade visual fidelity for higher frame rates on weaker devices.
+///
+/// ```
+/// let _fast = thrum::Look::standard().weather(thrum::WeatherDetail::Low);
+/// ```
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WeatherDetail {
+    /// Reduced particles, fast analytic fog, coarser cloud steps, and lightweight surface weather.
+    ///
+    /// ```
+    /// let _low = thrum::Look::standard().weather(thrum::WeatherDetail::Low);
+    /// ```
+    Low,
+    /// Balanced precipitation density, moderate volumetric fog sun shafts, and standard clouds.
+    ///
+    /// ```
+    /// let _med = thrum::Look::standard().weather(thrum::WeatherDetail::Medium);
+    /// ```
+    Medium,
+    /// Full precipitation density, rich volumetric sun shafts, snow sparkles, and layered lake ice.
+    ///
+    /// ```
+    /// assert_eq!(thrum::WeatherDetail::default(), thrum::WeatherDetail::High);
+    /// ```
+    #[default]
+    High,
+    /// Maximum precipitation density, finest volumetric fog shafts, and highest cloud detail.
+    ///
+    /// ```
+    /// let _ultra = thrum::Look::standard().weather(thrum::WeatherDetail::Ultra);
+    /// ```
+    Ultra,
+}
+
+impl WeatherDetail {
+    /// Numeric tier index from 0 (`Low`) to 3 (`Ultra`).
+    #[cfg(feature = "outdoors")]
+    pub(crate) const fn tier(self) -> u8 {
+        match self {
+            Self::Low => 0,
+            Self::Medium => 1,
+            Self::High => 2,
+            Self::Ultra => 3,
+        }
+    }
 }
 
 /// A part of the picture that can give way when a device cannot draw it in time: see
@@ -236,6 +286,7 @@ impl Look {
             lamp_shadows: true,
             lamps: Light3d::MOST,
             water: WaterDetail::Standard,
+            weather: WeatherDetail::High,
             bloom: 1.0,
             exposure: 0.0,
         }
@@ -258,6 +309,7 @@ impl Look {
             lamp_shadows: false,
             lamps: Light3d::MOST,
             water: WaterDetail::Simple,
+            weather: WeatherDetail::Low,
             bloom: 0.0,
             exposure: 0.0,
         }
@@ -371,6 +423,20 @@ impl Look {
     #[must_use]
     pub const fn water(mut self, detail: WaterDetail) -> Self {
         self.water = detail;
+        self
+    }
+
+    /// Choose how finely the game draws its [weather](crate::Weather): clouds, precipitation,
+    /// volumetric fog shafts, snow sparkle, and ice layers. Lowering this improves frame rate on
+    /// weaker devices.
+    ///
+    /// ```
+    /// use thrum::{Look, WeatherDetail};
+    /// let _fast = Look::standard().weather(WeatherDetail::Low);
+    /// ```
+    #[must_use]
+    pub const fn weather(mut self, detail: WeatherDetail) -> Self {
+        self.weather = detail;
         self
     }
 

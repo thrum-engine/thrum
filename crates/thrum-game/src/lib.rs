@@ -107,7 +107,7 @@ pub use frame::look::{
 pub use frame::model::{Material, Model, ModelAsset, ModelClip, ModelLook, Play, ShownModel};
 pub use frame::particle::deep::DrawnParticle3d;
 pub use frame::particle::{DrawnParticle, EmitDraw};
-pub use frame::rendering::{Contact, Edges, GivesWay, Look, WaterDetail};
+pub use frame::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, WeatherDetail};
 pub use frame::shader::{ShaderInput, ShaderInputs, ShaderValue};
 pub use frame::shape::{DrawnShape, DrawnShapeKind, LineDraw, RingDraw, ShapeDraw};
 pub use frame::sky::{Below, Ground, Sky};
@@ -193,7 +193,7 @@ pub use transform::{Angle, Rot3, Transform2d, Transform3d, Vec3, vec3};
 pub use walkers3d::{
     Goal3d, Going, Noises3d, Noticed3d, Senses3d, Walkable3d, Walker3d, Walkers3d,
 };
-pub use weather::{Thunderhead, Weather};
+pub use weather::{LightningStrike, Thunderhead, Weather};
 
 /// Declare data attached to an entity.
 /// ```

@@ -282,11 +282,17 @@ a part off for speed or style, or up:
 
 ```rust
 use thrum::prelude::*;
-use thrum::Contact;
+use thrum::{Contact, WeatherDetail};
 
 fn game() -> Game {
     Game::new("Cellar")
-        .look(Look::standard().reflections(false).contact(Contact::Traced).bloom(2.0))
+        .look(
+            Look::standard()
+                .reflections(false)
+                .contact(Contact::Traced)
+                .weather(WeatherDetail::Medium)
+                .bloom(2.0),
+        )
         .scene(|scene: &mut Scene| {
             scene.sky(Sky::night());
         })

@@ -76,7 +76,7 @@ synthetic Sun horizon heights
   buffer 112 bytes, imported, here only
 synthetic Sun air shadow heights
   buffer 64 bytes, imported, to synthetic forward opaque
-  buffer 1120 bytes, imported, here only
+  buffer 1168 bytes, imported, here only
   texture 512x512 Rg32Float, persistent (retained/imported/history), to synthetic forward opaque
 synthetic exposure resolve
   buffer 48 bytes, imported, here only
@@ -88,7 +88,7 @@ synthetic forward opaque
   buffer 240 bytes, imported, here only
   buffer 144 bytes, imported, here only
   buffer 208 bytes, imported, here only
-  buffer 1120 bytes, imported, here only
+  buffer 1168 bytes, imported, here only
   buffer 64 bytes, imported, here only
   buffer 8 bytes, imported, here only
   buffer 4 bytes, imported, here only

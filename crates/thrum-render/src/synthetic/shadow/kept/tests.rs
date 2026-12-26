@@ -85,6 +85,7 @@ impl World {
                 wet: 1.0,
                 falling: 1.0,
                 seconds: 0.0,
+                ..Rain::default()
             }),
         });
         let fit = inputs.fit(None).unwrap();

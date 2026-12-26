@@ -13,6 +13,7 @@ fn rain(lean: f32) -> Rain {
         wet: 1.0,
         falling: 0.6,
         seconds: 3.0,
+        ..Rain::default()
     }
 }
 

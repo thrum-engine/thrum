@@ -1,4 +1,7 @@
-//! The contribution that draws falling drops and their splashes over the finished scene.
+//! The contribution that draws airborne weather over the finished scene:
+//! volumetric fog/mist with sun shafts, rain streaks/splashes/veils, falling snow,
+//! wind-blown spindrift, saltating sand/dust, tumbling leaves, and branching lightning bolts.
+
 use std::sync::PoisonError;
 
 use thrum_render::{
@@ -16,22 +19,55 @@ use thrum_render::{
 use super::{Falling, Shared};
 
 pub(super) const PASS: &str = "falling rain";
-/// The name of the control by which fewer drops fall, on a device that cannot keep up.
+/// The name of the control by which fewer drops/particles fall on a device that cannot keep up.
 const DROPS: &str = "rain.drops_percent";
-/// The drops of each box as it rains hardest, and the splashes. The shader leaves out what a lighter
-/// rain has not.
+
+/// Rain boxes (0..2) and splashes/eave-drips (3).
 pub(super) const MOST: [u32; 4] = [14_000, 16_000, 16_000, 6_000];
-/// Where each kind begins among the instances, as the shader has it, and the veil of the rain that is too
-/// far off to be seen as drops.
 pub(super) const FIRST: [u32; 4] = [0, 16_384, 32_768, 49_152];
 pub(super) const VEIL: u32 = 65_536;
+
+/// Snow boxes (0..2) and wind-blown ground spindrift (3).
+pub(super) const SNOW_FIRST: [u32; 4] = [65_537, 81_921, 98_305, 114_689];
+pub(super) const SNOW_MOST: [u32; 4] = [10_000, 12_000, 12_000, 2_400];
+
+/// Wind-driven saltating sand & airborne dust streaks.
+pub(super) const SAND_FIRST: u32 = 118_785;
+pub(super) const SAND_MOST: u32 = 5_000;
+
+/// Wind-blown tumbling forest leaves.
+pub(super) const LEAVES_FIRST: u32 = 126_977;
+pub(super) const LEAVES_MOST: u32 = 1_600;
+
+/// Procedural branching cloud-to-ground lightning bolt segments.
+pub(super) const BOLT_FIRST: u32 = 131_073;
+pub(super) const BOLT_SEGMENTS: u32 = 128;
+
+const FLAG_VEIL: u8 = 1 << 0;
+const FLAG_RAIN: u8 = 1 << 1;
+const FLAG_SNOW: u8 = 1 << 2;
+const FLAG_SPINDRIFT: u8 = 1 << 3;
+const FLAG_SAND: u8 = 1 << 4;
+const FLAG_LEAVES: u8 = 1 << 5;
+const FLAG_BOLT: u8 = 1 << 6;
+
+#[derive(Clone, Copy, Default)]
+struct ActiveDraws {
+    flags: u8,
+    tier_percent: u32,
+}
+
+impl ActiveDraws {
+    const fn has(self, flag: u8) -> bool {
+        (self.flags & flag) != 0
+    }
+}
 
 pub(super) struct Drawer {
     shared: Shared,
     quality: QualitySettings,
     gpu: Option<Gpu>,
-    /// Whether it rains in this picture.
-    falls: bool,
+    active: ActiveDraws,
 }
 
 /// What a device holds.
@@ -66,7 +102,7 @@ impl Drawer {
             shared,
             quality: QualitySettings::new(vec![QualityKnob {
                 name: DROPS.into(),
-                effect: "Parts of a hundred of the falling drops and splashes that are drawn",
+                effect: "Parts of a hundred of the weather particles and splashes that are drawn",
                 value: 100,
                 range: 10..=100,
                 invalidation: QualityInvalidation::None,
@@ -74,7 +110,7 @@ impl Drawer {
             }])
             .expect("one control inside its range"),
             gpu: None,
-            falls: false,
+            active: ActiveDraws::default(),
         }
     }
 
@@ -89,7 +125,7 @@ impl Drawer {
             )],
         });
         let light = surface.late_light_source().ok_or(FrameError::InvalidState(
-            "falling rain needs a scene with a sky",
+            "airborne weather needs a scene with a sky",
         ))?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(PASS),
@@ -134,7 +170,7 @@ impl Drawer {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[
                     over(colour, wgpu::ColorWrites::COLOR),
-                    // What is behind a drop keeps the motion it has.
+                    // What is behind airborne particles keeps the motion it has.
                     over(motion, wgpu::ColorWrites::empty()),
                     over(reactive, wgpu::ColorWrites::ALL),
                 ],
@@ -171,7 +207,6 @@ impl SceneContribution for Drawer {
             ContributedPass::Upload | ContributedPass::AfterOpaque(_) => {
                 PassOwners::system("weather")
             }
-            // It draws in a pass of its own, never in the scene's.
             _ => PassOwners::none(),
         }
     }
@@ -220,30 +255,98 @@ impl SceneContribution for Drawer {
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         let falling = *self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        self.falls = falling.is_some();
-        if let (Some(gpu), Some(mut falling)) = (&self.gpu, falling) {
-            #[expect(clippy::cast_precision_loss, reason = "a picture's height in pixels")]
-            let pixel = 1.0 / frame.render_extent[1].max(1) as f32;
-            falling.air[3] = pixel;
-            gpu.queue
-                .write_buffer(&gpu.falling, 0, bytemuck::bytes_of(&falling));
-        }
+        self.active = if let Some(mut falling) = falling {
+            let wind_speed = falling.wind_meta[0].hypot(falling.wind_meta[1]);
+            let rain = falling.goes[3] > 0.002;
+            let snow = falling.snow_goes[3] > 0.002;
+            let spindrift = falling.medium[2] > 0.22 && wind_speed > 5.0;
+            let fog = falling.medium[0] > 0.005;
+            let dust = falling.medium[1] > 0.01;
+            let leaves = falling.medium[3] > 0.02;
+            let bolt = falling.bolt[3] > 0.01 && falling.bolt_meta[1] != 0;
+            let flash = falling.bolt[3] > 0.005;
+            let veil = rain || snow || fog || dust || flash;
+            let tier_percent = falling.bolt_meta[3].clamp(10, 100);
+            if let Some(gpu) = &self.gpu {
+                #[expect(clippy::cast_precision_loss, reason = "a picture's height in pixels")]
+                let pixel = 1.0 / frame.render_extent[1].max(1) as f32;
+                falling.air[3] = pixel;
+                gpu.queue
+                    .write_buffer(&gpu.falling, 0, bytemuck::bytes_of(&falling));
+            }
+            let mut flags = 0_u8;
+            if veil {
+                flags |= FLAG_VEIL;
+            }
+            if rain {
+                flags |= FLAG_RAIN;
+            }
+            if snow {
+                flags |= FLAG_SNOW;
+            }
+            if spindrift {
+                flags |= FLAG_SPINDRIFT;
+            }
+            if dust {
+                flags |= FLAG_SAND;
+            }
+            if leaves {
+                flags |= FLAG_LEAVES;
+            }
+            if bolt {
+                flags |= FLAG_BOLT;
+            }
+            ActiveDraws {
+                flags,
+                tier_percent,
+            }
+        } else {
+            ActiveDraws::default()
+        };
     }
 
     fn after_opaque_runs(&self, _: usize, _: &ContributionFrame) -> bool {
-        self.falls
+        self.active.flags != 0
     }
 
     fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        if let Some(gpu) = &self.gpu {
-            pass.set_pipeline(&gpu.pipeline);
-            pass.set_bind_group(3, &gpu.group, &[]);
-            // What is near is drawn over what is far.
+        let Some(gpu) = &self.gpu else {
+            return;
+        };
+        let a = self.active;
+        pass.set_pipeline(&gpu.pipeline);
+        pass.set_bind_group(3, &gpu.group, &[]);
+        // Draw far volumetric veil first, then bolts, then near airborne particles over it.
+        if a.has(FLAG_VEIL) {
             pass.draw(0..4, VEIL..VEIL + 1);
-            let share = self.quality.knobs()[0].value;
+        }
+        if a.has(FLAG_BOLT) {
+            pass.draw(0..4, BOLT_FIRST..BOLT_FIRST + BOLT_SEGMENTS);
+        }
+        let share = (self.quality.knobs()[0].value * a.tier_percent / 100).clamp(10, 100);
+        if a.has(FLAG_RAIN) {
             for (first, most) in FIRST.into_iter().zip(MOST) {
                 pass.draw(0..4, first..first + most * share / 100);
             }
+        }
+        if a.has(FLAG_SNOW) {
+            for index in 0..3 {
+                let first = SNOW_FIRST[index];
+                let count = SNOW_MOST[index] * share / 100;
+                pass.draw(0..4, first..first + count);
+            }
+        }
+        if a.has(FLAG_SPINDRIFT) {
+            let count = SNOW_MOST[3] * share / 100;
+            pass.draw(0..4, SNOW_FIRST[3]..SNOW_FIRST[3] + count);
+        }
+        if a.has(FLAG_SAND) {
+            let count = SAND_MOST * share / 100;
+            pass.draw(0..4, SAND_FIRST..SAND_FIRST + count);
+        }
+        if a.has(FLAG_LEAVES) {
+            let count = LEAVES_MOST * share / 100;
+            pass.draw(0..4, LEAVES_FIRST..LEAVES_FIRST + count);
         }
     }
 

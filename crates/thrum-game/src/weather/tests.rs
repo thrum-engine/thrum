@@ -561,3 +561,143 @@ fn a_weather_brings_the_thunderhead_that_was_called_in_it_to_an_older_world() {
     kept.join(world.air);
     assert_eq!(kept.thunderhead(), None);
 }
+
+#[test]
+fn snow_accumulates_in_cold_and_melts_into_wetness_when_warm() {
+    let mut weather = Weather::snowy();
+    assert_eq!(weather.snow_cover_now(), 0);
+    run(&mut weather, 60 * 90);
+    let deep = weather.snow_cover_now();
+    assert!(deep > num(0.45), "expected accumulated snow, got {deep:?}");
+    // Warm up above freezing with no precipitation: snow melts and feeds ground wetness.
+    weather.set_snow(0);
+    weather.set_temperature(10);
+    run(&mut weather, 60 * 45);
+    assert!(
+        weather.snow_cover_now() < deep,
+        "snow should melt above zero: before={deep:?}, after={:?}",
+        weather.snow_cover_now()
+    );
+    assert!(
+        weather.wetness_now() > num(0.1),
+        "melting snow should wet ground, got {:?}",
+        weather.wetness_now()
+    );
+}
+
+#[test]
+fn water_freezes_below_zero_shallows_before_rapids_and_thaws_warm() {
+    let mut weather = Weather::clear().temperature(-10);
+    assert_eq!(weather.ice_now(), 0);
+    run(&mut weather, 60 * 60);
+    let frozen = weather.ice_now();
+    assert!(frozen > num(0.35), "expected ice growth, got {frozen:?}");
+    let shallow = WaterAt {
+        height: Num::ZERO,
+        depth: num(0.18),
+        flow: Vec3::ZERO,
+    };
+    let deep_lake = WaterAt {
+        height: Num::ZERO,
+        depth: num(2.2),
+        flow: Vec3::ZERO,
+    };
+    let rapids = WaterAt {
+        height: Num::ZERO,
+        depth: num(1.4),
+        flow: vec3(1.5, 0, 0),
+    };
+    let half = Weather::clear().temperature(-8).ice(0.45);
+    assert!(half.surface_ice_at(shallow) > half.surface_ice_at(deep_lake));
+    assert!(half.surface_ice_at(deep_lake) > half.surface_ice_at(rapids));
+    // Warming melts ice and wets surfaces.
+    weather.set_temperature(12);
+    run(&mut weather, 60 * 45);
+    assert!(weather.ice_now() < frozen);
+    assert!(weather.wetness_now() > num(0.05));
+}
+
+#[test]
+fn fog_and_dust_reduce_visibility_smoothly() {
+    assert!(Weather::clear().visibility_now() > num(10_000.0));
+    assert!(Weather::misty().visibility_now() < Weather::clear().visibility_now());
+    assert!(Weather::foggy().visibility_now() < Weather::misty().visibility_now());
+    assert!(Weather::dust_storm().visibility_now() < Weather::windy().visibility_now());
+}
+
+#[test]
+fn lightning_strikes_deterministically_and_survives_rewind_and_save() -> Result {
+    let mut weather = Weather::thunderstorm();
+    weather.strike_lightning(vec3(18, 5, -42));
+    let strike = weather.lightning_now().expect("manual strike active");
+    assert_eq!(strike.position, vec3(18, 0, -42));
+    assert!(strike.is_ground && strike.intensity > num(0.8));
+    // Strike expires after ~0.36s.
+    run(&mut weather, 40);
+    assert_eq!(weather.lightning_now(), None);
+    // Automatic strikes occur deterministically during a thunderstorm.
+    let mut saw_auto = false;
+    for _ in 0..60 * 6 {
+        run(&mut weather, 1);
+        if weather.lightning_now().is_some() {
+            saw_auto = true;
+            break;
+        }
+    }
+    assert!(saw_auto, "thunderstorm should trigger automatic lightning");
+
+    // Verify rewind and save determinism in a running TestGame.
+    let mut game = saved(60);
+    game.set_resource(Weather::thunderstorm())?;
+    game.step_ticks(30)?;
+    let mut w = game.resource::<Weather>()?;
+    w.strike_lightning(vec3(-10, 0, -35));
+    game.set_resource(w)?;
+    game.step_ticks(5)?;
+    let mid = game.resource::<Weather>()?;
+    assert!(mid.lightning_now().is_some());
+    let point = game.save::<Point>()?;
+    game.step_ticks(10)?;
+    let later = game.resource::<Weather>()?;
+    game.rewind(10)?;
+    assert_eq!(game.resource::<Weather>()?, mid);
+    game.step_ticks(10)?;
+    assert_eq!(game.resource::<Weather>()?, later);
+    let mut fresh = saved(60);
+    fresh.restore(Cabin, point)?;
+    assert_eq!(fresh.resource::<Weather>()?, mid);
+    Ok(())
+}
+
+#[test]
+fn presets_transition_smoothly_without_jumps() {
+    let sequence = [
+        Weather::clear(),
+        Weather::overcast(),
+        Weather::windy(),
+        Weather::dust_storm(),
+        Weather::misty(),
+        Weather::foggy(),
+        Weather::rainy(),
+        Weather::thunderstorm(),
+        Weather::snowy(),
+        Weather::blizzard(),
+        Weather::freezing(),
+        Weather::clear(),
+    ];
+    for pair in sequence.windows(2) {
+        let mut weather = pair[0];
+        weather.turn_to(pair[1], seconds(20));
+        let mut prev = weather.now();
+        for _ in 0..60 * 20 {
+            run(&mut weather, 1);
+            let now = weather.now();
+            assert!((now.fog - prev.fog).abs() < num(0.01));
+            assert!((now.dust - prev.dust).abs() < num(0.01));
+            assert!((now.temperature - prev.temperature).abs() < num(0.15));
+            assert!((now.lightning - prev.lightning).abs() < num(0.01));
+            prev = now;
+        }
+        assert_eq!(weather.now(), pair[1].to);
+    }
+}

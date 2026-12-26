@@ -295,10 +295,24 @@ fn forward_source(scene: &str, entries: &str) -> String {
     } else {
         ""
     };
+    let grass_weather = if scene.contains("fn rain_wetted(") {
+        "fn grass_weather_factors(at: vec3<f32>, slope: vec3<f32>) -> vec4<f32> {
+            let wet = shadows.rain_state.x;
+            let snow = shadows.weather_surface.x;
+            let ice = shadows.weather_surface.y;
+            let flash = shadows.weather_flash.w;
+            if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && flash <= 0.0 { return vec4(0.0); }
+            let open = rain_reach(at, slope).open;
+            return vec4(wet * open, snow * open, ice * open, flash * mix(0.25, 1.0, open));
+        }"
+    } else {
+        "fn grass_weather_factors(_at: vec3<f32>, _slope: vec3<f32>) -> vec4<f32> { return vec4(0.0); }"
+    };
     [
         scene,
         &format!(
             "fn grass_clouds(point: vec3<f32>) -> f32 {{ return {clouds}; }}
+            {grass_weather}
             fn grass_lamps(colour: vec3<f32>, rough: f32, normal: vec3<f32>, v: vec3<f32>,
                 point: vec3<f32>, pixel: vec4<f32>, slope: vec3<f32>) -> vec3<f32> {{
                 return local_radiance(colour, 0.0, rough, normal, v, point, pixel{lamps});

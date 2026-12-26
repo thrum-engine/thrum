@@ -10,15 +10,8 @@ use crate::command_table::CommandTable;
 
 /// Words of what is not built that a public item has for something else. Each excuses that one
 /// item and no other, so a new item with the same word is still found.
-const SHARED: &[(&str, &str, &str)] = &[
-    ("rain", "Weather::rain", RAIN),
-    ("rain", "Weather::rain_now", RAIN),
-    ("rain", "Weather::rain_at", RAIN),
-    ("rain", "Weather::set_rain", RAIN),
-    ("editor", "editor", "the command that a code editor asks"),
-    ("snow", "SoilAsset::SNOW", "snow that lies on the ground"),
-];
-const RAIN: &str = "a number for the rules, which nothing draws";
+const SHARED: &[(&str, &str, &str)] =
+    &[("editor", "editor", "the command that a code editor asks")];
 
 /// Every public name, as code writes it and in its words.
 struct Surface {
@@ -366,9 +359,9 @@ fn a_shared_word_is_excused_for_one_item() {
         );
         assert_eq!(surface.has(word), None, "{word}");
     }
-    let new = "Draw3d::rain".to_owned();
-    surface.apart.push((new.clone(), apart("rain")));
-    assert_eq!(surface.has("rain"), Some(new));
+    let new = "Draw3d::hail".to_owned();
+    surface.apart.push((new.clone(), apart("hail")));
+    assert_eq!(surface.has("hail"), Some(new));
 }
 
 #[test]
@@ -412,7 +405,10 @@ fn a_question_is_answered_yes_or_no() {
         ("opening doors", true, "Door3d"),
         ("splitscreen", false, "Split::shared"),
         ("two cameras", false, "One camera"),
-        ("rain", false, "Draw3d::emit"),
+        ("rain", true, "Weather::rainy"),
+        ("snow", true, "Weather::snowy"),
+        ("freezing water", true, "Weather::freezing"),
+        ("hail", false, "Weather"),
         ("nav mesh in 2D", false, "Space2d"),
         ("moving water level", false, "stands still"),
         // No row speaks of it, and the SDK has it.

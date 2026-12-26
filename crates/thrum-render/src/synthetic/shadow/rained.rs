@@ -45,8 +45,11 @@ impl FitInputs {
         let fit = raster.fit(self.camera, toward, along, self.store)?;
         samples.rain_view_proj = fit.matrix.to_cols_array_2d();
         samples.rain_metrics = fit.metrics(RADIUS, self.store);
-        samples.rain_from = toward.extend(0.0).to_array();
-        samples.rain_state = [rain.wet, rain.falling, rain.seconds, 0.0];
+        samples.rain_from = toward.extend(rain.dust).to_array();
+        samples.rain_state = [rain.wet, rain.falling, rain.seconds, rain.temperature];
+        samples.weather_surface = [rain.snow, rain.ice, rain.melt, rain.detail];
+        samples.weather_wind = [rain.wind[0], rain.wind[1], rain.travel[0], rain.travel[1]];
+        samples.weather_flash = rain.flash;
         Ok(())
     }
 }

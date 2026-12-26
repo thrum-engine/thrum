@@ -153,10 +153,21 @@ fn grass_shade(input: GrassOutput, shadowed: bool) -> FragmentOutput {
     let reached = exp(-0.9 * deep * deep / (0.25 + high)) * smoothstep(-0.06, 0.03, dot(slope, sun));
     let open = mix(0.42, 1.0, along * (2.0 - along));
     let canopy = grass_canopy(input.colour, slope, v, sun);
-    let rough = mix(0.42, 0.62, input.ground.w);
+    let gw = grass_weather_factors(input.world_position, slope);
+    var rough = mix(0.42, 0.62, input.ground.w);
     // A blade is lighter towards its tip. A petal is one colour, and gives back less than falls on it.
     let bright = select(0.80 + 0.55 * along, 0.72, input.place.x > 1.5);
-    let colour = input.colour * bright;
+    var colour = input.colour * bright;
+    // Rain wets blades darker and glossier; frost & snow dust blade tips and blanket meadow in deep snow.
+    if gw.x > 0.01 {
+        colour *= mix(1.0, 0.68, gw.x);
+        rough = mix(rough, 0.16, gw.x * 0.75);
+    }
+    let winter_frost = clamp(gw.z * 0.55 * smoothstep(0.35, 1.0, along) + gw.y * smoothstep(0.05, 0.85, gw.y + 0.35 * along), 0.0, 1.0);
+    if winter_frost > 0.01 {
+        colour = mix(colour, vec3(0.83, 0.88, 0.94), winter_frost);
+        rough = mix(rough, 0.60, winter_frost);
+    }
     let normal = grass_faced(normalize(n + slope * 0.25), v);
     let level = grass_faced(canopy.normal, v);
     var arrives = vec3(0.0);
@@ -173,13 +184,18 @@ fn grass_shade(input: GrassOutput, shadowed: bool) -> FragmentOutput {
     // What comes through a blade from the Sun on its other side is yellower than what it throws back.
     // Petals lie over one another and let less of it through.
     let through = max(-dot(n, sun), 0.0) * mix(1.0, 0.6, input.ground.w)
-        * select(1.0, 0.35, input.place.x > 1.5);
+        * select(1.0, 0.35, input.place.x > 1.5) * (1.0 - 0.85 * winter_frost);
     lit += input.colour * vec3(1.9, 1.75, 0.45) * through * arrives / 3.14159265;
+    // Lightning flash illuminates grass blades directly.
+    if gw.w > 0.001 {
+        lit += colour * vec3(0.74, 0.86, 1.05) * (gw.w * 14000.0 / 3.14159265);
+    }
     // As a part of a whole meadow it is lit as the ground there is. Each is worked out by itself,
     // because a normal half way between the two may face no light at all.
-    let whole = direct_brdf(canopy.colour, 0.0, 0.92, level, sun, v, arrives, h, 0.0);
+    let canopy_col = mix(canopy.colour, vec3(0.83, 0.88, 0.94), winter_frost);
+    let whole = direct_brdf(canopy_col, 0.0, mix(0.92, 0.64, winter_frost), level, sun, v, arrives, h, 0.0);
     lit = mix(lit * reached, whole, far);
-    let radiance = grass_radiance(input, mix(colour, canopy.colour, far), mix(rough, 0.92, far),
+    let radiance = grass_radiance(input, mix(colour, canopy_col, far), mix(rough, mix(0.92, 0.64, winter_frost), far),
         normalize(mix(normal, level, far)), v, mix(open, canopy.occlusion, far), lit);
     return FragmentOutput(radiance, motion_vector(plain), select(0.0, 1.0, plain.history_valid == 0u));
 }

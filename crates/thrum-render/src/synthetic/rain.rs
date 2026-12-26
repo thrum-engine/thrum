@@ -1,31 +1,72 @@
-//! Rain on a picture: how it falls, and how wet it has left what it reaches.
+//! Weather on a picture: precipitation, wetness, snow accumulation, surface ice, wind, and lightning.
 //!
-//! The scene is drawn once more, along the falling drops, from what stands still in the level
-//! ([`shadow::rained`](super::shadow)). A surface that this view sees is out in the rain and any other
-//! is under something, so a floor under a roof stays dry up to where the wind blows the rain in, and
-//! nothing has to be said of the roof.
+//! The scene is drawn once more, along the falling precipitation, from what stands still in the level
+//! ([`shadow::rained`](super::shadow)). A surface that this view sees is out in the open and any other
+//! is under shelter, so a floor under a roof stays dry and bare of snow up to where wind drives
+//! precipitation in, and nothing has to be said of the roof.
 
 use std::ops::Range;
 
 use glam::Vec3;
 
-/// The rain over one picture.
+/// The surface weather over one picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rain {
-    /// Which way the drops come from: straight up in still air, and leaning into the wind.
+    /// Which way precipitation comes from: straight up in still air, and leaning into the wind.
     pub from: [f32; 3],
-    /// How wet the open ground is, from 0 to 1.
+    /// How wet open ground is, from 0 to 1.
     pub wet: f32,
-    /// How hard it falls, from 0 for none to 1 for a cloudburst.
+    /// How hard rain falls, from 0 for none to 1 for a cloudburst.
     pub falling: f32,
-    /// A clock for the rings that drops make, in seconds. It may start again now and then.
+    /// A clock for animated rings, rivulets, and drifts, in seconds.
     pub seconds: f32,
+    /// Air temperature in degrees Celsius.
+    pub temperature: f32,
+    /// Accumulated snowpack on open ground, from 0 to 1.
+    pub snow: f32,
+    /// Water and puddle freezing progression, from 0 to 1.
+    pub ice: f32,
+    /// Active snow/ice thawing intensity, from 0 to 1.
+    pub melt: f32,
+    /// Airborne and settled dry dust intensity, from 0 to 1.
+    pub dust: f32,
+    /// Weather detail tier (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).
+    pub detail: f32,
+    /// Mean horizontal wind in metres a second (`[x, z]`).
+    pub wind: [f32; 2],
+    /// Cumulative wind travel wrapped in metres (`[x, z]`).
+    pub travel: [f32; 2],
+    /// Active lightning flash `[world_x, world_y, world_z, intensity]`.
+    pub flash: [f32; 4],
+    /// Whether the slanted shelter map should stay active even when surfaces are dry (e.g. falling snow or dust).
+    pub shelter_active: bool,
 }
 
-/// The least height of a unit vector toward the drops. Rain that came in flatter would be drawn from
-/// too far off.
+impl Default for Rain {
+    fn default() -> Self {
+        Self {
+            from: [0.0, 1.0, 0.0],
+            wet: 0.0,
+            falling: 0.0,
+            seconds: 0.0,
+            temperature: 15.0,
+            snow: 0.0,
+            ice: 0.0,
+            melt: 0.0,
+            dust: 0.0,
+            detail: 2.0,
+            wind: [0.0; 2],
+            travel: [0.0; 2],
+            flash: [0.0; 4],
+            shelter_active: false,
+        }
+    }
+}
+
+/// The least height of a unit vector toward the precipitation. Rain or snow that came in flatter
+/// would be drawn from too far off.
 const LEAST_RISE: f32 = 0.35;
-/// How far the wind turns the rain before what stands in its way is drawn again.
+/// How far the wind turns the precipitation before what stands in its way is drawn again.
 const LEAN_STEP: f32 = 0.02;
 
 impl Rain {
@@ -36,13 +77,29 @@ impl Rain {
             && part(self.wet)
             && part(self.falling)
             && self.seconds.is_finite()
+            && self.temperature.is_finite()
+            && part(self.snow)
+            && part(self.ice)
+            && part(self.melt)
+            && part(self.dust)
+            && (0.0..=3.0).contains(&self.detail)
+            && self.wind.iter().all(|lane| lane.is_finite())
+            && self.travel.iter().all(|lane| lane.is_finite())
+            && self.flash.iter().all(|lane| lane.is_finite())
+            && self.flash[3] >= 0.0
     }
 
     pub(super) fn shows(&self) -> bool {
-        self.wet > 0.0 || self.falling > 0.0
+        self.wet > 0.0
+            || self.falling > 0.0
+            || self.snow > 0.0
+            || self.ice > 0.0
+            || self.dust > 0.0
+            || self.flash[3] > 0.0
+            || self.shelter_active
     }
 
-    /// The way the drops come from, in steps, so that a wind that never rests moves nothing.
+    /// The way precipitation comes from, in steps, so that a wind that never rests moves nothing.
     pub(super) fn toward(self) -> Vec3 {
         let [x, y, z] = self.from;
         let lean = glam::Vec2::new(x, z) / y;
@@ -90,6 +147,7 @@ mod tests {
             wet: 1.0,
             falling: 0.5,
             seconds: 0.0,
+            ..Rain::default()
         };
         assert_eq!(rain(0.0).toward(), Vec3::Y);
         assert_eq!(rain(0.301).toward(), rain(0.299).toward());
@@ -102,11 +160,18 @@ mod tests {
             }
             .valid()
         );
+        assert!(!Rain::default().shows());
         assert!(
-            !Rain {
-                wet: 0.0,
-                falling: 0.0,
-                ..rain(0.0)
+            Rain {
+                snow: 0.4,
+                ..Rain::default()
+            }
+            .shows()
+        );
+        assert!(
+            Rain {
+                ice: 0.5,
+                ..Rain::default()
             }
             .shows()
         );

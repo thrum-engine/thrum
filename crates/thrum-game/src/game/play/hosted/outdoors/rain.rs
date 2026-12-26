@@ -1,10 +1,7 @@
-//! The rain of a 3D game's weather, as each picture shows it.
-//!
-//! The game's world holds the weather; this only shows it. [`Rains::over`] tells the scene which way the
-//! drops come and how wet they have left the ground, and the light step does the rest: what stands in
-//! the level keeps the rain off what is under it, wherever that is. [`gpu`] draws the drops themselves.
-//! It is made once a game's weather turns to rain, which is a while before the first drop, so a game
-//! that starts dry waits for nothing.
+//! All airborne and surface weather of a 3D game, as each picture shows it:
+//! rain streaks, splashes, eave drips, snow, wind-blown spindrift, saltating sand/dust,
+//! tumbling leaves, volumetric ground fog with sun shafts, and branching lightning bolts.
+
 use std::{
     cell::Cell,
     sync::{Arc, Mutex, PoisonError},
@@ -19,28 +16,32 @@ use thrum_render::{
 };
 
 use super::super::lands;
-use crate::{TestGame, Weather, frame::light3d::LightLook3d, vec3};
+use crate::{TestGame, Weather, WeatherDetail, frame::light3d::LightLook3d, vec3};
 
 mod gpu;
 #[cfg(test)]
 mod tests;
 
-/// How fast a drop falls, in metres a second.
+/// How fast a raindrop falls, in metres a second.
 const FALLS: f64 = 8.5;
-/// The share of the wind that a drop is carried along with by the time it lands. The air is slower near
-/// the ground, and a big drop is slow to follow.
+/// The share of the wind that a raindrop carries by the time it lands.
 const CARRIED: f64 = 0.4;
-/// The sides of the boxes of drops that go along with the eye, in metres: near ones, and further off
-/// ones of which each stands for more.
+/// How fast a snowflake falls, in metres a second.
+const SNOW_FALLS: f64 = 1.65;
+/// The share of the wind that a snowflake carries (light flakes drift strongly).
+const SNOW_CARRIED: f64 = 0.82;
+/// The sides of the boxes of drops that move with the eye, in metres.
 const BOXES: [f64; 3] = [10.0, 26.0, 72.0];
+/// The sides of the boxes of snowflakes that move with the eye, in metres.
+const SNOW_BOXES: [f64; 3] = [11.0, 28.0, 76.0];
 const LAMPS: usize = 8;
-/// The rain that draws every drop there is, in millimetres an hour.
+/// The precipitation that draws every drop/flake there is, in millimetres an hour.
 const HARDEST: f32 = 40.0;
-/// Seconds after which the clock of the rings and splashes starts again.
+const HARDEST_SNOW: f32 = 36.0;
+/// Seconds after which animated weather clocks wrap.
 const CLOCK: f64 = 512.0;
 
-/// A lamp as `drops.wgsl` reads it: where it is and how far it reaches, its light in candela and the
-/// cosine at which a cone's light ends, and the way a cone shines and the cosine at which it is whole.
+/// A lamp as `drops.wgsl` reads it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Lamp {
@@ -49,31 +50,48 @@ struct Lamp {
     toward_inner: [f32; 4],
 }
 
-/// One picture's drops. `rain/drops.wgsl` declares the same.
+/// One picture's airborne weather uniform. `rain/drops.wgsl` declares the exact same layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Falling {
+    /// Rain velocity xyz (m/s) and rain intensity 0..1 (w).
     goes: [f32; 4],
+    /// Snow velocity xyz (m/s) and snowfall intensity 0..1 (w).
+    snow_goes: [f32; 4],
+    /// Rain wrapping boxes `[offset_x, offset_y, offset_z, side]`.
     boxes: [[f32; 4]; 3],
+    /// Snow wrapping boxes `[offset_x, offset_y, offset_z, side]`.
+    snow_boxes: [[f32; 4]; 3],
+    /// Rain laps 0..2 and active lamp count (w).
     laps: [u32; 4],
+    /// Snow laps 0..2 and weather detail tier 0..3 (w).
+    snow_laps: [u32; 4],
+    /// Wind travel xz, clock seconds, and inverse render height.
     air: [f32; 4],
+    /// Ground fog density (x), dust intensity (y), snow cover (z), wind/leaf drive (w).
+    medium: [f32; 4],
+    /// Mean wind xz (xy), fog base altitude y (z), fog scale height m (w).
+    wind_meta: [f32; 4],
+    /// Lightning strike world position xyz and flash intensity (w).
+    bolt: [f32; 4],
+    /// Lightning seed (x), is_ground 0/1 (y), fog march steps (z), quality particle percent (w).
+    bolt_meta: [u32; 4],
     lamps: [Lamp; LAMPS],
 }
 
 type Shared = Arc<Mutex<Option<Falling>>>;
 
-/// Brings each picture's rain to the scene and to the part that draws drops.
+/// Brings each picture's weather to the scene surface state and to the airborne FX drawer.
 pub(super) struct Rains {
     place: ScenePlace,
     shared: Shared,
-    /// Whether the part that draws was asked for.
+    /// Whether the airborne weather drawer was attached.
     drawn: Cell<bool>,
-    /// Which way the last drops came from. Where a roof kept the ground dry it stays dry, whatever the
-    /// wind does after the rain.
+    /// Which way the last precipitation came from, so sheltered dry/bare lines stay steady.
     came: Cell<[f32; 3]>,
 }
 
-/// Make a place for the drops, and what draws them if it may rain soon.
+/// Make a place for airborne weather, and attach what draws it if the scene's weather uses it.
 pub(super) fn prepare(game: &TestGame) -> (Rains, ScenePlace) {
     let rains = Rains {
         place: ScenePlace::default(),
@@ -86,10 +104,24 @@ pub(super) fn prepare(game: &TestGame) -> (Rains, ScenePlace) {
     (rains, place)
 }
 
-/// How much of the rain there can be falls, from the millimetres of an hour. A light rain is a good
-/// part of it, or nobody would see it.
+/// Nonlinear rainfall share so light rain still reads clearly.
 fn share(rain: f32) -> f32 {
     (rain / HARDEST).clamp(0.0, 1.0).powf(0.6)
+}
+
+/// Nonlinear snowfall share so light snow still reads clearly.
+fn snow_share(snow: f32) -> f32 {
+    (snow / HARDEST_SNOW).clamp(0.0, 1.0).powf(0.62)
+}
+
+/// Quality tier scaling for particle density (%) and volumetric fog raymarch steps.
+const fn tier_budget(detail: WeatherDetail) -> (u32, u32) {
+    match detail {
+        WeatherDetail::Low => (32, 8),
+        WeatherDetail::Medium => (62, 12),
+        WeatherDetail::High => (88, 16),
+        WeatherDetail::Ultra => (100, 24),
+    }
 }
 
 /// The place on the ground under an eye, which no rule made, so it may be anywhere.
@@ -106,16 +138,37 @@ fn within(value: f64, round: f64) -> f32 {
     value.rem_euclid(round) as f32
 }
 
+struct WeatherSnapshot {
+    wet: f32,
+    rain: f32,
+    snow: f32,
+    snow_cover: f32,
+    ice_cover: f32,
+    fog: f32,
+    dust: f32,
+    temperature: f32,
+    melt: f32,
+    bolt: [f32; 4],
+    bolt_seed: u32,
+    bolt_ground: u32,
+}
+
 impl Rains {
-    fn follow(&self, weather: Option<&Weather>) {
-        if weather.is_some_and(Weather::may_rain) && !self.drawn.get() {
+    fn attach(&self) {
+        if !self.drawn.get() {
             self.drawn.set(true);
             let drawer = gpu::Drawer::new(Arc::clone(&self.shared));
             self.place.put(Some(Box::new(drawer)));
         }
     }
 
-    /// Let the weather rain on a picture that this view sees.
+    fn follow(&self, weather: Option<&Weather>) {
+        if weather.is_some_and(Weather::may_rain) {
+            self.attach();
+        }
+    }
+
+    /// Apply the tick's weather to the scene view (surfaces/water) and the airborne FX pass.
     pub(super) fn over(
         &self,
         game: &TestGame,
@@ -125,80 +178,224 @@ impl Rains {
         let weather = game.authority.state.resources.get::<Weather>();
         self.follow(weather);
         let eye = view.camera_position();
-        let rain = weather.map(|weather| {
-            let falls = weather.rain_at(ground(eye));
-            (weather.wetness_now().float(), falls.float())
-        });
-        let (wet, rain) = rain.unwrap_or_default();
+        let snap = snapshot(weather, eye);
         let air = lands::air(game, source, alpha);
-        let falling = share(rain);
-        if rain > 0.0 {
+        let falling = share(snap.rain);
+        let snow_falling = snow_share(snap.snow);
+        let wind_speed = air.wind[0].hypot(air.wind[1]);
+
+        if snap.rain > 0.0 {
             #[expect(clippy::cast_possible_truncation, reason = "a slope")]
             let lean = air
                 .wind
                 .map(|axis| -(f64::from(axis) * CARRIED / FALLS) as f32);
             self.came.set([lean[0], 1.0, lean[1]]);
+        } else if snap.snow > 0.0 {
+            #[expect(clippy::cast_possible_truncation, reason = "a slope")]
+            let lean = air
+                .wind
+                .map(|axis| -(f64::from(axis) * SNOW_CARRIED * 0.45 / SNOW_FALLS) as f32);
+            self.came.set([lean[0], 1.0, lean[1]]);
+        } else if snap.dust > 0.05 {
+            #[expect(clippy::cast_possible_truncation, reason = "a slope")]
+            let lean = air.wind.map(|axis| -(f64::from(axis) * 0.08) as f32);
+            self.came.set([lean[0], 1.0, lean[1]]);
         }
+
+        let detail = game.look.weather;
+        // Blowing leaves belong to landscapes with terrain/foliage, not bare flat rooms or void skies.
+        let has_land = game.authority.state.level3d.land().is_some();
+        let leaf_drive = if has_land {
+            ((wind_speed - 6.0) / 14.0).clamp(0.0, 1.0) * (1.0 - 0.7 * snap.snow_cover)
+        } else {
+            0.0
+        };
+        if leaf_drive > 0.02 {
+            self.attach();
+        }
+        let spindrift = (snap.snow_cover > 0.22 && wind_speed > 5.0) || snow_falling > 0.0;
+        let any_airborne = falling > 0.0
+            || snow_falling > 0.0
+            || spindrift
+            || snap.fog > 0.005
+            || snap.dust > 0.01
+            || leaf_drive > 0.02
+            || snap.bolt[3] > 0.005;
+
         let looks = game.screen.looks.borrow();
-        let falls = (rain > 0.0).then(|| falling_at(eye, falling, &air, &looks.lamps.lights));
+        let falls = any_airborne.then(|| {
+            falling_at(
+                eye,
+                falling,
+                snow_falling,
+                &snap,
+                leaf_drive,
+                detail,
+                &air,
+                &looks.lamps.lights,
+            )
+        });
         *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = falls;
+
         let shown = Rain {
             from: self.came.get(),
-            // Under a cloud's own shaft the ground is wet though the weather is dry.
-            wet: wet.max(falling),
+            // Under a thunderhead's own shaft the ground is wet even if broad weather is dry.
+            wet: snap.wet.max(falling),
             falling,
             seconds: within(air.seconds, CLOCK),
+            temperature: snap.temperature,
+            snow: snap.snow_cover,
+            ice: snap.ice_cover,
+            melt: snap.melt,
+            dust: snap.dust,
+            detail: f32::from(detail.tier()),
+            wind: air.wind,
+            travel: [within(air.travel[0], 4096.0), within(air.travel[1], 4096.0)],
+            flash: snap.bolt,
+            shelter_active: any_airborne,
         };
         view.with_rain(Some(shown)).map_err(FrameError::Render)
     }
 }
 
-/// The drops round an eye.
+fn snapshot(weather: Option<&Weather>, eye: [f32; 3]) -> WeatherSnapshot {
+    let Some(weather) = weather else {
+        return WeatherSnapshot {
+            wet: 0.0,
+            rain: 0.0,
+            snow: 0.0,
+            snow_cover: 0.0,
+            ice_cover: 0.0,
+            fog: 0.0,
+            dust: 0.0,
+            temperature: 15.0,
+            melt: 0.0,
+            bolt: [0.0; 4],
+            bolt_seed: 0,
+            bolt_ground: 0,
+        };
+    };
+    let rain = weather.rain_at(ground(eye)).float();
+    let snow = weather.snow_now().float();
+    let snow_cover = weather.snow_cover_now().float();
+    let ice_cover = weather.ice_now().float();
+    let temperature = weather.temperature_now().float();
+    let melt = if temperature > 0.0 && (snow_cover > 0.01 || ice_cover > 0.01) {
+        (temperature / 12.0 + rain / 30.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (bolt, bolt_seed, bolt_ground) =
+        weather.lightning_now().map_or(([0.0; 4], 0, 0), |strike| {
+            let pos = strike.position.f32();
+            let y = if strike.is_ground { 90.0 } else { 260.0 };
+            (
+                [pos[0], y, pos[2], strike.intensity.float()],
+                strike.seed,
+                u32::from(strike.is_ground),
+            )
+        });
+    WeatherSnapshot {
+        wet: weather.wetness_now().float(),
+        rain,
+        snow,
+        snow_cover,
+        ice_cover,
+        fog: weather.fog_now().float(),
+        dust: weather.dust_now().float(),
+        temperature,
+        melt,
+        bolt,
+        bolt_seed,
+        bolt_ground,
+    }
+}
+
+/// Build the airborne weather uniform for one picture.
+#[expect(clippy::too_many_arguments, reason = "packs one flat GPU uniform")]
 fn falling_at(
     eye: [f32; 3],
     falling: f32,
+    snow_falling: f32,
+    snap: &WeatherSnapshot,
+    leaf_drive: f32,
+    detail: WeatherDetail,
     air: &thrum_land_gpu::Air,
     lights: &[LightLook3d],
 ) -> Falling {
-    let eye = eye.map(f64::from);
+    let eye64 = eye.map(f64::from);
     let gone = [
         air.travel[0] * CARRIED,
         -FALLS * air.seconds,
         air.travel[1] * CARRIED,
     ];
+    let snow_gone = [
+        air.travel[0] * SNOW_CARRIED,
+        -SNOW_FALLS * air.seconds,
+        air.travel[1] * SNOW_CARRIED,
+    ];
     let mut lamps = [Lamp::default(); LAMPS];
-    let count = nearest(eye, lights, &mut lamps);
-    #[expect(clippy::cast_possible_truncation, reason = "a drop's speed")]
+    let count = nearest(eye64, lights, &mut lamps);
+
+    #[expect(clippy::cast_possible_truncation, reason = "drop speed fits f32")]
     let [east, down, south] = [
         f64::from(air.wind[0]) * CARRIED,
         -FALLS,
         f64::from(air.wind[1]) * CARRIED,
     ]
     .map(|axis| axis as f32);
-    let laps = BOXES.map(|side| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "it only tells one lap from the next"
-        )]
-        let lap = ((gone[1] - eye[1]) / side).floor().rem_euclid(1e6) as u32;
-        lap
-    });
-    Falling {
-        goes: [east, down, south, falling],
-        boxes: BOXES.map(|side| {
-            let [x, y, z] = std::array::from_fn(|axis| within(gone[axis] - eye[axis], side));
+
+    #[expect(clippy::cast_possible_truncation, reason = "flake speed fits f32")]
+    let [s_east, s_down, s_south] = [
+        f64::from(air.wind[0]) * SNOW_CARRIED,
+        -SNOW_FALLS,
+        f64::from(air.wind[1]) * SNOW_CARRIED,
+    ]
+    .map(|axis| axis as f32);
+
+    let make_laps = |origin: [f64; 3], sides: [f64; 3]| -> [u32; 3] {
+        sides.map(|side| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "it only tells one lap from the next"
+            )]
+            let lap = ((origin[1] - eye64[1]) / side).floor().rem_euclid(1e6) as u32;
+            lap
+        })
+    };
+    let make_boxes = |origin: [f64; 3], sides: [f64; 3]| -> [[f32; 4]; 3] {
+        sides.map(|side| {
+            let [x, y, z] = std::array::from_fn(|axis| within(origin[axis] - eye64[axis], side));
             #[expect(clippy::cast_possible_truncation, reason = "a few metres")]
             let side = side as f32;
             [x, y, z, side]
-        }),
-        laps: [laps[0], laps[1], laps[2], count],
+        })
+    };
+    let r_laps = make_laps(gone, BOXES);
+    let s_laps = make_laps(snow_gone, SNOW_BOXES);
+    let (tier_pct, fog_steps) = tier_budget(detail);
+    // Mist hugs valleys & water (lower scale height); thick fog rises higher through trees.
+    let fog_height = 12.0 + 22.0 * snap.fog;
+    let fog_base = -2.0_f32;
+
+    Falling {
+        goes: [east, down, south, falling],
+        snow_goes: [s_east, s_down, s_south, snow_falling],
+        boxes: make_boxes(gone, BOXES),
+        snow_boxes: make_boxes(snow_gone, SNOW_BOXES),
+        laps: [r_laps[0], r_laps[1], r_laps[2], count],
+        snow_laps: [s_laps[0], s_laps[1], s_laps[2], u32::from(detail.tier())],
         air: [
             within(air.travel[0], 9.0 * 4096.0),
             within(air.travel[1], 9.0 * 4096.0),
             within(air.seconds, CLOCK),
             0.0,
         ],
+        medium: [snap.fog, snap.dust, snap.snow_cover, leaf_drive],
+        wind_meta: [air.wind[0], air.wind[1], fog_base, fog_height],
+        bolt: snap.bolt,
+        bolt_meta: [snap.bolt_seed, snap.bolt_ground, fog_steps, tier_pct],
         lamps,
     }
 }

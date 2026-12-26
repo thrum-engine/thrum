@@ -166,7 +166,36 @@ impl OpenSky {
     /// # Errors
     /// Refuses a seed or a height that the cloud model does not take.
     pub fn shade(self) -> Result<Shade, Error> {
-        Self::dressed(self.config(), Some(Self::sky()))
+        self.shade_with_detail(2)
+    }
+
+    /// The clouds of this sky tuned for a quality tier: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra.
+    /// Lower tiers lengthen march steps and widen refresh strides so weaker devices trade visual
+    /// fidelity for frame rate.
+    /// # Errors
+    /// Refuses a seed or a height that the cloud model does not take.
+    pub fn shade_with_detail(self, detail: u8) -> Result<Shade, Error> {
+        let (step, refresh_stride, steps_to_double, light_fill) = match detail {
+            0 => (68.0, 2, 5, 32),
+            1 => (54.0, 2, 7, 48),
+            2 => (42.0, 2, STEPS_TO_DOUBLE, LIGHT_FILL),
+            _ => (34.0, 2, 12, 96),
+        };
+        let sky = SkyProfile {
+            extent: [2, 2],
+            step,
+            light_samples: 0,
+            refresh_stride,
+        };
+        let shade = Shade::new(self.config())?.with_heaped_form(HeapedForm::Plumes);
+        Ok(shade
+            .with_sky_following_extent(sky)?
+            .with_local_light_refresh(light_fill, LIGHT_SECONDS)?
+            .with_lengthening_steps(steps_to_double)?
+            .with_sunlight(SUNLIGHT)?
+            .with_governed_refresh()?
+            .with_shared_light()
+            .with_high_ice(HIGH_ICE))
     }
 
     /// The clouds of this sky over ground weather, such as mist or a fog bank.

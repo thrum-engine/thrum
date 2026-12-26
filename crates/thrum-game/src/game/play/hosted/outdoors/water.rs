@@ -74,8 +74,9 @@ pub(super) fn prepare(
     };
     if let Some(land) = game.authority.state.level3d.flooded() {
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let (wind, ice) = wind_and_ice(game);
         let water = shown
-            .pour(land, wind(game), game.look.water)
+            .pour(land, wind, ice, game.look.water)
             .map_err(FrameError::Scene)?;
         scene.sun_path = water.sun_path_provider().or(scene.sun_path);
         drop(shown);
@@ -85,12 +86,13 @@ pub(super) fn prepare(
     Ok((lakes, place))
 }
 
-/// The wind over the water in x and z, in metres a second.
-fn wind(game: &TestGame) -> [f64; 2] {
+/// The wind over the water in x and z, in metres a second, and ice cover from 0 to 1.
+fn wind_and_ice(game: &TestGame) -> ([f64; 2], f64) {
     let weather = game.authority.state.resources.get::<Weather>();
-    weather.map_or([BREEZE, 0.0], |weather| {
+    weather.map_or(([BREEZE, 0.0], 0.0), |weather| {
         let wind = weather.wind_now();
-        [wind.x, wind.z].map(|axis| f64::from(axis.float()))
+        let speed = [wind.x, wind.z].map(|axis| f64::from(axis.float()));
+        (speed, f64::from(weather.ice_now().float()))
     })
 }
 
@@ -104,8 +106,9 @@ impl Lakes {
             (None, None) => true,
             _ => false,
         };
+        let (wind, ice) = wind_and_ice(game);
         if same {
-            shown.blow(wind(game));
+            shown.blow(wind, ice);
             return;
         }
         let Some(land) = land else {
@@ -114,7 +117,7 @@ impl Lakes {
             return;
         };
         let water: Option<Box<dyn SceneContribution>> =
-            match shown.pour(land, wind(game), game.look.water) {
+            match shown.pour(land, wind, ice, game.look.water) {
                 Ok(water) => Some(Box::new(water)),
                 Err(why) => {
                     shown.notice = Some(format!("the level's water cannot be drawn: {why}"));
@@ -138,6 +141,7 @@ impl Shown {
         &mut self,
         land: &Arc<Flooded>,
         wind: [f64; 2],
+        ice: f64,
         detail: WaterDetail,
     ) -> Result<thrum_water::Water, String> {
         // Whatever comes of it, this land is not tried again.
@@ -155,8 +159,11 @@ impl Shown {
         let spectrum = chop(&forcing, STORM)?;
         let waves = Waves::of(&forcing, &spectrum)?;
         let mut map = chart(land)?;
-        map.set_wave_gains(0, waves.in_wind(x.hypot(z)))
-            .map_err(|error| said(&error))?;
+        let damp = (1.0 - ice * 0.94).clamp(0.02, 1.0);
+        let gains = waves
+            .in_wind(x.hypot(z))
+            .map(|g| (g * damp * 64.0).round() / 64.0);
+        map.set_wave_gains(0, gains).map_err(|error| said(&error))?;
         let map = Arc::new(Mutex::new(map));
         let steepness =
             thrum_sea_model::contraction_bound(&spectrum.long, 1.0).unwrap_or(f64::INFINITY);
@@ -184,12 +191,16 @@ impl Shown {
         Ok(water)
     }
 
-    /// Raise or lower the waves with the wind. They keep the bearing they were made with.
-    fn blow(&self, [x, z]: [f64; 2]) {
+    /// Raise or lower the waves with the wind and damp them as ice freezes over the water.
+    fn blow(&self, [x, z]: [f64; 2], ice: f64) {
         if let (Some(map), Some(waves)) = (&self.map, &self.waves) {
             let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
+            let damp = (1.0 - ice * 0.94).clamp(0.02, 1.0);
+            let gains = waves
+                .in_wind(x.hypot(z))
+                .map(|g| (g * damp * 64.0).round() / 64.0);
             // Gains between none and all are always taken, and the same ones write nothing.
-            drop(map.set_wave_gains(0, waves.in_wind(x.hypot(z))));
+            drop(map.set_wave_gains(0, gains));
         }
     }
 }

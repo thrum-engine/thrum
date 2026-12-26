@@ -1919,14 +1919,17 @@ fn overlay_source(
     )
 }
 
-/// What rings the surface as it rains, and the step of the light that asks it. Where it cannot rain the
-/// source has no word of it.
-fn rain_rings(surface: &SceneSurface<'_>, shadowed: bool) -> [&'static str; 2] {
-    if surface.rain {
-        let asks = include_str!("surface/rain_rings.wgsl");
-        [surface.rain_rings_shader(shadowed), asks]
+/// What rings and freezes the surface under weather, and the light steps that read it. Where the
+/// scene has no weather or no shadow uniform, the source has no word of it.
+fn rain_rings(surface: &SceneSurface<'_>, shadowed: bool) -> [&'static str; 3] {
+    if surface.rain && shadowed && surface.shadow.is_some() {
+        [
+            surface.rain_rings_shader(shadowed),
+            include_str!("surface/rain_rings.wgsl"),
+            include_str!("surface/weather_ice.wgsl"),
+        ]
     } else {
-        [""; 2]
+        [""; 3]
     }
 }
 
@@ -1958,7 +1961,7 @@ fn shader_source(
     let has_rivers = map.is_some_and(MapGpu::has_rivers);
     let shadowed = has_hollows || has_rivers || surface.sun_path.is_some();
     let sun_visibility = surface.point_sun_visibility_shader(shadowed);
-    let [ring, ringed] = rain_rings(surface, shadowed);
+    let [ring, ringed, iced] = rain_rings(surface, shadowed);
     // The opt-out composition reproduces the existing surface source byte for byte.
     let (rain_geometry, rain_normal) = if rain {
         (
@@ -2080,6 +2083,7 @@ fn shader_source(
             + include_str!("surface_lighting.wgsl")
             + if flow { include_str!("foam/river_contact.wgsl") } else { "" }
             + include_str!("surface/radiance.wgsl")
+            + iced
             + if falls.is_some() && gather { include_str!("falls/pool_light.wgsl") } else { "" }
             + if has_hollows && gather {
                 include_str!("map_gpu/hollows_transport.wgsl")

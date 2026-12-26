@@ -1009,7 +1009,13 @@ impl Solids {
                 .with_celestial_epoch(game.screen.view3d_cuts);
         }
         self.clouds_below.show(&sky, game);
-        let mut air = air(sky, start.ground.as_ref(), eye.y)?;
+        let snow_cover = game
+            .weather()
+            .map_or(0.0, |weather| weather.snow_cover_now().float());
+        let dust_haze = game
+            .weather()
+            .map_or(0.0, |weather| weather.dust_now().float());
+        let mut air = air(sky, start.ground.as_ref(), eye.y, snow_cover, dust_haze)?;
         // A scene is prepared for a sky with weather or for one without, and takes no other.
         if self.weather {
             air = air
@@ -1063,6 +1069,8 @@ fn air(
     sky: Sky,
     ground: Option<&Ground>,
     height: f32,
+    snow_cover: f32,
+    dust_haze: f32,
 ) -> Result<AtmosphereFrame, thrum_render::error::RenderError> {
     let sun = sky.toward_sun();
     let (toward, lux, colour) = if sky.is_night() {
@@ -1075,8 +1083,10 @@ fn air(
     } else {
         (sun, device_picture::SOLAR_LUX, [1.0; 3])
     };
+    // Dusty air tightens distant atmospheric visibility so far hills blend smoothly into the dust veil.
+    let range = sky.visual_range() * (1.0 - 0.72 * dust_haze.clamp(0.0, 1.0));
     let frame = AtmosphereFrame::new(toward, lux, colour, height.clamp(0.0, HIGHEST_AIR), 1)?
-        .with_aerosol(Aerosol::with_visual_range(sky.visual_range()));
+        .with_aerosol(Aerosol::with_visual_range(range.max(1_500.0)));
     let frame = if sun[1] < 0.0 {
         frame.with_nightglow()
     } else {
@@ -1089,8 +1099,15 @@ fn air(
     };
     match land {
         Some(land) => {
-            let [r, g, b, _] = land.0.map(|channel| channel.float().clamp(0.0, 1.0));
-            frame.with_ground_colour([r, g, b])
+            let mut rgb = [0, 1, 2].map(|i| land.0[i].float().clamp(0.0, 1.0));
+            let s = snow_cover.clamp(0.0, 1.0);
+            if s > 0.0 {
+                let snow_bounce = [0.64, 0.68, 0.75];
+                for i in 0..3 {
+                    rgb[i] = rgb[i] + (snow_bounce[i] - rgb[i]) * s;
+                }
+            }
+            frame.with_ground_colour(rgb)
         }
         None => Ok(frame),
     }
@@ -1729,7 +1746,11 @@ mod tests {
 
     #[test]
     fn the_night_glows_and_any_sky_is_drawn() {
-        let light = |sky| air(sky, None, 0.0).expect("a valid sky").nightglow_active();
+        let light = |sky| {
+            air(sky, None, 0.0, 0.0, 0.0)
+                .expect("a valid sky")
+                .nightglow_active()
+        };
         assert!(!light(Sky::clear()));
         assert!(light(Sky::night()));
         let odd = Sky {

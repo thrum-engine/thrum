@@ -119,8 +119,11 @@ Short answers by task. Each names what to use and the chapter that teaches it.
 | Darken, grain, bend or dazzle the picture | `scene.lens(..)` and `Screen<Lens>` | [Make a 3D game feel good](feel.md) |
 | Show a gun or a torch in first person | `Shown<Model>` and `hold_at` | [Make a 3D game feel good](feel.md) |
 | Move a number of the screen smoothly | A `Spring` in a `Screen` value | [Make a 3D game feel good](feel.md) |
-| Have clouds, wind and a storm that rules set | `scene.weather(Weather::fair())` and `weather.turn_to(..)` | [Weather, lakes and rivers](outdoors.md) |
+| Have clouds, wind, rain, snow, fog, dust, lightning, and freezing water that rules set | `scene.weather(Weather::fair())`, `Weather::snowy()`, `Weather::thunderstorm()`, and `weather.turn_to(..)` | [Weather, lakes and rivers](outdoors.md) |
 | Have a thunderhead gather over a place, darken it and pass | `weather.call_thunderhead(place, seconds(90))` | [Weather, lakes and rivers](outdoors.md#call-up-a-thunderhead) |
+| Strike lightning at a place or read an active flash | `weather.strike_lightning(point)` and `weather.lightning_now()` | [Weather, lakes and rivers](outdoors.md#ask-what-the-weather-is-doing) |
+| Freeze lakes and puddles below zero and ask where water is frozen | `Weather::freezing()`, `weather.ice_now()`, and `weather.surface_ice_at(water)` | [Weather, lakes and rivers](outdoors.md#ask-what-the-weather-is-doing) |
+| Scale weather detail for weaker devices | `Look::weather` with `WeatherDetail` | [Weather, lakes and rivers](outdoors.md#ask-what-the-weather-is-doing) |
 | Have shaded corners, bounced light, reflections and a gentle glow in 3D | Nothing: `Look::standard()` is what every 3D game has | [Light a 3D scene](light3d.md#the-look) |
 | Turn part of a 3D game's look off or up | `Game::look` with a `Look` | [Light a 3D scene](light3d.md) |
 | Play a sound when something happens | `PlaySound` from a frame function | [Give a game sound](sound.md) |
@@ -259,7 +262,13 @@ shows its section first.
 | tone mapping, auto exposure, eye adaptation, HDR, exposure, brightness | `Look::exposure` | [Light a 3D scene](light3d.md#the-eye) |
 | shadow, shadow map, cascaded shadow, shadow casting light, soft shadow, real time shadow, dynamic shadow, cast shadows | The Sun's and the Moon's by themselves, and `Look::lamp_shadows` for lamps | [Light a 3D scene](light3d.md#lamps) |
 | day night cycle, time of day, sunrise, sunset, dusk, night sky, moon, star, night, night time, sun position | `Sky::sun`, `Sky::dusk()` and `Sky::night()`, changed through `Screen<Sky>` | [Light a 3D scene](light3d.md#the-time-of-day) |
-| fog, haze, mist, atmosphere, aerial perspective, foggy | `Sky::haze` | [Light a 3D scene](light3d.md#the-sky) |
+| fog, haze, mist, atmosphere, aerial perspective, foggy, volumetric fog, light shafts, god rays, volumetric light | `Weather::misty()`, `Weather::foggy()`, and `Sky::haze` | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
+| rain, falling rain, rain drops, wet ground, puddles, splash, wet asphalt, wet street | `Weather::rainy()`, `Weather::storm()`, and `Weather::wetness_now` | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
+| snow, falling snow, snowfall, rain and snow, snow accumulation, blizzard | `Weather::snowy()`, `Weather::blizzard()`, and `Weather::snow_cover_now` | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
+| lightning, thunder, thunderstorm | `Weather::thunderstorm()`, `Weather::strike_lightning`, and `LightningStrike` | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
+| sandstorm, dust storm | `Weather::dust_storm()` and `Weather::dust_now` | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
+| freezing water, frozen lake, melting ice, thawing snow | `Weather::freezing()`, `Weather::temperature`, and `Weather::surface_ice_at` | [Weather, lakes and rivers](outdoors.md#ask-what-the-weather-is-doing) |
+| weather quality, weather detail | `Look::weather` with a `WeatherDetail` | [Weather, lakes and rivers](outdoors.md#ask-what-the-weather-is-doing) |
 | thunderhead, thundercloud, cumulonimbus, storm cloud, storm that arrives | `Weather::call_thunderhead` | [Weather, lakes and rivers](outdoors.md#call-up-a-thunderhead) |
 | volumetric cloud, cloud, weather system, wind zone, weather, dynamic weather, wind, windy, storm, breeze, overcast | `Weather` | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
 | water, lake, river, swimming, swim, stream, pond, float in water | `Water::lake`, `Water::river`, and `Level3d::water` for a rule | [Weather, lakes and rivers](outdoors.md#pour-a-lake) |

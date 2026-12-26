@@ -15,22 +15,37 @@ fn field(scene: &mut Scene) {
 
 ## Choose the weather
 
-| Weather | Cloud | Wind | Rain |
+| Weather | Cloud | Wind | Precipitation & atmosphere |
 |---|---|---|---|
-| `Weather::clear()` | none | 2 | none |
-| `Weather::fair()` | scattered heaps with flat bases, and thin ice high above | 4 | none |
-| `Weather::cloudy()` | broad banks with blue between them | 6 | none |
-| `Weather::overcast()` | a closed grey deck | 5 | none |
-| `Weather::rainy()` | a closed deck, darker and rougher | 8 | 6 mm an hour |
-| `Weather::storm()` | a low dark deck, torn into lobes | 16 | 30 mm an hour |
+| `Weather::clear()` | none | 2 | clear dry air, 18 °C |
+| `Weather::fair()` | scattered heaps with flat bases, and thin ice high above | 4 | fair dry air, 17 °C |
+| `Weather::cloudy()` | broad banks with blue between them | 6 | dry air, 15 °C |
+| `Weather::overcast()` | a closed grey deck | 5 | dry air, 11 °C |
+| `Weather::windy()` | broken clouds driven hard | 15 | strong gusts, drifting leaves and dust |
+| `Weather::dust_storm()` | dusty overcast veil | 21 | heavy airborne sand and dust, warm 31 °C |
+| `Weather::misty()` | broken banks | 2.5 | low ground mist pooling in hollows, catching Sun shafts |
+| `Weather::foggy()` | low grey deck | 2 | thick layered fog with glowing lamp cones |
+| `Weather::rainy()` | a closed deck, darker and rougher | 8 | 6 mm/h rain |
+| `Weather::storm()` | a low dark deck, torn into lobes | 16 | 30 mm/h rain |
+| `Weather::thunderstorm()` | dark storm deck | 19 | 36 mm/h rain, mist, and forked lightning strikes |
+| `Weather::snowy()` | winter deck | 7.5 | 14 mm/h snowfall at -3 °C; builds snowpack |
+| `Weather::blizzard()` | low dense storm deck | 18 | 36 mm/h blowing snow, ground spindrift, -11 °C |
+| `Weather::freezing()` | crisp winter clouds | 5 | -9 °C, frozen lakes and frosted ground |
 
-Each is a value to start from. `.wind(vec3(8, 0, 0))` is the way the air moves and how fast.
-`.rain(mm_an_hour)` and `.cover(share)`, from 0 to 1, set the rest. The share is how much of the sky the
-clouds cover: `Weather::cloudy()` covers 0.6 of it, and from there `.cover(share)` goes from a few banks to a closed
-sky. `Weather::overcast().cover(0.5)` is a deck that ends half way across the sky, and `Weather::storm().cover(0.5)` is a
-storm that is coming or going. Heaps stand apart, so `Weather::fair()` leaves most of the sky blue at any share. The
-winds in the table blow toward `+x`. When it rains, drops fall and slant with the wind, splashes rise where they land,
-wet ground darkens and shines, puddles gather and ring with drops, and solid level roofs keep what stands beneath them dry.
+Each is a value to start from. `.wind(vec3(8, 0, 0))` sets how fast and which way the air moves.
+`.rain(mm_an_hour)`, `.snow(mm_an_hour)`, `.fog(density)`, `.dust(intensity)`, `.temperature(celsius)`,
+`.lightning(activity)`, and `.cover(share)` adjust individual conditions; `.wetness(share)`, `.snow_cover(share)`,
+and `.ice(share)` set the initial state of the ground and water when a scene opens. The share is how much of the sky
+the clouds cover: `Weather::cloudy()` covers 0.6 of it, and from there `.cover(share)` goes from a few banks to a
+closed sky. `Weather::overcast().cover(0.5)` is a deck that ends half way across the sky, and `Weather::storm().cover(0.5)`
+is a storm that is coming or going. Heaps stand apart, so `Weather::fair()` leaves most of the sky blue at any share.
+The winds in the table blow toward `+x`. When it rains, drops fall and slant with the wind, splashes rise where they
+land, wet ground darkens and shines, sloped terrain runs off in rivulets, puddles gather and ring with drops, and solid
+level roofs keep what stands beneath them dry with drips along the eaves. When it snows below zero, snowflakes flutter
+and drift on the wind, spindrift sweeps across open snowpack, snow piles into wind-aligned drifts and sparkles in
+direct sunlight while staying off sheltered floors. Below zero, puddles and water bodies freeze from shallow calm
+shores inward while swift river rapids resist freezing; warming above zero melts snow and ice back into glossy
+meltwater and wet ground.
 
 The weather is the resource `Weather`. `turn_to` changes it over a time. Say it every tick if that is
 simplest: asking for the same weather again changes nothing, and the turn keeps the time it was first given.
@@ -110,12 +125,47 @@ fn hud(mut ui: Ui, weather: Res<Weather>) {
 | How much of the sky is cloud, 0 to 1 | `weather.cover_now()` |
 | How hard it rains, in mm an hour | `weather.rain_now()` |
 | How hard it rains here, with a thunderhead's own rain | `weather.rain_at(point)` |
+| How hard it snows, in mm water-equivalent an hour | `weather.snow_now()` |
+| Ground fog and mist density, 0 to 1 | `weather.fog_now()` |
+| Airborne sand and dust intensity, 0 to 1 | `weather.dust_now()` |
+| Air temperature in degrees Celsius | `weather.temperature_now()` |
+| Electrical storm activity, 0 to 1 | `weather.lightning_activity_now()` |
+| Active bolt or sheet flash, if flashing now | `weather.lightning_now()`, a `LightningStrike` |
+| Trigger a deterministic bolt at a place | `weather.strike_lightning(point)` |
 | Where a thunderhead stands, and how far it has grown, 0 to 1 | `weather.thunderhead()`, a `Thunderhead` with `position` and `grown`, if there is one |
-| How wet open ground is, 0 to 1, from the weather's own rain and not a thunderhead's | `weather.wetness_now()` |
+| How wet open ground is, 0 to 1, from the weather's own rain and meltwater | `weather.wetness_now()` |
+| Accumulated snowpack on open ground, 0 to 1 | `weather.snow_cover_now()` |
+| Water and puddle freezing progression, 0 to 1 | `weather.ice_now()` |
+| How frozen a sampled `WaterAt` point is, 0 to 1 | `weather.surface_ice_at(water)` |
+| Horizontal visibility distance in metres | `weather.visibility_now()` |
 
-There is one wind, and it is the wind that moves the clouds. A gust is 0.6 to 1.4 of it and rides with the
-air. Wetness rises in minutes of rain and takes longer to dry, which makes it a good number for how a tyre
-grips. The Sun, haze, dusk and stars stay with [`Sky`](light3d.md).
+There is one wind, and it is the wind that moves the clouds, rain, snow, sand, leaves, and waves. A gust is 0.6 to 1.4
+of it and rides with the air. Wetness rises in minutes of rain or snowmelt and takes longer to dry, which makes it a
+good number for how a tyre grips. `weather.surface_ice_at(water)` matches the renderer's freeze rule so rules can let
+characters skate across frozen shallow lakes while keeping swift river rapids open. `Look::weather(WeatherDetail::Low)`
+through `WeatherDetail::Ultra` scales weather particle density, volumetric fog shafts, cloud marching, snow sparkles,
+and ice depth layers so weaker devices can trade fidelity for frame rate. The Sun, haze, dusk and stars stay with
+[`Sky`](light3d.md).
+
+```rust
+use thrum::{LightningStrike, WeatherDetail, prelude::*};
+
+fn winter_game() -> Game {
+    Game::new("Winter")
+        .look(Look::standard().weather(WeatherDetail::High))
+        .scene(|scene: &mut Scene| {
+            scene.weather(Weather::thunderstorm());
+            scene.rules(|mut weather: ResMut<Weather>, tick: Tick| {
+                if tick.seconds() == seconds(3) {
+                    weather.strike_lightning(vec3(12, 0, -40));
+                }
+                if let Some(strike) = weather.lightning_now() {
+                    let _: LightningStrike = strike;
+                }
+            });
+        })
+}
+```
 
 ## Shelter and rain sound
 

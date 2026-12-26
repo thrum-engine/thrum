@@ -1,17 +1,21 @@
-//! Weather that rules read and change: cloud, wind, rain and how wet the ground is.
+//! Weather that rules read and change: cloud, wind, rain, snow, fog, dust, temperature, ice,
+//! lightning, and how wet or snow-covered the ground is.
 //!
 //! [`Weather`] holds where a turn comes from, where it goes and how far it is, and its present
 //! value is worked out from those, so nothing drifts and a turn lands exactly. What must not jump
-//! when a rule replaces the whole value is in [`Air`]: how far the wind has carried the clouds and
-//! how wet the ground is. The world keeps one `Air` across its scenes. Only the step moves it on,
-//! and every `Weather` a rule reads holds a copy. So a game that saves its weather saves the air
-//! too, and [`Weather::join`] takes it back when that save is restored.
+//! when a rule replaces the whole value is in [`Air`]: how far the wind has carried the clouds,
+//! wetness, accumulated snowpack, water freezing, and active lightning. The world keeps one `Air`
+//! across its scenes. Only the step moves it on, and every `Weather` a rule reads holds a copy. So
+//! a game that saves its weather saves the air too, and [`Weather::join`] takes it back when that
+//! save is restored.
 
-use crate::{Angle, Data, Num, Seconds, Vec3, num, vec3};
+use crate::{Angle, Data, Num, Seconds, Vec3, WaterAt, num, vec3};
 
 mod cover;
+mod lightning;
 mod thunderhead;
 
+pub use lightning::LightningStrike;
 pub use thunderhead::Thunderhead;
 
 /// Parts of a metre in which the air's travel is counted.
@@ -24,6 +28,9 @@ const GUST_TILE: i64 = 1024;
 const GUSTS: [([i64; 2], f32); 3] = [([7, 2], 0.2), ([-5, 13], 0.12), ([19, 11], 0.08)];
 /// The most a rule may ask of the wind, in metres a second.
 const WIND_LIMIT: f32 = 200.0;
+/// Air temperature bounds, in degrees Celsius.
+const TEMP_MIN: f32 = -50.0;
+const TEMP_MAX: f32 = 50.0;
 
 /// What the air has done since the game's first weather.
 #[derive(Data, Copy)]
@@ -34,9 +41,15 @@ pub(crate) struct Air {
     before: [i64; 2],
     age: u64,
     wetness: Num,
+    snow_cover: Num,
+    ice_cover: Num,
     rate: u32,
     /// The thunderhead that a rule called up.
     tower: Option<thunderhead::Called>,
+    /// Active lightning strike or sheet flash.
+    strike: Option<lightning::ActiveStrike>,
+    /// Next scheduled tick for an automatic thunderstorm strike.
+    next_strike: u64,
 }
 
 impl Air {
@@ -46,8 +59,12 @@ impl Air {
             before: [0; 2],
             age: 0,
             wetness: Num::ZERO,
+            snow_cover: Num::ZERO,
+            ice_cover: Num::ZERO,
             rate,
             tower: None,
+            strike: None,
+            next_strike: 0,
         }
     }
 
@@ -57,26 +74,62 @@ impl Air {
         self.travel.map(|axis| axis.wrapping_mul(2))
     }
 
-    fn step(&mut self, wind: Vec3, rain: Num) {
+    fn step(&mut self, now: Conditions) {
         self.before = self.travel;
-        for (travel, speed) in self.travel.iter_mut().zip([wind.x, wind.z]) {
+        for (travel, speed) in self.travel.iter_mut().zip([now.wind.x, now.wind.z]) {
             let parts = (speed * num(65_536.0) / self.rate).round().to_i32();
             *travel = travel.wrapping_add(i64::from(parts));
         }
         self.age += 1;
         let minutes = Num::ONE / (60 * self.rate);
-        self.wetness = if rain > Num::ZERO {
-            self.wetness + (Num::ONE - self.wetness) * (rain / 6 * minutes).min(Num::ONE)
+
+        // Snow accumulation (at or below 2 C) and thawing (above 0 C, accelerated by warm rain).
+        let mut meltwater = Num::ZERO;
+        if now.snow > Num::ZERO && now.temperature <= 2 {
+            let cold_share = ((num(2.0) - now.temperature) / 3).clamp(num(0.25), Num::ONE);
+            let gain = (now.snow / 12 * cold_share * minutes).min(Num::ONE);
+            self.snow_cover = (self.snow_cover + (Num::ONE - self.snow_cover) * gain).min(Num::ONE);
+        } else if self.snow_cover > Num::ZERO && now.temperature > Num::ZERO {
+            let melt =
+                ((now.temperature / 10 * num(0.45) + now.rain / 15) * minutes).min(self.snow_cover);
+            self.snow_cover = (self.snow_cover - melt).max(Num::ZERO);
+            meltwater += melt * num(1.8);
+        }
+
+        // Water & puddle freezing below 0 C and thawing above 0 C.
+        if now.temperature < Num::ZERO {
+            let freeze_rate = ((-now.temperature / 10) * num(0.55) * minutes).min(Num::ONE);
+            self.ice_cover =
+                (self.ice_cover + (Num::ONE - self.ice_cover) * freeze_rate).min(Num::ONE);
+        } else if self.ice_cover > Num::ZERO && now.temperature > Num::ZERO {
+            let thaw =
+                ((now.temperature / 10 * num(0.50) + now.rain / 20) * minutes).min(self.ice_cover);
+            self.ice_cover = (self.ice_cover - thaw).max(Num::ZERO);
+            meltwater += thaw * num(0.8);
+        }
+
+        // Open ground wetness: rises with rain and snowmelt, dries slowly when warm and dry,
+        // and holds steady while frozen.
+        self.wetness = if now.rain > Num::ZERO {
+            self.wetness + (Num::ONE - self.wetness) * (now.rain / 6 * minutes).min(Num::ONE)
+        } else if meltwater > Num::ZERO {
+            (self.wetness + (Num::ONE - self.wetness) * meltwater.min(Num::ONE)).min(Num::ONE)
+        } else if now.temperature <= Num::ZERO {
+            self.wetness
         } else {
             (self.wetness - num(0.1) * minutes).max(Num::ZERO)
         };
+
         self.tower = self.tower.filter(|called| !called.is_gone(self));
+        lightning::step(self, now.lightning);
     }
 
     /// The same air in a world that ticks at another rate.
     fn at(mut self, rate: u32) -> Self {
         self.age = in_rate(self.age, self.rate, rate);
+        self.next_strike = in_rate(self.next_strike, self.rate, rate);
         self.tower = self.tower.map(|called| called.at_rate(self.rate, rate));
+        self.strike = self.strike.map(|strike| strike.at_rate(self.rate, rate));
         self.rate = rate;
         self
     }
@@ -125,7 +178,7 @@ fn in_rate(ticks: u64, from: u32, to: u32) -> u64 {
     }
 }
 
-/// One state of the sky.
+/// One state of the sky and air.
 #[derive(Data, Copy)]
 struct Conditions {
     /// The share of the sky that is cloud.
@@ -134,6 +187,11 @@ struct Conditions {
     kind: Num,
     wind: Vec3,
     rain: Num,
+    snow: Num,
+    fog: Num,
+    dust: Num,
+    temperature: Num,
+    lightning: Num,
 }
 
 impl Conditions {
@@ -143,6 +201,11 @@ impl Conditions {
             kind: num(kind),
             wind: Vec3::lit(wind, 0.0, 0.0),
             rain: num(rain),
+            snow: Num::ZERO,
+            fog: Num::ZERO,
+            dust: Num::ZERO,
+            temperature: num(15.0),
+            lightning: Num::ZERO,
         }
     }
 
@@ -182,11 +245,21 @@ impl Conditions {
         } else {
             part(share, 0.0, 0.33)
         };
+        let snow = if to.snow > self.snow {
+            part(share, 0.4, 1.0)
+        } else {
+            part(share, 0.0, 0.4)
+        };
         Self {
             cover,
             kind,
             wind: self.wind + (to.wind - self.wind) * share,
             rain: blend(self.rain, to.rain, rain),
+            snow: blend(self.snow, to.snow, snow),
+            fog: blend(self.fog, to.fog, even),
+            dust: blend(self.dust, to.dust, even),
+            temperature: blend(self.temperature, to.temperature, share),
+            lightning: blend(self.lightning, to.lightning, even),
         }
     }
 
@@ -272,7 +345,8 @@ fn smooth(share: Num) -> Num {
     share * share * (num(3.0) - share * 2)
 }
 
-/// The weather of a scene: its clouds, its wind, its rain and how wet the ground is.
+/// The weather of a scene: clouds, wind, rain, snow, fog, dust, temperature, lightning, wetness,
+/// snowpack accumulation, and frozen water.
 ///
 /// A scene has weather when its description says `scene.weather(..)`. Rules then read it as
 /// `Res<Weather>` and change it as `ResMut<Weather>`.
@@ -324,7 +398,7 @@ impl Weather {
     /// assert_eq!(thrum::Weather::clear().cover_now(), 0);
     /// ```
     pub fn clear() -> Self {
-        Self::of(0.0, 1.0, 2.0, 0.0)
+        Self::of(0.0, 1.0, 2.0, 0.0).temperature(18)
     }
 
     /// Scattered heaps of cloud, and a wind of 4 metres a second.
@@ -333,7 +407,7 @@ impl Weather {
     /// assert_eq!(Weather::fair().wind_now(), vec3(4, 0, 0));
     /// ```
     pub fn fair() -> Self {
-        Self::of(0.42, 1.0, 4.0, 0.0)
+        Self::of(0.42, 1.0, 4.0, 0.0).temperature(17)
     }
 
     /// Broken banks of cloud, and a wind of 6 metres a second.
@@ -342,7 +416,7 @@ impl Weather {
     /// assert!(Weather::cloudy().cover_now() > Weather::fair().cover_now());
     /// ```
     pub fn cloudy() -> Self {
-        Self::of(0.6, 0.667, 6.0, 0.0)
+        Self::of(0.6, 0.667, 6.0, 0.0).temperature(15)
     }
 
     /// A closed grey deck, and a wind of 5 metres a second.
@@ -350,7 +424,7 @@ impl Weather {
     /// assert_eq!(thrum::Weather::overcast().cover_now(), 1);
     /// ```
     pub fn overcast() -> Self {
-        Self::of(1.0, 0.33, 5.0, 0.0)
+        Self::of(1.0, 0.33, 5.0, 0.0).temperature(11)
     }
 
     /// A closed deck, a wind of 8 metres a second and 6 mm of rain an hour.
@@ -358,7 +432,7 @@ impl Weather {
     /// assert_eq!(thrum::Weather::rainy().rain_now(), 6);
     /// ```
     pub fn rainy() -> Self {
-        Self::of(1.0, 0.17, 8.0, 6.0)
+        Self::of(1.0, 0.17, 8.0, 6.0).temperature(9)
     }
 
     /// A low dark deck, a wind of 16 metres a second and 30 mm of rain an hour.
@@ -366,7 +440,91 @@ impl Weather {
     /// assert_eq!(thrum::Weather::storm().rain_now(), 30);
     /// ```
     pub fn storm() -> Self {
-        Self::of(1.0, 0.0, 16.0, 30.0)
+        Self::of(1.0, 0.0, 16.0, 30.0).temperature(12)
+    }
+
+    /// A dark brooding storm with heavy rain, fierce gusts, mist, and active lightning strikes.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::thunderstorm().rain_now() >= 30);
+    /// ```
+    pub fn thunderstorm() -> Self {
+        Self::of(1.0, 0.0, 19.0, 36.0)
+            .fog(0.18)
+            .lightning(1.0)
+            .temperature(11)
+    }
+
+    /// Cool air with soft ground mist pooling in hollows and along water, catching sun shafts.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::misty().fog_now() > 0);
+    /// ```
+    pub fn misty() -> Self {
+        Self::of(0.55, 0.52, 2.5, 0.0).fog(0.42).temperature(9)
+    }
+
+    /// Thick layered fog shrouding the landscape with drifting wisps and glowing lamp cones.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::foggy().fog_now() > Weather::misty().fog_now());
+    /// ```
+    pub fn foggy() -> Self {
+        Self::of(0.88, 0.34, 2.0, 0.0).fog(0.85).temperature(7)
+    }
+
+    /// Strong gusting wind driving leaves, sand, grass waves, and choppy water.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::windy().wind_now().length() >= 14);
+    /// ```
+    pub fn windy() -> Self {
+        Self::of(0.58, 0.62, 15.0, 0.0).dust(0.22).temperature(14)
+    }
+
+    /// A howling wind-driven sand and dust storm with ochre dust veils and saltating ground streamers.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::dust_storm().dust_now() > 0.7);
+    /// ```
+    pub fn dust_storm() -> Self {
+        Self::of(0.72, 0.38, 21.0, 0.0).dust(0.92).temperature(31)
+    }
+
+    /// Steady snowfall under a winter deck at sub-zero temperature that accumulates snow on open surfaces.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::snowy().snow_now() > 0 && Weather::snowy().temperature_now() < 0);
+    /// ```
+    pub fn snowy() -> Self {
+        Self::of(0.96, 0.28, 7.5, 0.0)
+            .snow(14)
+            .fog(0.16)
+            .temperature(-3)
+    }
+
+    /// A fierce blizzard with blinding wind-driven snow, drifting spindrift, and deep cold.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::blizzard().snow_now() > Weather::snowy().snow_now());
+    /// ```
+    pub fn blizzard() -> Self {
+        Self::of(1.0, 0.06, 18.0, 0.0)
+            .snow(36)
+            .fog(0.42)
+            .temperature(-11)
+    }
+
+    /// Crisp sub-zero winter air with frozen lakes, frosted ground, and light snow cover.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::freezing().ice_now() > 0.5 && Weather::freezing().temperature_now() < 0);
+    /// ```
+    pub fn freezing() -> Self {
+        Self::of(0.35, 0.80, 5.0, 0.0)
+            .temperature(-9)
+            .ice(0.85)
+            .snow_cover(0.35)
     }
 
     /// This weather with another wind: the way the air moves, in metres a second. Its height is ignored.
@@ -390,6 +548,100 @@ impl Weather {
     pub fn rain(mut self, mm_an_hour: impl Into<Num>) -> Self {
         self.set_rain(mm_an_hour);
         self.asked = self.to;
+        self
+    }
+
+    /// This weather with this much snowfall, in millimetres water-equivalent an hour.
+    /// ```
+    /// use thrum::Weather;
+    /// assert_eq!(Weather::overcast().snow(12).snow_now(), 12);
+    /// ```
+    #[must_use]
+    pub fn snow(mut self, mm_an_hour: impl Into<Num>) -> Self {
+        self.set_snow(mm_an_hour);
+        self.asked = self.to;
+        self
+    }
+
+    /// This weather with ground fog and mist density from 0 (clear) to 1 (dense fog).
+    /// ```
+    /// use thrum::{Weather, num};
+    /// assert_eq!(Weather::fair().fog(0.5).fog_now(), num(0.5));
+    /// ```
+    #[must_use]
+    pub fn fog(mut self, density: impl Into<Num>) -> Self {
+        self.set_fog(density);
+        self.asked = self.to;
+        self
+    }
+
+    /// This weather with airborne sand and dust intensity from 0 (none) to 1 (sandstorm).
+    /// ```
+    /// use thrum::{Weather, num};
+    /// assert_eq!(Weather::windy().dust(0.6).dust_now(), num(0.6));
+    /// ```
+    #[must_use]
+    pub fn dust(mut self, intensity: impl Into<Num>) -> Self {
+        self.set_dust(intensity);
+        self.asked = self.to;
+        self
+    }
+
+    /// This weather at this air temperature in degrees Celsius (`-50` to `50`).
+    /// Below zero snow accumulates and water freezes; above zero snow and ice melt.
+    /// ```
+    /// use thrum::Weather;
+    /// assert_eq!(Weather::clear().temperature(-5).temperature_now(), -5);
+    /// ```
+    #[must_use]
+    pub fn temperature(mut self, celsius: impl Into<Num>) -> Self {
+        self.set_temperature(celsius);
+        self.asked = self.to;
+        self
+    }
+
+    /// This weather with electrical storm activity from 0 (none) to 1 (frequent strikes).
+    /// ```
+    /// use thrum::{Weather, num};
+    /// assert_eq!(Weather::storm().lightning(0.8).lightning_activity_now(), num(0.8));
+    /// ```
+    #[must_use]
+    pub fn lightning(mut self, activity: impl Into<Num>) -> Self {
+        self.set_lightning(activity);
+        self.asked = self.to;
+        self
+    }
+
+    /// Start with this share of open-ground snow cover, from 0 (bare) to 1 (deep snowpack).
+    /// ```
+    /// use thrum::{Weather, num};
+    /// assert_eq!(Weather::snowy().snow_cover(0.75).snow_cover_now(), num(0.75));
+    /// ```
+    #[must_use]
+    pub fn snow_cover(mut self, amount: impl Into<Num>) -> Self {
+        self.set_snow_cover(amount);
+        self
+    }
+
+    /// Start with this share of water and puddle freezing, from 0 (liquid) to 1 (frozen solid).
+    /// ```
+    /// use thrum::{Weather, num};
+    /// assert_eq!(Weather::clear().temperature(-6).ice(0.6).ice_now(), num(0.6));
+    /// ```
+    #[must_use]
+    pub fn ice(mut self, amount: impl Into<Num>) -> Self {
+        self.set_ice(amount);
+        self
+    }
+
+    /// Start with this share of open-ground wetness, from 0 (dry) to 1 (soaked with puddles).
+    /// ```
+    /// use thrum::{Weather, num};
+    /// assert_eq!(Weather::rainy().wetness(0.9).wetness_now(), num(0.9));
+    /// ```
+    #[must_use]
+    pub fn wetness(mut self, amount: impl Into<Num>) -> Self {
+        self.set_wetness(amount);
         self
     }
 
@@ -453,6 +705,80 @@ impl Weather {
         self.to.rain = rain;
     }
 
+    /// Change the snowfall from this tick, in millimetres water-equivalent an hour.
+    /// ```
+    /// fn blizzard(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_snow(25); }
+    /// ```
+    pub fn set_snow(&mut self, mm_an_hour: impl Into<Num>) {
+        let snow = mm_an_hour.into().max(Num::ZERO);
+        self.from.snow = snow;
+        self.to.snow = snow;
+    }
+
+    /// Change the ground fog and mist density from this tick, from 0 to 1.
+    /// ```
+    /// fn roll_in(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_fog(0.6); }
+    /// ```
+    pub fn set_fog(&mut self, density: impl Into<Num>) {
+        let fog = density.into().clamp(Num::ZERO, Num::ONE);
+        self.from.fog = fog;
+        self.to.fog = fog;
+    }
+
+    /// Change the airborne sand and dust intensity from this tick, from 0 to 1.
+    /// ```
+    /// fn gust(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_dust(0.8); }
+    /// ```
+    pub fn set_dust(&mut self, intensity: impl Into<Num>) {
+        let dust = intensity.into().clamp(Num::ZERO, Num::ONE);
+        self.from.dust = dust;
+        self.to.dust = dust;
+    }
+
+    /// Change the air temperature from this tick, in degrees Celsius (`-50` to `50`).
+    /// ```
+    /// fn chill(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_temperature(-6); }
+    /// ```
+    pub fn set_temperature(&mut self, celsius: impl Into<Num>) {
+        let temp = celsius.into().clamp(TEMP_MIN, TEMP_MAX);
+        self.from.temperature = temp;
+        self.to.temperature = temp;
+    }
+
+    /// Change electrical storm activity from this tick, from 0 to 1.
+    /// ```
+    /// fn charge(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_lightning(1); }
+    /// ```
+    pub fn set_lightning(&mut self, activity: impl Into<Num>) {
+        let lightning = activity.into().clamp(Num::ZERO, Num::ONE);
+        self.from.lightning = lightning;
+        self.to.lightning = lightning;
+    }
+
+    /// Set accumulated open-ground snow cover directly, from 0 to 1.
+    /// ```
+    /// fn blanket(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_snow_cover(0.8); }
+    /// ```
+    pub fn set_snow_cover(&mut self, amount: impl Into<Num>) {
+        self.air.snow_cover = amount.into().clamp(Num::ZERO, Num::ONE);
+    }
+
+    /// Set water and puddle freezing progression directly, from 0 to 1.
+    /// ```
+    /// fn freeze(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_ice(0.7); }
+    /// ```
+    pub fn set_ice(&mut self, amount: impl Into<Num>) {
+        self.air.ice_cover = amount.into().clamp(Num::ZERO, Num::ONE);
+    }
+
+    /// Set open-ground wetness directly, from 0 to 1.
+    /// ```
+    /// fn soak(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_wetness(1); }
+    /// ```
+    pub fn set_wetness(&mut self, amount: impl Into<Num>) {
+        self.air.wetness = amount.into().clamp(Num::ZERO, Num::ONE);
+    }
+
     /// Change the share of the sky in cloud from this tick, and leave the rest of a turn alone.
     /// ```
     /// fn part(mut weather: thrum::ResMut<'_, thrum::Weather>) { weather.set_cover(0.3); }
@@ -469,6 +795,97 @@ impl Weather {
     /// ```
     pub fn rain_now(&self) -> Num {
         self.now().rain
+    }
+
+    /// How hard it snows, in millimetres water-equivalent an hour.
+    /// ```
+    /// fn snowing(weather: thrum::Res<'_, thrum::Weather>) -> bool { weather.snow_now() > 0 }
+    /// ```
+    pub fn snow_now(&self) -> Num {
+        self.now().snow
+    }
+
+    /// Present ground fog and mist density, from 0 to 1.
+    /// ```
+    /// fn misty(weather: thrum::Res<'_, thrum::Weather>) -> bool { weather.fog_now() > 0.2 }
+    /// ```
+    pub fn fog_now(&self) -> Num {
+        self.now().fog
+    }
+
+    /// Present airborne sand and dust intensity, from 0 to 1.
+    /// ```
+    /// fn dusty(weather: thrum::Res<'_, thrum::Weather>) -> bool { weather.dust_now() > 0.2 }
+    /// ```
+    pub fn dust_now(&self) -> Num {
+        self.now().dust
+    }
+
+    /// Present air temperature in degrees Celsius.
+    /// ```
+    /// fn frosty(weather: thrum::Res<'_, thrum::Weather>) -> bool { weather.temperature_now() < 0 }
+    /// ```
+    pub fn temperature_now(&self) -> Num {
+        self.now().temperature
+    }
+
+    /// Present thunderstorm lightning activity, from 0 to 1.
+    /// ```
+    /// assert!(thrum::Weather::thunderstorm().lightning_activity_now() > 0);
+    /// ```
+    pub fn lightning_activity_now(&self) -> Num {
+        self.now().lightning
+    }
+
+    /// Accumulated snowpack on open ground, from 0 (bare) to 1 (deep snow).
+    /// ```
+    /// assert!(thrum::Weather::freezing().snow_cover_now() > 0);
+    /// ```
+    pub fn snow_cover_now(&self) -> Num {
+        self.air.snow_cover
+    }
+
+    /// Water and puddle freezing progression, from 0 (liquid) to 1 (frozen solid).
+    /// ```
+    /// assert!(thrum::Weather::freezing().ice_now() > 0.5);
+    /// ```
+    pub fn ice_now(&self) -> Num {
+        self.air.ice_cover
+    }
+
+    /// How frozen a sampled point of water is, from 0 (liquid) to 1 (solid ice), matching the
+    /// renderer's shoreline-first and flow-resisting freeze rule.
+    /// ```
+    /// use thrum::{WaterAt, Weather, Vec3, num};
+    /// let shallow = WaterAt { height: num(0.0), depth: num(0.2), flow: Vec3::ZERO };
+    /// let rapids = WaterAt { height: num(0.0), depth: num(1.5), flow: thrum::vec3(1.5, 0, 0) };
+    /// let cold = Weather::clear().temperature(-8).ice(0.5);
+    /// assert!(cold.surface_ice_at(shallow) > cold.surface_ice_at(rapids));
+    /// ```
+    pub fn surface_ice_at(&self, water: WaterAt) -> Num {
+        if self.air.ice_cover <= Num::ZERO {
+            return Num::ZERO;
+        }
+        let depth_resist = (water.depth / num(2.5)).clamp(Num::ZERO, Num::ONE) * num(0.52);
+        let flow_resist = (water.flow.length() / num(1.4)).clamp(Num::ZERO, Num::ONE) * num(0.44);
+        let resist = depth_resist + flow_resist;
+        let reach = self.air.ice_cover * num(1.08) - num(0.04);
+        ((reach - (resist - num(0.09))) / num(0.15)).clamp(Num::ZERO, Num::ONE)
+    }
+
+    /// Effective horizontal visibility distance in metres from fog, rain, snow, and dust.
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::foggy().visibility_now() < Weather::clear().visibility_now());
+    /// ```
+    pub fn visibility_now(&self) -> Num {
+        let now = self.now();
+        let extinction = num(0.0001)
+            + now.fog * num(0.045)
+            + now.dust * num(0.038)
+            + (now.snow / 40).min(Num::ONE) * num(0.025)
+            + (now.rain / 40).min(Num::ONE) * num(0.012);
+        (num(3.0) / extinction).clamp(num(12.0), num(30_000.0))
     }
 
     /// The mean wind in metres a second, without its gusts.
@@ -501,8 +918,8 @@ impl Weather {
         self.now().cover
     }
 
-    /// How wet open ground is, from 0 to 1. It rises in minutes of the weather's rain and takes longer
-    /// to dry. A thunderhead's own rain falls at one place, and is not in it.
+    /// How wet open ground is, from 0 to 1. It rises in minutes of the weather's rain and snowmelt
+    /// and takes longer to dry. A thunderhead's own rain falls at one place, and is not in it.
     /// ```
     /// use thrum::prelude::*;
     /// fn grip(weather: Res<Weather>) -> Num { Num::ONE - weather.wetness_now() * 0.4 }
@@ -541,7 +958,7 @@ impl Weather {
             self.settle();
         }
         let now = self.now();
-        self.air.step(now.wind, now.rain);
+        self.air.step(now);
     }
 
     /// The wind of a picture `share` of the way from the last tick but one to the last.
@@ -562,10 +979,17 @@ impl Weather {
         }
     }
 
-    /// Whether it rains, or will by the end of a turn, or a thunderhead may bring its own.
+    /// Whether it rains, snows, blows dust, has fog, lightning, snowpack, or will by the end of a turn.
     #[cfg(any(feature = "outdoors", feature = "sound"))]
     pub(crate) fn may_rain(&self) -> bool {
-        self.from.rain.max(self.to.rain) > Num::ZERO || self.air.tower.is_some()
+        self.from.rain.max(self.to.rain) > Num::ZERO
+            || self.from.snow.max(self.to.snow) > Num::ZERO
+            || self.from.fog.max(self.to.fog) > Num::ZERO
+            || self.from.dust.max(self.to.dust) > Num::ZERO
+            || self.from.lightning.max(self.to.lightning) > Num::ZERO
+            || self.air.snow_cover > Num::ZERO
+            || self.air.tower.is_some()
+            || self.air.strike.is_some()
     }
 
     /// The sky a picture shows. A paused game shows its last tick, and the clouds stand still.
@@ -608,8 +1032,13 @@ impl Weather {
                 own.tower
                     .and_then(|called| called.just_called(&own, &world))
             };
+            let struck = || {
+                own.strike
+                    .and_then(|strike| strike.just_struck(&own, &world))
+            };
             Air {
                 tower: world.tower.or_else(called),
+                strike: world.strike.or_else(struck),
                 ..world
             }
         };
@@ -676,7 +1105,7 @@ pub(crate) fn enter(state: &mut crate::runtime::State, rate: u32, restored: bool
         state.air = None;
     }
     if let Some(weather) = state.resources.get_mut::<Weather>() {
-        let air = *state.air.get_or_insert_with(|| Air::new(rate));
+        let air = *state.air.get_or_insert_with(|| weather.air.at(rate));
         weather.join(air);
     }
 }
