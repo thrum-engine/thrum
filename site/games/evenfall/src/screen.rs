@@ -37,10 +37,11 @@ fn dusk(evening: &Evening, frame: &Frame) -> f32 {
     ((sun(evening, frame) + 9.0) / 9.0).clamp(0.0, 1.0)
 }
 
-/// The eye opens as the night comes.
+/// The picture comes up out of the dark, while the clouds gather their light, and the eye opens as the night comes.
 fn sundown(mut sky: Screen<Sky>, mut lens: Screen<Lens>, evening: Res<Evening>, frame: Frame) {
     sky.sun_height = sun(&evening, &frame);
-    lens.exposure = -1.05 * dusk(&evening, &frame);
+    let dark = (1.0 - (frame.in_scene() - 1.4) / 1.4).clamp(0.0, 1.0);
+    lens.exposure = -1.25 * dusk(&evening, &frame) - 6.0 * dark * dark;
 }
 
 /// The lanterns waver, and burn lower as the eye opens.
