@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" role="img" aria-label="Every check of a change took 47 minutes and takes 4. The long tests took 45 and take 12.">
+<style>
+  text { font: 500 34px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #15191c }
+  .page { fill: #f0f3f4 } .before { fill: #98a4aa } .now { fill: #08646b } .number { font-weight: 600 }
+  @media (prefers-color-scheme: dark) { text { fill: #e8ebeb } .page { fill: #161d21 } .before { fill: #5d6a71 } .now { fill: #74cbc9 } }
+</style>
+<rect class="page" width="960" height="540"/>
+<text x="60" y="88">Every check of a change</text>
+<path class="before" d="M60 112h654a4 4 0 0 1 4 4v44a4 4 0 0 1-4 4H60z"/><text class="number" x="738" y="150">47 minutes</text>
+<path class="now" d="M60 168h52a4 4 0 0 1 4 4v44a4 4 0 0 1-4 4H60z"/><text class="number" x="136" y="206">4 now</text>
+<text x="60" y="328">The long tests</text>
+<path class="before" d="M60 352h626a4 4 0 0 1 4 4v44a4 4 0 0 1-4 4H60z"/><text class="number" x="710" y="390">45 minutes</text>
+<path class="now" d="M60 408h164a4 4 0 0 1 4 4v44a4 4 0 0 1-4 4H60z"/><text class="number" x="248" y="446">12 now</text>
+</svg>

@@ -1,0 +1,90 @@
+<main id="main" class="why">
+<div class="plain">
+<h1>What we are building, and why</h1>
+<p>Thrum is a game engine in Rust, for 2D and 3D. In your hands it is a crate that your game names in one line, a command
+called <code>thrum</code> that makes, runs, tests and exports the game, and <a href="../book/">a book</a> that teaches both.
+There is no editor to open. The rules of a game are plain functions. This one is from the island that
+<code>thrum new --template 3d</code> makes:</p>
+$rule
+<p>Places come from Rust, or from Blender as one file. The game comes out as a Mac app, as a page like
+<a href="../play/">the ones here</a>, or as a project for the iPhone.</p>
+<p>Four reasons keep us at it.</p>
+</div>
+
+<section class="part side" aria-labelledby="guess">
+<div>
+<h2 id="guess">An agent should not have to guess</h2>
+<p>Agents write good Rust already. What they lack is a look at what they made, because an engine shows that to a person at a
+screen and to nobody else. In Thrum everything that matters can be asked for in words, and the answer names the line to change.</p>
+<p>This happened on Christmas Day while we put The Long Corridor on this site. Somebody walks the house at night, and the player
+has to hear him coming. An agent played a minute of it without a loudspeaker and read what a player hears.</p>
+</div>
+$exchange
+</section>
+
+<section class="part side" aria-labelledby="wait">
+<div>
+<h2 id="wait">Nobody should wait to see an idea</h2>
+<p>When an answer takes minutes, people try fewer ideas, and safer ones. So a change goes into the game that is running, and
+nobody starts at the beginning again.</p>
+<p>It does not hold everywhere. In a browser a rule still takes 2 to 6 seconds, and the first game on a Mac waits some minutes
+for the engine to be compiled.</p>
+<p><a href="../#change">See it filmed</a></p>
+</div>
+<table class="times">
+<caption>From saving a file to seeing it in the running game, on an M3 Max that was building other things, 24 to 26 December 2026.</caption>
+<tbody>
+<tr><th scope="row">A shader of your game</th><td>0.1 s</td></tr>
+<tr><th scope="row">A house, moved in the level’s file</th><td>0.5 s</td></tr>
+<tr><th scope="row">A line of Rust in a small 2D game</th><td>0.5 s</td></tr>
+<tr><th scope="row">A line of Rust in a 3D game</th><td>1.1 s</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="part side" aria-labelledby="chip">
+<div>
+<h2 id="chip">Every chip should give all it has</h2>
+<p>A Mac, a phone and a browser can each do something that the others can’t. A fast path of its own for each is more code than a
+team of people can look after, so engines settle for what all have in common. We think that agents can write such a path, time it
+and keep it.</p>
+<p>So far that is a hope with some evidence. In one night agents took a third off the time that a picture takes over a whole screen.
+One of our four test scenes now shows 120 pictures a second there, and the other three show 60.</p>
+<p><a href="../log/a-third-less/">What they did, and what it broke</a></p>
+</div>
+$chip
+</section>
+
+<section class="part side" aria-labelledby="people">
+<div>
+<h2 id="people">People should keep the part that needs them</h2>
+<p>Whether a jump feels right, and whether a game is fun, is nothing an agent can tell you. So the two of you share one running
+game. The agent does the heavy lifting. You move a slider until the jump is right and press Keep, and the number goes into the
+line of Rust that it came from.</p>
+<p><a href="../book/tools.html#undo-or-keep-what-you-changed">How Keep works</a></p>
+</div>
+$keep
+</section>
+
+<div class="plain">
+<h2 id="never">What it will not become</h2>
+<ul>
+<li>An editor with an agent added on. Nothing about a game is kept where only a window can show it.</li>
+<li>A place that is hard to leave. Your game is your own Rust, art comes in as plain files from any tool, and a game that is out
+asks nothing of us.</li>
+<li>The same everywhere because it is slow everywhere. A portable path is always there, and never holds a better one back.</li>
+</ul>
+
+<h2 id="who">Who builds it</h2>
+<p>One person sets the direction and judges the result. AI agents write nearly all of the code. One builds a thing, another who has
+not seen the work tries to break it, and what is found is mended before it goes in. <a href="../log/one-lamp/">The lantern</a> shows
+why: its maker was content with it, and the second agent stood in the middle of a closed house and saw the light come out through
+the walls.</p>
+<p><a href="$repository">The repository</a> holds the code, the book, this site and
+<a href="$repository/blob/main/docs/plans/ROADMAP.md">the roadmap</a>, which is the only list of what comes next. What we are after
+is in <a href="$repository/blob/main/docs/plans/VISION.md">the vision</a>. To follow along, read <a href="../log/">the log</a> or give its
+<a href="../log/feed.xml">feed</a> to your reader. To answer, or to say what you miss, open <a href="$repository/issues">an issue</a>.</p>
+
+<p class="next"><a href="../progress/">Next: how far it is</a></p>
+</div>
+</main>

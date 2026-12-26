@@ -2,11 +2,13 @@
 //
 //   python3 scripts/device_lock.py gpu chrome -- node site/look.mjs pages OUT [--only play/] [--widths 390,1440]
 //   python3 scripts/device_lock.py gpu chrome -- node site/look.mjs play OUT SLUG... [--seconds 8] [--film] [--at 5] [--stills 9]
+//   python3 scripts/device_lock.py gpu chrome -- node site/look.mjs card site
 //
 // `pages` takes every page of ours at each width, light and dark, and `play` presses Play on a game's page as often as it
 // can, waits for the one game, presses its keys and says how long a picture took. Both fail on an error in the page and on
 // any request to another host. `--film` keeps what the game draws as OUT/SLUG.film.mp4, for site/pictures.py, from `--at` seconds on, and
-// `--stills` takes so many pictures of the window, one a second.
+// `--stills` takes so many pictures of the window, one a second. `card` writes OUT/card.jpg, which a link to the site shows: the
+// first page's picture and sentence.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -126,6 +128,16 @@ async function filming(tab, folder) {
   };
 }
 
+async function card() {
+  const tab = await open(1200, 630, false);
+  await go(tab, 'index.html');
+  await tab.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.first .top nav, .first .act { display: none }</style>');
+    document.querySelector('.stage img').decode().then(() => 0)`);
+  const { data } = await tab.call('Page.captureScreenshot', { format: 'jpeg', quality: 86, clip: { x: 0, y: 0, width: 1200, height: 630, scale: 1 } });
+  await fs.writeFile(path.join(out, 'card.jpg'), Buffer.from(data, 'base64'));
+  await tab.close();
+}
+
 const FRAME = 'document.querySelector(".stage iframe")';
 async function play(slug) {
   const width = Number(flags.width), height = Number(flags.height ?? HEIGHTS[width] ?? 900);
@@ -185,6 +197,7 @@ async function play(slug) {
 try {
   chrome = await openChrome(profile, { width: 1440, height: 900 });
   if (mode === 'pages') await pages();
+  else if (mode === 'card') await card();
   else for (const slug of names) {
     // A page that has stopped answering would hold the graphics chip for ever.
     const late = delay(Number(flags.patience) * 1000).then(() => { throw Error(`${slug} did not end within ${flags.patience} s`); });
