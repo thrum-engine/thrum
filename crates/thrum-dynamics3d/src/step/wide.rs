@@ -3,8 +3,8 @@
 //! Contacts are solved in the order of their identities, each on what those before it left of its
 //! bodies' velocities. Two that push no body in common cannot tell which of them went first. So each
 //! contact is given a stage, the first after those of the earlier contacts that push one of its
-//! bodies, and the contacts of a stage are solved side by side. The order comes from the world alone,
-//! and what it gives is what the plain order gives.
+//! bodies, and the contacts of a stage are solved side by side, by as many threads as there are. The
+//! order comes from the world alone, and what it gives is what the plain order gives.
 #![expect(
     clippy::inline_always,
     reason = "what works on registers must not be called, or they go through memory"
@@ -12,7 +12,10 @@
 
 use std::ops::{Add, Mul, Range, Sub};
 
-use thrum_core::profile::{Four, Mask, Number as N};
+use thrum_core::{
+    profile::{Four, Mask, Number as N},
+    sim::{Apart, Crew},
+};
 use thrum_sim3d::Vector3;
 
 use super::solver::{Constraint, Motion, PUSH_OUT, Point, Rates, Row, Soft, four as beside};
@@ -108,6 +111,10 @@ impl Mul<Four> for Three {
     }
 }
 
+/// How many batches one thread takes at a time. A stage of fewer than twice as many is solved by the
+/// thread that has it.
+const TOGETHER: usize = 6;
+
 /// How fast the bodies on one side of four contacts go, with what lies beside that in a [`Motion`].
 #[derive(Clone, Copy)]
 struct Going {
@@ -127,9 +134,21 @@ impl Side {
         self.0.map(|rank| &motions[rank as usize])
     }
 
+    /// What each body has now, while other batches of the stage are solved.
     #[inline(always)]
-    fn going(&self, motions: &[Motion]) -> Going {
-        let four = self.each(motions).map(Motion::velocities);
+    fn each_now<T>(&self, motions: &Apart<'_, Motion>, read: impl Fn(&Motion) -> T) -> [T; 4] {
+        self.0.map(|rank| {
+            // SAFETY: a batch changes only the bodies that its contacts push. No other batch of its stage
+            // has a contact that pushes one of them, and what nothing pushes nobody changes.
+            #[expect(unsafe_code, reason = "read a body while other batches change others")]
+            let motion = unsafe { motions.item(rank as usize) };
+            read(motion)
+        })
+    }
+
+    #[inline(always)]
+    fn going(&self, motions: &Apart<'_, Motion>) -> Going {
+        let four = self.each_now(motions, Motion::velocities);
         let (linear, inverse_mass) = Three::beside(four.map(|[linear, _]| linear));
         let (angular, beside) = Three::beside(four.map(|[_, angular]| angular));
         Going {
@@ -142,7 +161,7 @@ impl Side {
 
     /// Give the bodies that contacts push their velocities.
     #[inline(always)]
-    fn write(&self, pushed: [bool; 4], going: &Going, motions: &mut [Motion]) {
+    fn write(&self, pushed: [bool; 4], going: &Going, motions: &Apart<'_, Motion>) {
         let Going {
             linear,
             inverse_mass,
@@ -153,7 +172,12 @@ impl Side {
         let angular = Four::turned([angular.x, angular.y, angular.z, *beside]);
         for lane in 0..4 {
             if pushed[lane] {
-                motions[self.0[lane] as usize].set_velocities([linear[lane], angular[lane]]);
+                let rank = self.0[lane] as usize;
+                // SAFETY: this batch pushes the body. Any contact of a body that can be pushed pushes it,
+                // so no other batch of the stage has one with it.
+                #[expect(unsafe_code, reason = "change one body among others")]
+                let motion = unsafe { motions.item_mut(rank) };
+                motion.set_velocities([linear[lane], angular[lane]]);
             }
         }
     }
@@ -161,8 +185,8 @@ impl Side {
     /// How far the bodies have moved, and where points held in their own axes have come to from
     /// their middles.
     #[inline(always)]
-    fn poses(&self, motions: &[Motion]) -> (Three, Pose) {
-        let four = self.each(motions).map(Motion::pose);
+    fn poses(&self, motions: &Apart<'_, Motion>) -> (Three, Pose) {
+        let four = self.each_now(motions, Motion::pose);
         let (moved, _) = Three::beside(four.map(|[moved, _]| moved));
         let [w, x, y, z] = Four::turned(four.map(|[_, turn]| turn));
         let axis = Three { x, y, z };
@@ -382,7 +406,7 @@ impl Batch {
     }
 
     #[inline(always)]
-    fn write(&self, going: &[Going; 2], motions: &mut [Motion]) {
+    fn write(&self, going: &[Going; 2], motions: &Apart<'_, Motion>) {
         for ((side, pushed), going) in self.sides.iter().zip(self.is_pushed).zip(going) {
             if pushed.contains(&true) {
                 side.write(pushed, going, motions);
@@ -390,7 +414,7 @@ impl Batch {
         }
     }
 
-    fn warm_start<const ALIKE: bool>(&self, motions: &mut [Motion]) {
+    fn warm_start<const ALIKE: bool>(&self, motions: &Apart<'_, Motion>) {
         let mut going = self.sides.map(|side| side.going(motions));
         for point in &self.points[..self.count] {
             for ((&axis, row), &push) in self.axes.iter().zip(&point.rows).zip(&point.pushes) {
@@ -403,7 +427,7 @@ impl Batch {
     /// The velocity that closes the gap at each point or parts its overlap, and how softly: what
     /// to add to the speed, and what to scale the change and the push so far with.
     #[inline(always)]
-    fn aims(&self, motions: &[Motion], rates: &Rates, bias: bool) -> [[Four; 3]; 4] {
+    fn aims(&self, motions: &Apart<'_, Motion>, rates: &Rates, bias: bool) -> [[Four; 3]; 4] {
         let one = Four::all(N::ONE);
         let mut aims = [[Four::ZERO, one, Four::ZERO]; 4];
         let [(moved, first), (moved_second, second)] = self.sides.map(|side| side.poses(motions));
@@ -432,7 +456,7 @@ impl Batch {
     /// the next, so a box on several points does not lean toward the first.
     fn solve<const ALIKE: bool>(
         &mut self,
-        motions: &mut [Motion],
+        motions: &Apart<'_, Motion>,
         rates: &Rates,
         bias: bool,
         reverse: bool,
@@ -555,6 +579,8 @@ pub(super) struct Wide {
     batches: Vec<Batch>,
     /// The batches of each stage.
     stages: Vec<Range<usize>>,
+    /// The contacts of each of this tick's batches, among the sorted ones.
+    fours: Vec<Range<usize>>,
     /// Where each contact is: its batch and its place in that.
     places: Vec<(u32, u8)>,
     /// The last stage that pushes each body, by rank, counted from one.
@@ -567,34 +593,43 @@ pub(super) struct Wide {
 
 impl Wide {
     /// Take the contacts of a tick, in the order in which they are to be solved.
-    pub(super) fn fill(&mut self, constraints: &[Constraint], motions: &[Motion], rates: &Rates) {
+    pub(super) fn fill(
+        &mut self,
+        crew: &Crew,
+        constraints: &[Constraint],
+        motions: &[Motion],
+        rates: &Rates,
+    ) {
         self.sort(constraints, motions);
         self.stages.clear();
+        self.fours.clear();
         self.places.clear();
         self.places.resize(constraints.len(), (0, 0));
-        let mut count = 0;
         for stage in self.starts.windows(5).step_by(4) {
-            let first = count;
-            let contacts = &self.sorted[stage[0] as usize..stage[4] as usize];
-            for four in contacts.chunks(4) {
-                if count == self.batches.len() {
-                    self.batches.push(Batch::default());
-                }
-                let place = u32::try_from(count).expect("batches fit u32");
-                for (lane, &contact) in (0..).zip(four) {
+            let first = self.fours.len();
+            let contacts = stage[0] as usize..stage[4] as usize;
+            for from in contacts.clone().step_by(4) {
+                let four = from..contacts.end.min(from + 4);
+                let place = u32::try_from(self.fours.len()).expect("batches fit u32");
+                for (lane, &contact) in (0..).zip(&self.sorted[four.clone()]) {
                     self.places[contact as usize] = (place, lane);
                 }
-                let softs = [rates.moving, rates.fixed];
-                self.batches[count].fill(four, constraints, motions, softs);
-                count += 1;
+                self.fours.push(four);
             }
-            self.stages.push(first..count);
+            self.stages.push(first..self.fours.len());
         }
-    }
-
-    /// The batches of this tick.
-    fn count(&self) -> usize {
-        self.stages.last().map_or(0, |stage| stage.end)
+        let count = self.fours.len();
+        if self.batches.len() < count {
+            self.batches.resize_with(count, Batch::default);
+        }
+        debug_assert!(self.stages_are_apart(constraints, motions));
+        let softs = [rates.moving, rates.fixed];
+        let (fours, sorted) = (&self.fours, &self.sorted);
+        crew.each_mut(&mut self.batches[..count], TOGETHER, |first, batches| {
+            for (batch, four) in batches.iter_mut().zip(&fours[first..]) {
+                batch.fill(&sorted[four.clone()], constraints, motions, softs);
+            }
+        });
     }
 
     /// Give each contact its stage, and sort them by it, those with the most points first.
@@ -641,31 +676,62 @@ impl Wide {
         }
     }
 
-    pub(super) fn warm_start(&self, motions: &mut [Motion]) {
-        for batch in &self.batches[..self.count()] {
+    /// Whether no two contacts of a stage push one body, which lets several threads solve a stage.
+    fn stages_are_apart(&self, constraints: &[Constraint], motions: &[Motion]) -> bool {
+        self.stages.iter().all(|stage| {
+            let contacts = self.fours[stage.clone()].iter().cloned().flatten();
+            let ranks = contacts.map(|at| constraints[self.sorted[at] as usize].ranks());
+            let mut pushed: Vec<_> = ranks.flat_map(|(a, b)| [a, b]).collect();
+            pushed.retain(|&rank| motions[rank].is_pushed());
+            pushed.sort_unstable();
+            pushed.windows(2).all(|two| two[0] != two[1])
+        })
+    }
+
+    /// Run every batch once, stage after stage.
+    fn each_batch(
+        &mut self,
+        crew: &Crew,
+        motions: &mut [Motion],
+        run: impl Fn(&mut Batch, &Apart<'_, Motion>) + Sync,
+    ) {
+        let motions = Apart::new(motions);
+        let run = |batches: &mut [Batch]| batches.iter_mut().for_each(|batch| run(batch, &motions));
+        for stage in &self.stages {
+            let batches = &mut self.batches[stage.clone()];
+            if batches.len() < 2 * TOGETHER {
+                run(batches);
+            } else {
+                crew.each_mut(batches, TOGETHER, |_, batches| run(batches));
+            }
+        }
+    }
+
+    pub(super) fn warm_start(&mut self, crew: &Crew, motions: &mut [Motion]) {
+        self.each_batch(crew, motions, |batch, motions| {
             if batch.alike {
                 batch.warm_start::<true>(motions);
             } else {
                 batch.warm_start::<false>(motions);
             }
-        }
+        });
     }
 
     pub(super) fn solve(
         &mut self,
+        crew: &Crew,
         motions: &mut [Motion],
         rates: &Rates,
         bias: bool,
         reverse: bool,
     ) {
-        let count = self.count();
-        for batch in &mut self.batches[..count] {
+        self.each_batch(crew, motions, |batch, motions| {
             if batch.alike {
                 batch.solve::<true>(motions, rates, bias, reverse);
             } else {
                 batch.solve::<false>(motions, rates, bias, reverse);
             }
-        }
+        });
     }
 
     /// How hard a point of a contact presses now.
@@ -677,8 +743,7 @@ impl Wide {
     /// Write the rows of every contact of a joined body again, for how its bodies now resist turning.
     /// `joined` says which bodies are, by rank.
     pub(super) fn brace(&mut self, joined: &[bool], motions: &[Motion]) {
-        let count = self.count();
-        for batch in &mut self.batches[..count] {
+        for batch in &mut self.batches[..self.fours.len()] {
             let mut ranks = batch.sides.iter().flat_map(|side| side.0);
             if ranks.any(|rank| joined[rank as usize]) {
                 batch.weigh(motions);
@@ -686,16 +751,27 @@ impl Wide {
         }
     }
 
-    /// Bounce those that bounce, in their order, and give every contact what its points did.
-    pub(super) fn finish(&self, constraints: &mut [Constraint], motions: &mut [Motion]) {
-        for (contact, &(batch, lane)) in constraints.iter_mut().zip(&self.places) {
-            let (batch, lane) = (&self.batches[batch as usize], usize::from(lane));
-            for (point, wide) in contact.points_mut().iter_mut().zip(&batch.points) {
-                let [normal, first, second] = wide.pushes.map(|push| push.parts()[lane]);
-                point.normal_impulse = normal;
-                point.tangent_impulse = [first, second];
-                point.total_impulse = wide.total.parts()[lane];
+    /// Give every contact what its points did, and bounce those that bounce, in their order.
+    pub(super) fn finish(
+        &self,
+        crew: &Crew,
+        constraints: &mut [Constraint],
+        motions: &mut [Motion],
+    ) {
+        let places = &self.places;
+        crew.each_mut(constraints, 16 * TOGETHER, |first, constraints| {
+            for (contact, &(batch, lane)) in constraints.iter_mut().zip(&places[first..]) {
+                let (batch, lane) = (&self.batches[batch as usize], usize::from(lane));
+                for (point, wide) in contact.points_mut().iter_mut().zip(&batch.points) {
+                    let [normal, first, second] = wide.pushes.map(|push| push.parts()[lane]);
+                    point.normal_impulse = normal;
+                    point.tangent_impulse = [first, second];
+                    point.total_impulse = wide.total.parts()[lane];
+                }
             }
+        });
+        for (contact, &(batch, lane)) in constraints.iter_mut().zip(places) {
+            let (batch, lane) = (&self.batches[batch as usize], usize::from(lane));
             contact.bounce(motions, |point| {
                 (
                     batch.points[point].most.parts()[lane],

@@ -24,6 +24,7 @@ use std::{fmt, ops::Range};
 use thrum_core::{
     StableId,
     profile::{Number as N, StateEncode},
+    sim::{Crew, Executor},
 };
 use thrum_sim3d::{Collider, ColliderIndex, FixedLevel, PartSlot, PlacedPart, Vector3, overlap};
 
@@ -52,6 +53,9 @@ use crate::{
 const SLOP: N = N::literal(0.005);
 /// Gap within which a pair keeps contact points before either moves.
 const SPECULATIVE: N = N::literal(0.02);
+
+/// The fewest bodies that are awake for a step to have others help with it.
+const CROWD: usize = 64;
 
 /// Settings for one physics tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -352,6 +356,10 @@ pub struct BodyStep {
     /// Ranks of a sensor and what it may overlap, the lesser first.
     sensor_pairs: Vec<(usize, usize)>,
     near: Vec<Surface>,
+    /// What each share of the work found, before it is put in order.
+    shares: Vec<Share>,
+    /// The contacts of every share: the key, the share, and the place in it.
+    found: Vec<(ContactKey, usize, usize)>,
     constraints: Vec<Constraint>,
     wide: Wide,
     motions: Vec<Motion>,
@@ -368,6 +376,30 @@ pub struct BodyStep {
     pending_events: Vec<ContactEvent>,
     stats: StepStats,
     watch: Option<fn(Phase)>,
+    executor: Executor,
+}
+
+/// What one share of a phase finds, and its scratch.
+#[derive(Default)]
+struct Share {
+    pairs: Vec<(usize, usize)>,
+    supports: Vec<(usize, usize)>,
+    sensor_pairs: Vec<(usize, usize)>,
+    near: Vec<Surface>,
+    constraints: Vec<Constraint>,
+    /// Pairs tested.
+    tests: usize,
+}
+
+impl Share {
+    fn clear(&mut self) {
+        self.pairs.clear();
+        self.supports.clear();
+        self.sensor_pairs.clear();
+        self.near.clear();
+        self.constraints.clear();
+        self.tests = 0;
+    }
 }
 
 /// Every body's parts where they stand, as the index holds them.
@@ -386,6 +418,36 @@ impl BodyStep {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Have others help with the steps from here on. Whoever helps, and however many, a step gives the
+    /// same bits: what is found is put in an order that identities give, and contacts are solved side
+    /// by side only where neither can tell which came first.
+    pub fn spread(&mut self, over: Executor) {
+        self.executor = over;
+    }
+
+    /// Share out a phase of the work, and leave in `shares` what each share found.
+    fn share_out(
+        &mut self,
+        crew: &Crew,
+        count: usize,
+        run: impl Fn(&Self, usize, &mut Share) + Sync,
+    ) {
+        let mut shares = std::mem::take(&mut self.shares);
+        if shares.len() < count {
+            shares.resize_with(count, Share::default);
+        }
+        // Those past the last must not keep what an earlier phase found.
+        shares[count..].iter_mut().for_each(Share::clear);
+        crew.each_mut(&mut shares[..count], 1, |at, share| {
+            let [share] = share else {
+                unreachable!("a share at a time")
+            };
+            share.clear();
+            run(self, at, share);
+        });
+        self.shares = shares;
     }
 
     /// Be told as each phase of a step ends, for whoever keeps a clock. A step has none of its own.
@@ -626,13 +688,38 @@ impl BodyStep {
             self.keep_surroundings(contacts);
             return Ok(());
         }
+        let awake = self.waves.iter().filter(|&&wave| wave != 0).count();
+        let executor = if awake < CROWD {
+            Executor::serial()
+        } else {
+            self.executor
+        };
+        executor
+            .with_crew(|crew| self.advance(crew, tick, settings, world, level, contacts, events))
+    }
 
+    /// Advance the bodies that are awake, and what they wake.
+    fn advance(
+        &mut self,
+        crew: &Crew,
+        tick: u64,
+        settings: &Settings,
+        world: Joined<'_>,
+        level: Option<LevelInput<'_>>,
+        contacts: &mut Contacts,
+        events: &mut Vec<ContactEvent>,
+    ) -> Result<(), StepError> {
+        let Joined {
+            bodies,
+            joints,
+            cars,
+        } = world;
         self.measure_travel(settings, bodies);
         self.pairs.clear();
         self.supports.clear();
         self.sensor_pairs.clear();
-        self.find_pairs(bodies, 1);
-        self.wake_struck(settings, bodies, cars);
+        self.find_pairs(crew, bodies, 1);
+        self.wake_struck(crew, settings, bodies, cars);
         self.start_motions(bodies);
         self.ended(Phase::Pairs);
         let rates = Rates::new(settings);
@@ -644,7 +731,7 @@ impl BodyStep {
             bodies,
             level,
         };
-        self.find_contacts(&given, contacts)?;
+        self.find_contacts(crew, &given, contacts)?;
         self.ride(settings, bodies);
         self.ended(Phase::Touch);
         let (order, waves) = (&self.order, &self.waves);
@@ -653,6 +740,7 @@ impl BodyStep {
             .map(|rank| (rank, &bodies[order[rank]].body))
             .filter(|(_, body)| body.kind() != BodyKind::Static);
         solve(
+            crew,
             settings,
             &rates,
             &movers,
@@ -663,7 +751,7 @@ impl BodyStep {
         );
         self.ended(Phase::Solve);
         self.hold_carried(bodies);
-        self.hold_hearts(&given);
+        self.hold_hearts(crew, &given);
         self.ended(Phase::Hold);
         self.read_joints(settings, bodies, joints);
         self.read_cars(settings);

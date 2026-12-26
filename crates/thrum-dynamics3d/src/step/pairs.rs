@@ -1,13 +1,15 @@
 //! Which shapes come close enough to touch this tick.
-use thrum_core::profile::Number as N;
+use thrum_core::{profile::Number as N, sim::Crew};
 use thrum_sim3d::Vector3;
 
-use super::{BodyEntry, BodyStep, SPECULATIVE, Settings, fast::travel};
+use super::{BodyEntry, BodyStep, SPECULATIVE, Settings, Share, fast::travel};
 use crate::{BodyKind, limbs::kin};
 
 /// How much further than was thought a body may go before its pairs are looked for again. Two
 /// bodies that both go this much further are still within the gap that every search allows.
 const FURTHER: N = N::literal(0.01);
+/// How many bodies look for their pairs in one share of the work.
+const LOOKING: usize = 32;
 
 impl BodyStep {
     /// How far any point of each body can travel this tick, if nothing strikes it.
@@ -33,25 +35,25 @@ impl BodyStep {
     /// Two bodies can meet when the gap between them is within both their travels. The one that
     /// travels further finds the pair alone, so it looks past its own travel by the most that
     /// any other body going no further covers. Nobody looks further for a fast body's sake.
-    pub(super) fn find_pairs(&mut self, bodies: &[BodyEntry], wave: u8) {
+    pub(super) fn find_pairs(&mut self, crew: &Crew, bodies: &[BodyEntry], wave: u8) {
         let next = self.second_travel();
-        for rank in 0..self.order.len() {
-            if self.waves[rank] != wave {
-                continue;
+        self.look(crew, |step, rank, share| {
+            if step.waves[rank] != wave {
+                return;
             }
-            let body = &bodies[self.order[rank]].body;
-            let travel = self.margins[rank];
+            let body = &bodies[step.order[rank]].body;
+            let travel = step.margins[rank];
             let widen = travel + travel.min(next) + SPECULATIVE;
             let widen = Vector3::new(widen, widen, widen);
-            for slot in self.part_range(rank) {
-                let (min, max) = self.placement.colliders[slot].shape.bounds();
-                self.index.visit_bounds(min - widen, max + widen, |found| {
-                    let other = self.placement.slot_ranks[found as usize];
-                    let finds = match self.waves[other] {
+            for slot in step.part_range(rank) {
+                let (min, max) = step.placement.colliders[slot].shape.bounds();
+                step.index.visit_bounds(min - widen, max + widen, |found| {
+                    let other = step.placement.slot_ranks[found as usize];
+                    let finds = match step.waves[other] {
                         0 => true,
                         other_wave if other_wave == wave => {
-                            travel > self.margins[other]
-                                || (travel == self.margins[other] && rank < other)
+                            travel > step.margins[other]
+                                || (travel == step.margins[other] && rank < other)
                         }
                         // It looked before this body woke, and found it.
                         _ => false,
@@ -59,22 +61,21 @@ impl BodyStep {
                     if other == rank || !finds {
                         return;
                     }
-                    if kin(self.ids[rank], self.ids[other]) {
+                    if kin(step.ids[rank], step.ids[other]) {
                         return;
                     }
-                    let other_body = &bodies[self.order[other]].body;
+                    let other_body = &bodies[step.order[other]].body;
                     let kinds = [body.kind(), other_body.kind()];
                     if body.sensor || other_body.sensor {
                         if kinds != [BodyKind::Static; 2] {
-                            self.sensor_pairs.push((rank.min(other), rank.max(other)));
+                            share.sensor_pairs.push((rank.min(other), rank.max(other)));
                         }
                     } else {
-                        let slots = [slot, found as usize];
-                        add_pair(&mut self.pairs, &mut self.supports, slots, kinds);
+                        share.add_pair([slot, found as usize], kinds);
                     }
                 });
             }
-        }
+        });
         self.pairs.sort_unstable();
         self.supports.sort_unstable();
         self.sensor_pairs.sort_unstable();
@@ -84,7 +85,7 @@ impl BodyStep {
 
     /// Find the pairs that a blow or a push in the middle of the tick brought within reach, which
     /// nothing about its start foretold. Leaves in the margins how far each body went.
-    pub(super) fn find_missed(&mut self, bodies: &[BodyEntry]) {
+    pub(super) fn find_missed(&mut self, crew: &Crew, bodies: &[BodyEntry]) {
         self.further.clear();
         for (rank, &index) in self.order.iter().enumerate() {
             let body = &bodies[index].body;
@@ -100,39 +101,54 @@ impl BodyStep {
             return;
         }
         let next = self.second_travel();
-        for rank in 0..self.order.len() {
-            let travel = self.margins[rank];
+        self.look(crew, |step, rank, share| {
+            let travel = step.margins[rank];
             let widen = travel + travel.min(next);
             if widen <= N::ZERO {
-                continue;
+                return;
             }
-            let body = &bodies[self.order[rank]].body;
+            let body = &bodies[step.order[rank]].body;
             let widen = Vector3::new(widen, widen, widen);
-            for slot in self.part_range(rank) {
-                let (min, max) = self.placement.colliders[slot].shape.bounds();
-                self.index.visit_bounds(min - widen, max + widen, |found| {
-                    let other = self.placement.slot_ranks[found as usize];
-                    let finds = travel > self.margins[other]
-                        || (travel == self.margins[other] && rank < other);
-                    let other_body = &bodies[self.order[other]].body;
+            for slot in step.part_range(rank) {
+                let (min, max) = step.placement.colliders[slot].shape.bounds();
+                step.index.visit_bounds(min - widen, max + widen, |found| {
+                    let other = step.placement.slot_ranks[found as usize];
+                    let finds = travel > step.margins[other]
+                        || (travel == step.margins[other] && rank < other);
+                    let other_body = &bodies[step.order[other]].body;
                     if other != rank
                         && finds
-                        && (self.further[rank] || self.further[other])
+                        && (step.further[rank] || step.further[other])
                         && !(body.sensor || other_body.sensor)
-                        && !kin(self.ids[rank], self.ids[other])
+                        && !kin(step.ids[rank], step.ids[other])
                     {
                         let kinds = [body.kind(), other_body.kind()];
-                        let slots = [slot, found as usize];
-                        add_pair(&mut self.pairs, &mut self.supports, slots, kinds);
+                        share.add_pair([slot, found as usize], kinds);
                     }
                 });
             }
-        }
+        });
         for found in [&mut self.pairs, &mut self.supports] {
             found.sort_unstable();
             found.dedup();
         }
         self.drop_joined();
+    }
+
+    /// Let every body, by rank, look for its pairs, and add what they find to those there are, in no
+    /// order that counts.
+    fn look(&mut self, crew: &Crew, find: impl Fn(&Self, usize, &mut Share) + Sync) {
+        let count = self.order.len();
+        self.share_out(crew, count.div_ceil(LOOKING), |step, at, share| {
+            for rank in at * LOOKING..count.min((at + 1) * LOOKING) {
+                find(step, rank, share);
+            }
+        });
+        for share in &mut self.shares {
+            self.pairs.append(&mut share.pairs);
+            self.supports.append(&mut share.supports);
+            self.sensor_pairs.append(&mut share.sensor_pairs);
+        }
     }
 
     /// The most that any body but the one that travels furthest covers.
@@ -146,17 +162,16 @@ impl BodyStep {
     }
 }
 
-/// Keep a pair of parts, each with the kind of its body, if a contact between them moves either.
-fn add_pair(
-    pairs: &mut Vec<(usize, usize)>,
-    supports: &mut Vec<(usize, usize)>,
-    [slot, found]: [usize; 2],
-    kinds: [BodyKind; 2],
-) {
-    match kinds {
-        [BodyKind::Dynamic, BodyKind::Dynamic] => pairs.push((slot.min(found), slot.max(found))),
-        [BodyKind::Dynamic, _] => supports.push((slot, found)),
-        [_, BodyKind::Dynamic] => supports.push((found, slot)),
-        _ => {}
+impl Share {
+    /// Keep a pair of parts, each with the kind of its body, if a contact between them moves either.
+    fn add_pair(&mut self, [slot, found]: [usize; 2], kinds: [BodyKind; 2]) {
+        match kinds {
+            [BodyKind::Dynamic, BodyKind::Dynamic] => {
+                self.pairs.push((slot.min(found), slot.max(found)));
+            }
+            [BodyKind::Dynamic, _] => self.supports.push((slot, found)),
+            [_, BodyKind::Dynamic] => self.supports.push((found, slot)),
+            _ => {}
+        }
     }
 }

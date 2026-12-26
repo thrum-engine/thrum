@@ -134,16 +134,20 @@ fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
     let (mut lane, _controls) = WorldLane::start(task, 1, origin, || {}).expect("world lane");
     steps.send(Step::Publish(true)).expect("publication");
     poll_until(&mut lane, origin, 1);
-    let mut rows = vec![0_u8; 4096];
-    crate::sim::runtime::scoped_workers::run(&mut rows, |row| *row += 1);
+    crate::sim::Executor::of(2).with_crew(|_| ());
 
-    let hooked = HOOKED.lock().expect("hooked").clone();
+    // Nobody waits for a helper, so it may come after all is done.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut hooked = Vec::new();
+    while !hooked
+        .iter()
+        .any(|name: &String| name.starts_with("thrum helper"))
+    {
+        assert!(Instant::now() < deadline, "{hooked:?}");
+        hooked.clone_from(&HOOKED.lock().expect("hooked"));
+    }
     assert!(
         hooked.iter().any(|name| name == "thrum-world"),
-        "{hooked:?}"
-    );
-    assert!(
-        hooked.iter().any(|name| name.starts_with("thrum query")),
         "{hooked:?}"
     );
     drop(steps);

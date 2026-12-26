@@ -20,6 +20,7 @@ use thrum_core::{
         Digest, Number as N, StateBytes, StateDecode, StateEncode, StateReader, Vector,
         normalize_turn, rotate_vector,
     },
+    sim::Executor,
 };
 use thrum_dynamics3d::{
     Body, BodyEntry, BodyShape, BodyStep, Car, CarEntry, ContactEvent, Contacts, FixedLevel,
@@ -185,7 +186,9 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(scene: Scene, level: &'a FixedLevel, world: World) -> Self {
+    fn new(scene: Scene, level: &'a FixedLevel, world: World, executor: Executor) -> Self {
+        let mut step = BodyStep::new();
+        step.spread(executor);
         Self {
             scene,
             level,
@@ -198,16 +201,16 @@ impl<'a> Run<'a> {
                 },
                 ..Settings::default()
             },
-            step: BodyStep::new(),
+            step,
             events: Vec::new(),
             world,
         }
     }
 
-    fn from_start(scene: Scene, level: &'a FixedLevel) -> Self {
+    fn from_start(scene: Scene, level: &'a FixedLevel, executor: Executor) -> Self {
         let mut world = World::default();
         (scene.build)(&mut world);
-        Self::new(scene, level, world)
+        Self::new(scene, level, world, executor)
     }
 
     fn advance(&mut self, tick: u32) {
@@ -247,6 +250,14 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Who runs a scene's steps: so many hands, or `shuffled`, one hand that takes shares in any order.
+fn executor(hands: &str) -> Executor {
+    if hands == "shuffled" {
+        return Executor::shuffled(1);
+    }
+    Executor::of(hands.parse().expect("how many hands, or `shuffled`"))
+}
+
 fn scene(name: &str) -> Scene {
     *SCENES
         .iter()
@@ -254,16 +265,16 @@ fn scene(name: &str) -> Scene {
         .unwrap_or_else(|| panic!("no scene is called {name}"))
 }
 
-/// Run a scene for 600 ticks and emit one digest row a tick.
+/// Run a scene for 600 ticks with so many hands, or `shuffled`, and emit one digest row a tick.
 ///
 /// # Panics
 /// If there is no such scene, a step fails, the scene does not hold, or a rewind or a restored
 /// save parts from the straight run.
 #[must_use]
-pub fn run_scene_digests(name: &str) -> String {
-    let scene = scene(name);
+pub fn run_scene_digests(name: &str, hands: &str) -> String {
+    let (scene, executor) = (scene(name), executor(hands));
     let level = (scene.level)();
-    let mut run = Run::from_start(scene, &level);
+    let mut run = Run::from_start(scene, &level, executor);
     let (mut digests, mut saves) = (Vec::new(), Vec::new());
     let (mut awake, mut slept) = (0, 0);
     for tick in 1..=TICKS {
@@ -276,7 +287,7 @@ pub fn run_scene_digests(name: &str) -> String {
         slept += run.step.stats().slept;
     }
     for (from, save) in &saves {
-        let mut again = Run::new(scene, &level, run.world.restored(save));
+        let mut again = Run::new(scene, &level, run.world.restored(save), executor);
         for tick in *from..=TICKS {
             let want = digests[(tick - 1) as usize];
             assert_eq!(again.tick(tick), want, "{name} from {from}: tick {tick}");
@@ -328,13 +339,13 @@ fn middle(times: &mut [f64]) -> f64 {
 }
 
 /// Each tick keeps its fastest run of several, and the row says the middle and the worst of those.
-fn measure(scene: Scene) -> Value {
+fn measure(scene: Scene, executor: Executor) -> Value {
     let level = (scene.level)();
     let mut fastest = vec![(f64::MAX, [0.0; Phase::ALL.len()]); TICKS as usize];
     let mut counts = [0; 4];
     let (mut bodies, mut joints, mut cars) = (0, 0, 0);
     for _ in 0..REPEATS {
-        let mut run = Run::from_start(scene, &level);
+        let mut run = Run::from_start(scene, &level, executor);
         run.step.watch(phase_ended);
         counts = [0; 4];
         for (tick, fastest) in (1..).zip(&mut fastest) {
@@ -398,13 +409,13 @@ fn measure(scene: Scene) -> Value {
     })
 }
 
-/// What a tick of a scene costs.
+/// What a tick of a scene costs with so many hands.
 ///
 /// # Panics
 /// If there is no such scene, a step fails or the JSON serialization fails.
 #[must_use]
-pub fn run_scene_costs(name: &str) -> String {
-    serde_json::to_string(&[measure(scene(name))]).expect("serialize cost rows")
+pub fn run_scene_costs(name: &str, hands: &str) -> String {
+    serde_json::to_string(&[measure(scene(name), executor(hands))]).expect("serialize cost rows")
 }
 
 fn n(x: f32) -> N {

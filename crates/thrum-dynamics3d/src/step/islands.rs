@@ -3,7 +3,7 @@
 //! An island is a set of dynamic bodies joined through their contacts, their joints and the wheels
 //! that stand on them. Static and kinematic bodies, level pieces and sensors join nothing, so two
 //! stacks on one floor are two islands.
-use thrum_core::profile::Number as N;
+use thrum_core::{profile::Number as N, sim::Crew};
 use thrum_sim3d::{Vector3, contact_manifold};
 
 use super::{BodyEntry, BodyStep, Joined, LevelInput, Pieces, SPECULATIVE, Settings, StepError};
@@ -230,6 +230,7 @@ impl BodyStep {
     /// Wake each sleeping island that a moving body reaches this tick, and find its own pairs.
     pub(super) fn wake_struck(
         &mut self,
+        crew: &Crew,
         settings: &Settings,
         bodies: &[BodyEntry],
         cars: &[CarEntry],
@@ -255,7 +256,7 @@ impl BodyStep {
         }
         if !struck.is_empty() {
             self.wake_islands(&struck, 2);
-            self.find_pairs(bodies, 2);
+            self.find_pairs(crew, bodies, 2);
         }
         self.stirred = struck;
         // What was only near a sleeper that stays asleep has nothing to solve.

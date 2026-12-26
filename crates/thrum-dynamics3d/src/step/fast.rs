@@ -10,7 +10,7 @@
 //! the speed that a blow gives it in the middle of the tick. So after the solve the way that each
 //! body really went is looked at again, and one stops where the middle of a part would go through
 //! something. If that something moved, the body is carried along on the side it came from.
-use thrum_core::profile::Number as N;
+use thrum_core::{profile::Number as N, sim::Crew};
 use thrum_sim3d::{ContactManifold, Shape, SweepGap, Vector3, contact_manifold, ray, sweep};
 
 use super::{
@@ -198,7 +198,7 @@ struct Stop {
 
 impl BodyStep {
     /// Stop each body where the middle of one of its parts would go through something.
-    pub(super) fn hold_hearts(&mut self, given: &Given<'_>) {
+    pub(super) fn hold_hearts(&mut self, crew: &Crew, given: &Given<'_>) {
         self.hearts.clear();
         self.hearts.extend(
             self.placement
@@ -209,7 +209,7 @@ impl BodyStep {
         self.note_sunk();
         for _ in 0..HOLDS {
             // A body that was carried along in the last pass may have met others.
-            self.find_missed(given.bodies);
+            self.find_missed(crew, given.bodies);
             // What moves for certain comes before what stands, so a body pressed between the two
             // stays in front of what stands.
             self.supports.sort_unstable_by_key(|&(part, support)| {

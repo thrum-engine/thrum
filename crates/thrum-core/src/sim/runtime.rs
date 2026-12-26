@@ -20,8 +20,8 @@ use std::{
     },
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) mod scoped_workers;
+pub(super) mod crew;
+pub use crew::{Apart, Crew};
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 
@@ -134,14 +134,81 @@ pub enum PublicationMode {
 #[derive(Clone, Copy, Debug)]
 pub struct Executor {
     mode: ExecutionMode,
+    hands: Hands,
+}
+
+/// Who is in a crew.
+#[derive(Clone, Copy, Debug)]
+enum Hands {
+    /// As many as the engine has found worth calling, or the caller alone if the mode is serial.
+    Usual,
+    /// So many.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "a page has one, however many are asked for")
+    )]
+    Count(usize),
+    /// The caller alone, who takes shares in an order drawn with this seed.
+    Shuffled(u32),
+}
+
+impl Default for Executor {
+    fn default() -> Self {
+        Self::serial()
+    }
 }
 
 impl Executor {
     /// Caller-only dispatch, for game work below its measured crossover.
     pub fn serial() -> Self {
+        Self::in_mode(ExecutionMode::Serial)
+    }
+
+    fn in_mode(mode: ExecutionMode) -> Self {
+        Self {
+            mode,
+            hands: Hands::Usual,
+        }
+    }
+
+    /// Dispatch whose crews have so many hands, the caller's among them. For measuring what each
+    /// brings, and for a test that none changes an answer.
+    pub fn of(hands: usize) -> Self {
+        let mode = if hands < 2 {
+            ExecutionMode::Serial
+        } else {
+            ExecutionMode::RayonForced
+        };
+        Self {
+            mode,
+            hands: Hands::Count(hands),
+        }
+    }
+
+    /// Caller-only dispatch whose crews take the shares of any work in an order drawn anew each time.
+    /// Work whose answer changes under it would change with the threads that happen to be free.
+    pub fn shuffled(seed: u32) -> Self {
         Self {
             mode: ExecutionMode::Serial,
+            hands: Hands::Shuffled(seed),
         }
+    }
+
+    /// Have a crew at hand while `work` runs: for work of many small stages, where calling helpers
+    /// for each would take longer than the stage. A page has only the caller.
+    pub fn with_crew<R>(self, work: impl FnOnce(&Crew) -> R) -> R {
+        if let Hands::Shuffled(seed) = self.hands {
+            return work(&Crew::shuffled(seed));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.mode != ExecutionMode::Serial {
+            let helpers = match self.hands {
+                Hands::Count(hands) => hands - 1,
+                _ => crew::usual_helpers(),
+            };
+            return crew::gather(helpers, work);
+        }
+        work(&Crew::alone())
     }
 
     /// Active dispatch mode.
@@ -166,8 +233,8 @@ impl Executor {
         jobs.iter_mut().for_each(run);
     }
 
-    /// Execute borrowed, independent query rows with reusable native worker
-    /// mailboxes. Small, contended and browser calls run on the caller.
+    /// Execute borrowed, independent query rows with a crew. Small, contended and browser calls run
+    /// on the caller.
     #[cfg_attr(
         target_arch = "wasm32",
         expect(clippy::unused_self, reason = "browser query rows run on the caller")
@@ -175,7 +242,7 @@ impl Executor {
     pub fn for_each_query_row<T: Send>(self, rows: &mut [T], run: impl Fn(&mut T) + Send + Sync) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.mode() != ExecutionMode::Serial {
-            scoped_workers::run(rows, run);
+            crew::each_row(rows, run);
             return;
         }
         rows.iter_mut().for_each(run);
@@ -848,9 +915,7 @@ impl<G: TickGame> GameRuntime<G> {
             timeline: 0,
             revision: 0,
             next_revision: 1,
-            executor: Executor {
-                mode: ExecutionMode::Serial,
-            },
+            executor: Executor::serial(),
             nonce,
             edit_scratch: EditScratch::new(capacity, component_count),
             edits: Vec::new(),
@@ -872,7 +937,7 @@ impl<G: TickGame> GameRuntime<G> {
 
     /// Select serial or native parallel candidate work before the next tick.
     pub fn set_execution_mode(&mut self, mode: ExecutionMode) {
-        self.executor.mode = mode;
+        self.executor = Executor::in_mode(mode);
     }
 
     /// Generation shared by checked handles and pages.

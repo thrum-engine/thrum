@@ -4,7 +4,10 @@
 //! solves each contact as a soft constraint, advances positions and relaxes. Bounce is applied
 //! at the end of the tick. Contacts are solved in the order they are given, four at a time where that
 //! comes to the same (`wide.rs`).
-use thrum_core::profile::{Four, Number as N};
+use thrum_core::{
+    profile::{Four, Number as N},
+    sim::Crew,
+};
 use thrum_sim3d::{ContactManifold, Vector3};
 
 use super::{SLOP, Settings, cars::Cars, joints::Joints, seams::unit, wide::Wide};
@@ -663,6 +666,7 @@ impl BodyState {
 
 /// Advance `movers`, each a body and its rank in `motions`, through one tick.
 pub(super) fn solve<'a>(
+    crew: &Crew,
     settings: &Settings,
     rates: &Rates,
     movers: &(impl Iterator<Item = (usize, &'a Body)> + Clone),
@@ -681,22 +685,22 @@ pub(super) fn solve<'a>(
         }
         if substep == 0 {
             joints.brace(motions, rates, constraints);
-            wide.fill(constraints, motions, rates);
+            wide.fill(crew, constraints, motions, rates);
         }
         joints.start(motions, rates, settings.tick, substep == 0);
-        wide.warm_start(motions);
+        wide.warm_start(crew, motions);
         cars.solve(motions, rates);
-        wide.solve(motions, rates, true, reverse);
+        wide.solve(crew, motions, rates, true, reverse);
         // Joints come after the contacts, or crates on a hinged platform never come to rest.
         joints.solve(motions, rates, (constraints, wide), true);
         for (rank, _) in movers.clone() {
             motions[rank].advance(h);
         }
-        wide.solve(motions, rates, false, reverse);
+        wide.solve(crew, motions, rates, false, reverse);
         joints.solve(motions, rates, (constraints, wide), false);
         joints.add_up(rates);
     }
-    wide.finish(constraints, motions);
+    wide.finish(crew, constraints, motions);
 }
 
 fn advance_velocity(motion: &mut Motion, body: &Body, gravity: Vector3, h: N) {
