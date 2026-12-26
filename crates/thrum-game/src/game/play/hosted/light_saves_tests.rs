@@ -1,0 +1,40 @@
+//! Every light that a game may name at the start, brought into the running game by a save, changed by
+//! one and taken back by one. After each the picture is the one that the saved game starts with.
+#[cfg(target_os = "macos")]
+mod metal;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_changes_the_sky_of_a_running_game_on_metal() -> metal::Outcome {
+    metal::sky()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_brings_and_changes_and_clears_the_weather_of_a_running_game_on_metal() -> metal::Outcome {
+    metal::weather()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_moves_and_clears_the_sea_of_cloud_below_a_running_game_on_metal() -> metal::Outcome {
+    metal::sea_of_cloud()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_changes_what_the_ground_of_a_running_game_is_made_of_on_metal() -> metal::Outcome {
+    metal::ground()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_changes_the_look_of_a_running_game_on_metal() -> metal::Outcome {
+    metal::look()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_changes_the_lighting_of_a_running_2d_game_on_metal() -> metal::Outcome {
+    metal::flat()
+}

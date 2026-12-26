@@ -429,6 +429,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         true
     }
 
+    /// Let nothing give way any more. The picture keeps the scale it had until
+    /// [`Self::set_render_scale`] sets another, and [`Self::govern`] begins again.
+    pub fn stop_governing(&mut self) {
+        self.governor = None;
+    }
+
     /// Feed current platform facts and whether an extent candidate is being prepared or deferred.
     pub fn governor_display(&mut self, mut display: DisplayRecord, preparing: bool) {
         // What is made up between two pictures takes the chip from the next one.

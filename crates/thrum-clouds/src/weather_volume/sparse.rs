@@ -477,8 +477,21 @@ impl Sparse {
         // Fill entering bricks at every held key, and every resident brick at
         // the keys its part writes in this recording.
         let state = self.state();
-        let mut used = vec![[false; KEY_COUNT]; self.levels.len()];
+        let mut used = vec![0; self.levels.len()];
         let mut jobs = Vec::new();
+        // The keys that a part of the lattice holds and those it writes, as bits. A sky has tens of
+        // thousands of bricks in a few parts.
+        let parts = (0..(self.parts[0] * self.parts[1]) as usize).map(|part| {
+            let mut keys = [0_u32; 2];
+            for slot in 0..KEY_COUNT {
+                if let Some((_, full)) = recording.fill(part, slot) {
+                    keys[0] |= 1 << slot;
+                    keys[1] |= u32::from(full) << slot;
+                }
+            }
+            keys
+        });
+        let parts = parts.collect::<Vec<_>>();
         for (index, level) in state.levels.iter().enumerate() {
             for (at, &entry) in level.entries.iter().enumerate() {
                 if entry == EMPTY || entry == MISSING {
@@ -490,17 +503,13 @@ impl Sparse {
                     local[1],
                     local[2] + level.origin[1],
                 ];
-                let part = self.part(brick);
-                let entering = self.entering[index][at];
-                let mut mask = 0;
-                for (slot, used) in used[index].iter_mut().enumerate() {
-                    if let Some((_, full)) = recording.fill(part, slot)
-                        && (entering || full)
-                    {
-                        mask |= 1 << slot;
-                        *used = true;
-                    }
-                }
+                let [held, written] = parts[self.part(brick)];
+                let mask = if self.entering[index][at] {
+                    held
+                } else {
+                    written
+                };
+                used[index] |= mask;
                 if mask != 0 {
                     jobs.push([
                         entry - 1,
@@ -522,9 +531,9 @@ impl Sparse {
             return Ok(());
         }
         for (level, used) in used.iter().enumerate() {
-            for slot in 0..KEY_COUNT {
-                if used[slot]
-                    && let Some(stamp) = held[slot]
+            for (slot, stamp) in held.iter().enumerate() {
+                if used & (1 << slot) != 0
+                    && let Some(stamp) = *stamp
                 {
                     self.partition(queue, types, level, slot, stamp, origins[level])?;
                 }
@@ -664,8 +673,9 @@ impl Sparse {
                 .map(|axis| (f64::from(axis) + 0.5) * size);
             (centre[0] - air[0]).hypot(centre[1] - air[1])
         };
-        entering.sort_by(|&a, &b| b.0.cmp(&a.0).then(distance(a).total_cmp(&distance(b))));
-        for (index, at) in entering {
+        let mut entering: Vec<_> = entering.iter().map(|&at| (at, distance(at))).collect();
+        entering.sort_by(|(a, near), (b, far)| b.0.cmp(&a.0).then(near.total_cmp(far)));
+        for ((index, at), _) in entering {
             let entry = state.free.pop().map_or(MISSING, |slot| slot + 1);
             state.levels[index].entries[at] = entry;
             self.entering[index][at] = entry != MISSING;

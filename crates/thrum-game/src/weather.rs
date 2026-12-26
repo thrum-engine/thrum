@@ -642,10 +642,13 @@ impl crate::TestGame {
             || self.authority.state.resources.get::<Weather>().is_some()
     }
 
+    pub(crate) fn weather(&self) -> Option<&Weather> {
+        self.authority.state.resources.get::<Weather>()
+    }
+
     /// How much of the sky is covered, and by which kind of cloud. A scene with no weather is clear.
     pub(crate) fn sky_cover(&self) -> [f32; 2] {
-        let weather = self.authority.state.resources.get::<Weather>();
-        weather.map_or([0.0; 2], |weather| {
+        self.weather().map_or([0.0; 2], |weather| {
             let now = weather.now();
             [now.cover, now.kind].map(Num::float)
         })

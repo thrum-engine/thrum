@@ -12,6 +12,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// between two frames, keeping the device, queue, presenter and world. An attached scene
     /// contribution is detached; attach its successor afterwards.
     ///
+    /// The host's source already describes the new scene. The scene is prepared for the kinds of
+    /// light that the source has now, and takes no other afterwards.
+    ///
     /// # Errors
     /// Refuses a 2D host or a GPU preparation failure, leaving the current scene intact.
     pub async fn replace_scene(

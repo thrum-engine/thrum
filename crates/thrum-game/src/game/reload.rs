@@ -344,6 +344,10 @@ pub(crate) struct ReloadHandoff {
     /// Why there is none, when the old code's own level is refused in the world as it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     level_refused: Option<String>,
+    /// The weather that the old code opens the running scene under, as an image.
+    #[cfg(feature = "dev")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weather: Option<Vec<u8>>,
     /// What the resources had worked out, which the new code need not do again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     made: Vec<Vec<u8>>,
@@ -376,6 +380,8 @@ impl ReloadHandoff {
             restart,
             level: None,
             level_refused: None,
+            #[cfg(feature = "dev")]
+            weather: None,
             made: Vec::new(),
             #[cfg(feature = "dev")]
             held: Vec::new(),
@@ -402,6 +408,8 @@ impl ReloadHandoff {
             restart: restart.map(restart::Restart::with_first_counts),
             level: None,
             level_refused: None,
+            #[cfg(feature = "dev")]
+            weather: None,
             made: Vec::new(),
             held: Vec::new(),
             tuned: super::dev::tuned::Tuned::NONE,
@@ -578,6 +586,8 @@ impl TestGame {
             restart,
             level: None,
             level_refused: None,
+            #[cfg(feature = "dev")]
+            weather: None,
             made: self.authority.state.resources.hand_over(&self.level3d()),
             #[cfg(feature = "dev")]
             held: self.held_by_the_tool(),
@@ -594,6 +604,7 @@ impl TestGame {
     pub(crate) fn take_code_handoff(&mut self) -> Result<ReloadHandoff> {
         let mut handoff = self.take_content_handoff()?;
         handoff.image.made.before_reload();
+        handoff.weather = self.opening_weather().map(|(_, image)| image);
         Ok(handoff)
     }
 
@@ -654,6 +665,42 @@ impl TestGame {
         followed
     }
 
+    /// The weather that this code opens the running scene under, and its image.
+    #[cfg(feature = "dev")]
+    fn opening_weather(&self) -> Option<(crate::Weather, Vec<u8>)> {
+        let state = &self.authority.state;
+        let resources = self.authority.program.scene_resources(state.scene);
+        let weather = resources
+            .iter()
+            .find_map(|value| value.any().downcast_ref::<crate::Weather>())?;
+        let mut bytes = StateBytes::new(IMAGE_LIMIT);
+        bytes.record(|sink| {
+            crate::data::Data::write(weather, &mut crate::data::DataWriter::new(sink));
+        });
+        Some((*weather, bytes.into_bytes()?))
+    }
+
+    /// Bring the weather that the new code names into the world that goes on, where the old code
+    /// named another. The air blows on, so the clouds change where they stand.
+    #[cfg(feature = "dev")]
+    fn follow_weather(&mut self, before: &[u8]) -> Result {
+        let Some((weather, _)) = self.opening_weather().filter(|(_, now)| now != before) else {
+            return Ok(());
+        };
+        self.run(move |mut standing: crate::ResMut<'_, crate::Weather>| *standing = weather)?;
+        self.begin_here()
+    }
+
+    /// Let the recording begin with the world as it is now.
+    #[cfg(feature = "dev")]
+    fn begin_here(&mut self) -> Result {
+        self.initial_image = Some(self.world_image("code reload")?);
+        if self.initial_digest.is_some() {
+            self.initial_digest = Some(self.digest());
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "dev")]
     fn bring_level_up(&mut self, before: &[u8]) -> Result {
         let before = thrum_core::profile::StateReader::new(before, IMAGE_LIMIT)
@@ -670,11 +717,7 @@ impl TestGame {
             return Err(crate::level3d::full(limit, "piece slots"));
         }
         self.run(move |mut standing: crate::LevelMut3d<'_>| standing.become_level(level.clone()))?;
-        self.initial_image = Some(self.world_image("code reload")?);
-        if self.initial_digest.is_some() {
-            self.initial_digest = Some(self.digest());
-        }
-        Ok(())
+        self.begin_here()
     }
 
     /// The committed world as a portable image, the root a reload or a test's change starts a
@@ -836,6 +879,8 @@ impl Game {
         #[cfg(feature = "dev")]
         let (level, refused) = (handoff.level.take(), handoff.level_refused.take());
         #[cfg(feature = "dev")]
+        let weather = handoff.weather.take();
+        #[cfg(feature = "dev")]
         let held = std::mem::take(&mut handoff.held);
         #[cfg(feature = "dev")]
         let tuned = std::mem::take(&mut handoff.tuned);
@@ -869,6 +914,9 @@ impl Game {
         }
         #[cfg(feature = "dev")]
         if outcome.kept_world {
+            if let Some(weather) = weather {
+                game.follow_weather(&weather)?;
+            }
             let refused = level.map_or(refused, |level| {
                 game.follow_level(level)
                     .err()
@@ -962,6 +1010,37 @@ mod level_tests {
                 },
             );
         })
+    }
+
+    #[test]
+    fn a_saved_weather_shows_in_the_world_that_goes_on() -> Result {
+        let field = |weather: Weather, tall: i32| {
+            Game::new("Field").scene(move |scene: &mut Scene| {
+                scene.weather(weather);
+                scene.on_enter(move |mut entities: Entities<'_>| {
+                    entities.spawn((Transform3d::at(0, tall, 0),));
+                });
+            })
+        };
+        let mut game = field(Weather::fair(), 1).test()?;
+        game.step_ticks(5)?;
+        let handoff = game.take_code_handoff()?;
+        let (next, outcome) = field(Weather::storm(), 1).start_for_reload(handoff)?;
+        assert!(outcome.kept_world && next.runtime.tick() == game.runtime.tick());
+        let now = next.resource::<Weather>()?;
+        assert_eq!(now.rain_now(), Weather::storm().rain_now());
+        assert_eq!(
+            now.air(),
+            game.resource::<Weather>()?.air(),
+            "the air blows on"
+        );
+
+        // What the game made of its weather stays, for as long as the code says the same of it.
+        game.run(|mut weather: ResMut<'_, Weather>| *weather = Weather::overcast())?;
+        let handoff = game.take_code_handoff()?;
+        let (next, _) = field(Weather::fair(), 2).start_for_reload(handoff)?;
+        assert_eq!(next.digest(), game.digest());
+        Ok(())
     }
 
     #[test]

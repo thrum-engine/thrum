@@ -19,3 +19,9 @@ fn a_pixel_names_what_drew_it_in_3d() -> metal::Outcome {
 fn a_pixel_names_the_tree_of_a_wood() -> metal::Outcome {
     metal::wood()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_picture_that_a_save_puts_off_is_answered_with_one_of_the_new_code() -> metal::Outcome {
+    metal::saves()
+}

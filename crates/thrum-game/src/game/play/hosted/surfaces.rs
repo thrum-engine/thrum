@@ -274,6 +274,13 @@ impl Shown {
         self.pictures.clone()
     }
 
+    /// Go on with the pictures of the last game, in the places that its scene has them.
+    #[cfg(feature = "dev")]
+    pub(super) fn go_on(&mut self, last: &mut Self) {
+        *self = std::mem::replace(last, Self::new(None, None));
+        self.new = true;
+    }
+
     /// Read from where a reload's assets are.
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn read(&mut self, cooked: Option<CookedSource>, lease: Option<ProductLease>) {

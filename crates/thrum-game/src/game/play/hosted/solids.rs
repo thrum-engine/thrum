@@ -92,6 +92,8 @@ pub(super) struct Solids {
     look: Look,
     lens: Option<crate::frame::lens::Glass>,
     reconstruction: Reconstruction,
+    /// Whether the scene is prepared for a sky with weather.
+    weather: bool,
     retained: RefCell<Retained>,
     clouds_below: CloudSea,
     /// The look last told to `status`.
@@ -358,19 +360,30 @@ impl Solids {
 
     /// The game that a reload brings, on the same device and with its assets where they were.
     #[cfg(feature = "dev")]
-    pub(super) fn reloaded(&self, game: &TestGame, capacity: u32) -> Self {
-        // How edges are drawn is chosen with the device, so a new choice waits for the next start.
+    pub(super) fn reloaded(
+        &self,
+        game: &TestGame,
+        capacity: u32,
+        device: &DeviceCapabilities,
+    ) -> Self {
         let retained = self.retained.borrow();
+        let reconstruction = game.look.drawn().sampling.reconstruction(device);
         let lands = Lands::again(retained.lands.as_ref(), game);
         let binding = retained.level.binding();
         let pictures = Shown::new(None, None);
-        Self::of(
-            game,
-            capacity,
-            self.reconstruction,
-            binding,
-            (lands, pictures),
-        )
+        Self {
+            clouds_below: self.clouds_below.again(game),
+            ..Self::of(game, capacity, reconstruction, binding, (lands, pictures))
+        }
+    }
+
+    /// Show the pictures that lay on the shapes of this one, whose scene the next game goes on in.
+    #[cfg(feature = "dev")]
+    pub(super) fn hand_pictures(&self, next: &Self) {
+        next.retained
+            .borrow_mut()
+            .pictures
+            .go_on(&mut self.retained.borrow_mut().pictures);
     }
 
     /// Read a reload's soils and pictures from where its assets are now.
@@ -496,6 +509,7 @@ impl Solids {
             look: game.look.drawn(),
             lens: glass(game),
             reconstruction,
+            weather: game.has_weather(),
             clouds_below: CloudSea::of(game),
             #[cfg(feature = "dev")]
             reported: RefCell::new(None),
@@ -990,7 +1004,8 @@ impl Solids {
         }
         self.clouds_below.show(&sky, game);
         let mut air = air(sky, start.ground.as_ref(), eye.y)?;
-        if game.has_weather() {
+        // A scene is prepared for a sky with weather or for one without, and takes no other.
+        if self.weather {
             air = air
                 .with_view_volume()
                 .with_overlay_exposure_adaptation()

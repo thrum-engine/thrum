@@ -1,0 +1,274 @@
+use std::time::Duration;
+
+use thrum_app::offscreen::Offscreen;
+use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
+
+use super::super::{Hosted, content, reload::install_program, sprite_looks_tests::readback};
+use crate::{Edges, SoilAsset, game::assets::Assets, prelude::*};
+
+pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// What a save says that the first game does not, and the game that it makes.
+type Saved = (&'static str, fn() -> Game);
+
+const EXTENT: [u32; 2] = [192, 108];
+
+struct Stage {
+    host: Offscreen<Hosted>,
+    pictures: u32,
+}
+
+impl Stage {
+    fn new(opened: &OpenedDevice, game: Game) -> Outcome<Self> {
+        let mut host = Offscreen::new(
+            Hosted::new(game.test()?, Assets::default(), None)?.offscreen(),
+            &opened.device,
+            &opened.capabilities,
+            &opened.queue,
+            EXTENT,
+        )?;
+        host.enable_capture(1)?;
+        Ok(Self { host, pictures: 0 })
+    }
+
+    /// Bring a save in as the running game does.
+    fn save(&mut self, game: Game) -> Outcome {
+        let running = &self.host.host().source().game;
+        let handoff = running.borrow_mut().take_code_handoff()?;
+        let (mut next, outcome) = content::start(&running.borrow_mut(), game, handoff)?;
+        next.hosted = true;
+        let kept = outcome.kept_world;
+        Ok(install_program(
+            self.host.host_mut(),
+            next,
+            Assets::default(),
+            kept,
+        )?)
+    }
+
+    /// The last of a few pictures, once what builds up over them has.
+    fn picture(&mut self, count: u32) -> Outcome<Vec<[u8; 4]>> {
+        let mut last = Vec::new();
+        for _ in 0..count {
+            self.pictures += 1;
+            let time = Duration::from_millis(20) * self.pictures;
+            assert!(self.host.step_at(time)?.submitted);
+            last = readback(&mut self.host)?.rgba.as_chunks::<4>().0.to_vec();
+        }
+        Ok(last)
+    }
+}
+
+fn device() -> Outcome<OpenedDevice> {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::METAL;
+    let instance = wgpu::Instance::new(descriptor);
+    Ok(pollster::block_on(
+        DeviceRecipe::default().open(&instance, None),
+    )?)
+}
+
+/// How far two pictures are apart, in steps of a channel on average.
+fn apart(a: &[[u8; 4]], b: &[[u8; 4]]) -> f32 {
+    let steps = |(a, b): (&[u8; 4], &[u8; 4])| -> u32 {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| u32::from(a.abs_diff(*b)))
+            .sum()
+    };
+    #[expect(clippy::cast_precision_loss, reason = "a small picture")]
+    let mean = a.iter().zip(b).map(steps).sum::<u32>() as f32 / (a.len() * 3) as f32;
+    mean
+}
+
+/// Save each game over the first and the first again, and hold each picture against that of the same
+/// game started afresh.
+fn walk(first: fn() -> Game, saves: &[Saved], pictures: u32, near: f32) -> Outcome {
+    let opened = device()?;
+    let mut stage = Stage::new(&opened, first())?;
+    let plain = stage.picture(pictures)?;
+    for (name, save) in saves {
+        let fresh = Stage::new(&opened, save())?.picture(pictures)?;
+        let change = apart(&fresh, &plain);
+        assert!(change > 2.0 * near, "{name} shows nothing: {change}");
+        stage
+            .save(save())
+            .map_err(|error| format!("{name}: {error}"))?;
+        let saved = stage
+            .picture(pictures)
+            .map_err(|error| format!("{name}: {error}"))?;
+        let off = apart(&saved, &fresh);
+        assert!(off <= near, "{name} is {off} from a fresh start");
+        stage
+            .save(first())
+            .map_err(|error| format!("without {name}: {error}"))?;
+        let back = stage
+            .picture(pictures)
+            .map_err(|error| format!("without {name}: {error}"))?;
+        let off = apart(&back, &plain);
+        assert!(off <= near, "without {name}, {off} from a fresh start");
+    }
+    Ok(())
+}
+
+/// A pillar in a yard. What is said of its light comes after.
+fn yard(look: Look, light: fn(&mut Scene)) -> Game {
+    Game::new("Yard")
+        .look(look)
+        .scene(move |scene: &mut Scene| {
+            scene.ground(Ground::flat().material(Color::rgb(0.3, 0.3, 0.3)));
+            scene.camera(Camera3d::looking_at([0.0, 2.0, 7.0], [0.0, 1.8, 0.0]).fov(50.0));
+            scene.on_enter(|mut level: LevelMut3d<'_>| {
+                let pillar = Model::cuboid(1, 3, 1).material(Color::rgb(0.6, 0.1, 0.05));
+                level.add(pillar, vec3(0, 1.5, 0), Layer::new("pillar"));
+            });
+            light(scene);
+        })
+}
+
+fn plain() -> Game {
+    yard(Look::plain(), |_| {})
+}
+
+pub(super) fn sky() -> Outcome {
+    let saves: [Saved; 4] = [
+        ("a time of day", || {
+            yard(Look::plain(), |scene| scene.sky(Sky::dusk()))
+        }),
+        ("a night of stars", || {
+            yard(Look::plain(), |scene| scene.sky(Sky::night()))
+        }),
+        ("haze", || {
+            yard(Look::plain(), |scene| scene.sky(Sky::clear().haze(1.0)))
+        }),
+        ("a lens", || {
+            yard(Look::plain(), |scene| {
+                scene.lens(Lens::clean().vignette(1.0).exposure(-1.0));
+            })
+        }),
+    ];
+    walk(plain, &saves, 3, 1.0)
+}
+
+/// A scene is prepared for a sky with weather or for one without, and takes no other light.
+pub(super) fn weather() -> Outcome {
+    let fair = || yard(Look::plain(), |scene| scene.weather(Weather::fair()));
+    let storm = || yard(Look::plain(), |scene| scene.weather(Weather::storm()));
+    let opened = device()?;
+    let mut stage = Stage::new(&opened, plain())?;
+    let clear = stage.picture(3)?;
+    stage.save(fair())?;
+    stage.picture(1)?;
+    stage.save(storm())?;
+    let saved = stage.picture(3)?;
+    let fresh = Stage::new(&opened, storm())?.picture(3)?;
+    let [shows, off] = [&clear, &saved].map(|picture| apart(picture, &fresh));
+    assert!(shows > 20.0 && off < 1.0, "{shows}, {off}");
+    stage.save(plain())?;
+    let off = apart(&stage.picture(3)?, &clear);
+    assert!(off < 1.0, "{off}");
+    Ok(())
+}
+
+/// A block that hangs in the air, with nothing under it but what the sky has there.
+fn block(sky: Sky) -> Game {
+    Game::new("Block")
+        .look(Look::plain())
+        .scene(move |scene: &mut Scene| {
+            scene.sky(sky);
+            scene.camera(Camera3d::looking_at([0.0, 3.0, 7.0], [0.0, 0.0, 0.0]).fov(50.0));
+            scene.on_enter(|mut level: LevelMut3d<'_>| {
+                let block = Model::cuboid(3, 3, 1).material(Color::RED);
+                level.add(block, vec3(0, 0, 0), Layer::new("block"));
+            });
+        })
+}
+
+fn over(clouds: f32) -> Game {
+    block(Sky::clear().over_clouds(clouds))
+}
+
+pub(super) fn sea_of_cloud() -> Outcome {
+    let open = || block(Sky::clear().open());
+    walk(open, &[("a sea of cloud", || over(-30.0))], 3, 2.0)?;
+    let saves: [Saved; 2] = [
+        ("a higher sea", || over(-3.0)),
+        ("no sea", || block(Sky::clear().open())),
+    ];
+    walk(|| over(-30.0), &saves, 3, 2.0)
+}
+
+/// The pictures that lie on shapes are in the scene, which a save of the ground alone leaves as it is.
+pub(super) fn ground() -> Outcome {
+    fn made_of(material: Material) -> Game {
+        Game::new("Ground")
+            .look(Look::plain())
+            .scene(move |scene: &mut Scene| {
+                scene.ground(Ground::flat().material(material));
+                scene.camera(Camera3d::looking_at([0.0, 2.0, 4.0], [0.0, 0.0, 0.0]).fov(50.0));
+            })
+    }
+    let saves: [Saved; 2] = [
+        ("grass", || made_of(SoilAsset::GRASS.into())),
+        ("paint", || made_of(Color::RED.into())),
+    ];
+    walk(|| made_of(SoilAsset::ROCK.into()), &saves, 3, 0.5)
+}
+
+/// Every part of a look, by a lamp at night, which is what most of them work on.
+pub(super) fn look() -> Outcome {
+    fn lamplit(look: Look) -> Game {
+        yard(look, |scene| {
+            scene.sky(Sky::night());
+            scene.on_enter(|mut entities: Entities<'_>| {
+                let lamp = Light3d::point(Color::rgb(1.0, 0.7, 0.4), 9).lumens(1600);
+                entities.spawn((Transform3d::at(1.6, 2.2, 1.4), lamp));
+            });
+        })
+    }
+    let saves: [Saved; 4] = [
+        ("no lamps", || lamplit(Look::plain().lamps(0))),
+        ("a lamp's shadow", || {
+            lamplit(Look::plain().lamp_shadows(true))
+        }),
+        ("smooth edges and a glow", || {
+            lamplit(Look::plain().edges(Edges::Smooth).bloom(8.0))
+        }),
+        ("everything", || lamplit(Look::standard().exposure(0.5))),
+    ];
+    walk(|| lamplit(Look::plain()), &saves, 6, 1.0)
+}
+
+/// A square under a dark sky with one light, in 2D.
+fn square(lighting: Option<Lighting2d>) -> Game {
+    Game::new("Square").scene(move |scene: &mut Scene| {
+        scene.background(Color::rgb(0.4, 0.4, 0.4));
+        scene.camera(Camera2d::fit(16.0, 9.0));
+        if let Some(lighting) = lighting {
+            scene.lighting(lighting);
+        }
+        scene.on_enter(|mut entities: Entities<'_>| {
+            let square = Shape2d::rect(4, 4).color(Color::rgb(0.6, 0.1, 0.05));
+            entities.spawn((Transform2d::at(0, 0), square));
+            entities.spawn((
+                Transform2d::at(1, 1),
+                Light2d::point(Color::rgb(1.0, 0.7, 0.4), 4),
+            ));
+        });
+    })
+}
+
+pub(super) fn flat() -> Outcome {
+    let saves: [Saved; 3] = [
+        ("a dark scene", || {
+            square(Some(Lighting2d::ambient(Color::NIGHT)))
+        }),
+        ("sharp light", || {
+            square(Some(Lighting2d::ambient(Color::NIGHT).sharp()))
+        }),
+        ("room for no light", || {
+            square(Some(Lighting2d::ambient(Color::NIGHT).lights(0)))
+        }),
+    ];
+    walk(|| square(None), &saves, 2, 0.1)
+}

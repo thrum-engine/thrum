@@ -10,8 +10,8 @@ use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
 use thrum_ui::{Contact, Event};
 
-use super::super::super::{Hosted, sprite_looks_tests::cooked};
-use crate::{TestGame, prelude::*, test_id};
+use super::super::super::{Hosted, content, reload::install_program, sprite_looks_tests::cooked};
+use crate::{TestGame, game::assets::Assets, prelude::*, test_id};
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -44,12 +44,14 @@ impl Shown {
     }
 
     fn new(game: TestGame, device: &OpenedDevice) -> Outcome<Self> {
-        let mut game = game;
+        Self::with(game, cooked()?, device)
+    }
+
+    fn with(mut game: TestGame, assets: Assets, device: &OpenedDevice) -> Outcome<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         game.__dev_connect(listener.local_addr()?)?;
         let (tool, _) = listener.accept()?;
         tool.set_read_timeout(Some(Duration::from_millis(1)))?;
-        let assets = cooked()?;
         let store = assets.store.clone().map(Into::into);
         let host = Offscreen::new(
             Hosted::new(game, assets, store)?,
@@ -72,9 +74,14 @@ impl Shown {
         Ok(shown)
     }
 
-    fn picture(&mut self) -> Outcome {
+    fn draw(&mut self) -> Outcome {
         self.now += Duration::from_millis(25);
         assert!(self.host.step_at(self.now)?.submitted);
+        Ok(())
+    }
+
+    fn picture(&mut self) -> Outcome {
+        self.draw()?;
         super::super::super::super::mac::wait_frames(&mut self.host)?;
         self.host.completed()?;
         loop {
@@ -89,11 +96,21 @@ impl Shown {
     }
 
     /// Send a request, and draw until its answer is there.
-    fn ask(&mut self, mut request: Value) -> Outcome<Value> {
+    fn ask(&mut self, request: Value) -> Outcome<Value> {
+        let asked = request.to_string();
+        let id = self.send(request)?;
+        self.answer(id)
+            .map_err(|error| format!("{asked}: {error}").into())
+    }
+
+    fn send(&mut self, mut request: Value) -> Outcome<u64> {
         self.asked += 1;
-        let id = self.asked;
-        request["id"] = id.into();
+        request["id"] = self.asked.into();
         writeln!(self.tool.get_mut(), "{request}")?;
+        Ok(self.asked)
+    }
+
+    fn answer(&mut self, id: u64) -> Outcome<Value> {
         for _ in 0..60 {
             self.picture()?;
             let of = |message: &Value| message["id"] == id && message["event"].is_null();
@@ -101,7 +118,22 @@ impl Shown {
                 return Ok(self.heard.remove(at));
             }
         }
-        Err(format!("no answer to {request}").into())
+        Err("no answer".into())
+    }
+
+    /// Go on in the code of a save.
+    fn save(&mut self, game: Game) -> Outcome {
+        let host = self.host.host_mut();
+        let running = &host.source().game;
+        let handoff = running.borrow_mut().take_code_handoff()?;
+        let (mut next, outcome) = content::start(&running.borrow_mut(), game, handoff)?;
+        next.hosted = true;
+        Ok(install_program(
+            host,
+            next,
+            Assets::default(),
+            outcome.kept_world,
+        )?)
     }
 
     fn pixel(&mut self, [x, y]: [u32; 2]) -> Outcome<Value> {
@@ -199,6 +231,41 @@ fn flat_game() -> crate::TestSetup {
         })
         .test_setup()
         .with_content("floor", Floor(Tilemap::from_rows(["###", "###"])))
+}
+
+/// Two pictures are asked for at once, and a save comes in as one of the next frames is under way. The
+/// second has to wait for the first, whichever frame the save takes from it.
+pub(super) fn saves() -> Outcome {
+    let block = || {
+        Game::new("Block").scene(|scene: &mut Scene| {
+            scene.camera(Camera3d::default());
+            scene.on_enter(|mut level: LevelMut3d<'_>| {
+                level.add(Model::cuboid(1, 1, 1), vec3(0, 0, -5), LAID);
+            });
+        })
+    };
+    let mut shown = Shown::with(block().test()?, Assets::default(), &device()?)?;
+    let running = &shown.host.host().source().game;
+    let mut running = running.borrow_mut();
+    running
+        .dev_link
+        .as_mut()
+        .expect("the tool")
+        .offscreen_extent = Some(EXTENT);
+    drop(running);
+    for later in 0..4 {
+        let asked = [(); 2].map(|()| shown.send(json!({"request": "picture"})));
+        for _ in 0..later {
+            shown.picture()?;
+        }
+        shown.draw()?;
+        shown.save(block())?;
+        for id in asked {
+            let answer = shown.answer(id?)?;
+            assert!(answer["result"]["png"].is_string(), "{later}: {answer}");
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn flat() -> Outcome {

@@ -133,3 +133,43 @@ fn a_picture_stays_darker_under_a_thunderhead_that_shades_a_deck() {
         assert_eq!(stops(open, under), 0.0);
     }
 }
+
+/// The clouds far off have their light in bricks, tens of thousands of them. When those were lit over
+/// the first fifty pictures, the clouds stood in bands meanwhile, and a player saw them go.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_clouds_have_all_their_light_from_the_first_pictures_on_metal()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::super::super::{Hosted, sprite_looks_tests::readback};
+    use crate::{Camera3d, Game, Look, Scene, Sky, game::assets::Assets};
+    use thrum_app::offscreen::Offscreen;
+    use thrum_render::capabilities::{DeviceRecipe, metal_instance};
+
+    let opened = pollster::block_on(DeviceRecipe::default().open(&metal_instance(), None))?;
+    let game = Game::new("Sky")
+        .look(Look::plain())
+        .scene(|scene: &mut Scene| {
+            scene.weather(Weather::cloudy().wind(crate::Vec3::ZERO));
+            scene.sky(Sky::clear().sun(16.0, 118.0));
+            scene.camera(Camera3d::looking_at([0.0, 2.0, 7.0], [0.0, 4.5, 0.0]).fov(60.0));
+        });
+    let hosted = Hosted::new(game.test()?, Assets::default(), None)?;
+    let (device, queue) = (&opened.device, &opened.queue);
+    let mut host = Offscreen::new(hosted, device, &opened.capabilities, queue, [320, 180])?;
+    host.enable_capture(1)?;
+    // A cloud is drawn in four parts by turns, so a picture is held against one of the same turn. Each
+    // is read, as the host gives the oldest that it keeps.
+    let (mut early, mut late) = (Vec::new(), Vec::new());
+    for frame in 0..=61 {
+        host.step_at(std::time::Duration::from_millis(16) * frame)?;
+        late = readback(&mut host)?.rgba;
+        if frame == 1 {
+            early.clone_from(&late);
+        }
+    }
+    let steps = early.iter().zip(&late);
+    let steps: u32 = steps.map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+    let off = f64::from(steps) / early.len() as f64;
+    assert!(off < 1.0, "the clouds went on changing by {off} of 255");
+    Ok(())
+}
