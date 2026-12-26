@@ -11,11 +11,10 @@ import tempfile
 import threading
 import tomllib
 import unittest
-import zipfile
 
 SITE = Path(__file__).resolve().parents[1] / "site"
 sys.path.insert(0, str(SITE))
-build, games, serve = (import_module(name) for name in ("build", "games", "serve"))
+build, serve = import_module("build"), import_module("serve")
 
 
 def stand_ins(folder):
@@ -99,6 +98,7 @@ class SiteTests(unittest.TestCase):
             self.assertIn("coast", told.getvalue())
 
     def test_a_source_holds_what_it_takes_to_run_and_nothing_private(self):
+        games = import_module("games")
         game = next(game for game in tomllib.loads((SITE / "games.toml").read_text())["game"] if "demo" in game)
         with tempfile.TemporaryDirectory() as scratch:
             folder, to = Path(scratch) / "game", Path(scratch) / "source.zip"
@@ -107,8 +107,8 @@ class SiteTests(unittest.TestCase):
                 (folder / name).parent.mkdir(parents=True, exist_ok=True)
                 (folder / name).write_text(said)
             games.source_zip(game, folder, to, "a1b2c3")
-            with zipfile.ZipFile(to) as archive:
-                held = {name.removeprefix(game["slug"] + "/"): archive.read(name).decode() for name in archive.namelist()}
+            shutil.unpack_archive(to, Path(scratch) / "there")
+            held = {name: data.decode() for name, data in built(Path(scratch) / "there" / game["slug"]).items()}
             self.assertEqual(set(held), {"src/main.rs", "assets/a.wav", "Cargo.toml", "README.md", "rust-toolchain.toml",
                                          "LICENSE-MIT", "LICENSE-APACHE", ".gitignore"})
             self.assertIn('rev = "a1b2c3"', held["Cargo.toml"])

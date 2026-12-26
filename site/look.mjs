@@ -6,7 +6,7 @@
 // `pages` takes every page of ours at each width, light and dark, and `play` presses Play on a game's page as often as it
 // can, waits for the one game, presses its keys and says how long a picture took. Both fail on an error in the page and on
 // any request to another host. `--film` keeps what the game draws as OUT/SLUG.film.mp4, for site/pictures.py, from `--at` seconds on, and
-// `--stills` takes so many pictures of what it draws, one a second. `--whole` takes the window with them.
+// `--stills` takes so many pictures of the window, one a second.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -99,6 +99,12 @@ async function press(tab, code, down) {
   await tab.call('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code, key, windowsVirtualKeyCode, text: down && key.length === 1 ? key : undefined });
 }
 
+/** A picture of the window or of a part of it. A lossless one of a large window is over the 4 MB that Node takes in one message. */
+async function still(tab, to, clip) {
+  const { data } = await tab.call('Page.captureScreenshot', { format: 'webp', quality: 100, ...(clip ? { clip } : {}) });
+  await fs.writeFile(`${to}.webp`, Buffer.from(data, 'base64'));
+}
+
 /** Keep every picture the tab shows from now on. The function it returns cuts them to a box and joins them. */
 async function filming(tab, folder) {
   await fs.rm(folder, { recursive: true, force: true });
@@ -127,12 +133,6 @@ async function filming(tab, folder) {
   };
 }
 
-/** A picture of the window or of a part of it. A lossless one of a large window is over the 4 MB that Node takes in one message. */
-async function still(tab, to, clip) {
-  const { data } = await tab.call('Page.captureScreenshot', { format: 'webp', quality: 100, ...(clip ? { clip } : {}) });
-  await fs.writeFile(`${to}.webp`, Buffer.from(data, 'base64'));
-}
-
 const FRAME = 'document.querySelector(".stage iframe")';
 async function play(slug) {
   const width = Number(flags.width), height = Number(flags.height ?? HEIGHTS[width] ?? 900);
@@ -156,7 +156,6 @@ async function play(slug) {
     const ready = Date.now() - began;
     await tab.evaluate(`(() => { const w = ${FRAME}.contentWindow, t = window.__t = []; let last = 0; const f = now => { if (last) t.push(now - last); last = now; w.requestAnimationFrame(f); }; w.requestAnimationFrame(f); })()`);
     const box = await tab.evaluate('(() => { const r = document.querySelector(".stage").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()');
-    const stage = flags.whole ? undefined : { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 };
     const hand = flags.keys ? flags.keys.split(',').map(part => part.split(':')).map(([code, long]) => [code, Number(long)]) : HANDS[slug] ?? [];
     if (hand.length) await tab.evaluate(`${FRAME}.focus()`);
     let film = flags.film && !flags.at && await filming(tab, path.join(out, `${slug}-frames`));
@@ -174,12 +173,12 @@ async function play(slug) {
     // A still each second, to choose the best of.
     for (let count = 0; count < Number(flags.stills ?? 0); count++) {
       await delay(1000);
-      await still(tab, path.join(out, `${slug}-${count}`), stage);
+      await still(tab, path.join(out, `${slug}-${count}`));
     }
     await delay(Math.max(flags.at ? Number(flags.seconds) * 1000 : 0, Number(flags.seconds) * 1000 - (Date.now() - start)));
     const times = (await tab.evaluate('__t.slice(20)')).sort((a, b) => a - b);
     const part = share => times[Math.floor(times.length * share)]?.toFixed(1);
-    await still(tab, path.join(out, slug), stage);
+    await still(tab, path.join(out, slug), flags.whole ? undefined : { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 });
     if (film) await film(box, path.join(out, `${slug}.film.mp4`));
     const frames = () => tab.evaluate('document.querySelectorAll(".stage iframe").length');
     if (await frames() !== 1) wrong.push(`${slug}: ${await frames()} games run after some presses on Play`);

@@ -35,4 +35,4 @@ file in `docs/`, it means its maker's own notes, which are not here.
 
 ## Licence
 
-MIT or Apache 2.0, as you choose: [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+MIT or Apache 2.0, as you choose. `LICENSE-MIT` and `LICENSE-APACHE` lie beside this file.

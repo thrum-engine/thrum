@@ -26,8 +26,9 @@ python3 site/serve.py     # serve that folder at http://localhost:8000 as GitHub
 python3 site/pictures.py shoot rollaway site/games/marble
 ```
 
-The coast is a scene of the engine's and not a game, so its picture and film are taken from its page:
+The coast is a scene of the engine's and not a game, so its film is taken from its page:
 `node site/look.mjs play tmp/coast coast --at 4 --film --seconds 14 --width 1600 --height 1100`, and then `pictures.py film`.
+Its picture is one with `--at 5 --seconds 0 --width 2560 --height 1700`, and `pictures.py picture`.
 
 The three games that have repositories of their own are looked for beside this one, in `../thrum-projects/thrum-demos`, or
 where `python3 site/games.py --demos` says.
