@@ -14,6 +14,7 @@ For anybody adding a file to this repository, making an asset, or leaving gigaby
 | Data that a check reads | Beside the crate's tests, or `tests/fixtures/<module>/` for a script | yes |
 | A module's reasons | `docs/plans/<MODULE>/DESIGN.md` | yes |
 | Where copied code, art or data came from, and its licence | `docs/provenance/<MODULE>.md` | yes |
+| The notice of somebody whose work an engine crate holds | In that crate, with a row in `.config/ported.toml`. It goes out with every copy | yes |
 | A note, picture or log from a run | `.evidence/<MODULE>/` | no |
 | Anything you are trying out | `tmp/<task>/` | no |
 | Build output | `target/`. Delete it whenever you like | no |

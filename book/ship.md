@@ -30,6 +30,16 @@ Put it on your scenes before you ship.
 The folder also holds `.thrum-export.json`: what was built, by which tool, with which of the SDK's
 features, and the size of each part.
 
+## The notices in it
+
+Your game holds the work of some two hundred other projects, through the engine and through the crates you
+added. Nearly all ask one thing: that their notice goes with the program. So each export has a file
+`licences.txt`, in the app's `Contents/Resources`, at the top of the web folder, in the Xcode project's app and in
+`host/`. It lists each package with its terms, and then the texts. Leave it there. None of the engine's packages asks
+you to share your game's source.
+
+A crate that says nothing of its terms stands in it as `NO LICENCE`. Ask its author, or leave the crate out.
+
 ## What an export checks first
 
 An export never ships a game you could not run. Before it builds anything it refuses:

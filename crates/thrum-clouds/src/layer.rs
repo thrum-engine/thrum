@@ -277,9 +277,9 @@ pub(crate) struct Layer {
     field_pipeline: thrum_render::runtime::RenderPipeline,
     field_overlay: crate::FieldOverlay,
     trace_groups: trace_group::TraceGroups,
-    /// The attribution arm, and whether land is traced every frame as before WP44.
+    /// The attribution arm, and whether land is traced every frame instead of being kept.
     cost_arm: (crate::shade::CostArm, bool),
-    /// The march attribution's arm (WP47.1); production otherwise.
+    /// The march attribution's arm; production otherwise.
     march_arm: crate::shade::MarchArm,
     billow_detail: BillowDetail,
     #[cfg(not(target_arch = "wasm32"))]
@@ -516,7 +516,7 @@ impl Layer {
     }
 
     /// Select the diagnostic cost-attribution arm for the next upload and trace.
-    /// With `before`, land is traced in every frame, as before WP44.
+    /// With `before`, land is traced in every frame instead of being kept.
     pub(crate) fn set_cost_arm(&mut self, arm: crate::shade::CostArm, before: bool) -> &mut Self {
         self.cost_arm = (arm, before);
         self

@@ -25,7 +25,7 @@ fn an_example_of_the_repository_reloads_its_saves() {
         structured_findings: false,
         agent: false,
         launch_jobs: None,
-        web: None,
+        web: false,
         compiler: "rustc".into(),
         path: None,
         engine: crate::engine::Settings::default(),

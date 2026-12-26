@@ -4,29 +4,99 @@
 
 # Install Thrum
 
-You need a Mac with Apple silicon, Xcode's command line tools
-(`xcode-select --install`), and [rustup](https://rustup.rs). You do not need a
-copy of the engine. A new game names the Rust it was tested with, and rustup
-fetches that.
+You need a Mac with Apple silicon, Xcode's command line tools (`xcode-select --install`) and Rust from
+[rustup](https://rustup.rs). You do not need a copy of the engine.
 
-Thrum has no release in a registry yet, so you install the tool from its
-repository. Choose a full commit ID in place of `REVISION`. If you already have a
-game, use the revision its `Cargo.toml` names.
+No version is in the registry yet. Until the first one is, [take Thrum from its repository](#take-thrum-from-its-repository).
 
 ```sh
-cargo install --locked --git https://github.com/thrum-engine/thrum.git --rev REVISION thrum-cli
-thrum --version
+cargo install thrum-cli
+thrum new starboard
+cd starboard && thrum run
 ```
 
-Cargo installs the command as `thrum`. Its version display identifies the engine
-revision the tool is built for. The first game you build compiles the engine,
-which takes a few minutes. Every game after it uses
-[that same engine](manifest.md#the-engine-is-compiled-once).
+The first line takes seconds. The second makes a game, downloads the engine already compiled, compiles the game and
+draws its first picture to `starboard/target/first.png`. No part of the engine is compiled on your Mac. The download is
+about 180 MB, and 100 MB more if you do not have the Rust this engine was compiled with. The engine for release builds,
+195 MB, follows while you play. The next game takes seconds and needs no network.
+
+`thrum --version` says which version the command would start here.
+
+## Move to another version
+
+One line in a game's `Cargo.toml` names the engine:
+
+```toml
+[dependencies]
+thrum-engine = "=0.1.0"
+```
+
+To move, change the number and run any `thrum` command, such as `thrum check`. It fetches that version if need be and says what
+changed. The first one that checks, plays or exports the game writes `src/art.rs` as that version does and keeps the Rust in
+`rust-toolchain.toml` right. That holds too when a plain `cargo build` or your editor used the new number first. To go back,
+change the number back. Two games can use two versions on one Mac: `thrum` starts the tool of the version its game names, so
+the commands, `thrum docs` and the engine always agree.
+
+| Between | You can count on |
+|---|---|
+| `0.2.0` and `0.2.1` | Your code compiles, your saves load and your cooked art is still good |
+| `0.2` and `0.3` | [The changelog](#read-what-changed) names what changed, what to write instead, and any save that no longer loads |
+| Any two versions | Recordings and online matches need the same version on every side |
+
+### Read what changed
+
+`thrum docs changes` prints what is new in each version, and `thrum docs changes#0.2.0` one of them.
+
+## Chrome and the iPhone
+
+`thrum run --web` fetches what it needs the first time, 70 MB for Chrome, and `thrum run --ios` 160 MB for the simulator,
+with Rust's own parts. What an export needs follows behind. To have it all before you travel, run `thrum get web ios`. The iPhone needs Xcode as well.
+
+## Without a network
+
+Everything you have used once works offline, new games too. `thrum get` lists the versions you have, their sizes and
+what is missing. `thrum get --remove 0.2.0` deletes one, and a game that names it brings it again. They live in
+`~/.thrum`, or in the folder that `THRUM_HOME` names.
+
+The engine's source is there too, to read. When a message names a file such as `crates/thrum-game/src/lib.rs`, it is in
+`~/.thrum/0.2.0/source`.
+
+## On a build machine
+
+On a Mac with rustup and nothing else, the commands and the downloads are the same:
+
+```yaml
+- run: cargo install thrum-cli
+- run: thrum check && cargo test
+- run: thrum export --web
+```
+
+Keep `~/.thrum` and `~/.cargo/registry` between runs, by the hash of `Cargo.lock`, and the downloads happen once.
+Nothing arrives compiled for Linux yet. With `THRUM_BUILD=source` set, the first two lines are meant to work there: they
+fetch the source of the tool and compile it and the engine, once for each version. Do the rest on a Mac.
+
+## Use another compiler
+
+The compiled engine fits one compiler exactly, and unwinds on a panic. With another compiler, or
+[`panic = "abort"`](manifest.md#end-on-a-panic), Cargo stops and says so. Put `THRUM_BUILD=source` in front of the same
+command once, as in `THRUM_BUILD=source cargo build`. This compiles the engine from the source that came with the crate.
+It takes a few minutes, during which Cargo says only `Compiling thrum-engine`, and downloads the 22 MB of other people's crates
+that the engine uses. `thrum get source` fetches those ahead of time. Your game changes in nothing, and from then on every
+game finds that engine by itself.
+
+## When it refuses
+
+| It says | Do this |
+|---|---|
+| `the download is not what 0.2.0 was released with` | Run it again. If it repeats, something on the way changes files |
+| `0.2.0 needs Rust 1.100.1 and there is no rustup` | Install rustup, or use `THRUM_BUILD=source` with your own Rust |
+| `the engine for 0.2.0 is not here` | Run `thrum get` |
+| `no compiled engine for this Rust 1.99.1` | Use `thrum`, which brings the right Rust, or `THRUM_BUILD=source` once |
 
 ## Read this book from the tool
 
-The tool carries this book as it stood at the revision it was built from, so
-what you read matches the SDK your game pins. It needs no network.
+The tool carries this book as it stood at its version, so what you read matches the engine your game names. It needs no
+network.
 
 ```sh
 thrum docs
@@ -52,6 +122,19 @@ describes one with its flags. `thrum describe` lists what this Thrum offers:
 its capabilities and whether a game can use each, and every command, tool,
 error code and setting.
 
+## Take Thrum from its repository
+
+For a change that is in no version yet, install the tool of one commit. Write the commit's full ID in place of
+`REVISION`. For a game that names a commit already, take that one.
+
+```sh
+cargo install --locked --force --git https://github.com/thrum-engine/thrum.git --rev REVISION thrum-cli
+```
+
+A game that this tool makes names the same commit, and needs the tool of that commit. The first one compiles the engine,
+which takes a few minutes, and [every other game uses that engine](manifest.md#the-engine-is-compiled-once). To go back to
+released versions, run `cargo install --force thrum-cli`.
+
 [Make a game from a template](new.md)
 
 # Make a game from a template
@@ -59,6 +142,7 @@ error code and setting.
 Start in a directory where you keep your projects. The `new` command writes a new
 directory named after the game. It refuses to overwrite an existing one, and the
 name must be a Cargo package name: a letter, then letters, digits, `-` or `_`.
+It ends by drawing the game's first picture to `target/first.png` in that directory.
 
 ```sh
 thrum new starboard --template 2d
@@ -92,14 +176,14 @@ Each game has the same layout:
 - `assets/` holds the art and content you edit. The tool cooks it when the game
   runs and writes `src/art.rs`, which names each sheet and clip.
 - `tests/game.rs` starts the game without a window, so `cargo test` checks it.
-- `Cargo.toml` pins the SDK to the revision the tool was built for.
+- `Cargo.toml` names the engine's version in [one line](manifest.md).
 - `Cargo.lock` starts from the versions this engine is tested with. Commit it
   after the first `thrum check`, which drops what the game does not use.
 - `rust-toolchain.toml` names the exact Rust this version of Thrum is tested
   with, for `thrum`, a plain `cargo` and your editor alike. rustup downloads it
   if you do not have it, and a newer Rust on your Mac changes nothing.
 - `rust-project.json` tells [your editor](manifest.md#your-editor-knows-the-engine)
-  about the engine. `thrum` writes it, once the engine has been compiled here.
+  about the engine. `thrum` writes it, and keeps it right.
 - `AGENTS.md` tells an agent working on the game where to start: `thrum docs`
   for this book, `thrum check` and `thrum mcp`.
 
@@ -111,7 +195,7 @@ One line in `Cargo.toml` names the engine. Every new game has it:
 
 ```toml
 [dependencies]
-thrum-engine = { git = "https://github.com/thrum-engine/thrum.git", rev = "REVISION" }
+thrum-engine = "=0.1.0"
 ```
 
 That is all a game says about Thrum. There are no features to choose: sound,
@@ -119,21 +203,38 @@ matches, the interface and 3D are always there, and a release build leaves out
 most of what the game does not use. Commit the game's `Cargo.lock`. It holds this one
 crate and the ones you add, and none of the crates the engine uses itself.
 
-To move to another version, change the revision and install the
-[tool](install.md) of that revision. The tool refuses a game that names another
-one, and prints the command that installs the right tool.
+To move to another version, change the number and run any `thrum` command.
+[Install Thrum](install.md#move-to-another-version) says what you can count on
+between two versions. Keep the `=`: without it Cargo may choose a later version
+than the one you wrote.
+
+A game can also name one commit of the engine's repository, for a change that is
+in no version yet:
+
+```toml
+[dependencies]
+thrum-engine = { git = "https://github.com/thrum-engine/thrum.git", rev = "REVISION" }
+```
+
+Such a game needs [the tool of that commit](install.md#take-thrum-from-its-repository).
+The tool refuses a game that names another one, and prints the command that installs
+the right tool.
 
 ## The engine is compiled once
 
-The first game you build on a Mac compiles the engine, which takes a few minutes.
-`thrum` shows how far it is. A plain `cargo build` says only `Compiling thrum`
-meanwhile. Every other game on this Mac that names the same revision uses that
-engine and compiles only its own code. While you make a game the engine is
-optimised and your code is not, so a build is quick and the game still runs well.
+A version of the engine arrives compiled, for making a game and for its players, on
+the Mac, in Chrome and on the iPhone. Your Mac compiles your code and the crates you
+add, and nothing of the engine. While you make a game the engine is optimised and
+your code is not, so a build is quick and the game still runs well.
 
-The engine is compiled again for Chrome, for the iPhone, for a release build and
-for a game that [ends on a panic](#end-on-a-panic), each the first time you ask for
-it, and when Rust itself changes.
+Where no compiled engine fits, your Mac compiles one. That takes a few minutes, and
+every other game that needs the same one then uses it:
+
+- a game that names a commit or a checkout compiles its engine by itself, one for
+  each of the Mac, Chrome, the iPhone and a release build when you first ask for it.
+  `thrum` shows how far it is, and a plain `cargo build` says only `Compiling thrum-engine`;
+- with another Rust, or in a game that [ends on a panic](#end-on-a-panic), Cargo stops
+  and says to put `THRUM_BUILD=source` in front of the command once.
 
 It all lives in `~/.thrum`, or in the folder that `THRUM_HOME` names. You can
 delete it when nothing is building. Thrum itself removes engines that no game has
@@ -162,8 +263,13 @@ Name a level, or a part of the engine and its level: `error`, `warn`, `info`,
 `debug` or `trace`.
 
 There is one exception. A page has room for one copy of `wasm-bindgen`, which ties
-a program to its browser, and the engine brings it. `thrum run --web` refuses a
-game with a crate that brings another, such as `js-sys`, and names that crate.
+a program to its browser, and the engine has it. When your game or a crate it uses
+brings that too, as `js-sys` and `web-sys` do, `thrum run --web` and
+`thrum export --web` compile your game and the engine together, from the engine's
+source. The first page takes a few minutes and the next ones as long as your own code.
+The page has the versions of `wasm-bindgen`, `js-sys` and `web-sys` that Thrum has,
+also where your `Cargo.toml` asks for newer ones. Nothing changes in your game, and on
+the Mac and the iPhone it uses the compiled engine as before.
 
 ## Your editor knows the engine
 
@@ -192,8 +298,9 @@ A game can end on a panic instead of unwinding:
 panic = "abort"
 ```
 
-`cargo build --release` and an export then use an engine compiled to match, which
-takes a few minutes the first time. `thrum run`, `check` and `playtest`
+`cargo build --release` and an export then use an engine compiled to match. None
+arrives compiled, so put `THRUM_BUILD=source` in front of the command the first time,
+which takes a few minutes. `thrum run`, `check` and `playtest`
 always unwind, so that they can say why a game stopped.
 
 Cargo does not pass this setting on, so Thrum reads it in the game's `Cargo.toml`,
@@ -7671,8 +7778,8 @@ thrum run --mac
 In the template's ship game use A/D or the left and right arrow keys. F1 opens the tools page, which
 [Tune a running game](tools.md) describes.
 
-The first game you build on a Mac compiles the engine, which takes a few minutes. Every other game
-[uses that same engine](manifest.md#the-engine-is-compiled-once).
+The engine [arrives compiled](manifest.md#the-engine-is-compiled-once), so a build compiles your game and
+nothing else.
 
 When something in the engine misbehaves, `thrum run --log warn` prints what it logs.
 [Its other forms](manifest.md#use-cargo-as-you-always-do) name a part of the engine and a level.
@@ -7686,28 +7793,24 @@ game's own code to read. The engine's examples answer the same way.
 
 ## Run in Chrome
 
-To play in Chrome, run `rustup target add wasm32-unknown-unknown` in the game's folder, which names its
-own Rust, and install the matching `wasm-bindgen-cli`. If either is missing the tool prints the
-installation command. Open the loopback address the tool prints.
+To play in Chrome, open the loopback address that this prints:
 
 ```sh
 thrum run --web
 ```
 
-Two versions of Thrum can need different versions of `wasm-bindgen`. Thrum checks the one on `PATH` first. If it
-doesn't match the game, Thrum looks for the exact version under
-`$CARGO_HOME/thrum/web/<version>/bin`. Cargo home defaults to `$HOME/.cargo`. Run the printed
-`cargo install` command once for a missing version, then retry the same launch. You can keep the other
-game's tool and both lockfiles. The same lookup applies to `thrum mcp`.
+There is nothing to install for it. The first time, `thrum` brings Rust's part for the browser and the engine
+for Chrome, and what an export needs follows while you play.
 
 ## Run on the iPhone simulator
 
 `thrum run --ios` builds the game for the iPhone simulator and starts it on the iPhone simulator that
-is already running. It needs three things, and names whichever is missing:
+is already running. It needs two things, and names whichever is missing:
 
-- the Rust target, added with `rustup target add aarch64-apple-ios-sim` in the game's folder;
 - Xcode with its iOS Simulator SDK, selected with `xcode-select`;
 - a booted iPhone simulator: open one in Simulator.app.
+
+Rust's part for the phone and the engine for it come by themselves, the first time.
 
 ```sh
 thrum run --ios
@@ -15464,6 +15567,16 @@ Put it on your scenes before you ship.
 The folder also holds `.thrum-export.json`: what was built, by which tool, with which of the SDK's
 features, and the size of each part.
 
+## The notices in it
+
+Your game holds the work of some two hundred other projects, through the engine and through the crates you
+added. Nearly all ask one thing: that their notice goes with the program. So each export has a file
+`licences.txt`, in the app's `Contents/Resources`, at the top of the web folder, in the Xcode project's app and in
+`host/`. It lists each package with its terms, and then the texts. Leave it there. None of the engine's packages asks
+you to share your game's source.
+
+A crate that says nothing of its terms stands in it as `NO LICENCE`. Ask its author, or leave the crate out.
+
 ## What an export checks first
 
 An export never ships a game you could not run. Before it builds anything it refuses:
@@ -16659,7 +16772,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0620 | A lake has no hollow to fill, would run over, or lies on another lake. | Use the highest `.height` the message gives, or dig a hollow with `.dug(radius, depth)`, deeper than 0.3 m ([lakes](outdoors.md#pour-a-lake)). |
 | T0621 | A river is less than four terrain cells wide, falls more than 1 m in 8, must cut more than 6 m into a hill, or goes on past other water that it meets. | The message names the place. Move that point, widen the river, use smaller cells or pour a second river from there ([rivers](outdoors.md#run-a-river)). |
 | T0622 | A level has water or plants and no `Terrain` for them, a rule loads the level after it poured or planted, water lies on a terrain of over 1,024 cells a side or on flat ground across it, or a planting has more than 20,000 plants. | Do what the message says: `scene.ground(Terrain::flat(128).on(GROUND))` is a terrain, the load comes first, and for too many plants it gives the least `.apart` that fits ([a wood](worlds.md#plant-a-wood)). |
-| T0623 | A 3D scene has weather, water or plants, and the program compiles the engine's own crate without the part that draws them. | Depend on the one crate `thrum`, which has every part ([the manifest](manifest.md)), or turn on the `outdoors` feature of `thrum-game`. |
+| T0623 | A 3D scene has weather, water or plants, and the program compiles the engine's own crate without the part that draws them. | Name the engine by the one line that [a game's manifest](manifest.md) has, which brings every part. An example in the engine's own repository turns on its `outdoors` feature. |
 | T0624 | An entity has a `Figure` and a model that cannot walk. The model stands still. | Give it a rigged glTF with legs, a clip named `Idle` and one named `Walk` or `Run` ([figures](figures.md)). |
 | T0625 | A `.figure.ron` says something that cannot be followed: a field it does not have, a clip that no file has, a file of motion for another skeleton, or the model's own file as one of motion. | Correct the line it names. `thrum figure` lists the clips, and [borrowed motion](figures.md#borrow-motion-from-another-file) needs the same bones in the same pose. |
 | T0626 | A `Figure` is told to play, hold or stand by something of another model, a `Socket` or a `Ragdoll` is of another model than the figure it is on, or a `Ragdoll` has no `Figure` beside it. The figure does without. | Use the constants in its own model's module of `src/art.rs` ([people who act](acting.md)). |
@@ -16738,7 +16851,6 @@ An `error_code` is a T code from this chapter, a compiler or lint code such as
 | `not-attached` | The game has not connected to its tools server, or has too many requests waiting. |
 | `no-answer` | The game did not answer in time, exited or closed its link. |
 | `missing-tool` | Install the program, target or device that the message names. |
-| `second-browser-binding` | A crate of the game brings its own copy of what ties a page to the browser. The message names it. |
 | `reload-unavailable` | Only a solo game that this server started can reload. |
 | `reload-refused` | The saved edit was refused, and the game keeps what it had. |
 | `experiment-refused` | The experiment stopped, and the game went back to where it began. |

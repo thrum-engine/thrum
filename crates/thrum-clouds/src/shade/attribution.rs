@@ -4,7 +4,7 @@
 //! arms of one run. Never a governor step; production leaves it at zero.
 //!
 //! With the knob at 3 the sky march's own sources switch off instead, one
-//! more each [`MARCH_TICKS`] ticks, in [`MARCH_ARMS`] order (WP47.1).
+//! more each [`MARCH_TICKS`] ticks, in [`MARCH_ARMS`] order.
 
 use super::{Shade, quality::ATTRIBUTION};
 use thrum_render::contribution::ContributionFrame;
@@ -31,7 +31,7 @@ pub(crate) enum CostArm {
     NoVolumeFill,
     /// No cloud pass runs or draws, leaving the rise in shared passes.
     NoCloudPasses,
-    /// Land and mixed blocks are traced in every frame, as before WP44.
+    /// Land and mixed blocks are traced in every frame instead of being kept.
     LandEveryFrame,
 }
 
@@ -137,7 +137,7 @@ impl Shade {
         }
     }
 
-    /// Whether every arm traces land in every frame, as before WP44, so one
+    /// Whether every arm traces land in every frame instead of keeping it, so one
     /// binary records the attribution before and after.
     pub(super) fn land_before(&self, frame: &ContributionFrame) -> bool {
         self.attribution(frame) == 2

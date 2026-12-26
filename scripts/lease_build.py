@@ -33,7 +33,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-# Outside the checkout, which a sandboxed tool (scripts/sdk_publish_ready.py) may not read.
+# Outside the checkout, which a sandboxed tool may not read.
 SHIMS = Path("/private/tmp") / f"thrum-lease-build-{os.getuid()}" / hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
 MODE, LOG = "THRUM_LEASE_BUILD_MODE", "THRUM_LEASE_BUILD_LOG"
 JOIN = "THRUM_LEASE_BUILD_JOIN"

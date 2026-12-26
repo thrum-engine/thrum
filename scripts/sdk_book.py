@@ -11,7 +11,6 @@ import subprocess
 import tomllib
 
 import sdk_surface
-from sdk_release_name import sdk_package_name
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "book"
@@ -54,7 +53,7 @@ def reference_only():
 
 @cache
 def sdk_document():
-    return sdk_surface.document(sdk_package_name(), features=("--features", ",".join(FEATURES)))
+    return sdk_surface.document(sdk_surface.ENGINE, features=("--features", ",".join(FEATURES)))
 
 
 def _hidden(entry):

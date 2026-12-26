@@ -1,4 +1,4 @@
-//! Device-free production staging state for banded foliage geometry and crown impostor batches (WP5).
+//! Device-free production staging state for banded foliage geometry and crown impostor batches.
 //!
 //! Both [`super::Batch`] and [`super::impostor::BoundImpostorBatch`] delegate all per-frame
 //! admission, history, spatial candidate discovery and buffer dirty-checking to these structs,

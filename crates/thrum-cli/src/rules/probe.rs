@@ -45,7 +45,7 @@ impl Program<'_> {
 /// computer while the page is, so it works in a folder of its own.
 fn probe_target(cargo: &Cargo<'_>) -> Result<PathBuf> {
     let target = Path::new(text(cargo.metadata, "target_directory")?);
-    Ok(if cargo.web.is_some() {
+    Ok(if cargo.web {
         target.join("rules-web-probe")
     } else {
         target.to_owned()
@@ -60,7 +60,7 @@ fn turn(cargo: &Cargo<'_>) -> Result<Turn> {
 /// Compile the actual game's rules and validate them on the host.
 fn host_command(cargo: &Cargo<'_>, subcommand: &str) -> Result<(Command, Option<Set>)> {
     let mut command = cargo.command(subcommand);
-    if cargo.web.is_some() {
+    if cargo.web {
         let folder = probe_target(cargo)?;
         command
             .env("CARGO_BUILD_BUILD_DIR", &folder)
@@ -196,7 +196,7 @@ pub(crate) fn build(
     let _turn = turn(cargo)?;
     // On Web a fresh launch has a second, host-side Cargo build. A
     // timestamp-preserving copy must refresh that probe as well as wasm.
-    let inputs = inputs.filter(|_| cargo.web.is_some());
+    let inputs = inputs.filter(|_| cargo.web);
     let _package = inputs
         .and_then(|inputs| inputs.rules)
         .map(|key| package::refresh(cargo, &probe_target(cargo)?, key, false))

@@ -2,6 +2,7 @@
 //! and link.
 
 mod engine;
+mod licences;
 mod objects;
 mod release;
 
@@ -174,7 +175,8 @@ fn workspace(folder: &Path) -> Option<PathBuf> {
     let mut folders = folder.ancestors();
     let found = folders.find(|folder| {
         let lock = fs::read_to_string(folder.join("Cargo.lock")).unwrap_or_default();
-        lock.lines().any(|line| line == "name = \"thrum-engine\"")
+        lock.lines()
+            .any(|line| line == format!("name = {:?}", release::ENGINE))
     });
     found.map(Path::to_owned)
 }

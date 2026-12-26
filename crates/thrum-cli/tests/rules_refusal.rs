@@ -47,7 +47,7 @@ impl Game {
         fs::create_dir(game.0.join("src")).expect("create source directory");
         let sdk =
             serde_json::to_string(&checkout().join("crates/thrum-game")).expect("quote SDK path");
-        let package = env!("THRUM_SDK_PACKAGE");
+        let package = "thrum-game";
         fs::write(
             game.0.join("Cargo.toml"),
             format!(

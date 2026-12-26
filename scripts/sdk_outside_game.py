@@ -784,18 +784,11 @@ def enter_reward(folder, window):
 
 
 def prove_chrome(folder, log):
-    tool, revision, env, bindgen = installed(folder, log)
+    tool, revision, env, _ = installed(folder, log)
     make_default(folder, tool, log, env)
-    dependencies = folder / "path"
     first = folder / "first"
     second = folder / "second"
     run(log, [tool, "check"], first, env)
-    before = snapshot(dependencies)
-    refused = run(log, [tool, "run", "--web"], first, env, expect=1)
-    assert "missing wasm-bindgen" in refused and "cargo install wasm-bindgen-cli" in refused
-    assert snapshot(dependencies) == before
-    assert bindgen is not None, "Mac Chrome target needs wasm-bindgen"
-    (dependencies / "wasm-bindgen").symlink_to(bindgen)
     detached = separate_ship_rules(first)
     run(log, [tool, "check"], first, env)
     parent = (first / "src/lib.rs").read_bytes()

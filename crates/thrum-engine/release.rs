@@ -46,12 +46,12 @@ pub(crate) fn home(variable: impl Fn(&str) -> Option<OsString>) -> Result<PathBu
     }
 }
 
+/// The crate that a game names. A registry may know it by another name than the code it is used in, which
+/// says `thrum` always.
+pub(crate) const ENGINE: &str = "thrum-engine";
+
 /// What a release says of itself, a line for each thing: a word and its value.
 pub(crate) const RELEASE: &str = "release.txt";
-/// The folder of the engine's source, here and in the crate.
-const SOURCE: &str = "source";
-/// Cargo packs no folder that holds a file of its name, so the crate has the engine's own under this.
-const PACKED_MANIFEST: &str = "Cargo.toml.in";
 
 /// One version of the engine.
 #[derive(Clone)]
@@ -62,7 +62,7 @@ pub(crate) struct Release {
 }
 
 impl Release {
-    /// The release that a package of the `thrum` crate belongs to. A checkout's belongs to none.
+    /// The release that a package of the crate which games name belongs to. A checkout's belongs to none.
     pub(crate) fn of(package: &Path, home: &Path) -> Option<Self> {
         let says = fs::read_to_string(package.join(RELEASE)).ok()?;
         let version = lines(&says, "engine").next()?;
@@ -111,17 +111,6 @@ impl Release {
         brought
     }
 
-    /// The engine's source, from the crate. It is there to be read as well as compiled.
-    pub(crate) fn source(&self, package: &Path) -> Result<PathBuf> {
-        let place = self.folder.join(SOURCE);
-        self.bring(SOURCE, &place, |incoming| {
-            let whole = incoming.join("whole");
-            copy(&package.join(SOURCE), &whole).map_err(|why| self.unwritten(&why))?;
-            Ok(whole)
-        })?;
-        Ok(place)
-    }
-
     pub(crate) fn unwritten(&self, why: &io::Error) -> String {
         let folder = self.folder.display();
         format!("could not write in {folder}: {why}")
@@ -136,19 +125,31 @@ pub(crate) fn lines<'a>(says: &'a str, word: &'a str) -> impl Iterator<Item = &'
         .map(|(_, rest)| rest)
 }
 
-/// Copy the source out of the crate, with the names Cargo gives its own files.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if entry.file_type()?.is_dir() {
-            copy(&entry.path(), &to.join(name))?;
-        } else if name == PACKED_MANIFEST {
-            fs::copy(entry.path(), to.join("Cargo.toml"))?;
-        } else {
-            fs::copy(entry.path(), to.join(name))?;
+/// A setting in a TOML file: `key` of `table`, each on a line of its own as people write them, or
+/// in a table on one line. Its value is a string, a number or yes or no. Anything unusual reads as
+/// absent.
+pub(crate) fn setting(text: &str, table: &str, key: &str) -> Option<String> {
+    fn read(line: &str, table: &str, wanted: &str) -> Option<String> {
+        let (name, value) = line.split_once('=')?;
+        let (name, value) = (format!("{table}{}", name.trim()), value.trim());
+        if let Some(inside) = value.strip_prefix('{') {
+            let mut parts = inside.trim_end_matches('}').split(',');
+            return parts.find_map(|part| read(part, &format!("{name}."), wanted));
         }
+        let value = match value.chars().next()? {
+            quote @ ('"' | '\'') => value[1..].split(quote).next().unwrap_or_default(),
+            bare if bare.is_ascii_alphanumeric() => value.split([' ', '#']).next()?,
+            _ => return None,
+        };
+        (name == wanted).then(|| value.to_owned())
     }
-    Ok(())
+    let (wanted, mut table) = (format!("{table}.{key}"), String::new());
+    text.lines().map(str::trim).find_map(|line| {
+        let Some(name) = line.strip_prefix('[') else {
+            return read(line, &table, &wanted);
+        };
+        let name = name.split(']').next().unwrap_or_default();
+        table = format!("{}.", name.trim());
+        None
+    })
 }

@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 import sdk_book
-from sdk_release_name import sdk_package_name
+from sdk_surface import ENGINE
 
 ROOT = sdk_book.ROOT
 BOOK = sdk_book.BOOK
@@ -330,7 +330,7 @@ def reference(out, log):
         shutil.rmtree(docs)
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), RUSTDOCFLAGS="")
     # The package that gives the engine a game's name for it: its pages hold every item under `thrum`.
-    engine = sdk_package_name()
+    engine = ENGINE
     command = ["cargo", "doc", "--locked", "--offline", "--no-deps", "-p", "thrum-named",
                "--features", ",".join(f"{engine}/{feature}" for feature in sdk_book.FEATURES)]
     print("$", " ".join(command), file=log, flush=True)

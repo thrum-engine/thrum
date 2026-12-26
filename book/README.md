@@ -7,7 +7,7 @@ The installed tool prints this book as it stood when the tool was built:
 SDK item, a template, an error code or a command, and `thrum docs --full` prints every
 chapter with the SDK reference.
 
-- [Install Thrum](install.md): Install the `thrum` command with Cargo and read this book from it.
+- [Install Thrum](install.md): Install the `thrum` command, move between versions, work without a network and read this book from it.
 - [Make a game from a template](new.md): Make a game folder in 2D or 3D from one of eight templates and learn its layout.
 - [Pin the SDK in your game](manifest.md): The one line that names the engine, where the compiled engine is kept, and how a game uses Cargo, an editor, other crates and a changed engine.
 - [Add your first sprite](sprites.md): Cook a sprite sheet and draw sprites in a scene.

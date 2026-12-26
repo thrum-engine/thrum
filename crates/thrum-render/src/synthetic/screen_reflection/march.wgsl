@@ -1,4 +1,4 @@
-// LIGHTING WP4: screen-space reflections marched inside the light step's glossy
+// Screen-space reflections marched inside the light step's glossy
 // term against the view's kept copy of the last submitted frame.
 //
 // The ray is clipped to the image, then walked through the kept frame's nearest and farthest depths, a

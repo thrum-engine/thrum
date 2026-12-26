@@ -21,7 +21,7 @@ from play_catalog import asset_cooker, cargo_environment
 from repo_check import check_sdk_headless_closure
 
 
-from sdk_release_name import sdk_package_name
+from sdk_surface import ENGINE
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / ".evidence" / "GAME-SDK" / "WP3"
@@ -60,7 +60,7 @@ def external_game(root, game):
     (root / "Cargo.toml").write_text(
         f'[workspace]\n[package]\nname = "{game}"\nversion = "0.1.0"\nedition = "2024"\n'
         '[features]\nsecond = []\n[dependencies]\n'
-        f'thrum = {{ package = {json.dumps(sdk_package_name())}, path = {json.dumps(str(ROOT / "crates/thrum-game"))} }}\n')
+        f'thrum = {{ package = {json.dumps(ENGINE)}, path = {json.dumps(str(ROOT / "crates/thrum-game"))} }}\n')
     engine = ROOT / "Cargo.toml"
     hal = json.dumps(str(ROOT / "vendor/wgpu-hal-30.0.1"))
     core = json.dumps(str(ROOT / "vendor/wgpu-core-30.0.1"))
@@ -395,7 +395,7 @@ def sprite_appearance():
     inventory = command(log, [cooker, "sdk-catalog", fixture], ROOT)
     (package / "catalog.json").write_text(json.dumps(json.loads(inventory)))
     command(log, [cooker, "cook", fixture, package / "store"], ROOT)
-    command(log, ["cargo", "test", "--locked", "--offline", "-p", sdk_package_name(), "--lib",
+    command(log, ["cargo", "test", "--locked", "--offline", "-p", ENGINE, "--lib",
                   "retained_sprite_appearance", "--", "--ignored", "--nocapture"], ROOT,
             "device=Apple M3 Max", "discarded at screen_seconds=", "flash-at-0.10.png",
             "flash-at-0.31.png", "replacement camera: tick=6", "replacement camera: tick=7",

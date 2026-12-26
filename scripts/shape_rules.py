@@ -99,7 +99,8 @@ def inventory(root, only=None):
                     sites["game-names"].append((relative, line))
                     refusals.append((relative, line, "game-names", f"game name {match[0]!r}"))
                 last = line
-        if path.suffix == ".rs":
+        # A link is judged where its file is.
+        if path.suffix == ".rs" and not (root / path).is_symlink():
             package = package_for(path, manifests)
             text = text_of(root / path)
             # Matchers resolve relative includes from the repository root.

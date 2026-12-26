@@ -1,7 +1,7 @@
 //! QOA frame layout and allocation-free sample decoder.
 //!
 //! The dequantization table and LMS filter follow Dominic Szablewski's MIT-licensed
-//! QOA reference. See the AUDIO provenance record for the pinned source and notice.
+//! QOA reference, whose notice is `QOA-LICENSE` in this package.
 
 use super::{MusicLayout, SAMPLE_RATE};
 

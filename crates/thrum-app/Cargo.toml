@@ -51,7 +51,7 @@ wgpu = { version = "=30.0.1", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 accesskit = { version = "0.24.1", optional = true }
 accesskit_ios = { version = "0.1.2", optional = true }
-zstd = { version = "0.13.3", default-features = false, features = ["zstdmt"] }
+zstd = { version = "0.13.6", default-features = false, features = ["zstdmt"] }
 sha2 = { version = "0.10.9", features = ["asm-aarch64"] }
 serde_json = "1.0.154"
 pollster = "1.0.1"
@@ -61,7 +61,7 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit = { version = "0.24.1", optional = true }
 accesskit_macos = { version = "0.26.3", optional = true }
-zstd = { version = "0.13.3", default-features = false, features = ["zstdmt"], optional = true }
+zstd = { version = "0.13.6", default-features = false, features = ["zstdmt"], optional = true }
 sha2 = "0.10.9"
 serde_json = "1.0.154"
 pollster = "1.0.1"
@@ -96,7 +96,7 @@ thrum-render = { version = "=0.1.0", path = "../thrum-render", features = ["test
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 sha2 = "0.10.9"
-zstd = { version = "0.13.3", default-features = false, features = ["zstdmt"] }
+zstd = { version = "0.13.6", default-features = false, features = ["zstdmt"] }
 
 [lints]
 workspace = true

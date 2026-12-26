@@ -1,11 +1,11 @@
-//! LIGHTING WP3: thin translucent closure for leaves, cloth, paper and sails.
+//! Thin translucent closure for leaves, cloth, paper and sails.
 //!
 //! A thin surface adds a diffuse transmission lobe on its far side (`-n`) while
 //! scaling its near-side diffuse term by `1 - transmission`, so the surface never
 //! returns more light than it receives and reduces to the metallic-roughness
 //! closure at `transmission = 0`. Specular is unchanged.
 //!
-//! Both the CPU evaluator (for WP3.1 conservation and reduction guards and GPU
+//! Both the CPU evaluator (for conservation and reduction guards and GPU
 //! ratio checks) and the idempotent WGSL composition live here.
 
 use std::f32::consts::PI;

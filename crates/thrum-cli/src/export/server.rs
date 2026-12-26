@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::Plan;
+use super::{Plan, licences};
 use crate::{ProcessEnvironment, Result, args::ExportTarget, rules::text, source};
 
 pub(super) fn export(
@@ -72,6 +72,7 @@ pub(super) fn export(
     };
     drop(fs::remove_file(&source));
     built?;
+    licences::write(plan, ExportTarget::Server, &host)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -85,6 +86,7 @@ pub(super) fn export(
     // does, so the engine itself reads no environment.
     Ok(json!({
         "platform": platform,
+        "licences": format!("host/{}", licences::FILE),
         "artifacts": {
             "host/host": fs::metadata(&launcher)?.len(),
             "host/game": fs::metadata(&program)?.len(),

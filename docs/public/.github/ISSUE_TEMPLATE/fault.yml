@@ -1,0 +1,43 @@
+name: Something is wrong
+description: A game does not build, run, look or behave as the book says.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `thrum --version` prints.
+      placeholder: thrum 0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - On the Mac
+        - In Chrome
+        - On the iPhone or its simulator
+        - On a match host
+        - While installing or building
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      description: The command, the code or the moves that lead to it. The shortest game that shows it is best.
+    validations:
+      required: true
+  - type: textarea
+    id: came
+    attributes:
+      label: What came of it
+      description: The whole message, or a picture. Say what you expected if it is not plain.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        For a fault in play, `thrum run --mac --record fault.run` keeps the moment, and you can add the file here in a .zip.
+        `thrum` prints folders of your computer in some messages. Take your name out of them if you mind.

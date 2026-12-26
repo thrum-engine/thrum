@@ -224,22 +224,6 @@
       "rebuilds": "Rebuilds after the proof's own source edits, which its hot-reload assertions observe in the running window, are recorded by lease_build, not refused."
     },
     {
-      "script": "scripts/sdk_publish_ready.py",
-      "function": "native",
-      "call": "leased",
-      "occurrence": 1,
-      "modes": "mac-metal, each native window (pinned, portable, patched)",
-      "asserts": "the ship moves after steering, Metal capabilities and pins, the window is ordered and its first submission visible on the lease's display",
-      "owner": "GAME-SDK WP34.4",
-      "needs": [
-        "window",
-        "presentation"
-      ],
-      "outcome": "keeps_lease",
-      "before_lease": "cargo package, registry install, cargo test and tool check run first; leased() builds the game before each window's lease.",
-      "in_lease": "guarded"
-    },
-    {
       "script": "scripts/sdk_tools_page.py",
       "function": "proof",
       "call": "native_entry",

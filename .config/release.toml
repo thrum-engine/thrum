@@ -1,0 +1,16 @@
+# What a release calls itself: every name, address and person that goes out, once. `./dev release` writes them into its
+# own copy of the source, so nothing here changes what is built in this repository.
+
+# The crate a game names, and the one a person installs. In a game's code the first is `thrum` whatever it is called here.
+engine = "thrum-engine"
+starter = "thrum-cli"
+# As Cargo writes it. Each licence named has its text in crates/thrum-engine/licences.
+licence = "MIT OR Apache-2.0"
+holder = "the Thrum contributors"
+# The public repository. The downloads, the issues and the book's links are in it.
+home = "https://github.com/thrum-engine/thrum"
+# Who makes its commits. Only an address that nobody can write to is accepted, because every commit shows it for ever.
+# GitHub gives one to each account, under Settings, Emails.
+author = "ryannel <5699704+ryannel@users.noreply.github.com>"
+# What the owner has not settled. A real release refuses until this is empty, and a trial says so.
+undecided = ["holder"]

@@ -13,6 +13,9 @@ pub(crate) use words::Search;
 
 include!(concat!(env!("OUT_DIR"), "/book.rs"));
 
+/// The name that opens what changed in each version, which is no chapter of the book.
+pub(crate) const CHANGES_NAME: &str = "changes";
+
 /// The chapters' names, in the book's order.
 pub(crate) fn chapters() -> impl Iterator<Item = &'static str> {
     CHAPTERS.iter().map(|(name, _)| *name)

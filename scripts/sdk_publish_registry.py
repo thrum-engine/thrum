@@ -1,21 +1,19 @@
-"""Loopback sparse Cargo registry for SDK packaging proofs.
+"""A registry of crates on this Mac alone, and beside it the files that a release has its crates fetch.
 
-The registry serves engine archives made by Cargo and exact released archives
-from Cargo's existing crates.io cache. It never accepts a publish request.
-Beside it are the files that a release has its crates fetch.
-"""
+It has every released crate of one or more folders, and other people's crates as Cargo's cache of crates.io has them. It
+takes a crate from `cargo publish` too, if it is given a folder for that, so that the owner's own commands can be tried."""
 
 from contextlib import contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
+import struct
 import tarfile
 import threading
 import time
 import tomllib
-
-CRATES_IO = "https://github.com/rust-lang/crates.io-index"
 
 
 def crates_cache(cargo_home):
@@ -36,7 +34,7 @@ def index_path(name):
     return f"{name[:2]}/{name[2:4]}/{name}"
 
 
-def package_index(archive, release_index=None):
+def package_index(archive):
     with tarfile.open(archive, "r:gz") as tar:
         manifest = tomllib.loads(tar.extractfile(f"{archive.stem}/Cargo.toml").read().decode())
     package = manifest["package"]
@@ -47,14 +45,12 @@ def package_index(archive, release_index=None):
             for alias, dependency in scope.get(section, {}).items():
                 if isinstance(dependency, str):
                     dependency = {"version": dependency}
-                name = dependency.get("package", alias)
                 deps.append({
                     "name": alias, "package": dependency.get("package"),
                     "req": dependency["version"], "kind": kind, "target": target,
                     "default_features": dependency.get("default-features", True),
                     "features": dependency.get("features", []), "optional": dependency.get("optional", False),
-                    "registry": (release_index if name.startswith("thrum-") else CRATES_IO)
-                    if release_index else None,
+                    "registry": None,
                 })
     return {
         "name": package["name"], "vers": package["version"], "deps": deps,
@@ -65,18 +61,21 @@ def package_index(archive, release_index=None):
 
 
 class Downloads:
-    """A folder of files to fetch, and what may happen to one on its way."""
+    """The `downloads` folders of some releases, Rust's own server beside them, and what may happen to a file on its way."""
 
-    def __init__(self, folder):
-        self.folder = folder
+    def __init__(self, releases):
+        self.releases, self.rust = releases, None
         # A part of a name, and "damaged" or "stopped" for what happens to that file.
         self.fault = None
         # When the last byte of each file left.
         self.sent = {}
 
     def send(self, handler, name):
-        file = self.folder / name
-        if ".." in name or not file.is_file():
+        places = [release / "downloads" / name for release in self.releases]
+        if self.rust:
+            places.append(self.rust / name.removeprefix("rust/"))
+        file = next((place for place in places if place.is_file()), None)
+        if not file or ".." in name:
             handler.send_error(404)
             return
         size = file.stat().st_size
@@ -97,13 +96,48 @@ class Downloads:
         self.sent[name] = time.time()
 
 
+def as_here(versions, archives):
+    """A crate's versions as a registry that has what this Mac has. One that is not here counts as yanked beside one that is and
+    would do as well: a lock file may still name it, and Cargo takes the other for a new line."""
+    def fits(version):
+        numbers = version["vers"].split("-")[0].split("+")[0].split(".")
+        first = next((at for at, number in enumerate(numbers) if number != "0"), 2)
+        return tuple(numbers[:first + 1])
+    here = {version["vers"] for version in versions if (archives / f"{version['name']}-{version['vers']}.crate").is_file()}
+    kept = {fits(version) for version in versions if version["vers"] in here}
+    for version in versions:
+        version["yanked"] |= version["vers"] not in here and fits(version) in kept
+    return "".join(json.dumps(version) + "\n" for version in versions).encode()
+
+
+def published(body, folder):
+    """Keep the crate that `cargo publish` sent, whose name and version are before it."""
+    length, = struct.unpack("<I", body[:4])
+    said = json.loads(body[4:4 + length])
+    data = body[8 + length:]
+    if struct.unpack("<I", body[4 + length:8 + length])[0] != len(data):
+        raise ValueError("the crate is not as long as Cargo said")
+    file = folder / f"{said['name']}-{said['vers']}.crate"
+    if file.exists():
+        raise ValueError(f"{file.stem} was published before, and a version is for ever")
+    file.write_bytes(data)
+
+
 @contextmanager
-def serve(cargo_home, archives_folder, version, port=0, downloads=None):
+def serve(cargo_home, folders, downloads=None, takes=None):
+    """The registry's address while it is there. It has the crates in a list of folders, which may grow meanwhile, and `takes`
+    is one of them if crates can be published."""
     index_cache, archive_cache = crates_cache(cargo_home)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, _format, *_args):
             pass
+
+        def answer(self, data):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def do_GET(self):
             if downloads and self.path.startswith("/downloads/"):
@@ -113,38 +147,43 @@ def serve(cargo_home, archives_folder, version, port=0, downloads=None):
             if data is None:
                 self.send_error(404)
                 return
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.answer(data)
+
+        def do_PUT(self):
+            if not takes or self.path != "/package/api/v1/crates/new":
+                self.send_error(404)
+                return
+            try:
+                published(self.rfile.read(int(self.headers["Content-Length"])), takes)
+            except ValueError as why:
+                self.answer(json.dumps({"errors": [{"detail": str(why)}]}).encode())
+                return
+            self.answer(b'{"warnings":{"invalid_categories":[],"invalid_badges":[],"other":[]}}')
 
         def payload(self):
             route = self.path.strip("/").split("/")
-            if len(route) < 2 or route[0] not in ("package", "release"):
+            if len(route) < 2 or route[0] != "package":
                 return None
-            staging = route[0] == "package"
             if route[1:] == ["config.json"]:
-                return json.dumps({"dl": f"http://127.0.0.1:{self.server.server_port}/{route[0]}/api/{{crate}}/{{version}}"}).encode()
+                here = f"http://127.0.0.1:{self.server.server_port}/package"
+                return json.dumps({"dl": f"{here}/api/{{crate}}/{{version}}", "api": here}).encode()
             if len(route) == 4 and route[1] == "api":
-                name, release = route[2:]
-                file = archives_folder / f"{name}-{release}.crate"
-                if not file.is_file() and staging:
-                    file = archive_cache / file.name
-                return file.read_bytes() if file.is_file() else None
+                name, version = route[2:]
+                files = [folder / f"{name}-{version}.crate" for folder in [*folders, archive_cache]]
+                return next((file.read_bytes() for file in files if file.is_file()), None)
             name = route[-1]
             if "/".join(route[1:]) != index_path(name):
                 return None
-            file = archives_folder / f"{name}-{version}.crate"
-            if file.is_file():
-                release_index = None if staging else f"sparse+http://127.0.0.1:{self.server.server_port}/release/"
-                return (json.dumps(package_index(file, release_index)) + "\n").encode()
+            ours = [file for folder in folders for file in sorted(folder.glob(f"{name}-*.crate"))
+                    if re.fullmatch(rf"{re.escape(name)}-\d[^-]*", file.stem)]
+            if ours:
+                return "".join(json.dumps(package_index(file)) + "\n" for file in ours).encode()
             cached = index_cache / index_path(name)
-            if staging and cached.is_file():
-                return b"\n".join(line for line in cached.read_bytes().split(b"\0")
-                                  if line.startswith(b'{"name"')) + b"\n"
+            if cached.is_file():
+                return as_here([json.loads(line) for line in cached.read_bytes().split(b"\0") if line.startswith(b'{"name"')], archive_cache)
             return None
 
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

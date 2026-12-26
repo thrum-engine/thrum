@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::{Section, chapter, chapters, codes, items, sections, whole};
+use super::{CHANGES, CHANGES_NAME, Section, chapter, chapters, codes, items, sections, whole};
 use crate::{
     command_table::CommandTable,
     describe, reach,
@@ -109,12 +109,16 @@ fn open_chapter(name: &str, full: bool) -> Result<Option<Answer>, Refusal> {
         None => (name, None),
     };
     let name = name.strip_suffix(".md").unwrap_or(name);
-    let Some(text) = chapter(name) else {
+    let changes = name == CHANGES_NAME;
+    let Some(text) = chapter(name).or(changes.then_some(CHANGES)) else {
         return Ok(None);
     };
     let parts = sections(text, 3);
     if let Some(wanted) = wanted {
-        let Some(part) = parts.iter().find(|part| part.slug() == wanted) else {
+        let is = |part: &&Section| {
+            part.slug() == wanted || changes && part.title.split(' ').next() == Some(wanted)
+        };
+        let Some(part) = parts.iter().find(is) else {
             let slugs: Vec<_> = parts.iter().skip(1).map(Section::slug).collect();
             let near = nearest(wanted, slugs.iter().map(String::as_str), 5);
             let listed = if near.is_empty() {

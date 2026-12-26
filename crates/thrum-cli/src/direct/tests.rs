@@ -203,7 +203,7 @@ fn with_game(root: &Path, compiler: &Path, path: &Path, check: impl FnOnce(&Carg
         structured_findings: false,
         agent: false,
         launch_jobs: None,
-        web: None,
+        web: false,
         compiler: compiler.into(),
         path: None,
         engine: engine::Settings::from_vars(&vars, None),

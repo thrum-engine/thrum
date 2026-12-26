@@ -29,12 +29,6 @@ impl Release {
         })
     }
 
-    /// What is known of where Cargo got the crate: `source`, `checksum` or `package`, its folder.
-    pub(crate) fn from(&self, word: &str) -> Option<String> {
-        let says = fs::read_to_string(self.folder.join(CRATE)).ok()?;
-        lines(&says, word).next().map(str::to_owned)
-    }
-
     /// The download of a name, if this release has it.
     pub(crate) fn part(&self, name: &str) -> Option<Part<'_>> {
         lines(&self.says, "part").find_map(|line| {

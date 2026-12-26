@@ -47,6 +47,8 @@ pub(crate) fn headless(profile: &Path) -> Command {
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-backgrounding-occluded-windows",
+            // Its profile is thrown away, and a home without a keychain would have macOS ask for one.
+            "--use-mock-keychain",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());

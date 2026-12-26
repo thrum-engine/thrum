@@ -7,15 +7,16 @@ use std::{fmt::Write as _, path::Path, process::Command};
 
 use serde_json::{Value, json};
 
-use super::{Plan, bundle_identifier};
+use super::{Plan, bundle_identifier, licences};
 use crate::{
     Result,
+    args::ExportTarget,
     launch::ios::{IosBuild, MAIN_SWIFT, MINIMUM_IOS, export_staticlib},
     rules::text,
 };
 
 /// The two slices of the game's library: a device's and the simulator's.
-const SLICES: [&str; 2] = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
+pub(super) const SLICES: [&str; 2] = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
 
 pub(super) fn export(plan: &Plan<'_>, folder: &Path) -> Result<Value> {
     let cargo = plan.cargo;
@@ -60,9 +61,10 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path) -> Result<Value> {
     fs::write(sources.join("Info.plist"), INFO_PLIST)?;
     // The engine finds its store in the app's own folder, as `sdk/<package>`.
     let store_bytes = plan.native_store(&sources)?;
-    if store_bytes == 0 {
-        fs::create_dir_all(sources.join("sdk"))?;
-    }
+    let inside = sources.join("sdk");
+    fs::create_dir_all(&inside)?;
+    // The project copies this folder into the app as it is.
+    licences::write(plan, ExportTarget::Ios, &inside)?;
     let project = folder.join(format!("{name}.xcodeproj"));
     fs::create_dir_all(&project)?;
     fs::write(
@@ -80,6 +82,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path) -> Result<Value> {
     Ok(json!({
         "project": format!("{name}.xcodeproj"),
         "scheme": name,
+        "licences": format!("{name}/sdk/{}", licences::FILE),
         "bundle_identifier": bundle_identifier(package),
         "artifacts": {
             "Game.xcframework/ios-arm64": slice_bytes[0],

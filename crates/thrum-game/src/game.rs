@@ -42,7 +42,11 @@ mod camera3d;
 mod checked;
 #[cfg(feature = "dev")]
 pub(crate) mod dev;
-#[cfg(all(feature = "dev", feature = "play"))]
+#[cfg(all(
+    feature = "dev",
+    feature = "play",
+    any(target_os = "macos", target_arch = "wasm32")
+))]
 pub(crate) use dev::stopped::refusal;
 #[cfg(test)]
 mod event_tests;

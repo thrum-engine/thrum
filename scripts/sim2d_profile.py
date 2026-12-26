@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 import tomllib
-from sdk_release_name import sdk_package_name
+from sdk_surface import ENGINE
 from rust_compiler import CHANNEL
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +39,7 @@ def package_configuration_errors(entry, allowed):
     module = entry.get("rules_module", False)
     return configuration_errors(
         manifest.parent, tomllib.loads(manifest.read_text()),
-        {sdk_package_name()} if module else allowed, module,
+        {ENGINE} if module else allowed, module,
         entry["profile_exemptions"] if entry.get("profile_base") else None)
 
 
@@ -183,7 +183,7 @@ def lint_rules_modules(directories):
             (package / "src/lib.rs").write_text(lib)
             (package / "Cargo.toml").write_text(
                 f'[package]\nname = "{name}-rules"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\n'
-                f'thrum = {{ package = "{sdk_package_name()}", path = {json.dumps(str(ROOT / "crates/thrum-game"))}, '
+                f'thrum = {{ package = "{ENGINE}", path = {json.dumps(str(ROOT / "crates/thrum-game"))}, '
                 'default-features = false }\n')
         manifest = workspace / "Cargo.toml"
         manifest.write_text(f'[workspace]\nresolver = "3"\nmembers = {json.dumps(list(directories))}\n')

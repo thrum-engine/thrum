@@ -1,0 +1,41 @@
+# Work of others that the engine's own crates hold, written again in Rust or beside our code, and the notice that its makers want
+# with every copy. A notice lies in the crate that has the work, under a name with LICENSE in it. From there it goes into the public
+# source, into `licences.txt` of every compiled engine and so into every exported game. `scripts/repo_check.py` wants each one there
+# with its line in it, and `./dev release` wants that line in the notices of every program that has one of the crates in `in`.
+# Where the work came from and what we changed is in docs/provenance.
+
+[[work]]
+of = "Recast and Detour"
+in = ["crates/thrum-nav"]
+notice = "crates/thrum-nav/RECAST-LICENSE"
+line = "Copyright (c) 2009 Mikko Mononen"
+
+[[work]]
+of = "Box2D 3"
+in = ["crates/thrum-sim2d", "crates/thrum-dynamics3d"]
+notice = "crates/thrum-sim2d/BOX2D-LICENSE"
+line = "Copyright (c) 2022 Erin Catto"
+
+[[work]]
+of = "the RVO2 Library"
+in = ["crates/thrum-npc"]
+notice = "crates/thrum-npc/RVO2-LICENSE"
+line = "Copyright 2008 University of North Carolina at Chapel Hill"
+
+[[work]]
+of = "QOA"
+in = ["crates/thrum-audio-format"]
+notice = "crates/thrum-audio-format/QOA-LICENSE"
+line = "Copyright (c) 2023 Dominic Szablewski"
+
+[[work]]
+of = "Roboto"
+in = ["crates/thrum-game"]
+notice = "crates/thrum-game/assets/interface/LICENSE-Roboto.txt"
+line = "Apache License"
+
+[[work]]
+of = "the Khronos PBR Neutral tone mapper"
+in = ["crates/thrum-render"]
+notice = "crates/thrum-render/src/synthetic/display/LICENSE-APACHE-2.0.txt"
+line = "Apache License"

@@ -1,4 +1,4 @@
-// The local light cache (WP46). What the valley's local light taps produce
+// The local light cache. What the valley's local light taps produce
 // depends on the place, the density field and the path direction, not on the
 // view ray, so a compute pass runs the tap code at cache nodes and a lit
 // sample reads it. The cache lies in the weather volume's own addressing: a

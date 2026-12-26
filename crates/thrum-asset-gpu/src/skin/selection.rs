@@ -145,7 +145,7 @@ impl SkinningCapabilities {
 /// in two separate runs by more than the timer's resolution, with no frame-time collapse on
 /// either the views take or the herd take).
 ///
-/// WP4.5 paired two-run measurements on Apple M3 Max (Metal) and hardware Chrome (BrowserWebGpu)
+/// Paired two-run measurements on Apple M3 Max (Metal) and hardware Chrome (BrowserWebGpu)
 /// did not show compute-once beating vertex skinning in both runs on either device, so both
 /// keep vertex skinning as their default.
 #[must_use]

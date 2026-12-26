@@ -2,9 +2,9 @@
 name = "thrum-cli"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 repository = "https://github.com/thrum-engine/thrum"
 exclude = ["/tests/", "/benches/", "/examples/"]
 description = "Authoring commands for games built on Thrum"
@@ -41,8 +41,10 @@ thrum-playtest = { version = "=0.1.0", path = "../thrum-playtest" }
 thrum-review = { version = "=0.1.0", path = "../thrum-review" }
 
 thrum-render = { version = "=0.1.0", path = "../thrum-render" }
+# Writes a page's scripts. One version with the `wasm-bindgen` of the engine, which the lock file chooses.
+wasm-bindgen-cli-support = "0.2.129"
 # A release's compiled engines are packed with it.
-zstd = { version = "0.13.3", default-features = false }
+zstd = { version = "0.13.6", default-features = false }
 
 [dev-dependencies]
 # The sound catalog's tests open a cooked store as a game's startup does.

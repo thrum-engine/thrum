@@ -2,7 +2,7 @@
 //! in the nav state under the entity, and the route pass that follows each
 //! route, rations its searches and gives its next step.
 //!
-//! Nav links come in WP4, which adds a Link step beside a gate's: a link is
+//! Nav links are not built. They will add a Link step beside a gate's: a link is
 //! two corners in a row of the held path, and the step is given once the
 //! character stands at the near end.
 
