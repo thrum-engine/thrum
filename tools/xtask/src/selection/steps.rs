@@ -169,7 +169,6 @@ const BOOK_INPUTS: &[&str] = &[
     "scripts/test_sdk_guides.py",
     "scripts/sdk_book.py",
     "scripts/sdk_surface.py",
-    "scripts/sdk_release_name.py",
 ];
 
 /// Why `./dev check-docs` compiles the book's examples for this change, or `None` when it reaches
@@ -219,6 +218,9 @@ impl Selection {
             Step::Format => self.runs(Part::Format),
             Step::CheckWindows => {
                 windows_type_check_runs(cfg!(target_os = "macos"), self.runs(Part::Compile))
+            }
+            Step::CheckPhone => {
+                run_controls && cfg!(target_os = "macos") && self.runs(Part::Compile)
             }
             Step::ClippyWorkspace
             | Step::ClippyWasm

@@ -4,7 +4,8 @@
 //! of allowed velocities per neighbour, and fixed edges give half-planes that take no share. The
 //! allowed velocity nearest the one steering wanted is found by a small linear program. This is
 //! the algorithm of van den Berg, Guy, Lin and Manocha's "Reciprocal n-body collision
-//! avoidance" (2011), as RVO2 builds it, with segments in place of polygons.
+//! avoidance" (2011), as RVO2 builds it, with segments in place of polygons. The notice of RVO2 is
+//! `RVO2-LICENSE` in this package.
 
 use thrum_core::{
     profile::{Number, StateEncode, Vector},

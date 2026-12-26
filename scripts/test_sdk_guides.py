@@ -23,7 +23,7 @@ import unittest
 
 import sdk_book
 from sdk_book import BOOK, ROOT
-from sdk_release_name import sdk_package_name
+from sdk_surface import ENGINE
 
 LINK = re.compile(r"!?\[[^\]\n]+\]\(([^\s)]+)\)")
 BLOCK = re.compile(r"^```(\w*)\n(.*?)^```", re.M | re.S)
@@ -317,7 +317,7 @@ def engine_crates():
     metadata = json.loads(subprocess.run(
         ["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
         cwd=ROOT, text=True, check=True, stdout=subprocess.PIPE).stdout)
-    allowed = {sdk_package_name(), "thrum-cli"}
+    allowed = {ENGINE, "thrum-cli"}
     names = {package["name"] for package in metadata["packages"]
              if not {"examples", "tests"} & set(Path(package["manifest_path"]).relative_to(ROOT).parts)} - allowed
     return sorted(names | {name.replace("-", "_") for name in names})
@@ -530,7 +530,7 @@ def compile_blocks(chapter_pages=None, run=False, programs=False):
         work = Path(work)
         manifest = (
             '[workspace]\n[package]\nname="thrum-sdk-guide-tests"\nversion="0.0.0"\nedition="2024"\n'
-            f'[dependencies]\nthrum={{ package={json.dumps(sdk_package_name())}, '
+            f'[dependencies]\nthrum={{ package={json.dumps(ENGINE)}, '
             f'path={json.dumps(str(ROOT / "crates/thrum-game"))}, default-features=false, features={features} }}\n'
         )
         for stem, sources in projects.items():

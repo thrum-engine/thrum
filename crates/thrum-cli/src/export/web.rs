@@ -2,13 +2,13 @@
 //! any path: the page, the bound game, the sound mix's module when the game has sound, and the
 //! cooked store as static files.
 
-use crate::fs::{self, Run as _};
+use crate::fs;
 use std::{io::Write as _, path::Path};
 
 use serde_json::{Value, json};
 
-use super::{Plan, store};
-use crate::{Result, args::ExportTarget, engine::PAGE as TARGET, launch, rules::text, source};
+use super::{Plan, licences, store};
+use crate::{Result, args::ExportTarget, bind, engine::PAGE as TARGET, launch, rules::text};
 
 const PAGE: &str = include_str!("../../support/export.html");
 
@@ -21,27 +21,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
         .env("THRUM_SDK_CONTENT_JSON", plan.content()?);
     let _turn = plan.turn(ExportTarget::Web)?;
     let wasm = plan.built(&mut build, "bin", Some("wasm"))?;
-    let version = source::wasm_bindgen_version(cargo.metadata, cargo.game)?;
-    let status = cargo
-        .web
-        .as_ref()
-        .ok_or("the web export needs wasm-bindgen")?
-        .command(&version)?
-        .args([
-            "--target",
-            "web",
-            "--no-typescript",
-            "--remove-name-section",
-            "--out-name",
-            "game",
-            "--out-dir",
-        ])
-        .arg(folder)
-        .arg(&wasm)
-        .run()?;
-    if !status.success() {
-        return Err("wasm-bindgen refused the game. See its error above".into());
-    }
+    bind::page(&wasm, folder, false)?;
     let sound = launch::sound_module(cargo, plan.stage())?;
     if let Some(sound) = &sound {
         let target = folder.join("sound");
@@ -55,6 +35,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
         Some(cooked) => store::copy(cooked, &folder.join("store"), store::Layout::Static)?,
         None => 0,
     };
+    licences::write(plan, ExportTarget::Web, folder)?;
     let size = |name: &str| fs::metadata(folder.join(name)).map_or(0, |file| file.len());
     let files = json!({
         "game_bg.wasm": size("game_bg.wasm"),
@@ -65,6 +46,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
     fs::write(folder.join("index.html"), page)?;
     let program = fs::read(folder.join("game_bg.wasm"))?;
     Ok(json!({
+        "licences": licences::FILE,
         "artifacts": {
             "game_bg.wasm": size("game_bg.wasm"),
             "game.js": size("game.js"),

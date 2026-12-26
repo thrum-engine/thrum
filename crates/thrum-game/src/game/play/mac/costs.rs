@@ -143,7 +143,7 @@ pub(super) fn record(hosted: Hosted, output: &Path, extent: [u32; 2]) -> Result<
 }
 
 /// `--thrum-paired WALK`: draw the launched scene's pictures one at a time as `thrum-bench pairs`
-/// asks for them, in turns with another build of the game (`docs/PAIRED-TIMING.md`).
+/// asks for them, in turns with another build of the game.
 pub(super) fn take_turns(hosted: Hosted) -> Result<(), Failure> {
     let answer = |reply: &serde_json::Value| {
         let mut out = std::io::stdout().lock();

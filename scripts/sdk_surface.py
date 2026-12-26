@@ -11,15 +11,49 @@ import re
 import subprocess
 import tempfile
 
-from sdk_release_name import sdk_package_name
-
 ROOT = Path(__file__).resolve().parents[1]
+# The engine's own package. Games name another, crates/thrum-engine, by whatever name .config/release.toml gives it.
+ENGINE = "thrum-game"
 OWN_CRATES = {"thrum_derive"}
 STANDARD_CRATES = {"core", "alloc", "std"}
 # Cargo uses the repository-pinned rustdoc. Fail explicitly on schema changes.
 RUSTDOC_FORMAT = 61
 # Standalone doctests isolate a linked game and its prefab declarations.
 RUST_EXAMPLE = re.compile(r"^\s*```(?:rust|standalone_crate)?\s*$\n.+?^\s*```\s*$", re.M | re.S)
+
+
+def surface(book):
+    """Every public item by its name, as the reference part of the whole book has it: its lines, and what it implements.
+
+    A name can stand for two things, such as a trait and the derive for it."""
+    items = {}
+    for part in re.split(r"(?m)^(?=#{1,3} )", book):
+        said = re.match(r"###? `([\w:]+)`\n\n```rust\n(.*?)\n```\n", part, re.S)
+        if not said:
+            continue
+        lines, traits = items.setdefault(said[1], (set(), set()))
+        lines |= {" ".join(line.split()) for line in said[2].splitlines() if line.strip(" }")}
+        # Two that the compiler has for itself, and a game cannot name.
+        if implements := re.search(r"(?m)^Implements (.*)\.$", part):
+            traits |= set(re.findall(r"`([^`]+)`", implements[1])) - {"StructuralPartialEq", "TrivialClone"}
+    return items
+
+
+def lost(before, after):
+    """What a game could use before and cannot now, a sentence each. What is new breaks no game, so nothing is said of it."""
+    said = []
+    for name, (lines, traits) in sorted(before.items()):
+        if name not in after:
+            # A type that is gone takes its functions along, and one sentence says so.
+            owner = name.rsplit("::", 1)[0]
+            if owner not in before or owner in after:
+                said.append(f"{name} is gone")
+            continue
+        now, implements = after[name]
+        # A structure that gains a private field may no longer be written out, which its own line shows.
+        said += [f"{name} no longer has `{line}`" for line in sorted(lines - now) if line != "/* private fields */"]
+        said += [f"{name} no longer implements {trait}" for trait in sorted(traits - implements)]
+    return said
 
 
 def cargo(arguments, directory=ROOT, *, env=None):
@@ -282,9 +316,9 @@ class TraceSurface(Surface):
 
 
 def check():
-    errors = Surface(document(sdk_package_name()), True).check()
+    errors = Surface(document(ENGINE), True).check()
     # The trace entry points and their examples exist only in the dev build.
-    errors.extend(TraceSurface(document(sdk_package_name(), features=("--features", "dev")), True).check())
+    errors.extend(TraceSurface(document(ENGINE, features=("--features", "dev")), True).check())
     for relative in ("book/why.md", "crates/thrum-cli/templates/AGENTS.md"):
         text = (ROOT / relative).read_text()
         if ("trace_input" not in text or not re.search(r"thrum trace [^-\s]\S* --tick \d+", text)

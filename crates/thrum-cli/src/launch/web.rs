@@ -1,4 +1,4 @@
-use crate::fs::{self, Run as _};
+use crate::fs;
 use std::{
     fmt::Write as _,
     io::{self, BufRead, BufReader, Read, Write},
@@ -298,17 +298,7 @@ fn own_crates(cargo: &Cargo<'_>) -> Vec<String> {
 /// Make the page's module of this session's program, which then goes: the page loads what was made.
 fn bind(cargo: &Cargo<'_>, made: &Path, root: &Path, compact: bool, dev: bool) -> Result<()> {
     fs::create_dir_all(root)?;
-    let version = crate::source::wasm_bindgen_version(cargo.metadata, cargo.game)?;
-    let mut command = cargo
-        .web
-        .as_ref()
-        .expect("checked Web tool")
-        .command(&version)?;
     // The validation document and the live tab both load this module.
-    // In a debug build the symbol names alone can exceed the code size.
-    if compact {
-        command.args(["--no-typescript", "--no-demangle", "--remove-name-section"]);
-    }
     // A program that nobody edits here is played, and its loops stay as the compiler made them.
     let counted = root.join("counted.wasm");
     let program = fs::read(made).ok().filter(|_| dev);
@@ -319,17 +309,11 @@ fn bind(cargo: &Cargo<'_>, made: &Path, root: &Path, compact: bool, dev: bool) -
         }
         None => made,
     };
-    let status = command
-        .args(["--target", "web", "--out-name", "game", "--out-dir"])
-        .arg(root)
-        .arg(wasm)
-        .run()?;
+    // In a debug build the symbol names alone can exceed the code size.
+    let bound = crate::bind::page(wasm, root, !compact);
     let _used = fs::remove_file(&counted);
     let _removed = fs::remove_file(made);
-    if !status.success() {
-        return Err("wasm-bindgen refused the game. See its error above".into());
-    }
-    Ok(())
+    bound
 }
 
 pub(super) struct Server {

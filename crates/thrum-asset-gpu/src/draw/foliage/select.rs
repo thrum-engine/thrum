@@ -1,7 +1,7 @@
 //! Per-view admission of banded geometry instances, and the instance runs each Sun pass draws.
 //!
-//! A tier admits a plant by its angular size: the 3D radial distance to the eye (WP21) against a
-//! fixed reference view height (WP19), the same for a camera-visible plant and a Sun-only caster
+//! A tier admits a plant by its angular size: the 3D radial distance to the eye against a
+//! fixed reference view height, the same for a camera-visible plant and a Sun-only caster
 //! outside the frustum, so neither a centimetre step, a turn of the head nor a change of render
 //! scale switches a plant on or off. Tier hysteresis is retained for every admitted plant, in
 //! view or not, apart from what was drawn in the view. Culling tests one padded, unjittered clip

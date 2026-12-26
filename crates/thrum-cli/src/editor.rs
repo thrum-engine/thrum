@@ -435,7 +435,7 @@ pub(crate) fn with_game<T>(
         structured_findings: false,
         agent: false,
         launch_jobs: None,
-        web: None,
+        web: false,
         compiler,
         path,
         engine: environment.engine.clone(),

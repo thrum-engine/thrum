@@ -2,7 +2,14 @@ use std::{path::Path, sync::LazyLock};
 
 use serde_json::Value;
 
-use crate::{engine::release::Release, refusal::Refusal};
+use crate::{
+    engine::{
+        fetch,
+        release::{Release, lines},
+    },
+    fs,
+    refusal::Refusal,
+};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const REVISION: &str = env!("THRUM_TOOL_REVISION");
@@ -11,9 +18,9 @@ pub(crate) const COMPILER: &str = env!("THRUM_COMPILER");
 pub(crate) const URL: &str = env!("THRUM_TOOL_SOURCE");
 
 /// The one crate a game names, which its code calls `thrum`. It holds no engine code and says where the compiled engine is.
-pub(crate) const GAME_CRATE: &str = "thrum-engine";
+pub(crate) const GAME_CRATE: &str = crate::engine::release::ENGINE;
 /// The engine's own crate, which this repository's examples name and compile with themselves.
-pub(crate) const SDK: &str = env!("THRUM_SDK_PACKAGE");
+pub(crate) const SDK: &str = "thrum-game";
 
 pub(super) fn is_sdk(name: &Value) -> bool {
     name == GAME_CRATE || name == SDK
@@ -29,10 +36,17 @@ pub(crate) fn released() -> Option<&'static Release> {
     RELEASE.as_ref()
 }
 
+/// What `thrum-cli` wrote down of where Cargo got a release's crate: `source`, `checksum` or `package`, its folder.
+pub(crate) fn from_cargo(release: &Release, word: &'static str) -> String {
+    let says = fs::read_to_string(release.folder.join(fetch::CRATE)).unwrap_or_default();
+    let said = lines(&says, word).next().unwrap_or_default();
+    said.to_owned()
+}
+
 /// What a game writes to name this tool's engine, and the source Cargo then writes in its lock file.
 pub(super) fn dependency() -> (String, String) {
     if let Some(release) = released() {
-        let from = |word: &str| release.from(word).unwrap_or_default();
+        let from = |word| from_cargo(release, word);
         let (source, checksum) = (from("source"), from("checksum"));
         return (
             format!("{GAME_CRATE} = \"={VERSION}\""),
@@ -95,29 +109,6 @@ pub(super) fn resolved_dependency<'a>(
             .iter()
             .find(|package| package["id"] == dep["pkg"] && matches_package(package))
     })
-}
-
-/// The repository that holds the engine a game names, and the version of `wasm-bindgen` it is
-/// compiled with, which a page's program has to be bound by.
-pub(super) fn wasm_bindgen_version(info: &Value, game: &Value) -> Result<String, Refusal> {
-    let engine = resolved_thrum(info, game)?;
-    // `crates/thrum-engine/Cargo.toml` in the repository.
-    let manifest = Path::new(engine["manifest_path"].as_str().unwrap_or_default());
-    let locked = manifest
-        .ancestors()
-        .nth(3)
-        .and_then(|root| crate::fs::read_to_string(root.join("Cargo.lock")).ok());
-    locked
-        .as_deref()
-        .and_then(|lock| lock.split_once("\nname = \"wasm-bindgen\"\nversion = \""))
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .map(|(version, _)| version.to_owned())
-        .ok_or_else(|| {
-            Refusal::new(
-                "no-game",
-                "the engine's Cargo.lock does not name the wasm-bindgen its pages need",
-            )
-        })
 }
 
 /// Check before any operation that can cook, generate a file or build the game.

@@ -46,6 +46,11 @@ impl ScratchGame {
     }
 
     fn run_thrum(&self, args: &[&str]) -> (bool, String, String) {
+        self.run_moved(args, None)
+    }
+
+    /// Run the tool as the starter does for a game that named another version until now.
+    fn run_moved(&self, args: &[&str], from: Option<&str>) -> (bool, String, String) {
         let root = &self.0.0;
         let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bin");
         let output = Command::new(env!("CARGO_BIN_EXE_thrum"))
@@ -56,6 +61,7 @@ impl ScratchGame {
             .env("THRUM_HOME", root.join("thrum-home"))
             .env("PATH", &bin)
             .env("RUSTC", bin.join("rustc"))
+            .envs(from.map(|from| ("THRUM_MOVED_FROM", from)))
             .output()
             .expect("run thrum");
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -112,6 +118,31 @@ fn populate_24_sheets(game: &ScratchGame) {
             &ron,
             u8::try_from(i + 1).expect("24 seeds fit u8"),
         );
+    }
+}
+
+#[test]
+fn a_game_that_moved_to_this_version_has_its_art_named_again() {
+    let game = ScratchGame::new("moved");
+    populate_24_sheets(&game);
+    let ours = game.write_catalog();
+    let art = game.0.0.join("src/art.rs");
+    let old = ours.replace("pub const IDLE", "pub const STILL");
+    for from in [None, Some(VERSION), Some("0.0.9")] {
+        // The file is of this version, so the game's maker saved a picture and did not cook it.
+        fs::write(&art, &old).expect("an old src/art.rs");
+        let (checked, _, said) = game.run_moved(&["check"], from);
+        assert!(!checked && said.contains("T0612"), "{said}");
+        assert_eq!(fs::read_to_string(&art).expect("src/art.rs"), old);
+        // It is of another one. `thrum-cli` says so in the first command after the move alone, and
+        // that may have been one that knows nothing of art.
+        let theirs = old.replace("by thrum run.", "by thrum 0.0.9.");
+        assert_ne!(theirs, old);
+        fs::write(&art, &theirs).expect("the last version's src/art.rs");
+        let (_, _, said) = game.run_moved(&["check"], from);
+        assert!(!said.contains("T0612"), "{said}");
+        assert!(said.contains("src/art.rs names your assets"), "{said}");
+        assert_eq!(fs::read_to_string(&art).expect("src/art.rs"), ours);
     }
 }
 

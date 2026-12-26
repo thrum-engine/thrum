@@ -105,6 +105,17 @@ const CHECKS = {
     await waitFor(() => page.read('window.heard.peak > 0.01'), 10000, 'the jump to be heard, and the page stayed silent');
     return `the person is drawn, ${cloak.count} pixels of her cloak, and the page is silent until she jumps`;
   },
+  // The two that scripts/sdk_arrival.py makes of the 2D template.
+  async music(page) {
+    await page.press('KeyP', 'p', 0);
+    await waitFor(() => page.read('window.heard?.peak > 0.01'), 20000, 'the music to be heard after the first key');
+    return `its music is heard at ${(await page.read('window.heard.peak')).toFixed(2)} of full after the first key`;
+  },
+  async browser(page) {
+    const told = await page.read('window.toldByTheGame');
+    if (told !== 42) throw new Error(`the game's own js-sys told the page ${told}`);
+    return "the game's own js-sys told the page a number, beside the engine's";
+  },
 };
 
 async function site(folder) {

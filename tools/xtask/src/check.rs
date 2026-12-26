@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    NEXTEST_STORE, TaskResult, cargo, cargo_command,
+    NEXTEST_STORE, TaskResult, cargo, cargo_command, check_phone,
     check_schedule::{self, NOT_RUN, Step},
     check_web, check_windows,
     cpu_tests::{self, Depth, Features},
@@ -339,6 +339,7 @@ fn run_step(
         Step::ClippyWorkspace => clippy(&["--workspace", "--all-targets"]),
         Step::ClippyWasm => check_web(),
         Step::CheckWindows => check_windows(),
+        Step::CheckPhone => check_phone(),
         Step::ClippyFeatureTests => {
             let lines = MainTierList::read(root)?.features;
             let packages = lines.into_iter().map(|line| line.package).collect();

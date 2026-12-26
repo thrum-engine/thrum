@@ -1,4 +1,4 @@
-// LIGHTING WP4: copy the frame's finished scene colour, depth and storage scale
+// Copy the frame's finished scene colour, depth and storage scale
 // into the view's one kept copy for the next frame's screen-space reflections,
 // with how far each surface moved, and the nearest and farthest depth of each tile of 8 x 8 pixels and
 // each block of 8 x 8 tiles. Expects `kept.wgsl`.

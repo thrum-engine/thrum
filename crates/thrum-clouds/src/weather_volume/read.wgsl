@@ -510,7 +510,7 @@ fn weather_ray_interval_with_apron(point: vec3<f32>, ray: vec3<f32>, deck: f32, 
 }
 
 // The sparse level whose page table bounds every level the heaped read blends
-// at a point (WP47): a level whose window holds the point beyond its blend
+// at a point: a level whose window holds the point beyond its blend
 // band and which resolves the footprint takes the read's whole share there.
 // The first sparse level leaves the fine levels' interior empty, so it bounds
 // only points outside the coarsest fine window; the others are never covered
@@ -561,7 +561,7 @@ fn weather_mask_base() -> u32 {
 }
 
 // Conservative empty-space bounds from the sparse levels' page tables and
-// their bricks' occupancy masks (WP47), in the form `weather_ray_interval` returns:
+// their bricks' occupancy masks, in the form `weather_ray_interval` returns:
 // the distance to the first occupied cell and the end of the occupied run
 // after it. A clear cell costs one entry, or one mask word, and no formation
 // is walked. `distance` and `spread` give the read's footprint along the ray,

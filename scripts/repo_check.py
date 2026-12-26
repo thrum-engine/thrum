@@ -19,11 +19,11 @@ from urllib.parse import unquote, urlsplit
 
 import dev_features
 import ledger as maturity_ledger
+import ported
 import rust_compiler
 import shape_rules
 from shape_matchers import mask, text_of
 import sim2d_profile
-from sdk_release_name import CAPSULE, MANIFEST, sdk_package_name as engine_package
 
 ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]+)\)")
@@ -126,14 +126,7 @@ def check_published_manifests(root, metadata, policy):
     packages = {p["name"]: p for p in metadata["packages"] if p["id"] in members}
     published = published_closure(packages, release["roots"])
     version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-    changelog = (root / release["changelog"]).read_text()
     errors = []
-    if (root / MANIFEST).is_file() and (
-        not (root / CAPSULE).is_file() or (root / CAPSULE).read_text() != engine_package(root) + "\n"
-    ):
-        errors.append("packaged SDK name is stale: run python3 scripts/sdk_release_name.py")
-    if not re.search(rf"(?m)^## {re.escape(version)}(?:\s|$)", changelog):
-        errors.append(f"published workspace version has no changelog entry: {version}")
     if not set(release["roots"]) <= published:
         errors.append("published manifest roots must be registered workspace crates")
     for name in sorted(published):
@@ -957,6 +950,8 @@ def markdown_files(root):
         # Worktrees use a .git file; ordinary clones use a directory.
         names[:] = [n for n in names
                     if n not in {".git", "target", "target.noindex", "tmp", "__pycache__"}
+                    # What ./dev release made.
+                    and not (n == "release" and Path(directory) == root)
                     and not (Path(directory) / n / ".git").exists()]
         result.extend(Path(directory) / f for f in files if f.endswith(".md"))
     return sorted(result)
@@ -1001,6 +996,7 @@ def only(paths):
     errors += check_skills(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     errors += check_script_imports(ROOT, tracked_scripts())
+    errors += ported.check(ROOT)
     rust = [ROOT / path for path in files if path.endswith(".rs") and path.startswith(RUST_ROOTS)]
     errors += check_rust_layout(ROOT, rust)[0]
     if maturity_ledger.LEDGER in files:
@@ -1043,6 +1039,7 @@ def main():
     for note in notes:
         print(f"note: {note}", file=sys.stderr)
     errors += maturity_ledger.check(ROOT)
+    errors += ported.check(ROOT)
     crate_errors, metadata, channel = check_crate_policy(ROOT)
     errors += crate_errors
     cli_profile = (ROOT / "crates/thrum-cli/support/portable-profile.toml").read_bytes()

@@ -47,7 +47,8 @@ pub(crate) struct Cargo<'a> {
     /// An agent's session asks, which reads nothing but the answer and can ask again.
     pub(crate) agent: bool,
     pub(crate) launch_jobs: Option<usize>,
-    pub(crate) web: Option<crate::web_tool::Tool>,
+    /// The command is about the game's page.
+    pub(crate) web: bool,
     pub(crate) compiler: std::ffi::OsString,
     pub(crate) path: Option<std::ffi::OsString>,
     pub(crate) engine: engine::Settings,
@@ -105,6 +106,7 @@ pub(crate) fn compiler(
     if let Some(compiler) = explicit {
         return Ok(compiler);
     }
+    crate::versions::name_the_compiler(directory)?;
     let which = || {
         // To install one here is something that rustup is going to stop doing.
         Command::new("rustup")

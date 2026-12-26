@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import ledger
 import repo_check
-import sdk_release_name
 import sim2d_profile
 
 
@@ -189,25 +188,18 @@ class PublishedManifests(unittest.TestCase):
         self.assertIsNone(check("engine", dict(exact, req="^1.2.3"), declared, {}, {"1.2.3+spec-1.1.0"}))
         self.assertIn("must resolve", check("engine", dict(exact, req="^1.2.3"), declared, {}, {"1.2.4"}))
 
-    def test_mixed_engine_versions_and_missing_changelog_are_refused(self):
+    def test_mixed_engine_versions_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
-            changelog = root / "CHANGELOG.md"
-            changelog.write_text("## Unreleased\n")
             dep = {"name": "core", "req": "=0.2.0", "path": str(root / "core"), "kind": None}
             metadata = {"workspace_members": ["sdk", "core"], "packages": [
                 {"id": "sdk", "name": "sdk", "dependencies": [dep]},
                 {"id": "core", "name": "core", "dependencies": []},
             ]}
-            policy = {"published_manifests": {"roots": ["sdk"], "changelog": changelog.name}}
+            policy = {"published_manifests": {"roots": ["sdk"]}}
             check = lambda: repo_check.check_published_manifests(root, metadata, policy)
-            self.assertEqual(check(), [
-                "published workspace version has no changelog entry: 0.1.0",
-                "sdk: published engine dependency core must use =0.1.0",
-            ])
-            changelog.write_text("## 0.1.0\n")
-            self.assertEqual(len(check()), 1)
+            self.assertEqual(check(), ["sdk: published engine dependency core must use =0.1.0"])
             dep["req"] = "=0.1.0"
             self.assertEqual(check(), [])
 
@@ -227,7 +219,6 @@ class PublishedManifests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
-            (root / "CHANGELOG.md").write_text("## 0.1.0\n")
             manifest = root / "thrum-engine/Cargo.toml"
             manifest.parent.mkdir()
             dep = {"name": "core", "rename": "internal", "req": "*",
@@ -237,7 +228,7 @@ class PublishedManifests(unittest.TestCase):
                 {"id": "core", "name": "core", "dependencies": []},
             ]}
             # Both crates are already release roots. Only the dev requirement changes.
-            policy = {"published_manifests": {"roots": ["sdk", "core"], "changelog": "CHANGELOG.md"}}
+            policy = {"published_manifests": {"roots": ["sdk", "core"]}}
             for req, suffix, passes in (
                 ("*", "", True), ("*", ', version = "*"', False),
                 ("^0.1.0", ', version = "0.1.0"', False), ("=0.1.0", ', version = "=0.1.0"', True),
@@ -249,25 +240,6 @@ class PublishedManifests(unittest.TestCase):
                     errors = repo_check.check_published_manifests(root, metadata, policy)
                     self.assertEqual(errors, [] if passes else [
                         "sdk: published engine dependency core must use =0.1.0"])
-
-    def test_release_name_projection_tracks_manifest(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = root / sdk_release_name.MANIFEST
-            manifest.parent.mkdir(parents=True)
-            manifest.write_text('[package]\nname = "new-sdk"\n[lib]\nname = "thrum"\n')
-            capsule = root / sdk_release_name.CAPSULE
-            capsule.parent.mkdir(parents=True)
-            capsule.write_text("old-sdk\n")
-            projection = root / "example/Cargo.toml"
-            projection.parent.mkdir()
-            projection.write_text('thrum = { package = "old-sdk" }\nold-sdk-helper = "1"\n')
-            with patch.object(sdk_release_name, "PROJECTIONS", ("example/Cargo.toml",)):
-                sdk_release_name.synchronize(root)
-                sdk_release_name.synchronize(root)
-            self.assertEqual(capsule.read_text(), "new-sdk\n")
-            self.assertEqual(projection.read_text(), 'thrum = { package = "new-sdk" }\nold-sdk-helper = "1"\n')
-            self.assertIn('name = "thrum"', manifest.read_text())
 
 
 class RepositoryChecks(unittest.TestCase):

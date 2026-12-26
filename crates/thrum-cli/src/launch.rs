@@ -25,6 +25,7 @@ use crate::{
     catalog,
     engine::{PAGE, Stage},
     metadata,
+    one_graph::Graph,
     own::{self, Session, Turn},
     rules::{Cargo, has_kind, package, probe::messages, text},
     source, stages, tools_page,
@@ -90,6 +91,7 @@ pub(crate) fn run(
     if command.mode == Mode::Web {
         let wasm = build(cargo, digest, Mode::Web, dev, &session)?;
         let watch = cargo.assets.watch(cargo.directory, cargo.legacy, true)?;
+        crate::get::the_rest(cargo, crate::get::Wanted::Web)?;
         return web::serve(
             cargo,
             command,
@@ -369,6 +371,7 @@ fn launch_game(
         }
         let (tools, server) =
             web::development(cargo, command, &session, &executable, &watch, browser)?;
+        crate::get::the_rest(cargo, crate::get::Wanted::Web)?;
         let child = (command.mcp && command.page == Page::Launcher)
             .then(|| chrome(&session, &server.address))
             .transpose()?;
@@ -811,6 +814,13 @@ fn game_binary(
     edition: Option<&changes::Edition>,
     session: &Session,
 ) -> Result<(PathBuf, Vec<String>)> {
+    let graph = if mode == Mode::Web {
+        Graph::of(cargo, Stage::Making)?
+    } else {
+        None
+    };
+    let copy = graph.as_ref().map(|graph| graph.cargo(cargo)).transpose()?;
+    let cargo = copy.as_ref().unwrap_or(cargo);
     let targets: Vec<_> = cargo.game["targets"]
         .as_array()
         .into_iter()
@@ -884,6 +894,10 @@ fn game_binary(
         if mode == Mode::Serve {
             build.arg("--no-default-features");
         }
+    }
+    if copy.is_some() {
+        // Nothing else tells the engine's crates, which are compiled here with the game's.
+        build.env("CARGO_ENCODED_RUSTFLAGS", crate::engine::PAGE_FLAG);
     }
     if mode == Mode::Web {
         build.args(["--target", PAGE]);

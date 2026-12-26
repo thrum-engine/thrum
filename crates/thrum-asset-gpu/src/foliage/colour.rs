@@ -1,4 +1,4 @@
-//! Individual colours for plants that share a batch (VEGETATION WP13).
+//! Individual colours for plants that share a batch.
 //!
 //! A colour belongs to a planting ID and is resolved once, when a publication binds. Staged
 //! instances carry it in lanes they already had, so it costs no bytes, writes or draw calls.

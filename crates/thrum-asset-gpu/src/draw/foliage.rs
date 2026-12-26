@@ -207,7 +207,7 @@ pub(super) struct Batch {
     coarse_by_impostor: Cell<bool>,
     secondary_active_counts: Vec<Cell<u32>>,
     plants: Vec<FoliageInstance>,
-    /// Prepared placements, spatial index, sparse history and buffer dirty-check state (WP5).
+    /// Prepared placements, spatial index, sparse history and buffer dirty-check state.
     stage: RefCell<stage_state::GeometryStageState>,
     /// Some plant of this batch dissolves across a crossover with another tier.
     dissolves: bool,
@@ -1012,7 +1012,7 @@ impl Tiers {
     }
 
     /// Record the main view's radial projection inputs in O(1); individual plants evaluate
-    /// their canonical projected height on demand only when visited (WP5).
+    /// their canonical projected height on demand only when visited.
     pub(super) fn project_main(
         &self,
         frame: &ContributionFrame,

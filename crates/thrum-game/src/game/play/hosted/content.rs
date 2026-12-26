@@ -1,6 +1,6 @@
 //! Apply data-only edits at a frame boundary. Preparing a fresh game reruns
 //! every typed content validator. It uses the running module's registrations,
-//! compiled Rust and cooked assets, then installs the same WP30 handoff.
+//! compiled Rust and cooked assets, then installs the same handoff.
 use super::{FrameHost, RunningGame, Source, TestGame, World};
 use crate::game::reload::{ReloadHandoff, ReloadOutcome};
 use serde_json::{Value, json};

@@ -17,7 +17,7 @@ use crate::{
     own::Turn,
     refusal::Refusal,
     rules::{Cargo, has_kind, probe::messages, text},
-    source, tools_page,
+    source, targets, tools_page,
 };
 
 use super::{Edits, Session};
@@ -33,22 +33,12 @@ pub(crate) struct IosEnvironment {
     pub(crate) sound_tap: Vec<String>,
 }
 
-pub(crate) fn prerequisites(compiler: &OsStr) -> Result<()> {
-    let target = Command::new(compiler)
-        .args([
-            "--print",
-            "target-libdir",
-            "--target",
-            "aarch64-apple-ios-sim",
-        ])
-        .run_and_read()?;
-    let library = String::from_utf8_lossy(&target.stdout);
-    if !target.status.success() || !Path::new(library.trim()).is_dir() {
-        return Err(Refusal::new(
-            "missing-tool",
-            "missing the aarch64-apple-ios-sim Rust target. Install it with rustup target add aarch64-apple-ios-sim",
-        )
-        .into());
+/// The simulator on a Mac with Apple silicon.
+pub(crate) const SIMULATOR: &str = "aarch64-apple-ios-sim";
+
+pub(crate) fn prerequisites(compiler: &OsStr, targets: &[&str]) -> Result<()> {
+    for target in targets {
+        targets::have(compiler, target)?;
     }
     let sdk = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
@@ -94,7 +84,7 @@ pub(crate) struct IosBuild<'a> {
 
 impl IosBuild<'_> {
     const RUN: IosBuild<'static> = IosBuild {
-        target: "aarch64-apple-ios-sim",
+        target: SIMULATOR,
         export: None,
     };
 }
@@ -544,6 +534,7 @@ pub(super) fn run(
         &udid, &app, &bundle_id, cargo, command, &entry, None, None, link, ios_env,
     )?;
 
+    crate::get::the_rest(cargo, crate::get::Wanted::Ios)?;
     {
         let mut out = io::stdout().lock();
         writeln!(out, "THRUM_IOS_DEVICE={udid}")?;

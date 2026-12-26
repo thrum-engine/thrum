@@ -2,8 +2,8 @@
 //! them, in the portable rules profile.
 //!
 //! The method is Recast's (voxelise, filter, erode, partition, trace, polygonise)
-//! and Detour's (polygon search and funnel), ported under their zlib licence as
-//! `docs/provenance/NAVIGATION.md` records.
+//! and Detour's (polygon search and funnel), written again in Rust and altered. Their
+//! notice is `RECAST-LICENSE` in this package.
 
 mod agent;
 mod coarse;

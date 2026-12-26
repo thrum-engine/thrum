@@ -1,4 +1,4 @@
-//! `thrum export`: what a player or an operator is given (GAME-SDK design, "Export").
+//! `thrum export`: what a player or an operator is given.
 //!
 //! Every export is a release build with the SDK's `dev` feature off. It is refused where the
 //! game's generated catalog is stale, where its resolved dependencies would carry the dev link, or
@@ -7,6 +7,7 @@
 //! wherever it is copied.
 
 mod ios;
+mod licences;
 mod server;
 mod store;
 mod web;
@@ -23,11 +24,12 @@ use crate::{
     ProcessEnvironment, Result,
     args::{ExportCommand, ExportTarget},
     catalog, editor,
-    engine::Stage,
+    engine::{PAGE, Stage},
     metadata,
+    one_graph::Graph,
     own::Turn,
     rules::{self, Cargo, has_kind, probe::messages, text},
-    source,
+    source, targets,
 };
 
 /// The record each export leaves beside what it made, which also marks the folder as one that a
@@ -46,17 +48,12 @@ pub(crate) fn run(
     let game = metadata::package(&metadata, directory)?;
     let compiler = rules::compiler(environment.rustc.clone(), directory)?;
     let path = crate::prepared_path(&compiler, environment.path.as_ref());
-    let web = if target == ExportTarget::Web {
-        Some(crate::web_tool::Tool::check(
-            &compiler,
-            &source::wasm_bindgen_version(&metadata, game)?,
-            environment.cargo_home.as_deref(),
-        )?)
-    } else {
-        None
-    };
+    let web = target == ExportTarget::Web;
+    if web {
+        targets::have(&compiler, PAGE)?;
+    }
     if target == ExportTarget::Ios {
-        crate::launch::ios::prerequisites(&compiler)?;
+        crate::launch::ios::prerequisites(&compiler, &ios::SLICES)?;
     }
     let name = text(game, "name")?;
     // A store of the export's own, so that nothing saved while it copies changes what ships.
@@ -86,6 +83,7 @@ pub(crate) fn run(
         Ok(assets) => assets,
         Err(result) => result?,
     };
+    environment.tell_of_the_move(&assets);
     let cargo = Cargo {
         directory,
         game,
@@ -121,10 +119,25 @@ pub(crate) fn run(
         ExportTarget::Web => Some(rules::face(&cargo, &output)?),
         _ => None,
     };
+    let flat = face.as_ref().is_some_and(|face| face["is_3d"] == false);
+    let graph = if web {
+        let stage = if flat {
+            Stage::ShippingFlat
+        } else {
+            Stage::Shipping
+        };
+        Graph::of(&cargo, stage)?
+    } else {
+        None
+    };
     let plan = Plan {
         cargo: &cargo,
+        copy: graph
+            .as_ref()
+            .map(|graph| graph.cargo(&cargo))
+            .transpose()?,
         digest: &digest,
-        flat: face.as_ref().is_some_and(|face| face["is_3d"] == false),
+        flat,
         remaps: remaps(&cargo, environment)?,
         catalog: output.join("catalog.json"),
     };
@@ -156,6 +169,8 @@ pub(crate) fn run(
 /// What every target's build shares.
 pub(super) struct Plan<'a> {
     pub(super) cargo: &'a Cargo<'a>,
+    /// The copy of the game that its page is compiled from, where the game needs one.
+    copy: Option<Cargo<'a>>,
     pub(super) digest: &'a str,
     /// The game has 2D scenes alone and players fetch it, so its program leaves out what draws 3D
     /// ones (`thrum_render::solid`).
@@ -166,7 +181,7 @@ pub(super) struct Plan<'a> {
     pub(super) catalog: PathBuf,
 }
 
-impl Plan<'_> {
+impl<'a> Plan<'a> {
     /// Which compiled engine the export's builds use.
     pub(super) fn stage(&self) -> Stage {
         if self.flat {
@@ -174,6 +189,11 @@ impl Plan<'_> {
         } else {
             Stage::Shipping
         }
+    }
+
+    /// What Cargo compiles: the game, or its copy with the engine's source.
+    pub(super) fn builds(&self) -> &Cargo<'a> {
+        self.copy.as_ref().unwrap_or(self.cargo)
     }
 
     /// The game's binary target: its only one, or its `default-run`.
@@ -201,7 +221,7 @@ impl Plan<'_> {
         target: ExportTarget,
         triple: Option<&str>,
     ) -> Result<std::process::Command> {
-        let cargo = self.cargo;
+        let cargo = self.builds();
         let mut build = cargo.command("build");
         cargo.assets.apply_export(&mut build);
         let mut flags = self.remaps.clone();
@@ -254,7 +274,7 @@ impl Plan<'_> {
 
     /// Wait for the folder this export's build writes into, until what it made has been copied.
     pub(super) fn turn(&self, target: ExportTarget) -> Result<Turn> {
-        let folder = Path::new(text(self.cargo.metadata, "target_directory")?);
+        let folder = Path::new(text(self.builds().metadata, "target_directory")?);
         Turn::wait(&folder.join(if target == ExportTarget::Web {
             triple(target)
         } else {
@@ -270,7 +290,8 @@ impl Plan<'_> {
         extension: Option<&str>,
     ) -> Result<PathBuf> {
         let artifacts = messages(build)?;
-        let sdk = source::resolved_thrum(self.cargo.metadata, self.cargo.game)?;
+        let cargo = self.builds();
+        let sdk = source::resolved_thrum(cargo.metadata, cargo.game)?;
         if !artifacts.iter().any(|artifact| {
             artifact["reason"] == "compiler-artifact" && artifact["package_id"] == sdk["id"]
         }) {
@@ -280,7 +301,7 @@ impl Plan<'_> {
             .iter()
             .filter(|artifact| {
                 artifact["reason"] == "compiler-artifact"
-                    && artifact["package_id"] == self.cargo.game["id"]
+                    && artifact["package_id"] == cargo.game["id"]
                     && has_kind(&artifact["target"], kind)
             })
             .find_map(|artifact| match extension {
@@ -478,7 +499,10 @@ fn mac(plan: &Plan<'_>, folder: &Path) -> Result<Value> {
     let program = contents.join("MacOS").join(&binary);
     fs::copy(&executable, &program)?;
     drop(turn);
-    let store_bytes = plan.native_store(&contents.join("Resources"))?;
+    let resources = contents.join("Resources");
+    fs::create_dir_all(&resources)?;
+    let store_bytes = plan.native_store(&resources)?;
+    licences::write(plan, ExportTarget::Mac, &resources)?;
     fs::write(
         contents.join("Info.plist"),
         info_plist(&[
@@ -528,6 +552,7 @@ fn mac(plan: &Plan<'_>, folder: &Path) -> Result<Value> {
     let program_bytes = fs::metadata(&program)?.len();
     Ok(json!({
         "app": format!("{package}.app"),
+        "licences": format!("{package}.app/Contents/Resources/{}", licences::FILE),
         "artifacts": {
             format!("{package}.app/Contents/MacOS/{binary}"): program_bytes,
             format!("{package}.app/Contents/Resources/sdk"): store_bytes,

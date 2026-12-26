@@ -5,9 +5,9 @@ readme = "README.md"
 autotests = false
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 repository = "https://github.com/thrum-engine/thrum"
 exclude = ["/tests/", "/benches/", "/examples/", "/test-fixtures/", "/src/bin/"]
 

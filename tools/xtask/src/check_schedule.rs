@@ -25,6 +25,7 @@ pub(crate) enum Step {
     ClippyWorkspace,
     ClippyWasm,
     CheckWindows,
+    CheckPhone,
     ClippyFeatureTests,
     BuildFeatureTests,
     WorkspaceTests,
@@ -44,6 +45,7 @@ impl Step {
             Self::ClippyWorkspace => "Clippy, workspace",
             Self::ClippyWasm => "Clippy, wasm",
             Self::CheckWindows => "type-check, windows",
+            Self::CheckPhone => "type-check, iPhone simulator",
             Self::ClippyFeatureTests => "Clippy, tests behind a feature",
             Self::BuildFeatureTests => "building the tests behind a feature",
             Self::WorkspaceTests => "tests, side by side",
@@ -77,7 +79,7 @@ const LANES: &[Lane] = &[
     lane(GUARDS),
     lane(&[Step::Format]),
     building_in("browser", &[Step::ClippyWasm]),
-    building_in("windows", &[Step::CheckWindows]),
+    building_in("windows", &[Step::CheckWindows, Step::CheckPhone]),
     building_in("lint", &[Step::ClippyWorkspace, Step::ClippyFeatureTests]),
     building_in("sdk", &[Step::Profile2d, Step::SdkSurface, Step::SdkGuides]),
     // The tests lane runs these after the workspace's own.
@@ -114,8 +116,12 @@ pub(crate) fn run(
         };
         for &step in lane.steps {
             if !selected(step) {
+                let why = match step {
+                    Step::CheckPhone => "left to ./dev check-all",
+                    _ => NOT_RUN,
+                };
                 let mut out = std::io::stdout().lock();
-                drop(writeln!(out, "==> {}: {NOT_RUN}", step.name()));
+                drop(writeln!(out, "==> {}: {why}", step.name()));
                 continue;
             }
             if guard_failed.load(Ordering::Relaxed) {

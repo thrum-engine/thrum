@@ -6,10 +6,10 @@ use std::{
 };
 
 use super::{
-    Checkout, Fit, Set, Settings, Stage, brings, parts,
-    release::Release,
+    Checkout, Fit, Set, Settings, Stage, licences, parts,
+    release::{Release, setting},
     remove_old_objects,
-    set::{setting, tidy},
+    set::tidy,
 };
 
 struct Folder(PathBuf);
@@ -244,17 +244,6 @@ fn the_persons_wrapper_is_found_as_cargo_finds_it() {
         setting("[env]\nrustc-wrapper = \"x\"\n", "build", "rustc-wrapper"),
         None
     );
-}
-
-#[test]
-fn the_games_own_crate_that_reaches_for_the_browser_is_named() {
-    let tree = "0 wasm-bindgen v0.2.130\n1 js-sys v0.3.107\n2 web-sys v0.3.107\n3 wgpu v30.0.1\n4 six v0.1.0 (/six)\n3 wgpu-types v30.0.2\n4 wgpu v30.0.1 (*)\n";
-    assert_eq!(brings(tree, "six").as_deref(), Some("wgpu"));
-    assert_eq!(
-        brings("0 wasm-bindgen v0.2.130\n1 six v0.1.0\n", "six").as_deref(),
-        Some("wasm-bindgen")
-    );
-    assert_eq!(brings("", "six"), None);
 }
 
 #[test]
@@ -499,4 +488,85 @@ fn only_the_last_builds_object_files_stay() {
             "other-89ab.one.first.rcgu.o",
         ]
     );
+}
+
+#[test]
+fn an_engine_carries_the_notice_of_everybody_whose_work_is_in_it() {
+    let root = Folder::new("licences");
+    let package = |folder: &str, name: &str, rest: &str| {
+        root.write(
+            &format!("{folder}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n{rest}"),
+        );
+        root.0.join(folder)
+    };
+    root.write(
+        "engine/Cargo.toml",
+        "[workspace.package]\nlicense = \"MIT\"\n",
+    );
+    root.write("engine/LICENSE", "Our own terms\n");
+    let own = package("engine/crates/draw", "draw", "");
+    root.write(
+        "engine/crates/draw/assets/LICENSE-Face.txt",
+        "The typeface\n",
+    );
+    root.write("engine/crates/draw/src/license.rs", "no text\n");
+    let changed = package(
+        "engine/vendor/gpu",
+        "gpu",
+        "license = \"MIT OR Apache-2.0\"\n",
+    );
+    root.write(
+        "engine/vendor/gpu/LICENSE.MIT",
+        "Copyright A\n\nThe same\nwords\n",
+    );
+    root.write("engine/vendor/gpu/LICENSE.APACHE", "The other choice\n");
+    let same = package("cargo/same", "same", "license = \"MIT\"\n");
+    root.write("cargo/same/LICENSE", "Copyright A\nThe same words\n");
+    let without = package(
+        "cargo/without",
+        "without",
+        "license = \"MIT/Apache-2.0\"\nauthors = [\n    \"Ann <ann@example.com>\",\n    \"Bo\",\n]\n",
+    );
+    let both = package(
+        "cargo/both",
+        "both",
+        "license = \"BSD-3-Clause OR GPL-2.0\"\n",
+    );
+    root.write(
+        "cargo/both/COPYING",
+        "GNU GENERAL PUBLIC LICENSE\n\nNot this one\n",
+    );
+    root.write("cargo/both/LICENSE", "The BSD one\n");
+    let silent = package("cargo/silent", "silent", "");
+
+    let engine = root.0.join("engine");
+    let said = |folders: &[&PathBuf]| {
+        licences::of_an_engine("0.2.0", "1.0.0", &engine, folders.iter().copied()).unwrap()
+    };
+    let file = said(&[&own, &changed, &same, &without, &both]);
+    for line in [
+        "Thrum 0.2.0: MIT",
+        "gpu 1.0.0: MIT OR Apache-2.0, changed by Thrum",
+        "without 1.0.0: MIT/Apache-2.0, Ann, Bo",
+        "Our own terms",
+        "The typeface",
+        "gpu 1.0.0, same 1.0.0",
+        "Copyright (c) Ann, Bo",
+        "The BSD one",
+        "Permission is hereby granted",
+    ] {
+        assert!(file.contains(line), "{line} is not in:\n{file}");
+    }
+    assert_eq!(file.matches("Copyright A").count(), 1, "one text once");
+    for not in [
+        "no text",
+        "The other choice",
+        "Not this one",
+        "@",
+        "NO LICENCE",
+    ] {
+        assert!(!file.contains(not), "{not} is in:\n{file}");
+    }
+    assert!(said(&[&silent]).contains("\nNO LICENCE: silent 1.0.0: \n"));
 }

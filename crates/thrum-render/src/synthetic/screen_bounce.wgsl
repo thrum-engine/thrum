@@ -1,4 +1,4 @@
-// LIGHTING WP1: the screen-space bounce, composed into ATMOSPHERE's occlusion
+// The screen-space bounce, composed into ATMOSPHERE's occlusion
 // gather only when a scene selects global illumination. The horizon search is
 // unchanged: each sector that blocks also contributes the blocker's lit colour,
 // and the occlusion value written beside it is the value without the bounce.

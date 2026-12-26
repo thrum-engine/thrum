@@ -124,6 +124,19 @@ compiler install     Put the named one on this computer, which ./dev does when i
 One that rustup already has under another name, such as stable, is copied instead of downloaded.",
     },
     Entry {
+        usage: "release <version>",
+        line: "Make a release, try it as a stranger would, and publish nothing (macOS)",
+        detail: "\
+release 0.2.0                    From a clean main, once .config/release.toml has its names
+release 0.2.0 --trial            From any checkout, to see that it works. No registry takes it
+release 0.2.0 --trial --only mac Without the engines for Chrome and the iPhone
+release 0.2.0 --again            Compile only what changed since the last run
+
+Refuses what is not ready, freezes the source, compiles and packs it, looks through every file and
+tries them from an empty account. Ends with release/0.2.0/index.html, or one in release/trial, which
+says what was tried, what the owner decides and the commands that send it.",
+    },
+    Entry {
         usage: "scene <folder>",
         line: "Build, cook and open a scene package, and watch its assets",
         detail: "\
@@ -164,6 +177,15 @@ check-windows
 
 Type-checks every workspace target for x86_64-pc-windows-msvc. ./dev check runs it when Rust
 changes.",
+    },
+    Entry {
+        usage: "check-phone",
+        line: "Type-check the engine for the iPhone simulator (macOS)",
+        detail: "\
+check-phone
+
+Type-checks the engine for the iPhone simulator, as it is while a game is made and as players get
+it. ./dev check-all runs it.",
     },
     Entry {
         usage: "check-mobile-core",

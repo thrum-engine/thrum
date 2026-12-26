@@ -1258,7 +1258,7 @@ pub(crate) struct ScreenState {
     pub(crate) snap_camera: bool,
     /// The next picture keeps the rig where the last one left it although it
     /// has no screen time of its own: a trace's picture after its tick, in a
-    /// recording whose own pictures gave the rig a place (WP117). A cut still
+    /// recording whose own pictures gave the rig a place. A cut still
     /// lands it.
     pub(crate) keep_camera: bool,
     /// Where the last picture of a 3D scene was seen from.

@@ -3,6 +3,7 @@
 Start in a directory where you keep your projects. The `new` command writes a new
 directory named after the game. It refuses to overwrite an existing one, and the
 name must be a Cargo package name: a letter, then letters, digits, `-` or `_`.
+It ends by drawing the game's first picture to `target/first.png` in that directory.
 
 ```sh
 thrum new starboard --template 2d
@@ -36,14 +37,14 @@ Each game has the same layout:
 - `assets/` holds the art and content you edit. The tool cooks it when the game
   runs and writes `src/art.rs`, which names each sheet and clip.
 - `tests/game.rs` starts the game without a window, so `cargo test` checks it.
-- `Cargo.toml` pins the SDK to the revision the tool was built for.
+- `Cargo.toml` names the engine's version in [one line](manifest.md).
 - `Cargo.lock` starts from the versions this engine is tested with. Commit it
   after the first `thrum check`, which drops what the game does not use.
 - `rust-toolchain.toml` names the exact Rust this version of Thrum is tested
   with, for `thrum`, a plain `cargo` and your editor alike. rustup downloads it
   if you do not have it, and a newer Rust on your Mac changes nothing.
 - `rust-project.json` tells [your editor](manifest.md#your-editor-knows-the-engine)
-  about the engine. `thrum` writes it, once the engine has been compiled here.
+  about the engine. `thrum` writes it, and keeps it right.
 - `AGENTS.md` tells an agent working on the game where to start: `thrum docs`
   for this book, `thrum check` and `thrum mcp`.
 

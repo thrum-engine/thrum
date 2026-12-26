@@ -7,6 +7,11 @@ if [[ "${1:-}" == compiler ]]; then
   shift
   exec "${THRUM_PYTHON:-python3}" scripts/rust_compiler.py "$@"
 fi
+# The whole way from this checkout to the files that go out, and no further.
+if [[ "${1:-}" == release ]]; then
+  shift
+  exec "${THRUM_PYTHON:-python3}" scripts/sdk_release.py "$@"
+fi
 thrum_channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
 # Use rustup explicitly: some machines put a standalone Cargo ahead of its shims. It would download a compiler that
 # is missing, though this computer may hold it under another name.

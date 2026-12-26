@@ -38,8 +38,6 @@ def main():
         "rules-entry",
         "rustc",
         "test-host",
-        "wasm-bindgen",
-        "wasm-bindgen-locked",
     ):
         script = fixture_bin / name
         if script.is_file():

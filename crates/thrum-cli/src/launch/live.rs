@@ -23,7 +23,7 @@ pub(super) struct Live {
     legacy: Option<PathBuf>,
     command: GameCommand,
     compiler: OsString,
-    web: Option<crate::web_tool::Tool>,
+    web: bool,
     path: Option<OsString>,
     engine: crate::engine::Settings,
     output: PathBuf,
@@ -52,14 +52,14 @@ impl Live {
         output: &std::path::Path,
     ) -> Result<Self> {
         let mut changes = changes::Changes::new(cargo)?;
-        let accepted = changes.read(command.mcp && cargo.web.is_none())?;
+        let accepted = changes.read(command.mcp && !cargo.web)?;
         let drawn = cargo.assets.head()?.map_or(0, |head| head.generation);
         Ok(Self {
             base: cargo.directory.into(),
             legacy: cargo.legacy.map(Into::into),
             command: command.clone(),
             compiler: cargo.compiler.clone(),
-            web: cargo.web.clone(),
+            web: cargo.web,
             path: cargo.path.clone(),
             engine: cargo.engine.clone(),
             output: output.into(),
@@ -128,7 +128,7 @@ impl Live {
             structured_findings: true,
             agent: self.command.mcp,
             launch_jobs: None,
-            web: self.web.clone(),
+            web: self.web,
             compiler: self.compiler.clone(),
             path: self.path.clone(),
             engine: self.engine.clone(),

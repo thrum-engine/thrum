@@ -1,4 +1,4 @@
-// WP19 complementary tier dissolve. Each tier of a plant keeps only the pixels whose steady
+// Complementary tier dissolve. Each tier of a plant keeps only the pixels whose steady
 // noise value lies in its own half-open coverage interval [lo, hi); adjacent tiers' intervals
 // partition [0, 1), so every covered pixel of a crossover is shaded by exactly one tier. The
 // noise is interleaved-gradient: high frequency in space and fixed in time.

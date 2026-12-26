@@ -43,7 +43,7 @@ fn neutral_highlights(stored: vec3<f32>, storage_inverse_gain: f32, headroom: f3
     var sdr = mix(vec3(peak), chromaticity * peak, retained_colour);
     if headroom < 2.0 {
         // The detailed shoulder is shared by SDR and H=1. Fade only its
-        // difference from the legacy base, so H=2 and above retain WP22 exactly.
+        // difference from the legacy base, so H=2 and above keep that base exactly.
         let detailed_peak = detailed_sdr_peak(q);
         let detailed = mix(vec3(detailed_peak), chromaticity * detailed_peak, retained_colour);
         sdr = mix(detailed, sdr, smoothstep(1.0, 2.0, headroom));

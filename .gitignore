@@ -6,6 +6,9 @@
 *.profraw
 *.profdata
 
+# What ./dev release makes: the files that go out and the public repository.
+/release/
+
 # Owned scratch experiments and bulk generated output.
 /tmp/
 

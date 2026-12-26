@@ -1,4 +1,4 @@
-//! The local light cache (WP46): its nodes in the weather volume's
+//! The local light cache: its nodes in the weather volume's
 //! addressing, the bounded fill each recording dispatches and the selection
 //! between the cache and the diagnostic tap path.
 //!

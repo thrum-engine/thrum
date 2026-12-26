@@ -1,4 +1,4 @@
-// LIGHTING WP1: the light step reads the last gather's bounce by reprojection,
+// The light step reads the last gather's bounce by reprojection,
 // checked against depth, exactly as it reads occlusion. After a camera cut or
 // a reset it reads no earlier frame and the bounce is zero.
 @group(1) @binding(33) var<uniform> bounce_frame: AmbientFrame;

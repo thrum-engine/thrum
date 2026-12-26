@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A fault that could harm other people
+    url: https://github.com/thrum-engine/thrum/security/advisories/new
+    about: Report it in private, so that it can be mended before it is known.
