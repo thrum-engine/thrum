@@ -72,6 +72,8 @@ WATER = [
      'Compare a heavy vertical entry with a flat skipping throw and watch the first rings expand.'),
     ('jet', 'The returning jet', 'player.jet', 4, 1,
      'Follow the hollow inside the crown, the rising column, the leading drop and the return to the lake.'),
+    ('subentry', 'Under the impact', 'player.subentry', 5, 1,
+     'Watch the same entry from the lake bed. Follow the air cavity, the shadow and the stone coming to rest.'),
     ('skipping', 'Across a still lake', 'player.skipping', 12, 1,
      'Track the flat stone and watch the rings from the last three bounces cross and spread apart.'),
     ('interference', 'Crossing ripples', 'player.interference', 12, 1,

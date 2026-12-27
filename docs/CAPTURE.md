@@ -163,7 +163,8 @@ retreats. Rise above the edge to see what feeds it, then follow the rougher rive
 Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
 advances 90 seconds of spill for each second on screen. Two SDK journeys follow ice forming on the lake and the change of
 season. Keep the six-second bank shot for comparison. Follow the heavy stone up close through the delayed
-Worthington jet. Watch the full twelve-second throw from higher up, including the late crossings of the first rings.
+Worthington jet. Watch that entry again from the lake bed, from the first shadow to the stone coming to rest.
+Follow the full twelve-second throw from higher up, including the late crossings of the first rings.
 Try it once across still water (`stone=ready`) and again in the wave from the drop (`stone=1`).
 The rain yard speeds up storage only. Watch the two impacts from above and beside the surface, then
 follow heel and toe contact from the side. The close camera shows the same foot poses that drive the first-person walk.
