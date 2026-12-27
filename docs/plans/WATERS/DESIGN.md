@@ -256,6 +256,14 @@ contact angle in radians. Applying it to the equivalent projected radius, allowi
 reducing the opening for lateral travel are estimates. A coherent central collapse needs full immersion and
 room below the interface.
 
+Post the solved path once with `Mailbox::post_entry`, using a unique crossing ID and first-touch clock. On
+a sliding contact the mailbox combines the measurements in each tick into an ellipse. Its centre, time and
+covariance include movement between the samples. A rapid plunge with a central opening gives one concentrated
+pulse from which the returning jet is reserved. The wave calculation uses the vertical impulse. The burst
+uses the net momentum direction and receives half the relative loss once. A Gaussian core bounds the wave
+estimate from the other half, even with constructive interference. These are isolated deep-water estimates.
+This model does not resolve the submerged flow or carry horizontal momentum away as a bulk current.
+
 `Compartment` and the slosh types hold water inside a vessel and pass it through openings. `liquid.rs` draws the skin the
 game gives it for jets, drops and tanks, and keeps no water of its own.
 

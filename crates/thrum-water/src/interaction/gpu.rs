@@ -990,8 +990,14 @@ impl Interaction {
                         self.candidates.push(Source {
                             patch: Patch {
                                 place,
-                                axis: couple.unwrap_or([1.0, 0.0]),
-                                footprint: [impulse.radius as f32; 2],
+                                axis: kick
+                                    .footprint
+                                    .map(|f| f.axis)
+                                    .or(couple)
+                                    .unwrap_or([1.0, 0.0]),
+                                footprint: kick
+                                    .footprint
+                                    .map_or([impulse.radius as f32; 2], |f| f.width),
                                 impulse: force,
                                 // Negative spread selects a point in time. No
                                 // spatial pressure broadening for either kick.

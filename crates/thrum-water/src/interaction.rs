@@ -1,5 +1,6 @@
 //! Body-following interaction waves. The GPU owns height and potential, and the
 //! renderer and body query sample the same committed endpoint buffers.
+mod crossing;
 mod entry;
 mod gpu;
 mod regions;
@@ -115,6 +116,8 @@ pub enum Collision {
 pub(crate) struct Kick {
     pub impulse: Impulse,
     couple: Option<[f32; 2]>,
+    footprint: Option<crossing::Footprint>,
+    spray_vertical: f64,
     horizontal: [f64; 2],
     pub(crate) cavity: f32,
     // Fraction of the tick after a resolved contact. None integrates a whole tick.
@@ -127,6 +130,8 @@ impl Kick {
         Self {
             impulse,
             couple: None,
+            footprint: None,
+            spray_vertical: impulse.vertical,
             horizontal: [0.; 2],
             cavity: 0.,
             remaining: None,
@@ -145,7 +150,7 @@ impl Kick {
     pub(crate) fn spray(&self) -> (f32, f32) {
         let [x, z] = self.horizontal;
         let across = x.hypot(z);
-        let speed_impulse = across.hypot(self.impulse.vertical);
+        let speed_impulse = across.hypot(self.spray_vertical);
         let tag = if across > 0. {
             let code = (63. * across / speed_impulse).round();
             let turn = (z.atan2(x) / std::f64::consts::TAU).rem_euclid(1.);
