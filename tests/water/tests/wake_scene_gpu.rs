@@ -107,7 +107,10 @@ fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
         // well clear of the surface. The rim alone only leaves sparse
         // drops this high at pinch-off. All must fall away again.
         let rim = picture(72);
-        let raised = picture(98);
+        // The 0.212 m pocket closes after about 0.27 s. At 4.65 m/s
+        // the jet then takes another 0.47 s to reach its apex. At 60 Hz
+        // the display reaches that peak around tick 106, after tick 98.
+        let jet = [88, 98, 102, 106, 110, 118].map(&mut picture);
         let draining = picture(181);
         let clear = picture(205);
         let column = |frame: &[u8]| {
@@ -122,9 +125,13 @@ fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
                 })
                 .count()
         };
-        let [early, peak, late] = [rim, raised, draining].each_ref().map(|pixels| column(pixels));
-        eprintln!("occupied rows before, during and after the jet {early} {peak} {late}");
-        assert!(peak > 40 && early * 2 < peak && late * 4 < peak);
+        let [early, late] = [rim, draining].each_ref().map(|pixels| column(pixels));
+        let samples = jet.each_ref().map(|x| column(x));
+        eprintln!("occupied rows before, during and after the jet {early} {samples:?} {late}");
+        let [pinch, rising, left, peak, right, falling] = samples;
+        assert!(pinch < rising && rising < peak && falling < peak);
+        assert!(left.min(peak).min(right) > 40);
+        assert!(early * 2 < peak && late * 4 < peak);
     });
 }
 }
