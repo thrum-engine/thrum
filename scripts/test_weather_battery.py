@@ -6,11 +6,21 @@ from unittest.mock import patch
 import struct
 import unittest
 
-from weather_battery import check_ticks, meter, select
+from weather_battery import check_submissions, check_ticks, meter, select
 from weather_review import compare, mist_profile, page, storm_profile, transitions
 
 
 class WeatherTests(unittest.TestCase):
+    def test_only_the_launches_delegate_streaks_to_the_water_scene(self):
+        launch = dict(self.take, passage='tower.pair.at1450')
+        with self.assertRaisesRegex(ValueError, 'front'):
+            check_submissions(launch, self.submitted)
+        for frame in self.submitted['frames']:
+            frame['clouds']['streaks'] = 0
+        check_submissions(launch, self.submitted)
+        with self.assertRaisesRegex(ValueError, 'front'):
+            check_submissions(self.take, self.submitted)
+
     def setUp(self):
         self.take = dict(target='metal', passage='closing', step=3, frames=4)
         values = list(struct.unpack('<4I', struct.pack('<4f', 0.25, 1.0, -0.5, 82.0)))

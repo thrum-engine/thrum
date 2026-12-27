@@ -48,7 +48,7 @@ def meter(frame):
     return ev, lux
 
 
-def check_front(frame):
+def check_front(frame, *, surface_rain=False):
     """Use the cloud contribution's receipt, independent of the survey and presentation."""
     data = frame.get('clouds')
     if not isinstance(data, dict):
@@ -63,7 +63,7 @@ def check_front(frame):
             or any(type(data.get(k)) is not int or data[k] < 0
                    for k in ('quality', 'parcels', 'streaks', 'uploaded'))
             or not data['uploaded'] or type(rain) not in (int, float) or not 0 <= rain <= 1
-            or (rain > 0) != (data['streaks'] > 0)):
+            or (rain > 0 and not surface_rain) != (data['streaks'] > 0)):
         raise ValueError(f"invalid submitted front at tick {frame['tick']}")
 
 
@@ -81,7 +81,9 @@ def check_submissions(take, submitted, *, front=True):
     for frame in frames:
         meter(frame)
         if front:
-            check_front(frame)
+            # The paired launches use the water scene's drops so that the moving
+            # decks intercept rain. The cloud layer must not draw a second shower.
+            check_front(frame, surface_rain=take['passage'] == 'tower.pair.at1450')
         elif frame.get('clouds') is not None:
             raise ValueError('unexpected weather on a shore walk')
         lo, hi = frame['exposure_words'][5:7]
