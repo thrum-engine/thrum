@@ -1808,13 +1808,11 @@ fn surface_pipelines(
         } else {
             include_str!("caustics/no_shafts.wgsl")
         };
-        // A raster triangle's maximum is at a vertex. An analytic river
-        // refinement can raise the cut between vertices.
+        // The cut checks both displaced vertices and the analytic river column.
         let ceiling = format!(
             "const RIVER_LENS = {has_rivers};\nconst LENS_PLUNGING = {plunging};\n\
-             const USE_LENS_CEILING: bool = {};\nconst FACE_LIMIT: u32 = {}u;\n\
+             const USE_LENS_CEILING: bool = true;\nconst FACE_LIMIT: u32 = {}u;\n\
              const LENS_GROUP = {}u;\nconst BED_COLUMNS = {}u;\n",
-            !has_rivers,
             cut_gpu::FACES,
             cut_gpu::COVER,
             cut_gpu::BED_COLUMNS,

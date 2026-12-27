@@ -20,3 +20,5 @@ fn gather_texel(p: vec2u) -> vec2i { return vec2i(p); }
 @fragment fn probe(@builtin(position) p: vec4f) -> @location(0) vec4f {
     return vec4f(gathered_bed_light(p.xyz, p.x), 1.0);
 }
+
+fn lens_column_may_reach() -> bool { return false; }

@@ -292,7 +292,10 @@ camera's centre is under lost. So did a simpler height function for the lens, wh
 
 **Skipping the pass has to be proved.** `underwater.rs` works out a ceiling for all the water that could reach the near
 plane, and skips only if the lens is above it. A doubtful case then costs time and never a hole. A new source of height
-needs a term in that bound. The wake has none, so a live wake near the lens always runs the pass.
+needs a term in that bound. A live wake near the lens always runs the cut. For a river the GPU compares the lens with
+both the displaced triangles and a bound on the refined water column. It adds the highest supporting wake nodes over
+the near plane to the column's wind, current and rain ceiling. Both clocks blend between two endpoints. If the bound
+is unavailable, the lens is wide or either surface might reach it, each pixel tests the complete cut as before.
 
 Automatic exposure reads light at the lens through `meter_light_factor` (`thrum-water-model/src/meter.rs`), which spreads
 the crossing over 10 cm so exposure does not jump.

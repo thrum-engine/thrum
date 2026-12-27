@@ -1861,41 +1861,42 @@ impl SceneContribution for Water {
                     } else {
                         water.ambient_reach(now)
                     };
-                    let admitted = water.admitted(
-                        frame,
-                        displayed_map,
-                        now,
-                        &underwater::Admission {
-                            mesh,
-                            horizontal,
-                            transformed_ceiling: self
-                                .surf_cache_bounds
-                                .map(|limits| f64::from(limits[1])),
-                            live_ceiling: expanded_crest
-                                .then(|| f64::from(self.offshore_displacement[1])),
-                            wake: p.interaction.as_ref(),
-                            wind_current: cache_age == 0.0
-                                && (cascade_age == 0.0 || !self.display_only.contains(&true)),
-                            rain: p.rain.as_ref().map_or(0.0, rain::Rain::height_bound),
-                            flow: self
-                                .flow
-                                .as_ref()
-                                .filter(|_| flow_bands_enabled)
-                                .map_or([0.; 2], |flow| flow.height_bound(flow_age)),
-                            domain: if self.mapped {
-                                underwater::ShortWaveDomain::Mapped
-                            } else {
-                                underwater::ShortWaveDomain::Open(row.gains)
-                            },
-                            level: row.level,
+                    let admission = underwater::Admission {
+                        mesh,
+                        horizontal,
+                        transformed_ceiling: self
+                            .surf_cache_bounds
+                            .map(|limits| f64::from(limits[1])),
+                        live_ceiling: expanded_crest
+                            .then(|| f64::from(self.offshore_displacement[1])),
+                        wake: p.interaction.as_ref(),
+                        wind_current: cache_age == 0.0
+                            && (cascade_age == 0.0 || !self.display_only.contains(&true)),
+                        rain: p.rain.as_ref().map_or(0.0, rain::Rain::height_bound),
+                        flow: self
+                            .flow
+                            .as_ref()
+                            .filter(|_| flow_bands_enabled)
+                            .map_or([0.; 2], |flow| flow.height_bound(flow_age)),
+                        domain: if self.mapped {
+                            underwater::ShortWaveDomain::Mapped
+                        } else {
+                            underwater::ShortWaveDomain::Open(row.gains)
                         },
-                    );
+                        level: row.level,
+                    };
+                    let admitted = water.admitted(frame, displayed_map, now, &admission);
+                    let ceiling = if admitted {
+                        water.column_ceiling(frame, displayed_map, &admission)
+                    } else {
+                        f64::INFINITY
+                    };
                     p.lens_cut.as_mut().expect("underwater cut").record(
                         &p.queue,
                         frame,
                         mesh,
                         admitted,
-                        horizontal,
+                        (horizontal, ceiling),
                         p.hollow_tiles.as_ref(),
                     );
                     admitted

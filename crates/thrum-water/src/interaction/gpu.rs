@@ -336,7 +336,8 @@ impl Interaction {
         if enabled {
             include_str!("lens.wgsl")
         } else {
-            "fn wake_lens_bias(_point: vec2f, _radius: f32) -> f32 { return 0.0; }"
+            "fn wake_lens_bias(_point: vec2f, _radius: f32) -> f32 { return 0.0; }
+             fn wake_ceiling(_bounds: vec4f) -> f32 { return 0.0; }"
         }
     }
 

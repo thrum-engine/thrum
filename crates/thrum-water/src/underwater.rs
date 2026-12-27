@@ -71,6 +71,27 @@ impl Underwater {
         })
     }
 
+    // The refined column is evaluated on the near plane itself. This
+    // encloses its height before the live wake, independently of the
+    // displaced triangles. The GPU checks both before skipping the cut.
+    pub(super) fn column_ceiling(
+        &self,
+        frame: &ContributionFrame,
+        map: &Map,
+        admission: &Admission<'_>,
+    ) -> f64 {
+        if map.surf_profile().is_some()
+            || admission.live_ceiling.is_some()
+            || !admission.wind_current
+            || !charts::present(map)
+        {
+            return f64::INFINITY;
+        }
+        let (centre, radius) = Plane::new(frame).horizontal_box();
+        self.chart_ceiling(map, centre, radius, admission.flow)
+            .map_or(f64::INFINITY, |level| level + admission.rain)
+    }
+
     fn admitted_where(
         &mut self,
         frame: &ContributionFrame,

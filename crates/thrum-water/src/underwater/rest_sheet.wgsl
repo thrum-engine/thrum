@@ -8,3 +8,5 @@ fn lens_sheet_height(face: LensFace, _weights: vec3<f32>, _point: vec2<f32>, res
     if raster <= current { return current; }
     return select(current, raster, surface_pixel(rest, face.ownership & 255u).owned);
 }
+
+fn lens_column_may_reach() -> bool { return false; }

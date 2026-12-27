@@ -248,7 +248,7 @@ impl Cut {
         frame: &thrum_render::contribution::ContributionFrame,
         mesh: &RestMesh,
         admitted: bool,
-        horizontal: f64,
+        (horizontal, column_ceiling): (f64, f64),
         hollows: Option<&crate::prepare::hollow_tiles::HollowTiles>,
     ) {
         self.cells.clear();
@@ -278,7 +278,7 @@ impl Cut {
                     count,
                     count.div_ceil(COVER).min(256) * COVER,
                     wet_floor.to_bits(),
-                    0,
+                    (column_ceiling as f32).min(f32::MAX).to_bits(),
                 ]),
             );
             queue.write_buffer(

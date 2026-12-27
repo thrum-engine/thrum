@@ -1,3 +1,10 @@
+// A river can rise above the displaced triangle between vertices.
+// Test the analytic height too. An unavailable bound admits the full cut.
+fn lens_column_may_reach() -> bool {
+    if !(lens_work.column_ceiling < lens_work.wet_floor) { return true; }
+    return !(lens_work.column_ceiling + wake_ceiling(lens_work.bounds) < lens_work.wet_floor);
+}
+
 fn river_meniscus(point: vec2<f32>) -> bool {
     let owner = map_sample(point).body;
     return owner < map.size_count_sea.z && sampled_river(owner);

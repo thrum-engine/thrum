@@ -46,3 +46,41 @@ fn wake_lens_bias(point: vec2f, radius: f32) -> f32 {
     }
     return result;
 }
+
+// The refined river height uses wake_at at a fixed world point. Its
+// bilinear samples and both clocks are convex combinations. Bound the
+// footprint by the highest supporting node on each contributing grid.
+fn wake_window_ceiling(bounds: vec4f, window: vec4f, base: u32) -> f32 {
+    let last = f32(WAKE_SIDE - 1u);
+    let lo = (bounds.xy - window.xy) / window.z;
+    let hi = (bounds.zw - window.xy) / window.z;
+    if any(hi < vec2f(0.0)) || any(lo >= vec2f(last)) { return 0.0; }
+    let first = vec2u(max(vec2f(0.0), floor(lo)));
+    let end = vec2u(min(vec2f(last), floor(hi) + 1.0));
+    // For a large near plane run the full lens cut.
+    if any(end - first > vec2u(5u)) { return 1e30; }
+    var upper = 0.0;
+    for (var y = first.y; y <= end.y; y++) {
+        for (var x = first.x; x <= end.x; x++) {
+            upper = max(upper, wake_cell(vec2u(x, y), base, 0u));
+        }
+    }
+    return upper;
+}
+
+fn wake_ceiling(bounds: vec4f) -> f32 {
+    if wake_settings.clocks.z == 0.0 { return 0.0; }
+    let pad = max(abs(bounds), vec4f(1.0)) * 0.000004;
+    let area = bounds + pad * vec4f(-1.0, -1.0, 1.0, 1.0);
+    let a = wake_window_ceiling(area, wake_settings.origins[0], wake_settings.bases.x)
+        + wake_window_ceiling(area, wake_settings.origins[1], wake_settings.bases.y);
+    let b = wake_window_ceiling(area, wake_settings.origins[2], wake_settings.bases.z)
+        + wake_window_ceiling(area, wake_settings.origins[3], wake_settings.bases.w);
+    var upper = max(a, b);
+    if wake_settings.fine_clock.z != 0.0 {
+        let c = wake_window_ceiling(area, wake_settings.fine_origins[0], wake_settings.fine_bases.x);
+        let d = wake_window_ceiling(area, wake_settings.fine_origins[1], wake_settings.fine_bases.y);
+        upper += max(c, d);
+    }
+    return upper * 1.00001;
+}

@@ -9,7 +9,7 @@ struct LensFace {
 struct LensWork {
     count: vec2<u32>,
     wet_floor: f32,
-    padding: u32,
+    column_ceiling: f32,
     bounds: vec4<f32>,
     cells: array<vec4<u32>>,
 }
@@ -72,6 +72,9 @@ fn displace_lens_faces(@builtin(global_invocation_id) id: vec3<u32>,
     if group.y == 0u && group.x < BED_COLUMNS { gather_bed_column(group.x, lane); }
     let cell = id.x + lens_work.count.y * id.y;
     if cell >= lens_work.count.x { return; }
+    if cell == 0u && lens_column_may_reach() {
+        atomicOr(&lens_write.may_be_wet, 1u);
+    }
     let nodes = lens_vertices(cell);
     admit_lens_face(nodes[0], nodes[2], nodes[1]);
     admit_lens_face(nodes[1], nodes[2], nodes[3]);

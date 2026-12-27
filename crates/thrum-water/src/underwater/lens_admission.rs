@@ -296,6 +296,11 @@ fn traverse(site: Site, raining: bool) {
                     assert!(ring <= rain, "ring {ring}, ceiling {rain}");
                 }
             }
+            if site == Site::River {
+                let ceiling = lens.column_ceiling(&high, &m, &a);
+                assert!(ceiling >= shown, "column {shown} escaped {ceiling}");
+                assert!(ceiling < plane.lowest, "no clearance for a dry river view");
+            }
             let mut crossed = false;
             for i in 0..=340 {
                 let view = frame(xz, (still + 2.070 - f64::from(i) * 0.01) as f32);
