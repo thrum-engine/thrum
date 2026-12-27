@@ -68,6 +68,34 @@ fn wet_volume_supports_the_body_and_stops_growing_at_full_immersion() {
 }
 
 #[test]
+fn swept_water_preserves_the_two_signs_and_uses_motion_relative_to_the_flow() {
+    let motion = BodyMotion {
+        centre: [28., 3., -4.],
+        velocity: [2., 0., 0.],
+        ..BodyMotion::default()
+    };
+    let mut water = wet(3.);
+    let load = cube(motion, &water);
+    let sweeps = load.displacements(0.125).collect::<Vec<_>>();
+    assert_eq!(sweeps.len(), 2);
+    for (sign, v) in [1., -1.].into_iter().zip(sweeps) {
+        near(v.volume, 0.5 * sign);
+        near(v.depth, 0.5);
+        near(v.place[0], 28. + sign);
+        near(v.place[1], -4.);
+    }
+    water.sample.velocity = motion.velocity;
+    assert_eq!(cube(motion, &water).displacements(0.125).count(), 0);
+    water.sample.velocity[1] = 0.5;
+    let vertical = cube(motion, &water);
+    let mut list = vertical.displacements(0.1);
+    let up = list.next().unwrap();
+    near(up.volume, 4. * 0.5 * 0.1);
+    near(up.depth, 1.);
+    assert!(list.next().is_none());
+}
+
+#[test]
 fn horizontal_drag_does_not_move_vertical_support_to_the_side_of_a_box() {
     for speed in [-3., 0., 2.] {
         let body = BodyMotion {

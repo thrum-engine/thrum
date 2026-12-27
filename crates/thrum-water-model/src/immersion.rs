@@ -1,5 +1,8 @@
 //! Water pressure on a moving, outward-wound triangle surface.
 //! The caller owns the solid and its integration. There is no contact cache.
+mod displacement;
+use displacement::Flux;
+pub use displacement::SweptVolume;
 mod entry;
 use crate::{GRAVITY, Surface, WATER_DENSITY};
 pub use entry::{EntryEnd, EntryLoad, EntryPoint, TranslatingSolid, WaterEntry};
@@ -40,6 +43,7 @@ pub struct WaterLoad {
     vertical_area: f64,
     moving: Pressure,
     vertical: Pressure,
+    flow: [Flux; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -199,7 +203,17 @@ impl WaterLoad {
             let arm: Vector = from_fn(|i| sum[i] / 6. + corner.arm[i] / 2.);
             let depth = head / 6. + corner.head / 2.;
             let velocity = along(relative, cross(motion.angular, arm), 1.);
-            let approach = dot(velocity, normal).max(0.);
+            let speed = dot(velocity, normal);
+            if speed != 0. {
+                // Outward area times relative normal velocity (Yuksel,
+                // House and Keyser, Wave Particles, equation 12).
+                self.flow[usize::from(speed < 0.)].add(
+                    along(motion.centre, arm, 1.),
+                    depth,
+                    speed * area / 3.,
+                );
+            }
+            let approach = speed.max(0.);
             let static_head = GRAVITY * depth;
             let share = WATER_DENSITY * area / 3.;
             let mut load = share * static_head;

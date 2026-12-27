@@ -100,6 +100,47 @@ impl BodyPressure {
 }
 
 impl Mailbox {
+    /// Move water swept by a submerged surface, with one distinct ID
+    /// per sign and per solid. The equivalent horizontal radius is in
+    /// metres. This consumes one impulse slot without emitting spray.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    #[expect(clippy::cast_possible_truncation, reason = "fractional GPU time")]
+    pub fn post_displacement(
+        &self,
+        id: u64,
+        tick: u64,
+        radius: f64,
+        volume: thrum_water_model::SweptVolume,
+    ) {
+        if !(0.0..=1.0).contains(&volume.fraction)
+            || !volume.volume.is_finite()
+            || volume.volume == 0.
+            || !volume.depth.is_finite()
+            || volume.depth < 0.
+            || !radius.is_finite()
+            || radius <= 0.
+        {
+            return;
+        }
+        // Pressure at depth preferentially suppresses short waves. Use
+        // a wider normalized kernel, retaining the integrated volume.
+        let width = radius.hypot(volume.depth);
+        let mut kick = Kick::impact(
+            Impulse {
+                id,
+                tick,
+                place: volume.place,
+                radius: width,
+                vertical: 0.,
+            },
+            0.,
+        );
+        kick.volume = volume.volume;
+        kick.remaining = Some((1. - volume.fraction) as f32);
+        self.post_kick(kick);
+    }
+
     /// Return the reaction of a resolved entry to the water. Use a unique
     /// ID for this crossing. The first touch occurs a fraction of the way
     /// through `tick`, at a cadence of `dt` seconds per tick. The advancing

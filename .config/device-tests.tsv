@@ -626,6 +626,7 @@ thrum-water::it	interaction_gpu::a_hitch_keeps_each_strikes_age_in_the_lake	work
 thrum-water::it	interaction_gpu::a_hitch_puts_pressure_along_the_path	workspace
 thrum-water::it	interaction_gpu::a_shared_frequency_is_emitted_by_its_own_level	workspace
 thrum-water::it	interaction_gpu::a_skipping_stones_ripples_reinforce_and_cancel_in_the_same_water	workspace
+thrum-water::it	interaction_gpu::a_swept_volume_launches_height_before_potential_on_both_sides	workspace
 thrum-water::it	interaction_gpu::a_uniform_current_advects_the_ring_and_source_sum_matches_the_beach	workspace
 thrum-water::it	interaction_gpu::admitted_impulses_survive_future_pages_and_discard	workspace
 thrum-water::it	interaction_gpu::barrier_keeps_disconnected_water_at_exact_rest_and_counts_refused_sources	workspace

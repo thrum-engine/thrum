@@ -981,7 +981,11 @@ impl Interaction {
                         } = kick;
                         let place = local(impulse.place);
                         let age = (last - tick) as f32 + kick.remaining.unwrap_or_default();
-                        let mut force = self.returns.vertical(&kick) as f32;
+                        let mut force = if kick.volume == 0. {
+                            self.returns.vertical(&kick) as f32
+                        } else {
+                            DENSITY * kick.volume as f32
+                        };
                         if kick.remaining.is_some() {
                             // The final spatial pass damps the whole interval.
                             // Cancel the open-water loss before this collision.
@@ -999,9 +1003,15 @@ impl Interaction {
                                     .footprint
                                     .map_or([impulse.radius as f32; 2], |f| f.width),
                                 impulse: force,
-                                // Negative spread selects a point in time. No
-                                // spatial pressure broadening for either kick.
-                                spread: if kick.remaining.is_some() { -1. } else { 0. },
+                                // A resolved event adds either mass at the
+                                // surface (-2) or impulse to the water (-1).
+                                spread: if kick.volume != 0. {
+                                    -2.
+                                } else if kick.remaining.is_some() {
+                                    -1.
+                                } else {
+                                    0.
+                                },
                                 age,
                                 couple: u32::from(couple.is_some()),
                             },

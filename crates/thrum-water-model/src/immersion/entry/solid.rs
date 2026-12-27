@@ -1,8 +1,8 @@
 //! Free translation of a small solid using a local moving plane. The same
 //! shell supplies contact support, dynamic pressure, buoyancy and wetting.
 use super::{
-    Crossing, EntryEnd, EntryLoad, EntryPoint, GRAVITY, Surface, Vector, WaterEntry, WaterError,
-    along, offset,
+    Crossing, EntryEnd, EntryLoad, EntryPoint, Flux, GRAVITY, Surface, Vector, WaterEntry,
+    WaterError, along, offset,
 };
 use std::sync::Arc;
 mod ellipsoid;
@@ -25,6 +25,7 @@ pub struct TranslatingSolid {
     heave: super::Heave,
     radius: f64,
     reactions: Vec<EntryLoad>,
+    swept: [Flux; 2],
     low: f64,
     high: f64,
     stopped: bool,
@@ -106,6 +107,7 @@ impl TranslatingSolid {
             heave,
             radius,
             reactions: Vec::new(),
+            swept: [Flux::default(); 2],
             low,
             high,
             stopped: false,
@@ -137,6 +139,12 @@ impl TranslatingSolid {
     #[must_use]
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    /// Volume swept by the continuing motion in this step. Fast entries
+    /// already available through [`Self::entries`] are excluded.
+    pub fn displacements(&self) -> impl Iterator<Item = crate::SweptVolume> {
+        Flux::parts(self.swept, 1., self.last().point.time)
     }
 
     /// Continuing surface reactions during the last step. These intervals
@@ -238,6 +246,7 @@ impl TranslatingSolid {
             top = top.max(h);
         }
         self.reactions.clear();
+        self.swept = [Flux::default(); 2];
         let scene = Crossing {
             faces: &self.faces,
             water,
@@ -258,6 +267,7 @@ impl TranslatingSolid {
             frame: &mut self.frame,
             top,
             reactions: &mut self.reactions,
+            swept: &mut self.swept,
         };
         step.frame.clear();
         step.frame.push(start);
@@ -338,6 +348,7 @@ struct Step<'a> {
     frame: &'a mut Vec<Key>,
     top: f64,
     reactions: &'a mut Vec<EntryLoad>,
+    swept: &'a mut [Flux; 2],
 }
 
 impl Step<'_> {
@@ -434,22 +445,29 @@ impl Step<'_> {
         let from = self.state.point;
         let load = self.scene.load(from);
         let base = (self.dt - from.time).min((self.span / GRAVITY).sqrt() / 8.);
-        let (step, (mut end, mut reaction)) = self.scene.bounded(from, base, self.span, &load)?;
+        let (step, (mut end, mut reaction, mut flow)) =
+            self.scene.bounded(from, base, self.span, &load)?;
         if end.centre[1] <= self.floor {
             let mut low = 0.0;
             let mut high = step;
             for _ in 0..28 {
                 let t = f64::midpoint(low, high);
-                let (next, impulse) = self.scene.advance(from, t, &load);
+                let (next, impulse, trial) = self.scene.advance(from, t, &load);
                 if next.centre[1] <= self.floor {
                     high = t;
                     end = next;
                     reaction = impulse;
+                    flow = trial;
                 } else {
                     low = t;
                 }
             }
             end.centre[1] = self.floor;
+        }
+        let dt = end.time - from.time;
+        let centre = along(from.centre, from.velocity, 0.5 * dt);
+        for (total, rate) in self.swept.iter_mut().zip(flow) {
+            total.integrate(rate, centre, reaction.time, dt);
         }
         if self.scene.height(from).midpoint(self.scene.height(end)) < self.top {
             self.reactions.push(reaction);

@@ -72,6 +72,15 @@
                     let shape = f.x * f.y * f.z * f.z * f.w * f.w;
                     plane += (source.impulse*shape)*rotation;
                 } else {
+                    if source.spread < -1.5 {
+                        // A swept volume adds height, with no change of
+                        // potential at its instant. Advance both by its age.
+                        let t=source.age/step.ticks;
+                        let yaw=phase+travel*t;
+                        let h=(source.impulse*exp(-0.5*dot(q,q)))*vec2(cos(yaw),sin(yaw));
+                        radiation+=vec4(cos(angle*t)*h,(-restoring*sin(angle*t)/max(omega,1e-6))*h);
+                        continue;
+                    }
                     let strength = -source.impulse * exp(-0.5 * dot(q, q));
                     var projected = strength * rotation;
                     if source.couple != 0u {

@@ -1,6 +1,6 @@
 //! The brief free-surface crossing of a translating solid. Close the local
 //! problem once, on the incident tangent plane, before its own waves arrive.
-use super::{BodyMotion, Vector, WaterLoad, along, cross, dot, offset};
+use super::{BodyMotion, Flux, Vector, WaterLoad, along, cross, dot, offset};
 use crate::{GRAVITY, Surface, WaterError};
 use std::f64::consts::PI;
 mod heave;
@@ -66,6 +66,8 @@ struct Crossing<'a> {
     heave: Heave,
 }
 
+type Trial = (EntryPoint, EntryLoad, [Flux; 2]);
+
 impl Crossing<'_> {
     // Surface height in the translating body's frame. Use the actual
     // Eulerian rate and the motion across the slope exactly once.
@@ -103,7 +105,7 @@ impl Crossing<'_> {
         base: f64,
         span: f64,
         load: &WaterLoad,
-    ) -> Result<(f64, (EntryPoint, EntryLoad)), WaterError> {
+    ) -> Result<(f64, Trial), WaterError> {
         // A broad face on a light object can shed its momentum in
         // much less than a shell crossing. Bound each kick, including
         // the predictor, by the incident speed before accepting it.
@@ -135,7 +137,7 @@ impl Crossing<'_> {
         }
     }
 
-    fn advance(&self, start: EntryPoint, step: f64, prior: &WaterLoad) -> (EntryPoint, EntryLoad) {
+    fn advance(&self, start: EntryPoint, step: f64, prior: &WaterLoad) -> Trial {
         let move_by = |dt: f64, load: &WaterLoad| {
             let mut velocity = along(start.velocity, load.force, dt / self.mass);
             velocity[1] -= GRAVITY * dt;
@@ -167,6 +169,7 @@ impl Crossing<'_> {
                 impulse: load.force.map(|v| step * v),
                 loss: work.max(0.),
             },
+            load.flow,
         )
     }
 }
@@ -308,10 +311,10 @@ impl WaterEntry {
                 } else {
                     EntryEnd::Submerged
                 };
-                entry.points.push(next);
+                entry.points.push((next.0, next.1));
                 break;
             }
-            entry.points.push(next);
+            entry.points.push((next.0, next.1));
             // The first recovery failed to clear the surface. Return
             // control before a long glide can outrun this tangent plane.
             let receding = inward(next.0.velocity) < 0.;

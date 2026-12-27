@@ -77,6 +77,55 @@ fn a_hitch_keeps_each_strikes_age_in_the_lake() {
 }
 
 #[test]
+fn a_swept_volume_launches_height_before_potential_on_both_sides() {
+    use thrum_water_model::SweptVolume;
+    let Some(mut f) = Fixture::with_focus(
+        terrain(|_| -2.0),
+        Some(Limits::default()),
+        None,
+        false,
+        Some([0.; 2]),
+    ) else {
+        return;
+    };
+    let mut reference = 0.;
+    for run in 1..=3 {
+        f.timeline(run);
+        f.draw(0);
+        let size = if run == 2 { 2_f32 } else { 1. };
+        for id in 0..2 {
+            let sign = if id == 0 { -1. } else { 1. };
+            let v = SweptVolume {
+                place: [sign * 0.75, 0.],
+                volume: sign * f64::from(size) * 0.007,
+                depth: 0.,
+                fraction: 1.,
+            };
+            f.mailbox().post_displacement(id, 4, 0.24, v);
+            f.mailbox().post_displacement(id, 4, 0.24, v);
+        }
+        if run != 3 {
+            f.draw(2);
+        }
+        f.discard(4);
+        f.capture();
+        f.draw(4);
+        let wave = f.read();
+        let [a, b] = [-0.75, 0.75].map(|x| wave.height([x, 0.]));
+        let p = wave.level(0).iter().map(|q| q[1].abs()).fold(0., f32::max);
+        eprintln!("exchange {run} at the two faces {a}, {b}, peak potential {p}");
+        let peak = size * 0.007 / (std::f32::consts::TAU * 0.24 * 0.24);
+        assert!((b - peak).abs() < 0.00002 && (b + a).abs() < 0.00001 && p < 1e-6);
+        if run == 1 {
+            reference = b;
+        }
+        assert!((b - reference * size).abs() < 2e-6);
+        f.draw(6);
+        assert!(f.read().level(0).iter().any(|q| q[1].abs() > 1e-6));
+    }
+}
+
+#[test]
 fn a_collision_changes_velocity_at_contact_and_entrains_air_afterwards() {
     use thrum_water::interaction::Collision;
     let Some(mut f) = Fixture::with_focus(

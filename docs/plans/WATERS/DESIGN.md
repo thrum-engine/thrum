@@ -270,13 +270,18 @@ at the tick endpoint and an optional horizontal bed. The bed cuts the pressure h
 entry. Bed support is unilateral. Recheck the load at rest and resume motion if the water lifts the solid,
 including a rise partway through a tick. A grounded floater still needs water queries.
 Each crossing uses the incident water until its endpoint. The caller posts each new path from
-`entries()` once and includes `BodyPressure::from_solid` alongside the other continuing loads. Those loads
-exclude both the path already posted and fully submerged motion. The vertical reaction uses the centre and
-spread of the pressure projected onto the horizontal plane. Side drag contributes to the moving pressure
-and the torque without shifting the vertical reaction. A fully submerged shell still feels
-buoyancy and drag. Draw at the presentation fraction with `at` and `wet_height`. The latter is a horizontal
-high-water mark. The lake fixture supplies launch, shape, orientation, mass and wetting and uses this path
-for both releases.
+`entries()` once. For continuing free motion send each `displacements()` result through
+`Mailbox::post_displacement`. Driven bodies can take those volumes directly from `WaterLoad`.
+Each wet face sweeps its area times its relative normal velocity
+([Yuksel, House and Keyser, equation 12](https://www.cemyuksel.com/research/waveparticles/waveparticles.pdf)).
+Accumulate the outward and inward volumes separately through a tick. Apply each to height at its mean
+time and place. A wider footprint at depth preserves the volume and attenuates shorter waves. At rest
+the weight displaces water without leaving a static depression in the free surface around a floater.
+
+For pressure-driven wakes, `BodyPressure::from_solid` gives the continuing vertical reaction at its own
+centre and spread. Side drag contributes to the moving pressure and the torque without shifting the vertical
+reaction. Use one coupling per interval. A fully submerged shell feels buoyancy and drag. Draw at the
+presentation fraction with `at` and `wet_height`. The latter is a horizontal high-water mark.
 
 A floating shell estimates free heave near its natural frequency. Solve for displaced weight at rest, then
 estimate added mass from an equivalent disk weighted by the underside's vertical normals. Outgoing waves
