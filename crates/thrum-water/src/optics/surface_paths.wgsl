@@ -1,3 +1,25 @@
+// A refracted path can miss every object and still project onto
+// one in the incident view. Keep the bed's position and interpolate
+// its obscured radiance from the nearest clear samples along this row.
+// Classification is already in the sign of the captured distance.
+fn unseen_bed(uv: vec2<f32>, direction: f32, surface: f32) -> GatherHit {
+    var offset = direction * view_aux.viewport_inv_viewport.z * max(2., f32(optics.trace_budget.y));
+    for (var trial = 0u; trial < 8u; trial++) {
+        let probe = uv + vec2(offset,0.);
+        if probe.x < 0. || probe.x >= 1. { break; }
+        var hit = gather_probe(probe);
+        if !hit.registered && hit.distance > 0. {
+            hit.point = gather_point(hit.pixel,hit.distance);
+            if hit.point.y <= surface + 0.005 {
+                hit.edge = abs(offset);
+                return hit;
+            }
+        }
+        offset *= 2.;
+    }
+    return empty_hit();
+}
+
 fn water_optical_paths(
     row: SurfaceRow, world: vec3<f32>, pixel: vec2<u32>, n: vec3<f32>, v: vec3<f32>,
     covariance: vec3<f32>, sky: vec3<f32>, fresnel: f32, hollow_surface: bool, body_slot: u32, bent_n:vec3f,
@@ -167,6 +189,8 @@ fn water_optical_paths(
     var descent = depth;
     var behind = vec3(0.0);
     var moved = empty_hit();
+    var other = empty_hit();
+    var share = 0.;
     let body_hit = through.distance > 0.0;
     if SEE_THROUGH_WATER && !body_hit && (mask & GATHER_SHALLOW) != 0u
         && depth < optics.extinction_sight.w {
@@ -190,21 +214,16 @@ fn water_optical_paths(
                 let edge = max(0., 1. - 0.30 / max(0.30, max(span.x, span.y)));
                 let uv = incident_uv + delta * (1. - edge*edge);
                 var candidate = gather_at(uv);
-                // The separate body ray missed. Do not copy the incident
-                // silhouette back onto the ground. Recover a neighbouring
-                // sample of the floor just outside that silhouette.
-                var bits = mask & GATHER_BODY_MASK & ~(falls | optics.trace_budget.w);
-                while bits != 0u && candidate.distance > 0. {
-                    let j = firstTrailingBit(bits);
-                    bits &= bits - 1u;
-                    let region = optics.sources[j];
-                    if all(candidate.pixel >= region.xy) && all(candidate.pixel < region.zw)
-                        && in_box(candidate.point, optics.bodies[j])
-                        && candidate.point.y > reflection_bed(candidate.point.xz) + 0.012 {
-                        let right = candidate.pixel.x*2u > region.x + region.z;
-                        let x = select(f32(region.x) - 2., f32(region.z) + 2., right);
-                        candidate = gather_at(vec2(x * view_aux.viewport_inv_viewport.z, uv.y));
-                        break;
+                if candidate.registered && candidate.point.y > reflection_bed(candidate.point.xz) + 0.012 {
+                    let lhs = unseen_bed(uv,-1.,world.y);
+                    let rhs = unseen_bed(uv, 1.,world.y);
+                    candidate = lhs;
+                    if lhs.distance <= 0. {
+                        candidate = rhs;
+                    } else if rhs.distance > 0. {
+                        other = rhs;
+                        share = lhs.edge / (lhs.edge + rhs.edge);
+                        candidate.point = mix(lhs.point,rhs.point,share);
                     }
                 }
                 if candidate.distance > 0. && candidate.point.y <= world.y + 0.005 {
@@ -294,7 +313,9 @@ fn water_optical_paths(
                 moved_thick = mix(raw_moved_thick, min(raw_moved_thick, column_length), sill_clamp);
                 moved_down = mix(max(raw_moved_down, depth), min(raw_moved_down, depth), sill_clamp);
             }
-            let moved_light = hit_light(moved) * exp(-optics.downwelling_mirror.xyz * moved_down - gale_k * max(moved_down, gale_floor));
+            var source = hit_light(moved);
+            if share > 0. { source = mix(source,hit_light(other),share); }
+            let moved_light = source * exp(-optics.downwelling_mirror.xyz * moved_down - gale_k * max(moved_down, gale_floor));
             behind = mix(behind, moved_light, weight);
             thickness = mix(thickness, moved_thick, weight);
             descent = mix(descent, moved_down, weight);
