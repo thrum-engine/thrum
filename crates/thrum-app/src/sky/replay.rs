@@ -55,15 +55,14 @@ fn record(
     let (device, queue, caps) = pollster::block_on(headless_device_for(&game))?;
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut scene = Offscreen::new(game, &device, &caps, &queue, extent)?;
-    scene.set_timing_requested(false);
+    scene.set_timing_requested(plan.get("measure_hz").is_some());
     // Prime the selected view while the simulation clock is held. Loading time must
     // never advance a storm, a character's gait or the observer.
     scene.parameters(&edits[0].to_string())?;
     let start = Instant::now();
     loop {
         scene.step_at(Duration::ZERO)?;
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        while scene.completed()?.is_some() {}
+        scene.finish_frames()?;
         match scene.game().content_status() {
             Some(ContentStatus::Drawn(_)) | None => break,
             Some(ContentStatus::Failed(message)) => return Err(message.clone().into()),
@@ -81,7 +80,6 @@ fn record(
             .as_u64()
             .filter(|n| (1..=1000).contains(n))
             .ok_or("invalid measurement rate")?;
-        scene.set_timing_requested(true);
         let result = measure(&mut scene, &plan, edits, rate);
         if let Some(error) = pollster::block_on(validation.pop()) {
             return Err(error.into());
@@ -164,7 +162,9 @@ fn measure(
             }
             let frames = scene.finish_frames()?;
             let [frame] = frames.as_slice() else {
-                return Err("expected one completion".into());
+                return Err(
+                    format!("expected one completion at {index}, got {}", frames.len()).into(),
+                );
             };
             let gpu = frame
                 .gpu_pass_ns
@@ -175,7 +175,16 @@ fn measure(
                             .frame()
                             .is_some_and(|id| id.submission_order == frame.submission_order)
                 })
-                .ok_or("missing or misaligned GPU time")?;
+                .ok_or_else(|| {
+                    format!(
+                        "missing or misaligned GPU time at {index}, submission {}, requested {}, fault {}, recorded {:?}, {:?}",
+                        frame.submission_order,
+                        frame.timing_requested,
+                        frame.timing_fault,
+                        frame.gpu_pass_ns.as_ref().and_then(thrum_render::timing::SceneGpuTimings::frame),
+                        scene.host().timing_stats(),
+                    )
+                })?;
             let span = gpu.timed_pass_span_nanoseconds().ok_or("no frame span")?;
             let passes: serde_json::Map<_, _> = gpu
                 .passes()

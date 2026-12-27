@@ -12,6 +12,7 @@ import paired_timing
 import player_routes
 import player_sdk
 from capture_weather import ROOT, scene_variables
+from play_catalog import cargo_environment
 from visual_battery import schedule, digest
 
 
@@ -39,6 +40,8 @@ def build(folder):
     if subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT):
         raise ValueError('time a clean revision')
     programs = ['water-scene', 'weather-battery', 'thrum-cook', 'thrum-bench']
+    subprocess.run(['cargo', 'play', '--check'], cwd=ROOT/'examples/weather-battery',
+                   env=cargo_environment(), check=True)
     subprocess.run(['./dev', 'cargo', 'build', '--locked', '--offline', '--release',
                     *(arg for name in programs for arg in ('-p', name))], cwd=ROOT, check=True)
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT/'target')) / 'release'
@@ -48,6 +51,7 @@ def build(folder):
         stage.mkdir()
         for name in programs:
             os.link(target/name, stage/name)
+        (stage/'checked-rules').symlink_to(target.parent/'checked-rules', target_is_directory=True)
         subprocess.run([stage/'thrum-cook', 'cook', ROOT/'tests/water/assets', stage/'store'], check=True)
         (stage/'commit').write_text(commit + '\n')
         stage.rename(folder)
