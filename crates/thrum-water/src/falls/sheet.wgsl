@@ -187,7 +187,7 @@ fn splash_shade(input: SheetVertex) -> FallOutput {
     if input.across_fraction.y < -1.5 {
         let d = dot(corner,corner) + 0.75 * (cloud - 0.5);
         let rim = 1.0 - smoothstep(0.0, 0.94, d);
-        alpha = input.discharge.z * rim * (0.018 + 0.45 * cloud * cloud) * receiving_fade(input,0.018);
+        alpha = min(1.0, input.discharge.z * rim * (0.018 + 0.45 * cloud * cloud)) * receiving_fade(input,0.018);
     }
     if alpha < 0.012 { discard; }
     let up = vec3(0.0, 1.0, 0.0);
@@ -198,6 +198,12 @@ fn splash_shade(input: SheetVertex) -> FallOutput {
     let air = environment_aerial(point, input.clip.xy * view_aux.viewport_inv_viewport.zw);
     let colour = (foam * air.transmission + air.scatter) * environment_storage_scale();
     return FallOutput(vec4(colour, alpha), fall_motion(point, input.motion), alpha);
+}
+
+// A broken column transfers optical coverage to the moving drops.
+// Use its local thickness and age so a thicker stream tears later.
+fn detached_share(ratio: f32, time: f32) -> f32 {
+    return (1.0 - smoothstep(0.035, 0.42, ratio)) * smoothstep(0.063, 0.225, time);
 }
 
 // The independent variables of a falling film are distance along the
@@ -278,7 +284,8 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     let density = 1.0 - exp(-optical_depth - 2.7 * aeration);
     // Hand off to volume parcels as the film leaves its support.
     let attached = 1.0 - smoothstep(0.018, 0.22 + 0.19 * parcel + 0.068 * wave, input.discharge.z);
-    let coverage = cover * attached;
+    let detached = detached_share(ratio, input.world_time.w) * (1.0 - input.on_rock);
+    let coverage = cover * attached * (1.0 - 0.81 * detached);
     let core = coverage * density > 0.52 && fraction > -0.71;
     if coverage < 0.008 || (solid && !core) { discard; }
     let width = mix(0.004, mix(0.035, 0.008, input.on_rock), free);

@@ -78,11 +78,14 @@ fn mesh_bytes(falls: &Falls, limit: u64) -> Result<u64, String> {
         .iter()
         .map(|(_, record)| record.segment_capacity())
         .sum::<usize>();
-    let per_segment = if falls.rocks.is_some() {
-        VERTICES_PER_SEGMENT + FLIGHTS_PER_SEGMENT
-    } else {
-        6 * (COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT)
-    };
+    // Each column may also break up in free flight before its
+    // first contact. One instance covers that entire path.
+    let per_segment = COLUMNS
+        + if falls.rocks.is_some() {
+            VERTICES_PER_SEGMENT + FLIGHTS_PER_SEGMENT
+        } else {
+            6 * (COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT)
+        };
     let count = (capacity as u64).saturating_mul(per_segment as u64);
     let size = count.saturating_mul(size_of::<Vertex>() as u64);
     if count > u64::from(u32::MAX) || size > limit {
@@ -613,15 +616,34 @@ fn mesh(
         if segment.plunge.is_some() {
             splash(vertices, &top);
         }
-        if let Some(paths) = segment.bends.as_deref() {
-            let lip = curtain(strip(segments, index, sheet, 0.0));
-            let width = (lip[1].velocity_along[3] - lip[0].velocity_along[3]).abs();
-            for (p, vertex) in paths[..COLUMNS].iter().zip(&lip) {
-                if let Some(runoff) = p {
-                    rock_spray(vertices, *vertex, runoff);
-                    for flight in &runoff.flights {
-                        flights.push(detached(*vertex, width, flight));
-                    }
+        let lip = curtain(strip(segments, index, sheet, 0.0));
+        let width = (lip[1].velocity_along[3] - lip[0].velocity_along[3]).abs();
+        for column in 0..COLUMNS {
+            let vertex = lip[column];
+            let path = segment
+                .bends
+                .as_ref()
+                .and_then(|bends| bends[column].as_ref());
+            let end = path.map_or_else(|| top[column].knot(1.0), |runoff| runoff.spray);
+            let flux = vertex.discharge[0] * vertex.discharge[3];
+            // Flight time and the first swept contact are shared with
+            // the sheet. Skip columns still thick at their fastest point.
+            let drop = (vertex.world_time[1] - end.place.y).max(0.0);
+            let speed = vertex.discharge[0].hypot((19.62 * drop).sqrt());
+            if end.time > 0.0 && flux > 0.0 && flux < 0.42 * sheet.tear as f32 * speed {
+                let flight = super::runoff::Flight {
+                    start: vertex.knot(0.0),
+                    end,
+                    normal: Vec3::new(vertex.across_fraction[0], 0.0, vertex.across_fraction[2]),
+                };
+                let mut free = detached(vertex, width, &flight);
+                free.across_fraction[3] = 1.0;
+                flights.push(free);
+            }
+            if let Some(runoff) = path {
+                rock_spray(vertices, vertex, runoff);
+                for flight in &runoff.flights {
+                    flights.push(detached(vertex, width, flight));
                 }
             }
         }

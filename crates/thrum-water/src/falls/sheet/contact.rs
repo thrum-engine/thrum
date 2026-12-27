@@ -9,7 +9,7 @@ use thrum_water_model::{Plunge, SheetProfile};
 pub(in crate::falls) type Bends = [Option<Runoff>; COLUMNS + 1];
 
 impl Vertex {
-    fn knot(self, fraction: f32) -> Knot {
+    pub(super) fn knot(self, fraction: f32) -> Knot {
         Knot {
             place: Vec3::from_slice(&self.world_time),
             velocity: Vec3::from_slice(&self.velocity_along),
