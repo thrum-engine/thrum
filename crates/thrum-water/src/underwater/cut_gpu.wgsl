@@ -17,7 +17,7 @@ alias BedLight = array<vec4<f32>, BED_COLUMNS * LENS_GROUP>;
 struct LensWrite {
     count: atomic<u32>,
     may_be_wet: atomic<u32>,
-    padding: vec2<u32>,
+    history_wet: array<atomic<u32>, 2>,
     frame: LensParameters,
     bed: BedLight,
     faces: array<LensFace>,
@@ -25,7 +25,7 @@ struct LensWrite {
 struct LensRead {
     count: u32,
     may_be_wet: u32,
-    padding: vec2<u32>,
+    history_wet: array<u32, 2>,
     frame: LensParameters,
     bed: BedLight,
     faces: array<LensFace>,
@@ -51,6 +51,14 @@ fn lens_vertices(cell: u32) -> array<VertexOut, 4> {
         displaced_water_vertex(lens_mesh[nodes.w], nodes.w, false));
 }
 
+// Keep the conservative result alongside its accepted coverage page.
+// Only the first face above the near plane needs to mark that page.
+fn admit_lens_medium() {
+    if atomicOr(&lens_write.may_be_wet, 1u) == 0u {
+        atomicStore(&lens_write.history_wet[lens_write.frame.state.x], 1u);
+    }
+}
+
 fn admit_lens_face(a: VertexOut, b: VertexOut, c: VertexOut) {
     let lo = min(a.world.xz, min(b.world.xz, c.world.xz));
     let hi = max(a.world.xz, max(b.world.xz, c.world.xz));
@@ -58,11 +66,14 @@ fn admit_lens_face(a: VertexOut, b: VertexOut, c: VertexOut) {
     if any(hi + pad < lens_work.bounds.xy) || any(lo - pad > lens_work.bounds.zw) { return; }
     if USE_LENS_CEILING &&
         max(a.world.y, max(b.world.y, c.world.y)) >= lens_work.wet_floor {
-        atomicOr(&lens_write.may_be_wet, 1u);
+        admit_lens_medium();
     }
     let index = atomicAdd(&lens_write.count, 1u);
     if index < arrayLength(&lens_write.faces) {
         lens_write.faces[index] = lens_face(a, b, c);
+    } else if index == arrayLength(&lens_write.faces) {
+        // Overflow uses the complete surface as a fallback.
+        admit_lens_medium();
     }
 }
 
@@ -73,7 +84,7 @@ fn displace_lens_faces(@builtin(global_invocation_id) id: vec3<u32>,
     let cell = id.x + lens_work.count.y * id.y;
     if cell >= lens_work.count.x { return; }
     if cell == 0u && lens_column_may_reach() {
-        atomicOr(&lens_write.may_be_wet, 1u);
+        admit_lens_medium();
     }
     let nodes = lens_vertices(cell);
     admit_lens_face(nodes[0], nodes[2], nodes[1]);

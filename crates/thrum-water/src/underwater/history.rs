@@ -47,8 +47,8 @@ pub(crate) struct HullHistory {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Parameters {
-    // The lens draw consumes the first two words as a vertex. The cut writes
-    // them atomically after this upload clears them.
+    // The lens image reads the face count and wet flag. The history
+    // comparison reads one wet flag per side from the next two words.
     cut: [u32; 4],
     before_projection: [[f32; 4]; 4],
     before_extent: [u32; 2],
@@ -304,7 +304,13 @@ impl History {
         if self.compare {
             inputs.hull_count[0] = opaque.copy_hull_history(&mut inputs.hulls);
         }
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&inputs));
+        // Clear this frame's cut and its own flag only. The accepted
+        // coverage may predate several cancelled draws. Keep its GPU
+        // verdict until the corresponding texture page is replaced.
+        let bytes = bytemuck::bytes_of(&inputs);
+        let keep = 8 + 4 * self.side as usize;
+        queue.write_buffer(&self.buffer, 0, &bytes[..keep]);
+        queue.write_buffer(&self.buffer, (keep + 4) as u64, &bytes[keep + 4..]);
         self.recorded = Some(current);
     }
 

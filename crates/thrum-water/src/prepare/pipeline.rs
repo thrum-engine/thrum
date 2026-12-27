@@ -65,7 +65,7 @@ pub(super) fn create_pipeline(
         ),
         SurfaceDraw::LensMedium => (
             History::compare_pass(),
-            "underwater_vertex",
+            "lens_medium_vertex",
             "lens_medium_fragment",
         ),
     };
@@ -146,9 +146,9 @@ pub(super) fn create_pipeline(
             module: shader,
             entry_point: Some(vertex),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: if underwater {
-                // One instance, the two counters already published by the
-                // lens displacement pass. No vertex-stage storage slot.
+            buffers: if underwater || lens_medium {
+                // The two draws take different pairs of words from the
+                // same cut header. Neither needs a vertex-stage storage slot.
                 &[Some(wgpu::VertexBufferLayout {
                     array_stride: 8,
                     step_mode: wgpu::VertexStepMode::Instance,
@@ -158,7 +158,7 @@ pub(super) fn create_pipeline(
                         shader_location: 0,
                     }],
                 })]
-            } else if film || spray || lens_medium {
+            } else if film || spray {
                 &[]
             } else {
                 &[Some(wgpu::VertexBufferLayout {

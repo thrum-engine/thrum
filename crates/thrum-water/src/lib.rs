@@ -2365,6 +2365,8 @@ impl SceneContribution for Water {
                     &[],
                 );
                 pass.set_bind_group(3, p.render_group(), &[]);
+                let header = p.lens_cut.as_ref().expect("prepared lens").output();
+                pass.set_vertex_buffer(0, header.slice(8..16));
                 pass.draw(0..3, 0..1);
                 return;
             }

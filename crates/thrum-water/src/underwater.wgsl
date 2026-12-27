@@ -74,13 +74,17 @@ fn lens_grazing_light(ray: vec3<f32>) -> vec3<f32> {
     return environment_sky_radiance(normalize(vec3(ray.x, 0.025, ray.z)));
 }
 
-@vertex fn underwater_vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+// Only two proven dry views can skip comparing the reprojected rays.
+// A newly dry pixel can still have a wet history.
+@vertex fn lens_medium_vertex(@builtin(vertex_index) i: u32, @location(0) wet: vec2<u32>) -> @builtin(position) vec4<f32> {
+    if USE_LENS_CEILING && all(wet == vec2(0u)) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
     let p = vec2<f32>(vec2(i & 1u, i >> 1u)) * 4.0 - 1.0;
     return vec4(p, 0.0, 1.0);
 }
 
-// Do not test the medium-history pass here. A newly dry pixel
-// may have been wet last frame and still needs history rejection.
+// The current image needs only this frame's cut.
 @vertex fn lens_image_vertex(@builtin(vertex_index) i: u32, @location(0) cut: vec2<u32>) -> @builtin(position) vec4<f32> {
     if USE_LENS_CEILING && cut.y == 0u && cut.x <= FACE_LIMIT {
         return vec4(0.0, 0.0, 0.0, 1.0);

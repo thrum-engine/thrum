@@ -70,6 +70,11 @@ fn check_bed_lookup(field: &[BindGroupLayoutEntry]) {
             .offset
     };
     for record in ["LensRead", "LensWrite"] {
+        // The image and history draws read two different vertex slices.
+        assert_eq!(offset(record, "count"), 0);
+        assert_eq!(offset(record, "may_be_wet"), 4);
+        assert_eq!(offset(record, "history_wet"), 8);
+        assert_eq!(offset(record, "frame"), 16);
         assert_eq!(offset(record, "bed"), offset("LensHistory", "bed"));
         assert_eq!(u64::from(offset(record, "faces")), bytes.get());
     }

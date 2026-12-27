@@ -348,6 +348,11 @@ both the displaced triangles and a bound on the refined water column. It adds th
 the near plane to the column's wind, current and rain ceiling. Both clocks blend between two endpoints. If the bound
 is unavailable, the lens is wide or either surface might reach it, each pixel tests the complete cut as before.
 
+The cut keeps a flag beside each coverage page. A face reaching the near plane, a possible intersection with a
+refined column or an overflowing list marks the current page. Two clear pages skip the per-pixel comparison of
+optical paths. On surfacing, the previous page still requests it. Recording clears just the side being written,
+so a cancelled frame leaves the accepted page and its flag together.
+
 Automatic exposure reads light at the lens through `meter_light_factor` (`thrum-water-model/src/meter.rs`), which spreads
 the crossing over 10 cm so exposure does not jump.
 
