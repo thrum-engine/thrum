@@ -15,6 +15,11 @@ const FULL_AGE: u32 = 32u;
 const NOISE_FLOOR: f32 = 0.025;
 const SLACK: f32 = 0.75;
 const CHANGED: f32 = 11.0;
+// Dimming (e.g. a cloud hiding the Sun) has no rare bright-ray spikes or door-crack blotches, so
+// tighter slack and threshold let probes shed a vanished floor sunbeam promptly while keeping
+// brightening and static lamp rooms completely quiet.
+const DIM_SLACK: f32 = 0.42;
+const DIM_CHANGED: f32 = 7.0;
 const OWN_EVIDENCE: f32 = 1.0;
 // Pictures for which a probe then follows the change. Light goes on from wall to wall for longer than the
 // change. Meanwhile it is hurried, with an update in nearly every picture, and takes a small share of each
@@ -24,7 +29,9 @@ const OWN_EVIDENCE: f32 = 1.0;
 // room brightens with its door in one soft fall.
 const FOLLOWING: f32 = 96.0;
 const FOLLOWING_GROWS: f32 = 64.0;
-const FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.05, 0.1);
+const FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.05, 0.14);
+const DIM_FOLLOWING_GROWS: f32 = 32.0;
+const DIM_FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.12, 0.22);
 const FOLLOWING_EVENS: f32 = 0.5;
 // Where too many follow at once a probe has only its own turns, takes more from each and has fewer samples
 // in its mean at the end. More than this of one sample shows as a flicker.
@@ -475,10 +482,12 @@ fn main(
             let variance = mix(away * away, st.seen.y, min(f32(age) / f32(age + 1u), 0.95));
             let noise = sqrt(variance) + NOISE_FLOOR * max(mean, sample) + 1e-5;
             let side = select(sign(st.seen.z), sign(away), st.seen.z == 0.0);
-            let evidence = max(abs(st.seen.z) + side * away / noise - SLACK, 0.0);
+            let slack = select(SLACK, DIM_SLACK, side < 0.0);
+            let threshold = select(CHANGED, DIM_CHANGED, side < 0.0);
+            let evidence = max(abs(st.seen.z) + side * away / noise - slack, 0.0);
             let nearby = bitcast<f32>(ray_requests[base_ray + 2u].flags);
             var following = st.seen.w;
-            if evidence > OWN_EVIDENCE && evidence + side * nearby > CHANGED {
+            if evidence > OWN_EVIDENCE && evidence + side * nearby > threshold {
                 following = select(max(following, 0.5 * FOLLOWING), FOLLOWING, following == 0.0);
             }
             // A change spreads through a room, a little less at each step. Where some probes follow it and
@@ -491,8 +500,11 @@ fn main(
             }
             if following > 0.0 {
                 let since = FOLLOWING - following;
-                let grown = min(since / FOLLOWING_GROWS, 1.0);
-                let each = mix(FOLLOWING_SHARE.x, FOLLOWING_SHARE.y, grown);
+                let dimming = away < 0.0;
+                let grows = select(FOLLOWING_GROWS, DIM_FOLLOWING_GROWS, dimming);
+                let share = select(FOLLOWING_SHARE, DIM_FOLLOWING_SHARE, dimming);
+                let grown = min(since / grows, 1.0);
+                let each = mix(share.x, share.y, grown);
                 keeps = max(pow(1.0 - each, waited), 1.0 - FOLLOWING_MOST);
                 evens = FOLLOWING_EVENS / (1.0 - keeps);
                 following = max(following - waited, 0.0);

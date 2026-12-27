@@ -8,6 +8,8 @@ struct RayHitConfig {
     view_proj: mat4x4<f32>,
     // x: trace_sun_shadow (1 or 0), y: lamps, z: the node a shader's rays start from, w: reserved.
     flags: vec4<u32>,
+    // x: snow cover, y: rain wetness, z: snow melt, w: reserved.
+    weather_surface: vec4<f32>,
     // Six lanes a lamp: place and reach, candela and the cone, as LocalSource in synthetic.wgsl,
     // then the axes of the lamp's own body.
     lamps: array<vec4<f32>, 96>,
@@ -73,16 +75,20 @@ fn ray_hit_origin_lift(point: vec3<f32>, normal: vec3<f32>, distance: f32) -> ve
     return point + normal * (8.0 * spacing);
 }
 
-fn ray_hit_sun_visibility(hit_point: vec3<f32>, world_normal: vec3<f32>, ray_distance: f32, sun_dir: vec3<f32>) -> f32 {
-    if ray_hit_config.flags.x == 0u {
-        return 1.0;
-    }
+fn ray_hit_shadow_origin(hit_point: vec3<f32>, world_normal: vec3<f32>, ray_distance: f32) -> vec3<f32> {
     let magnitude = max(
         max(max(abs(hit_point.x), abs(hit_point.y)), abs(hit_point.z)),
         max(ray_distance, 1000.0),
     );
     let spacing = bitcast<f32>(bitcast<u32>(magnitude) + 1u) - magnitude;
-    let shadow_origin = hit_point + world_normal * (RAY_HIT_SHADOW_LIFT_STEPS * spacing);
+    return hit_point + world_normal * (RAY_HIT_SHADOW_LIFT_STEPS * spacing);
+}
+
+fn ray_hit_sun_visibility(hit_point: vec3<f32>, world_normal: vec3<f32>, ray_distance: f32, sun_dir: vec3<f32>) -> f32 {
+    if ray_hit_config.flags.x == 0u {
+        return 1.0;
+    }
+    let shadow_origin = ray_hit_shadow_origin(hit_point, world_normal, ray_distance);
     return select(1.0, 0.0, ray_blocked(shadow_origin, sun_dir, 1e9));
 }
 
@@ -154,8 +160,29 @@ fn ray_hit_radiance_raw(origin: vec3<f32>, direction: vec3<f32>, reach: f32, gat
     let indirect = ray_hit_indirect_irradiance(hit_point, world_normal, origin);
     let patch_radius = select(0.0, met.distance * RAY_HIT_GATHER_SPREAD, gather);
     let lamps = ray_hit_lamp_irradiance(hit_point, world_normal, patch_radius);
+    let snow_cover = ray_hit_config.weather_surface.x;
+    let wet = ray_hit_config.weather_surface.y;
+    let melt = ray_hit_config.weather_surface.z;
+    var surface_color = met.color;
+    if (snow_cover > 0.02 || wet > 0.02) && world_normal.y > 0.35 {
+        let open_origin = ray_hit_shadow_origin(hit_point, world_normal, met.distance);
+        let outdoor_open = !ray_blocked(open_origin, vec3<f32>(0.0, 1.0, 0.0), 80.0);
+        if outdoor_open {
+            if snow_cover > 0.02 {
+                let snow_w = clamp(
+                    snow_cover * (1.0 - 0.35 * melt) * smoothstep(0.35, 0.72, world_normal.y),
+                    0.0,
+                    1.0,
+                );
+                surface_color = mix(surface_color, vec3<f32>(0.84, 0.88, 0.94), snow_w);
+            }
+            if wet > 0.02 {
+                surface_color *= mix(1.0, 0.60, wet * (1.0 - snow_cover));
+            }
+        }
+    }
     let glow = select(met.emission, vec3<f32>(0.0), gather && met.lamp);
-    let surface = met.color * RAY_HIT_INV_PI * (direct + lamps + indirect) + glow;
+    let surface = surface_color * RAY_HIT_INV_PI * (direct + lamps + indirect) + glow;
     let clip = ray_hit_config.view_proj * vec4<f32>(hit_point, 1.0);
     let aerial_uv = select(
         vec2<f32>(0.5, 0.5),
@@ -170,7 +197,7 @@ fn ray_hit_radiance_raw(origin: vec3<f32>, direction: vec3<f32>, reach: f32, gat
     let hazed = aerial.transmission * surface
         + aerial_radiance(aerial.scatter.rgb)
         + vec3<f32>(aerial.night);
-    let reflects = met.color * RAY_HIT_INV_PI;
+    let reflects = surface_color * RAY_HIT_INV_PI;
     let luminance = vec3<f32>(0.2126, 0.7152, 0.0722);
     return RayHitRaw(true, met.front_face, met.sheet, met.distance, hazed,
         dot(reflects * lamps + glow, luminance), dot(reflects * indirect, luminance), met.motion);

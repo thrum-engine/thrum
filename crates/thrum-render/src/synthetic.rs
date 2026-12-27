@@ -1573,6 +1573,9 @@ impl PreparedSynthetic {
         }
         if let Some(hits) = &mut self.hit_radiance {
             hits.lamps = cluster::hit_lamps(&scene.local_lights, view.eye());
+            hits.weather_surface = view
+                .rain()
+                .map_or([0.0; 4], |rain| [rain.snow, rain.wet, rain.melt, 0.0]);
         }
         if !self.secondary.is_empty() {
             self.secondary_sources.clone_from(&scene.local_lights);
@@ -1582,7 +1585,14 @@ impl PreparedSynthetic {
                 FrameLighting::Atmosphere(frame) => frame.seen_sky_brightness(),
                 _ => 1.0,
             };
-            eye.update(queue, view.picture_seconds(), view.history_reset(), sky);
+            let hold = view.rain().is_some_and(|rain| rain.flash[3] > 0.01);
+            eye.update(
+                queue,
+                view.picture_seconds(),
+                view.history_reset(),
+                sky,
+                hold,
+            );
         }
         if let Some(bloom) = &target.bloom {
             bloom.update(queue, view.camera_effects().bloom_intensity);

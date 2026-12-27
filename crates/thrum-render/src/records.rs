@@ -272,8 +272,9 @@ records! {
         meter_storage_floor: f32,
     }
     ExposureSample { values: [f32; 4], metadata: [u32; 4] }
-    // Seconds since the last picture, then whether the eye takes its reading at once.
-    EyeStep { seconds: f32, snap: f32, lifted: f32, padding: f32 }
+    // Seconds since the last picture, whether the eye snaps at once, stops a bright sky lifts it,
+    // and whether a transient flash holds adaptation.
+    EyeStep { seconds: f32, snap: f32, lifted: f32, hold: f32 }
     Eye { seen: f32, settled: f32, lifted: f32, ground_lux: f32, covered: f32, asked: f32, padding: [f32; 2] }
     ReconstructionParams { inverse: Matrix, previous_view: Matrix, view: Matrix, state: [f32; 4], jitter: [f32; 4], previous_extent: [f32; 4], lamps_jumped: [f32; 4] }
     // One lane for each local light: where its map was traced from, and the map, or -1 for none.
@@ -289,8 +290,8 @@ records! {
     LampCarriers { things: [[[u32; 4]; 16]; 32] }
     RayHitRecord { color: [f32; 3], normal_offset: u32, emission: [f32; 3], flags: u32 }
     // `flags.y` counts the lamps, each the three lanes of a `LocalSource` and the three axes of its
-    // body.
-    RayHitConfig { view_proj: Matrix, flags: [u32; 4], lamps: [[f32; 4]; 96] }
+    // body. `weather_surface` holds `[snow_cover, wet, melt, 0.0]` for outdoor bounced hits.
+    RayHitConfig { view_proj: Matrix, flags: [u32; 4], weather_surface: [f32; 4], lamps: [[f32; 4]; 96] }
     // One way on from a node of a tree that a shader takes rays down: a box, and what is in it.
     RayBranch { low: [f32; 3], leads_to: u32, high: [f32; 3], padding: u32 }
     RayNode { branches: [RayBranch; 2] }

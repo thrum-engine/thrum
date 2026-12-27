@@ -46,7 +46,13 @@ fn night_sight(ground_lux: f32, apart: f32) -> f32 {
     return 1.5 * smoothstep(1.0, 4.0, apart) * (1.0 - smoothstep(2.0, 32.0, ground_lux));
 }
 fn followed(apart: f32) -> f32 {
-    return apart * smoothstep(1.0, 3.0, abs(apart));
+    if apart < 0.0 {
+        // Keep dark-room adaptation slope strictly below 1 so losing a floor sunbeam to a
+        // passing cloud lets indoor walls breathe subtly dimmer instead of over-lifting brighter.
+        let excess = max(-apart - 1.0, 0.0);
+        return -0.75 * excess * excess / (excess + 0.5);
+    }
+    return apart * smoothstep(1.0, 3.0, apart);
 }
 // A deck outshines the ground it lights by 2.5 stops in every view of it. A picture of such a day shows
 // the ground as softly lit as it is and the deck nearly white, so the eye goes only far enough to keep
