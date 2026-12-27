@@ -1,4 +1,5 @@
 const RIVER_LENS = true;
+const MAP_CANDIDATES = true;
 struct VertexOut {
     @builtin(position) clip: vec4f,
     @location(0) rest: vec2f,
