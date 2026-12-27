@@ -17,20 +17,35 @@ fn wake_patch(p: vec2<f32>, area: f32, footprint: f32, grain: ptr<function, vec4
     let q = p + 0.08 * vec2(a.x, b.x);
     let c = foam_grain(8.7 * q);
     let d = foam_grain(24.1 * q + 0.7 * c.x);
+    // In a ranked texture the value is already a percentile. Use
+    // it for one band of the patch distribution, so the authored
+    // cells have both finer bubbles and larger moving gaps.
+    var authored = 0.;
+    var band = 0.;
+    if pattern_side() > 1u {
+        let span = 2.45 * footprint;
+        let mip = log2(max(1., span * f32(pattern_side())));
+        let value = pattern_value(2.45*q + 0.13*vec2(c.x,d.x), mip);
+        band = 0.5 * inverseSqrt(1. + 72. * span * span);
+        authored = band * film_quantile(clamp(value, 0.002, 0.998));
+    }
+    let energy = select(1., 0.75, pattern_side() > 1u);
+    let scaled = weights * sqrt(energy);
+    let detail = energy * variance + band*band;
     // Each coarse patch has a local fill. Spread it around the zero
     // contours of the two finer scales. This leaves narrow connected
     // rims at low fill and joins them into sheets at high fill.
-    let noise = (sqrt(12.) * 35. / 26.) * (vec4(a.x,b.x,c.x,d.x) - 0.5) * weights;
-    let coarse = noise.x + noise.y;
+    let noise = (sqrt(12.) * 35. / 26.) * (vec4(a.x,b.x,c.x,d.x) - 0.5) * scaled;
+    let coarse = noise.x + noise.y + authored;
     let fine = noise.z + noise.w;
-    let residual = 1. - dot(weights.xy, weights.xy);
+    let residual = 1. - dot(scaled.xy, scaled.xy) - band*band;
     let fill = gaussian_lower_tail((film_quantile(area) - coarse) * inverseSqrt(residual));
     let rank = abs(2. * gaussian_lower_tail(fine * inverseSqrt(residual)) - 1.);
     let thickness = 1. - 2. * min(1., rank / max(0.0001, fill));
-    let missing = 1. - variance;
+    let missing = 1. - detail;
     let face = fine * inverseSqrt(fine * fine + missing);
     let normal = weights.x * a.yz + weights.y * b.yz + face * (weights.z * c.yz + weights.w * d.yz);
-    *grain = vec4(0.78 * normal, variance * thickness, 1.);
+    *grain = vec4(0.78 * normal, detail * thickness, 1.);
     if area >= 1. { return 1.; }
     // Both tails count here. Integrate the unresolved fine variation
     // over the central interval containing exactly the local fill.
@@ -100,14 +115,6 @@ fn wake_lace(reading: Carriage, stocks: vec4<f32>, footprint: f32,
              grain: ptr<function, vec4<f32>>) -> f32 {
     let area = clamp(stocks.y + stocks.z, 0., 1.);
     if area <= 0.0001 { return area; }
-    if pattern_side() > 1u {
-        // In the ranked image, the projected areas of individual
-        // bubbles can overlap. Count each covered point only once.
-        let film = 1. - exp(-area);
-        let cover = vec4(stocks.x, stocks.yz * (film / area), stocks.w);
-        return mix(ranked_cover(cover, reading.second, footprint),
-            ranked_cover(cover, reading.first, footprint), reading.weight);
-    }
     var a = vec4(0.);
     var b = vec4(0.);
     let first = wake_patch(reading.first, area, footprint, &a);

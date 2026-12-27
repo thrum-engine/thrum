@@ -278,6 +278,8 @@ keeps only the latest 16 wet strikes. One uniform records their positions, ages,
 `foam/impact_launch.wgsl` derives the crown radius and speed from the energy and momentum delivered to the water.
 Enabling transported foam selects the full path and leaves the small bank unallocated.
 
+- The connected bow sheet breaks up as air crosses the stream at the speed set by the air to water density
+  ratio. The drops follow the sheet until release, then their drag depends on diameter.
 - A bow sheet's launch adds hull speed and wave rise as signed squares. Adding the speeds threw absurdly high sheets when a
   crest met the stem.
 - Keep posting the propeller and the measured `Waterline` while the hub is briefly dry. The bow is usually still in the

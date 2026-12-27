@@ -144,31 +144,22 @@
     var foam_beam=incident_beam;
     var incident=sky_light+incident_beam*max(l.y,0.0);
     var interaction_compression = 0.;
-    // Linearise the transmitted direction per vertical metre about
-    // still water. Its divergence is the rate of beam expansion.
-    // Along the sun azimuth the slope response grows as sec^2 of
-    // the transmitted angle. Stop at one optical depth in green.
     if !hollow_surface && !use_sheet_normal && (wake.x != 0. || any(wake_slope != vec2(0.))) {
-        let area = dx.x*dy.y - dx.y*dy.x;
-        if abs(area) > 1e-10 {
-            if wake.x > 0. {
-                // In h = A cos(kx), -h times its curvature is the
-                // squared wave steepness on a crest.
-                let laplace = (wake_dx.x*dy.y - wake_dx.y*dy.x + dx.x*wake_dy.y - dx.y*wake_dy.x) / area;
-                interaction_compression = sqrt(clamp(-wake.x * laplace, 0., 0.25));
-            }
-            if l.y > 0. {
-                let eta = 1. / 1.333;
-                let transmitted = sqrt(1. - eta*eta * dot(l.xz,l.xz));
-                let tangent = (eta / transmitted) * l.xz;
-                let ux = wake_dx + tangent * dot(tangent, wake_dx);
-                let uy = wake_dy + tangent * dot(tangent, wake_dy);
-                let divergence = (ux.x*dy.y - ux.y*dy.x + dx.x*uy.y - dx.y*uy.x) / area;
-                let path = 1. / max(0.055, column_loss(max(0.1, v.y)).y);
-                let gain = 1. - tanh((1. - eta*l.y/transmitted) * divergence * path);
-                let projected = max(0., l.y - dot(wake_slope, l.xz));
-                incident = sky_light + incident_beam * projected * gain;
-            }
+        // For h = A cos(kx), -h times its curvature is the squared
+        // wave steepness on a crest.
+        interaction_compression = sqrt(clamp(-max(0., wake.x) * wake_lap, 0., 0.25));
+        if l.y > 0. {
+            // Linearise the transmitted direction per vertical metre about
+            // still water. Its divergence is the rate of beam expansion.
+            // Average over azimuth: along the Sun the slope response grows
+            // as sec^2 of the transmitted angle, across it the factor is one.
+            let eta = 1. / 1.333;
+            let transmitted = sqrt(1. - eta*eta * dot(l.xz,l.xz));
+            let angular = 0.5 * (1. + 1. / (transmitted * transmitted));
+            let divergence = (1. - eta*l.y/transmitted) * angular * wake_lap;
+            let path = 1. / max(0.055, column_loss(max(0.1, v.y)).y);
+            let projected = max(0., l.y - dot(wake_slope, l.xz));
+            incident = sky_light + incident_beam * projected * (1. - tanh(divergence * path));
         }
     }
     if PLUNGING_SURF && use_sheet_normal {

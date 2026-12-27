@@ -28,7 +28,7 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
         vec2(0.,1.), vec2(1.,0.), vec2(1.,1.))[vertex % 6u];
     let span = (f32(at) + corner.x) / f32(BOW_STATIONS - 1u);
     let low = vertex < 18u;
-    let t = array(0., 0.19, 0.41, 0.85)[(vertex / 6u) % 3u + u32(corner.y)];
+    let t = array(0., 0.27, 0.56, 1.)[(vertex / 6u) % 3u + u32(corner.y)];
     let adjacent = bow_section(hull, lane + 2u);
     let start = mix(anchor, adjacent.point, corner.x);
     let level = mix(parcel.origin_time.y, next.origin_time.y, corner.x);
@@ -44,14 +44,17 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
         drift += normal * (lateral - outflow);
         lift *= sqrt(0.60);
     }
-    let seconds = (2. * lift / 9.81) * t;
+    let release = mix(bow.velocity, adjacent.velocity, corner.x);
+    let air = release + drift - foam_settings.time_wind.zw;
+    let connected = bow_breakup(air, lift);
+    let seconds = min(connected, 2. * lift / 9.81) * t;
     let xz = start + drift * seconds;
     let y = level + seconds * (lift - 4.905 * seconds);
     let p = vec3(xz.x, y, xz.y);
     // A connected triangle can cross the eye plane. Leave homogeneous
     // clipping to the rasterizer. Replacing just one vertex stretches it.
     let clip = view.view_proj * vec4(p, 1.);
-    let strength = smoothstep(0.15, 0.87, velocity.z) * (1. - smoothstep(0.36, 0.85, t))
+    let strength = smoothstep(0.15, 0.87, velocity.z) * (1. - smoothstep(0.11, 0.98, t))
         * smoothstep(0., select(0.068, 0.14, low), span);
     let side = select(-1., 1., (lane & 1u) != 0u);
     let coord = side * span * hull.extent_rate.x;

@@ -3,7 +3,8 @@
     let dx = footprint.dx;
     let dy = footprint.dy;
     let sheet_area = footprint.area;
-    let wake = wake_at(input.rest, 0.0);
+    var wake_lap = 0.;
+    let wake = wake_surface(input.rest, &wake_lap);
     let wake_slope = wake.yz;
     var wake_dx: vec2<f32>;
     var wake_dy: vec2<f32>;

@@ -42,8 +42,6 @@ const BOW_STATIONS = 16u;
 const BOW_LIFE = 0.12;
 // A sheet carries on over a stall this long. Later it starts again.
 const BOW_MEMORY = 0.5;
-// Shallowest stream in metres that a driven bow turns into spray.
-const BOW_STREAM = 0.05;
 const MAX_FAN_LIFE = 1.08;
 
 fn spray_life(seed: f32) -> f32 {

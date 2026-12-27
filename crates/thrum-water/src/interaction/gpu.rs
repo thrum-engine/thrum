@@ -262,6 +262,7 @@ impl Interaction {
     pub(crate) fn sample_source(group: u32, storage: u32, uniform: u32, enabled: bool) -> String {
         if !enabled {
             return concat!(
+                "fn wake_surface(_point: vec2<f32>, _lap: ptr<function, f32>) -> vec4<f32> { return vec4(0.0); }\n",
                 "fn wake_at(_point: vec2<f32>, _dt: f32) -> vec4<f32> { return vec4(0.0); }\n",
                 "fn wake_velocity(_point: vec2<f32>, _dt: f32) -> vec2<f32> { return vec2(0.0); }",
             )

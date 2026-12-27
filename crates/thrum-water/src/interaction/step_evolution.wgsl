@@ -103,7 +103,16 @@ fn blend_depth(@builtin(global_invocation_id) invocation: vec3<u32>) {
     }
     let at = vec2(index % WAKE_SIDE, index / WAKE_SIDE);
     let edge = min(at, vec2(WAKE_SIDE - 1u) - at);
-    let border = smoothstep(0.0, f32(WAKE_SIDE) / 8.0, f32(min(edge.x, edge.y)));
+    let distance = f32(min(edge.x, edge.y)) / f32(WAKE_SIDE);
+    var border = smoothstep(0., 0.125, distance);
+    if (step.level & 3u) == 0u {
+        // A metre-scale crest crosses many cells before reaching
+        // the edge. Absorb it over the outer quarter of the near
+        // grid, ramping the loss per tick from zero to complete.
+        let interior = min(1., 4. * distance);
+        let rim = 1. - interior;
+        border = interior / (interior + 0.075 * rim * rim);
+    }
     let shore = select(1.0, cell.blend * cell.blend, cell.low == REST_DEPTH);
     let decay = pow(border * shore * 0.997, step.ticks) * exp(-cell.shore_loss * step.seconds);
     var weight = 0.0;

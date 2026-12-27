@@ -72,7 +72,8 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let detach=spray_parameters().y*(0.5+0.5*h.x);
     // A bow fan travels with the sheet for part of its ascent.
     // Applying air drag at the hull would carry fine mist through it.
-    let separate = select(detach, (0.45 + 0.45 * h.x) * lift / 9.81, flung);
+    let crossing = bow_breakup(relative, lift);
+    let separate = select(detach, (0.55 + 0.45 * h.x) * min(crossing, lift / 9.81), flung);
     let linked = select(0., min(seconds, separate), strike || flung);
     let free=seconds-linked;
     let drag=exp(-free/tau);
@@ -103,7 +104,7 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let dx=(velocity-wind)*sensitivity;
     let dy=(departure+terminal)*sensitivity+9.81*(travel-free);
     let spread = 0.36 * tau * (vec3(dx.x, dy, dx.y) - gust * sensitivity);
-    let resolved = drops && drop_radius > 0.;
+    let resolved = drops && (drop_radius > 0. || flung);
     let exposure = select(0.25 * water.crest_now.group.w, min(0.002, 0.125 * water.crest_now.group.w), resolved);
     // A continuous column has a range of release ages. Stretch
     // the fine plume along its flight as it leaves the outlet.
@@ -121,9 +122,11 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let half_wave=3.14159265*sqrt(0.0728/(1000.0*9.81));
     let spreading=length(vec2(half_wave,spread_speed*travel));
     let jet=select(0.28,min(0.24,0.08+0.33*kick*seconds),shore);
+    let ejected = length(vec3(0.068, 0.14*kick*travel, spread_speed*wind_time));
     let plume=select(select(select(jet,0.19,crown),0.105,contact)+expansion,spreading,rim);
-    let bundle=select(0.0045+0.006*h.x,drop_radius*(0.64+0.63*h.x),resolved);
-    let angle=select(plume,bundle,drops)*lens/clip.w;
+    let mist_radius = select(plume, ejected, flung);
+    let bundle=select(0.0045+0.006*h.x,select(drop_radius,0.25*BOW_STREAM,flung)*(0.64+0.63*h.x),resolved);
+    let angle=select(mist_radius,bundle,drops)*lens/clip.w;
     // The full diameter covers at least 1.4 pixels at the current resolution.
     let radius=select(angle,max(angle,water.crest_now.hulls[0].w),resolved);
     var major = min(0.32, radius + length(screen_extent) / aspect);
@@ -141,7 +144,7 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
         major = area / max(minor, 1.e-10);
     }
     // A long streak has the same optical cross section as the bundle.
-    var density = select(1.0, minor / max(major, 1.e-6), drops || shore);
+    var density = select(1.0, minor / max(major, 1.e-6), drops || shore || flung);
     if resolved {
         if rise < -bundle {return empty;}
         density *= min(1.,angle*angle/(radius*radius));
