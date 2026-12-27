@@ -225,12 +225,19 @@ ROUTES = {
     'player.plume': ('water', 'fall=trade', lambda t: {
         'camera.river': 9, 'camera.river_walk': t/7, 'sun.elevation': 24}),
     'player.rapids': ('water', 'walk=bend', lambda _: {'walk.tilt': -12}),
+    'player.gorge': ('water', 'walk=gorge', lambda t: {
+        'walk.height': path(t, (0, 1.58), (4.5, 0.62), (7.5, 1.53))[0],
+        'walk.tilt': path(t, (0, -8), (3, -19), (6, -6), (11, -16))[0]}),
     'player.mirror': ('water', 'mirror=calm', lambda t: {
         'camera.island': 1, 'camera.pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),
     'player.sill': ('water', 'island=spill', lambda t: spillway(t, 5)),
     'player.spill': ('water', 'island=spill', lambda t: {**spillway(t, 6), 'sun.elevation': 19}),
     'player.skip': ('water', 'wake=calm&location=lake&stone=1&view=shore',
                     lambda t: {'stone.skip': 2.4 <= t < 2.7}),
+    'player.jet': ('water', 'wake=calm&location=lake&stone=1&view=shore',
+                   lambda _: {'stone.view': 1}),
+    'player.interference': ('water', 'wake=calm&location=lake&stone=1&view=shore',
+                            lambda t: {'stone.view': 2, 'stone.skip': 2.4 <= t < 2.7}),
     'player.rings': ('water', 'rain=calm', rings),
     'player.ripples': ('water', 'rain=calm', lambda t: {**rings(t), 'camera.island': 19}),
     'player.tread': ('water', 'rain=calm', tread),

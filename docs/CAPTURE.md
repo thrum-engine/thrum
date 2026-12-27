@@ -159,9 +159,12 @@ Use `--suite water` on `list`, both `capture` calls and `build`. This round uses
 travels from ocean swells into the surf, below the waterline, through rivers and lakes and into a flooding
 boat, a barrel, a cup and rain puddles. Cross a launch's wake on calm water and in driving rain. At the waterfall keep the original view, vary the spring discharge
 and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
-retreats. Rise above the edge to see what feeds it. Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
+retreats. Rise above the edge to see what feeds it, then follow the rougher river through the gorge.
+Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
 advances 90 seconds of spill for each second on screen. Two SDK journeys follow ice forming on the lake and the change of
-season. The rain yard speeds up storage only. Watch the two impacts from above and beside the surface, then
+season. Keep the six-second bank shot for comparison. Follow the heavy stone up close through the delayed
+Worthington jet. Watch the full twelve-second throw from higher up, including the late crossings of the first rings.
+The rain yard speeds up storage only. Watch the two impacts from above and beside the surface, then
 follow heel and toe contact from the side. The close camera shows the same foot poses that drive the first-person walk.
 The valley accelerates the weather. Watch every journey
 before ranking the five most disruptive defects. Keep the same camera tracks, quality and resolution for
