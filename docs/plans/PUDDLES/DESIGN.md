@@ -110,6 +110,14 @@ ground (`rain/look.rs`). Where the film pass draws the shine, the material must 
 disagree on two things: the porosity of a ground class that gives none, and how gloss from pores and film combine. No test
 compares them, so give each class a porosity.
 
+### When the game knows the rate above the roofs
+
+For even rain, `RainFlight` takes the source flux above a level receiver. It divides that flux among diameter classes by
+their Marshall–Palmer count times drop mass. Each reaches the ground at its terminal speed. The two ticks bracketing
+arrival share the flux, conserving the water and its mean flight time. Keep advancing through dry ticks until the column
+is empty. Supply only the landing flux to the stores, drop history and ring schedule. Flight uses world seconds even when
+the yard speeds up storage. A gauge measuring the rain at the ground already gives the landing flux.
+
 ### Rings come from a schedule of drops
 
 A square metre takes thousands of drops a second, so drops can't be records, and impulses into a stepped solver can't show
@@ -136,7 +144,7 @@ metre a second, and `water.rain_cadence` how often the bands are redrawn. Neithe
 
 The usual 0.25 m interaction cell is a quarter of a puddle. Set `Profile::fine_interaction` for rings round a foot or a stone:
 2 cm cells in a 5 m window. It then holds every wave under 1 m and the coarser level gives them up, or each would be drawn
-twice. The game posts each footfall as an impulse.
+twice. The yard posts the momentum and work from the wet distance swept by heel and toe on each tick.
 
 One mirror plane for a whole yard was wrong both ways: a low puddle lost the feet of things standing in it, or a high one read
 beside its own reflection. Puddle levels are grouped into bands 5 cm tall, ranked by the screen area of their water

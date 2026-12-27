@@ -9,6 +9,7 @@
 mod canopy;
 mod error;
 mod fill;
+mod flight;
 mod ground;
 mod impact;
 mod interval;
@@ -26,6 +27,7 @@ mod weather;
 pub use canopy::{Canopy, Shelter};
 pub use error::RainError;
 pub use fill::{Account, LeafGain, Rain, RainState, TickReport};
+pub use flight::RainFlight;
 pub use ground::{
     Flow, GroundClass, GroundStores, MAX_CLASSES, REACHES, Store, WetPoint, Wetness, band_fill,
     band_step, reach_weights, relief_share, shore_fill, sky_share, wetness, wetness_at,

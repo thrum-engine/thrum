@@ -26,6 +26,7 @@ const WEATHER: RainRegion = RainRegion {
     spacing: 1024.0,
     size: [1, 1],
 };
+pub(super) const ENTRY: f64 = 21.3;
 const VELOCITY: [f64; 3] = [0.0, -7.0, 0.0];
 
 struct Page {
@@ -128,7 +129,7 @@ impl Yard {
             history,
             current: Page::new(self),
         }));
-        let rain = SpatialRain::new(Arc::clone(&contacts), 12.0, 21.3)?.with_uniform_exterior();
+        let rain = SpatialRain::new(Arc::clone(&contacts), 12.0, ENTRY)?.with_uniform_exterior();
         self.contacts = Some(contacts);
         Ok(rain)
     }

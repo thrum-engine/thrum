@@ -91,7 +91,7 @@ def yard(t):
     rain, = path(t, (0, 0), (1.4, 94), (8, 94), (12, 44), (16.4, 25), (18.5, 0))
     return {'camera.island': 27, 'rain.east': x, 'rain.south': z, 'rain.eye': h,
             'camera.pan': pan, 'camera.tilt': tilt, 'sun.elevation': 24, 'sun.azimuth': 62,
-            'rain.rate': round(rain), 'rain.walk': int(12 <= t < 16.5),
+            'rain.overhead': True, 'rain.rate': round(rain), 'rain.walk': int(12 <= t < 16.5),
             'rain.time_scale': 360 if t < 8 else 240 if t >= 19 else 1,
             'rain.drying': 36 if t >= 19 else 0}
 
@@ -128,7 +128,7 @@ def dive(t):
 def rings(t):
     # Fill at accelerated catchment time, then turn off the rain. Two actual contacts
     # on the same side of the sill leave crests which meet without falling drops.
-    return {'camera.island': 9, 'rain.rate': 95 if t < 2 else 0,
+    return {'camera.island': 9, 'rain.overhead': True, 'rain.rate': 95 if t < 2 else 0,
             'rain.time_scale': 600 if t < 2 else 1, 'rain.stone_left': int(2.6 <= t < 3),
             'rain.stone_sill': int(2.85 <= t < 3.25), 'sun.elevation': 24, 'sun.azimuth': 62}
 
@@ -143,7 +143,7 @@ def tread(t):
     return {'camera.island': 27, 'rain.east': x, 'rain.south': z, 'rain.eye': eye,
             'camera.pan': pan, 'camera.tilt': tilt, 'sun.elevation': 31, 'sun.azimuth': 60,
             'rain.rate': 95 if t < 2 else 0, 'rain.time_scale': 600 if t < 2 else 1,
-            'rain.boots': 1, 'rain.walk': int(2.2 <= t < 6.7)}
+            'rain.boots': 1, 'rain.overhead': True, 'rain.walk': int(2.2 <= t < 6.7)}
 
 
 def run_down(t):

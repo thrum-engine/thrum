@@ -74,6 +74,19 @@ fn rain_controls_preserve_the_prepared_yard_and_elapsed_drop_history() {
         assert!(restarted.0 > paused.0);
         assert!(restarted.1[..52].iter().all(|&rate| rate == 0.0));
         assert!(restarted.1[55..].iter().all(|&rate| rate > 0.0));
+        // Change the supply above the roof. The rainfall at the
+        // receiver must keep arriving through ticks with no rendering.
+        yard.parameters(r#"{"rain.overhead":true,"rain.rate":95,"rain.time_scale":1}"#);
+        assert_eq!(advance(&mut yard, 6), 1);
+        let full = rates().1[60];
+        yard.parameters(r#"{"rain.rate":0}"#);
+        assert_eq!(advance(&mut yard, 12), 1);
+        assert!((rates().1[60]-full).abs() < 1e-12);
+        assert_eq!(advance(&mut yard, 36), 1);
+        let tail = rates().1[60];
+        assert!(tail>0. && tail<0.25*full, "last small drops {tail} of {full}");
+        assert_eq!(advance(&mut yard, 162), 0);
+        assert!(rates().1.iter().all(|&rate| rate==0.));
         assert_eq!(yard.host.pipeline_creation_count(), Some(before));
         assert_eq!(yard.report.lock().expect("report").resources, resources);
     });

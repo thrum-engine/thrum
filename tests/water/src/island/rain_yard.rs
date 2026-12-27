@@ -166,6 +166,7 @@ const FLOAT_CELL: [usize; 2] = [71, 104 - TRACK_ROWS];
 pub(super) struct Weather {
     rain: Rain,
     scale: f64,
+    overhead: bool,
     walking: bool,
     boots: bool,
     stone: [bool; STONES.len()],
@@ -179,6 +180,7 @@ impl Weather {
                 drying: f64::from(drying) / 3600.0,
             },
             scale: f64::from(scale),
+            overhead: false,
             walking: false,
             boots: false,
             stone: [false; STONES.len()],
@@ -212,6 +214,7 @@ pub(super) fn input_controls(
         .default(1.0)
         .step(1.0)
         .add()?;
+    let overhead = controls.toggle("rain.overhead", "Supply rain above the roof", false)?;
     let mut walk = None;
     let mut boots = None;
     let mut stones = [None; STONES.len()];
@@ -246,6 +249,7 @@ pub(super) fn input_controls(
             controls.get(drying),
             controls.get(scale),
         );
+        weather.overhead = controls.is_on(overhead);
         weather.walking = walk.is_some_and(|key| controls.get(key) > 0.5);
         weather.boots = boots.is_some_and(|key| controls.get(key) > 0.5);
         weather.stone = stones.map(|key| key.is_some_and(|key| controls.get(key) > 0.5));
@@ -342,6 +346,7 @@ impl Yard {
         let mailbox = water.query_mailbox();
         let interaction = water.interaction_mailbox();
         let mut walk = Walk::default();
+        let mut flight = None;
         #[cfg(target_arch = "wasm32")]
         let displayed_replies = self.replies();
         #[cfg(target_arch = "wasm32")]
@@ -375,7 +380,23 @@ impl Yard {
             if tick == 0 {
                 return;
             }
-            let weather = *input.lock().expect("yard weather");
+            let mut weather = *input.lock().expect("yard weather");
+            if weather.overhead {
+                // Drops fall in world time. Only storage and drying
+                // use the accelerated catchment clock.
+                let column = flight.get_or_insert_with(|| {
+                    let mut column = thrum_rain_model::RainFlight::new(
+                        contacts::ENTRY - 18.12,
+                        dt.as_secs_f64(),
+                    )
+                    .expect("validated yard column");
+                    column.steady(weather.rain.flux).expect("yard rate");
+                    column
+                });
+                weather.rain.flux = column.advance(weather.rain.flux).expect("yard rate");
+            } else {
+                flight = None;
+            }
             {
                 let mut map = map.lock().expect("yard water map");
                 self.step(weather, dt, &mut map)
