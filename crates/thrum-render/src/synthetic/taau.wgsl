@@ -606,6 +606,62 @@ fn publish_depth(raster: vec2<i32>, z: f32) {
     textureStore(next_depth,raster,vec4(select(linear_depth,0.0,z == 0.0)));
 }
 
+// Every output pixel uses this 3 by 3 patch. Give the compiler fixed offsets for the nine
+// colours and indices for the depth and weight arrays. Visit in raster order as before, with
+// the centre winning ties at its depth and the first tap winning ties at any other depth.
+struct Neighbourhood {
+    nearest: vec2<i32>,
+    front: f32,
+    back: f32,
+    furthest: vec2<i32>,
+    low: vec3<f32>,
+    high: vec3<f32>,
+    lower_rgb: vec3<f32>,
+    upper_rgb: vec3<f32>,
+    green: mat3x3<f32>,
+    has_sky_tap: bool,
+    local_colour: array<vec3<f32>,9>,
+    local_weights: array<f32,9>,
+    local_y: array<vec3<f32>,3>,
+    source: vec3<f32>,
+    source_weight: f32,
+}
+
+fn take_neighbour(taps: ptr<function,Neighbourhood>, p: vec2<i32>, extent: vec2<u32>, centre: vec3<f32>,
+    centred: vec2<f32>, x: i32, y: i32, z: f32, filter_weight: f32) {
+    let at = bounded(p+vec2(x,y),extent);
+    if z > (*taps).front { (*taps).front = z; (*taps).nearest = at; }
+    var sample = centre;
+    if x != 0 || y != 0 { sample = textureLoad(colour,at,0).rgb; }
+    (*taps).lower_rgb = min((*taps).lower_rgb,sample);
+    if STATIONARY_COVERAGE != 0u {
+        if z < (*taps).back { (*taps).back = z; (*taps).furthest = at; }
+        (*taps).upper_rgb = max((*taps).upper_rgb,sample);
+        (*taps).green[y+1][x+1] = sample.g;
+        (*taps).has_sky_tap = (*taps).has_sky_tap || z == 0.0;
+    }
+    (*taps).source += (sample-centre)*filter_weight;
+    (*taps).source_weight += filter_weight;
+    let c = ycocg(sample);
+    (*taps).low = min((*taps).low,c);
+    (*taps).high = max((*taps).high,c);
+    // Only at reduced scale do silhouettes need the individual taps again.
+    if STATIONARY_COVERAGE != 0u && !FULL_SCALE {
+        let index = (y+1)*3+x+1;
+        (*taps).local_colour[index] = sample;
+        let d = abs(vec2<f32>(f32(x),f32(y))+centred);
+        (*taps).local_weights[index] = max(0.0,1.55-d.x)*max(0.0,1.55-d.y);
+        (*taps).local_y[y+1][x+1] = c.x;
+    }
+}
+
+fn take_neighbour_row(taps: ptr<function,Neighbourhood>, p: vec2<i32>, extent: vec2<u32>, centre: vec3<f32>,
+    centred: vec2<f32>, y: i32, z: vec3<f32>, weights: vec3<f32>) {
+    take_neighbour(taps,p,extent,centre,centred,-1,y,z.x,weights.x);
+    take_neighbour(taps,p,extent,centre,centred, 0,y,z.y,weights.y);
+    take_neighbour(taps,p,extent,centre,centred, 1,y,z.z,weights.z);
+}
+
 @compute @workgroup_size(RECONSTRUCTION_WORKGROUP_EDGE, RECONSTRUCTION_WORKGROUP_EDGE)
 fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     let output_extent = textureDimensions(output);
@@ -619,60 +675,29 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     let input_pixel = select((output_pixel+0.5)*render_per_output-0.5,output_pixel,same_grid);
     let p = bounded(vec2<i32>(floor(input_pixel+0.5)),extent);
     let phase_offset = input_pixel-vec2<f32>(p);
-    var nearest = p;
+    var taps: Neighbourhood;
+    taps.nearest = p;
     let around = depths_around(p,extent);
     let source_depth = around[1][1];
-    var front = source_depth;
-    var back = front;
-    var furthest = p;
-    var low = vec3(1e30);
-    var high = vec3(-1e30);
+    taps.front = source_depth;
+    taps.back = taps.front;
+    taps.furthest = p;
+    taps.low = vec3(1e30);
+    taps.high = vec3(-1e30);
     let centre = textureLoad(colour,p,0).rgb;
-    var lower_rgb = vec3(1e30);
-    var upper_rgb = vec3(-1e30);
-    var green: mat3x3<f32>;
-    var has_sky_tap = false;
-    var local_colour: array<vec3<f32>,9>;
-    var local_weights: array<f32,9>;
-    var local_y: array<vec3<f32>,3>;
-    var source = vec3(0.0);
-    var source_weight = 0.0;
+    taps.lower_rgb = vec3(1e30);
+    taps.upper_rgb = vec3(-1e30);
     let centred = -params.jitter.xy-phase_offset;
     let across = vec3(reconstruction_filter(centred.x-1.0),reconstruction_filter(centred.x),reconstruction_filter(centred.x+1.0));
     let down = vec3(reconstruction_filter(centred.y-1.0),reconstruction_filter(centred.y),reconstruction_filter(centred.y+1.0));
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let at = bounded(p+vec2(x,y),extent);
-            let z = around[y+1][x+1];
-            if z > front { front = z; nearest = at; }
-            let sample = textureLoad(colour,at,0).rgb;
-            lower_rgb = min(lower_rgb,sample);
-            if STATIONARY_COVERAGE != 0u {
-                if z < back { back = z; furthest = at; }
-                upper_rgb = max(upper_rgb,sample);
-                green[y+1][x+1] = sample.g;
-                has_sky_tap = has_sky_tap || z == 0.0;
-            }
-            let filter_weight = across[x+1]*down[y+1];
-            source += (sample-centre)*filter_weight;
-            source_weight += filter_weight;
-            let c = ycocg(sample);
-            low = min(low,c); high = max(high,c);
-            // At full scale the one history of a silhouette does without them.
-            if STATIONARY_COVERAGE != 0u && !FULL_SCALE {
-                let index = (y+1)*3+x+1;
-                local_colour[index] = sample;
-                let d = abs(vec2<f32>(f32(x),f32(y))+centred);
-                local_weights[index] = max(0.0,1.55-d.x)*max(0.0,1.55-d.y);
-                local_y[y+1][x+1] = c.x;
-            }
-        }
-    }
+    take_neighbour_row(&taps,p,extent,centre,centred,-1,around[0],across*down.x);
+    take_neighbour_row(&taps,p,extent,centre,centred, 0,around[1],across*down.y);
+    take_neighbour_row(&taps,p,extent,centre,centred, 1,around[2],across*down.z);
     // Held silhouettes reconstruct visibility first. Current cloud and
     // surface colours never enter one another's temporal history.
     if VOLUME_RECONSTRUCTION && STATIONARY_COVERAGE != 0u && same_grid && params.state.y != 0.0 {
         let z = source_depth;
-        let edge = resolve_skyline(p,extent,z > 0.0,has_sky_tap && front > 0.0);
+        let edge = resolve_skyline(p,extent,z > 0.0,taps.has_sky_tap && taps.front > 0.0);
         if edge.state.a < 0.0 {
             textureStore(output,p,vec4(edge.colour,1.0));
             textureStore(next_colour,p,edge.state);
@@ -684,10 +709,10 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     // centre, including when disocclusion leaves no usable temporal history.
     // A negative Mitchell lobe at the solar limb can remove the entire
     // background. In views with spatial air keep a supported sky sample.
-    let spatial = centre+source/source_weight;
-    let undershoot = VOLUME_RECONSTRUCTION && source_depth == 0.0 && ycocg(spatial).x < low.x;
+    let spatial = centre+taps.source/taps.source_weight;
+    let undershoot = VOLUME_RECONSTRUCTION && source_depth == 0.0 && ycocg(spatial).x < taps.low.x;
     let filtered = max(vec3(0.0),select(spatial,centre,undershoot));
-    let velocity = textureLoad(motion,nearest,0).xy;
+    let velocity = textureLoad(motion,taps.nearest,0).xy;
     let screen = abs(velocity/render_per_output);
     // Continue the reduced-scale aperture through small accepted motion.
     // The pair is still reprojected, and a scale change is not a slow pan.
@@ -697,11 +722,11 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     // current footprint. Use positive spatial support rather than signed
     // lobes at that boundary, and keep the original local colour bound.
     var edge_filtered = filtered;
-    if STATIONARY_COVERAGE != 0u && has_sky_tap && front > 0.0 {
+    if STATIONARY_COVERAGE != 0u && taps.has_sky_tap && taps.front > 0.0 {
         if undersampled && !FULL_SCALE {
-            edge_filtered = mix(filtered,mixed_sky_spatial(p,extent,params.jitter.xy+phase_offset,local_colour),slow);
+            edge_filtered = mix(filtered,mixed_sky_spatial(p,extent,params.jitter.xy+phase_offset,taps.local_colour),slow);
         }
-        edge_filtered = clamp(edge_filtered,lower_rgb,upper_rgb);
+        edge_filtered = clamp(edge_filtered,taps.lower_rgb,taps.upper_rgb);
     }
     let previous = output_pixel+velocity/render_per_output;
     let world = world_at(p,source_depth);
@@ -719,9 +744,9 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     // Negative spatial lobes around an unoccluded solar sample can cancel
     // the sky radiance entirely. Use the original sky sample when a
     // high-contrast highlight drives the interpolant below its support.
-    let supported = supported_colour(centre,edge_filtered,lower_rgb);
+    let supported = supported_colour(centre,edge_filtered,taps.lower_rgb);
     let bounded_spatial = select(supported, centre,
-        sky && high.x > 32.0 * max(low.x, luminance_scale) && ycocg(filtered).x < low.x);
+        sky && taps.high.x > 32.0 * max(taps.low.x, luminance_scale) && ycocg(filtered).x < taps.low.x);
     let support = depth_confidence(old_depth,expected,sky);
     let nominal_history_weight = 0.97;
     let disocclusion = textureLoad(reactive,p,0).r;
@@ -732,35 +757,35 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // In the picture in which a lamp jumps a crease is an edge wherever a tap lies past it. A pixel beside
     // one would else keep the light from before, which the darker surface holds in reach of the taps.
-    let opaque_edge = STATIONARY_COVERAGE != 0u && !has_sky_tap
+    let opaque_edge = STATIONARY_COVERAGE != 0u && !taps.has_sky_tap
         && curved_depth(around[0],around[1],around[2],
-            front*select(select(1.0,0.10,undersampled),0.01,lamp_jumped),p,extent);
+            taps.front*select(select(1.0,0.10,undersampled),0.01,lamp_jumped),p,extent);
     var guided = CoverageMatch(vec3(0.0),vec4(0.0));
-    if STATIONARY_COVERAGE != 0u && !FULL_SCALE && undersampled && slow == 1.0 && !has_sky_tap && history_valid && disocclusion < 1.0 {
+    if STATIONARY_COVERAGE != 0u && !FULL_SCALE && undersampled && slow == 1.0 && !taps.has_sky_tap && history_valid && disocclusion < 1.0 {
         let prior = textureLoad(history,vec2<i32>(id.xy),0);
         if is_fine_history(prior.a) && prior.r != prior.g {
-            let anchor = max(median9(local_y[0],local_y[1],local_y[2]),0.001*luminance_scale);
+            let anchor = max(median9(taps.local_y[0],taps.local_y[1],taps.local_y[2]),0.001*luminance_scale);
             guided = guide_coverage(p,extent,params.jitter.xy+phase_offset,
-                output_pixel,render_per_output,output_extent,velocity,prior,anchor,disocclusion,local_colour,around);
+                output_pixel,render_per_output,output_extent,velocity,prior,anchor,disocclusion,taps.local_colour,around);
         }
     }
     let storage_ratio = exposure.values.x/max(previous_exposure.values.x,1e-20);
-    let silhouette = same_grid && front > 0.0 && (has_sky_tap || opaque_edge);
+    let silhouette = same_grid && taps.front > 0.0 && (taps.has_sky_tap || opaque_edge);
     if silhouette {
         // The pixel holds both surfaces, so its history is the whole mixture, carried with the nearer
         // surface. The jitter shows it one side at a time, and each is in reach of the current taps.
-        let near_world = world_at(nearest,front);
+        let near_world = world_at(taps.nearest,taps.front);
         var old = vec4(0.0);
         if history_valid {
             old = silhouette_history(previous,abs((params.previous_view*near_world).z),output_extent,
-                textureLoad(colour,nearest,0).rgb,textureLoad(colour,furthest,0).rgb,
-                vec3(lower_rgb.g,upper_rgb.g,median9(green[0],green[1],green[2])),storage_ratio);
+                textureLoad(colour,taps.nearest,0).rgb,textureLoad(colour,taps.furthest,0).rgb,
+                vec3(taps.lower_rgb.g,taps.upper_rgb.g,median9(taps.green[0],taps.green[1],taps.green[2])),storage_ratio);
         }
-        let mask = max(disocclusion,textureLoad(reactive,nearest,0).r);
+        let mask = max(disocclusion,textureLoad(reactive,taps.nearest,0).r);
         // Each picture of movement resamples the history, and a long one would blur the edge it holds.
         let keep = mix(nominal_history_weight,0.88,smoothstep(0.0,0.05,length(velocity)));
         weight = keep*old.a*(1.0-mask);
-        let clipped = rgb(clamp(ycocg(old.rgb/max(old.a,1e-20)*storage_ratio),low,high));
+        let clipped = rgb(clamp(ycocg(old.rgb/max(old.a,1e-20)*storage_ratio),taps.low,taps.high));
         resolved = blend_shown(mix(bounded_spatial,centre,weight/keep),clipped,weight);
         retained = vec4(stored(resolved,id.xy,output_extent.x),depth_tag(abs((params.view*near_world).z)));
     } else if guided.state.a < 0.0 {
@@ -771,10 +796,10 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
         // the weights across the split. Rereading this small neighbourhood
         // avoids a private array of 25 RGBA taps and 25 probe depths per
         // invocation, even in groups with just one silhouette pixel.
-        var edge_near = nearest;
-        var edge_far = furthest;
-        var edge_front = front;
-        var edge_back = back;
+        var edge_near = taps.nearest;
+        var edge_far = taps.furthest;
+        var edge_front = taps.front;
+        var edge_back = taps.back;
         var tap_weights: array<f32,25>;
         let phase = params.jitter.xy+phase_offset;
         let native_lo = select(vec2(-1),vec2<i32>(floor(phase))-1,undersampled);
@@ -784,7 +809,7 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
         if undersampled {
             // Validate that the wider footprint supports an interruption
             // of foreground, not one side of a broad receiving surface.
-            let mid = 0.5*(front+back);
+            let mid = 0.5*(taps.front+taps.back);
             for (var y = 0; y < 5; y++) {
                 for (var x = 0; x < 5; x++) {
                     let r = vec2(x,y)+reduced_lo;
@@ -815,7 +840,7 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
                 let w = select(0.0,held_weight,undersampled);
                 if all(r >= vec2(-1)) && all(r <= vec2(1)) {
                     let k = (r.y+1)*3+r.x+1;
-                    tap_weights[i] = mix(local_weights[k],w,select(0.0,slow,undersampled));
+                    tap_weights[i] = mix(taps.local_weights[k],w,select(0.0,slow,undersampled));
                 } else if w > 0.0 {
                     let at = bounded(p+r,extent);
                     let z = textureLoad(depth,at,0);
@@ -909,7 +934,7 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
             let f_rgb = f.rgb/f.a;
             let b_rgb = b.rgb/b.a;
             let current_y = vec2(ycocg(f_rgb).x,ycocg(b_rgb).x);
-            let anchor = max(median9(local_y[0],local_y[1],local_y[2]),0.001*luminance_scale);
+            let anchor = max(median9(taps.local_y[0],taps.local_y[1],taps.local_y[2]),0.001*luminance_scale);
             // Coherent illumination changes follow this frame's anchor.
             // Each validated surface clamps its own luminance independently,
             // and chroma comes only from that surface's current taps.
@@ -945,9 +970,9 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
             let position = output_pixel+own_motion;
             if history_position(position,output_extent) {
                 // Where neither this picture nor the last has an edge, all that the filter reads is one surface.
-                let whole = FULL_SCALE && !sky && !has_sky_tap && old_depth.w == 1.0
+                let whole = FULL_SCALE && !sky && !taps.has_sky_tap && old_depth.w == 1.0
                     && all(abs(old_depth.xy-expected) <= vec2(max(0.01,0.01*expected)))
-                    && abs(1.0/front-1.0/back) <= 0.01/source_depth;
+                    && abs(1.0/taps.front-1.0/taps.back) <= 0.01/source_depth;
                 let old = surface_history(position,select(expected,0.0,sky),output_extent,whole);
                 rescaled = old.rgb/max(old.a,1e-20)*storage_ratio;
                 weight *= old.a*(1.0-smoothstep(0.125,0.5,max(delta.x,delta.y)));
@@ -957,13 +982,13 @@ fn reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
         // temporal box estimate. Newly uncovered pixels use the spatial filter.
         let current = mix(bounded_spatial,centre,select(0.0,weight/nominal_history_weight,same_grid));
         let retained_ycocg = ycocg(rescaled);
-        let bounded_ycocg = clamp(retained_ycocg,low,high);
+        let bounded_ycocg = clamp(retained_ycocg,taps.low,taps.high);
         // Rectify luminance and chroma independently. Drop confidence on
         // coherent colour changes outside the current neighbourhood.
         if STATIONARY_COVERAGE != 0u {
             // Beside an edge the cubic filter goes past both sides of it by up to a fourteenth of the step.
             // That is no change of the light, and an edge that dropped its history for it came out in stairs.
-            let change = max(vec3(0.0),abs(retained_ycocg-bounded_ycocg)-(high-low)/14.0);
+            let change = max(vec3(0.0),abs(retained_ycocg-bounded_ycocg)-(taps.high-taps.low)/14.0);
             let deviation = max(change.x,max(change.y,change.z));
             // Where the shadow of a lamp that is carried goes by, history that is held to the current taps is at
             // most a pixel behind, and without it the shadow has a ragged rim. A lamp that has just jumped

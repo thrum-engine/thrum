@@ -87,6 +87,9 @@ counts the created objects. TAAU has a faster pipeline for full scale, prepared 
 current samples with Mitchell, reads history with Catmull-Rom, clips history to the neighbourhood in YCoCg, and blends at a
 nominal history weight of 0.97. These choices exist for reasons that are easy to undo by accident:
 
+- **Three rows of three fixed taps.** Each tap reads its own depth and weight at a fixed index. The centre already has
+  its colour. On the M2 Pro this saved 1.32 ms in the yard at 2316×1497 against the nested loops, with identical pictures.
+  Staging the same neighbourhood in workgroup memory cost more than reading it directly.
 - **Catmull-Rom history.** Bilinear history blurs a little more on every frame of slow camera motion.
 - **Colour is averaged as it will be shown.** Each sample is weighted by `1 / (1 + luminance / white)`. Averaged as light, a
   tenth of a pixel of sky or lamp fills the whole pixel, and the edge is drawn in steps.
