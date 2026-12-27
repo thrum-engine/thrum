@@ -144,12 +144,14 @@ fn water_optical_paths(
         // Contact is measured on the incident pixel, including a hull.
         // A thin film can end before the first refracted trace interval.
         // Treating that miss as deep water paints an opaque border round
-        // a wet deck. Only the traced path carries registered body colour.
+        // a wet deck. On the shallow tiled bed an entire patch of ground
+        // can lie inside the padded box of a grounded float. Keep the
+        // incident sample there as fallback when the body ray misses.
         if sample.distance > 0.0 && sample.point.y <= world.y + 0.005 {
             let path = sample.distance - surface_distance;
             if path >= -0.0001 {
                 edge_depth = min(edge_depth, max(0.0, path));
-                if path > 0.0 && !registered_source(sample) { straight = sample; }
+                if path > 0.0 && (hollow_surface || !registered_source(sample)) { straight = sample; }
             }
         }
     }
@@ -184,7 +186,7 @@ fn water_optical_paths(
                 let uv=optics_project(straight.point + vec3(shift.x,0.,shift.y)).xy;
                 let candidate=gather_at(uv);
                 if candidate.distance>surface_distance && candidate.point.y<=world.y+0.005 &&
-                    !registered_source(candidate) {
+                    (hollow_surface || !registered_source(candidate)) {
                     moved=candidate;
                     // The displacement at the bottom may land on the side
                     // of a post much nearer the surface. Project the same
@@ -197,7 +199,7 @@ fn water_optical_paths(
                         let end=straight.point+vec3(shift.x,0.,shift.y);
                         let retry=gather_at(optics_project(world+(end-world)*(y/d)).xy);
                         if retry.distance>surface_distance && retry.point.y<=world.y+0.005
-                            && !registered_source(retry) {
+                            && (hollow_surface || !registered_source(retry)) {
                             let error=abs(retry.point.y-candidate.point.y);
                             let support=1.-smoothstep(0.25,0.75,error/gap);
                             if y<d {

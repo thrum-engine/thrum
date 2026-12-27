@@ -179,6 +179,7 @@ class Review(unittest.TestCase):
                 levels = [edit['spring.stage'] for edit in track['edits'] if 'spring.stage' in edit]
                 self.assertEqual((levels[0], max(levels), levels[-1]), (0.25, 1.0, 0.5))
             if shot['id'] == 'tread':
+                self.assertEqual(track['edits'][0]['rain.boots'], 1)
                 steps = [e['rain.walk'] for e in track['edits'] if 'rain.walk' in e]
                 self.assertEqual(steps, [0, 1, 0])
             if shot['id'] == 'ripples':

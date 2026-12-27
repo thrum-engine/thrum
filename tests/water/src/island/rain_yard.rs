@@ -1,5 +1,6 @@
 //! Yard placements and inspection views for the rain selection.
 mod contacts;
+mod step;
 use std::{
     error::Error,
     sync::{Arc, Mutex, OnceLock},
@@ -60,7 +61,7 @@ pub(super) fn camera(index: usize) -> Camera {
     clippy::cast_possible_truncation,
     reason = "the yard camera uses GPU metres"
 )]
-pub(super) fn walk_camera(marker: &crate::floating::YardFloat) -> Camera {
+pub(super) fn walk_camera(marker: &crate::floating::YardWalk) -> Camera {
     let position = marker.marker_position();
     let x = if position.y > 0.0 {
         position.x
@@ -158,8 +159,6 @@ const WALK_ENDPOINTS: [[f64; 2]; 2] = [[147.0, 66.39], [149.64, 66.47]];
 // on the pothole side of the sill, at both fills.
 const STONES: [[f64; 2]; 3] = [[147.00, 66.14], [149.64, 65.52], [147.93, 66.23]];
 const WALK_SECONDS: f64 = 4.4;
-const STEP_SECONDS: f64 = 0.34;
-const FOOT_IMPULSE_PER_METRE: f64 = 20.0;
 const MARKER_ID: u32 = 1;
 const FLOAT_CELL: [usize; 2] = [71, 104 - TRACK_ROWS];
 
@@ -168,6 +167,7 @@ pub(super) struct Weather {
     rain: Rain,
     scale: f64,
     walking: bool,
+    boots: bool,
     stone: [bool; STONES.len()],
 }
 
@@ -180,6 +180,7 @@ impl Weather {
             },
             scale: f64::from(scale),
             walking: false,
+            boots: false,
             stone: [false; STONES.len()],
         }
     }
@@ -212,11 +213,18 @@ pub(super) fn input_controls(
         .step(1.0)
         .add()?;
     let mut walk = None;
+    let mut boots = None;
     let mut stones = [None; STONES.len()];
     if footfalls {
         walk = Some(
             controls
                 .slider("rain.walk", "Walk through the puddles", 0.0..=1.0)
+                .step(1.0)
+                .add()?,
+        );
+        boots = Some(
+            controls
+                .slider("rain.boots", "Boot close-up", 0.0..=1.0)
                 .step(1.0)
                 .add()?,
         );
@@ -239,6 +247,7 @@ pub(super) fn input_controls(
             controls.get(scale),
         );
         weather.walking = walk.is_some_and(|key| controls.get(key) > 0.5);
+        weather.boots = boots.is_some_and(|key| controls.get(key) > 0.5);
         weather.stone = stones.map(|key| key.is_some_and(|key| controls.get(key) > 0.5));
         weather
     })
@@ -309,10 +318,10 @@ impl Yard {
         Arc::clone(&self.replies)
     }
 
-    pub(super) fn marker(&self) -> Option<crate::floating::YardFloat> {
+    pub(super) fn marker(&self) -> Option<crate::floating::YardWalk> {
         self.footfalls
             .is_some()
-            .then(|| crate::floating::YardFloat::new(WALK_ENDPOINTS[0], 0.0))
+            .then(crate::floating::YardWalk::new)
     }
 
     pub(super) fn install(
@@ -321,7 +330,7 @@ impl Yard {
         water: &thrum_water::Water,
         map: crate::SharedMap,
         input: Arc<Mutex<Weather>>,
-        marker: Option<crate::floating::YardFloat>,
+        marker: Option<crate::floating::YardWalk>,
         mut readout: impl FnMut(&mut Controls, f64) + 'static,
     ) -> SkyGame {
         let game = match &self.wet_ground {
@@ -346,8 +355,7 @@ impl Yard {
             game
         };
         let game = if let Some(marker) = &marker {
-            // The walking marker is a visual cue. The float alone publishes the water's opaque bounds.
-            marker.install(game, thrum_water::OpticsBodies::default())
+            marker.install(game)
         } else {
             game
         };
@@ -841,9 +849,8 @@ fn prepare_wet_ground(
 #[derive(Default)]
 struct Walk {
     elapsed: f64,
-    next_step: f64,
+    feet: Option<[step::Foot; 2]>,
     stones: [bool; STONES.len()],
-    right_foot: bool,
 }
 
 impl Walk {
@@ -854,23 +861,12 @@ impl Walk {
         weather: Weather,
         map: &Map,
         mailbox: &Mailbox,
-        marker: &crate::floating::YardFloat,
+        marker: &crate::floating::YardWalk,
     ) {
         let depth = |point| {
             map.sample(point)
                 .filter(|hit| hit.body == BODY)
                 .map_or(0.0, |hit| hit.depth.max(0.0))
-        };
-        let impulse = |place, vertical, radius, source| {
-            if vertical > 0.0 {
-                mailbox.post_impulse(Impulse {
-                    id: source,
-                    place,
-                    vertical,
-                    radius,
-                    tick,
-                });
-            }
         };
         for (i, (drop, was_down)) in weather.stone.into_iter().zip(&mut self.stones).enumerate() {
             if drop && !*was_down {
@@ -895,43 +891,30 @@ impl Walk {
             *was_down = drop;
         }
         let (place, height) = if weather.walking {
-            let phase = (self.elapsed / WALK_SECONDS).clamp(0.0, 1.0);
-            let place = std::array::from_fn(|axis| {
-                WALK_ENDPOINTS[0][axis]
-                    + phase * (WALK_ENDPOINTS[1][axis] - WALK_ENDPOINTS[0][axis])
-            });
-            if self.elapsed >= self.next_step && self.elapsed <= WALK_SECONDS {
-                let foot = [
-                    place[0],
-                    place[1] + if self.right_foot { 0.045 } else { -0.045 },
-                ];
-                let depth = depth(foot);
-                // A thin sheet is struck by the heel. Deeper water wets a
-                // broader area of the foot before it reaches the bed.
-                let heel_radius = 0.039 + 0.33 * (depth - 0.020).clamp(0.0, 0.045);
-                impulse(foot, FOOT_IMPULSE_PER_METRE * depth, heel_radius, 0);
-                self.next_step += STEP_SECONDS;
-                self.right_foot = !self.right_foot;
+            let time = self.elapsed.min(WALK_SECONDS);
+            let place = step::centre(time);
+            let feet = [false, true].map(|right| step::Foot::at(map, time, right));
+            if let Some(old) = self.feet {
+                for (i, id) in [(0, 4), (1, 6)] {
+                    feet[i].cross(old[i], map, mailbox, tick, id, dt.as_secs_f64());
+                }
             }
+            self.feet = Some(feet);
             self.elapsed += dt.as_secs_f64();
-            let floor = map.hollow_bed_at(place).expect("footpath is in the yard");
-            let bob = 0.025
-                * (std::f64::consts::TAU * self.elapsed / STEP_SECONDS)
-                    .sin()
-                    .abs();
-            (place, floor + 0.15 + bob)
-        } else {
-            self.elapsed = 0.0;
-            self.next_step = 0.0;
-            self.right_foot = false;
             (
-                std::array::from_fn(|axis| {
-                    f64::midpoint(WALK_ENDPOINTS[0][axis], WALK_ENDPOINTS[1][axis])
-                }),
-                0.0,
+                place,
+                map.hollow_bed_at(place).expect("footpath is in the yard"),
             )
+        } else {
+            self.elapsed = 0.;
+            self.feet = None;
+            (step::centre(0.5 * WALK_SECONDS), 0.)
         };
-        marker.move_marker(tick, place, height);
+        let draw = self
+            .feet
+            .filter(|_| weather.boots)
+            .map(|feet| feet.map(|f| (f.heel, f.pitch)));
+        marker.step(tick, [place[0], height, place[1]], draw);
         follow(mailbox, tick, place, MARKER_ID);
     }
 }

@@ -8,7 +8,7 @@ mod scene;
 mod section;
 mod stone;
 pub(crate) use scene::{
-    Launch, YardFloat, install_channel_float, install_mirror_craft, install_moored_craft,
+    Launch, YardFloat, YardWalk, install_channel_float, install_mirror_craft, install_moored_craft,
     install_river_floats,
 };
 

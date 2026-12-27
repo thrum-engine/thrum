@@ -1184,20 +1184,68 @@ impl YardFloat {
         });
     }
 
-    pub(crate) fn move_marker(&self, tick: u64, [x, z]: [f64; 2], height: f64) {
-        let mut fleet = self.fleet.lock().expect("yard marker");
-        fleet.previous[0] = fleet.current[0];
-        fleet.tick = tick;
-        fleet.current[0].position = DVec3::new(x, height, z);
-    }
-
-    pub(crate) fn marker_position(&self) -> DVec3 {
-        self.fleet.lock().expect("yard marker").current[0].position
-    }
-
     pub(crate) fn waterline(&self) -> f64 {
         let float = self.fleet.lock().expect("yard float").current[0];
         float.position.y + f64::from(Self::SCALE) * float.draft()
+    }
+}
+
+/// Close camera view of the soles used to displace the water in the yard.
+#[derive(Clone)]
+pub(crate) struct YardWalk {
+    fleet: Arc<Mutex<Fleet>>,
+    centre: Arc<Mutex<DVec3>>,
+}
+
+impl YardWalk {
+    pub(crate) fn new() -> Self {
+        let feet = [0, 1].map(|i| Body::new(i, Hull::Float, [0.0; 2], 0.0, 0.0));
+        Self {
+            centre: Arc::default(),
+            fleet: Arc::new(Mutex::new(Fleet {
+                previous: Vec::from(feet),
+                current: Vec::from(feet),
+                craft_present: false,
+                tick: 0,
+                stone: None,
+                observe: None,
+                #[cfg(target_arch = "wasm32")]
+                reply_ages: std::collections::VecDeque::new(),
+                #[cfg(target_arch = "wasm32")]
+                wake_sample: None,
+            })),
+        }
+    }
+
+    pub(crate) fn install(&self, game: SkyGame) -> SkyGame {
+        let draw = Draw::new(
+            Arc::clone(&self.fleet),
+            thrum_water::OpticsBodies::default(),
+            2,
+        );
+        game.with_contribution(Box::new(draw.with_boots().reflected()), || {
+            ContentStatus::Drawn(2)
+        })
+    }
+
+    pub(crate) fn step(&self, tick: u64, centre: [f64; 3], feet: Option<[(DVec3, f64); 2]>) {
+        *self.centre.lock().expect("walking camera") = DVec3::from_array(centre);
+        let mut fleet = self.fleet.lock().expect("yard walker");
+        let fleet = &mut *fleet;
+        fleet.tick = tick;
+        for (i, body) in fleet.current.iter_mut().enumerate() {
+            let (origin, angle) = feet.map_or((DVec3::ZERO, 0.0), |pair| pair[i]);
+            fleet.previous[i] = *body;
+            body.position = origin;
+            body.rotation = glam::DQuat::from_rotation_z(angle);
+            if feet.is_none() || fleet.previous[i].position.y == 0.0 {
+                fleet.previous[i] = *body;
+            }
+        }
+    }
+
+    pub(crate) fn marker_position(&self) -> DVec3 {
+        *self.centre.lock().expect("walking camera")
     }
 }
 

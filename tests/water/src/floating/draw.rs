@@ -1,3 +1,4 @@
+mod boot;
 mod dock;
 mod landscape;
 pub(crate) use landscape::{Clearance, Landscape};
@@ -77,6 +78,7 @@ pub(super) struct Draw {
     opaque: OpticsBodies,
     visible_count: usize,
     float_scale: f32,
+    boots: bool,
     craft_draft: f32,
     reflected: bool,
     /// The box of each body that casts, now and in the last submitted picture.
@@ -99,6 +101,7 @@ impl Draw {
             opaque,
             visible_count,
             float_scale: 1.0,
+            boots: false,
             craft_draft: super::section::KEEL,
             reflected: false,
             casts: Vec::new(),
@@ -162,6 +165,11 @@ impl Draw {
         self
     }
 
+    pub(super) fn with_boots(mut self) -> Self {
+        self.boots = true;
+        self
+    }
+
     fn stage(
         &self,
         surface: &SceneSurface<'_>,
@@ -174,7 +182,11 @@ impl Draw {
                 "floating mesh exceeds the vertex index range",
             )
         })?;
-        float(&mut vertices);
+        if self.boots {
+            boot::build(&mut vertices);
+        } else {
+            float(&mut vertices);
+        }
         if self.float_scale.to_bits() != 1.0_f32.to_bits() {
             for vertex in &mut vertices[split as usize..] {
                 vertex.position = vertex.position.map(|value| value * self.float_scale);
@@ -539,6 +551,7 @@ impl SceneContribution for Draw {
                     valid: u32::from(old.is_some()),
                     hold_level: fleet.current.get(index).map_or(0., |body| {
                         let scale = match body.hull {
+                            Hull::Float if self.boots => 0.,
                             Hull::Float => self.float_scale,
                             Hull::Craft => 1.,
                         };

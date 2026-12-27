@@ -137,13 +137,13 @@ def tread(t):
     # The yard walk crosses the full pair in 4.4 seconds. Follow from
     # one side so the heels and the reflections stay in the picture.
     x, z, eye, pan, tilt = path(t,
-        (0, 3.04, 7.07, 0.94, 78, -8), (2.1, 3.17, 6.54, 0.48, 86, 0),
-        (3.4, 3.76, 6.48, 0.44, 90, 2), (5.9, 5.26, 6.54, 0.52, 94, -4),
-        (6.7, 5.56, 6.65, 0.68, 99, -7), (9, 5.90, 7.15, 1.28, 121, -10))
+        (0, 5.3, 6.72, 0.87, 107, -10), (2.1, 4.68, 6.10, 0.41, 79, -15),
+        (3.4, 3.92, 6.10, 0.42, 89, -12), (5.0, 4.53, 6.04, 0.42, 91, -15),
+        (6.7, 4.00, 6.0, 0.38, 112, -21), (9, 4.27, 6.92, 1.06, 103, -10))
     return {'camera.island': 27, 'rain.east': x, 'rain.south': z, 'rain.eye': eye,
-            'camera.pan': pan, 'camera.tilt': tilt, 'sun.elevation': 24, 'sun.azimuth': 62,
+            'camera.pan': pan, 'camera.tilt': tilt, 'sun.elevation': 31, 'sun.azimuth': 60,
             'rain.rate': 95 if t < 2 else 0, 'rain.time_scale': 600 if t < 2 else 1,
-            'rain.walk': int(2.2 <= t < 6.7)}
+            'rain.boots': 1, 'rain.walk': int(2.2 <= t < 6.7)}
 
 
 def run_down(t):
