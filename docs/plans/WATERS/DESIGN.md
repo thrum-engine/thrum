@@ -269,7 +269,9 @@ because it blinks with the crest and leaves nothing behind.
   A wetting entry without a pocket uses `post_impact`. Supply the solid radius separately from the pressure width.
   The rim rolls in as the cavity closes. Its time scale is the square root of radius over gravity.
   The delayed Worthington jet uses the same spray budget. Each successive ring leaves more slowly and narrows
-  as it stretches. The jet is a model of the free surface at entry, with no simulation of compressed air.
+  as it stretches. For a resolved flight the interaction solver reserves the returning share of the impulse,
+  then integrates the arriving column between ticks. Only a submitted, admitted entry can leave a later
+  pressure pulse. The tip lands last. Compressed air is not simulated.
 - A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
   from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
   fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.

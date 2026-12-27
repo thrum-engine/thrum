@@ -30,6 +30,69 @@ fn impact(tick: u64, id: u64, x: f64, vertical: f64) -> Impulse {
 }
 
 #[test]
+fn a_cavity_returns_water_after_its_own_splash() {
+    let Some(mut f) = Fixture::with_focus(
+        terrain(|_| -2.0),
+        Some(Limits::default()),
+        None,
+        false,
+        Some([0.; 2]),
+    ) else {
+        return;
+    };
+    let mut trace = |timeline, cavity, discard| {
+        f.timeline(timeline);
+        f.draw(0);
+        let hit = Impulse {
+            radius: 0.224,
+            ..impact(1, 21, 0., 195.)
+        };
+        if cavity {
+            f.mailbox().post_sphere_entry(hit, 958., hit.radius);
+        } else {
+            f.mailbox().post_impact(hit, 958.);
+        }
+        let mut trace = Vec::new();
+        for tick in (2..=96).step_by(2) {
+            if discard && tick == 56 {
+                f.discard(56);
+                f.capture();
+            }
+            f.draw(tick);
+            if [8, 34, 54, 68, 78, 82, 96].contains(&tick) {
+                let field = f.read();
+                trace.push(std::array::from_fn::<_, 32, _>(|i| {
+                    let step = u16::try_from(i).expect("short section");
+                    field.height([f32::from(step) / 16., 0.])
+                }));
+            }
+        }
+        trace
+    };
+    let solid = trace(10, false, false);
+    let pocket = trace(11, true, false);
+    let retry = trace(12, true, true);
+    assert_eq!(pocket, retry);
+    // Before the throat drains, both fields must be the same wave
+    // scaled by the part of the momentum that entered immediately.
+    let share = pocket[0][0] / solid[0][0];
+    assert!((0.82..0.88).contains(&share));
+    let residual: Vec<_> = solid
+        .iter()
+        .zip(&pocket)
+        .map(|(x, y)| {
+            x.iter()
+                .zip(y)
+                .map(|(a, b)| (b - a * share).abs())
+                .fold(0., f32::max)
+        })
+        .collect();
+    eprintln!("first share {share}, returning wave heights {residual:?}");
+    assert!(residual[1] < 1e-5);
+    assert!(residual[3..].iter().any(|&h| h > 0.003));
+}
+
+#[test]
 fn a_skipping_stones_ripples_reinforce_and_cancel_in_the_same_water() {
     // Two successive contacts, representative of a 16 cm diameter
     // skipping stone. Move the camera between independent replays.

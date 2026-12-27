@@ -5,6 +5,7 @@ use super::{
         CARRIAGE_COUNTS, Cell, CellCarriage, DEPTHS, DRY, REST, RegionActivity, Schedule,
         WetHollows, Window,
     },
+    returning::Returns,
     static_dent,
 };
 use bytemuck::{Pod, Zeroable};
@@ -179,6 +180,7 @@ pub(crate) struct Interaction {
     committed_pressures: [Vec<Pressure>; 2],
     recorded_pressures: Vec<Pressure>,
     impacts: Vec<Kick>,
+    returns: Returns,
 }
 
 fn buffer(device: &DeviceSite, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -627,6 +629,7 @@ impl Interaction {
             committed_pressures: Default::default(),
             recorded_pressures: Vec::new(),
             impacts: Vec::new(),
+            returns: Returns::default(),
         }
     }
 
@@ -773,6 +776,16 @@ impl Interaction {
             next.live = previous.live;
             let elapsed = time.tick - previous.tick;
             let ticks = elapsed.min(MAX_TICKS);
+            let tick_seconds = time.tick_duration.as_secs_f64();
+            self.returns.stage(
+                pages
+                    .impulses
+                    .range(first..=time.tick)
+                    .flat_map(|(_, page)| &page.impulses),
+                mailbox.limits.impulses,
+                time.tick,
+                tick_seconds,
+            );
             report.dropped_ticks += elapsed - ticks;
             report.refused_bodies += pages
                 .bodies
@@ -950,9 +963,13 @@ impl Interaction {
                     let fall = plunges
                         .into_iter()
                         .flat_map(|impacts| impacts.impulses(tick))
+                        .map(|impulse| Kick::impact(impulse, 0.0));
+                    let water = self
+                        .returns
+                        .arrivals(tick, tick_seconds)
+                        .chain(fall)
                         .take((mailbox.limits.impulses as usize).saturating_sub(game_count));
-                    let fall = fall.map(|impulse| Kick::impact(impulse, 0.0));
-                    for (i, kick) in game.copied().chain(fall).enumerate() {
+                    for (i, kick) in game.copied().chain(water).enumerate() {
                         let Kick {
                             impulse, couple, ..
                         } = kick;
@@ -962,7 +979,7 @@ impl Interaction {
                                 place,
                                 axis: couple.unwrap_or([1.0, 0.0]),
                                 footprint: [impulse.radius as f32; 2],
-                                impulse: impulse.vertical as f32,
+                                impulse: self.returns.vertical(&kick) as f32,
                                 spread: 0.0,
                                 age: (last - tick) as f32,
                                 couple: u32::from(couple.is_some()),
@@ -1305,6 +1322,12 @@ impl Interaction {
                 }
             }
             drop(pages);
+            self.returns.submit(
+                &self.impacts,
+                new.time.tick,
+                new.time.tick_duration.as_secs_f64(),
+                new.endpoint[0].tick == new.endpoint[1].tick,
+            );
             let start = Instant::now();
             for window in &mut self.windows {
                 if new.endpoint[0].tick == new.endpoint[1].tick {
