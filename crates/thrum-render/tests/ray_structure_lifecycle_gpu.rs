@@ -65,6 +65,23 @@ mod metal {
         prepared.commit_frame();
         assert_eq!(support::answers(&device, readback, submission), [0, 1, 0]);
 
+        // Keep the pose and mesh fixed. The mask alone can retire the plane
+        // and the first encoder that tries to do so never reaches the GPU.
+        for (casts, submit) in [(true, true), (false, false), (false, true), (false, true), (true, true)] {
+            scene.instances[0].set_casts_shadow(casts);
+            prepared.upload_instances(&queue, &scene.instances, &[0]).expect("mask");
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            prepared.encode_ray_structure_measurement(&mut encoder).expect("same pose");
+            if !submit {
+                drop(encoder.finish());
+                continue;
+            }
+            let readback = probe.record(&device, &mut encoder, &origins);
+            let submission = queue.submit([encoder.finish()]);
+            prepared.commit_frame();
+            assert_eq!(support::answers(&device, readback, submission), [0, u32::from(casts), 0]);
+        }
+
         let (replacement, new_queue, new_caps) = support::device(&gpu, "ray-query", 2);
         assert!(!caps.matches(&replacement));
         assert!(!new_caps.matches(&device));

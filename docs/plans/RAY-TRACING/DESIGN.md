@@ -35,8 +35,8 @@ of its own instead, for the light at a hit alone.
 
 ### A frame
 
-1. The `RayStructureBuild` pass writes one instance for each entity at the pose this frame draws, asks every
-   contribution for its placements through `ray_instances`, and rebuilds the scene structure whole.
+1. The `RayStructureBuild` pass checks each entity at the pose this frame draws, asks every contribution for its
+   placements through `ray_instances` and rebuilds the scene structure if anything changed.
 2. The probe volume traces its batch, if the scene has one: the step of this picture, or all those that fill it
    where it holds no light yet.
 3. Compute traces the maps round the lamps that are due one.
@@ -96,8 +96,12 @@ a contribution must forward every hook, the defaulted ones too.
 - **Contributions offer everything that casts, off camera or not.** Culling to the view would let a shadow vanish when
   its caster leaves the screen. The offer carries an instance mask: casts a shadow, occludes ambient light, seen by hit
   rays (`contribution.rs`).
-- **The scene structure is rebuilt every frame, not refitted.** Instances come, go and move, and a rebuild keeps tracing
-  quality steady. It uses the fast-build setting; mesh structures use fast-trace, because they are built once.
+- **A camera move alone keeps the submitted scene structure.** The recorder checks the mesh handle, slot, mask and
+  every bit of the presented transform in order. It also checks the count and pending mesh builds. The lamp maps use
+  the old and new placements from this comparison. They need no copy of the transforms. A discarded change is built
+  again. Placements from contributions always require a build because their meshes can change behind the same handle.
+  Any change rebuilds the whole structure to keep tracing quality steady. The scene uses fast-build and its meshes
+  use fast-trace.
 - **A thousand placements of one mesh hold one dependency.** The [wgpu patches](../../provenance/APPLE-PRESENTATION.md)
   keep every placement in order, ignore untouched capacity after the last written slot, and check each distinct mesh
   for submission and residency. Metal appends each descriptor straight to the staging buffer. On an M2 Pro, recording

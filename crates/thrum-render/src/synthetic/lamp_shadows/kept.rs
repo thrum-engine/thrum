@@ -1,5 +1,5 @@
 //! A lamp at rest only needs rays through what changed since its map was last made.
-//! Keep the actual poses offered to the ray structure, including presentation interpolation.
+//! Use the ray structure’s actual previous and next placements, including presentation interpolation.
 //! Each map remembers changes within its own reach, even while it waits for its turn.
 
 use glam::Vec3;
@@ -41,11 +41,6 @@ fn cone(bounds: ShadowBounds, origin: Vec3) -> [f32; 4] {
     let sine = radius / distance;
     let cosine = (1.0 - sine * sine).sqrt() - 0.0001;
     (axis / distance).extend(cosine).to_array()
-}
-
-struct Pose {
-    mesh: wgpu::Blas,
-    rows: [f32; 12],
 }
 
 #[derive(Default)]
@@ -111,10 +106,8 @@ enum Stage {
 #[derive(Default)]
 pub(in crate::synthetic) struct Kept {
     pub(in crate::synthetic) carried: Vec<(u32, [f32; 3])>,
-    poses: Vec<Pose>,
     replaced: bool,
     stage: Stage,
-    count: usize,
     maps: [Map; MAPS],
     beyond: bool,
     contributed: bool,
@@ -128,32 +121,23 @@ impl Kept {
         }
         self.replaced = false;
         self.stage = Stage::Poses;
-        self.count = 0;
         self.contributed = contributed;
     }
 
-    pub(in crate::synthetic) fn caster(
+    pub(in crate::synthetic) fn replaced(&mut self) {
+        self.replaced = true;
+    }
+
+    pub(in crate::synthetic) fn moved(
         &mut self,
-        mesh: &wgpu::Blas,
-        rows: [f32; 12],
+        before: &[f32; 12],
+        after: &[f32; 12],
         bounds: [[f32; 3]; 2],
     ) {
-        let i = self.count;
-        self.count += 1;
-        let Some(old) = self.poses.get_mut(i) else {
-            self.poses.push(Pose {
-                mesh: mesh.clone(),
-                rows,
-            });
-            self.replaced = true;
+        if self.replaced {
             return;
-        };
-        if old.mesh != *mesh {
-            old.mesh = mesh.clone();
-            self.replaced = true;
-        } else if old.rows.map(f32::to_bits) == rows.map(f32::to_bits) {
-            return;
-        } else if let Some((before, after)) = placed(&old.rows, bounds).zip(placed(&rows, bounds)) {
+        }
+        if let Some((before, after)) = placed(before, bounds).zip(placed(after, bounds)) {
             let swept = before.union(after);
             for map in &mut self.maps {
                 map.moved(swept);
@@ -161,7 +145,6 @@ impl Kept {
         } else {
             self.replaced = true;
         }
-        old.rows = rows;
     }
 
     pub(super) fn faces(&mut self, beyond: bool) {
@@ -171,8 +154,7 @@ impl Kept {
     pub(super) fn cones(&mut self, due: &LampMapRefresh, carriers: &mut LampCarriers) {
         let valid = self.stage == Stage::Poses;
         self.stage = Stage::Maps;
-        if self.replaced || self.poses.len() != self.count {
-            self.poses.truncate(self.count);
+        if self.replaced {
             self.maps = Default::default();
         }
         // Neither the extra ray instances nor the cube faces give us their previous poses.

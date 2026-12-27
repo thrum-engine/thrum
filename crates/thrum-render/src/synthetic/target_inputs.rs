@@ -279,6 +279,9 @@ impl PreparedSynthetic {
         if let Some(shadow) = &self.shadow {
             shadow.kept().submitted();
         }
+        if let Some(structure) = &mut self.ray_structure {
+            structure.submitted();
+        }
         if let Some(lamps) = &mut self.lamp_shadows {
             lamps.submitted();
         }

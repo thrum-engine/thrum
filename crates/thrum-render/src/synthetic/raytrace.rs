@@ -23,6 +23,7 @@ pub(super) mod compute;
 pub(super) mod hit_radiance;
 mod motion;
 pub(super) mod normals;
+mod placements;
 pub(super) mod soft;
 mod view;
 pub(super) use batch::{RayBatch, RayBatchConfig, RayBatchRequest, RayBatchResult};
@@ -220,6 +221,7 @@ pub(super) struct SceneStructure {
 struct SceneInstances {
     tlas: wgpu::Tlas,
     count: usize,
+    placements: placements::Placements,
     contributed: Vec<Option<wgpu::TlasInstance>>,
     contributed_hits: Vec<ContributedHit>,
     hit_table: Option<hit_radiance::HitTable>,
@@ -253,6 +255,7 @@ impl SceneStructure {
             state: Mutex::new(SceneInstances {
                 tlas: create_tlas(device, slots),
                 count: 0,
+                placements: placements::Placements::default(),
                 contributed: Vec::new(),
                 contributed_hits: Vec::new(),
                 hit_table: hit_radiance
@@ -277,6 +280,12 @@ impl SceneStructure {
                 |retained| retained.probe.clone(),
             ),
         })
+    }
+
+    pub(super) fn submitted(&mut self) {
+        if let Ok(state) = self.state.get_mut() {
+            state.placements.submitted();
+        }
     }
 
     fn record_initial_meshes(
@@ -310,6 +319,7 @@ impl SceneStructure {
         let SceneInstances {
             tlas,
             count: previous_count,
+            placements,
             contributed,
             contributed_hits,
             hit_table,
@@ -360,6 +370,7 @@ impl SceneStructure {
                 u32::try_from(capacity).map_err(|_| RenderError::RayInstanceLimit)?,
             );
             *previous_count = 0;
+            *placements = placements::Placements::default();
             *traced_group = None;
             *light_groups = None;
             *soft_group = None;
@@ -409,11 +420,20 @@ impl SceneStructure {
         let queue = &scene.queue;
         let lamps = scene.lamp_shadows.as_ref();
         let mut kept = lamps.and_then(super::lamp_shadows::LampShadows::kept);
+        let extras = !contributed.is_empty();
+        let same_list = placements.begin(entity_count, extras);
         if let Some(maps) = &mut kept {
-            maps.begin(!contributed.is_empty());
+            maps.begin(extras);
+            if !same_list {
+                maps.replaced();
+            }
         }
-        let (entities, placements) = active.split_at_mut(entity_count);
-        for (entry, (slot, row)) in entities.iter_mut().zip(scene.instance_upload.active_rows()) {
+        let (entities, others) = active.split_at_mut(entity_count);
+        for (index, (entry, (slot, row))) in entities
+            .iter_mut()
+            .zip(scene.instance_upload.active_rows())
+            .enumerate()
+        {
             let mesh = scene
                 .bucket_route
                 .as_ref()
@@ -440,26 +460,27 @@ impl SceneStructure {
                 super::caster_box(scene.caster_boxes.as_deref(), slot as usize).axis_reach();
             let since_record = recorded.step(slot, row.ids[3], &placed, reach);
             let moved = motion_classes(row, since_record, reach);
-            let drawn = arena.row(mesh).is_some_and(|row| row.index_count != 0);
+            let shape = arena.row(mesh);
+            let drawn = shape.is_some_and(|row| row.index_count != 0);
             let mask = if drawn && row.casts_shadow() {
                 entity_mask | moved
             } else {
                 0
             };
-            if mask != 0
-                && let Some(maps) = &mut kept
-                && let Some(shape) = arena.row(mesh)
-            {
-                maps.caster(&mesh_structure.blas, placed, shape.bounds);
+            let change = placements.place(index, entry, &mesh_structure.blas, placed, slot, mask);
+            if let Some(maps) = &mut kept {
+                match change {
+                    placements::Change::Replaced => maps.replaced(),
+                    placements::Change::Moved(before) => {
+                        if let Some(shape) = shape {
+                            maps.moved(&before, &placed, shape.bounds);
+                        }
+                    }
+                    placements::Change::SameCasters => {}
+                }
             }
-            *entry = Some(wgpu::TlasInstance::new(
-                &mesh_structure.blas,
-                placed,
-                slot,
-                mask,
-            ));
         }
-        for (entry, placement) in placements.iter_mut().zip(contributed.drain(..)) {
+        for (entry, placement) in others.iter_mut().zip(contributed.drain(..)) {
             *entry = placement;
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
             mesh_rows.push(u32::MAX);
@@ -484,6 +505,20 @@ impl SceneStructure {
             }
         }
         *previous_count = count;
+        self.encode_build(scene, arena, encoder, tlas, placements, extras)
+    }
+
+    fn encode_build(
+        &self,
+        scene: &PreparedSynthetic,
+        arena: &MeshArena,
+        encoder: &mut wgpu::CommandEncoder,
+        tlas: &wgpu::Tlas,
+        placements: &mut placements::Placements,
+        extras: bool,
+    ) -> Result<(), RenderError> {
+        #[cfg(not(all(feature = "creation-counters", target_os = "macos")))]
+        let _ = self;
         let buffers = arena.buffers().ok_or(RenderError::GraphPassMismatch)?;
         let builds: Vec<_> = scene
             .row_updates
@@ -491,15 +526,18 @@ impl SceneStructure {
             .flat_map(LiveRows::pending_ray_builds)
             .map(|mesh| mesh.build(buffers))
             .collect();
+        if !placements.finish(extras, !builds.is_empty()) {
+            return Ok(());
+        }
         #[cfg(all(feature = "creation-counters", target_os = "macos"))]
         if let Some(probe) = &self.probe {
             for (index, build) in builds.iter().enumerate() {
                 probe.encode(encoder, format!("arena mesh {index}"), build);
             }
-            encoder.build_acceleration_structures([], std::iter::once(&*tlas));
+            encoder.build_acceleration_structures([], std::iter::once(tlas));
             return Ok(());
         }
-        encoder.build_acceleration_structures(&builds, std::iter::once(&*tlas));
+        encoder.build_acceleration_structures(&builds, std::iter::once(tlas));
         Ok(())
     }
 }
@@ -551,7 +589,12 @@ impl RecordedTransforms {
             return 0.0;
         };
         let step = match entry {
-            Some((recorded, then)) if *recorded == generation => displacement(then, placed, reach),
+            Some((recorded, then)) if *recorded == generation => {
+                if then.map(f32::to_bits) == placed.map(f32::to_bits) {
+                    return 0.0;
+                }
+                displacement(then, placed, reach)
+            }
             _ => 0.0,
         };
         *entry = Some((generation, *placed));
@@ -572,7 +615,11 @@ fn displacement(from: &[f32; 12], to: &[f32; 12], reach: [f32; 3]) -> f32 {
 }
 
 fn motion_classes(row: &crate::abi::InstanceRecord, since_record: f32, reach: [f32; 3]) -> u8 {
-    let step = displacement(&transform(row, 0.0), &transform(row, 1.0), reach);
+    let step = if row.basis_blends() {
+        displacement(&transform(row, 0.0), &transform(row, 1.0), reach)
+    } else {
+        glam::Vec3::from_slice(&row.current[3]).distance(glam::Vec3::from_slice(&row.previous[3]))
+    };
     let distance = step.max(since_record);
     (0..MOTION_CLASSES)
         .filter(|&class| distance >= MOTION_CLASS_METRES * (1u32 << class) as f32)
