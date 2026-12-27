@@ -1,0 +1,14 @@
+--- a/src/backend/wgpu_core.rs
++++ b/src/backend/wgpu_core.rs
+@@ -2872,8 +2872,9 @@
+         });
+ 
+         let tlas = tlas.into_iter().map(|e| {
+-            let instances = e
+-                .instances
++            // The high-water mark grows on every mutable access. Everything
++            // beyond it is still None, even on a rebuild after removals.
++            let instances = e.instances[..e.lowest_unmodified as usize]
+                 .iter()
+                 .map(|instance: &Option<crate::TlasInstance>| {
+                     instance

@@ -1,0 +1,60 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1204,6 +1204,10 @@
+         acceleration_structure: <Self::A as Api>::AccelerationStructure,
+     );
+     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8>;
++    /// Append directly to a build's staging buffer when the backend supports it.
++    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
++        target.extend(self.tlas_instance_to_bytes(instance));
++    }
+ 
+     fn get_internal_counters(&self) -> wgt::HalCounters;
+ 
+--- a/src/dynamic/device.rs
++++ b/src/dynamic/device.rs
+@@ -175,6 +175,10 @@
+         acceleration_structure: Box<dyn DynAccelerationStructure>,
+     );
+     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8>;
++    /// Append directly to a build's staging buffer when the backend supports it.
++    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
++        target.extend(self.tlas_instance_to_bytes(instance));
++    }
+ 
+     fn get_internal_counters(&self) -> wgt::HalCounters;
+     fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport>;
+@@ -607,6 +611,9 @@
+     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8> {
+         D::tlas_instance_to_bytes(self, instance)
+     }
++    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
++        D::append_tlas_instance(self, instance, target)
++    }
+ 
+     fn get_internal_counters(&self) -> wgt::HalCounters {
+         D::get_internal_counters(self)
+--- a/src/metal/device.rs
++++ b/src/metal/device.rs
+@@ -2250,6 +2250,12 @@
+     }
+ 
+     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8> {
++        let mut bytes = Vec::new();
++        self.append_tlas_instance(instance, &mut bytes);
++        bytes
++    }
++
++    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
+         let temp = MTLIndirectAccelerationStructureInstanceDescriptor {
+             transformationMatrix: MTLPackedFloat4x3 {
+                 columns: [
+@@ -2284,7 +2290,7 @@
+ 
+         wgt::bytemuck_wrapper!(unsafe struct Desc(MTLIndirectAccelerationStructureInstanceDescriptor));
+ 
+-        bytemuck::bytes_of(&Desc::wrap(temp)).to_vec()
++        target.extend_from_slice(bytemuck::bytes_of(&Desc::wrap(temp)));
+     }
+ 
+     fn get_internal_counters(&self) -> wgt::HalCounters {

@@ -2250,6 +2250,12 @@ impl crate::Device for super::Device {
     }
 
     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.append_tlas_instance(instance, &mut bytes);
+        bytes
+    }
+
+    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
         let temp = MTLIndirectAccelerationStructureInstanceDescriptor {
             transformationMatrix: MTLPackedFloat4x3 {
                 columns: [
@@ -2284,7 +2290,7 @@ impl crate::Device for super::Device {
 
         wgt::bytemuck_wrapper!(unsafe struct Desc(MTLIndirectAccelerationStructureInstanceDescriptor));
 
-        bytemuck::bytes_of(&Desc::wrap(temp)).to_vec()
+        target.extend_from_slice(bytemuck::bytes_of(&Desc::wrap(temp)));
     }
 
     fn get_internal_counters(&self) -> wgt::HalCounters {

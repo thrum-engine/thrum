@@ -98,6 +98,11 @@ a contribution must forward every hook, the defaulted ones too.
   rays (`contribution.rs`).
 - **The scene structure is rebuilt every frame, not refitted.** Instances come, go and move, and a rebuild keeps tracing
   quality steady. It uses the fast-build setting; mesh structures use fast-trace, because they are built once.
+- **A thousand placements of one mesh hold one dependency.** The [wgpu patches](../../provenance/APPLE-PRESENTATION.md)
+  keep every placement in order, ignore untouched capacity after the last written slot, and check each distinct mesh
+  for submission and residency. Metal appends each descriptor straight to the staging buffer. On an M2 Pro, recording
+  and submitting a 10,000-instance rebuild went from 1.38 ms to 0.94 with 1,500 movers
+  (`ray_structure_cost_gpu`, 39 rebuilds in release).
 - **Cooked meshes offer their finest level**, whatever level the camera draws (`thrum-asset-gpu/src/draw.rs`). A shadow
   then does not change when the drawn level does.
 - **A scene mesh still on its way holds its place with an empty mask**, so arrival changes no identity.

@@ -230,6 +230,9 @@ pub(crate) fn build_acceleration_structures(
         let first_byte_index = instance_buffer_staging_source.len();
 
         let mut dependencies = Vec::new();
+        // Keep every placement, but validate a shared BLAS and make it resident just
+        // once per TLAS. The package holds its Arcs alive throughout this walk.
+        let mut seen = crate::FastHashSet::default();
 
         let mut instance_count = 0;
         for instance in package.instances.iter().flatten() {
@@ -239,9 +242,12 @@ pub(crate) fn build_acceleration_structures(
                 ));
             }
             let blas = &instance.blas;
-            state.tracker.blas_s.insert_single(blas.clone());
+            if seen.insert(Arc::as_ptr(blas)) {
+                state.tracker.blas_s.insert_single(blas.clone());
+                dependencies.push(blas.clone());
+            }
 
-            instance_buffer_staging_source.extend(state.device.raw().tlas_instance_to_bytes(
+            state.device.raw().append_tlas_instance(
                 hal::TlasInstance {
                     transform: instance.transform,
                     custom_data: instance.custom_data,
@@ -249,7 +255,8 @@ pub(crate) fn build_acceleration_structures(
                     blas_address: blas.handle,
                     pipeline_intersection_data_offset: 0,
                 },
-            ));
+                &mut instance_buffer_staging_source,
+            );
 
             if tlas
                 .flags
@@ -267,8 +274,6 @@ pub(crate) fn build_acceleration_structures(
             }
 
             instance_count += 1;
-
-            dependencies.push(blas.clone());
         }
 
         build_command.tlas_s_built.push(TlasBuild {

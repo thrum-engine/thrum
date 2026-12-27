@@ -1204,6 +1204,10 @@ pub trait Device: WasmNotSendSync {
         acceleration_structure: <Self::A as Api>::AccelerationStructure,
     );
     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8>;
+    /// Append directly to a build's staging buffer when the backend supports it.
+    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
+        target.extend(self.tlas_instance_to_bytes(instance));
+    }
 
     fn get_internal_counters(&self) -> wgt::HalCounters;
 

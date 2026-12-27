@@ -175,6 +175,10 @@ pub trait DynDevice: DynResource {
         acceleration_structure: Box<dyn DynAccelerationStructure>,
     );
     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8>;
+    /// Append directly to a build's staging buffer when the backend supports it.
+    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
+        target.extend(self.tlas_instance_to_bytes(instance));
+    }
 
     fn get_internal_counters(&self) -> wgt::HalCounters;
     fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport>;
@@ -606,6 +610,9 @@ impl<D: Device + DynResource> DynDevice for D {
 
     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8> {
         D::tlas_instance_to_bytes(self, instance)
+    }
+    fn append_tlas_instance(&self, instance: TlasInstance, target: &mut Vec<u8>) {
+        D::append_tlas_instance(self, instance, target)
     }
 
     fn get_internal_counters(&self) -> wgt::HalCounters {
