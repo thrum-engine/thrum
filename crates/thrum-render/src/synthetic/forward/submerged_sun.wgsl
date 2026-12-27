@@ -1,7 +1,12 @@
 // A near blocker only counts between the receiver and its water exit. The
 // exit still owns the air path. The two projections can see the same hull.
 fn submerged_sun_visibility(point: vec3<f32>, exit: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> f32 {
-    let air = point_sun_visibility(exit);
+    return submerged_beam(point, exit, dx, dy, 0.);
+}
+
+fn submerged_beam(point: vec3<f32>, exit: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, spread: f32) -> f32 {
+    let path = distance(exit, point);
+    let air = point_sun_sample(exit, false, path * spread);
     let metrics = shadows.refracted_metrics;
     let range = distance(point, shadows.eye.xyz);
     if range >= metrics.x || air <= 0.0 || exit.y <= point.y { return air; }
@@ -27,6 +32,7 @@ fn submerged_sun_visibility(point: vec3<f32>, exit: vec3<f32>, dx: vec3<f32>, dy
     let upper = (matrix * vec4(exit, 1.0)).z;
     let tilt = pixel * surface.xy / surface.z;
 
+    var occluder = 0.0;
     var blocked = 0.0;
     for (var corner = 0u; corner < 4u; corner++) {
         let offset = vec2(f32(corner & 1u), f32(corner >> 1u));
@@ -37,8 +43,36 @@ fn submerged_sun_visibility(point: vec3<f32>, exit: vec3<f32>, dx: vec3<f32>, dy
         let gap = depth - p.z;
         if gap <= 0.06 * edge || gap - dot(slope, delta) <= bias { continue; }
         let weight = mix(1.0 - fraction, fraction, offset);
-        blocked += weight.x * weight.y * smoothstep(-edge, edge, upper + dot(tilt, delta) - depth);
+        let cover = weight.x * weight.y * smoothstep(-edge, edge, upper + dot(tilt, delta) - depth);
+        blocked += cover;
+        occluder += cover * gap;
     }
     let near = 1.0 - smoothstep(0.75 * metrics.x, metrics.x, range);
+    if spread == 0. || path < 1.e-5 { return min(air, 1.0 - blocked * near); }
+
+    // A blocker near the receiver only covers the part of the ray cone
+    // between them. Start there, even when the surface is metres away.
+    let gap = min(path, occluder / max(blocked * metrics.z, 1.e-12));
+    let travel = mix(path, gap, smoothstep(0., .2, blocked));
+    let radius = spread * travel / metrics.y;
+    let reach = (matrix * vec4(exit - point, 0.)).xy * vec2(0.5, -0.5) * size * (travel / path);
+    let extent = max(radius, length(reach));
+    if extent > .5 {
+        var sum = 0.;
+        for (var i = 0u; i < 16u; i++) {
+            let sample = SUBMERGED_DISC[i] * radius;
+            let candidate = clamp(round(centre + reach + sample), vec2(0.), vec2(size - 1.));
+            let texel = vec2<i32>(candidate) + vec2(i32(SHADOW_HEIGHT_SIZE), 0);
+            let blocker = textureLoad(shadow_maps, texel, SHADOW_HEIGHT_LAYER, 0);
+            let delta = candidate - centre;
+            let segment = blocker - p.z;
+            if segment > 0.06 * edge && segment - dot(slope, delta) > bias {
+                let fraction = clamp(segment / (metrics.z * travel), 0., 1.);
+                let valid = 1. - smoothstep(fraction * radius, fraction * radius + 1., length(delta - fraction * reach));
+                sum += valid * smoothstep(-edge, edge, upper + dot(tilt, delta) - blocker);
+            }
+        }
+        blocked = mix(blocked, sum * (1. / 16.), smoothstep(.5, 1.5, extent));
+    }
     return min(air, 1.0 - blocked * near);
 }

@@ -1028,6 +1028,7 @@ water-scene::it	under_light_capability_gpu::live_light_knobs_use_the_prepared_pi
 water-scene::it	under_light_capability_gpu::rippled_caustics_without_shafts_leave_open_water_unchanged	workspace
 water-scene::it	under_meter_gpu::metal_meter_applies_transmission_to_incident_light	workspace
 water-scene::it	under_once_gpu::the_lens_applies_one_water_path_and_one_exposure	workspace
+water-scene::it	under_sun_path_gpu::a_cast_shadow_widens_over_deep_water_and_stays_close_under_a_sunk_panel	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_at_the_window_centre	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_in_the_window_fade	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_outside_the_window	workspace

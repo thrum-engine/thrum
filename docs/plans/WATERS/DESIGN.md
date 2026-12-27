@@ -351,7 +351,7 @@ One equation covers water of any depth. Its settings are coefficients per metre 
 - **The air, the water and the exposure are each applied once.** The gather takes the air back out of the stored colour
   before water uses it (`optics/gather.wgsl`).
 - **A shallow stream still has a surface.** Short waves respond to velocity head over the bed. The wet fraction at the
-  waterline uses the projected depth change. The first return from diffuse river gravel is scaled by the squared index ratio
+  waterline uses the projected depth change. The first return from river and lake beds uses the squared index ratio
   on exit. The film rolling off a ledge keeps the reflected light separate from attenuation and shares the stream's solar disc.
 - **Reflections are layers with weights, never switches.** Bodies, scene trace, mirror view and sky fade into each other at
   their limits (`optics/surface_paths.wgsl`). Special cases there have each made a new seam.
@@ -359,7 +359,10 @@ One equation covers water of any depth. Its settings are coefficients per metre 
   wet as it looks.
 - **The gather may be half size, but its distances may not.** Colour comes from the furthest of the four pixels, and all
   four distances are kept. Taking one sample made a crawling dotted rim round rocks.
-- **The gather runs only over screen cells that need it**: shallow water, bodies, scene reflections and the lens.
+- **The gather runs where shallow water, bodies, scene reflections or the lens need it.** A full-frame gather admits
+  every pixel directly. The sign of the copied distance marks points inside a registered body. The fall still tests
+  film coverage at the hit. The ray march reconstructs a point only when its depth can bracket a hit, except where
+  a hull poking through the surface needs the nearest air-side sample.
 
 ### Mirror views: scenery the camera cannot see
 
@@ -402,12 +405,20 @@ the crossing over 10 cm so exposure does not jump.
 
 ### Light under water: caustics, shafts and the meter
 
-Refracted Sun rays are carried down from the real surface onto 13 depths and add up where they meet (`caustics.rs`), so
+Refracted Sun rays travel from the real surface to up to 13 depths and add up where they meet (`caustics.rs`), so
 bright lines and dark gaps share the same light. A looping texture ignores the waves above. A single plane cannot sharpen
 and blur with depth. Searching back from the bed misses folded light.
 
 - **Scene materials read this field through the Sun-path provider**, so the bed and a hull share one net. It also moves the
-  shadow lookup to where the ray left the water.
+  shadow lookup to where the ray left the water. A column carries the height and the two components of the change in
+  ray slope. A bounded inverse step gives one representative exit where the wave folds the image. Direct and scattered
+  light sample separate cones. A submerged obstruction limits their width by its distance above the receiver.
+- **The light field only needs depths a receiver can reach.** On a surveyed level sheet the highest water level and
+  lowest bed sample under the window bound those depths. The upper interpolation neighbour stays active. Shafts,
+  diagnostic taps, charts, hollows and windows beyond the survey keep every requested depth.
+- **A focused ripple can fold the incident light into a line narrower than one cell.** The automatic projection then
+  distributes energy across cells if the device has room. The local curvature estimate on the bed runs only when the
+  scene has no projected field. The volumetric estimate stays active.
 - **At night the field sleeps with a gain of one, but receivers stay submerged.** Switching them to a path through air made
   the bed flash.
 - **Shafts march the difference from even light and keep its sign.** The even part is already in the water's colour, so

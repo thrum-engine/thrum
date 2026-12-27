@@ -182,11 +182,12 @@ fn water_optical_paths(
                 let floor_point = world + refracted_ray * clamp(distance, 0.25*column_length, 2.*column_length);
                 let incident_uv = optics_uv(pixel);
                 let delta = optics_project(floor_point).xy - incident_uv;
-                // Ease the last half of the travel towards the image edge.
-                // Clamping there would stretch a shadow into a stripe.
+                // Limit travel to 60% of the remaining frame. The old
+                // edge approached zero sample spacing and dragged the
+                // last row of the bed down the entire foreground.
                 let room = select(incident_uv, vec2(1.) - incident_uv, delta > vec2(0.));
                 let span = abs(delta) / max(room, vec2(1.e-6));
-                let edge = max(0., 1. - 0.5 / max(0.5, max(span.x, span.y)));
+                let edge = max(0., 1. - 0.30 / max(0.30, max(span.x, span.y)));
                 let uv = incident_uv + delta * (1. - edge*edge);
                 var candidate = gather_at(uv);
                 // The separate body ray missed. Do not copy the incident
@@ -292,7 +293,7 @@ fn water_optical_paths(
             // the first return from submerged grains the escaping radiance
             // scales as (n_air / n_water)^2, even under a millimetre of
             // clear water. Fresnel already splits energy at the surface.
-            if river_bed(row) { behind *= 1.0 / (1.333 * 1.333); }
+            if river_bed(row) || is_basin(body_slot) { behind *= 1.0 / (1.333 * 1.333); }
             // Across a wave the incident pixel can see through a crest
             // to dry ground. Ease out the bed and its optical path together
             // as that ray goes level, ending at the gather's 5 mm limit.

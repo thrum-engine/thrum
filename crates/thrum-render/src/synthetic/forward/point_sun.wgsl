@@ -1,6 +1,26 @@
+// One point in each of 16 equal-area annuli, spaced by the golden
+// angle. Fixed in the projector so camera movement cannot spin the shadow.
+const SUBMERGED_DISC = array<vec2<f32>, 16>(
+    vec2(-0.37213, -0.80173),
+    vec2(0.70216, -0.40400),
+    vec2(-0.89522, 0.32378),
+    vec2(-0.75206, -0.16780),
+    vec2(0.14479, 0.10141),
+    vec2(-0.30358, 0.03988),
+    vec2(0.25421, -0.30270),
+    vec2(0.02015, 0.46727),
+    vec2(0.09010, -0.67870),
+    vec2(0.41733, 0.59756),
+    vec2(-0.37475, -0.37525),
+    vec2(0.58572, 0.02605),
+    vec2(-0.48865, 0.40924),
+    vec2(-0.25625, 0.80814),
+    vec2(0.84797, 0.35313),
+    vec2(0.45637, -0.87205),
+);
 // Compare each tap at the mean water plane's depth at that texel. Using
 // the exit's depth for all taps turns grazing submerged terrain into casters.
-fn point_sun_cascade(index: u32, point: vec3<f32>, filter_footprint: bool) -> f32 {
+fn point_sun_cascade(index: u32, point: vec3<f32>, filter_footprint: bool, radius: f32) -> f32 {
     let matrix = shadows.light_view_proj[index];
     let p = (matrix * vec4(point, 1.0)).xyz;
     let uv = p.xy * vec2(0.5, -0.5) + 0.5;
@@ -27,6 +47,19 @@ fn point_sun_cascade(index: u32, point: vec3<f32>, filter_footprint: bool) -> f3
         }
         return coverage * 0.25;
     }
+    let width = radius / shadows.cascade_metrics[index].y;
+    var disk = 0.;
+    if width > 0.5 {
+        let grad = gradient / extent;
+        for (var i = 0u; i < 16u; i++) {
+            let texel = clamp(round(pixel + SUBMERGED_DISC[i] * width), vec2(0.), extent - 1.);
+            let caster = textureLoad(shadow_maps, vec2<i32>(texel), i32(index), 0);
+            let receiver = p.z + dot(grad, texel - pixel);
+            disk += select(0., 1., caster <= max(0., receiver + bias));
+        }
+        disk *= 1. / 16.;
+        if width >= 1.5 { return disk; }
+    }
     let first = floor(pixel);
     let blend = fract(pixel);
     var visible = 0.0;
@@ -39,7 +72,7 @@ fn point_sun_cascade(index: u32, point: vec3<f32>, filter_footprint: bool) -> f3
         let weight = mix(1.0 - blend, blend, offset);
         visible += weight.x * weight.y * select(0.0, 1.0, depth <= max(0.0, plane_depth + bias));
     }
-    return visible;
+    return mix(visible, disk, smoothstep(0.5, 1.5, width));
 }
 
 // A small separable tent integrates a magnified shadow texel over the
@@ -83,13 +116,13 @@ fn point_sun_height(point: vec3<f32>, filter_footprint: bool) -> f32 {
     return select(0.0, 1.0, caster == 0.0 || caster <= depth);
 }
 
-fn point_sun_sample(point: vec3<f32>, filter_footprint: bool) -> f32 {
+fn point_sun_sample(point: vec3<f32>, filter_footprint: bool, radius: f32) -> f32 {
     let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x,
         distance(point, shadows.eye.xyz));
     if choice.fade >= 1.0 { return point_sun_height(point, filter_footprint); }
-    var visible = point_sun_cascade(choice.layer, point, filter_footprint);
+    var visible = point_sun_cascade(choice.layer, point, filter_footprint, radius);
     if choice.blend > 0.0 {
-        visible = mix(visible, point_sun_cascade(choice.layer + 1u, point, filter_footprint), choice.blend);
+        visible = mix(visible, point_sun_cascade(choice.layer + 1u, point, filter_footprint, radius), choice.blend);
     }
     if choice.fade > 0.0 {
         visible = mix(visible, point_sun_height(point, filter_footprint), choice.fade);
@@ -98,9 +131,9 @@ fn point_sun_sample(point: vec3<f32>, filter_footprint: bool) -> f32 {
 }
 
 fn point_sun_visibility(point: vec3<f32>) -> f32 {
-    return point_sun_sample(point, false);
+    return point_sun_sample(point, false, 0.0);
 }
 
 fn point_sun_visibility_footprint(point: vec3<f32>) -> f32 {
-    return point_sun_sample(point, true);
+    return point_sun_sample(point, true, 0.0);
 }

@@ -25,6 +25,71 @@ fn the_refracted_shadow_agrees_outside_the_window() {
 }
 }
 
+thrum_test_support::macos_gpu_test! {
+fn a_cast_shadow_widens_over_deep_water_and_stays_close_under_a_sunk_panel() {
+    use support::optics::{EXTENT, Panel, Rig, attach, camera, water_configured};
+    use thrum_render::{atmosphere::AtmosphereFrame, synthetic::FrameLighting};
+    use thrum_water::Profile;
+
+    let Some(gpu) = thrum_test_support::gpu("submerged penumbra", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    let light = FrameLighting::Atmosphere(
+        AtmosphereFrame::new([0.002, 1.0, 0.003], 80_000.0, [1.0; 3], 1.0, 1).unwrap(),
+    );
+    let row = |depth: f32, gap: Option<f32>| {
+        let view = camera([0., 0.53 - depth, 0.], [0., -depth, 0.001], 1.34, 1.);
+        let bed = Panel {
+            centre: [0., -depth - 0.02, 0.],
+            half_size: [3., 0.02, 3.],
+            radiant: false,
+        };
+        let plate = Panel {
+            centre: [0., gap.unwrap_or_default() - depth, 0.],
+            half_size: [0.24, 0.02, 3.],
+            radiant: false,
+        };
+        let water = water_configured(None, Profile { caustics: true, ..Profile::default() });
+        let panels = [bed, plate];
+        let mut rig = Rig::with_scene(
+            support::device(&gpu.fresh_adapter()),
+            &view,
+            light,
+            if gap.is_some() { &panels } else { &panels[..1] },
+            None,
+            EXTENT,
+            |scene| {
+                scene.sun_shadows = true;
+                scene.sun_path = water.sun_path_provider();
+            },
+        );
+        attach(&mut rig, water);
+        let width = EXTENT[0] as usize;
+        let y = EXTENT[1] as usize / 2;
+        let (_, image) = rig.scene_colour();
+        image[y * width..(y + 1) * width].iter().map(|p| p[1]).collect::<Vec<_>>()
+    };
+    let width = |depth: f32, gap| {
+        let lit = row(depth, None);
+        let dark = row(depth, Some(gap));
+        let middle = dark.len() / 2;
+        let loss = 1. - dark[middle] / lit[middle];
+        let edges = dark.iter().zip(&lit)
+            .map(|(a, b)| (1. - a / b) / loss)
+            .filter(|&v| v > 0.2 && v < 0.8)
+            .count();
+        eprintln!("depth {depth} m, blocker gap {gap} m: centre loss {loss:.3}, partial coverage at {edges} pixels");
+        assert!(loss > 0.18, "no shadow on the bed");
+        edges
+    };
+    let shallow = width(1.0, 1.2);
+    let deep = width(6.0, 6.2);
+    let close = width(6.0, 0.68);
+    assert!(deep >= 2 * shallow + 2 && deep >= 2 * close + 2,
+        "the same blocker covers {shallow}, {deep}, {close} edge pixels");
+}
+}
+
 // Keep the three camera positions separate so the workspace gate can time each one.
 #[cfg(target_os = "macos")]
 fn check_refracted_shadow(offset: f32) {

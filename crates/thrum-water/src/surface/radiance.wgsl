@@ -4,7 +4,9 @@
     var transmitted=(incident*water.scatter.rgb/3.14159265)*paths.scatter;
     if OPTICS_ENABLED {
         var bed = paths.behind;
-        if paths.bed_depth > 0. && any(beam_spread != vec2(0.)) {
+        // Projected caustics already followed the interaction wave onto
+        // the receiver. Only use the local estimate without that pass.
+        if !BED_CAUSTICS && paths.bed_depth > 0. && any(beam_spread != vec2(0.)) {
             // The gather already contains the light on the ground. Apply
             // just the change in direct sunlight over the submerged path.
             // Parallel rays spreading over two axes cover (1 + D/2)^2

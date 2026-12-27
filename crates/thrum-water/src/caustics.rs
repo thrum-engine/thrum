@@ -1,12 +1,13 @@
 //! Draw each refracted sheet into its own caustic depth rung.
 
+mod depth;
 mod filter;
 mod flux;
 
 /// How the shared refracted rays land on each depth plane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CausticProjection {
-    /// Use the measured projection for this surface and device.
+    /// Use cell deposition for a focused ripple or isolated flow when supported.
     #[default]
     Automatic,
     /// Add the inverse area ratio of every overlapping refracted triangle.
@@ -123,10 +124,11 @@ impl CausticTap {
 struct DrawFrame {
     // Window origin in world x/z, span, and admission.
     window: [f32; 4],
-    // World direction toward the Sun.
+    // World direction toward the Sun and unresolved RMS wave slope.
     sun: [f32; 4],
     quality: [u32; 4],
     column_bounds: [f32; 4],
+    // Outside level, beam loss relative to downwelling, spare, ownership.
     outside_column: [f32; 4],
 }
 
@@ -426,8 +428,8 @@ impl Caustics {
         map: Option<(&thrum_water_model::Map, bool, &crate::sight::Sheets)>,
         surface_level: f64,
         tail_variance: f64,
-        quality: quality::Values,
-        direct_sun_visible: bool,
+        mut quality: quality::Values,
+        (direct_sun_visible, tapped): (bool, bool),
     ) {
         // Capture reuses the last ordinary publication. A rejected
         // mapping write still has to be retried on the next live frame.
@@ -459,6 +461,16 @@ impl Caustics {
             disturbed,
             map.is_none_or(|(map, _, sheets)| sheets.reach(map, origin, span)),
         );
+        // Shafts can sample away from a receiver. A diagnostic tap owns
+        // the entire requested ladder, including layers below the bed.
+        if self.lit
+            && !tapped
+            && quality.shaft_steps == 0
+            && self.columns.is_some()
+            && let Some((map, ..)) = map
+        {
+            quality.rungs = depth::rungs(map, origin, quality.window, quality.rungs);
+        }
         // Dawn, dusk, weather occlusion flips, and water coming into sight publish once, even off cadence.
         self.pending = should_publish_caustics(
             self.pending,

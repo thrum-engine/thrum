@@ -1850,7 +1850,7 @@ impl SceneContribution for Water {
                         f64::from(sample.tail)
                     }),
                 quality,
-                direct_sun_visible,
+                (direct_sun_visible, self.caustic_tap.is_some()),
             );
         }
         if let Some(rain) = &mut p.rain {

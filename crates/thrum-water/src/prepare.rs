@@ -1235,7 +1235,19 @@ pub(super) fn new(
             film_resources.as_ref().map(|(layout, _)| layout),
         ),
         first_caustic,
-        (profile.optics, shaft_image.is_some(), caustic_projection),
+        (
+            profile.optics,
+            shaft_image.is_some(),
+            match caustic_projection {
+                // In the fine interaction window the narrow radial focus of
+                // an impact falls between raster samples. Conserve its flux
+                // across adjacent cells, with the usual portable fallback.
+                super::CausticProjection::Automatic if profile.ripple_focus.is_some() => {
+                    super::CausticProjection::Cells
+                }
+                requested => requested,
+            },
+        ),
         (
             field_overlay.is_some(),
             overlay_inputs.as_ref().map(|(layout, _)| &**layout),
@@ -1578,9 +1590,10 @@ fn surface_pipelines(
         && plunging
         && !tidal_grid
         && !matches!(waves, SurfaceWaves::Still);
+    let bed_caustics = first_caustic.is_some() && surface.sun_path.is_some();
     let assemble = |optics, track_history| {
         let mut source = format!(
-            "const PLUNGING_SURF: bool = {plunging};\nconst RUNUP_SURF: bool = {runup};\nconst HOLLOW_MIRROR_ENABLED: bool = {mirror};\n"
+            "const PLUNGING_SURF: bool = {plunging};\nconst RUNUP_SURF: bool = {runup};\nconst HOLLOW_MIRROR_ENABLED: bool = {mirror};\nconst BED_CAUSTICS: bool = {bed_caustics};\n"
         );
         source.push_str(&shader_source(
             surface,

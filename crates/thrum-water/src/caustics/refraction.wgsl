@@ -1,3 +1,15 @@
+// Share the spare channel of a column. Two signed 12-bit components
+// are exact integers in float32, including on the web. Zero means no bend.
+fn pack_deflection(slope: vec2<f32>) -> f32 {
+    let signed = vec2<i32>(round(clamp(slope, vec2(-1.), vec2(1.)) * 2047.));
+    return f32((signed.x & 4095) + ((signed.y & 4095) << 12u));
+}
+
+fn unpack_deflection(bits: f32) -> vec2<f32> {
+    let code = i32(bits);
+    return vec2<f32>(vec2((code << 20u) >> 20u, (code << 8u) >> 20u)) / 2047.;
+}
+
 // Direction of the Sun's beam entering water, from the air toward the bed.
 fn water_sun_beam(toward_sun: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return refract(-toward_sun, normal, 1.0 / 1.333);

@@ -17,12 +17,12 @@ fn caustic_border(point: vec2<f32>, window: vec4<f32>) -> f32 {
 
 // The near rise shares storage with the global map. It cannot grant
 // ownership. Taper it to zero over the same border as the focused light.
-fn caustic_height(
+fn caustic_interface(
     point: vec2<f32>, level: f32, window: vec4<f32>, scale: u32, columns: texture_2d<f32>,
-) -> f32 {
-    if window.w == 0.0 { return level; }
+) -> vec3<f32> {
+    if window.w == 0.0 { return vec3(level, 0., 0.); }
     let border = caustic_border(point, window);
-    if border == 0.0 { return level; }
+    if border == 0.0 { return vec3(level, 0., 0.); }
     let side = textureDimensions(columns).x >> scale;
     let q = (point - window.xy) * (f32(side) / window.z) - 0.5;
     let p = vec2<i32>(floor(q));
@@ -30,11 +30,19 @@ fn caustic_height(
     let lo = max(p, vec2(0));
     let hi = min(p + vec2(1), end);
     let f = fract(q);
-    let a = textureLoad(columns, lo, 0).y;
-    let b = textureLoad(columns, vec2(hi.x, lo.y), 0).y;
-    let c = textureLoad(columns, vec2(lo.x, hi.y), 0).y;
-    let d = textureLoad(columns, hi, 0).y;
-    return level + border * mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    let a = textureLoad(columns, lo, 0).yz;
+    let b = textureLoad(columns, vec2(hi.x, lo.y), 0).yz;
+    let c = textureLoad(columns, vec2(lo.x, hi.y), 0).yz;
+    let d = textureLoad(columns, hi, 0).yz;
+    let ab = mix(vec3(a.x, unpack_deflection(a.y)), vec3(b.x, unpack_deflection(b.y)), f.x);
+    let cd = mix(vec3(c.x, unpack_deflection(c.y)), vec3(d.x, unpack_deflection(d.y)), f.x);
+    return vec3(level, 0., 0.) + border * mix(ab, cd, f.y);
+}
+
+fn caustic_height(
+    point: vec2<f32>, level: f32, window: vec4<f32>, scale: u32, columns: texture_2d<f32>,
+) -> f32 {
+    return caustic_interface(point, level, window, scale, columns).x;
 }
 
 // Classify at the receiver. The rays forming the ladder already include
@@ -57,12 +65,18 @@ fn caustic_path(
     if depth <= 0.0 { return CausticPath(depth, point, 0.0, point.xz); }
     let mean = water_sun_exit(point, level, sun);
     let first = water_sun_exit(point, height, sun);
-    let far = caustic_height(first.xz, level, window, scale, columns);
+    let sample = caustic_interface(first.xz, level, window, scale, columns);
+    let far = sample.x;
     var surface = far;
     if far < height {
         surface = point.y + depth * (depth / (depth + (height - far)));
     }
-    let exit = water_sun_exit(point, surface, sun);
+    let flat = water_sun_exit(point, surface, sun);
+    // Invert the perturbed ray once. Beyond one short wave the inverse
+    // can fold, so bound the displacement of this single representative ray.
+    let shift = (surface - point.y) * sample.yz;
+    let correction = shift * inverseSqrt(1.0 + dot(shift, shift) * 16.0);
+    let exit = flat - vec3(correction.x, 0., correction.y);
     return CausticPath(depth, exit, level - point.y, mean.xz);
 }
 

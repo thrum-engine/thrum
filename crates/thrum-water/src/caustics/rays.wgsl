@@ -7,6 +7,15 @@ fn caustic_rest(vertex: u32, scale: u32, spacing: f32) -> vec2<f32> {
     return (vec2<f32>(node) - 16.0) * spacing;
 }
 
+// The forward ray and its inverse at the water exit use the same
+// displaced tangent frame, including the interaction wave.
+fn caustic_ray_slope(field: Field, wake: vec4<f32>) -> vec2<f32> {
+    let slope = field.slope.xy + wake.yz;
+    let du = vec3(1.0 + field.slope.z, slope.x, field.slope.w);
+    let dv = vec3(field.slope.w, slope.y, 1.0 + field.velocity.w);
+    return water_sun_slope(water_sun_beam(caustic_draw.sun.xyz, normalize(cross(dv, du))));
+}
+
 @compute @workgroup_size(64)
 fn prepare_caustic_rays(
     @builtin(global_invocation_id) id: vec3<u32>,
@@ -31,13 +40,8 @@ fn prepare_caustic_rays(
     }
     let field = field_at(point, spacing, row);
     let wake = wake_at(point, 0.0);
-    let slope = field.slope.xy + wake.yz;
-    let du = vec3(1.0 + field.slope.z, slope.x, field.slope.w);
-    let dv = vec3(field.slope.w, slope.y, 1.0 + field.velocity.w);
-    let normal = normalize(cross(dv, du));
-    let sun = caustic_draw.sun.xyz;
-    let offset = water_sun_slope(water_sun_beam(sun, normal));
-    let mean = water_mean_sun_slope(sun);
+    let offset = caustic_ray_slope(field, wake);
+    let mean = water_mean_sun_slope(caustic_draw.sun.xyz);
     prepared_caustic_rays[index] = vec4(
         field.displacement.xz + offset * (field.displacement.y + wake.x),
         offset - mean,
