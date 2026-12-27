@@ -462,13 +462,23 @@ pool on the shelf or erode the rock. Use `FallContacts::wet_points` with the sam
 surface film dry on fixed ticks.
 
 The mesh changes when the gauge, receiving level or path spacing changes. A sheet has 12 cells across a segment and at most
-35 along it. Two sweeps across each free vertex limit the folds near rock, even when the centre of the stream clears it.
-Separate paths open a gap. As the sheet thins it transfers coverage to falling drops. The first flight ends at
-the swept contact or pool. The four longest flights after contact on each path also shed parcels, sized by the flight's
-discharge per release. The release clock stays fixed as the river rises. Longer flights transfer volume to alternate
-releases before doubling the interval. Five local planes limit sideways spray near rock. At the rock, overlapping
-footprints shade the visible solid at its actual depth. Each strike has
-its own normal speed for spray and its own time for the bubbles draining from the film. The contact step count bounds the
+35 along it. A hit anywhere on a continuous lip makes the whole lip use the 32 swept stations below the brink. Each shared
+edge then has identical vertices as the sheet folds. The departure waves give both the displacement and its derivatives
+along the lip and down the flow. Two sweeps across each free vertex limit the folds near rock. Separate paths open a gap.
+
+As the sheet thins it transfers coverage to falling drops. The first flight ends at the swept contact or pool. At the rock,
+overlapping footprints shade the visible solid at its actual depth. Each strike has its own normal speed for spray and its
+own time for the bubbles draining from the film. A share of the redirected speed spreads the outgoing water across the
+rock, decaying between strikes. The four longest flights after contact on each path have a 4 by 16 grid drawn from the
+stored chord. The discharge and speed set the cross section, with the edges drawing in by surface tension. Growth of an
+aerated layer from both sides follows the [rectangular jet estimate](https://www.mdpi.com/2073-4441/12/6/1773) (equations
+1–3) with the local departure speed. Applying it after impact and using it to fade the clear core are approximations.
+The display adjusts the end of an arc for the wave at the foot, within a quarter of the flight time.
+
+The same flights shed parcels, sized by the discharge per release. The release clock stays fixed as the river rises.
+Longer flights transfer volume to alternate releases before doubling the interval. Five local planes limit the fan and
+spray near rock. A change of stage replaces the paths, so the display assumes a steady flow for the duration of a flight.
+The contact step count bounds the
 footprints. Including spray, the capacity per segment is 3,108 records of 80 bytes in free fall and 7,212 with obstacles.
 A steady fall uploads 128 bytes for time, wind, solar radius and wave bands each frame. Depth and colour use the same departures.
 All the spray is drawn without particle readback.

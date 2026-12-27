@@ -25,6 +25,7 @@ const SPLASHES_PER_COLUMN: usize = 8;
 const SPLASHES_PER_SEGMENT: usize = COLUMNS * SPLASHES_PER_COLUMN;
 const SPLASHES_PER_HIT: u32 = 40;
 const PARCELS: u32 = 256;
+const FAN_ROWS: u32 = 16;
 const FLIGHTS_PER_SEGMENT: usize = COLUMNS * super::runoff::FLIGHTS;
 const VERTICES_PER_SEGMENT: usize = 6 * (2 * COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT);
 const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
@@ -172,12 +173,14 @@ impl Sheet {
                 + "fn fall_foam(point: vec2<f32>) -> vec2<f32> { return foam_at(point, vec2(0.0)).xy; }",
         );
         let source = format!(
-            "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst PARCELS: u32 = {}u;\n{visibility}\nfn fall_beam(point: vec3<f32>) -> vec3f {{ return sun_irradiance(point) * ({cloud} * point_sun_visibility(point)); }}\n{}\n{stocks}\n{}\n{}",
+            "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst PARCELS: u32 = {}u;\nconst FAN_ROWS: u32 = {}u;\nconst FALL_CAPILLARY: f32 = {:?};\n{visibility}\nfn fall_beam(point: vec3<f32>) -> vec3f {{ return sun_irradiance(point) * ({cloud} * point_sun_visibility(point)); }}\n{}\n{stocks}\n{}\n{}",
             crate::VIEW_RECORDS,
             thrum_sea_model::LOOP_SECONDS,
             COLUMNS,
             falls.profile.sheet.tear,
             PARCELS,
+            FAN_ROWS,
+            thrum_water_model::CAPILLARY_COEFFICIENT,
             Interaction::sample_source(3, 1, 2, interaction.is_some()),
             include_str!("../foam/noise.wgsl"),
             concat!(
@@ -188,6 +191,8 @@ impl Sheet {
                 include_str!("sheet.wgsl"),
                 "\n",
                 include_str!("film.wgsl"),
+                "\n",
+                include_str!("fan.wgsl"),
                 "\n",
                 include_str!("flight.wgsl")
             )
@@ -448,9 +453,10 @@ impl Sheet {
             pass.set_vertex_buffer(0, self.mesh.slice(first..));
             pass.set_pipeline(&self.pipelines[2]);
             let legs = u32::try_from(self.flights.len()).expect("bounded detached flow");
+            let first = 6 * PARCELS;
+            pass.draw(first..first + 6 * 4 * FAN_ROWS, 0..legs);
             if self.hops > 0 {
-                let first = 6 * PARCELS;
-                pass.draw(first..first + first / 4, 0..self.hops);
+                pass.draw(0..first / 4, 0..self.hops);
             }
             if self.hops < legs {
                 pass.draw(0..6 * PARCELS, self.hops..legs);
@@ -638,8 +644,14 @@ fn mesh(
         .map(|segment| (segment.bottom.distance / spacing).ceil())
         .fold(1.0, f64::max)
         .min(ROWS as f64) as usize;
+    // A passing fold moves the end of every edge, so a shared edge
+    // needs identical stations even where only one side hits a rock.
+    let rows = if segments.iter().any(|s| s.bends.is_some()) {
+        ROWS
+    } else {
+        rows
+    };
     for (index, segment) in segments.iter().enumerate() {
-        let rows = if segment.bends.is_some() { ROWS } else { rows };
         let section = |t| segment.turn(curtain(strip(segments, index, sheet, t)));
         let stations = || {
             [-0.65, -0.33, 0.0]
@@ -675,18 +687,22 @@ fn mesh(
                 .and_then(|bends| bends[column].as_ref());
             let end = path.map_or_else(|| top[column].knot(1.0), |runoff| runoff.spray);
             let flux = vertex.discharge[0] * vertex.discharge[3];
+            if width <= 0.0 || flux <= 0.0 {
+                continue;
+            }
             // Flight time and the first swept contact are shared with
             // the sheet. Skip columns still thick at their fastest point.
             let drop = (vertex.world_time[1] - end.place.y).max(0.0);
             let speed = vertex.discharge[0].hypot((19.62 * drop).sqrt());
-            if end.time > 0.0 && flux > 0.0 && flux < 0.42 * sheet.tear as f32 * speed {
+            if end.time > 0.0 && flux < 0.42 * sheet.tear as f32 * speed {
                 let flight = super::runoff::Flight {
                     start: vertex.knot(0.0),
                     end,
+                    splay: 0.,
                     normal: Vec3::new(vertex.across_fraction[0], 0.0, vertex.across_fraction[2]),
                 };
                 let mut free = detached(vertex, width, &flight, rocks);
-                free.across_fraction[3] = 1.0;
+                free.across_fraction[3] = 0.0;
                 flights.push(free);
             }
             if let Some(runoff) = path {
@@ -708,8 +724,10 @@ fn detached(
     rocks: Option<&super::rocks::Rocks>,
 ) -> Vertex {
     let source = path.start;
-    let rate = lip.discharge[0] * lip.discharge[3] * width;
+    let unit_rate = lip.discharge[0] * lip.discharge[3];
+    let rate = unit_rate * width;
     let duration = path.end.time - source.time;
+    let spreading = super::runoff::air_growth(unit_rate, source.velocity.length());
     // The trajectory already gives velocity. Reuse its three floats
     // and the spare distance and level for five local contact planes.
     let [a, b, c, d, e] = [0.1, 0.3, 0.5, 0.7, 0.9].map(|t| {
@@ -722,8 +740,25 @@ fn detached(
     Vertex {
         world_time: source.place.extend(source.time).to_array(),
         velocity_along: [a, b, c, lip.velocity_along[3]],
-        discharge: [rate, duration, width, d],
-        across_fraction: path.normal.extend(0.0).to_array(),
+        // Negative span marks a landing in the moving pool, as
+        // distinct from another solid hit on the way down.
+        discharge: [
+            rate,
+            duration,
+            if lip.edge_receiver[2] > 0. && (path.end.place.y - lip.edge_receiver[1]).abs() < 0.001
+            {
+                -width
+            } else {
+                width
+            },
+            d,
+        ],
+        // Direction gives the support normal, excess length the
+        // transverse speed. W is positive on runoff, zero at the
+        // original brink, negative for the film on a wet contact.
+        across_fraction: (path.normal * (1.0 + path.splay))
+            .extend(spreading.max(1.0e-8))
+            .to_array(),
         edge_receiver: path.end.place.extend(e).to_array(),
     }
 }

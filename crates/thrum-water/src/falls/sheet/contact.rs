@@ -209,6 +209,77 @@ mod tests {
     use bytemuck::Zeroable;
 
     #[test]
+    fn one_rock_cannot_open_a_seam_in_the_water_beside_it() {
+        use thrum_water_model::{Below, FallSegment, PathPoint};
+        let lip = |id: u32| {
+            let x = f64::from(id) - 1.0;
+            let start = PathPoint {
+                place: [x + 0.5, 0.0],
+                height: 2.0,
+                time: 0.0,
+                distance: 0.0,
+            };
+            let bottom = PathPoint {
+                place: [x + 0.5, 1.3],
+                height: 0.0,
+                time: 0.65,
+                distance: 2.0_f64.hypot(1.3),
+            };
+            Segment {
+                data: FallSegment {
+                    id: u64::from(id),
+                    lip: [[x, 0.0], [x + 1.0, 0.0]],
+                    discharge: 0.06,
+                    launch_depth: 0.03,
+                    launch_speed: 2.0,
+                    below: Below::Reach("pool".into()),
+                    path: vec![start, bottom],
+                },
+                plunge: None,
+                bottom,
+                tongue: None,
+                bends: None,
+            }
+        };
+        let mut segments = [lip(0), lip(1)];
+        let rock = Rocks::new([
+            [[-1.2, 0.84, 0.0], [-1.2, 0.84, 1.0], [-0.36, 0.84, 1.0]],
+            [[-0.36, 0.84, 1.0], [-0.36, 0.84, 0.0], [-1.2, 0.84, 0.0]],
+        ])
+        .unwrap();
+        let profile = SheetProfile::default();
+        route(&mut segments, &rock, profile);
+        assert!(segments[0].bends.is_some() && segments[1].bends.is_none());
+        for spacing in [0.1, 0.2, 0.45, 1.2] {
+            let mut vertices = Vec::new();
+            super::super::mesh(
+                &mut vertices,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &segments,
+                spacing,
+                profile,
+                Some(&rock),
+            );
+            // Each station on the join must have a vertex on both
+            // sides. The GPU moves it by the same departure time.
+            let mut edges = [Vec::new(), Vec::new()];
+            for triangle in vertices.as_chunks::<3>().0 {
+                let right = triangle.iter().any(|v| v.world_time[0] > 0.0);
+                for v in triangle.iter().filter(|v| v.world_time[0] == 0.0) {
+                    edges[usize::from(right)].push((v.world_time, v.across_fraction[3]));
+                }
+            }
+            for edge in &mut edges {
+                edge.sort_by(|a, b| a.1.total_cmp(&b.1));
+                edge.dedup();
+            }
+            assert!(edges[0].len() > 4);
+            assert_eq!(edges[0], edges[1], "row spacing {spacing}");
+        }
+    }
+
+    #[test]
     fn folds_respect_clearance_on_both_sides_of_the_trajectory() {
         let wall = |z| [[-1.0, -1.0, z], [1.0, -1.0, z], [0.0, 1.0, z]];
         let limits = |front: f32, back: f32| {

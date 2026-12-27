@@ -7,6 +7,8 @@ use thrum_water_model::Plunge;
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const SKIN: f32 = 0.0007;
+// Fraction of the normal speed redirected along a rough surface.
+const REDIRECT: f32 = 0.41;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Knot {
@@ -45,6 +47,16 @@ pub(super) struct Flight {
     pub start: Knot,
     pub end: Knot,
     pub normal: Vec3,
+    // Speed available to spread the stream sideways within the outgoing head.
+    pub splay: f32,
+}
+
+// Growth in metres per second of the aerated layer on the two faces.
+// Castillo's rectangular jet estimate, as reported by Carrillo et al.
+// (Water 12, 1773, equations 1–3). With g = 9.81, K = 0.85 and Cd = 1.85,
+// 1/IC ≈ 0.0197 in SI. Use the actual departure speed after a strike.
+pub(super) fn air_growth(unit_rate: f32, speed: f32) -> f32 {
+    2.0 * 1.24 * 0.0197 * unit_rate.max(0.0).powf(0.43) * speed
 }
 
 pub(super) struct Runoff {
@@ -67,7 +79,7 @@ fn slide(velocity: Vec3, normal: Vec3, forward: Vec3) -> Vec3 {
     let tangent = velocity + normal * incoming;
     let down = forward - normal * normal.dot(forward);
     let side = tangent.normalize_or(down.normalize_or_zero());
-    let speed = (tangent.length_squared() + (0.41 * incoming).powi(2)).sqrt();
+    let speed = (tangent.length_squared() + (REDIRECT * incoming).powi(2)).sqrt();
     side * speed
 }
 
@@ -87,6 +99,7 @@ impl Runoff {
         let mut flights = Vec::new();
         let mut start = impact;
         let mut support = hit.normal;
+        let mut spread_squared = 0.0_f32;
         let mut place = impact;
         let mut normal = Some(hit.normal);
         let mut lost_head = 0.0;
@@ -95,9 +108,14 @@ impl Runoff {
         for _ in 0..STEPS {
             let incoming = normal.map_or(0.0, |n| (-place.velocity.dot(n)).max(0.0));
             if let Some(n) = normal {
-                Self::flight(&mut flights, start, place, support);
+                Self::flight(&mut flights, start, place, support, spread_squared);
                 support = n;
                 let v = slide(place.velocity, n, forward);
+                // Shares from successive strikes add in energy. They decay
+                // between contacts and never add to the speed of the path.
+                let decay = (-6.8 * (place.time - start.time)).exp();
+                spread_squared = (spread_squared * decay + (REDIRECT * incoming).powi(2))
+                    .min(v.length_squared());
                 lost_head +=
                     (place.velocity.length_squared() - v.length_squared()).max(0.0) / 19.62;
                 place.velocity = v;
@@ -124,7 +142,7 @@ impl Runoff {
             }
         }
         let arrived = place.place.y <= level;
-        Self::flight(&mut flights, start, place, support);
+        Self::flight(&mut flights, start, place, support, spread_squared);
         supports.push(Vec4::ZERO);
         path.push(place);
         Self {
@@ -139,12 +157,23 @@ impl Runoff {
         }
     }
 
-    fn flight(flights: &mut Vec<Flight>, start: Knot, end: Knot, normal: Vec3) {
+    fn flight(
+        flights: &mut Vec<Flight>,
+        start: Knot,
+        end: Knot,
+        normal: Vec3,
+        spread_squared: f32,
+    ) {
         let length = end.distance - start.distance;
         if length < 0.095 {
             return;
         }
-        let leg = Flight { start, end, normal };
+        let leg = Flight {
+            start,
+            end,
+            normal,
+            splay: spread_squared.sqrt(),
+        };
         if flights.len() < FLIGHTS {
             flights.push(leg);
             return;
@@ -290,6 +319,50 @@ mod tests {
     }
 
     #[test]
+    fn a_graze_spreads_less_than_a_strike_and_a_longer_slide_loses_the_spread() {
+        let short = Rocks::new(shelf(1.0, 0.025)).unwrap();
+        let direct = strike(&short);
+        let long = strike(&Rocks::new(shelf(1.0, 0.67)).unwrap());
+        let a = Knot {
+            place: Vec3::new(0.0, 1.003, -0.02),
+            velocity: Vec3::new(0.0, -0.25, 4.35),
+            time: 0.42,
+            distance: 1.0,
+        };
+        let b = a.step(0.05);
+        let hit = short
+            .sweep(a.place, b.place)
+            .expect("just grazes the ledge");
+        let graze = Runoff::turn(&short, a, b, hit, 2.2, 0.0, Vec3::Z);
+        let departure = |route: &Runoff| {
+            let leg = route.flights.last().expect("leaves the edge");
+            assert!(leg.end.place.y == 0.0 && leg.splay <= leg.start.velocity.length());
+            leg.splay
+        };
+        let spread = departure(&direct);
+        assert!(spread > 1.6 && spread < 1.95);
+        assert!(departure(&graze) < 0.15 * spread);
+        assert!(departure(&long) < 0.5 * spread);
+    }
+
+    #[test]
+    fn two_free_surfaces_grow_together_as_a_thin_stream_accelerates() {
+        // For q = 72 L/s/m and a 1.4 m head the rectangular jet
+        // estimate gives 10.63 mm of spread over a 13.74 mm core.
+        let rate = 0.072_f32;
+        let head = (rate / 1.85).powf(2.0 / 3.0);
+        let launch = 2.0 * (9.81 * head).sqrt();
+        let end = (19.62_f32 * 1.4).sqrt();
+        let age = (end - launch) / 9.81;
+        let spread = air_growth(rate, launch) * age;
+        assert!((spread - 0.01063).abs() < 0.00002);
+        let relative = |q| air_growth(q, launch) * age / (q / end);
+        assert!(relative(rate) < 1.0 && relative(rate * 0.25) > 1.0);
+        assert_eq!(air_growth(0.0, launch), 0.0);
+        assert_eq!(air_growth(rate, 0.0), 0.0);
+    }
+
+    #[test]
     fn each_struck_shelf_receives_the_jet_at_its_own_normal_speed() {
         let shelves = shelf(1.0, 0.38).into_iter().chain(shelf(0.52, 1.55));
         let stream = strike(&Rocks::new(shelves).unwrap());
@@ -308,6 +381,12 @@ mod tests {
         for (p, _, _) in stream.contacts() {
             assert!(p.place.y > 0.99 || (p.place.y - 0.52).abs() < 0.002);
         }
+        let after = stream
+            .flights
+            .iter()
+            .find(|f| f.start.time >= next.time)
+            .unwrap();
+        assert!(after.splay > 0.0 && after.splay <= after.start.velocity.length());
         let pool = stream.arrival(free()).expect("leaves both shelves");
         assert!(pool.time > f64::from(next.time) && pool.place[1] > 1.55);
     }
@@ -322,7 +401,7 @@ mod tests {
         };
         let mut legs = Vec::new();
         for t in [0.11, 0.12, 0.13, 0.14, 0.48, 0.105] {
-            Runoff::flight(&mut legs, start, start.step(t), Vec3::Y);
+            Runoff::flight(&mut legs, start, start.step(t), Vec3::Y, 0.);
         }
         assert_eq!(legs.len(), FLIGHTS);
         assert!(legs.iter().any(|leg| leg.end.place.y < 0.0));

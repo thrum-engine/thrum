@@ -21,12 +21,14 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     @builtin(vertex_index) ix: u32,
     @location(0) source: vec4f,
     @location(1) initial: vec4f,
-    @location(2) flux: vec4f,
+    @location(2) flow: vec4f,
     @location(3) support: vec4f,
     @location(4) end: vec4f,
 ) -> SheetVertex {
-    if support.w < 0.0 { return film_vertex(ix, source, initial, flux, support.xyz); }
-    let slot = f32(ix / 6u % PARCELS);
+    if support.w < 0.0 { return film_vertex(ix, source, initial, flow, support.xyz); }
+    let flux = vec4f(flow.xy, abs(flow.z), flow.w);
+    if ix >= 6u * PARCELS { return fan_vertex(ix - 6u * PARCELS, source, initial, flux, support, end, flow.z < 0.0); }
+    let slot = f32(ix / 6u);
     // Emit on the same timeline on both sides of the short-hop
     // threshold. The travel time clips the living parcels. It must
     // not retime every past release when the water level changes.
@@ -52,7 +54,7 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let kick = vec2f(noise_hash(id), noise_hash(id + 16.8));
     let spin = vec2f(noise_hash(id + 53.8), noise_hash(id + 5.7));
     let chord = end.xyz - source.xyz;
-    let first = support.w > 0.0;
+    let first = support.w == 0.0;
     // A stored path may have slid down the surveyed face. Its travel
     // time can be longer than a free fall from the same height. Bound
     // the curvature so that no parcel is launched above the ledge.
@@ -60,7 +62,7 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let gravity = vec3f(0.0, select(4.905, curve, first), 0.0);
     let centre = source.xyz + chord * phase + gravity * t * (flux.y - t);
     let velocity = chord / max(0.001, flux.y) + gravity * (flux.y - 2.0 * t);
-    var normal = support.xyz;
+    var normal = normalize(support.xyz);
     let launch = chord / max(0.001, flux.y) + gravity * flux.y;
     var across = normalize(cross(normal, launch) + vec3f(0.00001,0.0,0.0));
     if first {
@@ -85,9 +87,10 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let drag = 0.000216 * length(air) / grain;
     let drift = air * (t * (drag * t) / (2.0 + drag * t));
     let breakup = smoothstep(0.01, 0.33, run);
-    let scatter = (0.56 + 0.56 * kick.y) * mix(0.89, 1.0, breakup);
+    let scatter = (0.43 + 0.56 * kick.y) * mix(0.69, 1.0, breakup);
     var place = centre + scatter * (lateral * across + lift * normal) + drift;
-    var separated = 1.0;
+    let core = clear_fraction(t, flux.x / flux.z, length(velocity), support.w);
+    var separated = 1.0 - 0.69 * smoothstep(0.03,0.93,core);
     if first {
         let ratio = flux.x / max(1e-8, length(velocity) * flux.z * FALL_TEAR);
         separated = detached_share(ratio, t);
@@ -102,13 +105,7 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
         place = centre + width * across + freedom * (splay * fan + drift
             + normal * (0.18 * undulation + 0.09 * pulse));
     }
-    let envelope = array(initial.x, initial.y, initial.z, flux.w, end.w);
-    let band = clamp(5.0 * phase - 0.5, 0.0, 4.0);
-    let i = u32(band);
-    let delta = place - centre;
-    let a = rock_push(envelope[i], delta, 0.9 * radius);
-    let b = rock_push(envelope[min(4u,i+1u)], delta, 0.9 * radius);
-    place += mix(a, b, smoothstep(0.0, 1.0, fract(band)));
+    place = centre + constrain_fan(initial.xyz, flux.w, end.w, phase, place - centre, 0.9 * radius);
     let eye = normalize(view.camera_xyz_time.xyz - place);
     let direction = velocity + (place - centre) / max(0.16, t);
     let right = normalize(cross(eye, direction) + vec3(1e-6, 0.0, 0.0));
@@ -118,10 +115,11 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     // Each parcel contains many smaller drops. Integrate their area
     // over a spreading footprint and a short exposure along the flight.
     let group = smoothstep(-0.38, 0.37, undulation + 0.74 * pulse);
-    let fan = mix(0.016, 0.15, kick.y) * min(0.36, t);
-    let width = min(0.066, 1.43 * radius + fan) * mix(0.56, 1.17, spin.x);
-    let shutter = mix(0.0015, 0.016, spin.y * spin.y);
-    let lengthwise = width + min(0.084, shutter * abs(dot(direction, up))) * (1.0 - 0.79 * cloud);
+    let fan = mix(0.003,0.12,kick.y) * min(0.36,t);
+    let width = min(0.064, 1.36 * radius + fan) * mix(0.29,1.27,spin.x);
+    let shutter = mix(0.0015,0.013,spin.y * spin.y);
+    let travel = shutter * abs(dot(direction, up));
+    let lengthwise = width + min(0.058,travel) * (1.0 - 0.81 * cloud);
     let p = place + width * right * corner.x + lengthwise * up * corner.y;
     let grain_area = 0.75 * volume / max(0.0015, 0.52 * grain);
     let optical_depth = grain_area / max(0.00001, 1.47 * width * lengthwise);
@@ -131,5 +129,5 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
         * (1.0 - smoothstep(0.959, 1.0, phase));
     return SheetVertex(view.view_proj * vec4f(p, 1.0), vec4f(p, phase), vec4f(velocity, initial.w),
         vec4f(kick, alpha, cloud), vec4f(corner.x, -2.0, corner.y, phase),
-        0.0, vec3f(0.0), vec2f(0.0), direction * fall_frame.clock.y, 0.0);
+        0.0, vec3f(0.0), vec2f(width,lengthwise), direction * fall_frame.clock.y, 0.0);
 }
