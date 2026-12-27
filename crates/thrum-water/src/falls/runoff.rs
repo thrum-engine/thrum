@@ -228,11 +228,12 @@ impl Runoff {
         self.contacts().map(|(p, _, _)| p.place)
     }
 
+    pub(super) fn landing(&self) -> Option<&Knot> {
+        self.path.last().filter(|_| self.arrived)
+    }
+
     pub(super) fn arrival(&self, mut free: Plunge) -> Option<Plunge> {
-        if !self.arrived {
-            return None;
-        }
-        let end = self.path.last()?;
+        let end = self.landing()?;
         free.place = [f64::from(end.place.x), f64::from(end.place.z)];
         free.time = f64::from(end.time);
         free.distance = f64::from(end.distance);

@@ -65,98 +65,6 @@ fn sheet_fold(lip: f32, birth: f32) -> vec3f {
     return 0.22 * k * vec3f(wave.x,wave.yz * (k*k) * (k*k));
 }
 
-// In the shelter of the sheet only a share of the free wind reaches
-// the impact zone. Fine spray follows it sooner than heavy droplets.
-fn spray_offset(t: f32, lifetime: f32, initial: vec3f, drag: f32) -> vec3f {
-    let wind = fall_frame.wind.xyz * 0.32;
-    let travel = (1.0 - exp(-drag * t)) / drag;
-    return wind * t + (initial - wind) * travel + vec3(0.0, 4.905 * t * (lifetime - t), 0.0);
-}
-
-fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: vec4<f32>,
-    across_fraction: vec4<f32>, contact: vec4f) -> SheetVertex {
-    let seed = vec2(velocity_along.w * 23.71, discharge.z);
-    let mist = discharge.z < FALL_CONTACT_DROPS;
-    let rock = across_fraction.y < -1.1;
-    // The short dense splash folds back on itself. Smaller droplets
-    // retain more of the incident speed above this turbulent layer.
-    let crown = !mist && discharge.z < select(4.0, 1.83, rock) * FALL_CONTACT_DROPS;
-    let normal = select(vec3(0.0, 1.0, 0.0), contact.xyz, rock);
-    let speed = max(0.01, -dot(velocity_along.xyz, normal));
-    let thickness = 1.0 - exp(-64.0 * discharge.w);
-    let entrained = smoothstep(0.50, select(5.2,3.8,rock), speed) * sqrt(thickness);
-    // Each launch has a stable time even as the gauge changes.
-    // The local head determines the flight within its release interval.
-    let sample = noise_hash(seed + vec2(7.0));
-    let interval = select(mix(0.41,0.82,sample),mix(0.88,1.34,sample),mist);
-    let cycles = round(FALL_LOOP / interval);
-    let frequency = cycles / FALL_LOOP;
-    let clock = fall_frame.clock.x * frequency + noise_hash(seed + vec2(3.0));
-    let cycle = floor(clock) - floor(clock / cycles) * cycles;
-    let t = fract(clock) / frequency;
-    let random = noise_hash(seed + vec2(17.0, cycle));
-    let kick = noise_hash(seed + vec2(cycle, 32.0));
-    let birth = sheet_age(fall_frame.clock.x - world_time.w - t);
-    let pulse = clamp(1.0 + 1.87 * fall_packet(velocity_along.w, birth), 0.42, 1.63);
-    // Dynamic pressure over the incoming thickness sets the radius
-    // of the disturbed water. Its response is strongest at a crest.
-    let head = min(0.84, speed * sqrt(max(0.0,discharge.w) / 9.81));
-    let fraction = mix(0.14, select(0.63,0.42,crown), sample);
-    let launch = speed * fraction * mix(0.53,1.0,entrained) * sqrt(pulse);
-    let lifetime = min(1.0 / frequency, max(0.05, 2.0 * launch / 9.81));
-    let phase = t / lifetime;
-    if phase >= 1.0 {
-        var gone: SheetVertex;
-        gone.clip = vec4f(0.0,0.0,-1.0,1.0);
-        return gone;
-    }
-    let axis = across_fraction.xz;
-    let across = vec3(axis.x, 0.0, axis.y);
-    let face = vec3(-axis.y, 0.0, axis.x);
-    let outward = select(-face, face, dot(face, velocity_along.xyz) >= 0.0);
-    let toe = (0.046 + head * mix(0.1,0.68,kick)) * outward;
-    let source = world_time.xyz + select(toe,0.018 * normal,rock);
-    var foam = vec2f(0.0);
-    var pool_height = 0.0;
-    var last_height = 0.0;
-    if !rock {
-        foam = fall_foam(source.xz);
-        pool_height = clamp(wake_at(source.xz, 0.0).x, -0.42, 0.42);
-        last_height = clamp(wake_at(source.xz, -fall_frame.clock.y).x, -0.42, 0.42);
-    }
-    let drag = select(0.55, 2.7, mist);
-    let jet = velocity_along.xyz + speed * normal;
-    var ejection = (outward * mix(0.07, 0.27, kick) + across * (random - 0.5) * 0.31)
-        * min(10.0, speed) * select(1.0, 0.52, crown);
-    if rock {
-        // A small returning crown follows the tangent. The fast
-        // fraction leaves in a broader fan around the point of impact.
-        let fan = (random - 0.5) * across + (kick - 0.44) * outward;
-        ejection = 0.45 * jet + speed * (0.23 * normal + fan * select(0.96,0.42,crown));
-        ejection.y = 0.0;
-    }
-    let offset = spray_offset(t, lifetime, ejection, drag);
-    let centre = source + offset + vec3(0.0, pool_height, 0.0);
-    let eye = normalize(view.camera_xyz_time.xyz - centre);
-    let climb = ejection + vec3(0.0, 4.905 * (lifetime - 2.0 * t), 0.0);
-    let right = normalize(cross(eye, climb) + vec3(1e-6, 0.0, 0.0));
-    let up = cross(right, eye);
-    let index = u32(across_fraction.w);
-    let corner = vec2(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
-    let size = select(mix(0.011,0.041,random), mix(0.067,0.19,random) * (0.59 + 0.54 * phase), crown);
-    let contact_size = select(mix(0.016,0.048,random), (0.085 + 0.68 * head) * mix(0.52,1.23,random), crown);
-    let initial_radius = select(contact_size, size * select(0.86,0.66,crown), rock);
-    let fog = select((0.132 + 0.91 * head) * (0.48 + 0.82 * phase), 0.19 * (0.61 + phase), rock);
-    let radius = select(initial_radius,fog,mist) * mix(0.25,1.0,entrained) * sqrt(pulse);
-    let point = centre + radius * (right * corner.x + up * corner.y * select(1.7, 1.05, mist || crown));
-    let world = vec4(point, phase);
-    let last = spray_offset(max(0.0, t - fall_frame.clock.y), lifetime, ejection, drag);
-    let motion = offset - last + vec3(0.0, pool_height - last_height, 0.0);
-    return SheetVertex(view.view_proj * vec4(point, 1.0), world, velocity_along,
-        vec4(random, kick, entrained * select(1.0, thickness, crown), select(select(0.0, 2.0, crown), 1.0, mist)),
-        vec4(corner.x, -1.0, corner.y, phase), 0.0, vec3(0.0), foam, motion, 0.0);
-}
-
 // The depth sets the scale of the standing roll above the lip. The
 // advected part rides over it, then stretches away along the fall.
 fn lip_roll(along: f32, departure: f32, station: f32, depth: f32, axis: vec2f) -> vec3f {
@@ -178,8 +86,6 @@ fn lip_roll(along: f32, departure: f32, station: f32, depth: f32, axis: vec2f) -
     @location(3) across_fraction: vec4<f32>,
     @location(4) edge_receiver: vec4<f32>,
 ) -> SheetVertex {
-    let is_splash = across_fraction.y < 0.0 && across_fraction.y > -1.5;
-    if is_splash { return splash_vertex(world_time, velocity_along, discharge, across_fraction, edge_receiver); }
     let birth = sheet_age(fall_frame.clock.x - world_time.w);
     let station = across_fraction.w;
     let last = station - length(velocity_along.xyz) * fall_frame.clock.y / max(0.001, across_fraction.y);
@@ -237,18 +143,20 @@ fn splash_shade(input: SheetVertex, footprint: vec2f) -> FallOutput {
     let airborne = input.across_fraction.y < -1.5;
     let mist = !airborne && abs(input.discharge.w - 1.0) < 0.5;
     let turning = !airborne && input.discharge.w > 1.5;
-    let age = smoothstep(0.0, 0.09, phase) * (1.0 - smoothstep(0.53, 1.0, phase));
+    let pool = input.across_fraction.y > -0.75;
+    let age = smoothstep(0.0, 0.064, phase) * (1.0 - smoothstep(0.60, 1.0, phase));
     let foam_gain = 0.80 + 0.20 * smoothstep(0.04, 0.50, input.detail.x + input.detail.y);
     let extent = dot(corner,corner);
-    if extent > 1.0 { discard; }
-    let rolling = foam_noise(q * vec2f(4.5,2.9) + phase * vec2f(0.53,1.52));
+    if !(pool && turning) && extent > 1.0 { discard; }
+    let rolling = foam_noise(q * select(vec2f(4.5,2.9),vec2f(2.6,1.8),pool) + phase * vec2f(0.53,1.52));
     let wide = 1.0 - smoothstep(0.015, 0.58 + 0.42 * rolling, extent);
     var alpha = input.discharge.z * wide;
     var shade = 0.78 + 0.32 * rolling;
     if mist {
-        alpha *= age * (0.018 + 0.041 * rolling) * receiving_fade(input,0.17);
+        alpha = min(1.0,alpha * age * (0.075 + 0.12 * rolling)) * receiving_fade(input,0.17);
+        shade *= mix(0.71,1.09,smoothstep(-1.0,0.78,corner.y));
     } else {
-        let detail = foam_noise(q * vec2f(16.3,9.3) + rolling * 1.73);
+        let detail = foam_noise(q * select(vec2f(16.3,9.3),vec2f(8.6,7.3),pool) + rolling * select(1.73,1.44,pool));
         let cloud = 0.53 * rolling + 0.47 * detail;
         if airborne {
             // The larger parcels split into smaller moving groups.
@@ -267,14 +175,27 @@ fn splash_shade(input: SheetVertex, footprint: vec2f) -> FallOutput {
             alpha = min(1.0,alpha * grain) * receiving_fade(input,0.028);
             shade = 0.18 + 0.46 * rolling + 0.33 * input.discharge.x + 0.22 * fine;
         } else {
-            var beads = smoothstep(0.51,0.78,cloud);
+            var beads = select(smoothstep(0.23,0.86,cloud),0.69 + 0.23 * cloud,pool);
+            shade = 0.45 + 1.23 * cloud;
             if turning {
-                let fleck = foam_noise(q * vec2f(45.1,26.8) + detail * 2.26);
-                let lace = smoothstep(0.43,0.77,0.67 * cloud + 0.33 * fleck);
-                beads = (0.026 + 0.87 * lace) * (0.41 + 0.72 * fleck);
-                shade *= 0.82 + 0.48 * fleck;
+                let scale = vec2f(29.1,24.8);
+                let aa = max(footprint.x * scale.x,footprint.y * scale.y);
+                let fleck = mix(foam_noise(q * scale + cloud * 0.82),0.5,smoothstep(0.5,2.2,aa));
+                let lace = smoothstep(0.12,0.78,0.69 * cloud + 0.31 * fleck);
+                beads = (0.065 + 1.17 * lace) * (0.36 + 0.83 * fleck);
+                if pool {
+                    let rise = 0.5 * (corner.y + 1.0);
+                    let width = 0.36 + rise * 0.49;
+                    let shift = (rolling - 0.5) * 0.52 + (detail - 0.5) * 0.25;
+                    let side = 1.0 - smoothstep(0.40 * width,width,abs(corner.x + shift));
+                    let tip = 1.0 - smoothstep(0.06,0.45,rise - 0.62 * cloud - 0.22 * fleck);
+                    alpha = input.discharge.z * side * tip * (1.0 - smoothstep(0.81,1.0,abs(corner.x)))
+                        * (1.0 - smoothstep(0.85,1.0,rise)) * smoothstep(0.0,0.16,rise);
+                }
+                let top = smoothstep(-0.88,0.7,corner.y + 0.57 * (rolling - 0.5));
+                shade = (0.39 + 0.37 * fleck + 0.67 * cloud) * mix(0.35,1.11,top);
             }
-            alpha *= age * foam_gain * beads * receiving_fade(input,0.059);
+            alpha = min(1.0,alpha * age * foam_gain * beads) * receiving_fade(input,0.059);
         }
     }
     if alpha < 0.008 { discard; }

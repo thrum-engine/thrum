@@ -194,14 +194,6 @@ fn overlay_declaration() -> AfterOpaquePass {
         ..declaration(false)
     }
 }
-fn spray_declaration() -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: "water crest spray".into(),
-        depth: true,
-        write_depth: false,
-        ..declaration(false)
-    }
-}
 fn rain_streaks_declaration() -> AfterOpaquePass {
     AfterOpaquePass {
         name: RAIN_STREAKS_PASS.into(),
@@ -236,13 +228,13 @@ impl Prepared {
     }
 
     pub(super) fn spray_index(&self) -> Option<usize> {
-        self.spray.as_ref().map(|_| self.surface_index() + 1)
+        self.airborne().then(|| self.surface_index() + 1)
     }
 
     pub(super) fn rain_streaks_index(&self) -> Option<usize> {
         self.rain_streaks
             .as_ref()
-            .map(|_| self.surface_index() + usize::from(self.spray.is_some()) + 1)
+            .map(|_| self.surface_index() + usize::from(self.airborne()) + 1)
     }
 
     pub(super) fn overlay_depth_index(&self) -> Option<usize> {
@@ -269,7 +261,7 @@ impl Prepared {
 
     fn glass_index(&self) -> usize {
         self.surface_index()
-            + usize::from(self.spray.is_some())
+            + usize::from(self.airborne())
             + usize::from(self.rain_streaks.is_some())
             + 1
     }
@@ -628,8 +620,8 @@ impl Prepared {
             surface.accesses.push(river_work::declare(work, &mut graph));
         }
         graph.after_opaque.push(surface);
-        if self.spray.is_some() {
-            let mut spray = spray_declaration();
+        if self.airborne() {
+            let mut spray = spray::declaration();
             spray.accesses.clone_from(&surface_accesses);
             graph.after_opaque.push(spray);
         }

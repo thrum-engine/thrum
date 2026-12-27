@@ -1,13 +1,32 @@
-//! The foam field and still water use the same pass for airborne water.
-use super::{Foam, Prepared, foam};
+//! Foam, still water and waterfalls share a pass after the surface.
+//! Only then can airborne drops test against both the pool and the land.
+use super::{AfterOpaquePass, Foam, Prepared, foam};
 
+pub(super) fn declaration() -> AfterOpaquePass {
+    AfterOpaquePass {
+        name: "water crest spray".into(),
+        depth: true,
+        write_depth: false,
+        ..super::declaration(false)
+    }
+}
 impl Prepared {
+    pub(super) fn airborne(&self) -> bool {
+        self.spray.is_some() || self.sheet.is_some()
+    }
+
     pub(crate) fn draw_spray(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         frame: &thrum_render::contribution::ContributionFrame,
         crest: bool,
     ) {
+        if let Some(sheet) = &self.sheet {
+            sheet.draw_pool(pass, frame, &self.environment);
+        }
+        let Some(pipeline) = &self.spray else {
+            return;
+        };
         let impacts = self
             .impact_spray
             .as_ref()
@@ -15,7 +34,6 @@ impl Prepared {
         if impacts == 0 && !crest && !self.foam.as_ref().is_some_and(Foam::contact_visible) {
             return;
         }
-        let pipeline = self.spray.as_ref().expect("prepared spray pass");
         pass.set_pipeline(pipeline);
         pass.set_bind_group(
             2,

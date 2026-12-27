@@ -14,6 +14,14 @@ fn constrain_fan(planes: vec3f, fourth: f32, fifth: f32, phase: f32, delta: vec3
     return delta + mix(a, b, smoothstep(0.0, 1.0, fract(band)));
 }
 
+// Both the incoming arc and returning spray meet the same moving
+// surface. Use the falling root and limit the extrapolation on a
+// short flight whose launch may itself be submerged by this wave.
+fn landing_delay(height: f32, incoming: f32, duration: f32) -> f32 {
+    let hit_speed = sqrt(max(0.0,incoming*incoming - 19.62 * height));
+    return clamp(-2.0 * height / max(0.01,incoming + hit_speed),-0.25 * duration,0.25 * duration);
+}
+
 // Begin at the same swept hit as the wet film, with the tangential
 // velocity left after impact. Retraction rounds off the free edges.
 fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4f, end: vec4f, pool: bool) -> SheetVertex {
@@ -37,8 +45,7 @@ fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4
     if pool && phase > 0.5 {
         let level = clamp(wake_at(end.xz,0.0).x,-0.42,0.42);
         let speed_in = max(0.0,4.905 * duration - chord.y / duration);
-        let hit_speed = sqrt(max(0.0,speed_in*speed_in - 19.62 * level));
-        let delay = clamp(-2.0 * level / max(0.01, speed_in + hit_speed),-0.25 * duration,0.25 * duration);
+        let delay = landing_delay(level,speed_in,duration);
         age += smoothstep(0.5,1.0,phase) * delay;
         time_left = max(0.0,duration + delay - age);
     }

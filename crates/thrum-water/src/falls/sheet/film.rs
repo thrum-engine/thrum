@@ -1,18 +1,28 @@
 use super::super::runoff::Runoff;
 use super::Vertex;
 
-// The same contact instance feeds both the rolling film and a short
-// fan of returning spray when it carries appreciable normal momentum.
-pub(super) fn partition(film: &mut [Vertex]) -> u32 {
-    let mut count = 0;
+// The last component of the support distinguishes rock (-1), free
+// flights (nonnegative), and pool impacts in the shared instance layout.
+pub(super) const POOL: f32 = -2.0;
+
+// Draw rock strikes with their returning spray, then the remaining
+// wet footprints and lastly the pool. Return the two exclusive ends.
+pub(super) fn partition(film: &mut [Vertex]) -> (u32, u32) {
+    let (mut strikes, mut stone) = (0, 0);
     for i in 0..film.len() {
-        let [_, depth, _, incoming] = film[i].discharge;
-        if incoming > 0.82 && depth > 0.0004 {
-            film.swap(i, count);
-            count += 1;
+        if film[i].across_fraction[3] < -1.5 {
+            continue;
         }
+        let [_, depth, _, incoming] = film[i].discharge;
+        film.swap(i, stone);
+        if incoming > 0.82 && depth > 0.0004 {
+            film.swap(stone, strikes);
+            strikes += 1;
+        }
+        stone += 1;
     }
-    count.try_into().expect("bounded film contacts")
+    let count = |n: usize| n.try_into().expect("bounded film contacts");
+    (count(strikes), count(stone))
 }
 
 // Deposit onto the surface at the same contacts that wet the rock.

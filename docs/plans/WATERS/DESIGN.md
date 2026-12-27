@@ -520,8 +520,18 @@ The display adjusts the end of an arc for the wave at the foot, within a quarter
 The same flights shed parcels, sized by the discharge per release. The release clock stays fixed as the river rises.
 Longer flights transfer volume to alternate releases before doubling the interval. Five local planes limit the fan and
 spray near rock. A change of stage replaces the paths, so the display assumes a steady flow for the duration of a flight.
-The contact step count bounds the
-footprints. Including spray, the capacity per segment is 3,108 records of 80 bytes in free fall and 7,212 with obstacles.
+The contact step count bounds the footprints. The last swept hit also fixes where a returning splash can start.
+A trapped column contributes no spray to the pool. At a split, each side gets its share of the strip, with both dense
+bursts and fine droplets. For discharge per width `q` and downward speed `v`, the scale of the boil is `sqrt(q v / g)`,
+limited to a metre. This balances momentum flux against the pressure over the disturbed depth. The incoming velocity
+and the pressure wave at release set the direction and speed of the throw. Both rock and pool spray fly under gravity
+with linear drag in a fraction of the free wind. Drag rates, entrainment and the spread of each group are estimates.
+These are visual samples of the impact already charged to the pool. Individual returning drops add no second impulse.
+
+The solid sheet and the wet rock feed the gather. Draw the pool spray with other airborne water after the surface,
+so a droplet in front of the wave remains visible while one behind it is hidden. Each of the 96 release sites per
+segment stores one instance. The GPU expands each into a group of four quads. Including spray, the capacity per segment
+is 2,628 records of 80 bytes in free fall and 6,732 with obstacles.
 A steady fall uploads 128 bytes for time, wind, solar radius and wave bands each frame. Depth and colour use the same departures.
 All the spray is drawn without particle readback.
 

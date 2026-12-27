@@ -25,6 +25,7 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     @location(3) support: vec4f,
     @location(4) end: vec4f,
 ) -> SheetVertex {
+    if support.w < -1.5 { return pool_vertex(ix,source,initial,flow,support.xyz); }
     if support.w < 0.0 { return film_vertex(ix, source, initial, flow, support.xyz); }
     let flux = vec4f(flow.xy, abs(flow.z), flow.w);
     if ix >= 6u * PARCELS { return fan_vertex(ix - 6u * PARCELS, source, initial, flux, support, end, flow.z < 0.0); }

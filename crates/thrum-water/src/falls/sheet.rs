@@ -15,6 +15,7 @@ use thrum_water_model::{Map, PathPoint};
 
 mod contact;
 mod film;
+mod pool;
 pub(super) use contact::{Bends, route};
 
 pub(in crate::falls) const ROWS: usize = 32;
@@ -27,7 +28,22 @@ const SPLASHES_PER_HIT: u32 = 40;
 const PARCELS: u32 = 256;
 const FAN_ROWS: u32 = 16;
 const FLIGHTS_PER_SEGMENT: usize = COLUMNS * super::runoff::FLIGHTS;
-const VERTICES_PER_SEGMENT: usize = 6 * (2 * COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT);
+const VERTICES_PER_SEGMENT: usize = 12 * COLUMNS * (ROWS + 3);
+const SHEET_WGSL: &str = concat!(
+    include_str!("../fresnel.wgsl"),
+    include_str!("../surface/glitter.wgsl"),
+    include_str!("pattern.wgsl"),
+    "\n",
+    include_str!("sheet.wgsl"),
+    "\n",
+    include_str!("spray.wgsl"),
+    "\n",
+    include_str!("film.wgsl"),
+    "\n",
+    include_str!("fan.wgsl"),
+    "\n",
+    include_str!("flight.wgsl")
+);
 const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
 
 #[repr(C)]
@@ -57,6 +73,7 @@ pub(crate) struct Sheet {
     hops: u32,
     film: Vec<Vertex>,
     strikes: u32,
+    stone: u32,
     vertices: Vec<Vertex>,
     reflectors: Vec<BodyBounds>,
     key: Option<([u64; 2], u32)>,
@@ -86,10 +103,11 @@ fn mesh_bytes(falls: &Falls, limit: u64) -> Result<u64, String> {
     // Each column may also break up in free flight before its
     // first contact. One instance covers that entire path.
     let per_segment = COLUMNS
+        + SPLASHES_PER_SEGMENT
         + if falls.rocks.is_some() {
             VERTICES_PER_SEGMENT + FLIGHTS_PER_SEGMENT + COLUMNS * super::runoff::STEPS
         } else {
-            6 * (COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT)
+            6 * COLUMNS * (ROWS + 3)
         };
     let count = (capacity as u64).saturating_mul(per_segment as u64);
     let size = count.saturating_mul(size_of::<Vertex>() as u64);
@@ -183,19 +201,7 @@ impl Sheet {
             thrum_water_model::CAPILLARY_COEFFICIENT,
             Interaction::sample_source(3, 1, 2, interaction.is_some()),
             include_str!("../foam/noise.wgsl"),
-            concat!(
-                include_str!("../fresnel.wgsl"),
-                include_str!("../surface/glitter.wgsl"),
-                include_str!("pattern.wgsl"),
-                "\n",
-                include_str!("sheet.wgsl"),
-                "\n",
-                include_str!("film.wgsl"),
-                "\n",
-                include_str!("fan.wgsl"),
-                "\n",
-                include_str!("flight.wgsl")
-            )
+            SHEET_WGSL
         );
         let make_shader = |source: String| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -307,6 +313,7 @@ impl Sheet {
             hops: 0,
             film: Vec::new(),
             strikes: 0,
+            stone: 0,
             reflectors: Vec::new(),
             key: None,
             levels: Vec::new(),
@@ -352,7 +359,6 @@ impl Sheet {
                 );
                 let points = self.vertices[first..]
                     .iter()
-                    .filter(|vertex| !(-1.5..0.0).contains(&vertex.across_fraction[1]))
                     .map(|vertex| Vec3::from_slice(&vertex.world_time));
                 let (low, high) = points.fold(
                     (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
@@ -365,7 +371,7 @@ impl Sheet {
                 ));
                 paths.push(segments);
             }
-            self.strikes = film::partition(&mut self.film);
+            (self.strikes, self.stone) = film::partition(&mut self.film);
             // Short hops between rock contacts fill a much smaller volume.
             // At PARCELS releases per second the first quarter of
             // the slots can cover any flight under a quarter second.
@@ -436,16 +442,15 @@ impl Sheet {
         pass.set_vertex_buffer(0, self.mesh.slice(..));
         pass.set_pipeline(&self.pipelines[usize::from(translucent)]);
         pass.draw(0..count, 0..1);
-        if translucent && !self.film.is_empty() {
+        if translucent && self.stone > 0 {
             let first = (u64::from(count) + self.flights.len() as u64) * size_of::<Vertex>() as u64;
             pass.set_vertex_buffer(0, self.mesh.slice(first..));
             pass.set_pipeline(&self.pipelines[2]);
-            let contacts = u32::try_from(self.film.len()).expect("bounded film contacts");
             if self.strikes > 0 {
                 pass.draw(0..6 * (1 + SPLASHES_PER_HIT), 0..self.strikes);
             }
-            if self.strikes < contacts {
-                pass.draw(0..6, self.strikes..contacts);
+            if self.strikes < self.stone {
+                pass.draw(0..6, self.strikes..self.stone);
             }
         }
         if translucent && !self.flights.is_empty() {
@@ -462,6 +467,32 @@ impl Sheet {
                 pass.draw(0..6 * PARCELS, self.hops..legs);
             }
         }
+    }
+
+    // The pool can occlude the splash or lie behind it. Resolve it
+    // against the final surface depth with the other airborne water.
+    pub(crate) fn draw_pool(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+        environment: &EnvironmentProducts,
+    ) {
+        let contacts = u32::try_from(self.film.len()).expect("bounded film contacts");
+        if self.stone == contacts {
+            return;
+        }
+        let first = (self.vertices.len() + self.flights.len()) * size_of::<Vertex>();
+        pass.set_pipeline(&self.pipelines[2]);
+        pass.set_bind_group(
+            2,
+            environment
+                .group(frame.exposure_side)
+                .expect("exposure side"),
+            &[],
+        );
+        pass.set_bind_group(3, &self.group, &[]);
+        pass.set_vertex_buffer(0, self.mesh.slice(first as u64..));
+        pass.draw(0..6 * 4, self.stone..contacts);
     }
 
     pub(crate) fn resource_bytes(&self) -> [(String, u64); 2] {
@@ -675,7 +706,7 @@ fn mesh(
             top = bottom;
         }
         if segment.plunge.is_some() {
-            splash(vertices, &top);
+            pool::record(film, top, segment);
         }
         let lip = curtain(strip(segments, index, sheet, 0.0));
         let width = (lip[1].velocity_along[3] - lip[0].velocity_along[3]).abs();
@@ -833,42 +864,5 @@ fn stitch(vertices: &mut Vec<Vertex>, top: &[Vertex; COLUMNS + 1], bottom: &[Ver
         let [e, f] = upper.unwrap_or_else(|| middle(a, b));
         let [g, h] = lower.unwrap_or_else(|| middle(c, d));
         vertices.extend([a, e, c, e, g, c, f, b, h, b, d, h]);
-    }
-}
-
-fn spray_quad(vertices: &mut Vec<Vertex>, mut vertex: Vertex) {
-    vertices.extend([0.0, 1.0, 2.0, 2.0, 1.0, 3.0].map(|corner| {
-        vertex.across_fraction[3] = corner;
-        vertex
-    }));
-}
-
-#[expect(clippy::cast_precision_loss, reason = "the drop count is bounded")]
-fn splash(vertices: &mut Vec<Vertex>, foot: &[Vertex; COLUMNS + 1]) {
-    for drop in 0..SPLASHES_PER_SEGMENT {
-        let i = drop % COLUMNS;
-        let mut vertex = foot[i];
-        let f = ((drop / COLUMNS) as f32 + 0.5) / SPLASHES_PER_COLUMN as f32;
-        // A split must not shed spray into the gap between landings.
-        if let Some([a, b]) = contact::split(foot[i], foot[i + 1]) {
-            vertex = if f < 0.5 {
-                section_vertex([foot[i], foot[i], a], 0.5 + f)
-            } else {
-                section_vertex([b, foot[i + 1], foot[i + 1]], f - 0.5)
-            };
-        } else {
-            let blend = |a, b| Vec4::from_array(a).lerp(Vec4::from_array(b), f).to_array();
-            let other = foot[i + 1];
-            vertex.world_time = blend(vertex.world_time, other.world_time);
-            vertex.velocity_along = blend(vertex.velocity_along, other.velocity_along);
-            vertex.discharge = blend(vertex.discharge, other.discharge);
-        }
-        if vertex.world_time[1] > vertex.edge_receiver[1] + 0.06 {
-            continue;
-        }
-        vertex.world_time[1] = vertex.edge_receiver[1];
-        vertex.discharge[2] = drop as f32;
-        vertex.across_fraction[1] = -1.0;
-        spray_quad(vertices, vertex);
     }
 }

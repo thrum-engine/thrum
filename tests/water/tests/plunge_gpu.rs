@@ -3,6 +3,49 @@
 use crate::support;
 
 thrum_test_support::macos_gpu_test! {
+fn a_falling_sheet_throws_water_over_the_moving_pool() {
+    use support::{Fixture, fall};
+    use thrum_app::sky::Camera;
+    use thrum_render::synthetic::DisplayOverlay;
+
+    let Some(gpu) = thrum_test_support::gpu("plunge return", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    // Across the pool, looking along the lip. The incoming sheet is
+    // centred on z = 2 sqrt(6/g) at contact, near the middle of the frame.
+    // Only the water sent back out by the pool can rise on the left.
+    let camera = Camera::look_at([3.6, 0.85, 1.56], [0.0, 0.85, 1.56], 50.0);
+    let fall::Scene { game, report, map, .. } = fall::scene(0.0, true, false, camera);
+    let mut scene = Fixture::from_game(&gpu, [256, 144],
+        game.with_display_overlay(DisplayOverlay::TemporalInputs), report);
+    let mut samples = [[0usize; 4]; 3];
+    for tick in 0..48 {
+        let stage = tick / 16;
+        if tick == 16 || tick == 32 {
+            map.lock().unwrap().set_gauge(0, if tick == 16 { 0.5 } else { 1.0 }).unwrap();
+        }
+        scene.frame_without_timings((fall::STEP * tick).as_secs_f64());
+        if tick % 16 < 2 { continue; }
+        let counts = &mut samples[usize::try_from(stage).unwrap()];
+        for (i,[reaction,depth,dx,dy]) in scene.witness().into_iter().enumerate() {
+            if i%256 >= 103 || i/256 < 34 || i/256 >= 128 || reaction < 0.09 || dx.abs() > 36.0 || dy.abs() > 36.0 {
+                continue;
+            }
+            counts[0] += usize::from(dy > 0.23);
+            counts[1] += usize::from(dy < -0.23);
+            counts[2] += usize::from(dx > 0.23);
+            counts[3] += usize::from(dy > 0.23 && depth > 0.001);
+        }
+    }
+    eprintln!("Spray pixels rising, falling, moving out, rising over the pool {samples:?}");
+    assert_eq!(samples[0], [0; 4]);
+    for i in 0..4 {
+        assert!(samples[2][i] > 4 * samples[1][i] + 30, "{samples:?}");
+    }
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn running_lip_feeds_the_pool_and_the_dry_sample_feeds_nothing() {
     use support::fall;
     use thrum_app::sky::Camera;

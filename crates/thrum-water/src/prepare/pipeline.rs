@@ -1,8 +1,6 @@
 //! Entry points, depth and attachment writes for draws in the surface pass.
 
-use super::{
-    declaration, film_declaration, overlay_declaration, rain_streaks_declaration, spray_declaration,
-};
+use super::{declaration, film_declaration, overlay_declaration, rain_streaks_declaration, spray};
 use crate::underwater::{DRAW, history::History};
 use thrum_render::{atmosphere::EnvironmentProducts, contribution::SceneSurface};
 
@@ -52,7 +50,7 @@ pub(super) fn create_pipeline(
             "water_overlay_vertex",
             "water_field_overlay",
         ),
-        SurfaceDraw::Spray => (spray_declaration(), "spray_vertex", "spray_fragment"),
+        SurfaceDraw::Spray => (spray::declaration(), "spray_vertex", "spray_fragment"),
         SurfaceDraw::RainStreaks => (
             rain_streaks_declaration(),
             "rain_streak_vertex",
