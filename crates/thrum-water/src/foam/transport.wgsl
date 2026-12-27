@@ -65,7 +65,9 @@ fn prepare_transport(@builtin(global_invocation_id) id: vec3<u32>) {
             // Advect with the same orbital velocity that changes the
             // encounter. hull_births adds only the local sweep and jet.
             let orbital = wake_velocity(point, dt_column);
-            var wash = orbital;
+            var eddy = vec3(0.);
+            if level == 0u { eddy = wake_mixing(point, stocks, row.row.water.yz); }
+            var wash = orbital + eddy.xy;
             let hull = hull_births(point, row.row.water.yz, orbital, spacing, &wash);
             var breaking = smoothstep(0.54, 0.26, compression);
             let shape = water.crest_now;

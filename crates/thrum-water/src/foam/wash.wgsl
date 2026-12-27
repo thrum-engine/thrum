@@ -86,3 +86,35 @@ fn propeller_wash(hull: FoamHull, at: vec2<f32>, current: vec2<f32>, spacing: f3
     let loss = 0.5 * force * decay * surface / sqrt(3.14159265);
     return vec3(drift, loss / HULL_FILM_WORK);
 }
+
+// Resolve part of the lateral diffusivity of an ageing wake as rolls.
+// Rotate the gradient of a scalar, so constant-strength eddies neither
+// create nor remove area. The coarse grid keeps diffusion at this scale.
+fn wake_mixing(point: vec2<f32>, stocks: vec4<f32>, current: vec2<f32>) -> vec3<f32> {
+    if stocks.w <= 0.001 || stocks.x <= 0.0005 { return vec3(0.); }
+    let age = stocks.z / max(0.01, stocks.y + stocks.z);
+    let wet = smoothstep(0.001, 0.016, stocks.w) * smoothstep(0.0005, 0.012, stocks.x);
+    let resolved = 0.85 * wet * smoothstep(0.018, 0.12, age);
+    let diffusion = resolved * (0.14 * stocks.x + 0.30 * stocks.y);
+    if diffusion <= 0. { return vec3(0.); }
+
+    // A sine pulse and another half a cycle later have unit total
+    // variance. Change each field only at zero weight. The integral of
+    // the normalized autocorrelation of a half sine is 4 T / pi^2.
+    let period = 1.6;
+    let time = foam_settings.hold.y / period;
+    let phase = fract(time);
+    let pair = carried_points(point, current, vec2(phase, period));
+    let axis = mat2x2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+    let one = u32(floor(time));
+    let two = one + u32(phase >= 0.5);
+    let a = transpose(axis) * foam_grain(axis * (0.53 * pair.first)
+        + vec2(f32(one & 255u), 23.)).yz;
+    let b = foam_grain(0.86 * pair.second + vec2(-71., f32(two & 255u))).yz;
+    let g = a * sin(3.14159265 * phase) + b * abs(cos(3.14159265 * phase));
+    // D = velocity variance times integral time. Each component of a
+    // smoothstep-filtered unit noise gradient has variance 26 / 175.
+    let correlation = 4. * period / 9.8696044;
+    let scale = sqrt(diffusion * 175. / (26. * correlation));
+    return vec3(vec2(g.y, -g.x) * scale, diffusion);
+}

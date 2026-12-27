@@ -8,7 +8,8 @@
             drift += shore_uprush(level, local, plain);
             let max_shift = select(0.999, 2.0, level == 0u && dt > 0.024);
             let shift = clamp(drift * dt / spacing, vec2(-max_shift), vec2(max_shift));
-            let diffusion = min(0.24, (0.016 + 0.14 * stocks.x + 0.30 * stocks.y) * dt / (spacing * spacing));
+            let unresolved = max(0., 0.14 * stocks.x + 0.30 * stocks.y - eddy.z);
+            let diffusion = min(0.24, (0.016 + unresolved) * dt / (spacing * spacing));
             movement = vec4(shift, diffusion, shore.x);
         } else if level == 0u && stranded_shore(local) {
             // Air and film collapse as the stranded bubbles drain on exposed sand.

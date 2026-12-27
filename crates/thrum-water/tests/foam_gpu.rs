@@ -687,6 +687,36 @@ fn bow_flux(f: &Fixture, hull: thrum_water::foam::Hull) {
 }
 
 #[test]
+fn eddies_redistribute_the_aerated_trail_without_creating_foam() {
+    // At rest and without any hull feeding it, the same patch ages
+    // identically in a slick and in open water. Only its motion differs.
+    let run = |slick| {
+        let mut f = Fixture::new_foam(terrain(|_| -8.0), None, [0.0; 2])?;
+        f.draw(0);
+        f.seed_foam(0, |[x, z]| {
+            if x.abs().max(z.abs()) < 0.75 {
+                [0.10, 0.26, 0.11, slick]
+            } else {
+                [0.; 4]
+            }
+        });
+        for tick in (2..=90).step_by(2) {
+            f.draw(tick);
+        }
+        Some([patch(&f, 0), patch(&f, 1), patch(&f, 2)])
+    };
+    let Some(open) = run(0.) else { return };
+    let wake = run(0.08).expect("same device");
+    for (a, b) in open.iter().zip(wake) {
+        eprintln!("open {a:?}, wake {b:?}");
+        assert!(a.mass > 0.0 && (b.mass / a.mass - 1.).abs() < 0.0002);
+        let shift = (b.centre[0] - a.centre[0]).hypot(b.centre[1] - a.centre[1]);
+        assert!((0.002..0.6).contains(&shift));
+        assert!((0.65..1.35).contains(&(b.width / a.width)));
+    }
+}
+
+#[test]
 fn new_fine_cells_recover_an_older_coarse_wake() {
     let Some(mut fixture) = Fixture::new_foam(terrain(|_| -8.0), None, [0.0; 2]) else {
         return;

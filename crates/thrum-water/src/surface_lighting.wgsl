@@ -57,6 +57,7 @@
     var whitewater=vec4(0.0);
     // Resolved bubble slopes, relative thickness and wet reflection share.
     var grain=vec4(0.0);
+    var plume=vec2(1.);
     if FOAM_ENABLED {
         if SURF_CACHE_ENABLED && input.surf_weight > 0.0 {
             // The power input varies smoothly between the mesh nodes, but
@@ -88,7 +89,7 @@
         }
         let material=vec4(film_rest,max(length(film_dx),length(film_dy)),travel);
         whitewater=foam_surface(input.world,input.rest,material,row,dx,dy,determinant,
-            face, select(0.0, incline, input.surf_weight > 0.0), folded, distant,&grain);
+            face, select(0.0, incline, input.surf_weight > 0.0), folded, distant,&grain,&plume);
         if PLUNGING_SURF && input.surf_weight > 0.0 {
             // The transported stock rides on the free surface. A lip may
             // overhang a completely aerated patch without carrying its foam.
@@ -101,9 +102,11 @@
             whitewater = vec4(whitewater.x * contact, film, whitewater.zw);
         }
         covariance*=1.0-0.65*whitewater.w;
-        // The long-lived slick damps incoming ripples. Only the part
-        // still holding entrained air also carries overturning short waves.
-        let power=(1.-exp(-AIR_OPACITY*whitewater.x))*smoothstep(0.004,0.05,whitewater.w);
+        // Slicks damp incoming ripples. A steep rising front and the
+        // aerated part of the trail both excite shorter waves locally.
+        let front=smoothstep(0.01,0.07,wake.x) * smoothstep(0.10,0.45,wake.w)
+            * smoothstep(0.06,0.24,length(wake.yz));
+        let power=max(front, (1.-exp(-AIR_OPACITY*whitewater.x))*smoothstep(0.004,0.05,whitewater.w));
         if power>0. && !use_sheet_normal {
             // Count unresolved crests by the projected area of a
             // pixel. Its longest side erases glints across the short
@@ -119,7 +122,7 @@
     let variance=max(0.0,covariance.x+covariance.z);
     let n=frame * normalize(vec3(-slope.x,1.0,-slope.y));
     let v=normalize(view.camera_xyz_time.xyz-input.world);
-    let foam_below = 1.0 - (1.0 - whitewater.y) * (1.0 - bubble_return(AIR_OPACITY * whitewater.x));
+    let foam_below = 1.0 - (1.0 - whitewater.y) * (1.0 - plume.x * bubble_return(AIR_OPACITY * whitewater.x * plume.y));
     let under = water_underside(input, n, v, variance, foam_below);
     if under.a == 1.0 {
         return Output(under, screen_motion, 1.0);
@@ -140,6 +143,34 @@
     var sunlight=incident_beam;
     var foam_beam=incident_beam;
     var incident=sky_light+incident_beam*max(l.y,0.0);
+    var interaction_compression = 0.;
+    // Linearise the transmitted direction per vertical metre about
+    // still water. Its divergence is the rate of beam expansion.
+    // Along the sun azimuth the slope response grows as sec^2 of
+    // the transmitted angle. Stop at one optical depth in green.
+    if !hollow_surface && !use_sheet_normal && (wake.x != 0. || any(wake_slope != vec2(0.))) {
+        let area = dx.x*dy.y - dx.y*dy.x;
+        if abs(area) > 1e-10 {
+            if wake.x > 0. {
+                // In h = A cos(kx), -h times its curvature is the
+                // squared wave steepness on a crest.
+                let laplace = (wake_dx.x*dy.y - wake_dx.y*dy.x + dx.x*wake_dy.y - dx.y*wake_dy.x) / area;
+                interaction_compression = sqrt(clamp(-wake.x * laplace, 0., 0.25));
+            }
+            if l.y > 0. {
+                let eta = 1. / 1.333;
+                let transmitted = sqrt(1. - eta*eta * dot(l.xz,l.xz));
+                let tangent = (eta / transmitted) * l.xz;
+                let ux = wake_dx + tangent * dot(tangent, wake_dx);
+                let uy = wake_dy + tangent * dot(tangent, wake_dy);
+                let divergence = (ux.x*dy.y - ux.y*dy.x + dx.x*uy.y - dx.y*uy.x) / area;
+                let path = 1. / max(0.055, column_loss(max(0.1, v.y)).y);
+                let gain = 1. - tanh((1. - eta*l.y/transmitted) * divergence * path);
+                let projected = max(0., l.y - dot(wake_slope, l.xz));
+                incident = sky_light + incident_beam * projected * gain;
+            }
+        }
+    }
     if PLUNGING_SURF && use_sheet_normal {
         let axis=vec2(water.long_covariance[2].w,water.long_covariance[3].w);
         let window=sky_window(axis,input.rest_tangent_x,input.rest_tangent_z,input.crest_slope);

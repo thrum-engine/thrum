@@ -262,6 +262,12 @@ because it blinks with the crest and leaves nothing behind.
 - A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
   from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
   fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.
+- While a slick holds air, some of the fine grid's lateral diffusion resolves into counter-rotating currents.
+  The same velocity carries the pattern and the entrained air past the hull. A dilute cloud occupies only part of
+  a patch. Compute scattering in the denser part first, then average the light over the whole patch.
+- A wake displaces the surface vertically. On a positive crest, its height times the negative Laplacian gives
+  squared steepness for a sinusoid. This drives the crest light even when the wind spectrum is flat. The change
+  in refracted beam area with depth also changes the direct light returned by the water below the wake.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.
 - **A tick with no hull posted gives no hull foam.** The game posts its contacts every tick.
 

@@ -2167,7 +2167,7 @@ fn foam_shader(
         include_str!("foam/noise.wgsl").to_owned() + agitate + "const FOAM_ENABLED: bool = false;
          fn opposing_foam(_p:vec3<f32>, _level:f32)->vec3<f32> {return vec3(0.);}
          fn foam_surface(_p: vec3<f32>, _rest: vec2<f32>, _material:vec4<f32>, _r: SurfaceRow, _dx: vec2<f32>, _dy: vec2<f32>, _d: f32,
-             _face: f32, _incline: f32, _folded: bool, _distant: f32, _grain:ptr<function,vec4<f32>>) -> vec4<f32> { return vec4(0.0); }"
+             _face: f32, _incline: f32, _folded: bool, _distant: f32, _grain:ptr<function,vec4<f32>>, _plume:ptr<function,vec2<f32>>) -> vec4<f32> { return vec4(0.0); }"
     }
 }
 

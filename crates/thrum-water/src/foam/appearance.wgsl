@@ -209,7 +209,7 @@ fn opposing_foam(p:vec3<f32>,level:f32)->vec3<f32> {
 }
 
 fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: SurfaceRow, dx: vec2<f32>, dy: vec2<f32>, jacobian: f32,
-    face: f32, incline: f32, folded: bool, distant: f32, grain:ptr<function,vec4<f32>>) -> vec4<f32> {
+    face: f32, incline: f32, folded: bool, distant: f32, grain:ptr<function,vec4<f32>>, plume:ptr<function,vec2<f32>>) -> vec4<f32> {
     let footprint = max(length(dx), length(dy));
     let shape = water.crest_now;
     let support = select(crest_weight(rest, row.level - row.bed, row.gains.x, shape), 0.0, SURF_CACHE_ENABLED);
@@ -308,11 +308,13 @@ fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: Surf
     var air = clamp(stocks.x, 0., 1.);
     var wake = 0.;
     var wet = 0.;
-    if !SURF_CACHE_ENABLED && row.track.w == 0. && pattern_side() <= 1u {
+    if !SURF_CACHE_ENABLED && row.track.w == 0. {
         wet = smoothstep(0.002, 0.021, sample.stocks.w);
         if wet > 0. {
             let flow = row.current + wake_velocity(point.xz, 0.);
-            wake = wake_lace(point.xz, sample.stocks, flow, row.current, footprint, grain);
+            let carried = wake_reading(sample.stocks, point.xz, flow, row.current, footprint);
+            *plume = wake_plume(air, carried, footprint, wet);
+            wake = wake_lace(carried, sample.stocks, footprint, grain);
             if wet == 1. {
                 return vec4(air, wake, fresh_share(sample.stocks), stocks.w);
             }

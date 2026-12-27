@@ -40,11 +40,9 @@ fn wake_patch(p: vec2<f32>, area: f32, footprint: f32, grain: ptr<function, vec4
          - gaussian_lower_tail((-half_width - fine) * gain);
 }
 
-fn wake_lace(point: vec2<f32>, stocks: vec4<f32>, current: vec2<f32>, ambient: vec2<f32>, footprint: f32,
-             grain: ptr<function, vec4<f32>>) -> f32 {
-    let area = clamp(stocks.y + stocks.z, 0., 1.);
-    if area <= 0.0001 { return area; }
-    var drift = current + 0.027 * foam_settings.time_wind.zw;
+fn wake_reading(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, ambient: vec2<f32>, footprint: f32) -> Carriage {
+    let eddy = wake_mixing(point, stocks, ambient);
+    var drift = current + 0.027 * foam_settings.time_wind.zw + eddy.xy;
     for (var i = 0u; i < foam_settings.banks.z; i++) {
         let hull = foam_settings.hulls[i];
         if hull.extent_rate.w <= 0. && !hull_driven(hull) { continue; }
@@ -67,10 +65,53 @@ fn wake_lace(point: vec2<f32>, stocks: vec4<f32>, current: vec2<f32>, ambient: v
     let other = cycle + u32(fract(time) >= 0.5);
     let p = reading.first + foam_renewal(cycle, 11.);
     let q = reading.second + foam_renewal(other, 32.);
+    return Carriage(p, q, reading.weight);
+}
+
+// The volume of air is per square metre. Patchy air at the same
+// mean volume returns less light than a uniform cloud because optical
+// depth saturates. Evaluate the dense part, then average the radiance.
+fn plume_coverage(p: vec2<f32>, weights: vec4<f32>, threshold: f32, gain: f32) -> f32 {
+    let a = foam_noise(p * 0.53);
+    let b = foam_noise(vec2(0.8*p.x+0.6*p.y, 0.8*p.y-0.6*p.x) * 1.53 + 1.2*a);
+    let c = foam_noise(p * 4.7 + vec2(b,a));
+    let d = foam_noise(p * 13.9 + vec2(c,b));
+    let signal = (sqrt(12.) * 35. / 26.) * dot(vec4(a,b,c,d)-0.5, weights);
+    return gaussian_lower_tail((threshold - signal) * gain);
+}
+
+fn wake_plume(air: f32, carried: Carriage, footprint: f32, wet: f32) -> vec2<f32> {
+    // At low concentrations assume five percent air inside a clump.
+    // Randomly overlapping clumps merge. At full stock they must
+    // fill the cell, so no dense column exceeds a unit of stock.
+    let clump = 0.05 * AIR_SCALE / AIR_COLUMN;
+    let area = mix(1., max(air, 1. - exp(-air / clump)), wet);
+    if area >= 0.999 || air <= 0. { return vec2(1.); }
+    let threshold = film_quantile(area);
+    let span = footprint * vec4(0.53, 1.53, 4.7, 13.9);
+    let weights = sqrt(0.20) * inverseSqrt(vec4(1.) + (7. / 13.) * span * span);
+    let gain = inverseSqrt(1. - dot(weights, weights));
+    let a = plume_coverage(carried.first, weights, threshold, gain);
+    let b = plume_coverage(carried.second, weights, threshold, gain);
+    return vec2(mix(b, a, carried.weight), 1. / area);
+}
+
+fn wake_lace(reading: Carriage, stocks: vec4<f32>, footprint: f32,
+             grain: ptr<function, vec4<f32>>) -> f32 {
+    let area = clamp(stocks.y + stocks.z, 0., 1.);
+    if area <= 0.0001 { return area; }
+    if pattern_side() > 1u {
+        // In the ranked image, the projected areas of individual
+        // bubbles can overlap. Count each covered point only once.
+        let film = 1. - exp(-area);
+        let cover = vec4(stocks.x, stocks.yz * (film / area), stocks.w);
+        return mix(ranked_cover(cover, reading.second, footprint),
+            ranked_cover(cover, reading.first, footprint), reading.weight);
+    }
     var a = vec4(0.);
     var b = vec4(0.);
-    let first = wake_patch(p, area, footprint, &a);
-    let second = wake_patch(q, area, footprint, &b);
+    let first = wake_patch(reading.first, area, footprint, &a);
+    let second = wake_patch(reading.second, area, footprint, &b);
     *grain = mix(b, a, reading.weight);
     return mix(second, first, reading.weight);
 }

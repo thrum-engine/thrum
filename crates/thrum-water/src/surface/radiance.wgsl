@@ -14,14 +14,14 @@
         // at the bed or an intervening solid when the layer is shallow.
         let depth = select(64. * AIR_SCALE, max(0., paths.edge_depth), OPTICS_ENABLED);
         let filling = 1. - exp(-depth / (2. * AIR_SCALE));
-        let tau = AIR_OPACITY * whitewater.x * filling * (2. - filling);
+        let tau = AIR_OPACITY * whitewater.x * plume.y * filling * (2. - filling);
         // For a thin sheet the mean scattering depth approaches half
         // its thickness. In a long column it approaches one scale height.
         // In dense plumes most returning light comes from shallower paths.
         let mean = AIR_SCALE * filling / (1. + tau);
         let loss = exp(-column_loss(downward) * mean);
         let cloud = incident * loss / 3.14159265;
-        transmitted = mix(transmitted, cloud, bubble_return(tau));
+        transmitted = mix(transmitted, cloud, plume.x * bubble_return(tau));
     }
     light+=(1.0-fresnel)*transmitted;
     // Height in RMS-wave units and horizontal compression locate the thin
@@ -36,6 +36,7 @@
         // the shallow crest's broad in-scatter at grazing light.
         crest += 0.42 * low_sun * smoothstep(0.0003, 0.003, wake.x);
     }
+    crest = max(crest, 1. - exp(-interaction_compression));
     // Compression is dimensionless. A centimetre of chop over a
     // sheltered reach may be many wind-wave standard deviations high,
     // yet only a short segment of the viewing ray traverses that crest.
