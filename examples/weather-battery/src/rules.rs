@@ -10,8 +10,10 @@ pub const TREES: Layer = Layer::new("trees");
 /// Parameterized scene covering all nine weather battery modes and close-up POIs.
 #[derive(Scene)]
 pub struct Battery {
-    /// Scenario index `0..=8`:
-    /// 0=Clear, 1=Overcast, 2=WindSand, 3=FogMist, 4=Rain, 5=Thunderstorm, 6=Snow, 7=FreezeMelt, 8=Transitions.
+    /// Scenario index `0..=13`:
+    /// 0=Clear, 1=Overcast, 2=WindSand, 3=FogMist, 4=Rain, 5=Thunderstorm, 6=Snow, 7=FreezeMelt,
+    /// 8=Transitions, 9=CloudTransit, 10=IndoorCloudLight, 11=NightThunderstorm,
+    /// 12=GoldenSunbreakRain, 13=SnowAlbedoLight.
     pub mode: u32,
     /// Camera angle: `0` = holistic wide view, `1` = POI A close-up, `2` = POI B close-up.
     pub view: u32,
@@ -70,6 +72,14 @@ pub struct Lamp {
 /// The glowing glass bulb mesh paired with a street or porch [`Lamp`].
 #[derive(Component)]
 pub struct LampBulb;
+
+/// Warm indoor tungsten table lamp inside the windowed weather cabin (on at night, off by day).
+#[derive(Component)]
+pub struct CabinLamp;
+
+/// The glowing shade mesh paired with [`CabinLamp`].
+#[derive(Component)]
+pub struct CabinLampBulb;
 
 /// A leaf or wooden marker drifting on the river that freezes solid in lake/river ice.
 #[derive(Component)]
@@ -240,6 +250,47 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
                 .snow_cover(0.32)
                 .wetness(0.92),
         },
+        // Mode 9: Sun through fast-moving broken cumulus clouds (cloud-shadow transit over valley & wet/dry materials).
+        9 => Weather::cloudy()
+            .cover(0.46)
+            .wind(vec3(11, 0, 5))
+            .wetness(if place.phase >= 1 { 0.78 } else { 0.35 }),
+        // Mode 10: Indoors inside windowed cabin under moving clouds (`phase 0`) vs steady overcast (`phase 1`).
+        10 => match place.phase {
+            0 => Weather::cloudy().cover(0.42).wind(vec3(10, 0, 5)),
+            _ => Weather::overcast().cover(0.94).wind(vec3(5, 0, 2)),
+        },
+        // Mode 11: Nocturnal thunderstorm & lightning illuminating pitch-dark night (outdoors & through cabin windows).
+        11 => Weather::thunderstorm()
+            .lightning(0)
+            .rain(36)
+            .fog(0.16)
+            .wind(vec3(15, 0, 5))
+            .wetness(0.96),
+        // Mode 12: Golden-hour low-sun sunbreak cutting under dark storm clouds onto rain-soaked materials.
+        12 => Weather::cloudy()
+            .cover(0.72)
+            .rain(6)
+            .fog(0.20)
+            .wind(vec3(7, 0, 2))
+            .wetness(0.94),
+        // Mode 13: Snow albedo bounce & winter light (`phase 0` low-sun blue shadows + snow ceiling bounce;
+        // `phase 1` overcast snow flat-light whiteout).
+        13 => match place.phase {
+            0 => Weather::fair()
+                .cover(0.14)
+                .temperature(-8)
+                .wind(vec3(4, 0, 1))
+                .snow_cover(0.94)
+                .ice(0.65),
+            _ => Weather::overcast()
+                .cover(0.96)
+                .snow(6)
+                .temperature(-6)
+                .wind(vec3(5, 0, 2))
+                .snow_cover(0.96)
+                .ice(0.70),
+        },
         _ => Weather::clear(),
     };
 }
@@ -263,6 +314,61 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
             weather.strike_lightning(vec3(-6, 0, 32));
         } else if gone == seconds(2.60) {
             weather.strike_lightning(vec3(9, 0, 34));
+        }
+        return;
+    }
+    if place.mode == 11 {
+        // Nocturnal thunderstorm: start in deep night darkness so pre-strike night baseline reads
+        // clearly, then fire deterministic in-frustum bolts visible both outdoors and straight
+        // through the windowed cabin's south picture window.
+        if place.view == 2 {
+            if gone == seconds(0.85) {
+                weather.strike_lightning(vec3(-3, 0, 14));
+            } else if gone == seconds(2.05) {
+                weather.strike_lightning(vec3(4, 0, 24));
+            }
+        } else if gone == seconds(0.75) {
+            weather.strike_lightning(vec3(3, 0, 34));
+        } else if gone == seconds(1.90) {
+            weather.strike_lightning(vec3(-5, 0, 30));
+        } else if gone == seconds(2.85) {
+            weather.strike_lightning(vec3(8, 0, 32));
+        }
+        return;
+    }
+    if (place.mode == 9 || (place.mode == 10 && place.phase == 0)) && place.animate {
+        // Drive a realistic passing cumulus bank across the Sun over 6 seconds: bright sunbreak
+        // (0.0-1.6 s) -> dense passing cloud shadow (1.6-4.2 s) -> bright sunbreak recovery (4.2-6.5 s).
+        let t = gone.num();
+        if t < num(1.6) {
+            // Hold open sunlit break at start so direct beam & warm shadows establish cleanly.
+        } else if t < num(4.2) {
+            weather.turn_to(
+                Weather::overcast()
+                    .cover(0.92)
+                    .wind(vec3(11, 0, 5))
+                    .wetness(if place.mode == 9 && place.phase >= 1 {
+                        0.78
+                    } else if place.mode == 9 {
+                        0.35
+                    } else {
+                        0.0
+                    }),
+                seconds(2.2),
+            );
+        } else {
+            weather.turn_to(
+                Weather::fair().cover(0.32).wind(vec3(11, 0, 5)).wetness(
+                    if place.mode == 9 && place.phase >= 1 {
+                        0.78
+                    } else if place.mode == 9 {
+                        0.35
+                    } else {
+                        0.0
+                    },
+                ),
+                seconds(2.0),
+            );
         }
         return;
     }
@@ -498,14 +604,17 @@ pub fn build(mut level: LevelMut3d<'_>) {
     );
 
     place_boulders(&mut level);
+    build_windowed_cabin(&mut level, stone, board, beam, roof_slate, steel);
 
-    // Planted woods framing the valley while leaving clear sightlines over yard, river, and lake.
+    // Planted woods framing the valley while leaving clear sightlines over yard, river, lake,
+    // and the windowed observatory cabin's south/west views.
     level.plant(
         oak()
             .apart(11)
             .keep_clear((-2, 4), 16)
             .keep_clear((6, 34), 24)
             .keep_clear((12, -20), 10)
+            .keep_clear((0, -21), 12)
             .solid(0.35, TREES),
     );
     // Strategic foreground trees along the western hill for dramatic fog sun-shaft silhouettes.
@@ -531,6 +640,120 @@ pub fn build(mut level: LevelMut3d<'_>) {
             );
         }
     }
+}
+
+/// Build an enclosed windowed weather observatory cabin at `(0.2, y, -20.75)` behind the
+/// holistic valley camera (`z = -14`) so existing outdoor views `0..=8` stay untouched while
+/// Modes `10..=13` inspect true indoor window daylight, moving cloud shadows, ceiling snow-albedo
+/// bounce, golden-hour sunbeams, and nocturnal lightning shafts streaming through mullioned windows.
+fn build_windowed_cabin(
+    level: &mut LevelMut3d<'_>,
+    stone: Material,
+    board: Material,
+    beam: Material,
+    roof_slate: Material,
+    steel: Material,
+) {
+    fn put(level: &mut LevelMut3d<'_>, size: [f32; 3], at: [f32; 3], material: Material) {
+        let [x, y, z] = size.map(num);
+        level.add(
+            Model::cuboid(x, y, z).material(material),
+            vec3(num(at[0]), num(at[1]), num(at[2])),
+            GROUND,
+        );
+    }
+
+    let plaster = Material::matte(Color::hex(0xe2_ddd3)).roughness(0.90);
+    let clay = Material::matte(Color::hex(0xec_e8e0)).roughness(0.92);
+    let brass = Material::metal(Color::hex(0xd6_b474)).roughness(0.18);
+    let glaze = Material::matte(Color::hex(0x20_2832)).roughness(0.14);
+    let canvas = Material::matte(Color::hex(0xd8_d4cb)).roughness(0.94);
+
+    // Solid stone foundation plinth seated deep into the terrain (zero under-floor light leaks)
+    // and warm oak plank floor (top surface y = 1.50).
+    put(level, [6.8, 0.88, 5.9], [0.2, 0.94, -20.75], stone);
+    put(level, [6.4, 0.12, 5.5], [0.2, 1.44, -20.75], board);
+
+    // Thick light-plaster ceiling slab (underside y = 4.20) + pitched dark slate overhanging roof.
+    put(level, [6.68, 0.24, 5.78], [0.2, 4.32, -20.75], plaster);
+    let cabin_roof = Transform3d::at(num(0.2), num(4.62), num(-20.75)).turned_x(Angle::degrees(-5));
+    level.add(
+        Model::cuboid(7.8, 0.14, 6.8).material(roof_slate),
+        cabin_roof,
+        GROUND,
+    );
+
+    // Solid north (z = -23.5) and east (x = +3.4) plaster walls (`0.28 m` thick, zero light leaks).
+    put(level, [6.68, 2.74, 0.28], [0.2, 2.86, -23.5], plaster);
+    put(level, [0.28, 2.74, 5.78], [3.4, 2.86, -20.75], plaster);
+
+    // South picture-window wall (z = -18.0): opening x in [-1.6, +2.0], y in [2.15, 3.75].
+    put(level, [6.68, 0.66, 0.28], [0.2, 1.83, -18.0], plaster);
+    put(level, [6.68, 0.48, 0.28], [0.2, 3.99, -18.0], plaster);
+    put(level, [1.54, 1.62, 0.28], [-2.37, 2.95, -18.0], plaster);
+    put(level, [1.54, 1.62, 0.28], [2.77, 2.95, -18.0], plaster);
+    // South window timber sill, head, jambs, two vertical mullions, and horizontal transom.
+    put(level, [3.76, 0.08, 0.38], [0.2, 2.15, -18.0], beam);
+    put(level, [3.76, 0.08, 0.34], [0.2, 3.75, -18.0], beam);
+    put(level, [0.09, 1.64, 0.34], [-1.60, 2.95, -18.0], beam);
+    put(level, [0.09, 1.64, 0.34], [2.00, 2.95, -18.0], beam);
+    for mx in [-0.40_f32, 0.80] {
+        put(level, [0.07, 1.60, 0.14], [mx, 2.95, -18.0], beam);
+    }
+    put(level, [3.62, 0.07, 0.14], [0.2, 3.22, -18.0], beam);
+
+    // West tall-window wall (x = -3.0): opening z in [-22.0, -19.2], y in [2.15, 3.75].
+    put(level, [0.28, 0.66, 5.78], [-3.0, 1.83, -20.75], plaster);
+    put(level, [0.28, 0.48, 5.78], [-3.0, 3.99, -20.75], plaster);
+    put(level, [0.28, 1.62, 1.64], [-3.0, 2.95, -22.82], plaster);
+    put(level, [0.28, 1.62, 1.34], [-3.0, 2.95, -18.53], plaster);
+    // West window timber sill, head, jambs, vertical center mullion, and horizontal transom.
+    put(level, [0.38, 0.08, 2.96], [-3.0, 2.15, -20.6], beam);
+    put(level, [0.34, 0.08, 2.96], [-3.0, 3.75, -20.6], beam);
+    put(level, [0.34, 1.64, 0.09], [-3.0, 2.95, -22.0], beam);
+    put(level, [0.34, 1.64, 0.09], [-3.0, 2.95, -19.2], beam);
+    put(level, [0.14, 1.60, 0.07], [-3.0, 2.95, -20.6], beam);
+    put(level, [0.14, 0.07, 2.82], [-3.0, 3.22, -20.6], beam);
+
+    // Oak worktable near the south/west windows (top y = 2.28) with calibrated material probes.
+    put(level, [1.85, 0.08, 0.92], [0.15, 2.24, -19.65], board);
+    for (lx, lz) in [
+        (-0.68, -20.02),
+        (0.98, -20.02),
+        (-0.68, -19.28),
+        (0.98, -19.28),
+    ] {
+        put(level, [0.08, 0.72, 0.08], [lx, 1.86, lz], beam);
+    }
+    // Matte plaster diffuse probe, brushed brass specular probe, and dark glazed ceramic vase.
+    level.add(
+        Model::sphere(0.16).material(clay),
+        vec3(num(-0.32), num(2.44), num(-19.62)),
+        GROUND,
+    );
+    level.add(
+        Model::sphere(0.15).material(brass),
+        vec3(num(0.24), num(2.43), num(-19.58)),
+        GROUND,
+    );
+    level.add(
+        Model::cylinder(0.10, 0.34).standing().material(glaze),
+        vec3(num(0.72), num(2.28), num(-19.72)),
+        GROUND,
+    );
+
+    // Timber sideboard & framed neutral-tone canvas on the east plaster wall (catches direct
+    // low-sun window streaks, indirect sky bounce, and snow-albedo bounce).
+    put(level, [0.56, 0.72, 1.95], [2.92, 1.86, -20.9], beam);
+    put(level, [0.05, 0.95, 1.35], [3.23, 2.95, -20.65], beam);
+    put(level, [0.04, 0.84, 1.24], [3.21, 2.95, -20.65], canvas);
+
+    // Table lamp stand on the sideboard for nocturnal storm indoor lighting (`CabinLamp` light).
+    level.add(
+        Model::cylinder(0.09, 0.24).standing().material(steel),
+        vec3(num(2.86), num(2.22), num(-21.55)),
+        GROUND,
+    );
 }
 
 /// Place three craggy multi-faceted alpine granite outcrops along the western meadow and slope
@@ -792,6 +1015,19 @@ pub fn light(mut entities: Entities<'_>) {
             Lamp { is_porch: false },
         ));
     }
+    // Cozy warm tungsten table lamp inside the windowed cabin (off in daytime Modes 10/13 so pure
+    // natural window daylight & bounce read uncontaminated; on during Mode 11 night storm).
+    let tungsten = Color::hex(0xff_b05c);
+    entities.spawn((
+        Transform3d::at(num(2.86), num(2.58), num(-21.55)),
+        Model::cylinder(0.14, 0.22).material(Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)),
+        CabinLampBulb,
+    ));
+    entities.spawn((
+        Transform3d::at(num(2.42), num(2.68), num(-21.55)),
+        Light3d::point(tungsten, 9).lumens(950),
+        CabinLamp,
+    ));
 }
 
 /// Populate standing figures (sheltered vs exposed), articulated windsock, and river leaves.
