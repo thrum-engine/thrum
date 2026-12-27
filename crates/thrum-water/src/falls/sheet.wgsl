@@ -44,11 +44,14 @@ fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: ve
     let seed = vec2(velocity_along.w * 23.71, discharge.z);
     let mist = discharge.z < FALL_CONTACT_DROPS;
     let rock = across_fraction.y < -1.1;
+    // The short dense splash folds back on itself. Smaller droplets
+    // retain more of the incident speed above this turbulent layer.
+    let crown = !rock && !mist && discharge.z < 4.0 * FALL_CONTACT_DROPS;
     let normal = select(vec3(0.0, 1.0, 0.0), contact.xyz, rock);
     let speed = max(0.01, -dot(velocity_along.xyz, normal));
     let thickness = 1.0 - exp(-64.0 * discharge.w);
     let entrained = smoothstep(0.50, 5.2, speed) * sqrt(thickness);
-    let fraction = mix(0.14, 0.61, noise_hash(seed + vec2(7.0))) * (0.50 + 0.50 * entrained);
+    let fraction = mix(0.12, select(0.64, 0.36, crown), noise_hash(seed + vec2(7.0))) * (0.50 + 0.50 * entrained);
     // A parcel launched at v lands after 2v/g. Quantise the return
     // period to close the loop without resetting the particle field.
     let airtime = clamp(2.0 * speed * fraction / 9.81, 0.10, 0.98);
@@ -64,12 +67,12 @@ fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: ve
     let across = vec3(axis.x, 0.0, axis.y);
     let face = vec3(-axis.y, 0.0, axis.x);
     let outward = select(-face, face, dot(face, velocity_along.xyz) >= 0.0);
-    let source = world_time.xyz + select(outward * mix(0.04, 0.17, kick), 0.018 * normal, rock);
+    let source = world_time.xyz + select(outward * mix(0.013, 0.12, kick), 0.018 * normal, rock);
     let foam = fall_foam(source.xz);
     let drag = select(0.55, 2.7, mist);
     let jet = velocity_along.xyz + speed * normal;
     var ejection = (outward * mix(0.07, 0.27, kick) + across * (random - 0.5) * 0.31)
-        * min(10.0, speed);
+        * min(10.0, speed) * select(1.0, 0.52, crown);
     if rock {
         ejection = 0.52 * jet + speed * (0.32 * normal + 0.23 * outward + (random - 0.5) * across);
         ejection.y = 0.0;
@@ -84,15 +87,16 @@ fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: ve
     let up = cross(right, eye);
     let index = u32(across_fraction.w);
     let corner = vec2(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
-    let radius = select(mix(0.022, 0.074, random), mix(0.17, 0.40, random) * (0.65 + phase), mist)
-        * mix(0.34, 1.0, entrained) * select(1.0, 0.57, rock);
-    let point = centre + radius * (right * corner.x + up * corner.y * select(1.7, 1.05, mist));
+    let size = select(mix(0.014, 0.044, random), mix(0.066, 0.18, random) * (0.72 + 0.29 * phase), crown);
+    let radius = select(size, mix(0.12, 0.25, random) * (0.74 + phase), mist)
+        * mix(0.25, 1.0, entrained) * select(1.0, 0.57, rock);
+    let point = centre + radius * (right * corner.x + up * corner.y * select(1.7, 1.05, mist || crown));
     let world = vec4(point, phase);
     let last = spray_offset(max(0.0, t - fall_frame.clock.y), lifetime, ejection, drag);
     let last_height = select(clamp(wake_at(source.xz, -fall_frame.clock.y).x, -0.42, 0.42), 0.0, rock);
     let motion = offset - last + vec3(0.0, pool_height - last_height, 0.0);
     return SheetVertex(view.view_proj * vec4(point, 1.0), world, velocity_along,
-        vec4(random, kick, entrained, select(0.0, 1.0, mist)),
+        vec4(random, kick, entrained * select(1.0, thickness, crown), select(select(0.0, 2.0, crown), 1.0, mist)),
         vec4(corner.x, -1.0, corner.y, phase), 0.0, vec3(0.0), foam, motion, 0.0);
 }
 
@@ -175,9 +179,11 @@ fn splash_shade(input: SheetVertex) -> FallOutput {
     let foam_gain = 0.80 + 0.20 * smoothstep(0.04, 0.50, input.foam.x + input.foam.y);
     let cloud = 0.56 * mist + 0.44 * scatter;
     let beads = smoothstep(0.55, 0.79, cloud) * 0.96;
-    let spray = 0.33 * smoothstep(0.09, 0.76, cloud);
+    let spray = 0.13 * smoothstep(0.10, 0.81, cloud);
+    let turning = smoothstep(0.33, 0.68, cloud) * (0.46 + 0.38 * scatter);
+    let density = select(mix(beads, spray, input.discharge.w), turning, input.discharge.w > 1.5);
     var alpha = input.discharge.z * support * alive * foam_gain
-        * mix(beads, spray, input.discharge.w) * receiving_fade(input, 0.12);
+        * density * receiving_fade(input, 0.064);
     if input.across_fraction.y < -1.5 {
         let d = dot(corner,corner) + 0.75 * (cloud - 0.5);
         let rim = 1.0 - smoothstep(0.0, 0.94, d);
@@ -252,8 +258,13 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     let rivulet = max(0.0, -turbulence + wave * 0.5);
     let gaps = 1.0 - smoothstep(0.55, 1.02, rivulet);
     let edge = 1.0 - smoothstep(0.22, 1.0, input.edge + turbulence * 0.27);
+    // Each arriving parcel turns over at a different height as it
+    // meets the aerated cushion. Leave room for the returning spray.
+    let plunge = (1.0 - exp(-31.0 * thickness)) * smoothstep(1.0, 6.0, -input.velocity_along.y);
+    let boil = max(0.0, 0.34 + 0.52 * turbulence + 0.45 * sweep + 0.33 * grain);
+    let cushion = 0.55 * plunge * boil;
     let foot = select(1.0 - smoothstep(0.92, 1.0, fraction),
-        smoothstep(-0.09, 0.18 + 0.16 * wave, input.receiving.y), input.receiving.z > 0.5);
+        smoothstep(-0.065 + 0.32 * cushion, 0.10 + cushion, input.receiving.y), input.receiving.z > 0.5);
     let cover = taper * wet * edge * foot * mix(1.0, gaps, smoothstep(0.12, 0.55, air));
     let entrained = smoothstep(-0.05, 0.30, fraction + 0.093 * sweep)
         * (1.0 - exp(-max(0.0, 1.5 * air + (0.56 + air) * turbulence + 0.11)));

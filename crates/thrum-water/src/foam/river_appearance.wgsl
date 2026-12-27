@@ -21,9 +21,9 @@ fn river_foam_grain(point: vec2<f32>, direction: vec2<f32>, fine: vec2<f32>) -> 
     return vec4(thread,cluster_field,pores,bubbles);
 }
 
-fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, track: vec4<f32>, footprint: f32) -> f32 {
+fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool) -> vec4<f32> {
     let cover = clamp(stocks.y + 0.16 * stocks.z, 0.0, 1.0);
-    if cover < 0.0001 { return 0.0; }
+    if cover < 0.0001 { return vec4(0.0, 1.0, 0.0, 0.0); }
 
     // Phase is continuous across the chart but varies from one part of a
     // trail to another. A reading changes its seed only at zero weight.
@@ -48,6 +48,36 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
     // Blending finished strands instead makes both sets turn translucent.
     let weights = vec2(reading.weight, 1.0 - reading.weight);
     let noise = 0.5 + (mix(b, a, reading.weight) - 0.5) * inverseSqrt(dot(weights, weights));
+    if plunge {
+        // A plunge folds foam into winding rafts with open water
+        // between. Compare coverage with a rank on moving material,
+        // keeping finer grains only while a pixel still resolves them.
+        let u = reading.first + foam_renewal(cycle, 11.0);
+        let v = reading.second + foam_renewal(other, 32.0);
+        let swirl = mix(foam_noise(1.39*v), foam_noise(1.39*u), reading.weight) - 0.5;
+        let eddy = swirl * inverseSqrt(dot(weights, weights));
+        let threshold = 1.0 - exp(-0.74 * (stocks.y + 0.20 * stocks.z));
+        let cells = dot(noise.xyz - 0.5, vec3(0.39, 0.57, 0.36 * fine.x)) + 0.65 * eddy;
+        let rim = abs(noise.x + 0.41 * (noise.z - 0.5) * fine.x - 0.49);
+        let edge = 1.0 - smoothstep(0.0, 0.068, rim);
+        let rank = 4.65 * cells + 0.62 * fine.y * (noise.w - 0.5);
+        let band = max(0.28, 1.4 * smoothstep(0.015, 0.12, footprint));
+        let folded = gaussian_lower_tail((film_quantile(threshold) - rank) / band);
+        let patches = folded * mix(0.32, 0.82, noise.z);
+        let raft = patches + (1.0 - patches) * edge * threshold;
+        // Bubbles rise in turbulent pockets. Concentrate the same
+        // area-mean stock into a fraction of each cell, then use its
+        // local optical depth. Keep the homogenised column at distance.
+        let packed = clamp(0.15 + 3.4 * stocks.x, 0.11, 0.93);
+        let small = (noise.zw - 0.5) * fine;
+        let gather = 2.34 * (noise.y - 0.5) + 2.3 * (noise.x - 0.5) + 1.4 * eddy
+            + dot(small, vec2(3.21, 1.80));
+        let cloud = gaussian_lower_tail((film_quantile(packed) - gather) / (0.25 + 0.5 * band));
+        let density = 0.24 + 0.76 * cloud / packed;
+        let distant = smoothstep(0.033,0.17,footprint);
+        let slope = 0.69 * small + 0.33 * (noise.xy - 0.5);
+        return mix(vec4(raft, density, slope), vec4(threshold * 0.76, 1.0, 0.0, 0.0), distant);
+    }
     let amount = sqrt(cover);
     let edges = noise.x + dot(noise.zw-0.5, fine*vec2(0.33,0.19));
     let width = 0.032 + 0.119*amount;
@@ -62,5 +92,5 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
     let resolved = amount * threads * groups * packing;
     let average = 0.22 * cover;
     let antialias = smoothstep(0.038,0.19,footprint);
-    return mix(resolved,average,antialias)*smoothstep(0.014,0.063,cover);
+    return vec4(mix(resolved,average,antialias)*smoothstep(0.014,0.063,cover), 1.0, 0.0, 0.0);
 }

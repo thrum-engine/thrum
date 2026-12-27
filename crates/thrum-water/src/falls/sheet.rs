@@ -19,8 +19,9 @@ pub(super) use contact::{Bends, route};
 pub(in crate::falls) const ROWS: usize = 32;
 pub(crate) const PASS: &str = "waterfall sheet";
 const TRANSLUCENCY: &str = "waterfall translucency";
-const SPLASHES_PER_SEGMENT: usize = 24;
 const COLUMNS: usize = 12;
+const SPLASHES_PER_COLUMN: usize = 8;
+const SPLASHES_PER_SEGMENT: usize = COLUMNS * SPLASHES_PER_COLUMN;
 const SPLASHES_PER_HIT: usize = 9;
 const PARCELS: u32 = 256;
 const FLIGHTS_PER_SEGMENT: usize = COLUMNS * super::runoff::FLIGHTS;
@@ -166,7 +167,7 @@ impl Sheet {
             "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst PARCELS: u32 = {}u;\nfn fall_cloud(point: vec3<f32>) -> f32 {{ return {cloud}; }}\n{}\n{stocks}\n{}\n{}",
             crate::VIEW_RECORDS,
             thrum_sea_model::LOOP_SECONDS,
-            SPLASHES_PER_SEGMENT / 2,
+            COLUMNS,
             falls.profile.sheet.tear,
             PARCELS,
             Interaction::sample_source(3, 1, 2, interaction.is_some()),
@@ -707,12 +708,14 @@ fn splash(vertices: &mut Vec<Vertex>, foot: &[Vertex; COLUMNS + 1]) {
     for drop in 0..SPLASHES_PER_SEGMENT {
         let i = drop % COLUMNS;
         let mut vertex = foot[i];
-        let f = if drop < COLUMNS { 0.25 } else { 0.75 };
+        let f = ((drop / COLUMNS) as f32 + 0.5) / SPLASHES_PER_COLUMN as f32;
         // A split must not shed spray into the gap between landings.
         if let Some([a, b]) = contact::split(foot[i], foot[i + 1]) {
-            vertex = if drop < COLUMNS { foot[i] } else { foot[i + 1] };
-            let edge = if drop < COLUMNS { a } else { b };
-            vertex = section_vertex([vertex, vertex, edge], 0.75);
+            vertex = if f < 0.5 {
+                section_vertex([foot[i], foot[i], a], 0.5 + f)
+            } else {
+                section_vertex([b, foot[i + 1], foot[i + 1]], f - 0.5)
+            };
         } else {
             let blend = |a, b| Vec4::from_array(a).lerp(Vec4::from_array(b), f).to_array();
             let other = foot[i + 1];

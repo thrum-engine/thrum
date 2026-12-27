@@ -92,9 +92,6 @@ fn water_optical_paths(
         outgoing = reflect_layer(scene, reflect_layer(body, sky, fresnel), fresnel);
     }
 
-    if FALL_OPTICS && falls != 0u && mirror < 0 {
-        outgoing = resolve_level_fall(outgoing, world, v, n, reach, falls, fresnel, reflected);
-    }
     var mirror_coverage = 0.0;
     if mirror >= 0 {
         let light = mirror_light(mirror, world, n, covariance, depth, 0.25);

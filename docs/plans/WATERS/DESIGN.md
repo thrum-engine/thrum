@@ -258,7 +258,8 @@ and does not use the particle system.
 discharge per metre of lip divided by speed. Coverage breaks up locally below the profile's tear thickness. The patterns
 travel by time since departure, stretching as the water accelerates. The pool's current level sets the foot of the fall.
 Only the unsteady part of the push makes waves. Plunge power is spread over the receiving cells before the air and film
-shares are converted to their separate stocks.
+shares are converted to their separate stocks. The surface groups the film and submerged bubbles into moving patches.
+The bubbles change the light transmitted by the water. Reflection still follows the local wave normal.
 
 A game can give `Water::set_fall_obstacles` the triangles of static ledges in world metres. A tree built once answers
 sweeps of the stored flight at 13 stations across each segment. At a hit the stream loses normal momentum, runs along the
@@ -269,8 +270,8 @@ surface film dry on fixed ticks.
 
 The mesh changes when the gauge, receiving level or path spacing changes. A sheet has 12 cells across a segment and at most
 35 along it. Separate paths open a gap. The four longest flights after contact on each path shed parcels drawn from the
-flight's discharge and duration. Shorter hops stay in the film. Including spray, the capacity per segment is 2,664 records
-of 80 bytes in free fall and 5,880 with obstacles. A steady fall uploads just 32 bytes of time and wind each frame. Depth and
+flight's discharge and duration. Shorter hops stay in the film. Including spray, the capacity per segment is 3,096 records
+of 80 bytes in free fall and 6,312 with obstacles. A steady fall uploads just 32 bytes of time and wind each frame. Depth and
 colour use the same departures. All the spray is drawn without particle readback.
 
 ### Optics

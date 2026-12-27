@@ -6,8 +6,10 @@ fn sheet_noise(point: vec2<f32>, span: f32, frequency: vec2<f32>, offset: vec2<f
     let tile = floor(p);
     let f = fract(p);
     let w = f * f * (3.0 - 2.0 * f);
-    let a = tile.y - floor(tile.y / period) * period;
-    let b = a + 1.0 - floor((a + 1.0) / period) * period;
+    // Divide at the cell centre. A reciprocal rounded down by the
+    // device must still wrap the first cell back to zero.
+    let a = tile.y - floor((tile.y + 0.5) / period) * period;
+    let b = select(a + 1.0, 0.0, a + 1.0 >= period);
     return mix(
         mix(noise_hash(vec2(tile.x, a)), noise_hash(vec2(tile.x + 1.0, a)), w.x),
         mix(noise_hash(vec2(tile.x, b)), noise_hash(vec2(tile.x + 1.0, b)), w.x),

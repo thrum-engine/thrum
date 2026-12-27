@@ -319,7 +319,7 @@ fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: Surf
     }
     // Extinction and the angular response use one column amount.
     // Openings in the surface film leave submerged bubbles in place.
-    let air = clamp(stocks.x, 0., 1.);
+    var air = clamp(stocks.x, 0., 1.);
     var wake = 0.;
     var wet = 0.;
     if !SURF_CACHE_ENABLED && row.track.w == 0. && pattern_side() <= 1u {
