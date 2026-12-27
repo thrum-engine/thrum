@@ -1,5 +1,6 @@
 // A scene ray can see through the part of a registered body that fades.
 fn registered_source(hit: GatherHit) -> bool {
+    if !hit.registered || !FALL_OPTICS || optics.shaft_extent.z == 0u { return hit.registered; }
     let count = u32(optics.reach_slope_scene.w);
     for (var index = 0u; index < count; index++) {
         let source = optics.sources[index];
@@ -65,19 +66,25 @@ fn trace(
         {
             return near_texel;
         }
-        let hit = gather_at(uv);
-        if hit.distance == 0.0 {
-            previous = t;
-            clear = true;
-            continue;
-        }
+        var hit = gather_probe(uv);
         let delta = length(p - view.camera_xyz_time.xyz) - hit.distance;
-        if !registered && side == 0.0 && registered_source(hit) {
+        // A ray in front of opaque depth has not reached a candidate.
+        // Only a hull rising through the surface also checks the nearest
+        // air-side texel. Delay reconstruction and source lookup until then.
+        if hit.distance == 0.0 || (delta < 0.0 && !air_body) {
             previous = t;
             clear = true;
             continue;
         }
-        let eligible = trace_source(hit, origin, body, registered, side);
+        hit.point = gather_point(hit.pixel, hit.distance);
+        let scene = !registered && side == 0.0;
+        if scene && registered_source(hit) {
+            previous = t;
+            clear = true;
+            continue;
+        }
+        var eligible = hit.point.y > origin.y - 0.04;
+        if !scene { eligible = trace_source(hit, origin, body, registered, side); }
         if low_scene && eligible && delta >= 0.0 {
             let occ_along = dot(hit.point - origin, ray);
             if occ_along > 0.02 && occ_along <= interval.y && delta < low_occ_delta {

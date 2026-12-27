@@ -40,9 +40,14 @@ fn optics_mask(pixel: vec2<u32>) -> u32 {
 }
 
 fn optics_source(pixel: vec2<u32>) -> bool {
+    // The full scene mirror and the underwater lens each gather every
+    // pixel. Skip the tile address on all rays in those frames.
+    if optics.reach_slope_scene.z != 0.0 || (optics.mask[0].x & GATHER_UNDER) != 0u {
+        return true;
+    }
     let mask = optics_mask(pixel);
     if (mask & GATHER_SOURCE) == 0u { return false; }
-    if (mask & (GATHER_SHALLOW | GATHER_UNDER)) != 0u || optics.reach_slope_scene.z != 0.0 {
+    if (mask & GATHER_SHALLOW) != 0u {
         return true;
     }
     if all(pixel >= optics.film_sources.xy) && all(pixel < optics.film_sources.zw) {
@@ -58,6 +63,17 @@ fn optics_source(pixel: vec2<u32>) -> bool {
 
 fn optics_uv(pixel: vec2<u32>) -> vec2<f32> {
     return (vec2<f32>(pixel) + 0.5) * view_aux.viewport_inv_viewport.zw;
+}
+
+fn gather_point(pixel: vec2<u32>, distance: f32) -> vec3<f32> {
+    let near_point = optics_unproject(optics_uv(pixel), 1.0);
+    let camera = view.camera_xyz_time.xyz;
+    let direction = normalize(near_point.xyz - camera * near_point.w);
+    return camera + direction * distance;
+}
+
+fn in_box(point: vec3<f32>, body: OpticsBody) -> bool {
+    return all(point >= body.low.xyz - 0.025) && all(point <= body.high.xyz + 0.025);
 }
 
 fn optics_unproject(uv: vec2<f32>, depth: f32) -> vec4<f32> {

@@ -38,32 +38,38 @@ struct GatherHit {
     distance: f32,
     pixel: vec2<u32>,
     edge: f32,
+    registered: bool,
 }
 
 fn empty_hit() -> GatherHit {
-    return GatherHit(vec3(0.0), 0.0, vec2(0u), 0.0);
+    return GatherHit(vec3(0.0), 0.0, vec2(0u), 0.0, false);
 }
 
-fn gather_depth(pixel: vec2<u32>) -> f32 {
+fn gather_range(pixel: vec2<u32>) -> f32 {
     if !optics_source(pixel) { return 0.0; }
     return textureLoad(gathered_distance, pixel, 0).x;
 }
 
-fn gather_point(pixel: vec2<u32>, distance: f32) -> vec3<f32> {
-    let near_point = optics_unproject(optics_uv(pixel), 1.0);
-    let camera = view.camera_xyz_time.xyz;
-    let direction = normalize(near_point.xyz - camera * near_point.w);
-    return camera + direction * distance;
+fn gather_depth(pixel: vec2<u32>) -> f32 {
+    return abs(gather_range(pixel));
+}
+
+fn gather_probe(uv: vec2<f32>) -> GatherHit {
+    if any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) { return empty_hit(); }
+    let pixel = vec2<u32>(uv * view_aux.viewport_inv_viewport.xy);
+    let distance = gather_range(pixel);
+    if distance == 0.0 { return empty_hit(); }
+    let sides = min(uv, 1.0 - uv);
+    let edge = smoothstep(0.0, 0.05, min(sides.x, sides.y));
+    return GatherHit(vec3(0.0), abs(distance), pixel, edge, distance < 0.);
 }
 
 fn gather_at(uv: vec2<f32>) -> GatherHit {
-    if any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) { return empty_hit(); }
-    let pixel = vec2<u32>(uv * view_aux.viewport_inv_viewport.xy);
-    let distance = gather_depth(pixel);
-    if distance <= 0.0 { return empty_hit(); }
-    let sides = min(uv, 1.0 - uv);
-    let edge = smoothstep(0.0, 0.05, min(sides.x, sides.y));
-    return GatherHit(gather_point(pixel, distance), distance, pixel, edge);
+    var hit = gather_probe(uv);
+    if hit.distance > 0. {
+        hit.point = gather_point(hit.pixel, hit.distance);
+    }
+    return hit;
 }
 
 fn hit_light(hit: GatherHit) -> vec3<f32> {
@@ -85,8 +91,4 @@ fn box_interval(origin: vec3<f32>, ray: vec3<f32>, body: OpticsBody, range: vec2
         }
     }
     return result;
-}
-
-fn in_box(point: vec3<f32>, body: OpticsBody) -> bool {
-    return all(point >= body.low.xyz - 0.025) && all(point <= body.high.xyz + 0.025);
 }

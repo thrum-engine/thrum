@@ -10,6 +10,23 @@ struct OpaqueRay {
     distance: f32,
 }
 
+
+// Classify a copied opaque point once. The sign of its positive distance
+// records membership of any body. The radiance lattice may be coarser,
+// so film coverage still has to be checked at the final hit.
+fn signed_range(pixel: vec2<u32>, distance: f32) -> f32 {
+    if distance == 0. { return 0.; }
+    let count = u32(optics.reach_slope_scene.w);
+    for (var index = 0u; index < count; index++) {
+        let source = optics.sources[index];
+        if all(pixel >= source.xy) && all(pixel < source.zw)
+            && in_box(gather_point(pixel, distance), optics.bodies[index]) {
+            return -distance;
+        }
+    }
+    return distance;
+}
+
 fn opaque_ray(pixel: vec2<u32>) -> OpaqueRay {
     let depth = textureLoad(opaque_depth, pixel, 0);
     var result = OpaqueRay(pixel, depth, vec3(0.0), 0.0);
@@ -24,7 +41,7 @@ fn opaque_ray(pixel: vec2<u32>) -> OpaqueRay {
     }
     // Both targets already reserve the full extent. Keep distance on the
     // opaque pixel lattice even when we shade a quarter as many colours.
-    textureStore(captured_distance, pixel, vec4(result.distance, 0.0, 0.0, 0.0));
+    textureStore(captured_distance, pixel, vec4(signed_range(pixel, result.distance), 0.0, 0.0, 0.0));
     return result;
 }
 
