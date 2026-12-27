@@ -183,15 +183,23 @@ fn a_wet_deck_joint_keeps_an_unbroken_highlight() {
 // hatch and the rail. Integrate across the full pixel footprint as the
 // centre crosses rows. Sampling just one lip strobes along the wet line.
 fn caulk_highlight(dry: &[u8], storm: &[u8]) {
-    let mut gain = [0_i32; 117];
-    for (offset, g) in gain.iter_mut().enumerate() {
+    // Heave and trim move the whole joint by a few rows. Locate it by
+    // contrast against the two planks, keeping one offset for the full
+    // line so a discontinuity cannot be hidden by following it.
+    const COLUMNS: usize = 117;
+    let difference = |offset: usize, intercept: usize| {
         let x = 696 + offset;
-        let y = (557 * 40 + 28 - 7 * offset) / 40;
-        for row in y - 2..=y + 2 {
-            let at = 4 * (row * 1920 + x) + 1;
-            *g += i32::from(storm[at]) - i32::from(dry[at]);
-        }
-    }
+        let y = (intercept * 40 + 28 - 7 * offset) / 40;
+        let at = 4 * (y * 1920 + x) + 1;
+        i32::from(storm[at]) - i32::from(dry[at])
+    };
+    let line = |y| (0..COLUMNS).map(|i| difference(i, y)).sum::<i32>();
+    let centre = (550..=564).max_by_key(|&y| line(y)).unwrap();
+    let contrast = line(centre) - (line(centre - 4) + line(centre + 4)) / 2;
+    assert!(contrast > 1170, "missing caulk highlight ({contrast})");
+    let gain: [i32; COLUMNS] = std::array::from_fn(|i| {
+        (centre - 2..=centre + 2).map(|y| difference(i, y)).sum()
+    });
     let lit = gain.iter().filter(|&&v| v > 10).count();
     let total = gain.iter().sum::<i32>();
     let ripple = gain
