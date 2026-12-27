@@ -3,6 +3,10 @@
 use super::{BodyMotion, Vector, WaterLoad, along, cross, dot, offset};
 use crate::{GRAVITY, Surface, WaterError};
 use std::f64::consts::PI;
+mod heave;
+use heave::Heave;
+mod solid;
+pub use solid::TranslatingSolid;
 
 /// What ended a free-surface crossing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,6 +63,7 @@ struct Crossing<'a> {
     water: Surface,
     mass: f64,
     first: EntryPoint,
+    heave: Heave,
 }
 
 impl Crossing<'_> {
@@ -84,7 +89,43 @@ impl Crossing<'_> {
         for &face in self.faces {
             load.add_face(motion, face, [0.; 2], &water);
         }
+        self.heave.react(
+            &mut load,
+            self.mass,
+            point.velocity[1] - water.sample.velocity[1],
+        );
         load
+    }
+
+    fn bounded(
+        &self,
+        from: EntryPoint,
+        base: f64,
+        span: f64,
+        load: &WaterLoad,
+    ) -> Result<(f64, (EntryPoint, EntryLoad)), WaterError> {
+        // A broad face on a light object can shed its momentum in
+        // much less than a shell crossing. Bound each kick, including
+        // the predictor, by the incident speed before accepting it.
+        let flow = offset(from.velocity, self.water.sample.velocity);
+        let budget = 0.01 * (dot(flow, flow) + 0.001 * GRAVITY * span);
+        let mut step = base;
+        let mut next;
+        loop {
+            next = self.advance(from, step, load);
+            let kick = offset(next.0.velocity, from.velocity);
+            let predictor = dot(load.force, load.force) * (step / self.mass).powi(2);
+            if dot(kick, kick) <= budget && predictor <= budget && next.1.loss.is_finite() {
+                return Ok((step, next));
+            }
+            step *= 0.5;
+            if !step.is_normal() || step <= base * 1e-8 {
+                return Err(WaterError::new(
+                    "entry",
+                    "pressure exceeds the resolved entry range",
+                ));
+            }
+        }
     }
 
     fn advance(&self, start: EntryPoint, step: f64, prior: &WaterLoad) -> (EntryPoint, EntryLoad) {
@@ -148,6 +189,17 @@ impl WaterEntry {
         mass: f64,
         water: &Surface,
     ) -> Result<Self, WaterError> {
+        Self::solve(faces, place, velocity, mass, water, None)
+    }
+
+    fn solve(
+        faces: &[[Vector; 3]],
+        place: [f64; 2],
+        velocity: Vector,
+        mass: f64,
+        water: &Surface,
+        limits: Option<(f64, f64)>,
+    ) -> Result<Self, WaterError> {
         let sample = water.sample;
         let [sx, sz] = sample.slope;
         let inward = |v: Vector| sample.height_dt + sx * v[0] + sz * v[2] - v[1];
@@ -193,9 +245,10 @@ impl WaterEntry {
         if !radius.is_normal() {
             return Err(WaterError::new("entry", "expected positive projected area"));
         }
+        let (height, floor) = limits.unwrap_or((sample.height - bottom, f64::NEG_INFINITY));
         let first = EntryPoint {
             time: 0.,
-            centre: [place[0], sample.height - bottom, place[1]],
+            centre: [place[0], height, place[1]],
             velocity,
         };
         let scene = Crossing {
@@ -203,6 +256,7 @@ impl WaterEntry {
             water: *water,
             mass,
             first,
+            heave: Heave::default(),
         };
         let mut entry = Self {
             first,
@@ -223,46 +277,30 @@ impl WaterEntry {
         for _ in 0..96 {
             let from = entry.last();
             let load = scene.load(from);
-            // A broad face on a light object can shed its momentum in
-            // much less than a shell crossing. Bound each kick, including
-            // the predictor, by the incident speed before accepting it.
-            let flow = offset(from.velocity, sample.velocity);
-            let budget = 0.01 * (dot(flow, flow) + 0.001 * GRAVITY * span);
-            let mut step = base;
-            let mut next;
-            loop {
-                next = scene.advance(from, step, &load);
-                let kick = offset(next.0.velocity, from.velocity);
-                let predictor = dot(load.force, load.force) * (step / mass).powi(2);
-                if dot(kick, kick) <= budget && predictor <= budget && next.1.loss.is_finite() {
-                    break;
-                }
-                step *= 0.5;
-                if !step.is_normal() || step <= base * 1e-8 {
-                    return Err(WaterError::new(
-                        "entry",
-                        "pressure exceeds the resolved entry range",
-                    ));
-                }
-            }
+            let (step, mut next) = scene.bounded(from, base, span, &load)?;
             let depth = scene.height(next.0);
             let exit = depth <= bottom;
             let submerged = depth >= top;
-            if exit || submerged {
+            if exit || submerged || next.0.centre[1] <= floor {
                 let mut low = 0.0_f64;
                 let mut high = step;
                 for _ in 0..28 {
                     let t = low.midpoint(high);
                     let probe = scene.advance(from, t, &load);
                     let h = scene.height(probe.0);
-                    if (exit && h <= bottom) || (submerged && h >= top) {
+                    if (exit && h <= bottom)
+                        || (submerged && h >= top)
+                        || probe.0.centre[1] <= floor
+                    {
                         next = probe;
                         high = t;
                     } else {
                         low = t;
                     }
                 }
-                entry.end = if exit {
+                entry.end = if next.0.centre[1] <= floor {
+                    EntryEnd::Wet
+                } else if exit {
                     EntryEnd::Clear
                 } else {
                     EntryEnd::Submerged

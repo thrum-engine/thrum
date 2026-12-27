@@ -2,7 +2,7 @@
 //! The caller owns the solid and its integration. There is no contact cache.
 mod entry;
 use crate::{GRAVITY, Surface, WATER_DENSITY};
-pub use entry::{EntryEnd, EntryLoad, EntryPoint, WaterEntry};
+pub use entry::{EntryEnd, EntryLoad, EntryPoint, TranslatingSolid, WaterEntry};
 use std::array::from_fn;
 
 type Vector = [f64; 3];
@@ -33,6 +33,11 @@ pub struct WaterLoad {
     pub dissipation: f64,
     /// Submerged area in square metres.
     pub wet_area: f64,
+    // Closing a clipped shell with a horizontal plane gives minus the
+    // signed vertical area of the wet faces. The underside moment is
+    // also used for the free heave approximation.
+    waterplane: f64,
+    vertical_area: f64,
     weight: f64,
     mean: [f64; 3],
     spread: [f64; 3],
@@ -159,6 +164,8 @@ impl WaterLoad {
             return;
         }
         self.wet_area += area;
+        self.waterplane -= area * normal[1];
+        self.vertical_area += area * normal[1].min(0.).powi(2);
         // The symmetric three-point rule integrates linear hydrostatic
         // pressure and its quadratic first moment exactly. It also sees
         // rotation about a stationary centroid.

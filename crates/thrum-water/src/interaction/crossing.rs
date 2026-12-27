@@ -1,7 +1,7 @@
 //! Return a solved entry to the wave field. Collapse pressure samples from
 //! the same tick by matching spatial and temporal moments. The GPU already
 //! projects elliptical Gaussians and advances each at its own age.
-use super::{Collision, Kick, Mailbox};
+use super::{BodyPressure, Collision, Kick, Mailbox};
 use std::f64::consts::PI;
 use thrum_water_model::{EntryEnd, EntryLoad, GRAVITY, Impulse, WATER_DENSITY, WaterEntry};
 
@@ -50,19 +50,52 @@ impl Load {
         self.weight += weight;
     }
 
+    fn ellipse(&self, core: f64) -> (f64, [f64; 2]) {
+        let [xx, xz, zz] = self.spread.map(|s| s / self.weight);
+        let heading = 0.5 * (2. * xz).atan2(xx - zz);
+        let delta = 0.5 * (xx - zz).hypot(2. * xz);
+        let half = xx.midpoint(zz);
+        (
+            heading,
+            [half + delta, half - delta].map(|v| (v.max(0.) + core * core).sqrt()),
+        )
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the wave projection uses GPU metres"
     )]
     fn footprint(&self, core: f64) -> Footprint {
-        let [xx, xz, zz] = self.spread.map(|s| s / self.weight);
-        let (s, c) = (0.5 * (2. * xz).atan2(xx - zz)).sin_cos();
-        let delta = 0.5 * (xx - zz).hypot(2. * xz);
-        let half = xx.midpoint(zz);
+        let (heading, width) = self.ellipse(core);
+        let (s, c) = heading.sin_cos();
         Footprint {
             axis: [c as f32, s as f32],
-            width: [half + delta, half - delta].map(|v| (v.max(0.) + core * core).sqrt() as f32),
+            width: width.map(|v| v as f32),
         }
+    }
+}
+
+impl BodyPressure {
+    /// Continuing support from a free solid. Include alongside the
+    /// other reactions for this tick. Brief entries are posted separately
+    /// with [`Mailbox::post_entry`]. Fully submerged forces stay underwater.
+    #[must_use]
+    pub fn from_solid(id: u32, solid: &thrum_water_model::TranslatingSolid) -> Option<Self> {
+        let mut load = Load::default();
+        for &piece in solid.surface_loads() {
+            load.add(piece);
+        }
+        if load.weight == 0. {
+            return None;
+        }
+        let (heading, footprint) = load.ellipse(solid.radius());
+        Some(Self {
+            id,
+            place: load.place,
+            heading,
+            footprint,
+            force: load.impulse[1] / solid.at(1.).time,
+        })
     }
 }
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::immersion::dot;
 
-fn shell([a, b, c]: Vector, tilt: f64) -> Vec<[Vector; 3]> {
+pub(super) fn shell([a, b, c]: Vector, tilt: f64) -> Vec<[Vector; 3]> {
     let mut faces = Vec::new();
     let (s, k) = tilt.sin_cos();
     for axis in 0..3 {
