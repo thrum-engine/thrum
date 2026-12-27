@@ -173,6 +173,8 @@ impl Sheet {
             Interaction::sample_source(3, 1, 2, interaction.is_some()),
             include_str!("../foam/noise.wgsl"),
             concat!(
+                include_str!("../fresnel.wgsl"),
+                include_str!("../surface/glitter.wgsl"),
                 include_str!("pattern.wgsl"),
                 "\n",
                 include_str!("sheet.wgsl"),
@@ -304,7 +306,7 @@ impl Sheet {
         falls: &Falls,
         map: &Map,
         (now, previous): (f64, f64),
-        wind: [f32; 2],
+        (wind, solar_radius): ([f32; 2], f32),
         reset: bool,
     ) {
         let spacing = falls.quality.knobs()[0].value;
@@ -372,7 +374,7 @@ impl Sheet {
                         (now - previous).max(0.0) as f32
                     },
                     f32::from(reset),
-                    0.0,
+                    solar_radius,
                 ],
                 wind: [wind[0], 0.0, wind[1], 0.0],
             }),

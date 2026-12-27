@@ -286,7 +286,7 @@ surface film dry on fixed ticks.
 The mesh changes when the gauge, receiving level or path spacing changes. A sheet has 12 cells across a segment and at most
 35 along it. Separate paths open a gap. The four longest flights after contact on each path shed parcels drawn from the
 flight's discharge and duration. Shorter hops stay in the film. Including spray, the capacity per segment is 3,096 records
-of 80 bytes in free fall and 6,312 with obstacles. A steady fall uploads just 32 bytes of time and wind each frame. Depth and
+of 80 bytes in free fall and 6,312 with obstacles. A steady fall uploads 32 bytes for time, wind and solar radius. Depth and
 colour use the same departures. All the spray is drawn without particle readback.
 
 ### Optics
@@ -295,6 +295,9 @@ One equation covers water of any depth. Its settings are coefficients per metre 
 
 - **The air, the water and the exposure are each applied once.** The gather takes the air back out of the stored colour
   before water uses it (`optics/gather.wgsl`).
+- **A shallow stream still has a surface.** Short waves respond to velocity head over the bed. The wet fraction at the
+  waterline uses the projected depth change. The first return from diffuse river gravel is scaled by the squared index ratio
+  on exit. The film rolling off a ledge keeps the reflected light separate from attenuation and shares the stream's solar disc.
 - **Reflections are layers with weights, never switches.** Bodies, scene trace, mirror view and sky fade into each other at
   their limits (`optics/surface_paths.wgsl`). Special cases there have each made a new seam.
 - **Where scenery shows through, water thickness comes from the drawn depth**, not the map's bed, so a hull or rock is as

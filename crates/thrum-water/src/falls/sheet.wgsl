@@ -270,16 +270,21 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
         * (1.0 - exp(-max(0.0, 1.5 * air + (0.56 + air) * turbulence + 0.11)));
     let aeration = mix(0.36, 1.0, smoothstep(0.003, 0.020, thickness)) * clamp(entrained * (0.91 + 0.27 * drift + 0.18 * wave)
         * (1.0 - 0.36 * (1.0 - smoothstep(0.27, 1.0, ratio)) * turn), 0.0, 1.0);
-    let optical_depth = chord * 12.0;
+    // The rolling approach still rests on submerged ground. Only as
+    // the sheet leaves the lip does it present a second free surface
+    // and begin to scatter strongly against the air behind it.
+    let free = smoothstep(-0.14, 0.23, fraction + 0.065 * sweep);
+    let optical_depth = chord * mix(1.05, 12.0, free);
     let density = 1.0 - exp(-optical_depth - 2.7 * aeration);
     // Hand off to volume parcels as the film leaves its support.
     let attached = 1.0 - smoothstep(0.018, 0.22 + 0.19 * parcel + 0.068 * wave, input.discharge.z);
-    let opacity = cover * density * attached;
-    let core = opacity > 0.52 && fraction > -0.71;
-    if opacity < 0.008 || (solid && !core) { discard; }
-    let alpha = opacity * strand_clearance(input, mix(0.035, 0.008, input.on_rock), core);
-    if alpha < 0.008 { discard; }
-    if solid { return FallOutput(vec4(0.0, 0.0, 0.0, alpha), vec2(0.0), 0.0); }
+    let coverage = cover * attached;
+    let core = coverage * density > 0.52 && fraction > -0.71;
+    if coverage < 0.008 || (solid && !core) { discard; }
+    let width = mix(0.004, mix(0.035, 0.008, input.on_rock), free);
+    let area = coverage * strand_clearance(input, width, core);
+    if area < 0.008 { discard; }
+    if solid { return FallOutput(vec4(0.0, 0.0, 0.0, area * density), vec2(0.0), 0.0); }
 
     let across = vec3(input.across_fraction.x, 0.0, input.across_fraction.z);
     let velocity = input.velocity_along.xyz;
@@ -295,9 +300,21 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
         * (1.0 - smoothstep(0.003, 0.011, aa));
     let slope = across * (0.31 * ripple + 0.39 * capillary + 0.34 * parcel + 0.32 * wave - 0.18 * drift + 0.54 * fine + 1.2 * bevel)
         + tangent * (0.21 * sweep - 0.16 * wave + 0.31 * fine + 0.38 * ripple - 0.41 * capillary);
-    let face = normalize(select(-normal, normal, dot(normal, look) >= 0.0) + slope);
+    // A rough bed excites capillary waves across the flow as well
+    // as along it. Retain their metre scale as the current speeds up.
+    var rough = vec3(0.0);
+    if free < 1.0 {
+        let q = vec2(u, input.world_time.w * input.discharge.x);
+        let short = sheet_noise(vec2(q.x + 0.28 * q.y, birth), FALL_LOOP,
+            vec2(15.71, 19.3), vec2(16.7, 0.47));
+        let shear = foam_grain(q * 7.6 + vec2(4.3,1.2) + 0.53 * short).yz;
+        let speed = smoothstep(0.13, 1.21, input.discharge.x);
+        rough = (0.26 + 0.21 * speed + 0.21 * wave) * (across * shear.x + tangent * shear.y)
+            * (1.0 - free) * (1.0 - smoothstep(0.046, 0.16, pixel.x));
+    }
+    let face = normalize(select(-normal, normal, dot(normal, look) >= 0.0) + slope + rough);
     let nv = clamp(dot(face, look), 0.0, 1.0);
-    let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+    let fresnel = water_fresnel(nv);
     let reflected = environment_reflection(reflect(-look, face), 0.156 + 0.29 * local, nv).radiance;
     let sun = environment_sun_direction();
     let direct = sun_irradiance(point) * fall_cloud(point);
@@ -305,11 +322,31 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     let lit = (diffuse + direct * max(0.0, sun.y)) / 3.14159265;
     let curtain = lit * vec3(0.008, 0.088, 0.105) * (0.65 + 0.62 * turbulence);
     let polish = 1.0 - 0.78 * local;
-    let glint = pow(max(dot(reflect(-sun, face), look), 0.0), 272.0) * 0.32 * direct * polish;
-    let clear = mix(curtain, reflected, fresnel) + glint;
+    var glint = pow(max(dot(reflect(-sun, face), look), 0.0), 272.0) * 0.32 * direct * polish;
+    if free < 1.0 && face.y > 0.0 {
+        // The last part of the stream and the approach share the sun
+        // disc and slope distribution. Roll the highlight onto the
+        // steeper sheet as it leaves the shelf.
+        let unresolved = 0.003 + 0.010 * smoothstep(0.003, 0.063, pixel.x);
+        let moments = vec3(unresolved, 0.0, unresolved);
+        let glitter = solar_glitter(-face.xz / max(face.y, 0.1), moments, look, sun, fall_frame.clock.w);
+        glint = mix(min(48.0, glitter) * direct, glint, free);
+    }
+    // Fresnel acts on the interface even when a very short path
+    // absorbs almost nothing. Return straight alpha after composing
+    // reflection, body colour and the transmitted background separately.
+    let reflection = fresnel * (1.0 - aeration);
+    let through = (1.0 - reflection) * (1.0 - density);
+    let coupling = mix(1.0 / (1.333 * 1.333), 1.0, free);
+    let bed = mix(coupling, 1.0, input.on_rock);
+    let extinction = 1.0 - bed * through;
+    let alpha = area * extinction;
+    if alpha < 0.008 { discard; }
     let bubbles = lit * vec3(0.74, 0.91, 0.93)
         * (0.75 + 0.28 * max(0.0, dot(face, sun)) + 0.38 * turbulence + 0.36 * fine + 0.26 * ripple + 0.26 * capillary);
-    let radiance = mix(clear, bubbles, aeration);
+    let body = mix(curtain, bubbles, aeration);
+    let radiance = (reflection * reflected + (1.0 - reflection) * density * body
+        + glint * (1.0 - aeration)) / extinction;
     let fog = environment_aerial(point, input.clip.xy * view_aux.viewport_inv_viewport.zw);
     let colour = (radiance * fog.transmission + fog.scatter) * environment_storage_scale();
     let motion = velocity * fall_frame.clock.y + input.motion + vec3(0.0, input.receiving.x, 0.0);

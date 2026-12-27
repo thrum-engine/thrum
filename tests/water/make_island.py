@@ -110,7 +110,7 @@ def channel_island_height(x, z):
     return ground + dry * ridge
 
 
-def river_height(x, z):
+def valley_height(x, z):
     """A spring valley entering the lake from the north."""
     ground = channel_height(x, z)
     centre = 180 + 1.1 * sin((z + 32) / 8)
@@ -140,6 +140,22 @@ def river_height(x, z):
     width = 1 - smoothstep((side - 12) / 33)
     ends = smoothstep((z + 132) / 18) * (1 - smoothstep((z + 20) / 11))
     return ground + ends * width * (floor + bank + rock + headwall - ground)
+
+
+def river_height(x, z):
+    """Match the approach to the lip to the water map's last two samples."""
+    raw = valley_height(x, z)
+    if -30.0 <= z <= -27.0 and abs(x - 180) < 10:
+        # The map samples the last metre-wide triangles at z=-27.5.
+        # Between that sample and -30 a rounded crest hid a shallow
+        # stream behind 58 mm of rock. Continue the surveyed grade to
+        # -27 so the midpoint stays at the same elevation.
+        upstream = valley_height(x, -30)
+        brink = (valley_height(x, -28) + valley_height(x, -27)) * 0.5
+        grade = upstream + (brink - upstream) * ((z + 30.0) / 2.5)
+        shoulder = smoothstep((abs(x - 180) - 7) / 3)
+        return grade + shoulder * (raw - grade)
+    return raw
 
 
 def append_grid(points, normals, uvs, indices, xs, zs, terrain, pond=False):

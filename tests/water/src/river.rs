@@ -740,6 +740,16 @@ fn selection_game(
 fn river_camera(fall: Option<&FallViews>, view: usize, pan: f32, walk: f32) -> Camera {
     if let Some(fall) = fall {
         let mut camera = fall.cameras[view];
+        if view == 2 && walk > 0.0 {
+            // Trace the stream back across the last rock shelf.
+            let ease = walk * walk * (3.0 - 2.0 * walk);
+            for (p, to) in camera.position.iter_mut().zip(fall.cameras[10].position) {
+                *p += (to - *p) * ease;
+            }
+            for (p, to) in camera.target.iter_mut().zip(fall.cameras[10].target) {
+                *p += (to - *p) * ease;
+            }
+        }
         if view == 9 {
             // Walk along the receiving shore at eye level, turning
             // toward the nearest part of the falling water.

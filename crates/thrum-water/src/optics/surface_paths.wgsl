@@ -198,6 +198,11 @@ fn water_optical_paths(
             descent = mix(descent, moved_down, weight);
         }
         if !body_hit && !hollow_surface {
+            // The gathered riverbed is shaded as dry diffuse ground. For
+            // the first return from submerged grains the escaping radiance
+            // scales as (n_air / n_water)^2, even under a millimetre of
+            // clear water. Fresnel already splits energy at the surface.
+            if river_bed(row) { behind *= 1.0 / (1.333 * 1.333); }
             // Across a wave the incident pixel can see through a crest
             // to dry ground. Ease out the bed and its optical path together
             // as that ray goes level, ending at the gather's 5 mm limit.

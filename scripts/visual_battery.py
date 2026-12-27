@@ -49,6 +49,8 @@ WATER = [
      'Follow an airborne sheet into the plunge pool. Watch spray, aeration and the current below.'),
     ('surge', 'The spring rises', 'player.surge', 9, 1,
      'Watch the rivulets join as discharge rises. Follow the return of the current at the pool and the wet edge.'),
+    ('brink', 'The last reach', 'player.brink', 7, 1,
+     'Rise from the side of the fall. Follow the thinning stream across the bed to the rock shelf.'),
     ('ledge', 'Over the boulders', 'player.ledge', 8, 1,
      'Follow a trickle onto the ledges. Watch the split, spray, and the wet rock as the flow retreats.'),
     ('plume', 'Under the spray', 'player.plume', 7, 1,

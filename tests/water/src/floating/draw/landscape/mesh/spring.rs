@@ -7,7 +7,7 @@ impl Mesh {
     // one cell. Describe the exposed bedding inside that drop. The top
     // stays under the surveyed lip. Its broken edge and the undercut lie
     // upstream of the jets, including the lowest running sample.
-    fn ledge(&mut self) {
+    fn ledge(&mut self, bed: &Bed) {
         const STEPS: usize = 180;
         let section = [
             (-28.0, 14.56),
@@ -42,15 +42,56 @@ impl Mesh {
             let slope = -26.96 + v * 0.39;
             let erosion = (z - slope + heave - 0.13 * fissure).max(0.0);
             let chips = 0.014 * (1.0 + (x * 23.8 - v * 16.3).sin());
-            let tip = Vec3::new(
-                x,
-                y + (0.03 + 0.08 * v.min(1.0)) * (x * 1.35 - v * 0.6).cos() + heave * 0.12,
-                // The cooked land slopes into the plunge pool behind the wall.
-                // Keep recesses above that slope between the two survey rows.
-                slope
-                    + chips
-                    + (0.25 - 0.21 * (v / 2.5).clamp(0.0, 1.0)) * (1.0 - (-erosion * 6.0).exp()),
-            );
+            // The crest across the weir rises at the two shoulders.
+            // Keep the broken shelf below the surveyed flowing bed,
+            // including the centimetre-deep summer approach.
+            let sill = bed
+                .height([f64::from(x), -27.5])
+                .expect("lip inside the spring bed") as f32;
+            let crown = sill.min(14.65);
+            // Resistant blocks stand proud while joints are scoured.
+            // Carry each joint around the edge into the wet wall.
+            let ledges = (0.50
+                + 0.30 * (block * 1.76 + 0.71 * v).cos()
+                + 0.19 * (block * 4.1 + (v * 1.02).sin()).cos())
+                * (1.0 - 0.87 * fissure);
+            let wall = 0.60 * ledges * (1.0 - (v / 2.45).min(1.0));
+            // The lip is halfway from the last high survey row
+            // (-27.5) to the next. The shelf must support the stream
+            // that far. Run the first two rings back into the bed.
+            // Sample the grade on the last span of terrain triangles.
+            // The rock comes through the gravel a few millimetres
+            // below the water, along a broken line across the shelf.
+            let upstream = bed
+                .height([f64::from(x), -30.0])
+                .expect("grade inside the spring bed") as f32;
+            let grade = (sill - upstream) / 2.5;
+            let offset = 0.035 - 0.22 * ledges + 0.61 * heave;
+            let (z, y) = match row {
+                0 => (-28.08 + 0.6 * heave, crown - 0.063),
+                1 => (-27.50 + offset, crown + grade * offset + 0.002),
+                2 => (
+                    -26.28 - 0.30 * (1.0 - ledges) + 0.22 * heave - 0.19 * fissure,
+                    crown - 0.032 + 0.089 * heave - 0.033 * fissure,
+                ),
+                3 => (
+                    -26.59 + 0.34 * ledges + 0.56 * heave - 0.13 * fissure,
+                    crown - 0.115 + 0.25 * heave - 0.13 * ledges,
+                ),
+                _ => (
+                    // Below the undercut the rock must stay outside
+                    // the coarser slope into the receiving pool.
+                    slope
+                        + chips
+                        + wall
+                        + (0.25 - 0.21 * (v / 2.5).clamp(0.0, 1.0))
+                            * (1.0 - (-erosion * 6.0).exp()),
+                    y - 0.22 * wall
+                        + (0.03 + 0.08 * v.min(1.0)) * (x * 1.35 - v * 0.6).cos()
+                        + heave * 0.12,
+                ),
+            };
+            let tip = Vec3::new(x, y, z);
             let colour = Vec3::new(0.094, -0.084, 0.081)
                 * (0.81 + heave - 0.48 * fissure + 0.16 * (block * 6.1 - v).sin());
             (tip, colour)
@@ -98,7 +139,7 @@ impl Mesh {
 
     pub(in super::super) fn spring(bed: &Bed) -> Self {
         let mut mesh = Self::default();
-        mesh.ledge();
+        mesh.ledge(bed);
         let mut seed = Seed(1887);
         // Stack broken ledges into the side walls of the cut. Leave the
         // five surveyed outlets and the plunge pool open to the current.
@@ -147,6 +188,14 @@ impl Mesh {
             [175.54, 12.58, -26.04, 0.76],
             [185.88, 14.05, -26.45, 1.13],
             [185.70, 13.19, -25.54, 1.15],
+            // Outcrops across the face take the first thin streams.
+            // High discharge clears these and lands in the pool.
+            [176.33, 13.34, -26.46, 0.75],
+            [176.67, 13.01, -26.34, 0.79],
+            [177.57, 12.12, -26.08, 0.55],
+            [181.46, 12.98, -26.52, 0.63],
+            [182.13, 12.58, -26.37, 0.71],
+            [182.62, 12.29, -26.15, 0.62],
         ] {
             mesh.stone(bed, &mut talus, Vec3::new(x, y, z), radius);
         }

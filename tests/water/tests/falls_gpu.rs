@@ -233,6 +233,58 @@ fn pixel(point: glam::Vec3, [width, height]: [u32; 2]) -> [usize; 2] {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn thin_stream_reaches_the_brink_over_the_drawn_bed() {
+    use support::{Fixture, island};
+    use thrum_app::sky::Camera;
+    use water_scene::{island::Wind, river};
+
+    let Some(gpu) = thrum_test_support::gpu("spring supply", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    island::with_cooked_island("falls_gpu::thin_stream_reaches_the_brink_over_the_drawn_bed", || {
+        let scratch = thrum_test_support::Scratch::new("spring-head");
+        let run = river::build_fall(Wind::Trade, true, Some(scratch.path())).expect("spring");
+        // Look along the middle reach from the last high survey row back
+        // towards the previous one. The terrain in between is finer.
+        let camera = Camera::look_at([180.0,19.5,-28.76], [180.0,14.4,-28.77], 24.0);
+        let game = run.game.with_presentation_camera(move |_| camera);
+        let mut scene = Fixture::from_game(&gpu, [192, 80], game, run.report);
+        scene.parameters(r#"{"spring.stage":0}"#);
+        scene.warm_cooked_with_clock(|_| 0.0);
+        scene.frame(0.25);
+        let dry = scene.witness();
+        let gravel = scene.host.capture_pixels().expect("bare channel");
+        for (tick,stage) in [(30, 0.25), (45, 0.285), (60, 0.5), (75, 0.25)] {
+            scene.parameters(&format!(r#"{{"spring.stage":{stage}}}"#));
+            scene.frame(f64::from(tick) / 60.0);
+            let surface = scene.witness();
+            let picture = scene.host.capture_pixels().expect("shallow stream");
+            let mut wet = 0;
+            let mut visible = 0;
+            let mut least = 192;
+            for y in 4..76 {
+                let mut across = 0;
+                for x in 6..186 {
+                    let i = y * 192 + x;
+                    if surface[i][1] > dry[i][1] + 1e-6 {
+                        wet += 1;
+                        across += 1;
+                        let difference: u32 = (0..3).map(|c| u32::from(picture[4*i+c].abs_diff(gravel[4*i+c]))).sum();
+                        visible += usize::from(difference >= 6);
+                    }
+                }
+                least = least.min(across);
+            }
+            assert!(least > 100 && wet > 10000,
+                "a dry bar cuts the last reach at {stage}, narrowest {least}, wet {wet}");
+            assert!(visible * 5 >= wet * 4,
+                "the stream still looks like exposed ground at {stage}, visible {visible} of {wet}");
+        }
+    });
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn metal_map_agrees_with_the_model_down_the_rock_below_a_brink() {
     use thrum_fixtures::brink_receiver::{CENTRE, LEVEL, RISE, flanks, points, rock};
     const EPS_METRES: f64 = 0.000_04;

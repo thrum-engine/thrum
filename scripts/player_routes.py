@@ -196,6 +196,10 @@ ROUTES = {
     'player.surge': ('water', 'fall=trade', lambda t: {
         'camera.river': 8, 'spring.stage': path(t, (0, 0.25), (1.5, 0.25), (3.5, 0.5),
                                                 (5, 1), (6.5, 1), (9, 0.5))[0]}),
+    'player.brink': ('water', 'fall=trade', lambda t: {
+        'camera.river': 2, 'camera.river_walk': path(t, (0, 0), (1.5, 0), (5, 1), (7, 1))[0],
+        'spring.stage': path(t, (0, 0.25), (1, 0.25), (2.5, 0.34),
+                              (4.5, 0.5), (5.5, 0.5), (6.7, 0.25), (7, 0.25))[0]}),
     'player.ledge': ('water', 'fall=trade', lambda t: {
         'camera.river': 11, 'camera.river_walk': path(t, (0, 0), (3, 0), (4.5, 1),
                                                      (5, 1), (6.5, 0), (8, 0))[0],

@@ -1663,10 +1663,12 @@ fn surface_pipelines(
     .expect("write footprint variant");
     suffix.push_str(if has_rivers {
         "\nfn footprint_motion(point: vec2<f32>, row: SurfaceRow) -> CascadeMotion { return river_surface_motion(point, row); }\n\
-        fn footprint_has_joins(row: SurfaceRow) -> bool { return map.bodies[row.body].joins[0].w != 0.0; }"
+        fn footprint_has_joins(row: SurfaceRow) -> bool { return map.bodies[row.body].joins[0].w != 0.0; }\n\
+        fn river_bed(row: SurfaceRow) -> bool { return map.bodies[row.body].layers.x == 2u; }"
     } else {
         "\nfn footprint_motion(point: vec2<f32>, row: SurfaceRow) -> CascadeMotion { return cascade_motion(point, row.current, row.track, water.carriage.w, water.carriage.y); }\n\
-        fn footprint_has_joins(_row: SurfaceRow) -> bool { return false; }"
+        fn footprint_has_joins(_row: SurfaceRow) -> bool { return false; }\n\
+        fn river_bed(_row: SurfaceRow) -> bool { return false; }"
     });
     suffix.push_str(if mirror && map.is_some_and(MapGpu::has_sea_mouth) {
         include_str!("optics/mouth.wgsl")
@@ -1980,7 +1982,7 @@ fn shader_source(
             "    @location(1) rest:vec2<f32>, @location(2) river:vec2<f32>,\n",
             "vec2(row.level,vertex.z)",
             include_str!("map_gpu/river_fragment_entry.wgsl"),
-            "    var row=source;\n",
+            "    var row=source;\n    let river_edge=clamp(fwidth(input.world.y - row.bed), 0.014, 0.045);\n",
         )
     } else {
         (
@@ -2078,7 +2080,9 @@ fn shader_source(
             + if waves { include_str!("surface_shading.wgsl") }
                 else { include_str!("surface/still_shading.wgsl") }
             + rain_normal
-            + if flow { include_str!("flow/normal.wgsl") } else { "" }
+            + if flow {
+                concat!(include_str!("flow/normal.wgsl"), include_str!("flow/shallow.wgsl"))
+            } else { "" }
             + ringed
             + if spill { include_str!("surface/spillway.wgsl") } else { "" }
             + include_str!("surface_lighting.wgsl")
@@ -2092,6 +2096,9 @@ fn shader_source(
                 ""
             }
             + include_str!("surface_atmosphere.wgsl")
+            + if has_rivers && gather {
+                "    if river_bed(row) { opacity = smoothstep(0.0, river_edge, paths.edge_depth); }\n"
+            } else { "" }
             + if has_hollows && gather {
                 include_str!("map_gpu/hollows_composite.wgsl")
             } else {
@@ -2175,7 +2182,7 @@ fn foam_shader(
             }
     } else {
         // The surf helpers are parsed even when the fragment skips foam.
-        let agitate = if spill {
+        let agitate = if spill || flow {
             include_str!("foam/agitation.wgsl")
         } else {
             "fn foam_agitation(_p:vec2<f32>, _current:vec2<f32>, _size:f32, _power:f32)->vec3<f32> {return vec3(0.);}"

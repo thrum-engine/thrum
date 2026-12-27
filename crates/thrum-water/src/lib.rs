@@ -1835,21 +1835,27 @@ impl SceneContribution for Water {
                 self.invalid || frame.time.capture,
             );
         }
+        let solar_radius = frame
+            .environment
+            .map_or(0.0, |e| e.true_sun.angular_radius_radians);
         if let (Some(config), Some(sheet)) = (&self.falls, &mut p.sheet) {
             sheet.record(
                 &p.queue,
                 config,
                 displayed_map,
                 (now, previous),
-                live.as_ref().map_or_else(
-                    || {
-                        self.foam
-                            .as_ref()
-                            .map(|foam| foam.wind)
-                            .or(self.crest_wind)
-                            .unwrap_or_default()
-                    },
-                    |forcing| forcing.wind,
+                (
+                    live.as_ref().map_or_else(
+                        || {
+                            self.foam
+                                .as_ref()
+                                .map(|foam| foam.wind)
+                                .or(self.crest_wind)
+                                .unwrap_or_default()
+                        },
+                        |forcing| forcing.wind,
+                    ),
+                    solar_radius,
                 ),
                 self.invalid || frame.time.capture,
             );
@@ -2085,9 +2091,7 @@ impl SceneContribution for Water {
         }
         // The extra lane holds the geometric disc radius. The shader
         // folds it into the covariance of the sun-reflecting normals.
-        parameters.long_covariance[5][3] = frame
-            .environment
-            .map_or(0.0, |e| e.true_sun.angular_radius_radians);
+        parameters.long_covariance[5][3] = solar_radius;
         parameters.set_cache_budget(
             cache_levels,
             live.as_ref()
