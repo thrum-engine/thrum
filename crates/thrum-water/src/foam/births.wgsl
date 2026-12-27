@@ -38,7 +38,18 @@ fn hull_births(point: vec2<f32>, ambient: vec2<f32>, orbital: vec2<f32>, spacing
         if hull.extent_rate.w > 0.0 {
             let wash = propeller_wash(hull, at, current, spacing);
             *drift += wash.xy;
-            rates += vec4(HULL_AIR_SHARE, 0.53, 0.0, 0.04) * wash.z;
+            // The jet entrains air below the surface. Only the exposed
+            // circular segment can whip foam straight onto the surface.
+            // Limit that supply to one renewal per disk gravity time.
+            let radius = propeller_radius(hull);
+            if wash.z > 0. && hull.extent_rate.w < radius {
+                let h = hull.extent_rate.w / radius;
+                let exposed = (acos(h) - h * sqrt(max(0., 1. - h * h))) / 3.14159265;
+                let renewal = sqrt(radius / 9.81);
+                rates.y += exposed * (1. - exp(-0.53 * wash.z * renewal)) / renewal;
+            }
+            rates.x += HULL_AIR_SHARE * wash.z;
+            rates.w += 0.04 * wash.z;
         }
         // A fixed obstruction sheds on the downstream side of the current.
         // Moving hulls retain their contact and stern sources.
@@ -65,7 +76,8 @@ fn hull_births(point: vec2<f32>, ambient: vec2<f32>, orbital: vec2<f32>, spacing
         if hull_driven(hull) {
             let channels = hull_sweep(hull, local, current, ambient, spacing, drift);
             rates += vec4(HULL_AIR_SHARE, 0.60, 0.0, 0.047) * channels.x
-                + vec4(HULL_AIR_SHARE, 0.70, 0.0, 0.12) * channels.y;
+                + vec4(HULL_AIR_SHARE, 0.70 * channels.w, 0.0, 0.12) * channels.y;
+            rates.w += channels.z;
             continue;
         }
         let speed = select(max(0.0, length(hull.velocity.xy - passing) - QUIET_SPEED), 0.0, fixed);

@@ -44,6 +44,10 @@ fn transom_turn(hull: FoamHull, at: vec2<f32>, water_speed: vec2<f32>,
     return vec4(scale * vec2(along, across), bell / 3.14159265, fraction * fraction);
 }
 
+fn propeller_radius(hull: FoamHull) -> f32 {
+    return max(0.01, 0.25 * hull.extent_rate.y);
+}
+
 // A submerged jet and its image above the surface. The pressure
 // solver still owns water height. Here the jet only carries foam and
 // supplies the local rate of entrainment from lost slip energy.
@@ -60,7 +64,7 @@ fn propeller_wash(hull: FoamHull, at: vec2<f32>, current: vec2<f32>, spacing: f3
     if s <= 0.0 || distance >= 5.0 { return vec3(0.0); }
     let side = dot(aft, vec2(-shaft.y, shaft.x));
     let depth = hull.extent_rate.w;
-    let radius = max(0.01, 0.25 * hull.extent_rate.y);
+    let radius = propeller_radius(hull);
     let intake = max(0.0, dot(contact_velocity(hull, hub) - current, shaft));
     let spread = 0.14;
     let width = radius + spread * s;

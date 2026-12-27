@@ -124,16 +124,11 @@ fn emit_contact_spray(@builtin(workgroup_id) group: vec3<u32>,
     }
     if sheet || bow_fan {
         // Keep tangential through-flow in the moving frame. Only the
-        // inward normal component can be redirected out and up. Scale
-        // it down when the reported dissipation cannot process a stream
-        // one beam wide and one hub depth deep at the approach speed.
-        // A hub in the air leaves the thin stream that the bow still meets.
+        // inward normal component can be redirected out and up.
         let hull = foam_settings.hulls[source];
         let relative = hull_velocity - flow;
         let incoming = max(0., dot(relative, normal));
-        let power = 1000. * hull.extent_rate.y * max(BOW_STREAM, hull.extent_rate.w) * pow(length(relative), 3.);
-        let load = sqrt(min(1., hull.extent_rate.z / max(0.1, power)));
-        let head = load * incoming;
+        let head = incoming * bow_load(hull, length(relative));
         let tangent = incoming * normal - relative;
         var across: f32;
         if sheet {

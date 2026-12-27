@@ -106,7 +106,13 @@
         // aerated part of the trail both excite shorter waves locally.
         let front=smoothstep(0.01,0.07,wake.x) * smoothstep(0.10,0.45,wake.w)
             * smoothstep(0.06,0.24,length(wake.yz));
-        let power=max(front, (1.-exp(-AIR_OPACITY*whitewater.x))*smoothstep(0.004,0.05,whitewater.w));
+        // Even a clear patch of sheared water breaks the mirror
+        // while a wave rolls through it. Require both slope and rise.
+        let mixed = smoothstep(0., 0.018, whitewater.w);
+        let orbital = 0.075 * mixed * smoothstep(0.001, 0.10, length(wake.yz))
+            * smoothstep(0.002, 0.14, abs(wake.w));
+        let aerated = (1. - exp(-AIR_OPACITY * whitewater.x)) * smoothstep(0.004, 0.05, whitewater.w);
+        let power = max(orbital, max(front, aerated));
         if power>0. && !use_sheet_normal {
             if water.overlay.w <= 2u {
                 // On Preset::Low, retain aerated capillary slope energy in the

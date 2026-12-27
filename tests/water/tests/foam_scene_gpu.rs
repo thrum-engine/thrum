@@ -229,7 +229,31 @@ fn a_launch_leaves_the_same_amount_of_foam_on_both_grids() {
         }
         let marks = foam.latest().expect("submitted foam");
         let stocks = support::foam_stocks(&host, &marks);
-        let x = bodies()[0].position.x.round();
+        let centre = bodies()[0].position;
+        // Behind a powered hull the returning bow sheets leave two
+        // shoulders clear of the shaft stream. A single white band or
+        // a missing shoulder fails even when the total coverage agrees.
+        for side in [-1., 1.] {
+            let film = |min: f64, max: f64| {
+                let (mut total, mut count) = (0., 0_u32);
+                for ([u, z], s) in current(&marks, &stocks, 0) {
+                    if (4. ..8.).contains(&(u - centre.x))
+                        && (min..max).contains(&(side * (z - centre.z)))
+                    {
+                        total += f64::from(s[1] + s[2]);
+                        count += 1;
+                    }
+                }
+                assert!(count > 0);
+                total / f64::from(count)
+            };
+            let (shaft, gap, shoulder) = (film(0., 0.5), film(1., 1.5), film(2., 2.75));
+            assert!(
+                shaft < 0.8 && shaft.min(shoulder) > (1.6 * gap).max(0.03),
+                "{speed} m/s side {side} shaft {shaft}, gap {gap}, shoulder {shoulder}"
+            );
+        }
+        let x = centre.x.round();
         // Measure the same physical rectangle at both spacings. Its
         // four edges are grid lines. Leave the live propeller and the
         // last coarse cell across the handover out of the comparison.

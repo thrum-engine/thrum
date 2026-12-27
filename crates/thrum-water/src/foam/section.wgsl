@@ -19,3 +19,12 @@ fn hull_section(hull: FoamHull, x: f32) -> vec2<f32> {
     let slope = (2. * x * taper / extent.x) * ((1. - k) + 5. * high);
     return vec2(max(0., width), slope);
 }
+
+// Limit the bow launch speed to the dissipation available to turn a
+// stream one beam wide and one hub depth deep. When the hub clears
+// the water, the bow still meets the thin surface stream.
+fn bow_load(hull: FoamHull, speed: f32) -> f32 {
+    let depth = max(BOW_STREAM, hull.extent_rate.w);
+    let power = 1000. * hull.extent_rate.y * depth * speed * speed * speed;
+    return sqrt(min(1., hull.extent_rate.z / max(0.1, power)));
+}

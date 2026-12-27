@@ -222,9 +222,11 @@ fn the_impact_work_survives_splitting_and_changes_of_footprint() {
     }
 }
 
+const CADENCE_WIND: [f32; 2] = [9., -2.];
+
 #[test]
 fn foam_cadence_defers_the_step_and_integrates_the_elapsed_ticks() {
-    let Some(mut fixture) = Fixture::new_foam(terrain(|_| -8.0), None, [9.0, -2.0]) else {
+    let Some(mut fixture) = Fixture::new_foam(terrain(|_| -8.0), None, CADENCE_WIND) else {
         return;
     };
     fixture.draw(0);
@@ -644,6 +646,29 @@ fn bow_cadence(f: &mut Fixture) {
     }
 }
 
+// Integrate a continuous cubic bow independently of the GPU strip
+// quadrature. Only the rise of the intercepted 5 cm layer can drive
+// aeration here. The reported drag is well above that cost.
+fn bow_sheet_power(hull: thrum_water::foam::Hull, sign: f64) -> f64 {
+    let [length, beam] = hull.extent.map(f64::from);
+    let [wx, wz] = CADENCE_WIND.map(f64::from);
+    let speed = f64::from(hull.velocity[0]);
+    (0..128)
+        .map(|i| {
+            let s = (f64::from(i) + 0.5) / 128.;
+            let slope = 3. * beam * s * s / length;
+            let mass_rate = 1000. * 0.05 * speed * slope * length / 128.;
+            let normal = speed * slope / slope.hypot(1.);
+            let rise = 0.75 * normal;
+            let out = (normal + (normal * normal - rise * rise).sqrt()) / slope.hypot(1.);
+            let air = (slope * out - wx).hypot(sign * out - wz).hypot(rise);
+            let breakup = 1.55 * 0.05 / (0.035 * air);
+            let flight = 2. * rise / 9.81;
+            0.5 * mass_rate * rise * rise * (breakup / flight).min(1.).sqrt()
+        })
+        .sum()
+}
+
 // The fine bank is empty before the first powered step. Invert the
 // saturating birth to integrate the source in square metres per second.
 // Submerged air, wave breaking and the stern jet cannot create a fresh
@@ -656,6 +681,7 @@ fn bow_flux(f: &Fixture, hull: thrum_water::foam::Hull) {
     let mut air = [0.; 2];
     let mut film = [0.; 2];
     let mut sweep = [0.; 2];
+    let mut moment = [0.; 2];
     for j in 0..w.active_side {
         let z = z0 + (f64::from(j) + 0.5) * spacing;
         let side = usize::from(z > 0.);
@@ -669,19 +695,27 @@ fn bow_flux(f: &Fixture, hull: thrum_water::foam::Hull) {
             air[side] -= (-f64::from(stocks[0])).ln_1p() * spacing.powi(2) / dt;
             film[side] += flux;
             sweep[side] += flux * f64::from(movement[1]) * spacing / dt;
+            moment[side] += z.abs() * flux;
         }
     }
-    let per_side = 0.60 * f64::from(hull.drag_power) / (320. * 3. * 2.);
-    let lifting = 0.065 * f64::from(hull.drag_power) / (3. * 2.);
+    // The following crosswind breaks the positive side up sooner.
+    assert!(film[0] > 1.05 * film[1]);
+    let beam = f64::from(hull.extent[1]);
     for side in 0..2 {
+        let sign = if side == 0 { -1. } else { 1. };
+        let power = bow_sheet_power(hull, sign);
+        assert!(power < f64::from(hull.drag_power) / 6.);
+        let per_side = 0.60 * power / 320.;
+        let lifting = 0.065 * power;
         // Eight cells along the forebody bound the quadrature error.
-        assert!((film[side] / per_side - 1.).abs() < 0.14, "births {film:?}");
+        assert!((film[side] / per_side - 1.).abs() < 0.08, "births {film:?}");
+        let offset = moment[side] / film[side];
+        assert!((beam..2.5 * beam).contains(&offset), "return at {offset} m");
         let watts = air[side] * 1000. * 9.81 * 0.12 * 0.637;
         assert!(
-            (watts / lifting - 1.).abs() < 0.14,
+            (watts / lifting - 1.).abs() < 0.08,
             "lift {watts} vs {lifting}"
         );
-        let sign = if side == 0 { -1. } else { 1. };
         assert!(sign * sweep[side] > film[side] * 0.2, "sweep {sweep:?}");
     }
 }

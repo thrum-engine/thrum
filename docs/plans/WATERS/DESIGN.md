@@ -408,6 +408,15 @@ because it blinks with the crest and leaves nothing behind.
   as it stretches. For a resolved flight the interaction solver reserves the returning share of the impulse,
   then integrates the arriving column between ticks. Only a submitted, admitted entry can leave a later
   pressure pulse. The tip lands last. Compressed air is not simulated.
+- A driven bow turns a surface layer out and up. Estimate where it returns from the entry shape, relative
+  velocity and yaw. Integrate the vertical work across the bow, capped at a third of drag power. The lower
+  sheet supplies the mean trajectory. Air breakup shortens its coherent reach. This is a steady estimate of
+  where the stream mixes, so a sudden turn can move the source ahead of spray already in flight.
+  The returning momentum spreads the two trails. The transport grid carries them away.
+- At the stern the drop into the pressure trough and the convergence of the two runs limit the work available
+  to aerate the wake. A deeper trough keeps more of that air below the surface. The shaft jet spends its own
+  slip power on air. Only the exposed part of the propeller disk makes immediate froth. Submerged air rises
+  over time. Skin friction leaves a slick where passing waves can roughen a clear reflection.
 - A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
   from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
   fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.
