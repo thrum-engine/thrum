@@ -341,13 +341,7 @@ fn build(
         Optics::default()
     };
     if lake {
-        optics = Optics {
-            extinction: [0.37, 0.18, 0.25],
-            downwelling: [0.24, 0.12, 0.16],
-            reflection_reach: 48.0,
-            ..Optics::default()
-        };
-        profile.deep_scatter = [0.017, 0.049, 0.026];
+        optics = super::lake_optics(&mut profile);
     }
     profile.optics = terrain.then_some(optics);
     profile.underwater = terrain;

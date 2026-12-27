@@ -24,6 +24,17 @@ pub use dive::{
 };
 pub use storm::{Storm, build_slanted_shelter};
 
+/// The same filtered daylight and water colour above and below the lake.
+pub(crate) fn lake_optics(profile: &mut thrum_water::Profile) -> thrum_water::Optics {
+    profile.deep_scatter = [0.024, 0.086, 0.081];
+    thrum_water::Optics {
+        extinction: [0.34, 0.15, 0.175],
+        downwelling: [0.205, 0.092, 0.097],
+        reflection_reach: 48.0,
+        ..thrum_water::Optics::default()
+    }
+}
+
 pub(crate) fn island_material(vertical_offset: f32) -> String {
     terrain_material(vertical_offset, false)
 }

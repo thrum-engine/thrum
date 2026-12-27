@@ -16,6 +16,43 @@ fn ground_noise(point: vec2<f32>) -> f32 {
     return mix(n, 0.5, smoothstep(0.3, 1.7, max(length(dpdx(point)), length(dpdy(point)))));
 }
 
+
+fn lake_gravel(p: vec2<f32>, pixel: f32, amount: f32, silt: vec3<f32>) -> vec3<f32> {
+    let edge = smoothstep(0.13, 0.63, pixel);
+    if edge >= 1.0 { return silt; }
+    let i = floor(p);
+    let seed = gravel_hash(i);
+    let roll = gravel_hash(i + vec2(311., 7.));
+    let offset = vec2(gravel_hash(i + vec2(46., 95.)), roll) - 0.5;
+    let size = 0.12 + 0.23 * seed;
+    let d = fract(p) - 0.5 - offset * (0.95 - 2. * size);
+    let axis = vec2(cos(16. * roll), sin(16. * roll));
+    let q = vec2(dot(d, axis), dot(d, vec2(axis.y, -axis.x)) * (1.1 + 0.8 * roll));
+    let r = length(q) + 0.081 * sin(q.y * 17.) * q.x + 0.055 * q.y * sin(q.x * 26.);
+    let fade = max(0.012, 0.55 * pixel);
+    let weight = (1. - edge) * smoothstep(0., 0.19, seed + amount - 1.02);
+    let cover = 1. - smoothstep(size - fade, size + fade, r);
+    let grain = gravel_hash(i + vec2(76., 24.));
+    let gravel = mix(vec3(0.067, 0.059, 0.052), vec3(0.46, 0.42, 0.34), grain);
+    let rim = 1. - smoothstep(size, size + fade + 0.04, r);
+    return mix(silt * (1. - 0.28 * weight * rim), gravel * (1. - 0.43 * r / size), weight * cover);
+}
+
+fn lake_bottom(xz: vec2<f32>, pixel: f32, cover: f32, coarse: f32, fine: f32) -> vec3<f32> {
+    // Beds of pale sand alternate with exposed gravel. Both sets of
+    // stones keep their size in metres as the eye moves below water.
+    let shoal = smoothstep(0.27, 0.73, 0.6 * cover + 0.4 * coarse);
+    let ridge = dot(xz, vec2(13.9, -5.2)) + 10. * cover + 2. * coarse
+        + 2.7 * sin(dot(xz, vec2(1.33, 1.36)) + 4. * cover);
+    let corrugation = sin(ridge) + 0.35 * sin(2. * ridge + 0.7);
+    let silt = mix(vec3(0.52, 0.45, 0.31), vec3(0.25, 0.22, 0.176), shoal)
+        * (0.72 + 0.25 * coarse + 0.31 * fine + 0.085 * corrugation * (1. - shoal) * (1. - smoothstep(.06, .23, pixel)));
+    let exposure = smoothstep(0.32, 0.7, 0.58 * coarse + 0.42 * cover);
+    let bank = lake_gravel(xz * 4.5 + coarse * 0.29, 4.5 * pixel, 0.47 * exposure, silt);
+    let rotated = vec2(dot(xz, vec2(0.8, 0.6)), dot(xz, vec2(0.6, -0.8)));
+    return lake_gravel(rotated * 14. + 0.46 * coarse, 14. * pixel, 0.12 + 0.59 * exposure, bank);
+}
+
 fn cooked_surface(surface: CookedSurface, at: CookedSurfacePoint) -> CookedSurface {
     let xz = at.world.xz;
     let height = at.world.y - ISLAND_DATUM;
@@ -24,7 +61,8 @@ fn cooked_surface(surface: CookedSurface, at: CookedSurfacePoint) -> CookedSurfa
     let coarse = ground_noise(xz * vec2(2.7, 3.2));
     let fine = ground_noise(xz * 32.0);
     let ripples = sin(xz.x * 24.0 + 7.0 * low + ground_noise(xz * 1.8));
-    let ripple_fade = 1.0 - smoothstep(0.014, 0.12, length(fwidth(xz)));
+    let pixel = length(fwidth(xz));
+    let ripple_fade = 1.0 - smoothstep(0.014, 0.12, pixel);
     // Fragment derivatives above need uniform control flow across the quad.
     if any(surface.base_colour.rgb < vec3(0.99)) { return surface; }
     var out = surface;
@@ -45,6 +83,12 @@ fn cooked_surface(surface: CookedSurface, at: CookedSurfacePoint) -> CookedSurfa
     let silt = mix(beach, vec3(0.64, 0.56, 0.41), 0.65);
     out.base_colour = vec4(mix(terrain, silt, pond_floor), 1.0);
     out.roughness = 0.9;
+    let lake_floor = (1. - smoothstep(11.62, 12.22, height + 0.15 * coarse))
+        * (1. - smoothstep(12., 12.43, lake));
+    if lake_floor > 0. {
+        let sand = lake_bottom(xz, pixel, cover, coarse, fine);
+        out.base_colour = vec4(mix(out.base_colour.rgb, sand, lake_floor), 1.);
+    }
     if SPRING_CUT {
         // The channel was scoured into the hillside as far as the
         // spring, long before this year's flow. Its exposed gravel

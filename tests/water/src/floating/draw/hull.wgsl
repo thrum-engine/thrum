@@ -7,6 +7,27 @@ fn plank_gradient(n:vec3<f32>,x:vec3<f32>,y:vec3<f32>,du:vec2<f32>)->vec3<f32>{
     return (s*du.x+t*du.y)*sign(det)/max(1.e-10,abs(det));
 }
 
+// Smooth mineral variation in stone-local coordinates.
+fn stone_speck(q: vec3<f32>) -> f32 {
+    let n = fract(q * vec3(0.1031, 0.11369, 0.13787));
+    let h = n + dot(n, n.yzx + 19.19);
+    return fract((h.x + h.y) * h.z);
+}
+
+fn stone_grain(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let uvw = smoothstep(vec3(0.), vec3(1.), fract(p));
+    var value = vec2(0.);
+    for (var k = 0u; k < 2u; k++) {
+        let q = i + vec3(0., 0., f32(k));
+        value[k] = mix(
+            mix(stone_speck(q), stone_speck(q + vec3(1., 0., 0.)), uvw.x),
+            mix(stone_speck(q + vec3(0., 1., 0.)), stone_speck(q + vec3(1., 1., 0.)), uvw.x),
+            uvw.y);
+    }
+    return mix(value.x, value.y, uvw.z);
+}
+
 fn floating_colour(input: FloatingFragment) -> vec3<f32> {
     let p = input.world;
     let outward = normalize(input.normal);
@@ -27,7 +48,24 @@ fn floating_colour(input: FloatingFragment) -> vec3<f32> {
     let du=vec2(dpdx(across),dpdy(across));
     let footprint=max(abs(du.x)+abs(du.y),0.00001);
     let curve=max(dot(dpdx(n),dpdx(n)),dot(dpdy(n),dpdy(n)));
-    if metal == 0.0 && !glass {
+    if input.colour.g < 0.0 {
+        // Quartz veins, abrasions and the high-water mark are attached
+        // to the stone through its entire flight.
+        let rock = normalize(q);
+        let width = max(length(x), length(y));
+        let weave = stone_grain(rock * 3.5) - 0.5;
+        let grain = stone_grain(rock * 13. + 2. * weave) - 0.5;
+        let pock = (stone_grain(rock * 46.) - .5) * (1. - smoothstep(.003, .011, width));
+        let layer = dot(rock, vec3(0.39, 1.0, -0.23)) + 0.17 * weave + 0.061 * grain + 0.014 * pock;
+        let vein = (1. - smoothstep(0.003, 0.031, abs(layer - 0.24)))
+            + 0.39 * (1. - smoothstep(0.001, 0.018, abs(layer + 0.49)));
+        base *= 1. + 0.57 * weave + 0.27 * grain + 0.51 * pock;
+        base += vec3(0.162, 0.153, 0.117) * vein * (1. - smoothstep(.008, .034, width));
+        let wet = select(1. - smoothstep(-0.006, 0.009, q.y - input.wet_line + .004 * weave),
+            1., path.depth > 0.);
+        base *= 1. - 0.36 * wet;
+        roughness = mix(0.63, 0.24, wet) + 0.05 * pock;
+    } else if metal == 0.0 && !glass {
         let wood = base.r > 0.19 && base.r < 0.4 && base.r > 2.0 * base.g;
         if wood {
             // Integrate a 3.8 mm caulk line across the pixel. At distance

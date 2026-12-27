@@ -285,14 +285,21 @@ fn build_scene(
     }));
     let spectrum = Spectrum::build(&wind.forcing())?;
     let mut profile = crate::wind_inspection_profile(&spectrum);
-    profile.optics = optics_arm
-        .is_none_or(|(enabled, _)| enabled)
-        .then(thrum_water::Optics::default);
+    profile.optics = match optics_arm {
+        Some((false, _)) => None,
+        None if lake => Some(crate::island::lake_optics(&mut profile)),
+        _ => Some(thrum_water::Optics::default()),
+    };
     // Every visitor camera accepts a live optics height that can put the eye
     // below a crest. Prepare the lens for the scene and let it admit work
     // using the actual eye. The fixed optics comparison keeps its own profile.
     profile.underwater = optics_arm.is_none();
     profile.wet_lens = profile.underwater;
+    // A thrown stone crosses the interface. The lake bed receives the
+    // refracted beam and its moving focus all the way to contact.
+    let stone_course = draw_water && demo.is_some_and(|demo| demo.stone.is_some());
+    profile.caustics = stone_course;
+    profile.scene_mirror = stone_course;
     profile.query = Some(QueryLimits {
         points: 2048,
         max_age: 3,
@@ -575,7 +582,9 @@ fn build_scene(
         let mut camera = camera(&body, view_choice.load(Ordering::Relaxed), level, demo);
         let [height, pan, vista, stone] = *presented_angles.lock().expect("optics angles");
         if stone > 3.5 {
-            camera = Camera::look_at([184.3, 11.6, 30.0], [184., 11.77, 28.], 71.);
+            // The bed rises towards the launch bank. Look back up the
+            // slope from deeper water to see both the impact and the bed.
+            camera = Camera::look_at([183.40, 11.53, 26.35], [184., 11.79, 28.], 58.);
         } else if stone > 2.5 {
             camera = Camera::look_at([184.5, 23.0, 29.0], [184.5, 12.0, 28.56], 38.);
         } else if stone > 1.5 {
@@ -788,11 +797,14 @@ fn build_scene(
             browser_status(stats, wake, &status_fleet.lock().expect("floating fleet"));
         })
         .with_contribution(
-            Box::new(Draw::new(
-                Arc::clone(&fleet),
-                water.optics_bodies(),
-                optics_arm.map_or(9, |(_, count)| count),
-            )),
+            Box::new({
+                let draw = Draw::new(
+                    Arc::clone(&fleet),
+                    water.optics_bodies(),
+                    optics_arm.map_or(9, |(_, count)| count),
+                );
+                if stone_course { draw.reflected() } else { draw }
+            }),
             || ContentStatus::Drawn(1),
         );
     let game = if optics_arm.is_some() {
@@ -803,7 +815,8 @@ fn build_scene(
         game
     };
     let game = if draw_water {
-        game.with_contribution(Box::new(water), || ContentStatus::Drawn(1))
+        game.with_sun_path(water.sun_path_provider())
+            .with_contribution(Box::new(water), || ContentStatus::Drawn(1))
     } else {
         game
     };

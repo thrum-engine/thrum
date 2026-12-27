@@ -565,14 +565,17 @@ impl SceneContribution for Draw {
                     model,
                     previous: old.copied().unwrap_or(model),
                     valid: u32::from(old.is_some()),
-                    hold_level: fleet.current.get(index).map_or(0., |body| {
+                    hold_level: if let Some(body) = fleet.current.get(index) {
                         let scale = match body.hull {
                             Hull::Float if self.boots => 0.,
                             Hull::Float => self.float_scale,
                             Hull::Craft => 1.,
                         };
                         body.draft() as f32 * scale
-                    }),
+                    } else {
+                        let stones = fleet.stones.as_ref().expect("stone instances");
+                        stones.items[index - fleet.current.len()].wetted as f32 * stone_radius()
+                    },
                 }
             })
             .collect();
@@ -836,20 +839,67 @@ fn stone_radius() -> f32 {
 }
 
 fn stone_mesh(vertices: &mut Vec<Vertex>) {
+    const SIDES: u8 = 32;
+    const BANDS: u8 = 16;
     let radius = stone_radius();
-    let ring = |j: u8| {
-        let (y, r) = ((f32::from(j) / 12.0 - 0.5) * std::f32::consts::PI).sin_cos();
-        std::array::from_fn::<_, 20, _>(|i| {
-            let a = f32::from(u8::try_from(i).expect("stone ring")) * std::f32::consts::TAU / 20.0;
+    // The same sphere becomes an ellipsoid under the skipping stone's
+    // transform. Keep the two poles and the equator at the simulated radii.
+    let ring = |j| {
+        let angle = (f32::from(j) / f32::from(BANDS) - 0.5) * std::f32::consts::PI;
+        let (y, r) = angle.sin_cos();
+        std::array::from_fn::<_, { SIDES as usize }, _>(|i| {
+            let a = f32::from(u8::try_from(i).expect("stone ring")) * std::f32::consts::TAU
+                / f32::from(SIDES);
             let (s, c) = a.sin_cos();
-            let vein = (3.0 * a + 4.0 * y).sin() * (a * 5.0 - 1.6 * y).cos();
-            radius * vec3(r * c * (1.0 + 0.07 * vein), y, r * s * (0.89 + 0.11 * vein))
+            let normal = match j {
+                0 => Vec3::NEG_Y,
+                BANDS => Vec3::Y,
+                _ => vec3(r * c, y, r * s),
+            };
+            Vertex {
+                normal: normal.to_array(),
+                position: (normal * radius).to_array(),
+                // Negative green selects river stone in the hull material.
+                colour: [0.127, -0.115, 0.101],
+            }
         })
     };
-    for j in 0..12 {
-        let v = 0.082 + 0.037 * (2.0 * f32::from(j)).cos();
-        strip(vertices, ring(j), ring(j + 1), [v, v * 0.88, v * 0.76]);
+    let mut lower = ring(0);
+    for j in 1..=BANDS {
+        let upper = ring(j);
+        for i in 0..lower.len() {
+            let k = (i + 1) % lower.len();
+            if j > 1 {
+                vertices.extend([lower[i], upper[k], lower[k]]);
+            }
+            if j < BANDS {
+                vertices.extend([lower[i], upper[i], upper[k]]);
+            }
+        }
+        lower = upper;
     }
+}
+
+#[test]
+fn the_stone_mesh_has_the_physical_radius_and_outward_normals() {
+    let mut mesh = Vec::new();
+    stone_mesh(&mut mesh);
+    let radius = stone_radius();
+    let (triangles, trailing) = mesh.as_chunks::<3>();
+    assert!(trailing.is_empty() && !triangles.is_empty());
+    for face in triangles {
+        let [a, b, c] = face.map(|vertex| {
+            let p = Vec3::from_array(vertex.position);
+            let n = Vec3::from_array(vertex.normal);
+            assert!((p.length() - radius).abs() < 1e-6);
+            assert!((n - p / radius).length() < 1e-6);
+            p
+        });
+        assert!((b - a).cross(c - a).dot(a) > 0.);
+    }
+    let [low, high] = local_bounds(&mesh);
+    assert!((high - Vec3::splat(radius)).length() < 1e-6);
+    assert!((low + Vec3::splat(radius)).length() < 1e-6);
 }
 
 fn float(vertices: &mut Vec<Vertex>) {

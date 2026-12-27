@@ -134,6 +134,8 @@ pub(super) struct Stone {
     bottom: f64,
     downward: f64,
     under: bool,
+    /// Highest wet mark in sphere radii relative to its centre.
+    pub(super) wetted: f64,
     settled: bool,
     generation: u32,
 }
@@ -166,6 +168,7 @@ impl Stone {
             bottom,
             downward,
             under: false,
+            wetted: -1.,
             settled: false,
             generation,
         }
@@ -237,6 +240,10 @@ impl Stone {
             self.downward +=
                 dt * (mass * GRAVITY * (1.0 - WATER_DENSITY / DENSITY) - drag) / (mass + added);
             self.bottom -= self.downward * dt;
+            if surface.wet {
+                let mark = (surface.sample.height - self.bottom) / self.radii().y - 1.;
+                self.wetted = self.wetted.max(mark.min(1.));
+            }
         } else {
             self.bottom -= dt * (self.downward + 0.5 * GRAVITY * dt);
             self.downward += GRAVITY * dt;
@@ -263,6 +270,10 @@ impl Stone {
                     * 0.18;
                 let bounce = speed < self.speed * 0.42 && lift > mass * GRAVITY && speed > 0.35;
                 self.under = !bounce;
+                // The splash runs up the underside. A skip retains the
+                // wet band on the way to its next contact.
+                let head = speed * speed / (2. * GRAVITY);
+                self.wetted = self.wetted.max((head / self.radii().y).min(1.) - 1.);
                 self.bottom = surface_y - remaining * approach;
                 // A sinking stone keeps moving. Apply one impulse for
                 // entraining water, then carry that inertia underwater.
@@ -486,6 +497,7 @@ mod tests {
     fn a_shallow_throw_loses_speed_at_each_contact_and_finally_sinks() {
         let mut stones = Stones::new(0., StoneStart::Drop);
         let mut hits = Vec::new();
+        let mut wet = -1.;
         for tick in 0..360 {
             for hit in stones.step(tick, 1. / 60., [false, true], &[], |_| {
                 (
@@ -507,7 +519,15 @@ mod tests {
                 assert!(work.is_finite() && work > 0.0);
                 hits.push(impact);
             }
+            let mark = stones.items[0].wetted;
+            if hits.is_empty() {
+                assert_eq!(mark, -1.);
+            } else {
+                assert!(mark > -1. && mark >= wet);
+            }
+            wet = mark;
         }
+        assert_eq!(wet, 1.);
         assert!(hits.len() >= 3);
         for pair in hits.windows(2) {
             assert!(pair[0].place[0] < pair[1].place[0]);
