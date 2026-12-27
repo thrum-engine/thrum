@@ -1,6 +1,6 @@
 // Extra direct light contributed by weather on forward surfaces:
 // - Snow subsurface wrap scattering, cool-blue shadow bounce, and crisp sunlit micro-crystal glints.
-// - Directional electric-blue lightning flash (vivid cyan-blue diffuse + vertical-bolt wet specular).
+// - Directional electric-blue lightning flash (vivid cyan-blue diffuse + gloss-gated vertical-bolt wet specular).
 
 fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32,
                        roughness: f32, n: vec3<f32>, v: vec3<f32>, snow: f32, sun_factor: f32) -> vec3<f32> {
@@ -9,24 +9,43 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
     // 1. Snow subsurface scattering wrap, cool shadow bounce & crisp sunlit micro-crystal sparkles.
     if snow > 0.05 {
         let l = light.direction_to_light.xyz;
-        let sun_light = sun_irradiance(at) * sun_factor;
+        let raw_sun = sun_irradiance(at);
+        // `sun_irradiance(at)` is clear-sky atmospheric transmission and `sun_factor` is shadow-map
+        // visibility only (without `cloud_factor`, which is omitted in no-cloud shader variants).
+        // `environment_light.sky_diffuse[2].w != 0.0` marks an active cloud overlay whose
+        // cosine-weighted sky cover lives in `environment_light.sky_diffuse[4].w` (0 = clear, 1 = closed deck).
+        let cloud_cover = select(
+            0.0,
+            clamp(environment_light.sky_diffuse[4].w, 0.0, 1.0),
+            environment_light.sky_diffuse[2].w != 0.0,
+        );
+        let wrap_sky_open = 1.0 - smoothstep(0.45, 0.85, cloud_cover);
+        let sun_light = raw_sun * (sun_factor * wrap_sky_open);
         let nl = dot(n, l);
         // Soft creamy-cool subsurface wrap around the solar terminator prevents harsh chalky snow.
         let wrap = clamp((nl + 0.42) / 1.42, 0.0, 1.0) - max(nl, 0.0);
         extra += sun_light * base * vec3(0.72, 0.86, 1.0) * (max(wrap, 0.0) * 0.13 * snow / 3.14159265);
 
-        // Subtle cool-blue indirect sky bounce in shadowed snow troughs and cast shadows.
-        let shade_share = clamp(1.0 - sun_factor * smoothstep(-0.05, 0.25, nl), 0.0, 1.0);
+        // Subtle cool-blue indirect sky bounce in shadowed snow troughs and cast shadows under direct sun.
+        let shade_share = clamp(1.0 - sun_factor * smoothstep(-0.05, 0.25, nl), 0.0, 1.0) * wrap_sky_open;
         if shade_share > 0.01 {
             let sky_fill = ambient_source(vec3(0.0, 1.0, 0.0));
             extra += sky_fill * base * vec3(0.55, 0.78, 1.18) * (0.065 * shade_share * snow / 3.14159265);
         }
 
-        // Crisp multi-layer pinpoint diamond ice-crystal glints on directly sunlit exposed snow.
-        if snow > 0.25 && sun_factor > 0.12 && facing.y > 0.45 && shadows.weather_surface.w >= 1.0 && nl > 0.02 {
+        // Crisp multi-layer pinpoint diamond ice-crystal glints strictly under sharp unclouded direct sunbeams
+        // (zero overcast disco-glitter under snow decks, blizzards, shadows, or dusk/night).
+        let sparkle_sky_open = 1.0 - smoothstep(0.35, 0.65, cloud_cover);
+        let sparkle_sun = raw_sun * (sun_factor * sparkle_sky_open);
+        let direct_sun_lux = dot(sparkle_sun, vec3(0.2126, 0.7152, 0.0722));
+        if snow > 0.25 && sun_factor > 0.45 && facing.y > 0.45 && shadows.weather_surface.w >= 1.0
+            && nl > 0.02 && direct_sun_lux > 14000.0
+        {
             let dist = distance(at, view.camera_xyz_time.xyz);
             if dist < 32.0 {
-                let snow_sun_fade = smoothstep(0.25, 0.62, snow) * smoothstep(0.12, 0.45, sun_factor);
+                let snow_sun_fade = smoothstep(0.25, 0.62, snow)
+                    * smoothstep(0.45, 0.72, sun_factor)
+                    * smoothstep(14000.0, 28000.0, direct_sun_lux);
                 let hv_raw = l + v;
                 let half_vec = select(vec3(0.0, 1.0, 0.0), normalize(hv_raw), dot(hv_raw, hv_raw) > 1e-6);
                 // Two non-aligned rotated crystal layers keep diamond pinpoints legible across both
@@ -69,12 +88,12 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                     let prism = mix(vec3(0.94, 1.03, 1.18), vec3(1.12, 1.06, 0.95), h2.y);
                     glint_rgb += prism * spark;
                 }
-                extra += sun_light * min(glint_rgb, vec3(1.35)) * (snow_sun_fade * 12.5);
+                extra += sparkle_sun * min(glint_rgb, vec3(1.35)) * (snow_sun_fade * 12.5);
             }
         }
     }
 
-    // 2. Dramatic directional electric-blue lightning flash: vivid cyan-blue diffuse + vertical-bolt wet specular.
+    // 2. Dramatic directional electric-blue lightning flash: vivid cyan-blue diffuse + gloss-gated wet specular.
     let flash_power = shadows.weather_flash.w;
     if flash_power > 0.001 {
         let strike_at = shadows.weather_flash.xyz;
@@ -84,18 +103,19 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
         // ground, roofs, and walls flash dramatically while away-facing sides stay dark and moody.
         let bolt_mid_y = at.y + clamp(strike_at.y * 0.42, 18.0, 55.0);
         let l_flash = normalize(vec3(strike_at.x, bolt_mid_y, strike_at.z) - at);
-        // Specular representative point lies along the vertical plasma shaft closest to the
-        // reflection ray so flat wet puddles, stone pavers, and roofs catch crisp electric-blue streaks.
-        let r = reflect(-v, n);
-        let r_xz_len = max(length(r.xz), 0.08);
-        let y_lo = select(at.y + 1.5, at.y + 45.0, strike_at.y > 160.0);
-        let y_hi = max(strike_at.y, y_lo + 12.0);
-        let y_spec = clamp(at.y + horiz_dist * (r.y / r_xz_len), y_lo, y_hi);
-        let l_spec = normalize(vec3(strike_at.x, y_spec, strike_at.z) - at);
         let ci = clamp(dot(n, l_flash), 0.0, 1.0);
-        let ci_spec = clamp(dot(n, l_spec), 0.0, 1.0);
         let co = clamp(dot(n, v), 0.0, 1.0);
-        if ci > 0.0 || (ci_spec > 0.0 && co > 0.0) {
+        // Strictly gate vertical-shaft specular by low-roughness gloss so only genuine puddles,
+        // wet steel, and smooth glazed pavers catch bright bolt streaks; medium damp surfaces get
+        // only a soft broad GGX sheen with zero Blinn spike, and matte surfaces (wet foliage,
+        // meadow soil, sandbanks, bark, snow) receive diffuse cyan-blue flash alone.
+        let gloss_gate = 1.0 - smoothstep(0.16, 0.36, roughness);
+        let damp_sheen = 1.0 - smoothstep(0.32, 0.56, roughness);
+        let blinn_gate = 1.0 - smoothstep(0.12, 0.25, roughness);
+        let sheen_allow = clamp(surface_sheen, 0.0, 1.0);
+        let ggx_weight = mix(0.20 * damp_sheen, 1.35, gloss_gate) * sheen_allow;
+        let want_spec = co > 0.0 && ggx_weight > 0.001;
+        if ci > 0.0 || want_spec {
             let dist2 = horiz_dist * horiz_dist + 900.0;
             let atten = 1.0 / (1.0 + dist2 / 14000.0);
             let flash_lux = flash_power * (2400.0 + 7200.0 * atten);
@@ -107,28 +127,46 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                 let h_d = select(v, normalize(hv_d), dot(hv_d, hv_d) > 1e-6);
                 let fp_d = pow(clamp(1.0 - dot(v, h_d), 0.0, 1.0), 5.0);
                 let fresnel_d = f0 + (vec3(1.0) - f0) * fp_d;
-                extra += (1.0 - metalness) * (vec3(1.0) - fresnel_d) * base * (ci / 3.14159265) * flash_rad;
+                let diffuse_flash = (1.0 - metalness) * (vec3(1.0) - fresnel_d) * base
+                    * (ci / 3.14159265) * flash_rad;
+                // Color-preserving luminance soft-knee keeps lightning diffuse vivid cyan-blue
+                // without ever clipping terrain into blown-out white chrome.
+                let diff_luma = dot(diffuse_flash, vec3(0.2126, 0.7152, 0.0722));
+                let diff_limit = max(flash_lux * roof_open * 0.14, 1.0);
+                extra += diffuse_flash / (1.0 + diff_luma / diff_limit);
             }
-            if ci_spec > 0.0 && co > 0.0 {
-                let hv_s = l_spec + v;
-                let h_spec = select(v, normalize(hv_s), dot(hv_s, hv_s) > 1e-6);
-                let fp_spec = pow(clamp(1.0 - dot(v, h_spec), 0.0, 1.0), 5.0);
-                let fresnel_spec = f0 + (vec3(1.0) - f0) * fp_spec;
-                let full_brdf = direct_brdf(
-                    base, metalness, max(roughness, 0.08), n, l_spec, v, flash_rad, h_spec, fp_spec
-                );
-                let spec_diff_sub = (1.0 - metalness) * (vec3(1.0) - fresnel_spec) * base
-                    * (ci_spec / 3.14159265) * flash_rad;
-                let ggx_spec = max(full_brdf - spec_diff_sub, vec3(0.0));
-                let wet_gloss = (1.0 - smoothstep(0.06, 0.48, roughness)) * mix(0.25, 1.0, roof_open);
-                let nh_spec = clamp(dot(n, h_spec), 0.0, 1.0);
-                let blinn_exp = mix(24.0, 140.0, 1.0 - smoothstep(0.03, 0.38, roughness));
-                let blinn_spike = pow(nh_spec, blinn_exp)
-                    * mix(0.32, 1.65, 1.0 - smoothstep(0.03, 0.35, roughness))
-                    * max(fresnel_spec.b, 0.08) * wet_gloss * flash_rad;
-                let raw_spec = ggx_spec * 1.45 + blinn_spike;
-                let spec_limit = max(flash_lux * roof_open * 1.8, 1.0);
-                extra += raw_spec / (vec3(1.0) + raw_spec / spec_limit);
+            if want_spec {
+                // Specular representative point lies along the vertical plasma shaft closest to the
+                // reflection ray so flat wet puddles, stone pavers, and steel catch crisp electric-blue streaks.
+                let r = reflect(-v, n);
+                let r_xz_len = max(length(r.xz), 0.08);
+                let y_lo = select(at.y + 1.5, at.y + 45.0, strike_at.y > 160.0);
+                let y_hi = max(strike_at.y, y_lo + 12.0);
+                let y_spec = clamp(at.y + horiz_dist * (r.y / r_xz_len), y_lo, y_hi);
+                let l_spec = normalize(vec3(strike_at.x, y_spec, strike_at.z) - at);
+                let ci_spec = clamp(dot(n, l_spec), 0.0, 1.0);
+                if ci_spec > 0.0 {
+                    let hv_s = l_spec + v;
+                    let h_spec = select(v, normalize(hv_s), dot(hv_s, hv_s) > 1e-6);
+                    let fp_spec = pow(clamp(1.0 - dot(v, h_spec), 0.0, 1.0), 5.0);
+                    let fresnel_spec = f0 + (vec3(1.0) - f0) * fp_spec;
+                    let full_brdf = direct_brdf(
+                        base, metalness, max(roughness, 0.08), n, l_spec, v, flash_rad, h_spec, fp_spec
+                    );
+                    let spec_diff_sub = (1.0 - metalness) * (vec3(1.0) - fresnel_spec) * base
+                        * (ci_spec / 3.14159265) * flash_rad;
+                    let ggx_spec = max(full_brdf - spec_diff_sub, vec3(0.0));
+                    let wet_spike = blinn_gate * mix(0.25, 1.0, roof_open) * sheen_allow;
+                    let nh_spec = clamp(dot(n, h_spec), 0.0, 1.0);
+                    let blinn_exp = mix(48.0, 150.0, 1.0 - smoothstep(0.03, 0.25, roughness));
+                    let blinn_spike = pow(nh_spec, blinn_exp)
+                        * mix(0.30, 1.55, 1.0 - smoothstep(0.03, 0.25, roughness))
+                        * max(fresnel_spec.b, 0.08) * wet_spike * flash_rad;
+                    let raw_spec = ggx_spec * ggx_weight + blinn_spike;
+                    let spec_luma = dot(raw_spec, vec3(0.2126, 0.7152, 0.0722));
+                    let spec_limit = max(flash_lux * roof_open * mix(0.16, 0.72, gloss_gate), 1.0);
+                    extra += raw_spec / (1.0 + spec_luma / spec_limit);
+                }
             }
         }
     }

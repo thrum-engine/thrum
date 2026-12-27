@@ -3,7 +3,7 @@
 use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 use weather_battery::{
     game, game_with_detail, game_with_look, look_for_preset,
-    rules::{Battery, FIRES, Fire, FireLight, SteamWisp, WindSock},
+    rules::{Battery, FIRES, Fire, FireLight, ShedInterior, SteamWisp, WindSock, height},
 };
 
 #[test]
@@ -381,5 +381,90 @@ fn quality_presets_configure_expected_looks_and_step_cleanly() -> Result {
             .bounce(false)
             .lamp_shadows(false),
     );
+    Ok(())
+}
+
+#[test]
+fn western_cliff_band_is_steep_while_preserving_fog_shaft_sun_clearance() {
+    let slope_at = |x: f32, z: f32| -> f32 {
+        let eps = 0.25_f32;
+        let hx =
+            (height(num(x + eps), num(z)).f32() - height(num(x - eps), num(z)).f32()) / (2.0 * eps);
+        let hz =
+            (height(num(x), num(z + eps)).f32() - height(num(x), num(z - eps)).f32()) / (2.0 * eps);
+        hx.hypot(hz)
+    };
+
+    // Western and back rock cliff faces behind the meadow and lake must exceed 45 deg
+    // (slope >= 1.0, facing.y <= 0.71) so winter snow sheds naturally off alpine rock.
+    for (label, x, z) in [
+        ("west cliff behind pines", -41.0, 40.0),
+        ("southwest escarpment", -39.0, 56.0),
+        ("back cliff behind lake", -24.0, 86.0),
+    ] {
+        let slope = slope_at(x, z);
+        assert!(
+            slope >= 1.0,
+            "{label} at ({x}, {z}) must be at least 45 deg (slope >= 1.0), got {slope:.2}"
+        );
+    }
+
+    // Preserve 03_fog_mist_poi_shafts sun clearance: from eye (-5.5, 1.85, -0.4) looking toward
+    // sun(19 deg, 204 deg), the western ridge saddle must remain strictly below 19 deg.
+    let bearing = 204.0_f32.to_radians();
+    let (ux, uz) = (bearing.sin(), -bearing.cos());
+    let mut max_elev_deg = -90.0_f32;
+    for step in 3..=28 {
+        let d = step as f32 * 5.0;
+        let x = -5.5 + ux * d;
+        let z = -0.4 + uz * d;
+        if x.abs() > 127.0 || z.abs() > 127.0 {
+            break;
+        }
+        let h = height(num(x), num(z)).f32();
+        let elev_deg = (h - 1.85).atan2(d).to_degrees();
+        max_elev_deg = max_elev_deg.max(elev_deg);
+    }
+    assert!(
+        max_elev_deg < 18.5,
+        "western ridge saddle along 204 deg sun ray must stay below 19 deg sun, got {max_elev_deg:.2} deg"
+    );
+}
+
+#[test]
+fn shed_interior_linings_stay_sheltered_under_roof_across_presets() -> Result {
+    for preset in ["standard", "balanced", "performance"] {
+        let mut test_game =
+            game_with_look(look_for_preset(preset, WeatherDetail::High)).test_in(Battery {
+                mode: 6,
+                view: 1,
+                phase: 1,
+                animate: false,
+                ..Battery::default()
+            })?;
+        test_game.step_for(seconds(0.25))?;
+        let panels = test_game.run(|q: Query<'_, (&Transform3d, &ShedInterior)>| {
+            q.iter()
+                .map(|(at, p)| (at.position, p.is_brick))
+                .collect::<Vec<_>>()
+        })?;
+        let level = test_game.level3d();
+        assert_eq!(
+            panels.len(),
+            4,
+            "preset {preset} must spawn all 4 shed interior lining panels"
+        );
+        assert_eq!(
+            panels.iter().filter(|(_, is_brick)| *is_brick).count(),
+            1,
+            "exactly one panel should line the north brick wall"
+        );
+        for (pos, _) in panels {
+            assert!(
+                !level.open_sky(pos),
+                "shed interior lining at {pos:?} must stay sheltered under the shed roof"
+            );
+        }
+    }
     Ok(())
 }

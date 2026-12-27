@@ -150,10 +150,10 @@ fn snow_share(snow: f32) -> f32 {
 /// Quality tier scaling for particle density (%) and volumetric fog raymarch steps.
 const fn tier_budget(detail: WeatherDetail) -> (u32, u32) {
     match detail {
-        WeatherDetail::Low => (44, 6),
-        WeatherDetail::Medium => (55, 8),
-        WeatherDetail::High => (82, 10),
-        WeatherDetail::Ultra => (100, 14),
+        WeatherDetail::Low => (44, 8),
+        WeatherDetail::Medium => (55, 10),
+        WeatherDetail::High => (82, 12),
+        WeatherDetail::Ultra => (100, 16),
     }
 }
 
@@ -246,8 +246,7 @@ impl Rains {
         } else {
             0.0
         };
-        let spindrift = (snap.snow_cover > 0.35 && wind_speed > 7.5)
-            || (snow_falling > 0.35 && wind_speed > 8.5);
+        let spindrift = (snap.snow_cover > 0.35 || snow_falling > 0.35) && wind_speed > 11.5;
         let any_airborne = falling > 0.0
             || snow_falling > 0.0
             || spindrift

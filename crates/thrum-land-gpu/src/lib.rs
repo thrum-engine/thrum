@@ -425,6 +425,16 @@ impl Live {
         let land = &self.shown.land;
         let cell = float(land.cell());
         let [x, y, z] = frame.camera;
+        // On Low/Medium density, smoothly trim distant sub-pixel grass reach (`grow.wgsl` fades
+        // blade height over 0.62..0.98 * reach into the meadow canopy) while keeping High/Ultra
+        // (`blades >= 100`) bit-exact.
+        let reach_cap = if blades <= 30 {
+            40.0
+        } else if blades <= 60 {
+            72.0
+        } else {
+            f32::INFINITY
+        };
         let field = Field {
             frame,
             eye: asked.stands.map_or([x, y, z], |[x, z]| [x, y, z]),
@@ -432,7 +442,7 @@ impl Live {
             origin: land.origin().map(float),
             cell,
             size: land.cells().map(|cells| grass::whole(cells) * cell),
-            finest: RING * START * cell / eye.lens,
+            finest: (RING * START * cell / eye.lens).min(reach_cap),
             air: asked.air,
             walkers: &asked.walkers,
             pieces: &asked.pieces,
@@ -724,18 +734,18 @@ mod tests {
         assert_eq!(knob.value, 100);
         assert_eq!(knob.governor_steps, Some([100, 60, 35]));
 
-        let low = Ground::new(Feed::default()).with_grass_percent(35);
+        let low = Ground::new(Feed::default()).with_grass_percent(26);
         let low_knob = &low.quality_knobs()[0];
-        assert_eq!(low_knob.value, 35);
+        assert_eq!(low_knob.value, 26);
         let low_steps = low_knob.governor_steps.expect("governor steps");
-        assert_eq!(low_steps, [35, 21, 12]);
+        assert_eq!(low_steps, [26, 16, 10]);
         assert!(low_steps.iter().all(|&s| s <= low_knob.value && s >= 10));
 
-        let med = Ground::new(Feed::default()).with_grass_percent(65);
+        let med = Ground::new(Feed::default()).with_grass_percent(55);
         let med_knob = &med.quality_knobs()[0];
-        assert_eq!(med_knob.value, 65);
+        assert_eq!(med_knob.value, 55);
         let med_steps = med_knob.governor_steps.expect("governor steps");
-        assert_eq!(med_steps, [65, 39, 23]);
+        assert_eq!(med_steps, [55, 33, 19]);
         assert!(med_steps.iter().all(|&s| s <= med_knob.value && s >= 10));
 
         let clamped_lo = Ground::new(Feed::default()).with_grass_percent(0);

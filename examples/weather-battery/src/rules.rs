@@ -84,6 +84,14 @@ pub struct WindSock {
     pub segment: u32,
 }
 
+/// A thin interior lining panel inside the shed walls and floor used to preserve warm dark-wood
+/// sky-occlusion parity on `Look` presets with ray-traced bounce disabled.
+#[derive(Component)]
+pub struct ShedInterior {
+    /// Whether this panel lines the north brick wall (versus timber planks).
+    pub is_brick: bool,
+}
+
 /// Sheltered fire inside the shed and exposed fire in the open yard.
 pub const FIRES: [Vec3; 2] = [Vec3::lit(-7.4, 1.02, -5.0), Vec3::lit(0.8, 0.88, -4.6)];
 
@@ -103,9 +111,18 @@ pub fn height(x: Num, z: Num) -> Num {
     let dx_east = (x - 26).max(Num::ZERO);
     let east_rise = dx_east * dx_east / 110;
     let dx_west = (-x - 15).max(Num::ZERO);
-    let west_rise = dx_west * dx_west / 68;
+    let west_rise = dx_west * dx_west / 115;
     let dz_south = (z - 54).max(Num::ZERO);
-    let south_rise = dz_south * dz_south / 130;
+    let south_rise = dz_south * dz_south / 210;
+    // Steep alpine rock escarpment band on the western and southern valley walls so the
+    // `SoilAsset::ROCK` cliff face reaches true 45-58 deg steepness and sheds winter snow
+    // cleanly, while `ridge_cap` strictly preserves the upper saddle silhouette and sun
+    // clearance across Clear, Fog sun shafts, and sunlit Snow views. Taper the western cliff
+    // smoothly north of the shed so the northern terrain boundary has no abrupt cliff dropoff.
+    let west_cliff_z = smooth((z + 24) / 32);
+    let cliff_west = (-x - 34).max(Num::ZERO);
+    let cliff_south = (z - 78).max(Num::ZERO);
+    let cliff_band = cliff_west * cliff_west * west_cliff_z / 13 + cliff_south * cliff_south / 16;
     let wave = |at: Num, period: f32| Angle::turns(at / num(period)).sin();
     let hollows = wave(x + z / 3, 7.5) * wave(z - x / 4, 9.0) * num(0.045);
     // Gentle downhill drainage apron beneath the stone runoff ramp (x ~ -2.6, z > 0.2)
@@ -120,7 +137,8 @@ pub fn height(x: Num, z: Num) -> Num {
     // clearance across Clear afternoon, Fog sun shafts, and sunlit Snow scenes.
     let lake_far = vec2(ldx, ldz).length();
     let ridge_cap = (lake_far - num(18.6)).max(Num::ZERO) * num(0.5) - num(0.044);
-    let base = (fall - ramp_grade + east_rise + west_rise + south_rise + hollows).min(ridge_cap);
+    let base = (fall - ramp_grade + east_rise + west_rise + south_rise + cliff_band + hollows)
+        .min(ridge_cap);
     // Smooth concave lake basin centered at (6, 36) with organic wandering shoreline and gentle
     // sandy beach grade (~0.12-0.16 m/m) so the shoreline has no abrupt rim cliff at the pier or
     // river mouth.
@@ -216,7 +234,7 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
                 .wetness(0.75),
             _ => Weather::fair()
                 .temperature(14)
-                .wind(vec3(4, 0, 1))
+                .wind(vec3(3, 0, -2))
                 .ice(0.54)
                 .snow_cover(0.32)
                 .wetness(0.92),
@@ -401,13 +419,12 @@ pub fn build(mut level: LevelMut3d<'_>) {
 
     // Main stone yard terrace around (-3, -4.5), top surface at y = 0.86, south edge at z = 0.0.
     put(&mut level, [12.0, 0.36, 9.0], [-3.0, 0.68, -4.5], stone);
-    // Dark slate/asphalt test strip beside the yard (top y = 0.862, 2 mm proud to avoid z-fighting
-    // while keeping terrace puddles & meltwater flush across the joint).
-    put(&mut level, [3.4, 0.34, 4.6], [1.0, 0.692, -3.2], slate);
-    // Stone hearth pad under the sheltered fire and flush firepit pad (top y = 0.862, 2 mm proud
-    // of the 0.86 stone yard) under the outdoor fire so snow shows no dark step border.
+    // Dark slate/asphalt test lane on the east half of the yard spanning the full terrace depth
+    // (top y = 0.8604, 0.4 mm proud) so no mid-terrace horizontal seam splits the area between
+    // the outdoor firepit and the standing figure during freeze/thaw.
+    put(&mut level, [3.4, 0.34, 8.6], [1.0, 0.6904, -4.5], slate);
+    // Stone hearth pad under the sheltered fire inside the shed.
     put(&mut level, [1.5, 0.08, 1.5], [-7.4, 0.98, -5.0], stone);
-    put(&mut level, [1.3, 0.04, 1.3], [0.8, 0.842, -4.6], stone);
     // Downward-sloping stone runoff ramp (19 deg) joining flush with the stone terrace edge
     // (z = 0.0, y_top = 0.86) and descending cleanly toward the lake/pier for overland rivulets.
     let ramp = Transform3d::at(num(-2.6), num(0.23), num(1.43)).turned_x(Angle::degrees(19));
@@ -794,6 +811,40 @@ pub fn populate(mut entities: Entities<'_>) {
         entities.spawn((
             Transform3d::from(at + vec3(0, num(1.62), 0)),
             Model::ellipsoid(0.20, 0.26, 0.22).material(skin),
+        ));
+    }
+    // Thin interior wall and floor lining panels hidden when ray-traced bounce is active and
+    // shown in daylight when bounce is disabled so Balanced/Performance preserve Standard's
+    // rich warm dark-wood and red-brick contrast rather than washing out under unoccluded sky.
+    let inner_board = Material::planks(Color::hex(0x62_2e10))
+        .aged(0.45)
+        .sized(0.18)
+        .roughness(1.0);
+    let inner_brick = Material::brick(Color::hex(0x64_2013))
+        .aged(0.3)
+        .roughness(1.0);
+    for (size, at, is_brick, mat) in [
+        ([0.02, 2.66, 4.64], [-9.705, 2.31, -5.0], false, inner_board),
+        ([4.68, 2.66, 0.02], [-7.38, 2.31, -7.305], true, inner_brick),
+        (
+            [4.68, 2.66, 0.02],
+            [-7.38, 2.31, -2.695],
+            false,
+            inner_board,
+        ),
+        (
+            [4.66, 0.008, 4.64],
+            [-7.39, 0.972, -5.0],
+            false,
+            inner_board,
+        ),
+    ] {
+        let [sx, sy, sz] = size.map(num);
+        let [x, y, z] = at.map(num);
+        entities.spawn((
+            Transform3d::at(x, y, z),
+            Model::cuboid(sx, sy, sz).material(mat),
+            ShedInterior { is_brick },
         ));
     }
     // Articulated orange-and-white striped windsock mounted by its wide mouth to the top of the mast,
