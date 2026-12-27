@@ -89,9 +89,34 @@ impl Station {
             };
             toe + slope.max(0.)
         };
+        // Survey exposed volcanic ribs as part of the bed. The dry
+        // footprint, channel section and rendered terrain must agree.
+        let rise = if self.reach == Reach::Gorge && (-1.0..17.0).contains(&z) {
+            rise.max(outcrop(x, z))
+        } else {
+            rise
+        };
         let ends = ((z.abs() - 104.5) * 2.).clamp(0., 4.);
         self.level + rise + gravel + ends
     }
+}
+
+fn outcrop(x: f64, z: f64) -> f64 {
+    let mut top = -5_f64;
+    for [cx, cz, rx, rz, crest, slant] in [
+        [4.24, 8.5, 1.38, 2.1, 0.51, 0.29],
+        [3.56, 6.9, 1.05, 1.21, 0.21, 0.14],
+        [5.65, 5.75, 1.26, 1.81, 0.31, -0.41],
+        [6.8, 5.49, 1.18, 1.44, 0.09, -0.43],
+        [4.5, 10.36, 1.25, 1.74, -0.18, -0.16],
+    ] {
+        let v = (z - cz) / rz;
+        let u = (x - cx - (z - cz) * slant) / rx;
+        let r = u * u + v * v;
+        let crown = crest - 0.18 * u - 0.11 * v - r * (0.39 + 0.41 * r);
+        top = top.max(crown);
+    }
+    top + 0.24 * ridge(0.82 * x + 0.26 * z, 0.57 * z)
 }
 
 // Ridged, irregular relief at surveyed nodes. The game samples the

@@ -228,6 +228,12 @@ ROUTES = {
     'player.gorge': ('water', 'walk=gorge', lambda t: {
         'walk.height': path(t, (0, 1.58), (4.5, 0.62), (7.5, 1.53))[0],
         'walk.tilt': path(t, (0, -8), (3, -19), (6, -6), (11, -16))[0]}),
+    'player.split': ('water', 'walk=gorge', lambda t: {
+        'walk.auto': False, 'walk.progress': path(t, (0, 0.5227), (4, 0.4545),
+                                                   (8, 0.3864), (12, 0.3182))[0],
+        'walk.pan': path(t, (0, -117), (4, -93), (7, -57), (9, -27), (12, -9))[0],
+        'walk.height': path(t, (0, 1.65), (4.5, 1.22), (8.5, 1.8))[0],
+        'walk.tilt': path(t, (0, -4), (4, -7), (7, -14), (9, -10), (12, -5))[0]}),
     'player.mirror': ('water', 'mirror=calm', lambda t: {
         'camera.island': 1, 'camera.pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),
     'player.passage': ('water', 'foam=calm&view=mirror&location=lake&speed=3&heading=east',

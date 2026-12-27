@@ -3,7 +3,7 @@
 //! survey fixture. Flood tests continue to use the routed Alder reach.
 use thrum_water_model::{
     Bed, Body, BodyKind, Chart, ChartSamples, FlowBands, FlowBandsProfile, FlowSample, Gauge, Map,
-    Profile, River, Stage, WaterError,
+    Profile, River, Stage, WaterError, survey_current,
 };
 
 mod channel;
@@ -79,7 +79,7 @@ fn discharge(bed: &Bed, reach: Reach, stage: f64) -> f64 {
     reach.discharge() * (conveyance(stage) / conveyance(0.))
 }
 
-fn profile(bed: &Bed, reach: Reach, live: bool, stage: f64) -> FlowSample {
+fn profile(bed: &Bed, reach: Reach, live: bool, stage: f64) -> Result<FlowSample, WaterError> {
     let count = bed.heights().len();
     let (_, step, [width, height]) = bed.lattice();
     let mut sample = FlowSample {
@@ -88,56 +88,39 @@ fn profile(bed: &Bed, reach: Reach, live: bool, stage: f64) -> FlowSample {
         gains: Vec::with_capacity(count),
         loss: Vec::with_capacity(count),
     };
-    let mut fraction = vec![0.; count];
-    let rate = discharge(bed, reach, stage);
-    // Manning conveyance gives the relative flux per strip. The
-    // cumulative fraction labels streamlines at cell centres.
+    let mut depths = Vec::with_capacity(count);
+    let mut spring = Vec::with_capacity(height);
     for (j, row) in bed.heights().chunks_exact(width).enumerate() {
-        let start = j * width;
-        let level = reach.level(bed.point(start)[1]) + stage;
-        let mut flux = 0.;
-        for (i, &ground) in row.iter().enumerate() {
-            let d = (level - ground).max(0.);
-            let weight = d.powf(5. / 3.);
-            fraction[start + i] = flux + 0.5 * weight;
-            flux += weight;
-            sample.levels.push(level);
-            sample.currents.push([0., d.powf(2. / 3.)]);
-        }
-        let norm = flux.max(1.0e-8);
-        let z = bed.point(start)[1];
-        let spring = ((104.0 - z.abs()) / 5.0).clamp(0., 1.);
-        let scale = spring * rate / (step * norm);
-        for (f, v) in fraction[start..start + width]
-            .iter_mut()
-            .zip(&mut sample.currents[start..])
-        {
-            *f /= norm;
-            v[1] *= scale;
-        }
+        let z = bed.point(j * width)[1];
+        let level = reach.level(z) + stage;
+        sample.levels.extend(std::iter::repeat_n(level, width));
+        depths.extend(row.iter().map(|&ground| (level - ground).max(0.)));
+        spring.push(((104.0 - z.abs()) / 5.).clamp(0., 1.));
     }
-
-    for j in 0..height {
+    let first = spring.iter().position(|&s| s > 0.).expect("river inflow");
+    let last = spring.iter().rposition(|&s| s > 0.).expect("river outflow") + 1;
+    let rate = discharge(bed, reach, stage);
+    let flow = survey_current(
+        [width, last - first],
+        step,
+        &depths[first * width..last * width],
+        rate,
+    )?;
+    for (j, &amount) in spring.iter().enumerate() {
         let lower = j.saturating_sub(1);
         let upper = (j + 1).min(height - 1);
         let dz = bed.point(upper * width)[1] - bed.point(lower * width)[1];
         let grade = (sample.levels[lower * width] - sample.levels[upper * width]) / dz;
-        let follow = |row: usize, f: f64| {
-            let start = row * width;
-            let cuts = &fraction[start..start + width];
-            let right = cuts.partition_point(|&v| v < f).clamp(1, width - 1);
-            let left = right - 1;
-            let t = ((f - cuts[left]) / (cuts[right] - cuts[left]).max(1.0e-12)).clamp(0., 1.);
-            bed.point(start + left)[0] + step * t
-        };
-        for (column, &f) in fraction[j * width..(j + 1) * width].iter().enumerate() {
-            let i = j * width + column;
-            let d = (sample.levels[i] - bed.heights()[i]).max(0.);
-            let v = sample.currents[i][1];
-            if v > 0. {
-                sample.currents[i][0] = v * (follow(upper, f) - follow(lower, f)) / dz;
-            }
-            let speed = v.hypot(sample.currents[i][0]);
+        for i in j * width..(j + 1) * width {
+            let d = depths[i];
+            let current = if amount > 0. {
+                flow[i - first * width].map(|u| amount * u)
+            } else {
+                [0.; 2]
+            };
+            sample.currents.push(current);
+            let [u, v] = current;
+            let speed = u.hypot(v);
             let froude = speed / (9.81 * d.max(0.01)).sqrt();
             // The survey supplies a bounded two-band response to local
             // Froude number. The water owner applies its depth limiter.
@@ -146,10 +129,10 @@ fn profile(bed: &Bed, reach: Reach, live: bool, stage: f64) -> FlowSample {
             } else {
                 [0.; 2]
             });
-            sample.loss.push(grade.max(0.) * v * d);
+            sample.loss.push((grade * v).max(0.) * d);
         }
     }
-    sample
+    Ok(sample)
 }
 
 pub(super) fn channel(
@@ -160,7 +143,7 @@ pub(super) fn channel(
     bands: Bands,
     wide: bool,
 ) -> Result<Map, WaterError> {
-    let s = profile(&bed, reach, bands == Bands::Live, 0.);
+    let s = profile(&bed, reach, bands == Bands::Live, 0.)?;
     let footprint = (0..bed.heights().len())
         .map(|i| {
             let [x, z] = bed.point(i);
@@ -177,7 +160,7 @@ pub(super) fn channel(
     let mut map = Map::prepare(bed, vec![body], limits)?;
     map.set_flow_bands(Some(FlowBands::new(FlowBandsProfile::default())?));
     if bands != Bands::Current {
-        let raised = profile(map.bed(), reach, bands == Bands::Live, RISE);
+        let raised = profile(map.bed(), reach, bands == Bands::Live, RISE)?;
         let wetting = map
             .bed()
             .heights()

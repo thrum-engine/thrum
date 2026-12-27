@@ -215,6 +215,13 @@ class Review(unittest.TestCase):
             if shot['id'] == 'plume':
                 self.assertEqual(track['edits'][0]['camera.river'], 9)
                 self.assertEqual(track['edits'][-1]['camera.river_walk'], 1.0)
+            if shot['id'] == 'split':
+                self.assertEqual(track['route'], '?walk=gorge&quality=high')
+                self.assertFalse(track['edits'][0]['walk.auto'])
+                z = [44 - 88 * e['walk.progress'] for e in track['edits'] if 'walk.progress' in e]
+                self.assertLess(z[0], 0)
+                self.assertGreater(z[-1], 15)
+                self.assertEqual(z, sorted(z))
             if shot['id'] == 'gorge':
                 self.assertEqual(track['route'], '?walk=gorge&quality=high')
                 self.assertLess(min(e['walk.height'] for e in track['edits'] if 'walk.height' in e), 0.7)

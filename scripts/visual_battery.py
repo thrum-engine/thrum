@@ -61,6 +61,8 @@ WATER = [
      'Follow the fast current over the gravel into slow water. Watch where foam forms and disperses.'),
     ('gorge', 'In the gorge', 'player.gorge', 11, 1,
      'Crouch at the bank and watch the current divide at rocks and rejoin over the rough bed.'),
+    ('split', 'Across the shoal', 'player.split', 12, 1,
+     'Follow the gorge across its shallow shelf. Watch the current split at rocks and rejoin downstream.'),
     player_routes._scenes['ford'],
     ('mirror', 'Low sun on the lake', 'player.mirror', 7, 1,
      'Follow the reflection of the far bank through the pan. Watch the shore and floating objects.'),

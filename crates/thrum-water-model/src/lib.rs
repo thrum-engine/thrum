@@ -21,6 +21,7 @@ mod samples;
 mod section;
 mod shore;
 mod surf;
+mod survey;
 mod waves;
 mod wind;
 
@@ -59,6 +60,7 @@ pub use samples::{ChartSamples, FlowSample, Gauge, River, mix_fall};
 pub use section::{BreakerRun, BreakerSection, Runup, RunupProfile, SectionPoint};
 pub use shore::{Lag, ShoreConfig, ShoreTransform, Source, dispersion, shoaling};
 pub use surf::{SurfProfile, SurfSheet, ThrowReach, shore_sector};
+pub use survey::survey_current;
 pub use waves::{Field, Limited, ShelterEnergies, Surface, limit, shelter};
 pub use wind::wind_chop;
 

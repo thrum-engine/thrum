@@ -88,6 +88,21 @@ its sill or below, the river meets a body along cells that aren't one row or col
 step budget. Each error names the river or body, and the place where it has one (`solver/error.rs`). Stretches under four
 cells wide are only reported.
 
+### When levels are already known
+
+A survey may give the bed, levels and a discharge without a velocity at every point.
+`model/survey.rs` fits the missing currents at each stage. The stream function is the fraction
+of discharge between the left bank and a corner. An entire connected dry bank or island has
+one value. Subtract the values at the ends of a cell face to get transport across it. The four
+signed differences cancel, and transport across a dry edge is zero. Summing from bank to bank
+gives the prescribed discharge even when several arms share it.
+
+For uniform roughness the fit minimises squared transport weighted by inverse conveyance
+(depth to the power −5/3). A straight channel then has the Manning distribution across its
+width. This estimate uses square cells, two closed side walls and open ends. It does not
+estimate stage, momentum loss or jumps. Cinder Reach and River Bend use this fit. The full
+shallow-water solve above still supplies rivers declared from a bed and sources.
+
 ### Several flows and one gauge
 
 A river stores samples at rising gauges and mixes between the two either side. One flow with a stage added to it lost: a lake

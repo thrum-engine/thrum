@@ -160,6 +160,7 @@ travels from ocean swells into the surf, below the waterline, through rivers and
 boat, a barrel, a cup and rain puddles. Cross a launch's wake on calm water and in driving rain. At the waterfall keep the original view, vary the spring discharge
 and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
 retreats. Rise above the edge to see what feeds it, then follow the rougher river through the gorge.
+Walk downstream past the rock in Cinder Reach (`split`). Look at the upstream face, both arms and where they rejoin.
 Repeat the lake pan with the driven launch (`passage`). Compare the waterline at the start and a second in.
 Orbit the same boat from rest through acceleration and braking (`departure`). Watch the reflected hull bend,
 the bow wave form and the longer crests pass the stern as the boat slows.

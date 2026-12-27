@@ -161,6 +161,12 @@ or `?walk=gorge&clouds=broken&quality=high` in the browser. The mist drifts acro
 Turn off the walk to hold the camera as the small waves move with the stream. These two
 surveys hold discharge constant. Use `?walk=river` for the spring and its changing level.
 
+If you know the levels and total discharge but lack current measurements, use
+`thrum_water_model::survey_current` at each surveyed stage. Pass [width, rows], cell width in metres,
+nonnegative depths in row order and signed m³/s along z. Include both arms of any split and leave
+an open path through the grid from end to end. Cinder Reach uses the resulting velocities for both
+the walker and the water. Use the river solver when you need levels from a bed and a source.
+
 To put your own surveyed river on the map, start from
 [the surveyed river example](examples/surveyed_river.rs) and
 [its guide](../../docs/WATER.md#use-a-river-you-surveyed).

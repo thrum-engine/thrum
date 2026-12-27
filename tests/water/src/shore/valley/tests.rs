@@ -10,6 +10,40 @@ fn valley_replay_has_identical_wet_support_and_flux_in_each_arm() {
         let (_, dx, size) = land.lattice();
         assert_eq!(size, [261, 461]);
         let survey = &map.river(0).expect("registered current").charts[0].samples[0];
+        if reach == Reach::Gorge {
+            // Trace the current through a real dry gap and back into
+            // one channel. A decorative rock cannot split the flux.
+            for (z, expected) in [(1., 1), (8.5, 2), (14., 1)] {
+                let (j, row) = land
+                    .heights()
+                    .chunks_exact(size[0])
+                    .enumerate()
+                    .find(|(j, _)| (land.point(j * size[0])[1] - z).abs() < 0.5 * dx)
+                    .expect("survey station");
+                let start = j * size[0];
+                let mut channels = Vec::new();
+                let mut dry = true;
+                for (i, &elevation) in row.iter().enumerate() {
+                    let k = start + i;
+                    let depth = survey.levels[k] - elevation;
+                    if depth > 0. {
+                        if dry {
+                            channels.push(0.);
+                        }
+                        *channels.last_mut().expect("wet section") +=
+                            depth * survey.currents[k][1] * dx;
+                    }
+                    dry = depth <= 0.;
+                }
+                channels.retain(|v| *v > 0.01 * reach.discharge());
+                eprintln!("Gorge z={z} m arm discharges {channels:?} m³/s");
+                assert_eq!(channels.len(), expected, "at {z} m, {channels:?}");
+                assert!(
+                    channels.iter().all(|v| *v > 0.15 * reach.discharge()),
+                    "at {z} m, {channels:?}"
+                );
+            }
+        }
         let mut slow = f64::INFINITY;
         let mut fast = 0.0_f64;
         for (j, h) in land.heights().chunks_exact(size[0]).enumerate() {
