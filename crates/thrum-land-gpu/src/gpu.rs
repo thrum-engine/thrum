@@ -345,7 +345,7 @@ const fn grass_weather_bridge(has_rain: bool) -> &'static str {
                 );
                 let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
                 let day_share = smoothstep(2.0, 600.0, sky_lux);
-                let flash_key = mix(0.0085, 1.0, day_share);
+                let flash_key = mix(0.0009, 1.0, day_share);
                 let to_bolt = shadows.weather_flash.xyz - at;
                 let dist2 = dot(to_bolt, to_bolt);
                 let l_bolt = to_bolt / sqrt(max(dist2, 1.0));

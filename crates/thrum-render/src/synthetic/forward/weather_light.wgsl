@@ -115,12 +115,25 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
         let strike_at = shadows.weather_flash.xyz;
         let to_bolt_xz = strike_at.xz - at.xz;
         let horiz_dist = max(length(to_bolt_xz), 1.0);
-        // Aim ground-strike rays toward the luminous lower trunk (~21 deg elevation for 20..40 m
-        // bolts) so rays pass cleanly through standard indoor windows to paint crisp mullion
-        // shafts onto floors, tables, and walls while throwing strong directional shadows outdoors;
-        // keep intra-cloud sheet flashes high inside the storm deck.
-        let bolt_dy = select(
+        let sky_rgb = select(
+            light.ambient_irradiance.rgb,
+            environment_light.horizontal_irradiance.rgb,
+            environment_light.horizontal_irradiance.w != 0.0,
+        );
+        let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
+        let day_share = smoothstep(2.0, 600.0, sky_lux);
+        // Aim nocturnal ground-strike rays toward the lower trunk (~15 deg elevation for 20..40 m
+        // bolts) so shafts pass cleanly through both south and west cabin windows to stretch across
+        // foreground oak floors, tables, and opposite plaster walls, while blending back to ~21 deg
+        // in twilight/daytime so bright-sky ground-flash incidence stays unchanged; keep intra-cloud
+        // sheet flashes high inside the storm deck.
+        let ground_dy = mix(
+            clamp(horiz_dist * 0.27, 4.5, 22.0),
             clamp(horiz_dist * 0.38, 6.0, 32.0),
+            day_share,
+        );
+        let bolt_dy = select(
+            ground_dy,
             clamp(strike_at.y * 0.35, 18.0, 55.0),
             strike_at.y > 160.0,
         );
@@ -132,20 +145,15 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
 
         let dist2 = horiz_dist * horiz_dist + 900.0;
         let atten = 1.0 / (1.0 + dist2 / 14000.0);
-        let sky_rgb = select(
-            light.ambient_irradiance.rgb,
-            environment_light.horizontal_irradiance.rgb,
-            environment_light.horizontal_irradiance.w != 0.0,
-        );
-        let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
-        let day_share = smoothstep(2.0, 600.0, sky_lux);
-        let flash_lux = flash_power * (2400.0 + 7200.0 * atten) * mix(0.0085, 1.0, day_share);
+        let flash_lux = flash_power * (2400.0 + 7200.0 * atten) * mix(0.0014, 1.0, day_share);
 
         // Soft cool electric-blue storm-sky / window bounce fill (zero inside windowless rooms).
         let sky_fill = weather_flash_sky_fill(at, facing, l_flash);
         if sky_fill > 0.001 {
+            let fill_tint = mix(vec3(0.30, 0.62, 1.38), vec3(0.38, 0.66, 1.25), day_share);
+            let fill_weight = mix(0.30, 0.24, day_share);
             let fill_raw = (1.0 - metalness) * base * (1.0 / 3.14159265)
-                * vec3(0.38, 0.66, 1.25) * (flash_lux * 0.24 * sky_fill);
+                * fill_tint * (flash_lux * fill_weight * sky_fill);
             let fill_luma = dot(fill_raw, vec3(0.2126, 0.7152, 0.0722));
             let fill_limit = max(flash_lux * 0.08 * sky_fill, 1e-3);
             extra += fill_raw / (1.0 + fill_luma / fill_limit);
@@ -164,7 +172,8 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
         if ci > 0.0 || want_spec {
             let direct_vis = weather_flash_vis(at, facing, l_flash, bolt_dist);
             if direct_vis > 0.001 {
-                let flash_rad = vec3(0.46, 0.74, 1.28) * (flash_lux * direct_vis);
+                let flash_tint = mix(vec3(0.36, 0.70, 1.42), vec3(0.46, 0.74, 1.28), day_share);
+                let flash_rad = flash_tint * (flash_lux * direct_vis);
                 let f0 = mix(vec3(0.04), base, metalness);
                 if ci > 0.0 {
                     let hv_d = l_flash + v;

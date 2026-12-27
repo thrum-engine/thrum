@@ -454,7 +454,7 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>, day_share: f32) -> VeilSample {
         var flash_base = vec3(0.0);
         if has_bolt {
             let strike_a2 = strike_align * strike_align;
-            let fog_flash_key = mix(0.010, 1.0, day_share);
+            let fog_flash_key = mix(0.0011, 1.0, day_share);
             flash_base = vec3(0.68, 0.80, 1.05) * (falls.bolt.w * 920.0 * fog_flash_key / HALF_TURN)
                 * (0.22 + 0.78 * strike_a2 * sqrt(strike_align));
         }
@@ -580,7 +580,7 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>, day_share: f32) -> VeilSample {
             * (late_point_seen(at) * cloud_sun)
             * (vec3(curtain_phase) + mie_rim)
             * rain_sun_atten / HALF_TURN;
-        let curtain_flash_key = mix(0.010, 1.0, day_share);
+        let curtain_flash_key = mix(0.0012, 1.0, day_share);
         let curtain_flash = vec3(0.68, 0.80, 1.05) * (falls.bolt.w * 850.0 * curtain_flash_key / HALF_TURN)
             * (0.18 + 0.82 * strike_align * strike_align * strike_align);
         let tint = mix(vec3(0.92, 0.95, 1.0), vec3(0.90, 0.94, 1.0), clamp(snow_w, 0.0, 1.0));
@@ -720,16 +720,16 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>, day_share: f32) -> VeilSample {
         // above dusk, so gentle gain and a tighter color-preserving HDR shoulder keep night lamp
         // halos delicate translucent warm amber while leaving dusk (sun = -4 deg) bit-identical.
         let deep_night = 1.0 - smoothstep(-0.24, -0.10, light.direction_to_light.y);
-        lamp_glow *= mix(1.0, 0.16, deep_night);
+        lamp_glow *= mix(1.0, 0.075, deep_night);
         let peak = max(lamp_glow.r, max(lamp_glow.g, lamp_glow.b));
-        lamp_glow *= 1.0 / (1.0 + peak * mix(0.28, 1.65, deep_night));
+        lamp_glow *= 1.0 / (1.0 + peak * mix(0.28, 2.40, deep_night));
         scatter_sum += lamp_glow;
     }
 
     // E. Localized cloud-base intra-cloud flash (y = 115 m) & ground-strike impact plasma glow (y = 0..8 m).
     if falls.bolt.w > 0.005 {
         let night_cloud = 1.0 - day_share;
-        let sheet_key = mix(0.022, 1.0, day_share);
+        let sheet_key = mix(0.0022, 1.0, day_share);
         let horiz = length(vec2(falls.bolt.x - eye.x, falls.bolt.z - eye.z));
         let origin_dir = normalize(vec3(falls.bolt.x - eye.x, max(115.0 - eye.y, 18.0), falls.bolt.z - eye.z));
         let strike_sky_dir = normalize(vec3(falls.bolt.x - eye.x, clamp(horiz * 0.85, 28.0, 115.0), falls.bolt.z - eye.z));
@@ -780,7 +780,7 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>, day_share: f32) -> VeilSample {
             let hit_y = eye.y + way.y * t_hit;
             let ground_band = smoothstep(-3.0, 0.2, hit_y) * (1.0 - smoothstep(4.5, 9.0, hit_y));
             let unblocked = smoothstep(impact_dist - 12.0, impact_dist - 2.0, far);
-            let impact_key = mix(0.016, 1.0, day_share);
+            let impact_key = mix(0.0020, 1.0, day_share);
             let impact_glow = falls.bolt.w * ag16 * 650.0 * impact_key * ground_band * unblocked;
             scatter_sum += vec3(0.76, 0.88, 1.0) * (impact_glow / HALF_TURN);
         }
@@ -838,7 +838,7 @@ fn wind_wisp(local: vec2<f32>, world: vec3<f32>, seed: u32, lo: f32, hi: f32) ->
         let intensity = drop.shows.x;
         let cover = clamp(core + inner_halo * 0.16 + outer_bloom * 0.045, 0.0, 1.0) * intensity;
         if (cover < 0.002) && (outer_bloom * intensity < 0.002) { discard; }
-        let bolt_key = mix(0.025, 1.0, drop.light.x);
+        let bolt_key = mix(0.0032, 1.0, drop.light.x);
         let hdr = (vec3(1.0, 0.99, 1.0) * (core * 28000.0)
             + vec3(0.10, 0.58, 1.0) * (inner_halo * 3200.0)
             + vec3(0.24, 0.26, 1.0) * (outer_bloom * 1150.0)) * (intensity * bolt_key);

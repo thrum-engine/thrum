@@ -178,7 +178,7 @@ fn sky_light(at: vec3<f32>) -> vec3<f32> {
     // scaled by the open-sky key so nocturnal rain sparkles electric cyan-blue instead of white.
     var flash = vec3(0.0);
     if falls.bolt.w > 0.001 {
-        flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 2200.0 * mix(0.012, 1.0, sky_day_share()));
+        flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 2200.0 * mix(0.0016, 1.0, sky_day_share()));
     }
     return ((sky_base + through) * dust_warm * snow_cool + flash) / HALF_TURN;
 }
