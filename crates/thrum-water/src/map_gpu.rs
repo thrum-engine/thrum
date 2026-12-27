@@ -432,6 +432,7 @@ pub struct MapGpu {
     tracks: Arc<WaveTracks>,
     support: Vec<[f32; 4]>,
     sills: [Option<SillOrder>; BODY_LIMIT],
+    spill_layer: Option<u32>,
     candidates: Option<candidates::Candidates>,
     hollows: Option<HollowsGpu>,
     rivers: [Option<rivers::ChartLayers>; BODY_LIMIT],
@@ -572,6 +573,7 @@ pub fn declarations_at(group: u32) -> String {
         ChartSource::Steady,
         false,
         BankSource::Ordinary,
+        true,
     )
 }
 
@@ -622,7 +624,9 @@ fn map_source(
     charts: ChartSource,
     flow: bool,
     bank: BankSource,
+    spillway: bool,
 ) -> String {
+    let spill_row = include_str!("map_gpu/spillway.wgsl");
     let level_joins = matches!(charts, ChartSource::LevelJoins);
     let rivers = level_joins || matches!(charts, ChartSource::River);
     let sample_hollows = if hollows {
@@ -686,7 +690,7 @@ fn map_source(
         ""
     };
     let source = format!(
-        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{before}{chart_join}{after}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_head}{wave_reference}{map_tail}\n{}{river_source}",
+        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst SPILLWAY = {spillway};\n{spill_row}\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{before}{chart_join}{after}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_head}{wave_reference}{map_tail}\n{}{river_source}",
         include_str!("map_gpu/body_record.wgsl").to_owned()
             + if flow {
                 include_str!("map_gpu/flow_record.wgsl")
@@ -821,6 +825,10 @@ impl MapGpu {
                 }
             }
         }
+        let spill_layer = map.has_spillway().then(|| {
+            layers += 1;
+            layers - 1
+        });
         if layers > limits.max_texture_array_layers
             || (size_of::<MapRecord>() + if flow { size_of_val(&flow_layers) } else { 0 }) as u64
                 > limits.max_uniform_buffer_binding_size
@@ -833,20 +841,7 @@ impl MapGpu {
             ));
         }
         let hollows = HollowsGpu::new(device, map)?;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("water map lattice"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: layers,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let texture = lattice_texture(device, width, height, layers);
         let texels = map.bed().heights().len();
         let mut support = vec![[0.0; 4]; texels];
         for (pixel, &height) in support.iter_mut().zip(map.bed().heights()) {
@@ -915,6 +910,7 @@ impl MapGpu {
             tracks: Arc::new(tracks),
             support,
             sills: std::array::from_fn(|id| map.basin_sills(id).map(SillOrder::new)),
+            spill_layer,
             candidates: (flow || rivers.iter().any(Option::is_some))
                 .then(|| candidates::Candidates::new(map)),
             hollows,
@@ -936,6 +932,10 @@ impl MapGpu {
             hollows.commit();
         }
         Ok(gpu)
+    }
+
+    pub(super) fn has_spillway(&self) -> bool {
+        self.spill_layer.is_some()
     }
 
     pub(super) fn isolated_flow(&self) -> Option<IsolatedFlow> {
@@ -965,7 +965,14 @@ impl MapGpu {
         } else {
             BankSource::Ordinary
         };
-        let source = map_source(group, self.hollows.is_some(), charts, self.flow, bank);
+        let source = map_source(
+            group,
+            self.hollows.is_some(),
+            charts,
+            self.flow,
+            bank,
+            self.spill_layer.is_some(),
+        );
         if self.flow {
             source + include_str!("map_gpu/flow.wgsl")
         } else {
@@ -1311,6 +1318,36 @@ impl MapGpu {
             write |= record.level[2].to_bits() != old.to_bits();
             record.level[2] = old;
         }
+        if changed && let Some(layer) = self.spill_layer {
+            for body in &mut self.record.bodies {
+                if body.layers[0] == 1 {
+                    body.layers[2] = 0;
+                }
+            }
+            if let Some(patch) = map.spill_patch() {
+                let body = &mut self.record.bodies[patch.body];
+                body.layers[2] = layer;
+                body.ends[1][0] = patch.upper as f32;
+                let [x, z] = patch.origin;
+                let [width, height] = patch.size;
+                body.ends[0] = [x as f32, z as f32, width as f32, height as f32];
+                for (pixel, &[depth, u, v]) in self.support.iter_mut().zip(&patch.columns) {
+                    *pixel = [depth as f32, u as f32, v as f32, 0.0];
+                }
+                let size = wgpu::Extent3d {
+                    width: width as u32,
+                    height: height as u32,
+                    depth_or_array_layers: 1,
+                };
+                write_rectangle(
+                    queue,
+                    &self.texture,
+                    layer,
+                    &self.support[..patch.columns.len()],
+                    size,
+                );
+            }
+        }
         if dirty != 0
             && let Some(candidates) = &mut self.candidates
             && candidates.update(map)
@@ -1345,9 +1382,36 @@ impl MapGpu {
     }
 }
 
+fn lattice_texture(device: &wgpu::Device, width: u32, height: u32, layers: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("water map lattice"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
 fn write_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, data: &[[f32; 4]]) {
     let mut size = texture.size();
     size.depth_or_array_layers = 1;
+    write_rectangle(queue, texture, layer, data, size);
+}
+
+fn write_rectangle(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    layer: u32,
+    data: &[[f32; 4]],
+    size: wgpu::Extent3d,
+) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,

@@ -58,7 +58,7 @@ fn chart_row(
 
 fn map_own_row(cell: Cell, body: BodyRecord) -> MapRow {
     var row = MapRow(vec3(body.level.x + body.level.y, 0.0, 0.0), body.gains);
-    if body.layers.x != 2u { return row; }
+    if body.layers.x != 2u { return spill_row(cell, body, row); }
     if cell.inside {
         var water = vec3(body.level.y, 0.0, 0.0);
         for (var k = 0u; k < 4u; k++) {

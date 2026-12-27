@@ -70,9 +70,9 @@ its own tick stage (`encode_tick` in `lib.rs`), so it runs whether or not a view
 
 ### The water map
 
-**Flow is solved once, ahead of time, and the map is prepared on the CPU.** The draw, query, foam, interaction waves and
+**River flow is solved ahead of time, and the map is prepared on the CPU.** The draw, query, foam, interaction waves and
 model all use the same tables. A live shallow-water solver on the GPU lost. It is hard to keep stable, a stream may not
-reach its end, it costs every tick, and the CPU cannot read it without a wait. So there are no flood fronts.
+reach its end, it costs every tick, and the CPU cannot read it without a wait. The river has no live flood front.
 
 **Every place has one body.** Hollows are looked up first, but may not lie in another body's water. Then a chart wins over a
 basin, and a basin over the sea.
@@ -89,6 +89,18 @@ clamped and counted in `clamped_stages`.
 the lowest level that joins it to the seed, and any tick or drawn level is compared with that. The GPU compares ranks
 (`map_gpu/sills.rs`), because a level and a sill can round to the same `f32`. A chart is the exception. Its banks keep the
 tick's connection while the drawn level blends, so use `display_stages` for the picture and `sample_stages` for simulation.
+
+**A spillway keeps a water balance across the sill.** For a gauged lake and a neighbouring bowl,
+`Map::prepare_with_spillway` floods both seeds together. The watershed divides their cells. The shared cell faces
+supply the widths and crest elevations of a broad sill. Each fixed tick, `Spillway::advance` passes critical flow
+over each open strip, limited by downstream back pressure and the volume to equilibrium. It returns the signed m³
+supplied by the gauge. The bowl's level comes from integrating its wetted area over elevation. When the gauge drops
+below the sill, the water below the crest stays in the bowl.
+
+The shallow reach on the receiving side follows the downhill bed. The model and renderer use the same local depths and
+discharges, sampled at the displayed levels. The reach is quasi-steady, with no separate transit time or inventory.
+An interior hollow behind another sill needs its own water balance and is refused. Unlinked basins keep the direct
+level comparison and allocate no channel layer.
 
 **Dry, washed and wet are different answers.** The film on washed sand writes no depth, and the query calls that sand dry.
 

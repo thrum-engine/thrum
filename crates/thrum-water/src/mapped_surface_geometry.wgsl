@@ -63,6 +63,9 @@ fn surface_vertex(point: vec2<f32>, slot: u32) -> SurfaceRow {
     let body = map.bodies[id];
     let cell = map_cell(point);
     var row = MapRow(vec3(body.level.x + body.level.y, 0.0, 0.0), body.gains);
+    if SPILLWAY && body.layers.x == 1u {
+        row = spill_row(cell, body, row);
+    }
     if body.layers.x == 2u {
         var rows: array<MapRow, BODY_LIMIT>;
         for (var i = 0u; i <= id; i++) {

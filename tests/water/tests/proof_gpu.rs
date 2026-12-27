@@ -111,6 +111,7 @@ fn whitewater() -> bool {
         Settings::Surf(_) | Settings::WetShore(_) => true,
         Settings::Floating(floating) => floating.wake.is_some_and(|wake| wake.whitewater),
         Settings::OpenSea
+        | Settings::Spillway
         | Settings::Mirror(_)
         | Settings::OpticsSea(_)
         | Settings::OpticsShade(_)
@@ -152,6 +153,11 @@ fn proof_game(water: bool) -> (thrum_app::sky::SkyGame, water_scene::SharedRepor
         Settings::Island { wind, foam } => {
             let (game, report, _, _) =
                 water_scene::island::build_foam(wind, water, foam).expect("island");
+            (game, report)
+        }
+        Settings::Spillway => {
+            let (game, report, _, _) =
+                water_scene::island::build_spillway(water).expect("island spillway");
             (game, report)
         }
         Settings::Mirror(wind) => {

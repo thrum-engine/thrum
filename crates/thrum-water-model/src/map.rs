@@ -1,6 +1,8 @@
 use crate::{Bed, Gauge, Hollows, HollowsProfile, WaterError};
 use std::collections::VecDeque;
 mod sills;
+mod spillway;
+pub use spillway::{SpillPatch, Spillway};
 use std::sync::Arc;
 
 /// Bounded additive stage in metres.
@@ -154,6 +156,7 @@ pub struct Map {
     // bank continuations need the endpoint that supplied their origins.
     bank_tick: Option<Arc<Self>>,
     sills: Vec<Option<Arc<[f64]>>>,
+    spill: Option<(Arc<Spillway>, Arc<SpillPatch>)>,
     // Upper brink centres that bound each receiving chart on its uphill side.
     brink_banks: Vec<Arc<[usize]>>,
     brink_lips: Arc<[usize]>,
@@ -254,6 +257,16 @@ impl Map {
         profile: Profile,
         hollows_profile: HollowsProfile,
     ) -> Result<Self, WaterError> {
+        Self::prepare_basins(bed, bodies, profile, hollows_profile, |_| Ok(())).map(|(map, ())| map)
+    }
+
+    fn prepare_basins<T>(
+        bed: Bed,
+        bodies: Vec<Body>,
+        profile: Profile,
+        hollows_profile: HollowsProfile,
+        partition: impl FnOnce(&mut Self) -> Result<T, WaterError>,
+    ) -> Result<(Self, T), WaterError> {
         if !profile.margin_height.is_finite()
             || profile.margin_height < 0.0
             || !profile.swash_ratio.is_finite()
@@ -269,6 +282,7 @@ impl Map {
             support: Vec::new(),
             bank_tick: None,
             sills: Vec::new(),
+            spill: None,
             brink_banks: Vec::new(),
             brink_lips: Arc::new([]),
             clamped_stages: 0,
@@ -290,11 +304,13 @@ impl Map {
         map.sampled = vec![None; map.bodies.len()];
         map.validate_inputs()?;
         map.prepare_brink_banks();
-        map.sills = map
-            .bodies
-            .iter()
-            .map(|body| sills::prepare(&map.bed, &map.bodies, body))
-            .collect();
+        map.sills.resize(map.bodies.len(), None);
+        let prepared = partition(&mut map)?;
+        for (body, table) in map.bodies.iter().zip(&mut map.sills) {
+            if table.is_none() {
+                *table = sills::prepare(&map.bed, &map.bodies, body);
+            }
+        }
         let stages: Vec<_> = map.bodies.iter().map(|b| b.stage.value).collect();
         for b in &mut map.bodies {
             Arc::make_mut(b).stage.value = b.stage.min;
@@ -325,7 +341,7 @@ impl Map {
             Arc::make_mut(b).stage.value = s;
         }
         map.rebuild();
-        Ok(map)
+        Ok((map, prepared))
     }
 
     pub(crate) fn surface_bounds_for(
@@ -450,6 +466,9 @@ impl Map {
             }
         }
         if display {
+            if changed {
+                sample.refresh_spill();
+            }
             if changed && sample.bank_tick.is_none() {
                 sample.bank_tick = Some(Arc::new(self.clone()));
             }
@@ -622,7 +641,14 @@ impl Map {
                 if weights.is_some_and(|w| self.below_brink(id, c, w)));
             let chart_water =
                 (inside_chart || shared_bank) && bed.is_some_and(|height| height < row.level);
-            if !(supported || chart_water || bed.is_none() && matches!(b.kind, BodyKind::Sea)) {
+            let spill = matches!(b.kind, BodyKind::Basin { .. })
+                && row.level > b.level + b.stage.value
+                && bed.is_some_and(|h| h < row.level);
+            if !(supported
+                || chart_water
+                || spill
+                || bed.is_none() && matches!(b.kind, BodyKind::Sea))
+            {
                 continue;
             }
             if rank == 2 && !chart_water && bed.is_some_and(|h| h < row.level) {
@@ -678,13 +704,14 @@ impl Map {
     /// # Panics
     /// Panics if the body index is outside this map.
     pub fn level_slope(&self, body: usize, point: [f64; 2]) -> [f64; 2] {
-        let BodyKind::Chart(chart) = &self.bodies[body].kind else {
-            return [0.0; 2];
-        };
-        for end in chart.ends.iter().filter(|e| !e.is_brink()) {
-            if end.distance(point) <= 1e-8 {
-                return self.level_slope(end.body, point);
+        if let BodyKind::Chart(chart) = &self.bodies[body].kind {
+            for end in chart.ends.iter().filter(|e| !e.is_brink()) {
+                if end.distance(point) <= 1e-8 {
+                    return self.level_slope(end.body, point);
+                }
             }
+        } else if self.spill_patch().is_none_or(|patch| patch.body != body) {
+            return [0.0; 2];
         }
         // The CPU oracle differentiates the complete joined/continued level.
         // At a bilinear cell crease this gives the symmetric derivative. Gains'
@@ -716,6 +743,9 @@ impl Map {
             current: [0.0; 2],
             gains: b.gains,
         };
+        if let Some(patch) = self.spill_patch().filter(|p| p.body == body) {
+            patch.row(&self.bed, point, &mut row);
+        }
         if let BodyKind::Chart(c) = &b.kind {
             if let Some(m) = self.own_mixed(body, point) {
                 // A river's chart: the mix of its samples at the river's gauge.
@@ -948,6 +978,7 @@ impl Map {
     /// and all joined ends. A basin's chart exclusion uses the immutable
     /// footprint, so its support cannot change when a chart's level moves.
     pub(crate) fn refresh_levels(&mut self, changed: impl Fn(usize) -> bool) {
+        self.refresh_spill();
         if self.bank_tick.is_some() {
             self.rebuild();
             return;
@@ -1000,6 +1031,7 @@ impl Map {
     }
 
     pub(crate) fn rebuild(&mut self) {
+        self.refresh_spill();
         self.bank_tick = None;
         self.spatial_revision = self.spatial_revision.wrapping_add(1);
         self.support = (0..self.bodies.len())

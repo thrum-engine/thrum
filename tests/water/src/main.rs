@@ -159,6 +159,9 @@ fn launch(settings: Settings) {
                 Settings::Island { wind, foam } => {
                     water_scene::island::build_foam(wind, true, foam).map(|(game, _, _, _)| game)
                 }
+                Settings::Spillway => {
+                    water_scene::island::build_spillway(true).map(|(game, _, _, _)| game)
+                }
                 Settings::Mirror(wind) => {
                     water_scene::island::build_mirror(wind).map(|(game, _, _, _)| game)
                 }

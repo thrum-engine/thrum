@@ -242,6 +242,13 @@ sill view to flood and drain the second hollow. The island bed is rasterized
 from the same triangles the cooker draws. Regenerate those triangles from
 `python3 tests/water/make_island.py`.
 
+With `THRUM_WATER_ISLAND=spill` or `?island=spill`, the lake level sets a boundary and
+water takes time to cross the sill into the bowl. Camera 5 looks down on the two pools.
+Camera 6 watches the crossing from the bank. Raise **Lake stage** to 1 m, let the pools
+join and bring it below the sill again. Watch the water left in the bowl. **Lake seconds
+per second** advances the spillway at 1× by default. The battery uses 90× to show a
+flood and drawdown in one shot.
+
 ## Rain yard
 
 Run `THRUM_WATER_RAIN=calm ./dev scene tests/water` on Metal or add

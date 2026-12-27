@@ -157,6 +157,8 @@ pub enum Settings {
         /// Whitewater on the shore, chosen by `foam` with `location=beach`.
         foam: bool,
     },
+    /// A lake spilling into an adjacent bowl over time.
+    Spillway,
     /// The island with secondary views for scenery reflections.
     Mirror(Wind),
     /// The island's rain yard, with a named wind.
@@ -373,7 +375,11 @@ impl Settings {
                 }),
             });
         }
-        match get(ISLAND).as_deref().and_then(Wind::named) {
+        let island = get(ISLAND);
+        if island.as_deref() == Some("spill") {
+            return Self::Spillway;
+        }
+        match island.as_deref().and_then(Wind::named) {
             Some(wind) => Self::Island { wind, foam: false },
             None => Self::OpenSea,
         }
@@ -510,6 +516,7 @@ mod tests {
             foam: false,
         };
         assert_eq!(Settings::from_query("?island=trade"), island);
+        assert_eq!(Settings::from_query("?island=spill"), Settings::Spillway);
         // The beach without foam falls through to the island preset.
         assert_eq!(Settings::from_query("?island=trade&location=beach"), island);
         // The beach with foam comes before every other scene, the wake among them.

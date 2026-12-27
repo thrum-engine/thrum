@@ -118,20 +118,6 @@ fn film_quantile(cover:f32)->f32 {
     return sign(c)*sqrt(-1.57079633*log(max(1.e-7,1.-c*c)));
 }
 
-// The value and both derivatives share four hash evaluations.
-fn foam_grain(p:vec2<f32>)->vec3<f32>{
-    let i=floor(p);
-    let f=fract(p);
-    let w=f*f*(3.0-2.0*f);
-    let d=6.0*f*(1.0-f);
-    let a=noise_hash(i);
-    let b=noise_hash(i+vec2(1.0,0.0));
-    let c=noise_hash(i+vec2(0.0,1.0));
-    let e=noise_hash(i+vec2(1.0,1.0));
-    return vec3(mix(mix(a,b,w.x),mix(c,e,w.x),w.y),
-        d.x*mix(b-a,e-c,w.y),d.y*mix(c-a,e-b,w.x));
-}
-
 // The same material coordinate carries both the clusters and their
 // bubbles. Conditional probabilities recover the transported area
 // fraction as the pixel loses resolved detail.

@@ -168,6 +168,12 @@ class Review(unittest.TestCase):
                 self.assertFalse(any(track['edits']))
             elif shot['id'] not in ('buoys', 'strand', 'hold', 'barrel'):
                 self.assertTrue(track['edits'][0])
+            if shot['id'] in ('sill', 'spill'):
+                self.assertEqual(track['route'], '?island=spill&quality=high')
+                self.assertEqual(track['edits'][0]['camera.island'], 5 if shot['id'] == 'sill' else 6)
+                self.assertEqual(track['edits'][0]['lake.clock'], 90)
+                levels = [edit['lake.stage'] for edit in track['edits'] if 'lake.stage' in edit]
+                self.assertEqual((levels[0], max(levels), levels[-1]), (0, 1, 0))
             if shot['id'] == 'surge':
                 self.assertEqual(track['edits'][0]['camera.river'], 8)
                 levels = [edit['spring.stage'] for edit in track['edits'] if 'spring.stage' in edit]

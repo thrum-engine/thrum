@@ -1003,6 +1003,7 @@ water-scene::it	scene_gpu::optics_sun_edits_keep_the_submitted_camera_independen
 water-scene::it	scene_gpu::scene_ticks_and_declares_one_water_contribution	workspace
 water-scene::it	shafts_gpu::calm_water_stores_the_same_light_with_or_without_the_march	workspace
 water-scene::it	stage_gpu::lake_stage_floods_and_drains_the_hollow_without_resetting_history	workspace
+water-scene::it	stage_gpu::spillway_follows_the_stream_and_preserves_a_pool_below_the_crest	workspace
 water-scene::it	standing_film_gpu::standing_film_admits_both_optics_profiles	workspace
 water-scene::it	standing_film_gpu::standing_film_is_an_optical_residual	workspace
 water-scene::it	surf_capability_gpu::surf_products_and_pass_exist_only_when_enabled	workspace

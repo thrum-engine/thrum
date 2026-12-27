@@ -36,7 +36,9 @@ pub use fall::{
 };
 pub use flow::{FlowBands, FlowBandsProfile, flow_frequency};
 pub use hollows::{HollowOptics, Hollows, HollowsProfile, NO_HOLLOW};
-pub use map::{BRINK, Body, BodyKind, Chart, End, Map, MapSample, Profile, Row, Stage};
+pub use map::{
+    BRINK, Body, BodyKind, Chart, End, Map, MapSample, Profile, Row, SpillPatch, Spillway, Stage,
+};
 pub use meter::meter_light_factor;
 pub use pyramid::BedPyramid;
 pub use rain::{

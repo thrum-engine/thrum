@@ -94,6 +94,61 @@ fn lake_stage_floods_and_drains_the_hollow_without_resetting_history() {
 }
 }
 
+thrum_test_support::macos_gpu_test! {
+fn spillway_follows_the_stream_and_preserves_a_pool_below_the_crest() {
+    let Some(test_gpu) = thrum_test_support::gpu(
+        "spillway_follows_the_stream_and_preserves_a_pool_below_the_crest",
+        Some(wgpu::Backend::Metal),
+    ) else {
+        return;
+    };
+    island::with_cooked_island(
+        "stage_gpu::spillway_follows_the_stream_and_preserves_a_pool_below_the_crest",
+        || {
+            let (game, report, pools, _) = water_scene::island::build_spillway(true).expect("island spillway");
+            let mut scene = support::Fixture::from_game(&test_gpu, island::EXTENT, game, report);
+            scene.parameters(r#"{"camera.island":5}"#);
+            scene.warm_cooked_with_clock(|_| 0.0);
+            let matrix = island::view_proj(5);
+            let step = Duration::from_secs_f64(1.0 / 60.0);
+            let height = |witness: &[[f32;4]], x, y| {
+                let at = island::project(matrix, [x, y, 5.0]);
+                let width = island::EXTENT[0] as usize;
+                let pixel = [u32::try_from(at % width).expect("x"), u32::try_from(at / width).expect("y")];
+                support::world_at(matrix, island::EXTENT, pixel, witness[at][1])
+            };
+            let dry = scene.witness();
+            scene.parameters(r#"{"lake.stage":1}"#);
+            scene.frame((step * 12 + step / 2).as_secs_f64());
+            let running = scene.witness();
+            {
+                let map = pools.lock().expect("map");
+                let downstream = height(&running, 225.0, 12.0);
+                let here = map.wet_sample([f64::from(downstream.x), f64::from(downstream.z)]).expect("stream");
+                let slope = height(&dry, 225.0, 12.0);
+                let depth = downstream.y - slope.y;
+                assert!(here.row.current[0] > 0.1 && here.depth > 0.015,
+                        "the connected stream moves downhill {here:?}");
+                assert!(depth > 0.01 && (f64::from(downstream.y) - here.row.level).abs() < 0.06,
+                        "GPU stream at {downstream:?}, bed {slope:?}, CPU {here:?}");
+                let centre = map.wet_sample([235.0,5.0]).expect("first arrival");
+                assert!(centre.depth < 0.8, "hollow filled in one jump {centre:?}");
+            }
+            scene.parameters(r#"{"lake.clock":180}"#);
+            scene.frame((step * 132 + step / 2).as_secs_f64());
+            let filled = height(&scene.witness(),235.0,12.9);
+            assert!(filled.y > 12.65, "pond fills over time {filled:?}");
+            scene.parameters(r#"{"lake.stage":0}"#);
+            scene.frame((step * 252 + step / 2).as_secs_f64());
+            let retained = height(&scene.witness(),235.0,12.5);
+            let level = pools.lock().expect("map").row(3, [235.0,5.0]).level;
+            assert!(retained.y > 12.35 && retained.y < filled.y - 0.15 && (f64::from(retained.y) - level).abs() < 0.06,
+                "after backflow {retained:?} from {filled:?}, CPU {level}");
+        },
+    );
+}
+}
+
 fn coverage(map: &thrum_water_model::Map, point: [f64; 2], depth: f32, opaque: f32) -> bool {
     let wet = map
         .sample(point)

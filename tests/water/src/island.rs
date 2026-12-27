@@ -8,7 +8,7 @@ use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGa
 use thrum_sea_model::{Component, Forcing, SeaError, Spectrum};
 use thrum_water::Water;
 use thrum_water_model::{
-    Bed, Body, BodyKind, BreakerSection, Map, Profile, SectionPoint, Stage, SurfProfile,
+    Bed, Body, BodyKind, BreakerSection, Map, Profile, SectionPoint, Spillway, Stage, SurfProfile,
 };
 
 use crate::{SharedMap, SharedReport};
@@ -465,11 +465,55 @@ pub fn build_foam(wind: Wind, draw_water: bool, foam: bool) -> Result<FoamScene,
         draw_water,
         foam,
         None,
-        IslandOptics::Screen,
+        IslandView::Screen,
         None,
         None,
         |_| {},
     )
+}
+
+/// The island's lake and sill with a live water balance in the adjacent bowl.
+/// # Errors
+/// Returns invalid observations, controls or water declarations.
+pub fn build_spillway(draw_water: bool) -> Result<FoamScene, Box<dyn Error>> {
+    build_island(
+        Wind::Calm,
+        draw_water,
+        false,
+        None,
+        IslandView::Spillway,
+        None,
+        None,
+        |_| {},
+    )
+}
+
+fn spillway_map(forcing: &Forcing) -> Result<(Map, Arc<Spillway>), Box<dyn Error>> {
+    let bed = terrain_bed(include_bytes!("../assets/meshes/island.bin"))?;
+    let mut lakes = bodies(forcing, 0.0);
+    let lake = &lakes[1];
+    let seed = [235.0, 5.0];
+    let bottom = bed.height(seed).ok_or("missing bowl")?;
+    let limit = lake.level + lake.stage.max;
+    let receiver = lakes.len();
+    lakes.push(Body {
+        name: "Hollow".into(),
+        kind: BodyKind::Basin { seed },
+        level: bottom,
+        stage: Stage {
+            min: 0.0,
+            max: limit - bottom,
+            value: 0.0,
+        },
+        fetch: ISLAND_BASIN_FETCH[1],
+        gains: [0.0; 4],
+    });
+    let (mut map, spillway) =
+        Map::prepare_with_spillway(bed, lakes, map_profile(false), 1, receiver)
+            .map_err(|error| format!("{error:?}"))?;
+    map.set_forcing(forcing)
+        .map_err(|error| format!("{error:?}"))?;
+    Ok((map, spillway))
 }
 
 /// Use the island's surf profile and tide and beach inspection controls.
@@ -547,7 +591,7 @@ pub fn build_surf_paired(
         draw_water,
         true,
         Some(surf),
-        IslandOptics::None,
+        IslandView::None,
         None,
         None,
         |_| {},
@@ -566,7 +610,7 @@ pub fn build_surf_measured(
         true,
         true,
         Some(true),
-        IslandOptics::None,
+        IslandView::None,
         None,
         None,
         |water| {
@@ -586,9 +630,9 @@ pub fn build_optics_arm(wind: Wind, optics: bool) -> Result<FoamScene, Box<dyn E
         false,
         None,
         if optics {
-            IslandOptics::Screen
+            IslandView::Screen
         } else {
-            IslandOptics::None
+            IslandView::None
         },
         None,
         None,
@@ -750,9 +794,9 @@ fn yard_selection(
         false,
         None,
         if matches!(route, YardRoute::All) {
-            IslandOptics::RainMirrors
+            IslandView::RainMirrors
         } else {
-            IslandOptics::Screen
+            IslandView::Screen
         },
         Some(rain),
         None,
@@ -796,7 +840,7 @@ pub(crate) fn build_ground_river_view(
         true,
         true,
         None,
-        IslandOptics::ForestRiver,
+        IslandView::ForestRiver,
         None,
         Some((selection, false)),
         |_| {},
@@ -814,7 +858,7 @@ pub(crate) fn build_cloud_view(
         true,
         false,
         None,
-        IslandOptics::Screen,
+        IslandView::Screen,
         None,
         Some((selection, draw_craft)),
         |_| {},
@@ -823,7 +867,8 @@ pub(crate) fn build_cloud_view(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum IslandOptics {
+enum IslandView {
+    Spillway,
     RainMirrors,
     /// Scene mirror and caustics, as the forest river's water declares them.
     ForestRiver,
@@ -842,7 +887,7 @@ pub fn build_mirror(wind: Wind) -> Result<FoamScene, Box<dyn Error>> {
         true,
         false,
         None,
-        IslandOptics::Mirror,
+        IslandView::Mirror,
         None,
         None,
         |_| {},
@@ -858,7 +903,7 @@ pub fn build_mirror_reference(wind: Wind) -> Result<FoamScene, Box<dyn Error>> {
         true,
         false,
         None,
-        IslandOptics::MirrorReference,
+        IslandView::MirrorReference,
         None,
         None,
         |_| {},
@@ -874,7 +919,7 @@ fn build_island(
     draw_water: bool,
     foam: bool,
     surf: Option<bool>,
-    optics: IslandOptics,
+    optics: IslandView,
     mut rain: Option<rain_yard::Yard>,
     clouds: Option<(crate::clouds::Selection, bool)>,
     configure: impl FnOnce(&mut Water),
@@ -889,9 +934,14 @@ fn build_island(
     let wet_yard = rain
         .as_ref()
         .is_some_and(rain_yard::Yard::has_wet_ground_views);
-    let rain_mirrors = optics == IslandOptics::RainMirrors;
-    let mirror = matches!(optics, IslandOptics::Mirror | IslandOptics::MirrorReference);
-    let mut map = if mirror {
+    let rain_mirrors = optics == IslandView::RainMirrors;
+    let mirror = matches!(optics, IslandView::Mirror | IslandView::MirrorReference);
+    let mut spillway = None;
+    let mut map = if optics == IslandView::Spillway {
+        let (map, flow) = spillway_map(&forcing)?;
+        spillway = Some((flow, Arc::new(Mutex::new(1.0_f64))));
+        map
+    } else if mirror {
         let mut map = crate::channel::map(&forcing, true)?;
         for body in [1, 2, 3] {
             map.set_wave_gains(body, [1.0; 4])
@@ -921,7 +971,7 @@ fn build_island(
     } else {
         crate::profile(&spectrum)
     };
-    if optics != IslandOptics::None {
+    if optics != IslandView::None {
         profile.optics = Some(thrum_water::Optics {
             // The reflecting bank can be farther along the ray than its trees.
             reflection_reach: 96.0,
@@ -929,8 +979,8 @@ fn build_island(
         });
     }
     profile.scene_mirror =
-        optics == IslandOptics::Mirror || rain_mirrors || optics == IslandOptics::ForestRiver;
-    profile.caustics = optics == IslandOptics::ForestRiver;
+        optics == IslandView::Mirror || rain_mirrors || optics == IslandView::ForestRiver;
+    profile.caustics = optics == IslandView::ForestRiver;
     profile.rain_streaks = rain_mirrors;
     profile.underwater =
         rain.as_ref().is_some_and(|yard| yard.draw_rings) && profile.optics.is_some();
@@ -1057,7 +1107,9 @@ fn build_island(
             },
         )
         .step(1.0)
-        .default(if yard {
+        .default(if spillway.is_some() {
+            5.0
+        } else if yard {
             0.0
         } else if surf_route {
             1.0
@@ -1073,6 +1125,15 @@ fn build_island(
         .step(0.01)
         .default(0.0)
         .add()?;
+    let lake_clock = if let Some((_, clock)) = &spillway {
+        let speed = controls
+            .slider("lake.clock", "Lake seconds per second", 1.0..=300.0)
+            .default(1.0)
+            .add()?;
+        Some((speed, Arc::clone(clock)))
+    } else {
+        None
+    };
     let yard_footfalls = marker.is_some();
     let sun = controls
         .slider(
@@ -1182,6 +1243,9 @@ fn build_island(
             SURF_VIEWS[index]
         } else {
             match index {
+                6 if optics == IslandView::Spillway => {
+                    Camera::look_at([234.0, 15.4, 17.5], [225.0, 11.6, 4.5], 48.0)
+                }
                 7 => LAKE_HIGH,
                 12 if mirror => crate::channel::VIEWS[0],
                 13 if mirror => Camera::look_at([-165.0, 2.0, 18.0], [-85.0, 0.0, 20.0], 60.0),
@@ -1234,6 +1298,9 @@ fn build_island(
         }
         sky.exposure_compensation_ev = 0.3;
         sky.temporal_inputs = true;
+        if let Some((speed, clock)) = &lake_clock {
+            *clock.lock().expect("lake clock") = f64::from(c.get(*speed));
+        }
         let mut map = display_map.lock().expect("island map");
         if !mirror && clouds.is_none() {
             map.set_stage(1, f64::from(c.get(stage)))
@@ -1253,6 +1320,18 @@ fn build_island(
     .with_ground(None)
     .with_temporal_sampling(cfg!(target_arch = "wasm32"))
     .with_tick_duration(Duration::from_secs_f64(1.0 / 60.0))?;
+    let game = if let Some((flow, clock)) = spillway {
+        let pools = Arc::clone(&map);
+        game.and_fixed_update(move |tick, step| {
+            if tick > 0 {
+                let elapsed = step.mul_f64(*clock.lock().expect("lake clock"));
+                flow.advance(&mut pools.lock().expect("island map"), elapsed)
+                    .expect("prepared pools");
+            }
+        })
+    } else {
+        game
+    };
     let game = if let (Some(yard), Some(input), Some(readout)) = (rain, tick_weather, float_readout)
     {
         yard.install(game, &water, Arc::clone(&map), input, marker, readout)

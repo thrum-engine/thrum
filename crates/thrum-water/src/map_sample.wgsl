@@ -1,6 +1,8 @@
         let level = row.water.x;
         if cell.bed > level + map.origin_spacing_margin.w { continue; }
-        var supported = chart_water;
+        let overland = SPILLWAY && kind == 1u && body.layers.z != 0u
+            && level > body.level.x + body.level.y && cell.bed < level;
+        var supported = chart_water || overland;
         for (var k = 0u; k < 4u && !supported; k++) {
             if cell.weights[k] <= 0.0 { continue; }
             let source = textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0);

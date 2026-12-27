@@ -1957,6 +1957,7 @@ fn shader_source(
     let sun = water_sun(surface);
     let has_hollows = map.is_some_and(|map| map.hollows_entry().is_some());
     let has_rivers = map.is_some_and(MapGpu::has_rivers);
+    let spill = map.is_some_and(MapGpu::has_spillway);
     let shadowed = has_hollows || has_rivers || surface.sun_path.is_some();
     let sun_visibility = surface.point_sun_visibility_shader(shadowed);
     let [ring, ringed, iced] = rain_rings(surface, shadowed);
@@ -2079,6 +2080,7 @@ fn shader_source(
             + rain_normal
             + if flow { include_str!("flow/normal.wgsl") } else { "" }
             + ringed
+            + if spill { include_str!("surface/spillway.wgsl") } else { "" }
             + include_str!("surface_lighting.wgsl")
             + if flow { include_str!("foam/river_contact.wgsl") } else { "" }
             + include_str!("surface/radiance.wgsl")
@@ -2127,33 +2129,62 @@ fn shader_source(
                 source
             },
         ),
-        if let Some(foam) = foam {
-            let lace = if flow {
-                let receiver = falls.map_or_else(String::new, |falls| {
-                    format!("    let fall_receiver_mask = {}u;\n", falls.receiver_mask)
-                        + include_str!("falls/receiver_lace.wgsl")
-                });
-                format!("    var lace: f32;\n{receiver}{}", include_str!("foam/river_lace.wgsl"))
-            } else {
-                include_str!("foam/lace.wgsl").into()
-            };
-            foam.sample_source() + if pattern {include_str!("foam/appearance_bindings.wgsl")} else {include_str!("foam/procedural.wgsl")}
-                + concat!(include_str!("foam/noise.wgsl"), include_str!("foam/wash.wgsl"),
-                    include_str!("foam/wake_film.wgsl"), include_str!("foam/appearance.wgsl"))
-                + &lace
-                + include_str!("foam/film.wgsl")
-                + include_str!("foam/agitation.wgsl")
-                + if flow { include_str!("foam/river_appearance.wgsl") } else { "" }
-        } else {
-            // The surf helpers are parsed even when the fragment skips foam.
-            concat!(include_str!("foam/noise.wgsl"), "const FOAM_ENABLED: bool = false;
-             fn foam_agitation(_p:vec2<f32>, _current:vec2<f32>, _size:f32, _power:f32)->vec3<f32> {return vec3(0.);}
-             fn opposing_foam(_p:vec3<f32>, _level:f32)->vec3<f32> {return vec3(0.);}
-             fn foam_surface(_p: vec3<f32>, _rest: vec2<f32>, _material:vec4<f32>, _r: SurfaceRow, _dx: vec2<f32>, _dy: vec2<f32>, _d: f32,
-                 _face: f32, _incline: f32, _folded: bool, _distant: f32, _grain:ptr<function,vec4<f32>>) -> vec4<f32> { return vec4(0.0); }")
-                .into()
-        },
+        foam_shader(foam, falls, pattern, flow, spill),
     )
+}
+
+fn foam_shader(
+    foam: Option<&Foam>,
+    falls: Option<&falls::Falls>,
+    pattern: bool,
+    flow: bool,
+    spill: bool,
+) -> String {
+    if let Some(foam) = foam {
+        let lace = if flow {
+            let receiver = falls.map_or_else(String::new, |falls| {
+                format!("    let fall_receiver_mask = {}u;\n", falls.receiver_mask)
+                    + include_str!("falls/receiver_lace.wgsl")
+            });
+            format!(
+                "    var lace: f32;\n{receiver}{}",
+                include_str!("foam/river_lace.wgsl")
+            )
+        } else {
+            include_str!("foam/lace.wgsl").into()
+        };
+        foam.sample_source()
+            + if pattern {
+                include_str!("foam/appearance_bindings.wgsl")
+            } else {
+                include_str!("foam/procedural.wgsl")
+            }
+            + concat!(
+                include_str!("foam/noise.wgsl"),
+                include_str!("foam/wash.wgsl"),
+                include_str!("foam/wake_film.wgsl"),
+                include_str!("foam/appearance.wgsl")
+            )
+            + &lace
+            + include_str!("foam/film.wgsl")
+            + include_str!("foam/agitation.wgsl")
+            + if flow {
+                include_str!("foam/river_appearance.wgsl")
+            } else {
+                ""
+            }
+    } else {
+        // The surf helpers are parsed even when the fragment skips foam.
+        let agitate = if spill {
+            include_str!("foam/agitation.wgsl")
+        } else {
+            "fn foam_agitation(_p:vec2<f32>, _current:vec2<f32>, _size:f32, _power:f32)->vec3<f32> {return vec3(0.);}"
+        };
+        include_str!("foam/noise.wgsl").to_owned() + agitate + "const FOAM_ENABLED: bool = false;
+         fn opposing_foam(_p:vec3<f32>, _level:f32)->vec3<f32> {return vec3(0.);}
+         fn foam_surface(_p: vec3<f32>, _rest: vec2<f32>, _material:vec4<f32>, _r: SurfaceRow, _dx: vec2<f32>, _dy: vec2<f32>, _d: f32,
+             _face: f32, _incline: f32, _folded: bool, _distant: f32, _grain:ptr<function,vec4<f32>>) -> vec4<f32> { return vec4(0.0); }"
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

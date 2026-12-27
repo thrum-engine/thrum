@@ -159,14 +159,15 @@ Use `--suite water` on `list`, both `capture` calls and `build`. This round uses
 travels from ocean swells into the surf, below the waterline, through rivers and lakes and into a flooding
 boat, a barrel, a cup and rain puddles. At the waterfall keep the original view, vary the spring discharge
 and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
-retreats. Two SDK journeys follow ice forming on the lake and the change of
+retreats. Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
+advances 90 seconds of spill for each second on screen. Two SDK journeys follow ice forming on the lake and the change of
 season. The rain yard speeds up storage only, and the valley accelerates the weather. Watch every journey
 before ranking the five most disruptive defects. Keep the same camera tracks, quality and resolution for
 the next comparison.
 
 #### Water frame budget
 
-Time the same 24 journeys without film or pixel readback. The first path keeps release programs for paired
+Time the same 25 journeys without film or pixel readback. The first path keeps release programs for paired
 comparisons, the second keeps timings. Use a fresh first path when the code changes. Build before asking
 for the device.
 

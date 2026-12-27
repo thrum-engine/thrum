@@ -35,8 +35,18 @@ pub(super) fn prepare(bed: &Bed, bodies: &[Arc<Body>], body: &Body) -> Option<Ar
     if body.stage.min >= body.stage.max {
         return None;
     }
-    let centres = bed.weights(seed)?;
-    let limit = body.level + body.stage.max;
+    Some(flood(bed, bodies, &[seed], body.level + body.stage.max, &mut []).into())
+}
+
+// A shared queue lets two pools meet at their lowest connecting saddle.
+// Each relaxed cell inherits its predecessor's pool. A single seed needs no labels.
+pub(super) fn flood(
+    bed: &Bed,
+    bodies: &[Arc<Body>],
+    seeds: &[[f64; 2]],
+    limit: f64,
+    receiver: &mut [bool],
+) -> Vec<f64> {
     let mut barriers = vec![f64::INFINITY; bed.heights.len()];
     let mut queue = BinaryHeap::new();
     let mut blocked = vec![false; bed.heights.len()];
@@ -47,11 +57,17 @@ pub(super) fn prepare(bed: &Bed, bodies: &[Arc<Body>], body: &Body) -> Option<Ar
             }
         }
     }
-    for (index, _) in centres {
-        let level = bed.wet_threshold(index, centres);
-        if !blocked[index] && level < limit {
-            barriers[index] = level;
-            queue.push(Entry { level, index });
+    for (id, &seed) in seeds.iter().enumerate() {
+        let centres = bed.weights(seed).expect("validated basin seed");
+        for (index, _) in centres {
+            let level = bed.wet_threshold(index, centres);
+            if !blocked[index] && level < limit && level < barriers[index] {
+                barriers[index] = level;
+                if !receiver.is_empty() {
+                    receiver[index] = id == 1;
+                }
+                queue.push(Entry { level, index });
+            }
         }
     }
     while let Some(Entry { level, index }) = queue.pop() {
@@ -66,6 +82,9 @@ pub(super) fn prepare(bed: &Bed, bodies: &[Arc<Body>], body: &Body) -> Option<Ar
             let cost = edge.max(level);
             if cost < limit && cost < barriers[next] {
                 barriers[next] = cost;
+                if !receiver.is_empty() {
+                    receiver[next] = receiver[index];
+                }
                 queue.push(Entry {
                     level: cost,
                     index: next,
@@ -73,7 +92,7 @@ pub(super) fn prepare(bed: &Bed, bodies: &[Arc<Body>], body: &Body) -> Option<Ar
             }
         }
     }
-    Some(barriers.into())
+    barriers
 }
 
 #[cfg(test)]

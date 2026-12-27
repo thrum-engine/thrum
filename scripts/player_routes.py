@@ -177,6 +177,11 @@ def cargo(t):
             'sun.elevation': 58, 'sun.azimuth': 242}
 
 
+def spillway(t, view):
+    return {'camera.island': view, 'lake.clock': 90,
+            'lake.stage': path(t, (0, 0), (3.5, 1), (7, 0))[0]}
+
+
 ROUTES = {
     'player.swell': ('water', 'foam=gale&view=vista', lambda t: {
         'camera.height': path(t, (0, 34), (6, 3.5))[0], 'sun.elevation': 16, 'craft.present': 0}),
@@ -202,8 +207,8 @@ ROUTES = {
     'player.rapids': ('water', 'walk=bend', lambda _: {'walk.tilt': -12}),
     'player.mirror': ('water', 'mirror=calm', lambda t: {
         'camera.island': 1, 'camera.pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),
-    'player.sill': ('water', 'island=calm', lambda t: {
-        'camera.island': 5, 'lake.stage': path(t, (0, 0), (3.5, 1), (7, 0))[0]}),
+    'player.sill': ('water', 'island=spill', lambda t: spillway(t, 5)),
+    'player.spill': ('water', 'island=spill', lambda t: {**spillway(t, 6), 'sun.elevation': 19}),
     'player.skip': ('water', 'wake=calm&location=lake&stone=1&view=shore',
                     lambda t: {'stone.skip': 2.4 <= t < 2.7}),
     'player.rings': ('water', 'rain=calm', rings),
