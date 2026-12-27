@@ -196,14 +196,13 @@ fn rained(source: &str) -> String {
     }
     wetted.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
     wetted.push_str(wgsl!("synthetic/forward/rain.wgsl"));
-    wetted.push_str(wgsl!("synthetic/forward/weather_light.wgsl"));
     wetted
 }
 
 /// Add weather lighting (snow subsurface wrap, snow sparkles, HDR lightning flash) onto `sun`
-/// after `compose_translucent` so both opaque and thin-translucent forward shaders match cleanly,
-/// caching `sun_irradiance(input.world_position)` once so snow shading reuses it with zero extra
-/// atmosphere LUT reads.
+/// after `traced` and `compose_translucent` so opaque, thin-translucent, and terrain shaders share
+/// identical cloud-shadow gating and hardware ray-traced lightning visibility (with portable
+/// fallback), while caching `sun_irradiance(input.world_position)` once.
 fn rained_light(source: &str) -> String {
     let mut out = source.to_owned();
     for (from, to) in [
@@ -228,6 +227,75 @@ fn rained_light(source: &str) -> String {
         );
         out = parts.join(to);
     }
+    let local_cloud = if out.contains("fn cloud_factor(") {
+        "fn weather_local_cloud(at: vec3<f32>) -> f32 { return cloud_factor(at); }\n"
+    } else {
+        "fn weather_local_cloud(at: vec3<f32>) -> f32 { return 1.0; }\n"
+    };
+    let flash_rays = if out.contains("fn shadow_ray_blocked(") {
+        "fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32) -> f32 {
+    let origin = shadow_ray_origin(at, facing);
+    return select(1.0, 0.0, shadow_ray_blocked(origin, l_flash, clamp(dist, 0.1, 220.0)));
+}
+fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) -> f32 {
+    let origin = shadow_ray_origin(at, facing);
+    let cell = vec3<i32>(floor(at * 64.0));
+    let h = rain_random(cell.xz + vec2(cell.y * 37, -cell.y * 19), 211u);
+    let up_ref = select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(facing.y) > 0.9);
+    let tangent = normalize(cross(facing, up_ref));
+    let bitangent = cross(facing, tangent);
+    let bolt_horiz = vec3(l_flash.x, 0.0, l_flash.z);
+    let bolt_len = length(bolt_horiz);
+    let bolt_az = select(vec3(0.0, 0.0, 1.0), bolt_horiz / max(bolt_len, 1e-4), bolt_len > 1e-4);
+    let sky_bias = normalize(vec3(0.0, 0.72, 0.0) + bolt_az * 0.48);
+    if facing.y < -0.25 {
+        var bounce_open = 0.0;
+        for (var i = 0u; i < 2u; i++) {
+            let phi = (f32(i) + h.x) * 3.14159265 + h.z * 0.7;
+            let cos_t = mix(0.20, 0.58, fract(h.y + 0.5 * f32(i)));
+            let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+            let dir = normalize((cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t);
+            let hit = closest_shadow_hit(origin, dir, 32.0);
+            if hit.kind == RAY_QUERY_INTERSECTION_NONE {
+                bounce_open += 1.0;
+            } else {
+                let bounce_at = origin + dir * max(hit.t - 0.06, hit.t * 0.5);
+                let up_dir = normalize(select(sky_bias, l_flash, i == 0u));
+                bounce_open += select(0.65, 0.0, shadow_ray_blocked(bounce_at, up_dir, 32.0));
+            }
+        }
+        return bounce_open * 0.5;
+    }
+    var open = 0.0;
+    let bias_w = clamp(dot(facing, sky_bias), 0.0, 1.0) * 0.28;
+    for (var i = 0u; i < 4u; i++) {
+        let el_slot = select(select(0.0, 2.0, i == 1u), select(1.0, 3.0, i == 3u), i >= 2u);
+        let phi = (f32(i) + 0.15 + 0.70 * h.x) * 1.5707963;
+        let cos_t = mix(0.24, 0.86, (el_slot + h.y) * 0.25);
+        let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+        var dir = (cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t;
+        dir = normalize(mix(dir, sky_bias, bias_w) + vec3(0.0, 0.22 * (1.0 - abs(facing.y)), 0.0));
+        if dot(dir, facing) < 0.08 {
+            dir = normalize(dir + facing * (0.12 - dot(dir, facing)));
+        }
+        open += select(1.0, 0.0, shadow_ray_blocked(origin, dir, 32.0));
+    }
+    return open * 0.25;
+}
+"
+    } else {
+        "fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32) -> f32 {
+    return mix(0.08, 1.0, rain_reach_ex(at, facing, false).open);
+}
+fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) -> f32 {
+    return rain_reach_ex(at, facing, false).open;
+}
+"
+    };
+    out.push('\n');
+    out.push_str(local_cloud);
+    out.push_str(flash_rays);
+    out.push_str(wgsl!("synthetic/forward/weather_light.wgsl"));
     out
 }
 
@@ -1338,6 +1406,119 @@ mod ambient_occlusion_selection {
                 )
                 .validate(&late_module)
                 .unwrap_or_else(|err| panic!("late validation failed for {label}: {err:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn rained_light_composes_cloud_gate_and_traced_or_fallback_flash_helpers() {
+        for (cloud_label, cloud) in [
+            ("absent", CloudVariant::Absent),
+            ("gpu", CloudVariant::Gpu),
+            ("gpu_ground", CloudVariant::GpuGround),
+        ] {
+            for (shadows, sun, soft_sun) in [
+                (SunShadows::Disabled, SunShadowMethod::Maps, false),
+                (SunShadows::Enabled, SunShadowMethod::Maps, false),
+                (SunShadows::Enabled, SunShadowMethod::Traced, false),
+                (SunShadows::Enabled, SunShadowMethod::Traced, true),
+            ] {
+                for (probes, translucent, laid) in [
+                    (false, false, false),
+                    (true, true, false),
+                    (true, false, true),
+                ] {
+                    let has_cloud = cloud.present();
+                    let has_traced =
+                        shadows == SunShadows::Enabled && sun == SunShadowMethod::Traced;
+                    let source = main_source(SceneVariant {
+                        lighting: Lighting::OverlayAndHaze,
+                        atmosphere: AtmosphereVariant::Shadowed,
+                        cloud,
+                        charts: overlay::ChartBindings::Uniform,
+                        wetness: None,
+                        sun_path: None,
+                        shadows,
+                        mapped_sun: MappedSunFilter::WideGather,
+                        sun,
+                        lamps: None,
+                        soft_sun,
+                        occlusion: Some(AmbientOcclusionMethod::ScreenSpace),
+                        bounce: probes,
+                        probes,
+                        translucent,
+                        reflections: false,
+                        laid,
+                        rain: true,
+                    });
+                    if has_cloud {
+                        assert!(
+                            source.contains(
+                                "fn weather_local_cloud(at: vec3<f32>) -> f32 { return cloud_factor(at); }"
+                            ),
+                            "cloud={cloud_label} must gate weather snow on cloud_factor(at)"
+                        );
+                    } else {
+                        assert!(
+                            source.contains(
+                                "fn weather_local_cloud(at: vec3<f32>) -> f32 { return 1.0; }"
+                            ),
+                            "no-cloud variant must stub weather_local_cloud to 1.0"
+                        );
+                    }
+                    if has_traced {
+                        assert!(
+                            source.contains("shadow_ray_blocked(origin, l_flash"),
+                            "traced rain variant must trace direct lightning shadows"
+                        );
+                        assert!(
+                            source.contains("closest_shadow_hit(origin, dir, 32.0)"),
+                            "traced rain variant must trace sky/window bounce fill"
+                        );
+                    } else {
+                        assert!(
+                            source.contains(
+                                "return mix(0.08, 1.0, rain_reach_ex(at, facing, false).open);"
+                            ),
+                            "non-traced rain variant must keep portable rain_reach_ex fallback"
+                        );
+                    }
+                    let module =
+                        wgpu::naga::front::wgsl::parse_str(&source).unwrap_or_else(|err| {
+                            panic!("parse failed: {}", err.emit_to_string(&source))
+                        });
+                    if !soft_sun {
+                        assert!(
+                            crate::shaders::counted_loops::all_end(&module),
+                            "weather lighting loops must remain counted: cloud={cloud_label} sun={sun:?}"
+                        );
+                    }
+                    wgpu::naga::valid::Validator::new(
+                        wgpu::naga::valid::ValidationFlags::all(),
+                        wgpu::naga::valid::Capabilities::all(),
+                    )
+                    .validate(&module)
+                    .unwrap_or_else(|err| {
+                        panic!("validation failed for cloud={cloud_label} sun={sun:?}: {err:?}")
+                    });
+                    if !laid {
+                        let late_src = late(&source, shadows == SunShadows::Enabled, has_cloud);
+                        let late_module = wgpu::naga::front::wgsl::parse_str(&late_src)
+                            .unwrap_or_else(|err| {
+                                panic!("late parse failed: {}", err.emit_to_string(&late_src))
+                            });
+                        wgpu::naga::valid::Validator::new(
+                            wgpu::naga::valid::ValidationFlags::all(),
+                            wgpu::naga::valid::Capabilities::all(),
+                        )
+                        .validate(&late_module)
+                        .unwrap_or_else(|err| {
+                            panic!(
+                                "late validation failed for cloud={cloud_label} sun={sun:?}: {err:?}"
+                            )
+                        });
+                    }
+                }
             }
         }
     }
