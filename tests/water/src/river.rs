@@ -457,8 +457,15 @@ fn build_selection(
     let query = water.query_mailbox().expect("river queries");
     let report = water.report();
     let game = selection_game(&map, &files[0], fall, flow, water.quality_control())?;
-    let terrain = scenery(map.lock().expect("river map").bed());
-    let material = crate::island::island_material(0.0);
+    let (game, terrain) = if falls {
+        (
+            spring_banks(game, Arc::clone(&map), wind, &mut water)?,
+            vec![MeshPlacement::new("meshes/river-island", "textures/white")],
+        )
+    } else {
+        (game, scenery(map.lock().expect("river map").bed()))
+    };
+    let material = crate::island::terrain_material(0.0, falls);
     let (game, _) =
         game.with_meshes_and_texture_lease(terrain, Some(("river island", &material)), &[])?;
     let (game, floats) = crate::floating::install_river_floats(
@@ -485,6 +492,38 @@ fn build_selection(
         wake,
         floats,
     })
+}
+
+fn spring_banks(
+    game: SkyGame,
+    map: crate::SharedMap,
+    wind: glam::DVec2,
+    effect: &mut thrum_water::Water,
+) -> Result<SkyGame, thrum_water::WaterError> {
+    use crate::shore::BankFilm;
+    let (mut line, mut revision, mut shore, film, contacts) = {
+        let water = map.lock().expect("spring banks");
+        let film = Arc::new(Mutex::new(BankFilm::horizontal(0.0)));
+        let (shore, contacts) =
+            crate::floating::Landscape::spring(water.bed(), Arc::clone(&film), effect)?;
+        let line = BankFilm::spring(&water, &contacts);
+        *film.lock().expect("spray film") = line;
+        (line, water.query_revision(), shore, film, contacts)
+    };
+    shore.plant_motion(Some(Arc::clone(&map)), wind.as_vec2(), None);
+    Ok(game
+        .with_contribution(Box::new(shore), || ContentStatus::Drawn(1))
+        .and_fixed_update(move |_, step| {
+            let water = map.lock().expect("spring banks");
+            if revision != water.query_revision() {
+                revision = water.query_revision();
+                line = BankFilm::spring(&water, &contacts);
+            }
+            drop(water);
+            film.lock()
+                .expect("spray film")
+                .wet(line, step.as_secs_f64());
+        }))
 }
 
 /// The river selection's controls over the smallest world that shows what they do.
@@ -566,7 +605,7 @@ fn selection_game(
         .slider(
             "camera.river",
             "River view",
-            if falls { 0.0..=8.0 } else { 0.0..=18.0 },
+            if falls { 0.0..=12.0 } else { 0.0..=18.0 },
         )
         .step(1.0)
         .add()?;
@@ -700,7 +739,27 @@ fn selection_game(
 
 fn river_camera(fall: Option<&FallViews>, view: usize, pan: f32, walk: f32) -> Camera {
     if let Some(fall) = fall {
-        return fall.cameras[view];
+        let mut camera = fall.cameras[view];
+        if view == 9 {
+            // Walk along the receiving shore at eye level, turning
+            // toward the nearest part of the falling water.
+            let stride = 6.3 * walk;
+            camera.position[0] += stride;
+            camera.position[1] += 0.43 * walk;
+            camera.position[2] -= 0.96 * (walk * std::f32::consts::PI).sin();
+            camera.target[0] += 0.42 * stride;
+        }
+        if view == 11 {
+            // Track the runoff from the first boulder to the lower shelf.
+            let ease = walk * walk * (3.0 - 2.0 * walk);
+            for (p, to) in camera.position.iter_mut().zip([183.06, 12.38, -21.46]) {
+                *p += (to - *p) * ease;
+            }
+            for (p, to) in camera.target.iter_mut().zip([185.39, 12.27, -24.44]) {
+                *p += (to - *p) * ease;
+            }
+        }
+        return camera;
     }
     if pan > 0.0 {
         let z = -74.0 + pan * 2.0;
@@ -722,7 +781,7 @@ fn river_camera(fall: Option<&FallViews>, view: usize, pan: f32, walk: f32) -> C
 }
 
 struct FallViews {
-    cameras: [Camera; 9],
+    cameras: [Camera; 13],
     pool: [f64; 2],
 }
 
@@ -840,6 +899,22 @@ impl FallViews {
                     middle_height,
                     63.0,
                 ),
+                look(
+                    centre + 6.45 * forward + 2.25 * across,
+                    pool_level + 0.78,
+                    centre,
+                    middle_height + 0.14,
+                    65.0,
+                ),
+                look(
+                    start - 0.8 * forward,
+                    lip.height + 10.0,
+                    start - 1.8 * forward,
+                    lip.height,
+                    56.0,
+                ),
+                Camera::look_at([183.32, 13.41, -23.42], [184.58, 13.30, -25.97], 50.0),
+                Camera::look_at([176.92, 13.08, -23.02], [175.62, 13.23, -25.84], 54.0),
             ],
             pool: pool.to_array(),
         })

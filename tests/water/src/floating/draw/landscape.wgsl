@@ -49,6 +49,22 @@ fn bank_level(table: array<vec4<u32>,8>, i: u32) -> f32 {
         return out;
     }
     let levels=array<vec4<u32>,8>(input.a,input.b,input.c,input.d,input.e,input.f,input.g,input.h);
+    if (input.valid&32u)!=0u {
+        let p=input.position;
+        let upper=mix(bank_level(levels,0u),bank_level(levels,1u),smoothstep(-41.,-27.5,p.z));
+        let pool=mix(bank_level(levels,2u),bank_level(levels,3u),smoothstep(-24.,-12.,p.z));
+        let line=mix(upper,pool,smoothstep(-26.64,-25.91,p.z));
+        let local=(p.xz-vec2(select(173.5,183.5,p.x>180.),-26.9))*vec2(2.,1./0.78);
+        let q=clamp(local,vec2(0.),vec2(5.,4.));
+        let cell=min(vec2u(q),vec2u(4,3));
+        let f=q-vec2f(cell);
+        let i=select(4u,34u,p.x>180.)+cell.x+6u*cell.y;
+        let a=mix(bank_level(levels,i),bank_level(levels,i+1u),f.x);
+        let b=mix(bank_level(levels,i+6u),bank_level(levels,i+7u),f.x);
+        let film=mix(mix(a,b,f.y),pool,smoothstep(0.,1.4,length(q-local)));
+        out.wet_line=max(line,film);
+        return out;
+    }
     let station=select(input.position.z+41.0,(input.position.z+115.)*(63./230.),(input.valid&2u)!=0u);
     let at=clamp(station,0.0,63.0);
     let k=min(u32(at),62u);
@@ -229,7 +245,10 @@ fn floating_colour(input:FloatingFragment)->vec3<f32>{
             base*=1.+0.46*(sand-0.5)*fine+0.33*(grain-0.5)*coarse;
             height=(0.0048*pebble-0.0021*fissure+0.0013*grain)*coarse+0.00052*fine*sand;
         }
-        roughness=mix(0.81,0.29+0.16*grain,wet);
+        // A wet film fills in the finest relief of the broken wall.
+        let broken=select(0.,1.-smoothstep(0.4,0.82,abs(n.y)),ground);
+        height*=1.-0.50*wet*broken;
+        roughness=mix(0.81,0.29+0.16*grain+0.12*broken,wet);
         base*=1.0-0.37*wet;
     }
     // Surface-gradient bump in world metres. Keep it continuous across the

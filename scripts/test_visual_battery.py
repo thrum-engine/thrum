@@ -168,6 +168,20 @@ class Review(unittest.TestCase):
                 self.assertFalse(any(track['edits']))
             elif shot['id'] not in ('buoys', 'strand', 'hold', 'barrel'):
                 self.assertTrue(track['edits'][0])
+            if shot['id'] == 'surge':
+                self.assertEqual(track['edits'][0]['camera.river'], 8)
+                levels = [edit['spring.stage'] for edit in track['edits'] if 'spring.stage' in edit]
+                self.assertEqual((levels[0], max(levels), levels[-1]), (0.25, 1.0, 0.5))
+            if shot['id'] == 'ledge':
+                self.assertEqual(track['edits'][0]['camera.river'], 11)
+                levels = [edit['spring.stage'] for edit in track['edits'] if 'spring.stage' in edit]
+                self.assertIn(0.285, levels)
+                walk = [edit['camera.river_walk'] for edit in track['edits'] if 'camera.river_walk' in edit]
+                self.assertEqual((walk[0], max(walk), walk[-1]), (0, 1, 0))
+                self.assertEqual((levels[0], max(levels), levels[-1]), (0.25, 0.5, 0.25))
+            if shot['id'] == 'plume':
+                self.assertEqual(track['edits'][0]['camera.river'], 9)
+                self.assertEqual(track['edits'][-1]['camera.river_walk'], 1.0)
             if shot['id'] == 'skip':
                 self.assertEqual([(i, e['stone.skip']) for i, e in enumerate(track['edits']) if 'stone.skip' in e],
                                  [(0, False), (72, True), (81, False)])

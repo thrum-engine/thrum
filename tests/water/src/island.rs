@@ -25,8 +25,12 @@ pub use dive::{
 pub use storm::{Storm, build_slanted_shelter};
 
 pub(crate) fn island_material(vertical_offset: f32) -> String {
+    terrain_material(vertical_offset, false)
+}
+
+pub(crate) fn terrain_material(vertical_offset: f32, spring: bool) -> String {
     format!(
-        "const ISLAND_DATUM = {vertical_offset:?};\n{}",
+        "const ISLAND_DATUM = {vertical_offset:?};\nconst SPRING_CUT = {spring};\n{}",
         include_str!("../island.wgsl")
     )
 }
