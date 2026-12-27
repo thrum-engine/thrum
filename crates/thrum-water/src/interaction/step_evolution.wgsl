@@ -70,7 +70,7 @@
                         // Their phase difference is -2i sin(k_parallel sigma).
                         projected = (2.0 * strength * sin(q.x)) * vec2(rotation.y, -rotation.x);
                     }
-                    if fine && step.ticks > 1.0 {
+                    if step.ticks > 1.0 {
                         radiation += aged_half(projected,source.age,travel,omega,dispersion)
                             + aged_half(projected,source.age+1.0,travel,omega,dispersion);
                     } else {

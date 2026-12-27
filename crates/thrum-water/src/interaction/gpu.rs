@@ -1059,6 +1059,7 @@ impl Interaction {
                     }
                     let source_first = self.patch_rows.len() as u32;
                     let mut plane_ages = 0u32;
+                    let mut has_impulse = false;
                     for source in self
                         .candidates
                         .iter()
@@ -1067,6 +1068,8 @@ impl Interaction {
                         self.patch_rows.push(source.patch);
                         if source.patch.spread > 0.0 {
                             plane_ages |= 1 << (last - source.tick);
+                        } else {
+                            has_impulse = true;
                         }
                         next.live[level] |= depths != 0 && source.patch.impulse != 0.0;
                         match source.cause {
@@ -1090,7 +1093,8 @@ impl Interaction {
                     let mut load = true;
                     // Aged impulses depend on this depth's dispersion
                     // and carriage. Only a single tick has a common sum.
-                    let reuse = (currents > 1 || depths.count_ones() > 1) && !(fine && span > 1);
+                    let reuse =
+                        (currents > 1 || depths.count_ones() > 1) && !(has_impulse && span > 1);
                     let source_count = self.patch_rows.len() as u32 - source_first;
                     for (index, depth) in DEPTHS[level].iter().copied().enumerate() {
                         if depths & (1 << index) == 0 {

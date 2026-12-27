@@ -30,6 +30,53 @@ fn impact(tick: u64, id: u64, x: f64, vertical: f64) -> Impulse {
 }
 
 #[test]
+fn a_hitch_keeps_each_strikes_age_in_the_lake() {
+    let Some(mut f) = Fixture::with_focus(
+        terrain(|_| -2.0),
+        Some(Limits::default()),
+        None,
+        false,
+        Some([0.; 2]),
+    ) else {
+        return;
+    };
+    let mut run = |stride: usize| {
+        f.timeline(u64::try_from(stride).expect("tick stride"));
+        f.draw(0);
+        // Include the leading and trailing edges and a pair within the
+        // same two-tick display interval.
+        for (tick, x, impulse) in [(1, -0.5, 6.), (5, 0., 4.), (6, 0.4, 3.), (8, 1., 2.)] {
+            f.mailbox().post_impulse(Impulse {
+                radius: 0.08,
+                ..impact(tick, tick, x, impulse)
+            });
+        }
+        for tick in (stride..=8).step_by(stride) {
+            f.draw(u64::try_from(tick).expect("tick"));
+        }
+        f.read()
+    };
+    let reference = run(1);
+    let mut worst = 0_f64;
+    for stride in [2, 4, 8] {
+        let other = run(stride);
+        for channel in 0..2 {
+            let mut reference_energy = 0.;
+            let mut residual = 0.;
+            for (p, q) in reference.level(0).iter().zip(other.level(0)) {
+                reference_energy += f64::from(p[channel]).powi(2);
+                residual += f64::from(p[channel] - q[channel]).powi(2);
+            }
+            let error = (residual / reference_energy).sqrt();
+            eprintln!("stride {stride}, channel {channel}, relative error {error:.6}");
+            assert!(error.is_finite());
+            worst = worst.max(error);
+        }
+    }
+    assert!(worst < 0.02);
+}
+
+#[test]
 fn a_cavity_returns_water_after_its_own_splash() {
     let Some(mut f) = Fixture::with_focus(
         terrain(|_| -2.0),

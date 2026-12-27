@@ -620,6 +620,7 @@ thrum-water::it	hollows_gpu::mapped_surface_submits_hollows_through_the_frame_ho
 thrum-water::it	hollows_gpu::ordinary_map_keeps_its_shader_and_binding_set	workspace
 thrum-water::it	interaction_gpu::a_cavity_returns_water_after_its_own_splash	workspace
 thrum-water::it	interaction_gpu::a_half_dry_window_absorbs_an_incoming_packet	workspace
+thrum-water::it	interaction_gpu::a_hitch_keeps_each_strikes_age_in_the_lake	workspace
 thrum-water::it	interaction_gpu::a_hitch_puts_pressure_along_the_path	workspace
 thrum-water::it	interaction_gpu::a_shared_frequency_is_emitted_by_its_own_level	workspace
 thrum-water::it	interaction_gpu::a_skipping_stones_ripples_reinforce_and_cancel_in_the_same_water	workspace

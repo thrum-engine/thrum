@@ -152,8 +152,9 @@ Surf is an option on the map (`SurfProfile`), for seas and basins only.
 - **State** is stepped by whole ticks and blended between two endpoints: interaction waves and foam.
 
 State advances only with a submitted frame. A capture, a repeated or a discarded frame advances nothing. After a hitch,
-interaction and foam catch up by at most 8 ticks. The fine level keeps two spectral steps. The first takes older sources
-to the penultimate tick, advancing each half of a strike by its own age. The last tick stays separate for interpolation.
+interaction and foam catch up by at most 8 ticks. On every interaction level each half of a strike advances by its own
+age. The fine level keeps two spectral steps. The first takes older sources to the penultimate tick.
+The last tick stays separate for interpolation.
 Both steps use the latest wet support. Ticks older than the eight retained are dropped and counted. A
 new timeline or a clock that goes backwards starts history again.
 
