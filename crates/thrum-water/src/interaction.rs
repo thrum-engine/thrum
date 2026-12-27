@@ -112,12 +112,22 @@ pub enum Collision {
 
 // Both lobes of an entry are one source for capacity, regional
 // admission and projection. A rejected source cannot leave a lone lobe.
+/// Origin of the spray, independent of the tick-averaged wave load.
+#[derive(Clone, Copy)]
+pub(crate) struct SprayPath {
+    pub place: [f64; 2],
+    pub remaining: Option<f32>,
+    // Travel XZ, elapsed seconds, normalized time of the centre of pressure.
+    pub travel: [f32; 4],
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Kick {
     pub impulse: Impulse,
     couple: Option<[f32; 2]>,
     footprint: Option<crossing::Footprint>,
     spray_vertical: f64,
+    spray_path: Option<SprayPath>,
     horizontal: [f64; 2],
     pub(crate) cavity: f32,
     // Fraction of the tick after a resolved contact. None integrates a whole tick.
@@ -132,11 +142,20 @@ impl Kick {
             couple: None,
             footprint: None,
             spray_vertical: impulse.vertical,
+            spray_path: None,
             horizontal: [0.; 2],
             cavity: 0.,
             remaining: None,
             work_j,
         }
+    }
+
+    pub(crate) fn spray_path(self) -> SprayPath {
+        self.spray_path.unwrap_or(SprayPath {
+            place: self.impulse.place,
+            remaining: self.remaining,
+            travel: [0.; 4],
+        })
     }
 
     /// The parcel tag has 64 free integer values above 192. Use the

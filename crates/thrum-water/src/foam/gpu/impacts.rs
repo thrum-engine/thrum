@@ -8,6 +8,7 @@ use crate::interaction::Kick;
 #[derive(Clone, Copy, Default)]
 struct Strike {
     shape: [f32; 4],
+    travel: [f32; 4],
     salt: f32,
     work_j: f32,
     tick: u64,
@@ -41,7 +42,8 @@ impl Impacts {
         self.dropped = self.dropped.saturating_add((hits.len() - take) as u64);
         for kick in &hits[..take] {
             let hit = kick.impulse;
-            let [x, z] = hit.place.map(|v| v as f32);
+            let path = kick.spray_path();
+            let [x, z] = path.place.map(|v| v as f32);
             let (momentum, sweep) = kick.spray();
             self.hits[self.len] = Strike {
                 shape: [x, z, hit.radius as f32, momentum],
@@ -56,7 +58,8 @@ impl Impacts {
                 },
                 work_j: kick.work_j.min(f64::from(f32::MAX)) as f32,
                 tick: hit.tick,
-                remaining: kick.remaining,
+                remaining: path.remaining,
+                travel: path.travel,
             };
             self.len += 1;
         }
@@ -101,6 +104,7 @@ impl Impacts {
             let i = used;
             used += 1;
             settings.strikes[i] = strike.shape;
+            settings.tracks[i] = strike.travel;
             let age = (tick.saturating_sub(strike.tick) as f32
                 + strike.remaining.unwrap_or_default())
                 * dt;

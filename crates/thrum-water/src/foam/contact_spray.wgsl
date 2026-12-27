@@ -116,7 +116,10 @@ fn emit_contact_spray(@builtin(workgroup_id) group: vec3<u32>,
         let radius=select(opening, salt+64., salt < -64.);
         let tag=192.0+select(key,-salt,salt<0. && salt>=-64.);
         let base=vec3(point.x,level-min(wake.x,0.0),point.y);
-        foam_stocks.spray[slot]=SprayParcel(vec4(base,start),vec4(radius,kick,opacity,tag));
+        // All 64 sectors have the same origin. Use the first copy for
+        // travel, so a held or recycled bank always owns both together.
+        let origin=select(vec4(base,start),foam_settings.tracks[i],lane==0u);
+        foam_stocks.spray[slot]=SprayParcel(origin,vec4(radius,kick,opacity,tag));
         return;
     }
     if sheet || bow_fan {

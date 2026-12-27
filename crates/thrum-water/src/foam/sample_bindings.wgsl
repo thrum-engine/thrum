@@ -25,6 +25,7 @@ struct FoamSettings {
     components: array<Component, COMPONENT_LIMIT>,
     strikes:array<vec4<f32>,IMPACT_LIMIT>, // XZ, radius, downward impulse
     release:array<vec4<f32>,IMPACT_LIMIT>, // time, salt, slot, impact work in joules
+    tracks:array<vec4<f32>,IMPACT_LIMIT>, // pressure travel XZ, duration, mean fraction
     // Fixed footer read by the submitted-frame browser probe.
     window: vec4<u32>, // size, old size, linked-sheet seconds, tick lead (both in f32 bits)
     hold: vec4<f32>, // elapsed hold, presentation seconds, open crest foam, impact count

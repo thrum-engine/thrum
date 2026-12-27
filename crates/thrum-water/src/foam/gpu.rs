@@ -96,6 +96,7 @@ struct Settings {
     components: [Component; COMPONENT_LIMIT],
     strikes: [[f32; 4]; IMPACT_LIMIT],
     release: [[f32; 4]; IMPACT_LIMIT],
+    tracks: [[f32; 4]; IMPACT_LIMIT],
     // Fixed footer read by the submitted-frame browser probe.
     window: [u32; 4],
     hold: [f32; 4],

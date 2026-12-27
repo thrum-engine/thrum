@@ -34,6 +34,7 @@ fn foam_settings_match_the_shader_layout() {
             components,
             strikes,
             release,
+            tracks,
             window,
             hold,
         )],

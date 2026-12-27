@@ -14,6 +14,7 @@ pub(super) const CAVITY_LIFE: f32 = 2.;
 struct Contact {
     position_age: [f32; 4],
     load: [f32; 4],
+    travel: [f32; 4],
 }
 
 #[repr(C)]
@@ -70,18 +71,20 @@ impl Bank {
                     break;
                 }
                 let hit = kick.impulse;
-                let Some(y) = level(hit.place) else {
+                let path = kick.spray_path();
+                let Some(y) = level(path.place) else {
                     continue;
                 };
-                let [x, z] = hit.place;
+                let [x, z] = path.place;
                 let (momentum, sweep) = kick.spray();
                 let phase = ((hit.tick.wrapping_mul(40503) ^ hit.id) & 65535) as f32 / 65536.;
-                let remaining = kick.remaining.unwrap_or_default();
+                let remaining = path.remaining.unwrap_or_default();
                 next.push(
                     hit.tick,
                     remaining,
                     Contact {
                         position_age: [x as f32, y as f32, z as f32, age(hit.tick, remaining)],
+                        travel: path.travel,
                         load: [
                             hit.radius as f32,
                             momentum,

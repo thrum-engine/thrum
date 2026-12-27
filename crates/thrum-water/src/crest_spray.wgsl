@@ -246,8 +246,9 @@ fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
     return SprayVertex(clip,vec2(a,uv.y),fading*connected,world,7.0+noise);
 }
 
-fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,empty:SprayVertex)->SprayVertex{
+fn impact_vertex(parcel:SprayParcel,path:vec4f,instance:u32,vertex:u32,age:f32,life:f32,empty:SprayVertex)->SprayVertex{
     let lane=instance%FAN_COUNT;
+    if path.z>0. {return swept_impact(parcel,path,lane,vertex,age,life,empty);}
     if vertex<6u {return impact_sheet(parcel,lane,vertex,age);}
     if parcel.drift_cover_seed.x < 0. && vertex >= 18u {
         return cavity_jet(parcel, lane, vertex, age, empty);
@@ -292,7 +293,23 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
     if input.clip.z < textureLoad(spray_depth, at, 0) - 0.000001 || water_at_lens(at) { discard; }
     var cover: f32;
     var attached = vec3(0.);
-    if input.seed == 9. {
+    if input.seed >= 10. {
+        let arc = input.local;
+        let q = arc*vec2(1.34,3.8) + fract(input.seed)*13.;
+        let footprint = dot(local_span,vec2(1.34,3.8));
+        let coarse = (foam_noise(q)-0.5)*inverseSqrt(1.+footprint*footprint);
+        let fine = (foam_noise(3.83*q+coarse)-0.5)*inverseSqrt(1.+14.67*footprint*footprint);
+        // Surface tension draws water up around holes and the free
+        // edge. Stretch exposes more of the air between the ligaments.
+        let small=(foam_noise(9.7*q+fine)-0.5)*inverseSqrt(1.+94.*footprint*footprint);
+        let edge=arc.y-0.23*fine-0.12*coarse-0.18*small;
+        let lip=smoothstep(0.80,0.92,edge);
+        let wet=coarse+0.86*fine+0.58*small+0.43*input.coverage+0.10*lip-0.30;
+        let film=smoothstep(-0.045,0.056,wet)*(1.-smoothstep(0.92,0.975,edge));
+        let rim=max(lip,1.-smoothstep(0.02,0.15,wet));
+        attached=vec3(clamp(0.26+0.59*rim+0.46*fine,0.,1.),coarse+0.56*small,fine-0.68*small);
+        cover=input.coverage*film*(0.29+0.63*rim+0.25*fine);
+    } else if input.seed == 9. {
         let arc = vec2(cos(input.local.x),sin(input.local.x));
         let q = arc*1.7 + input.local.y*vec2(1.43,-0.27);
         let coarse = foam_noise(q) - 0.5;
@@ -381,7 +398,7 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
         let rim=smoothstep(0.20,0.91,dot(input.local,input.local));
         mist=mix(mist, diffuse*0.49,0.5*rim)+direct*disk*1.15;
     }
-    if input.seed == 9. {
+    if input.seed >= 9. {
         let v = normalize(view.camera_xyz_time.xyz - input.world);
         let face = cross(world_dx, world_dy);
         let plane = face * inverseSqrt(max(1.e-24, dot(face, face)));
@@ -389,7 +406,8 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
         let radial = vec2(cos(input.local.x),sin(input.local.x));
         let theta = select(-radial,radial,dot(radial,facet.xz)>0.);
         let slope = vec3(theta.x*length(facet.xz),facet.y,theta.y*length(facet.xz));
-        let n = normalize(mix(slope, facet, 0.24) + 0.72*vec3(attached.y, attached.z, -attached.y));
+        let surface=select(mix(slope,facet,0.24),facet,input.seed>=10.);
+        let n = normalize(surface + 0.72*vec3(attached.y, attached.z, -attached.y));
         let ray = reflect(-v,n);
         let sky = environment_sky_radiance(normalize(vec3(ray.x,max(0.01,ray.y),ray.z)));
         let foam = (environment_diffuse(n) + direct * max(0., dot(n,sun))) * froth(1.);

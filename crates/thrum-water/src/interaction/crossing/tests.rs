@@ -77,6 +77,20 @@ fn one_crossing_returns_the_same_pressure_position_time_and_work_at_every_cadenc
             wave += j.abs() / f64::from(patch.width[1]).powf(1.5);
             if tap.work_j > 0. {
                 count += 1;
+                let path = tap.spray_path();
+                let [dx, dz, span, mean] = path.travel.map(f64::from);
+                assert!(dx > 0.3 && dz.abs() < 1.0e-6 && span > 0.04);
+                let start = (f64::from(u32::try_from(tick - 83).unwrap()) + 0.39
+                    - f64::from(path.remaining.unwrap()))
+                    * dt;
+                near(start + span * mean, total.time);
+                let mut measured = entry.loads().filter(|p| p.impulse[1] > 0.);
+                let first = measured.next().unwrap();
+                let last = measured.last().unwrap();
+                near(start, first.time);
+                near(start + span, last.time);
+                near(path.place[0], first.place[0]);
+                near(path.place[0] + dx, last.place[0]);
                 let [a, b, c] = total.impulse;
                 near(f64::from(tap.spray().0), a.hypot(b).hypot(c));
             }

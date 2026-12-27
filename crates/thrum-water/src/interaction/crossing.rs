@@ -1,7 +1,7 @@
 //! Return a solved entry to the wave field. Collapse pressure samples from
 //! the same tick by matching spatial and temporal moments. The GPU already
 //! projects elliptical Gaussians and advances each at its own age.
-use super::{BodyPressure, Collision, Kick, Mailbox};
+use super::{BodyPressure, Collision, Kick, Mailbox, SprayPath};
 use std::f64::consts::PI;
 use thrum_water_model::{EntryEnd, EntryLoad, GRAVITY, Impulse, WATER_DENSITY, WaterEntry};
 
@@ -164,6 +164,30 @@ impl Mailbox {
         });
         let [jx, jy, jz] = total.impulse;
         let age = |seconds: f64| fraction + seconds / dt;
+        // A fast moving load opens two flanks along its track. Fit the
+        // travel before grouping by tick; averaging into a single wave
+        // impulse at low rates must not shorten or delay the spray.
+        let mut path = entry.loads().filter(|p| p.impulse[1] > 0.);
+        let sweep = path.next().zip(path.last()).and_then(|(first, last)| {
+            let dx = last.place[0] - first.place[0];
+            let dz = last.place[1] - first.place[1];
+            let span = last.time - first.time;
+            (!compact && span > 0. && dx.hypot(dz) > 1.3 * radius).then(|| {
+                (
+                    age(first.time),
+                    SprayPath {
+                        place: first.place,
+                        remaining: Some((1. - age(first.time).fract()) as f32),
+                        travel: [
+                            dx as f32,
+                            dz as f32,
+                            span as f32,
+                            ((total.time - first.time) / span).clamp(0., 1.) as f32,
+                        ],
+                    },
+                )
+            })
+        });
         let mut post = |load: &Load| {
             if load.weight == 0. {
                 return;
@@ -187,6 +211,11 @@ impl Mailbox {
             if impulse.vertical > 0. && jy > 0. && burst > 0. {
                 kick.work_j = std::mem::take(&mut burst);
                 kick.spray_vertical = jy;
+                if let Some((start, path)) = sweep
+                    && start as u64 == instant as u64
+                {
+                    kick.spray_path = Some(path);
+                }
                 let kind = if compact && aperture > 0. {
                     Collision::Sphere(aperture)
                 } else {

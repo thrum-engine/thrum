@@ -367,10 +367,15 @@ because it blinks with the crest and leaves nothing behind.
 **Spray** takes its launch velocity from the displaced water. The vertex shader flies the parcels without a readback.
 The foam step emits gale spray above 12 m/s of wind, bow sheets, impact crowns and shore spray
 (`foam/contact_spray.wgsl`, `crest_spray.wgsl`). For still water with interactions, `Water::enable_impact_spray`
-keeps only the latest 16 wet strikes. One uniform records their positions, ages, loads and wind. On both paths
+keeps only the latest 16 wet strikes. One uniform records their positions, ages, loads, tracks and wind. On both paths
 `foam/impact_launch.wgsl` derives the crown radius and speed from the energy and momentum delivered to the water.
 Enabling transported foam selects the full path and leaves the small bank unallocated.
 
+- When the centre of pressure travels more than 1.3 radii during a resolved entry, `foam/entry.wgsl`
+  raises a sheet on either side of the track. Fit a straight path between the first and last upward
+  loads before grouping them into ticks. Their time centroid sets the position of strongest lift.
+  Each section opens at its own time and shares the available work across the length of the track.
+  Thin film, torn edges and detached drops share the crown's existing 64 sectors.
 - A breaking wind wave gives its spray the water velocity at release, with part of the crest head converted to a
   forward and upward kick. The same six drop classes as the shore spray then separate in the wind.
 - The connected bow sheet breaks up as air crosses the stream at the speed set by the air to water density
