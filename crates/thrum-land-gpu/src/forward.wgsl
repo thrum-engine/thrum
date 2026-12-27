@@ -167,6 +167,34 @@ fn ground_lit(normal: vec3<f32>, slope: vec3<f32>) -> vec3<f32> {
     return normalize(normal - sun * max(dot(normal, sun) - most, 0.0));
 }
 
+// Smooth low-frequency world-space macro field in [0, 1] shared between terrain (`forward.wgsl`)
+// and grass blades (`blades.wgsl`) so frost clustering and snow-drift burial align across metres
+// without high-frequency blade-by-blade salt-and-pepper contrast.
+fn grass_macro_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let s = f * f * (3.0 - 2.0 * f);
+    let c = vec2<i32>(i);
+    return mix(
+        mix(ground_hash(c), ground_hash(c + vec2(1, 0)), s.x),
+        mix(ground_hash(c + vec2(0, 1)), ground_hash(c + vec2(1, 1)), s.x),
+        s.y,
+    );
+}
+
+fn grass_winter_macro(xz: vec2<f32>) -> f32 {
+    let n0 = grass_macro_noise(xz * 0.14 + vec2(3.1, 7.4));
+    let n1 = grass_macro_noise(
+        vec2(xz.x * 0.06 - xz.y * 0.05, xz.x * 0.05 + xz.y * 0.06) + vec2(11.3, 2.7),
+    );
+    return smoothstep(0.14, 0.86, 0.68 * n0 + 0.32 * n1);
+}
+
+fn grass_local_snow(snow_cover: f32, macro_drift: f32) -> f32 {
+    if snow_cover <= 0.01 { return 0.0; }
+    return smoothstep(0.14, 0.56, snow_cover + (macro_drift - 0.5) * 0.34);
+}
+
 fn ground_surface(input: GroundOutput) -> GroundSurface {
     let bias = exp2(view.mip_bias);
     let place = GroundPlace(input.world_position, normalize(input.normal),
@@ -277,22 +305,30 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
     }
     surface.normal = ground_lit(surface.normal, place.normal);
     var snow_bury = 0.0;
+    var cold_frost = 0.0;
+    var macro_drift = 0.5;
     var turf_wet = 0.0;
     if surface.grown > 0.0 || surface.grass > 0.0 {
         let gw = grass_weather_factors(input.world_position, place.normal, 1.0);
         turf_wet = gw.wet;
-        if surface.grown > 0.0 && gw.snow > 0.20 {
-            let snow_open = grass_weather_open(input.world_position);
-            snow_bury = smoothstep(0.20, 0.65, gw.snow * snow_open) * smoothstep(0.44, 0.72, place.normal.y);
+        if gw.snow > 0.01 || gw.ice > 0.12 {
+            let weather_open = grass_weather_open(input.world_position);
+            let open_snow = gw.snow * weather_open;
+            let open_ice = gw.ice * weather_open;
+            let slope_hold = smoothstep(0.44, 0.72, place.normal.y);
+            macro_drift = grass_winter_macro(input.world_position.xz);
+            cold_frost = smoothstep(0.12, 0.70, open_ice) * slope_hold;
+            snow_bury = grass_local_snow(open_snow, macro_drift) * slope_hold;
         }
     }
+    let winter_ground = clamp(max(snow_bury, cold_frost * 0.80), 0.0, 1.0);
     if surface.grass > 0.0 {
         let sun_dir = light.direction_to_light.xyz;
         // Smoothly taper grass-canopy back-scatter & occlusion near the solar terminator so
         // `grass_canopy`'s `falls <= 0` branch never produces a hard scalloped step contour on
-        // low-sun hillsides, and fade the standing canopy out as exposed snow buries the turf.
+        // low-sun hillsides, and fade the standing canopy out as frost or snow covers the turf.
         let sun_fade = smoothstep(0.0, 0.10, dot(place.normal, sun_dir));
-        let canopy_weight = surface.grass * (1.0 - snow_bury) * sun_fade;
+        let canopy_weight = surface.grass * (1.0 - winter_ground) * sun_fade;
         if canopy_weight > 0.0 {
             let canopy = grass_canopy(surface.colour, place.normal, v, sun_dir);
             surface.colour = mix(surface.colour, canopy.colour, canopy_weight);
@@ -301,14 +337,16 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
             surface.roughness = mix(surface.roughness, 0.92, canopy_weight);
         }
     }
+    let turf_cover = max(surface.grown, surface.grass);
     // Fibrous meadow turf and grass-canopy soil stay genuinely matte regardless of sun angle so
     // storm wetting never drops meadow terrain into glossy stone film, sloped mirror runoff, or
     // standing mirror puddles across level grassy meadows.
-    let turf = max(surface.grown, surface.grass) * (1.0 - snow_bury);
+    let turf = turf_cover * (1.0 - snow_bury);
     if turf > 0.0 {
         surface.roughness = max(surface.roughness, mix(0.0, 0.95, turf));
-        if turf_wet > 0.01 {
-            let damp_turf = smoothstep(0.15, 0.65, turf) * smoothstep(0.01, 0.15, turf_wet);
+        let liquid_wet = turf_wet * (1.0 - clamp(max(cold_frost, snow_bury), 0.0, 1.0));
+        if liquid_wet > 0.01 {
+            let damp_turf = smoothstep(0.15, 0.65, turf) * smoothstep(0.01, 0.15, liquid_wet);
             let min_r = min(surface.colour.r, max(surface.colour.g / 1.35, 0.008));
             let target_r = mix(surface.colour.r, min_r, damp_turf);
             let target_b = min(surface.colour.b, target_r);
@@ -321,11 +359,35 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
             surface.colour = lifted;
         }
     }
-    if snow_bury > 0.0 {
-        // Under thick snowpack, lift dark bare-turf occlusion toward clean snowpack continuity and
-        // restore snow surface sheen once blades are buried.
-        surface.occlusion = mix(surface.occlusion, max(surface.occlusion, 0.96), snow_bury * surface.grown);
-        surface.grown *= 1.0 - snow_bury;
+    // Cohesive cold-frost & macro snow-drift transition on meadow ground beneath frosted grass:
+    // desaturates green turf toward muted cold winter sage, smooths per-texel soil bumps into the
+    // hillside slope, and blends macro snow drifts cleanly into snowpack continuity without stark
+    // 1-texel speckles between blades.
+    if turf_cover > 0.0 && (cold_frost > 0.005 || snow_bury > 0.005) {
+        let winter_turf = mix(surface.colour, vec3(0.16, 0.20, 0.19), cold_frost * 0.72);
+        let macro_frost = cold_frost * smoothstep(0.16, 0.86, macro_drift) * 0.44;
+        var winter_col = mix(winter_turf, vec3(0.36, 0.42, 0.48), macro_frost);
+        let drift_snow = mix(vec3(0.38, 0.44, 0.52), vec3(0.45, 0.50, 0.58), macro_drift);
+        winter_col = mix(winter_col, drift_snow, clamp(snow_bury * 0.94, 0.0, 0.96));
+        // Pre-compensate for `rain_wetted`'s wet-pore darkening where `rain_wetted` leaves turf
+        // exposed below snow threshold so ground drifts and frosted turf stay luminance-matched
+        // to `blades.wgsl` in both sun and shadow (when `rain_wetted` applies full snowpack, it
+        // overwrites albedo cleanly with calibrated snowpack).
+        let wet_pore = smoothstep(0.05, 0.45, turf_wet);
+        let pore_comp = winter_col / (vec3(0.46) + 0.54 * winter_col);
+        winter_col = mix(winter_col, pore_comp, wet_pore * 0.85);
+        surface.colour = mix(surface.colour, winter_col, turf_cover);
+        let norm_calm = clamp(max(cold_frost * 0.70, snow_bury * 0.92), 0.0, 0.94) * turf_cover;
+        surface.normal = normalize(mix(surface.normal, place.normal, norm_calm));
+        // Keep frozen/snowy meadow turf above hard-surface puddle roughness (>= 0.91) while
+        // `rain_wetted` applies calibrated 0.76 snowpack roughness wherever snowpack accumulates.
+        surface.roughness = max(surface.roughness, mix(0.84, 0.92, turf_cover));
+        let occ_target = mix(0.84, 0.96, snow_bury);
+        let occ_blend = clamp(max(cold_frost * 0.60, snow_bury), 0.0, 1.0) * turf_cover;
+        surface.occlusion = mix(surface.occlusion, max(surface.occlusion, occ_target), occ_blend);
+        if snow_bury > 0.0 {
+            surface.grown *= 1.0 - snow_bury * 0.85;
+        }
     }
     return surface;
 }

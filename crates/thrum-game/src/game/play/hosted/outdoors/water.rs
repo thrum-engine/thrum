@@ -210,6 +210,9 @@ impl Shown {
         let steepness =
             thrum_sea_model::contraction_bound(&spectrum.long, 1.0).unwrap_or(f64::INFINITY);
         let mut profile = thrum_water::Profile {
+            // Hosted SDK water has no body-force queries (`query: None`), so all three wind
+            // cascades are display-only and honor `water.visual_cascade_cadence` on Low/Medium.
+            smallest_force_wavelength_m: Some(1_000.0),
             deep_scatter: [0.010, 0.038, 0.030],
             optics: Some(Optics {
                 extinction: [0.52, 0.24, 0.32],
@@ -218,13 +221,22 @@ impl Shown {
             }),
             scene_mirror: true,
             caustics: true,
-            underwater: true,
+            // Simple water omits the underwater lens cut/coverage passes (whose dry-camera proof
+            // falls back on cadence-2 wave caches), saving ~0.5–0.9 ms per frame on Performance.
+            underwater: !matches!(detail, WaterDetail::Simple),
             ..thrum_water::Profile::default()
         };
         profile.waves.choppiness = (0.88 / steepness).min(4.0);
         let mut water = thrum_water::Water::mapped(Arc::clone(&map), spectrum, profile)
             .map_err(|error| error.to_string())?
             .with_quality(quality(detail));
+        if matches!(detail, WaterDetail::Simple) {
+            // On Performance/Balanced (`Preset::Low`), ease river flow-band compute cadence
+            // (smoothly time-extrapolated between refreshes) and use play-mode depth refinement.
+            drop(water.set_quality_knob("river.flow_band_cadence", 4));
+            drop(water.set_quality_knob("river.depth_refinement", 0));
+            let _ = water.commit_quality_knobs();
+        }
         water.enable_foam(foam_drift(weather.wind))?;
         let caustics_sun = water.caustics_direct_sun();
         caustics_sun.store(weather.direct_sun, Ordering::Relaxed);
@@ -489,9 +501,10 @@ fn feather_mouth_transition(
 }
 
 /// Smooth flow-band ripple gains gently across wet estuary cells so depth-driven short/long
-/// flow ripples blend organically into lake wind chop without a crescent step at the mouth.
+/// flow ripples blend organically into lake wind chop without a crescent step or mirror-cutoff
+/// cliff at the mouth.
 fn feather_flow_gains(wet: &[bool], width: usize, depth: usize, gains: &mut [[f64; 2]]) {
-    const PASSES: usize = 6;
+    const PASSES: usize = 18;
     const OFFSETS: [(isize, isize, f64); 8] = [
         (-1, 0, 1.0),
         (1, 0, 1.0),
@@ -612,7 +625,8 @@ fn chart(land: &Flooded) -> Result<Map, String> {
         let slope = f64::from(lattice.slope[here]);
         if slope > WHITE {
             let excess = smoothstep(WHITE, WHITE * 1.45, slope);
-            loss[index] = 0.4 * 9_810.0 * deep * speed * slope * excess;
+            let bank_gate = smoothstep(0.06, 0.24, deep);
+            loss[index] = 0.4 * 9_810.0 * deep * speed * slope * excess * bank_gate;
         }
     }
     if runs {
@@ -621,10 +635,19 @@ fn chart(land: &Flooded) -> Result<Map, String> {
             if !wet[index] {
                 continue;
             }
+            let deep = (levels[index] - bed[index]).max(0.0);
+            loss[index] *= smoothstep(0.06, 0.24, deep);
             let speed = currents[index][0].hypot(currents[index][1]);
             if speed > 0.0 {
-                let deep = (levels[index] - bed[index]).max(0.0);
-                gains[index] = ripples.gains(deep, speed, MANNING);
+                let raw = ripples.gains(deep, speed, MANNING);
+                // Keep river flow ripples lively in calm weather while soft-capping peak short-band
+                // slope variance so storm wind chop and planar lake reflections merge across the
+                // estuary without snapping off at the mouth.
+                let bank_gate = smoothstep(0.06, 0.24, deep);
+                gains[index] = [
+                    (raw[0] / (1.0 + raw[0] * 1.15)) * bank_gate,
+                    (raw[1] / (1.0 + raw[1] * 0.85)) * bank_gate,
+                ];
             }
         }
         feather_flow_gains(&wet, width, depth, &mut gains);
@@ -957,18 +980,23 @@ mod tests {
         };
         let mut prev_speed: Option<f64> = None;
         let mut prev_loss: Option<f64> = None;
+        let mut prev_gain: Option<f64> = None;
         let mut max_speed_step = 0.0_f64;
         let mut max_loss_step = 0.0_f64;
+        let mut max_gain_step = 0.0_f64;
         for z in 12..=28 {
             let idx = at(8.0, f64::from(z));
             let spd = sample.currents[idx][0].hypot(sample.currents[idx][1]);
             let ls = sample.loss[idx];
-            if let (Some(ps), Some(pl)) = (prev_speed, prev_loss) {
+            let gn = sample.gains[idx][0].max(sample.gains[idx][1]);
+            if let (Some(ps), Some(pl), Some(pg)) = (prev_speed, prev_loss, prev_gain) {
                 max_speed_step = max_speed_step.max((ps - spd).abs());
                 max_loss_step = max_loss_step.max((pl - ls).abs());
+                max_gain_step = max_gain_step.max((pg - gn).abs());
             }
             prev_speed = Some(spd);
             prev_loss = Some(ls);
+            prev_gain = Some(gn);
         }
         // Before feathering, z=19->20 dropped speed by 2.61 m/s and loss by 369 W/m² in one metre.
         assert!(
@@ -979,6 +1007,21 @@ mod tests {
             max_loss_step < 140.0,
             "mouth whitewater loss should taper smoothly across cells, got max step {max_loss_step:.1} W/m²"
         );
+        assert!(
+            max_gain_step < 0.25,
+            "mouth flow-band gains should taper smoothly across cells, got max step {max_gain_step:.3}"
+        );
+        // Grazing wet bank cells (`depth <= 0.06 m`) stay free of whitewater foam smear.
+        let bed_heights = map.bed().heights();
+        for idx in 0..sample.levels.len() {
+            let deep = sample.levels[idx] - bed_heights[idx];
+            if (0.0..=0.06).contains(&deep) {
+                assert_eq!(
+                    sample.loss[idx], 0.0,
+                    "grazing bank cell (depth {deep:.3} m) must not carry mouth foam loss"
+                );
+            }
+        }
         // Mid-river speed and foam upstream stay energetic while far lake water remains still.
         let upstream = at(8.0, 16.0);
         let far_lake = at(6.0, 44.0);

@@ -37,18 +37,21 @@ fn trace(
     // The scene's silhouettes need finer brackets over the full reach.
     // Registered geometry already restricts the trace to its short interval.
     let air_body = registered && side > 0.0;
-    let scene_steps = select(optics.trace_budget.x, min(optics.trace_budget.x, 8u), optics.trace_budget.x <= 16u);
+    let low_scene = !registered && optics.trace_budget.x <= 16u;
+    let scene_steps = select(optics.trace_budget.x, min(optics.trace_budget.x, 10u), optics.trace_budget.x <= 16u);
     let steps = select(scene_steps, select(16u, 32u, air_body), registered);
     let step = (interval.y - interval.x) / f32(steps);
     var previous = interval.x;
     var clear = false;
     var near_texel = empty_hit();
     var near_error = 1.0;
+    var low_occ_delta = 1e9;
     for (var i = 0u; i <= steps; i++) {
         // An air ray can enter a hull just above the interface. Concentrate
         // its samples at box entry before its projection passes the waterline.
         let f = f32(i) / f32(steps);
-        let phase = select(select(f * f, f, registered), f * f * f, air_body);
+        let low_phase = (exp2(4.0 * f) - 1.0) / 15.0;
+        let phase = select(select(select(f * f, low_phase, low_scene), f, registered), f * f * f, air_body);
         let t = mix(interval.x, interval.y, phase);
         let p = origin + ray * t;
         let projected = optics_project(p);
@@ -75,6 +78,14 @@ fn trace(
             continue;
         }
         let eligible = trace_source(hit, origin, body, registered, side);
+        if low_scene && eligible && delta >= 0.0 {
+            let occ_along = dot(hit.point - origin, ray);
+            if occ_along > 0.02 && occ_along <= interval.y && delta < low_occ_delta {
+                near_texel = hit;
+                near_texel.edge = 1.0;
+                low_occ_delta = delta;
+            }
+        }
         if air_body && eligible {
             // At the waterline a subpixel run of air-side depth may end
             // between march samples. Accept the nearest depth texel only
@@ -100,7 +111,7 @@ fn trace(
             var left = previous;
             var right = t;
             var best = hit;
-            let refine = select(select(7u, 5u, registered && side == 0.0), 2u, optics.trace_budget.x <= 16u);
+            let refine = select(select(7u, 5u, registered && side == 0.0), 5u, optics.trace_budget.x <= 16u);
             for (var j = 0u; j < refine; j++) {
                 let middle = 0.5 * (left + right);
                 let q = origin + ray * middle;
@@ -132,14 +143,22 @@ fn trace(
             if along > minimum && along <= interval.y + 0.03 && error < 2.0 * tolerance
                 && (!registered || in_box(best.point, body)) {
                 let agreement = 1.0 - smoothstep(0.75 * tolerance, 2.0 * tolerance, error);
-                if registered || side != 0.0 {
-                    // Underwater paths use this weight directly. Keep the
-                    // gather's viewport fade as the refracted ray leaves it.
-                    best.edge *= agreement;
+                if low_scene && agreement < 0.85 {
+                    if delta < low_occ_delta {
+                        near_texel = best;
+                        near_texel.edge = 1.0;
+                        low_occ_delta = delta;
+                    }
                 } else {
-                    best.edge = agreement;
+                    if registered || side != 0.0 {
+                        // Underwater paths use this weight directly. Keep the
+                        // gather's viewport fade as the refracted ray leaves it.
+                        best.edge *= agreement;
+                    } else {
+                        best.edge = select(agreement, 1.0, low_scene);
+                    }
+                    return best;
                 }
-                return best;
             }
         }
         clear = delta < 0.0;

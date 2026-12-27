@@ -161,8 +161,12 @@ fn weather_wind_dir() -> vec2<f32> {
     return select(vec2(1.0, 0.0), w / max(len, 1e-4), len > 0.05);
 }
 
+// Per-fragment ambient fill lifting buried paver mortar/grout and sand-ripple AO under deep snow.
+var<private> snow_grout_fill: f32 = 0.0;
+
 fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32, roughness: f32,
                normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> RainWetted {
+    snow_grout_fill = 0.0;
     var out = RainWetted(base, metalness, roughness, normal, 0.0, 0.0);
     let wet = shadows.rain_state.x;
     let falling = shadows.rain_state.y;
@@ -378,7 +382,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                     rings = puddle_rain_rings(at.xz, footprint, detail) * ring_gate;
                 }
                 let depth_share = smoothstep(0.25, 0.78, pool);
-                let water_rough = mix(0.065, 0.032, depth_share) + min(rings.z, 0.025);
+                let thaw_water_floor = mix(0.032, 0.045, smoothstep(0.20, 0.42, melt));
+                let water_rough = mix(0.065, thaw_water_floor, depth_share) + min(rings.z, 0.025);
                 let water_norm_blend = pool * mix(0.55, 0.96, depth_share);
                 out.base = mix(out.base, 0.52 * soaked, pool);
                 out.roughness = mix(out.roughness, min(out.roughness, water_rough), pool);
@@ -401,8 +406,9 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             let thaw_pool = thaw_open * smoothstep(0.06, 0.34, pool + 0.18 * (melt_edge - 0.5));
             let melt_water = pool * thaw_pool;
             if melt_water > 0.01 {
+                let thaw_water_floor = mix(0.032, 0.045, smoothstep(0.20, 0.42, melt));
                 out.base = mix(out.base, 0.48 * soaked, melt_water);
-                out.roughness = mix(out.roughness, 0.032, melt_water);
+                out.roughness = mix(out.roughness, thaw_water_floor, melt_water);
                 out.normal = normalize(mix(out.normal, facing, melt_water * 0.92));
             }
             if hard_surface > 0.01 {
@@ -564,7 +570,7 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             let crest = smoothstep(0.22, 0.80, 0.62 * sastrugi + 0.38 * drift_macro);
             // Calibrated linear snow albedo preserves cool-blue sastrugi troughs and creamy drift
             // relief with ample headroom below #FFFFFF clipping under direct winter sun.
-            let fresh_snow = mix(vec3(0.36, 0.43, 0.52), vec3(0.47, 0.52, 0.60), crest);
+            let fresh_snow = mix(vec3(0.35, 0.42, 0.51), vec3(0.43, 0.48, 0.56), crest);
             let slush_col = mix(soaked * 1.25 + vec3(0.12, 0.15, 0.19), vec3(0.35, 0.40, 0.46), 0.58);
             let snow_col = mix(fresh_snow, slush_col, slush * 0.75);
 
@@ -592,11 +598,25 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             }
             // Thick snowpack visibly pillows over paver grout joints and sand ripples before adding
             // sculpted sastrugi relief normals.
-            let bury = smoothstep(0.22, 0.72, snow_depth) * (1.0 - melt_active * 0.72);
+            let bury = smoothstep(0.18, 0.58, snow_depth) * (1.0 - melt_active * 0.72);
             let soft_melt_cover = mix(snow_depth, snow_depth * smoothstep(0.0, 0.55, snow_depth), melt_active * 0.60);
-            let base_cover = clamp(soft_melt_cover + 0.34 * bury, 0.0, 1.0);
-            let flat_n = normalize(mix(out.normal, facing, clamp(0.84 * base_cover + 0.16 * bury, 0.0, 0.99)));
+            let base_cover = clamp(soft_melt_cover + 0.42 * bury, 0.0, 1.0);
+            let flat_n = normalize(mix(out.normal, facing, clamp(0.86 * base_cover + 0.14 * bury, 0.0, 0.995)));
             let pillow_n = normalize(flat_n + wind_n);
+
+            // Softly lift underlying dark mortar/grout and sand-ripple AO under deep pillowed snow
+            // via ambient-only fill in `weather_extra_light` so joints pillow over without inverting in sun.
+            let base_luma = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            let normal_tilt = clamp(1.0 - dot(normal, facing), 0.0, 1.0);
+            let bevel_crevice = smoothstep(0.040, 0.15, normal_tilt);
+            let flat_paved = smoothstep(0.88, 0.94, facing.y) * (1.0 - max(foliage_canopy, permeable_ground));
+            let mortar_gap = flat_paved * smoothstep(0.915, 0.948, roughness) * smoothstep(0.18, 0.075, base_luma);
+            let paver_grout = max(mortar_gap, flat_paved * bevel_crevice * 0.18);
+            let sand_tilt = smoothstep(0.010, 0.085, normal_tilt);
+            let sand_ripple = permeable_ground * (1.0 - turf)
+                * max(smoothstep(0.36, 0.22, base_luma) * 0.78, sand_tilt * 0.85);
+            snow_grout_fill = max(paver_grout * 0.42, sand_ripple * 0.30)
+                * bury * (1.0 - slush) * smoothstep(0.30, 0.85, exposed);
 
             out.base = mix(out.base, snow_col, base_cover);
             out.metalness = mix(out.metalness, 0.0, base_cover);

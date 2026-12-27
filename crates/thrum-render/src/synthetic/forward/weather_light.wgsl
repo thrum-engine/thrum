@@ -33,6 +33,12 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
             extra += sky_fill * base * vec3(0.55, 0.78, 1.18) * (0.065 * shade_share * snow / 3.14159265);
         }
 
+        // Softly compensate underlying dark mortar/grout and sand-ripple AO under deep pillowed snow.
+        if snow_grout_fill > 0.005 {
+            let sky_fill = ambient_source(n);
+            extra += sky_fill * base * (snow_grout_fill / 3.14159265);
+        }
+
         // Crisp multi-layer pinpoint diamond ice-crystal glints strictly under sharp unclouded direct sunbeams
         // (zero overcast disco-glitter under snow decks, blizzards, shadows, or dusk/night).
         let sparkle_sky_open = 1.0 - smoothstep(0.35, 0.65, cloud_cover);

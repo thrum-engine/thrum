@@ -437,9 +437,9 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     let sy = sin(yaw_jitter);
     let p_dir = vec2(w_dir.x * cy - w_dir.y * sy, w_dir.x * sy + w_dir.y * cy);
     let along_xz = vec3(p_dir.x, 0.0, p_dir.y);
-    let scale = mix(0.50, 1.35, r3.z);
-    let half_l = mix(0.95, 1.65, r2.y * (0.55 + 0.45 * drift_drive)) * scale;
-    let half_h = mix(0.18, 0.34, r2.x) * scale;
+    let scale = mix(0.52, 1.38, r3.z);
+    let half_l = mix(1.05, 1.80, r2.y * (0.55 + 0.45 * drift_drive)) * scale;
+    let half_h = mix(0.15, 0.28, r2.x) * scale;
 
     // Reject if either horizontal tip lands over open water or straddles a roof eave / wall cliff.
     let tip_span = max(half_l, 1.25);
@@ -544,16 +544,16 @@ fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     if is_saltating {
         let bounce = abs(sin(falls.air.z * (3.6 + 2.8 * r2.x) + r2.y * 15.0));
         at = hit.xyz + vec3(0.0, 0.06 + 0.38 * r2.z * bounce, 0.0);
-        half_l = mix(0.80, 1.35, r2.y) * scale;
-        half_h = half_l / mix(4.2, 5.6, r2.x);
-        base_shows = mix(0.22, 0.32, r2.z) * dust;
+        half_l = mix(0.88, 1.48, r2.y) * scale;
+        half_h = half_l / mix(4.8, 6.4, r2.x);
+        base_shows = mix(0.24, 0.34, r2.z) * dust;
     } else {
         let wave = 0.5 + 0.5 * sin(falls.air.z * (1.2 + 0.8 * r2.x) + r2.y * 11.0);
         let drift_h = 0.14 + 0.32 * r2.z + 0.12 * wave;
         at = hit.xyz + vec3(0.0, drift_h, 0.0);
-        half_l = mix(0.95, 1.55, r2.y) * scale;
-        half_h = half_l / mix(4.0, 5.2, r2.x);
-        base_shows = mix(0.24, 0.34, r2.z) * dust;
+        half_l = mix(1.05, 1.68, r2.y) * scale;
+        half_h = half_l / mix(4.6, 6.0, r2.x);
+        base_shows = mix(0.26, 0.36, r2.z) * dust;
     }
     if at.y <= 0.28 { return nothing(); }
     let tip_span = max(half_l, 1.25);

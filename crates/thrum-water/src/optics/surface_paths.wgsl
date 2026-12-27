@@ -45,7 +45,7 @@ fn water_optical_paths(
         1.0,
         (1.0 - smoothstep(0.008, 0.020, variance))
             * smoothstep(0.035, 0.085, fresnel)
-            * (1.0 - smoothstep(52.0, 78.0, surface_distance)),
+            * (1.0 - smoothstep(100.0, 145.0, surface_distance)),
         low_trace,
     );
     if optics.trace_budget.z != 0u && !hollow_surface {
@@ -90,8 +90,8 @@ fn water_optical_paths(
     if needs_local && SCENE_REFLECTION && optics.reach_slope_scene.z != 0.0 && still > 0.0 && scene_ray.y > 0.0 {
         if low_trace {
             // On Preset::Low, march the depth pyramid directly without `bank_crossing` (31 bed
-            // lookups) or `nearby_bank` (64 search taps), keeping crisp shore/tree reflections fast.
-            let limit = select(min(reach, 54.0), body.along, body.weight >= 1.0);
+            // lookups) or `nearby_bank` (64 search taps), reaching far valley hills cleanly.
+            let limit = select(min(reach, 135.0), body.along, body.weight >= 1.0);
             if limit > 0.06 {
                 let hit = trace(
                     world, scene_ray, vec2(0.06, limit),
@@ -99,7 +99,9 @@ fn water_optical_paths(
                 );
                 if hit.distance > 0.0 {
                     let along = dot(hit.point - world, scene_ray);
-                    let border = scene_edge(optics_uv(hit.pixel));
+                    let uv_hit = optics_uv(hit.pixel);
+                    let margin = min(uv_hit, 1.0 - uv_hit);
+                    let border = smoothstep(0.0, 0.016, margin.y);
                     let weight = still * reach_weight(along, limit) * border * hit.edge;
                     scene = ReflectionLayer(hit, along, weight);
                 }
@@ -217,16 +219,29 @@ fn water_optical_paths(
     var bed_support = 1.0;
     if through.distance > 0.0 {
         thickness = length(through.point - world);
-        let down = max(0.0, world.y - through.point.y);
+        var down = max(0.0, world.y - through.point.y);
+        if !body_hit && !hollow_surface {
+            // The shallow gather samples along the unrefracted camera ray, which can graze
+            // past a submerged river-mouth sill and travel far across a deep basin even where
+            // local water is shallow. Bound overshoot to the Snell-refracted water column so
+            // optical depth stays continuous across estuary shelves and drop-offs.
+            thickness = min(thickness, column_length);
+            down = min(down, depth);
+        }
         descent = down;
         if body_hit { edge_depth = min(edge_depth, down); }
         behind = hit_light(through) * exp(-optics.downwelling_mirror.xyz * down);
         if moved.distance > 0.0 && any(moved.pixel != through.pixel) {
             let weight=moved.edge;
-            let moved_down = max(0.0, world.y - moved.point.y);
+            var moved_thick = length(moved.point - world);
+            var moved_down = max(0.0, world.y - moved.point.y);
+            if !body_hit && !hollow_surface {
+                moved_thick = min(moved_thick, column_length);
+                moved_down = min(moved_down, depth);
+            }
             let moved_light = hit_light(moved) * exp(-optics.downwelling_mirror.xyz * moved_down);
             behind = mix(behind, moved_light, weight);
-            thickness = mix(thickness, length(moved.point - world), weight);
+            thickness = mix(thickness, moved_thick, weight);
             descent = mix(descent, moved_down, weight);
         }
         if !body_hit && !hollow_surface {

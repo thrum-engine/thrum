@@ -16,6 +16,11 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
     let level = rain.level3d();
     assert!(!level.open_sky(FIRES[0]), "shed fire must be sheltered");
     assert!(level.open_sky(FIRES[1]), "yard fire must be open to sky");
+    assert!(
+        (FIRES[0].y - num(1.02)).abs() < num(0.005)
+            && (FIRES[1].y - num(0.8604)).abs() < num(0.005),
+        "both campfire rings must sit flush on their hearth/terrace pavers: {FIRES:?}"
+    );
     rain.step_for(seconds(1.5))?;
     let heats = rain.run(|fires: Query<'_, (&Transform3d, &Fire)>| {
         let mut out: Vec<_> = fires
