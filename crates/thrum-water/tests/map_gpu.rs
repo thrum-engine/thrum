@@ -181,6 +181,14 @@ fn stage_ramp(gpu: &thrum_test_support::Opened) {
         .collect();
     let probes = support::Probe::new(&gpu.device, &products, &points);
     let mut wet = [0_u32; 16];
+    let coverage = |m: &thrum_water_model::Map| {
+        m.support_origins(0)
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>()
+    };
+    let mut previous = coverage(&map);
+    let mut lake_uploads = 0;
     for tick in 1..=30 {
         let before = map.body(0).expect("prepared lake").stage.value;
         let target = f64::from(tick) / 15.0 - 1.0;
@@ -193,11 +201,15 @@ fn stage_ramp(gpu: &thrum_test_support::Opened) {
             let layers = products
                 .write_display(&gpu.queue, &display)
                 .expect("upload");
-            assert_eq!(
-                layers,
-                if phase == 0 { 0b0101 } else { 0 },
-                "tick {tick}:{phase}"
-            );
+            // The outlet carries changing levels. The lake stores fixed sill
+            // ranks and needs a texture write only if support actually moved.
+            // Compare the entire lattice, independently of the upload bounds.
+            let current = coverage(&display);
+            let lake = u16::from(previous != current);
+            let outlet = if phase == 0 { 0b0100 } else { 0 };
+            assert_eq!(layers, lake | outlet, "tick {tick}:{phase}");
+            lake_uploads += lake;
+            previous = current;
             for (i, (p, [answer, _, _])) in points.iter().zip(probes.read(gpu)).enumerate() {
                 let expect = display.sample([p[0], p[1]].map(f64::from));
                 assert_eq!(
@@ -213,6 +225,10 @@ fn stage_ramp(gpu: &thrum_test_support::Opened) {
             }
         }
     }
+    assert!(
+        (1..30).contains(&lake_uploads),
+        "{lake_uploads} lake uploads"
+    );
     assert!(
         wet.iter().filter(|n| (1..120).contains(*n)).count() >= 10,
         "{wet:?}"
