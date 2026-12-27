@@ -27,8 +27,10 @@
     // normal and its tangential slope stays continuous through zero. Reflecting
     // it instead flips grazing slopes that face the Sun away from a camera
     // looking into it. Preserve real raster backfaces of one-sided materials and
-    // the authored normal used above for geometric shadow bias.
+    // the authored normal used above for geometric shadow bias. Keep the
+    // projection branchless across neighbouring samples of a snow drift.
+    // The sky and BRDF reject a normal on the far side of the tangent.
     if front_facing || scene_two_sided_material {
-        let behind = dot(n,v)-0.01;
-        if behind < 0.0 { n = normalize(n-behind*v); }
+        let lift = max(0.0, 0.01 - dot(n, v));
+        n = normalize(n + lift * v);
     }

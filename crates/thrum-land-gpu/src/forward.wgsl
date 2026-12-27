@@ -528,16 +528,18 @@ fn ground_shade_fast(plain: VertexOutput, surface: GroundSurface, front_facing: 
         if dot(hv, hv) > 0.000001 { h = normalize(hv); }
         fresnel_power = surface_sheen * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
     }
-    if front_facing {
-        let behind = dot(n, v) - 0.01;
-        if behind < 0.0 { n = normalize(n - behind * v); }
-    }
     let rained = ground_wet_surface(plain.world_position, plain.normal, surface_base, metalness,
         roughness, n, world_dx, world_dy);
     surface_base = rained.base;
     metalness = rained.metalness;
     roughness = rained.roughness;
+    // Snow and moving puddles can tip a previously visible normal away
+    // from the eye. Apply the same final lift as shade_texels after wetting.
     n = rained.normal;
+    if front_facing {
+        let lift = max(0.0, 0.01 - dot(n, v));
+        n = normalize(n + lift * v);
+    }
     let l = light.direction_to_light.xyz;
     let path = ground_sun_path(plain.world_position, l);
     let submerged = path.y > 0.5;
