@@ -166,6 +166,8 @@ season. Keep the six-second bank shot for comparison. Follow the heavy stone up 
 Worthington jet. Watch that entry again from the lake bed, from the first shadow to the stone coming to rest.
 Follow the full twelve-second throw from higher up, including the late crossings of the first rings.
 Try it once across still water (`stone=ready`) and again in the wave from the drop (`stone=1`).
+Look across the first glancing contact from water level. On the same lake drop four sealed boxes
+(`stone=ballast`). Watch them interact with the bed and settle at different depths.
 The rain yard speeds up storage only. Watch the two impacts from above and beside the surface, then
 follow heel and toe contact from the side. The close camera shows the same foot poses that drive the first-person walk.
 The valley accelerates the weather. Watch every journey

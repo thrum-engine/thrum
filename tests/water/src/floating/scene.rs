@@ -400,7 +400,7 @@ fn build_scene(
         tick: 0,
         stones: demo
             .and_then(|d| d.stone)
-            .map(|start| Stones::new(level, start)),
+            .map(|start| Stones::lake(level, start, map.lock().expect("map").bed())),
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),
@@ -432,24 +432,27 @@ fn build_scene(
     let release = Arc::clone(&release_stone);
     let skip_stone = Arc::new(AtomicBool::new(false));
     let skip = Arc::clone(&skip_stone);
-    let skip_control = demo
-        .filter(|d| d.stone.is_some())
+    let throws = demo.filter(|d| matches!(d.stone, Some(StoneStart::Drop | StoneStart::Ready)));
+    let skip_control = throws
         .map(|_| controls.toggle("stone.skip", "Skip a flat stone", false))
         .transpose()?;
-    let stone_control = demo
-        .filter(|d| d.stone.is_some())
+    let stone_control = throws
         .map(|_| controls.toggle("stone.drop", "Drop another stone", false))
         .transpose()?;
     let stone_view = demo
         .filter(|d| d.stone.is_some())
-        .map(|_| {
+        .map(|d| {
             controls
                 .slider(
                     "stone.view",
-                    "Bank / drop / rings / overhead / below / skip",
-                    0.0..=5.0,
+                    "Bank/drop/rings/overhead/below/skip/ballast",
+                    0.0..=6.0,
                 )
-                .default(0.)
+                .default(if d.stone == Some(StoneStart::Ballast) {
+                    6.
+                } else {
+                    0.
+                })
                 .step(1.)
                 .add()
         })
@@ -581,7 +584,9 @@ fn build_scene(
             .slerp(body.rotation, f64::from(alpha));
         let mut camera = camera(&body, view_choice.load(Ordering::Relaxed), level, demo);
         let [height, pan, vista, stone] = *presented_angles.lock().expect("optics angles");
-        if stone > 4.5 {
+        if stone > 5.5 {
+            camera = Camera::look_at([184.82, 12.79, 31.70], [184.5, 12.05, 28.5], 38.);
+        } else if stone > 4.5 {
             // Profile of the first skip in still water.
             camera = Camera::look_at([181.6, 12.22, 29.88], [181.43, 12.12, 28.56], 36.);
         } else if stone > 3.5 {
@@ -685,7 +690,7 @@ fn build_scene(
             );
             if let Some(input) = &interaction {
                 for hit in impacts {
-                    // Both releases use the same wetting mineral surface.
+                    // Hold wettability fixed across solids and ballast loads.
                     input.post_entry(
                         hit.id,
                         hit.tick,
@@ -699,12 +704,13 @@ fn build_scene(
             requests.extend(stones.requests(number, dt));
         }
         if let Some(interaction) = &interaction {
-            let loads = fleet
-                .stones
-                .iter()
-                .flat_map(|s| &s.items)
-                .filter_map(super::stone::Stone::pressure);
-            let reactions = active.iter().map(pressure).chain(loads).collect();
+            for stone in fleet.stones.iter().flat_map(|s| &s.items) {
+                stone.displace(interaction, number);
+            }
+            if let Some(group) = fleet.stones.as_ref().and_then(|s| s.cargo.as_deref()) {
+                group.displace(interaction, number, step.as_secs_f64());
+            }
+            let reactions = active.iter().map(pressure).collect();
             let follow =
                 (fleet.craft_present && demo.is_none_or(|demo| demo.stone.is_none())).then_some(0);
             interaction.post_bodies(number, follow, reactions);

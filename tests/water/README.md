@@ -93,11 +93,14 @@ and Vertical speed reach zero when the boat rests on the bed.
 
 In the barrel scene, turn on **Watch drips in a cup** (`dock.cup`) for an 8 cm drinking cup on the pier.
 Each falling drop adds its volume and momentum to the round tank model. The gauges still read the barrel.
-A heavy stone enters with the inertia of half its displaced mass of water. Its momentum splits between the stone
-and that water, and only the lost kinetic energy feeds the splash. In the lake stone scene, **Skip a flat stone**
-(`stone.skip`) gives a shallow throw alongside the vertical drop. The example uses a simple planing threshold and
-a loss of speed on each bounce. Once the disc sinks, its added mass is the broadside disc approximation.
-Both are in the [water battery](../../docs/CAPTURE.md#water).
+
+The lake course sends solids through the same pressure solver. **Skip a flat stone** (`stone.skip`) releases
+a thin tilted ellipsoid. Motion, pressure and buoyancy determine whether it clears the water again. The
+heavy sphere can entrain air and raise a delayed jet. Use `stone=ballast` for four sealed 40 cm boxes.
+From left to right their masses are 16, 32, 48 and 86.4 kg. In deep still water the first three displace
+10, 20 and 30 cm of their height, and the last sinks. `WaterHull` supplies the force and torque on
+each box. The 3D solver handles rotation around the ballast and contact with the other boxes and the
+lake bed. The [water battery](../../docs/CAPTURE.md#water) exercises all three shapes.
 
 ‘Punctures in order’ also opens the plates in sequence. Turning a control off leaves the damage in place. Reset clears both
 the damage and the manual requests. Release it to resume.

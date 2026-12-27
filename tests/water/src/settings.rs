@@ -207,7 +207,7 @@ pub struct Floating {
 pub struct Wake {
     /// Inspection camera, from `view`.
     pub view: WakeView,
-    /// The stone course starts with a drop for `stone=1` or still water for `stone=ready`.
+    /// Start with a drop (`stone=1`), a still lake (`ready`) or four boxes (`ballast`).
     pub stone: Option<StoneStart>,
     /// Admitted body reactions for a capacity inspection, from `wake-bodies`.
     pub body_capacity: Option<u32>,
@@ -372,6 +372,7 @@ impl Settings {
                     stone: match get(STONE).as_deref() {
                         Some("1") => Some(StoneStart::Drop),
                         Some("ready") => Some(StoneStart::Ready),
+                        Some("ballast") => Some(StoneStart::Ballast),
                         _ => None,
                     },
                     body_capacity: get(WAKE_BODIES).and_then(|value| value.parse().ok()),
@@ -565,6 +566,13 @@ mod tests {
         assert_eq!(
             floating("?wake=calm&stone=ready").wake.expect("wake").stone,
             Some(StoneStart::Ready)
+        );
+        assert_eq!(
+            floating("?wake=calm&stone=ballast")
+                .wake
+                .expect("wake")
+                .stone,
+            Some(StoneStart::Ballast)
         );
         assert!(
             floating("?wake=calm&stone=true")

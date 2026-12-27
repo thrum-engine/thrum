@@ -213,13 +213,18 @@ class Review(unittest.TestCase):
                 self.assertEqual(track['edits'][0]['stone.view'], 4)
                 self.assertIn('stone=1', track['route'])
                 self.assertFalse(any('stone.skip' in edit for edit in track['edits']))
-            if shot['id'] == 'skipping':
+            if shot['id'] == 'ballast':
+                self.assertIn('stone=ballast', track['route'])
+                self.assertEqual(track['edits'][0], {'stone.view': 6})
+            if shot['id'] == 'glance':
+                self.assertEqual(track['edits'][0]['stone.view'], 5)
+            if shot['id'] in ('glance', 'skipping'):
                 self.assertIn('stone=ready', track['route'])
             if shot['id'] in ('jet', 'skipping', 'interference'):
                 self.assertEqual(track['edits'][0]['stone.view'], 1 if shot['id'] == 'jet' else 2)
             if shot['id'] in ('skipping', 'interference'):
                 self.assertGreaterEqual(shot['seconds'], 12)
-            if shot['id'] in ('skip', 'skipping', 'interference'):
+            if shot['id'] in ('skip', 'glance', 'skipping', 'interference'):
                 self.assertEqual([(i, e['stone.skip']) for i, e in enumerate(track['edits']) if 'stone.skip' in e],
                                  [(0, False), (72, True), (81, False)])
             if shot['id'] == 'yard':

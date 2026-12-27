@@ -5040,6 +5040,8 @@ dependencies = [
  "thrum-cloud-model",
  "thrum-clouds",
  "thrum-cook",
+ "thrum-core",
+ "thrum-dynamics3d",
  "thrum-fixtures",
  "thrum-rain-model",
  "thrum-render",

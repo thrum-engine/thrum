@@ -225,11 +225,15 @@ impl Draw {
         let bounds = [local_bounds(craft_vertices), local_bounds(float_vertices)];
         let (count, drop_enabled) = {
             let fleet = self.fleet.lock().expect("fleet");
+            if let Some(bodies) = &fleet.stones {
+                if bodies.boxes() {
+                    box_mesh(&mut vertices);
+                } else {
+                    stone_mesh(&mut vertices);
+                }
+            }
             (fleet.current.len(), fleet.stones.is_some())
         };
-        if drop_enabled {
-            stone_mesh(&mut vertices);
-        }
         let total = u32::try_from(vertices.len()).expect("bounded solid mesh");
         if panes.is_some() {
             launch::panes(&mut vertices);
@@ -507,17 +511,20 @@ impl SceneContribution for Draw {
                 !frame.history_reset
                     && (index < fleet.current.len()
                         || fleet.stones.as_ref().is_some_and(|s| {
-                            s.items[index - fleet.current.len()].born <= self.previous_tick
+                            s.boxes()
+                                || s.items[index - fleet.current.len()].born <= self.previous_tick
                         }))
             })
         };
-        for stone in fleet.stones.iter().flat_map(|s| &s.items) {
-            let centre = stone.centre(alpha).as_vec3();
-            let radius = stone.radii().as_vec3();
-            let model = Mat4::from_translation(centre)
-                * Mat4::from_rotation_z(stone.tilt() as f32)
-                * Mat4::from_scale(radius / stone_radius());
-            let bounds = stone.extents().as_vec3();
+        for stone in fleet.stones.iter().flat_map(|s| s.poses(alpha)) {
+            let centre = stone.centre.as_vec3();
+            let radius = stone.radii.as_vec3();
+            let model = Mat4::from_scale_rotation_translation(
+                radius / stone_radius(),
+                stone.rotation.as_quat(),
+                centre,
+            );
+            let bounds = stone.extents.as_vec3();
             let motion = previous(self.recorded.len())
                 .map(|before| Mat4::from_cols_array_2d(before) * model.inverse());
             placements.push((
@@ -577,8 +584,7 @@ impl SceneContribution for Draw {
                         body.draft() as f32 * scale
                     } else {
                         let stones = fleet.stones.as_ref().expect("stone instances");
-                        stones.items[index - fleet.current.len()].wet_mark(alpha) as f32
-                            * stone_radius()
+                        stones.wet_mark(index - fleet.current.len(), alpha) as f32 * stone_radius()
                     },
                 }
             })
@@ -840,6 +846,22 @@ fn round_strip<const N: usize>(
 )]
 fn stone_radius() -> f32 {
     super::stone::Stone::radius() as f32
+}
+
+fn box_mesh(vertices: &mut Vec<Vertex>) {
+    // All solids use the same instance scale relative to the reference
+    // radius. Use the same triangle winding as pressure integration.
+    for face in super::stone::blocks::shell() {
+        let [a, b, c] = face.map(|p| glam::DVec3::from_array(p).as_vec3());
+        let normal = (b - a).cross(c - a).normalize().to_array();
+        for p in [a, b, c] {
+            vertices.push(Vertex {
+                position: (p.signum() * stone_radius()).to_array(),
+                normal,
+                colour: [0.316, 0.127, 0.051],
+            });
+        }
+    }
 }
 
 fn stone_mesh(vertices: &mut Vec<Vertex>) {

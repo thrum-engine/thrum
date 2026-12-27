@@ -413,7 +413,7 @@ allowed_workspace_dependencies = ["thrum-nav-overlay", "thrum-asset-gpu", "thrum
 
 [packages.water-scene]
 manifest = "tests/water/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-bench", "thrum-cloud-model", "thrum-clouds", "thrum-app", "thrum-render", "thrum-water", "thrum-water-model", "thrum-rain-model", "thrum-sea-model", "thrum-test-support", "thrum-cook", "thrum-river-model", "thrum-sea", "thrum-fixtures"]
+allowed_workspace_dependencies = ["thrum-bench", "thrum-cloud-model", "thrum-clouds", "thrum-app", "thrum-core", "thrum-dynamics3d", "thrum-render", "thrum-water", "thrum-water-model", "thrum-rain-model", "thrum-sea-model", "thrum-test-support", "thrum-cook", "thrum-river-model", "thrum-sea", "thrum-fixtures"]
 
 [packages.thrum-river-model]
 manifest = "crates/thrum-river-model/Cargo.toml"

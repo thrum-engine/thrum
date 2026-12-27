@@ -1,5 +1,6 @@
-//! A vertical drop and a shallow throw. Each entry transfers its change
-//! in vertical momentum to the same water the stone samples.
+//! Free solids. Each entry transfers its change in vertical momentum
+//! to the same water that the body samples.
+pub(super) mod blocks;
 use glam::DVec3;
 use std::sync::Arc;
 use thrum_water::query::{BodyAnswers, BodyQuery, QueryPoint};
@@ -31,9 +32,19 @@ pub enum StoneStart {
     Drop,
     /// Start with undisturbed water and wait for a throw.
     Ready,
+    /// Drop four equally sized boxes with increasing ballast.
+    Ballast,
+}
+
+pub(super) struct Pose {
+    pub(super) centre: DVec3,
+    pub(super) rotation: glam::DQuat,
+    pub(super) radii: DVec3,
+    pub(super) extents: DVec3,
 }
 
 pub(super) struct Stones {
+    pub(super) cargo: Option<Box<blocks::Group>>,
     start: StoneStart,
     pub(super) items: Vec<Stone>,
     held: [bool; 2],
@@ -44,13 +55,44 @@ impl Stones {
     pub(super) fn new(level: f64, start: StoneStart) -> Self {
         Self {
             start,
-            items: if start == StoneStart::Drop {
-                vec![Stone::launch(0, 0, level, false, 0)]
-            } else {
-                Vec::new()
+            items: match start {
+                StoneStart::Drop => vec![Stone::launch(0, 0, level, false, 0)],
+                StoneStart::Ready | StoneStart::Ballast => Vec::new(),
             },
+            cargo: None,
             held: [false; 2],
             level,
+        }
+    }
+
+    pub(super) fn lake(level: f64, start: StoneStart, bed: &thrum_water_model::Bed) -> Self {
+        let mut field = Self::new(level, start);
+        if start == StoneStart::Ballast {
+            field.cargo = Some(Box::new(blocks::Group::new(level, bed)));
+        }
+        field
+    }
+
+    pub(super) fn boxes(&self) -> bool {
+        self.cargo.is_some()
+    }
+
+    pub(super) fn poses(&self, alpha: f64) -> impl Iterator<Item = Pose> {
+        self.items
+            .iter()
+            .map(move |s| Pose {
+                centre: s.centre(alpha),
+                rotation: glam::DQuat::from_rotation_z(s.tilt()),
+                radii: s.radii(),
+                extents: s.extents(),
+            })
+            .chain(self.cargo.iter().flat_map(move |b| b.poses(alpha)))
+    }
+
+    pub(super) fn wet_mark(&self, index: usize, alpha: f64) -> f64 {
+        match &self.cargo {
+            Some(group) => group.wet_mark(index, alpha),
+            None => self.items[index].wet_mark(alpha),
         }
     }
 
@@ -88,6 +130,10 @@ impl Stones {
         answers: &[BodyAnswers],
         mut fallback: impl FnMut([f64; 2]) -> (Surface, Option<f64>),
     ) -> Vec<Strike> {
+        if let Some(group) = &mut self.cargo {
+            group.step(tick, dt, answers, &mut fallback);
+            return Vec::new();
+        }
         if tick == 0 {
             self.items.clear();
             if self.start == StoneStart::Drop || buttons.iter().any(|&pressed| pressed) {
@@ -126,13 +172,15 @@ impl Stones {
             .iter()
             .filter(|s| !s.settled)
             .map(move |s| s.request(tick, dt))
+            .chain(self.cargo.iter().flat_map(move |b| b.requests(tick, dt)))
     }
 }
 
 pub(super) struct Stone {
     id: u32,
     pub(super) born: u64,
-    flat: bool,
+    axes: DVec3,
+    tilt: f64,
     motion: TranslatingSolid,
     settled: bool,
     frozen: bool,
@@ -168,7 +216,8 @@ impl Stone {
         Self {
             id,
             born,
-            flat,
+            axes: r,
+            tilt: Self::angle(flat),
             motion,
             settled: false,
             frozen: false,
@@ -189,7 +238,7 @@ impl Stone {
     }
 
     pub(super) fn radii(&self) -> DVec3 {
-        Self::axes(self.flat)
+        self.axes
     }
 
     fn angle(flat: bool) -> f64 {
@@ -197,7 +246,7 @@ impl Stone {
     }
 
     pub(super) fn tilt(&self) -> f64 {
-        Self::angle(self.flat)
+        self.tilt
     }
 
     pub(super) fn extents(&self) -> DVec3 {
@@ -214,11 +263,14 @@ impl Stone {
         self.motion.wet_height(if self.frozen { 1. } else { alpha }) / self.extents().y
     }
 
-    pub(super) fn pressure(&self) -> Option<thrum_water::interaction::BodyPressure> {
+    pub(super) fn displace(&self, water: &thrum_water::interaction::Mailbox, tick: u64) {
         if self.frozen {
-            return None;
+            return;
         }
-        thrum_water::interaction::BodyPressure::from_solid(self.id, &self.motion)
+        for v in self.motion.displacements() {
+            let id = (1u64 << 63) | (u64::from(self.id) << 1) | u64::from(v.volume < 0.);
+            water.post_displacement(id, tick, self.motion.radius(), v);
+        }
     }
 
     fn predicted(&self, dt: f64) -> [f64; 2] {
@@ -260,7 +312,8 @@ impl Stone {
         self.motion
             .advance(dt, at, &surface, bed)
             .expect("finite water and analytic lake bed");
-        self.settled = self.motion.stopped();
+        // Only a sinker on this fixed bed can retire its water query.
+        self.settled = self.motion.stopped() && !self.motion.can_float();
     }
 }
 
@@ -305,7 +358,7 @@ mod tests {
             assert_eq!(entries.len(), usize::from(tick == 60));
         }
         assert_eq!(alone.items.len(), 1);
-        assert!(alone.items[0].flat);
+        assert!(alone.items[0].tilt() > 0.);
         assert_eq!(alone.items[0].centre(1.), mixed.items[1].centre(1.));
         assert_eq!(alone.items[0].id, mixed.items[1].id);
     }
@@ -506,7 +559,14 @@ mod tests {
                 until = time + (hit.fraction - 1.) * dt + hit.entry.last().time;
             }
             let stone = &stones.items[0];
-            if let Some(load) = stone.pressure() {
+            let pressure =
+                thrum_water::interaction::BodyPressure::from_solid(stone.id, &stone.motion);
+            if !stone.frozen {
+                for swept in stone.motion.displacements() {
+                    assert!(time - dt + swept.fraction * dt >= until - 1.0e-12);
+                }
+            }
+            if let Some(load) = pressure {
                 let body = &stone.motion;
                 assert!(time > until);
                 for reaction in body.surface_loads() {
@@ -519,7 +579,7 @@ mod tests {
                 }
             }
             if stone.centre(0.).y < -stone.extents().y && stone.centre(1.).y < -stone.extents().y {
-                assert!(stone.pressure().is_none());
+                assert!(pressure.is_none());
             }
         }
         assert!(supported > 15);
