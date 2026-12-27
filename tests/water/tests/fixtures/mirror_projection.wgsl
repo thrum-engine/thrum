@@ -3,6 +3,8 @@ struct Readback {
     colour_address: vec2<f32>,
     bank: vec2<f32>,
     beyond: vec2<f32>,
+    contact: vec2<f32>,
+    skyline: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> record: SecondaryViewRecord;
@@ -51,6 +53,17 @@ fn place_bank() {
             if distance(hit, flat) >= 0.78 * radius || hit.y - flat.y >= max(0.10, 7.0 * span) { continue; }
             textureStore(colour_seed, trap, 1, vec4(vec2<f32>(trap % 8), 1.0, 1.0));
             textureStore(depth_seed, trap, 1, vec4(clip.z / clip.w));
+            // The plane slices this bank within a texel of the
+            // waterline. The copied edge has 5/8 coverage. The same
+            // colour higher up remains a real skyline.
+            let cell = vec2<i32>(center);
+            let projected = (vec2<f32>(cell) + 0.5) / record.extent.xy;
+            let near_contact = record.inverse_view_proj * vec4(projected * vec2(2., -2.) + vec2(-1., 1.), 1., 1.);
+            let direction = near_contact.xyz / near_contact.w - record.camera.xyz;
+            let along = (flat.y + 0.02 - record.camera.y) / direction.y;
+            let contact = record.view_proj * vec4(record.camera.xyz + direction * along, 1.);
+            textureStore(colour_seed, cell, 2, 0.625 * vec4(0.25, 0.50, 0.75, 1.));
+            textureStore(depth_seed, cell, 2, vec4(contact.z / contact.w));
             bank_case = i;
             return;
         }
@@ -66,14 +79,21 @@ fn project(@builtin(global_invocation_id) id: vec3<u32>) {
     let pixel = uv * record.extent.xy;
     let sampled = mirror_sharp(record, colour, depth_image, linear, 0, flat, pixel, 0.02);
     var bank = vec2(-1.0);
+    var contact = vec2(-1.);
+    var skyline = vec2(-1.);
     if id.x == bank_case {
         let shallow = mirror_sharp(record, colour, depth_image, linear, 1, flat, pixel, 0.02);
         bank = vec2(shallow.b, distance(shallow.rg, sampled.rg));
+        let at = vec2<f32>(texel) + 0.5;
+        let edge = mirror_sharp(record, colour, depth_image, linear, 2, flat, at, 0.02);
+        let far_bank = mirror_sharp(record, colour, depth_image, linear, 2, flat, at, 3.);
+        contact = edge.ba;
+        skyline = vec2(far_bank.a, mirror_horizon(0.04, 0., 0.01) - mirror_horizon(0.04, 0.05, 0.01));
     }
     // Give the reflected ray a resolved tilt away from the plane.
     // Sky has no depth, but its source may include reflected mist.
     let ray = normalize(flat - record.camera.xyz) + vec3(0.06, 0.016, 0.0);
     let far = mirror_reproject(record, flat, ray, texel, 0.0);
     let beyond = mirror_clip_uv(far.clip) * record.extent.xy;
-    readback[id.x] = Readback(texel, sampled.rg, bank, beyond);
+    readback[id.x] = Readback(texel, sampled.rg, bank, beyond, contact, skyline);
 }

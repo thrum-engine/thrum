@@ -548,6 +548,10 @@ reflections at the screen's edge. A cube probe at the camera puts nearby banks i
   smoothly up to half a cell. A distant bend coming into view used to turn a second mirror on for a single frame.
 - For a sloping reach the lookup also fades towards local reflections when the height error is large for the
   viewing distance. The 1 m limit alone let the reflected sky show through the nearby bank.
+- Where the mirror cuts through a bank, a covered texel close to the waterline still stands for solid
+  ground. Letting sky into the cut left short bright lines along a distant shore. A wave facing down
+  reflects the neighbouring water. Approximate the second reflection in the mean plane. Near grazing,
+  the flatter view can still supply the part of the horizon hidden behind the bank. Open sky stays open.
 - The camera and the water set a plane's height. A delayed read of the scene must not, or the reflection swims.
 
 ### Under water

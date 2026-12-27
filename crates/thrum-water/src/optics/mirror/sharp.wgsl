@@ -5,6 +5,15 @@ fn mirror_hit(record: SecondaryViewRecord, depth_image: texture_2d_array<f32>, s
     return vec4(hit.xyz / hit.w, depth);
 }
 
+// A ray steeper than the flat reflection can see over scenery.
+// Keep the correction near the horizon, within two degrees plus
+// a share of the unresolved slope spread.
+fn mirror_horizon(incidence: f32, rise: f32, slope: f32) -> f32 {
+    let edge = min(incidence, 0.035 + 0.5 * slope);
+    if rise >= edge || edge <= 0. { return 0.; }
+    return 1. - smoothstep(0.10 * edge, 0.85 * edge, rise);
+}
+
 fn mirror_sharp(
     record: SecondaryViewRecord, colour: texture_2d_array<f32>, depth_image: texture_2d_array<f32>,
     linear: sampler, slot: i32, flat: vec3<f32>, pixel: vec2<f32>, depth: f32,
@@ -39,7 +48,13 @@ fn mirror_sharp(
         let separation = distance(hit.xyz, flat);
         if hit.w > 0.0 && separation < radius && hit.y - flat.y < max(0.10, 7.0 * span) {
             let support = 1.0 - smoothstep(0.82 * radius, radius, separation);
-            return mix(sharp, textureLoad(colour, candidate, slot, 0), contact * support);
+            // The plane cuts the base of this bank, not its skyline.
+            // Undo partial silhouette coverage near the cut. A covered
+            // source texel retains at least half of its opaque colour.
+            let sample = textureLoad(colour, candidate, slot, 0);
+            let clipped = 1. - smoothstep(span, 2. * span, abs(hit.y - flat.y));
+            let bank = mix(sample, sample / max(0.5, sample.a), clipped);
+            return mix(sharp, bank, contact * support);
         }
     }
     return sharp;

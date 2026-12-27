@@ -58,7 +58,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
   starts at 24 W/m² (`tests/water/src/shore/valley.rs`, and the same in `shore/bed.rs`). Read.
 - When a scene starts, each boat sends out a ring and bobs, because its pressure begins in one step on flat water. Start the
   wake from the still answer to the first pressures (the `reset` arm of `crates/thrum-water/src/interaction/gpu.rs`). Seen.
-- On a calm lake the mirror of a low far shore breaks into rectangles tens of pixels wide, on the Mac and in Chrome. Older.
 - Leaves that settle on a lake come to rest as one thin arc about 9 m wide. Older.
 - Even rain leans the same way in any wind: its streaks have a fixed one (`crates/thrum-water/src/rain.rs`). Read.
 - Ground wetted by even rain cannot be saved: `GroundStores` and `RainExchange` have no encoding

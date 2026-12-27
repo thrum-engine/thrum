@@ -34,7 +34,7 @@ fn flat_scenery_projects_through_the_jittered_mirror() {
     let size = [320.0_f32, 180.0_f32];
     let image = |label| device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d { width, height: texture_height, depth_or_array_layers: 2 },
+        size: wgpu::Extent3d { width, height: texture_height, depth_or_array_layers: 3 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -90,7 +90,7 @@ fn flat_scenery_projects_through_the_jittered_mirror() {
         let uniform = input("mirror record", bytemuck::bytes_of(&record), wgpu::BufferUsages::UNIFORM);
         let positions = input("water hits", bytemuck::cast_slice(&points), wgpu::BufferUsages::STORAGE);
         let output = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mirror colour and texels"), size: (32 * points.len()) as u64,
+            label: Some("mirror colour and texels"), size: (48 * points.len()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
         });
         let bank_case = input("bank witness", &[0; 4], wgpu::BufferUsages::STORAGE);
@@ -106,7 +106,7 @@ fn flat_scenery_projects_through_the_jittered_mirror() {
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         for (pipeline, bindings, [x, y, z]) in [
-            (&seed, &[7_usize, 8][..], [width.div_ceil(8), texture_height.div_ceil(8), 2]),
+            (&seed, &[7_usize, 8][..], [width.div_ceil(8), texture_height.div_ceil(8), 3]),
             (&place_bank, &[0, 1, 6, 7, 8][..], [1, 1, 1]),
             (&project, &[0, 1, 2, 3, 4, 5, 6][..], [u32::try_from(points.len()).expect("small fixture").div_ceil(32), 1, 1]),
         ] {
@@ -119,8 +119,9 @@ fn flat_scenery_projects_through_the_jittered_mirror() {
         queue.submit([encoder.finish()]);
         let bytes = thrum_test_support::readback::buffer(&device, &queue, &output, ..);
         let mut witnessed_bank = false;
-        for ((bytes, expected), point) in bytes.as_chunks::<32>().0.iter().zip(oracle).zip(scenery) {
-            let &[x, y, red, green, bank, displacement, sky_x, sky_y] = <&[[u8; 4]; 8]>::try_from(bytes.as_chunks::<4>().0).expect("texel, colour and bank witness");
+        for ((bytes, expected), point) in bytes.as_chunks::<48>().0.iter().zip(oracle).zip(scenery) {
+            let &[x, y, red, green, bank, displacement, sky_x, sky_y, blue, alpha, distant, masked] =
+                <&[[u8; 4]; 12]>::try_from(bytes.as_chunks::<4>().0).expect("texel, colour and bank witness");
             assert_eq!([i32::from_ne_bytes(x), i32::from_ne_bytes(y)], expected, "world-space projection at {height} m");
             for ((channel, pixel), extent) in [red, green].into_iter().zip(location(jittered, point)).zip(size) {
                 let center = pixel.clamp(0.5, f64::from(extent) - 0.5) - 0.5;
@@ -146,6 +147,10 @@ fn flat_scenery_projects_through_the_jittered_mirror() {
                 witnessed_bank = true;
                 assert!(f32::from_ne_bytes(bank) < 0.00001 && f32::from_ne_bytes(displacement) < 0.00001,
                     "shallow bank substituted the off-ray texel at {height} m");
+                let edge = [blue, alpha, distant, masked].map(f32::from_ne_bytes);
+                for (value, target) in edge.into_iter().zip([0.75, 1., 0.625, 1.]) {
+                    assert!((value - target).abs() < 0.002, "contact or skyline changed at {height} m: {edge:?}");
+                }
             }
         }
         assert!(witnessed_bank, "no eligible shallow bank test case at {height} m");

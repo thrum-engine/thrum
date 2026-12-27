@@ -76,10 +76,18 @@ fn mirror_light_from(mirror_depth: texture_2d_array<f32>,
     let band = mirrors.state.hollows[u32(slot)] != 0u;
     let world = select(mix(flat, surface, ripple * (1.0 - 0.86 * broad)), surface, band);
     let incident = normalize(world - view.camera_xyz_time.xyz);
-    let ray = reflect(incident, n);
-    if ray.y <= 0.0 { return vec4(0.0); }
+    let first = reflect(incident, n);
+    // A downward ray from a crest sees the water again. Approximate
+    // that bounce by a horizontal interface at the mean level. Reflect
+    // the origin as well as the ray, including its angular derivatives.
+    if band && first.y <= 0. { return vec4(0.); }
+    let fold = vec3(1., select(1., -1., first.y < 0.), 1.);
+    let ray = first * fold;
+    let bounce = min(world.y, level) + fold.y * max(0., world.y - level);
+    let origin = vec3(world.x, bounce, world.z);
     var uv = mirror_uv(record, flat);
     if !mirror_inside(uv) { return vec4(0.0); }
+    let level_uv = uv;
     var path: MirrorProjection;
     if abs(world.y - level) > 0.0001 || dot(n.xz, n.xz) > 0.00000001 {
         for (var i = 0u; i < 2u; i++) {
@@ -87,7 +95,7 @@ fn mirror_light_from(mirror_depth: texture_2d_array<f32>,
             let z = mirror_load_depth(mirror_depth, pixel, slot);
             // Empty depth still carries reflected air. Follow the
             // tilted ray, including a possible hit on the second step.
-            path = mirror_reproject(record, world, ray, pixel, z);
+            path = mirror_reproject(record, origin, ray, pixel, z);
             uv = mirror_clip_uv(path.clip);
             if !mirror_inside(uv) { return vec4(0.0); }
         }
@@ -118,8 +126,8 @@ fn mirror_light_from(mirror_depth: texture_2d_array<f32>,
     // spread. It naturally grows with the length of the reflected path.
     let tangent_x = vec3(-n.y, n.x, 0.0) * n.y;
     let tangent_z = vec3(0.0, n.z, -n.y) * n.y;
-    let ray_x = -2.0 * (dot(incident, tangent_x) * n + dot(incident, n) * tangent_x);
-    let ray_z = -2.0 * (dot(incident, tangent_z) * n + dot(incident, n) * tangent_z);
+    let ray_x = -2.0 * fold * (dot(incident, tangent_x) * n + dot(incident, n) * tangent_x);
+    let ray_z = -2.0 * fold * (dot(incident, tangent_z) * n + dot(incident, n) * tangent_z);
     let clip = path.clip;
     let along = path.along;
     let clip_x = record.view_proj * vec4(ray_x * along, 0.0);
@@ -161,9 +169,21 @@ fn mirror_light_from(mirror_depth: texture_2d_array<f32>,
     ) * 0.25;
     // The few taps along the major axis underestimate the covered weight
     // of a narrow, glancing lobe. Keep the colour and coverage paired while
-    // restoring part of that weight. A zero-coverage sample still gives sky.
+    // restoring part of that weight.
     let grazing = broad * (1.0 - smoothstep(0.06, 0.42, ray.y));
     let coverage = mix(filtered.a, sqrt(max(0.0, filtered.a)), grazing);
-    let supported = filtered * (fade * coverage / max(filtered.a, 0.00001));
+    var supported = filtered * (fade * coverage / max(filtered.a, 0.00001));
+    // At grazing angles a tilt can move the ray below the clipped
+    // bank. The level reflection still knows how much of the horizon
+    // was blocked. Borrow only that fraction of the missing coverage,
+    // pairing its premultiplied colour with its opacity.
+    if !band && coverage < 1. {
+        let below = mirror_horizon(-incident.y, ray.y, slope);
+        if below > 0. {
+            let at = level_uv * record.extent.xy / size;
+            let bank = textureSampleLevel(mirror_colour, mirror_sampler, at, slot, lod);
+            supported += (1. - coverage) * fade * below * bank;
+        }
+    }
     return vec4(supported.rgb / environment_storage_scale(), supported.a);
 }
