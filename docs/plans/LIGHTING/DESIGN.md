@@ -266,9 +266,12 @@ A lamp has a position, a radius, an intensity in candela, and may have a cone an
 (`SyntheticPointLight`). Its light falls with the square of the distance and fades smoothly to nothing at the radius, so a
 lamp costs nothing beyond it. There are no area lamps.
 
-The view is cut into 32 × 18 × 16 cells, and a fragment reads only the lamps of its own cell, 32 at most. When more
+The view is cut into 32 × 18 × 16 cells, and a fragment reads only the lamps of its own cell, 256 at most. When more
 reach a cell the strongest stay and the rest are counted as dropped. Up to 4 lamps are sorted on the GPU, more on the
-CPU, with a limit of 4,096 (`synthetic/cluster.rs`). `local_radiance` in `synthetic.wgsl` shades them, and the traced
+CPU, with a limit of 4,096 (`synthetic/cluster.rs`). In perspective, when all the lamps can fit in one cell, the CPU
+marks the columns, rows and depth slices each lamp reaches. It intersects those three sets for each cell and writes
+the indices in lamp order. Consecutive cells with the same set share the list.
+`local_radiance` in `synthetic.wgsl` shades them, and the traced
 and translucent variants edit its text. The 32 that matter most cast shadows from
 [a small map each](../RAY-TRACING/DESIGN.md#lamps-a-small-map-each), which the standard look asks for. What a probe's ray
 meets is lit by sixteen lamps at most. Neither such a ray nor the screen bounce takes light from a lamp's own glowing body,

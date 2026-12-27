@@ -8,6 +8,8 @@ use bytemuck::{Zeroable, bytes_of};
 use glam::Vec3;
 use std::cmp::Ordering;
 
+mod axes;
+
 pub(super) use crate::shader_constants::{CLUSTER_X as X, CLUSTER_Y as Y, CLUSTER_Z as Z};
 const COUNT: usize = X * Y * Z;
 /// The most lights one cell holds: as many as a scene made with the SDK may show, so that lamps
@@ -316,7 +318,7 @@ pub(super) struct ClusterTable {
     pub(super) dropped_references: usize,
     pub(super) dropped_sources: usize,
     pub(super) active: bool,
-    /// How many lights each cell holds, and the room for [`Self::cell`] of them in every cell.
+    /// Scratch for cells that can overflow, and for the orthographic sphere test.
     lens: Vec<u16>,
     candidates: Vec<Candidate>,
     max_lights: usize,
@@ -348,10 +350,12 @@ impl ClusterTable {
         let mut table = Self::empty();
         table.max_lights = lights.len();
         if table.max_lights != 0 {
-            table.lens.resize(COUNT, 0);
-            table
-                .candidates
-                .resize(COUNT * table.cell(), Candidate::default());
+            if !table.uses_axes(view) {
+                table.lens.resize(COUNT, 0);
+                table
+                    .candidates
+                    .resize(COUNT * table.cell(), Candidate::default());
+            }
             let [lights, heads, indices] = table.byte_capacities();
             table.lights.reserve(lights);
             table.heads.reserve(heads);
@@ -460,6 +464,20 @@ impl ClusterTable {
             self.active = false;
             return Ok(());
         }
+        self.lights.clear();
+        self.heads.clear();
+        self.indices.clear();
+        if self.uses_axes(view) {
+            return self.projected(lights, view);
+        }
+        self.collect_candidates(lights, view)
+    }
+
+    fn collect_candidates(
+        &mut self,
+        lights: &[SyntheticPointLight],
+        view: &SyntheticView,
+    ) -> Result<(), RenderError> {
         let cell = self.cell();
         // Only a cell that may overflow needs to know which of its lights matter least.
         let ranked = self.max_lights > cell;
@@ -467,9 +485,6 @@ impl ClusterTable {
         self.lens.resize(COUNT, 0);
         self.candidates.resize(COUNT * cell, Candidate::default());
         let score_geometry = ScoreGeometry::new(view);
-        self.lights.clear();
-        self.heads.clear();
-        self.indices.clear();
         let mut dropped = 0;
         for (index, light) in lights.iter().copied().enumerate() {
             pack_light(light, &mut self.lights);
@@ -1002,8 +1017,15 @@ mod tests {
         for count in [64, CAPACITY] {
             let table = ClusterTable::build(&lights[..count], &view).expect("a crowd");
             assert_eq!(table.dropped_references, 0);
-            let fullest = table.lens.iter().max().expect("cells");
-            assert_eq!(usize::from(*fullest), count);
+            let fullest = table
+                .heads
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|head| u32::from_ne_bytes(head[4..].try_into().unwrap()) as usize)
+                .max();
+            assert_eq!(fullest, Some(count));
+            assert_eq!(table.candidates.capacity(), 0);
             let [_, _, indices] = table.byte_capacities();
             assert!(table.indices.len() <= indices);
         }
