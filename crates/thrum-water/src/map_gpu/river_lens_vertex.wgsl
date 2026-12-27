@@ -15,7 +15,10 @@
                 let weight = 1.0 - smoothstep(1.35 * lens_near, 2.5 * lens_near, distance);
                 height += weight * wake_lens_bias(world.xz, radius);
             }
-            world.y = mix(height, world.y, smoothstep(vertex.z, 2.0 * vertex.z, distance));
+            // The unfocused grid still meets the sea's unmodified lattice.
+            // Keep the receiver's displacement shared along that edge.
+            let weight = select(inland_weight(world.xz, id), 1., RIVER_LENS);
+            world.y = mix(world.y, height, weight * (1. - smoothstep(vertex.z, 2.0 * vertex.z, distance)));
             clip = river_clip(world);
         }
     }
