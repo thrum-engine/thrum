@@ -62,7 +62,7 @@ fn film_shade(input: SheetVertex) -> FallOutput {
     let fresnel = water_fresnel(nv) * (1.0 - 0.81 * bubbles);
     let reflected = environment_reflection(reflect(-eye, face),0.19 + 0.31 * bubbles,nv).radiance;
     let light = environment_sun_direction();
-    let direct = sun_irradiance(point) * fall_cloud(point);
+    let direct = fall_beam(point);
     let sky = environment_diffuse(face);
     let diffuse = (sky + direct * max(0.0,dot(face, light))) / 3.14159265;
     let colour = mix(vec3(0.018,0.082,0.096),vec3(0.79,0.88,0.91),bubbles);

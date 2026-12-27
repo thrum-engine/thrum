@@ -90,6 +90,31 @@ impl Rocks {
         self.nodes[index].skip = self.nodes.len();
     }
 
+    // Vector from the closest point on the rock to a point in the air.
+    // The flight has already been swept. This bounds the spread about
+    // it, including a graze that never intersects the centre line.
+    pub(super) fn clearance(&self, point: Vec3, reach: f32) -> Option<Vec3> {
+        let mut squared = reach * reach;
+        let mut nearest = None;
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            if point.distance_squared(point.clamp(node.lo, node.hi)) >= squared {
+                index = node.skip;
+                continue;
+            }
+            index += 1;
+            for face in &self.faces[node.faces.clone()] {
+                let delta = face.clearance(point);
+                let d = delta.length_squared();
+                if d < squared {
+                    squared = d;
+                    nearest = Some(delta);
+                }
+            }
+        }
+        nearest
+    }
+
     pub(super) fn sweep(&self, from: Vec3, to: Vec3) -> Option<Hit> {
         let lo = from.min(to);
         let hi = from.max(to);
@@ -115,6 +140,31 @@ impl Rocks {
 }
 
 impl Face {
+    fn clearance(&self, point: Vec3) -> Vec3 {
+        let ap = point - self.a;
+        let bp = ap - self.ab;
+        let cp = ap - self.ac;
+        let bc = self.ac - self.ab;
+        let n = self.ab.cross(self.ac);
+        // An interior projection reaches the plane. Beyond the boundary
+        // the nearest point lies on an edge, including its endpoints.
+        if self.ab.cross(ap).dot(n) >= 0.0
+            && bc.cross(bp).dot(n) >= 0.0
+            && self.ac.cross(cp).dot(n) <= 0.0
+        {
+            return n * (ap.dot(n) / n.length_squared());
+        }
+        let edge = |p: Vec3, e: Vec3| p - e * (p.dot(e) / e.length_squared()).clamp(0.0, 1.0);
+        let nearer = |a: Vec3, b: Vec3| {
+            if a.length_squared() < b.length_squared() {
+                a
+            } else {
+                b
+            }
+        };
+        nearer(edge(ap, self.ab), nearer(edge(bp, bc), edge(ap, self.ac)))
+    }
+
     // Möller–Trumbore. Accept either winding and point the contact
     // normal against the incoming velocity, including on an underside.
     fn hit(&self, from: Vec3, delta: Vec3) -> Option<Hit> {
@@ -141,5 +191,27 @@ impl Face {
             fraction,
             normal: self.ab.cross(self.ac).normalize() * det.signum(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grazing_stream_measures_clearance_to_faces_edges_and_corners() {
+        let triangle = [Vec3::ZERO, Vec3::X, Vec3::Z].map(|p| p.to_array());
+        for tri in [triangle, [triangle[2], triangle[1], triangle[0]]] {
+            let rocks = Rocks::new([tri]).unwrap();
+            for (p, expected) in [
+                ([0.21, 0.017, 0.44], [0.0, 0.017, 0.0]),
+                ([0.71, 0.04, 0.49], [0.1, 0.04, 0.1]),
+                ([1.04, -0.02, -0.07], [0.04, -0.02, -0.07]),
+            ] {
+                let d = rocks.clearance(Vec3::from_array(p), 0.25).unwrap();
+                assert!(d.distance(Vec3::from_array(expected)) < 1e-6);
+                assert!(rocks.clearance(Vec3::from_array(p), 0.01).is_none());
+            }
+        }
     }
 }

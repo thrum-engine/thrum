@@ -53,6 +53,7 @@ pub(crate) struct Sheet {
     group: wgpu::BindGroup,
     pipelines: [thrum_render::runtime::RenderPipeline; 3],
     flights: Vec<Vertex>,
+    hops: u32,
     film: Vec<Vertex>,
     strikes: u32,
     vertices: Vec<Vertex>,
@@ -159,6 +160,7 @@ impl Sheet {
             })
         };
         let pipeline_layout = make_layout(&drawing);
+        let visibility = surface.point_sun_visibility_shader(true);
         let cloud = if surface.sun_optical_depth {
             "cloud_factor(point)"
         } else {
@@ -170,7 +172,7 @@ impl Sheet {
                 + "fn fall_foam(point: vec2<f32>) -> vec2<f32> { return foam_at(point, vec2(0.0)).xy; }",
         );
         let source = format!(
-            "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst PARCELS: u32 = {}u;\nfn fall_cloud(point: vec3<f32>) -> f32 {{ return {cloud}; }}\n{}\n{stocks}\n{}\n{}",
+            "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst PARCELS: u32 = {}u;\n{visibility}\nfn fall_beam(point: vec3<f32>) -> vec3f {{ return sun_irradiance(point) * ({cloud} * point_sun_visibility(point)); }}\n{}\n{stocks}\n{}\n{}",
             crate::VIEW_RECORDS,
             thrum_sea_model::LOOP_SECONDS,
             COLUMNS,
@@ -297,6 +299,7 @@ impl Sheet {
             pipelines,
             vertices: Vec::new(),
             flights: Vec::new(),
+            hops: 0,
             film: Vec::new(),
             strikes: 0,
             reflectors: Vec::new(),
@@ -358,6 +361,11 @@ impl Sheet {
                 paths.push(segments);
             }
             self.strikes = film::partition(&mut self.film);
+            // Short hops between rock contacts fill a much smaller volume.
+            // Each parcel accounts for its share of rate * flight time.
+            let hop = |v: &Vertex| v.discharge[1] < 0.175;
+            self.flights.sort_by_key(|v| !hop(v));
+            self.hops = u32::try_from(self.flights.partition_point(hop)).expect("bounded flights");
             if !self.vertices.is_empty() {
                 let mesh = bytemuck::cast_slice(&self.vertices);
                 queue.write_buffer(&self.mesh, 0, mesh);
@@ -439,7 +447,13 @@ impl Sheet {
             pass.set_vertex_buffer(0, self.mesh.slice(first..));
             pass.set_pipeline(&self.pipelines[2]);
             let legs = u32::try_from(self.flights.len()).expect("bounded detached flow");
-            pass.draw(0..6 * PARCELS, 0..legs);
+            if self.hops > 0 {
+                let first = 6 * PARCELS;
+                pass.draw(first..first + first / 4, 0..self.hops);
+            }
+            if self.hops < legs {
+                pass.draw(0..6 * PARCELS, self.hops..legs);
+            }
         }
     }
 
@@ -670,14 +684,14 @@ fn mesh(
                     end,
                     normal: Vec3::new(vertex.across_fraction[0], 0.0, vertex.across_fraction[2]),
                 };
-                let mut free = detached(vertex, width, &flight);
+                let mut free = detached(vertex, width, &flight, rocks);
                 free.across_fraction[3] = 1.0;
                 flights.push(free);
             }
             if let Some(runoff) = path {
                 film::record(film, vertex, width, runoff);
                 for flight in &runoff.flights {
-                    flights.push(detached(vertex, width, flight));
+                    flights.push(detached(vertex, width, flight, rocks));
                 }
             }
         }
@@ -686,21 +700,50 @@ fn mesh(
 
 // One instance per free flight. Individual parcels are born on the
 // GPU, so the mesh stays resident while the water supply is steady.
-fn detached(lip: Vertex, width: f32, path: &super::runoff::Flight) -> Vertex {
+fn detached(
+    lip: Vertex,
+    width: f32,
+    path: &super::runoff::Flight,
+    rocks: Option<&super::rocks::Rocks>,
+) -> Vertex {
     let source = path.start;
     let rate = lip.discharge[0] * lip.discharge[3] * width;
+    let duration = path.end.time - source.time;
+    // The trajectory already gives velocity. Reuse its three floats
+    // and the spare distance and level for five local contact planes.
+    let [a, b, c, d, e] = [0.1, 0.3, 0.5, 0.7, 0.9].map(|t| {
+        let p = source.place.lerp(path.end.place, t)
+            + Vec3::Y * (4.905 * duration * duration * t * (1.0 - t));
+        rocks
+            .and_then(|r| r.clearance(p, 0.36))
+            .map_or(0.0, clearance_plane)
+    });
     Vertex {
         world_time: source.place.extend(source.time).to_array(),
-        velocity_along: source.velocity.extend(lip.velocity_along[3]).to_array(),
-        discharge: [
-            rate,
-            path.end.time - source.time,
-            width,
-            path.end.distance - source.distance,
-        ],
+        velocity_along: [a, b, c, lip.velocity_along[3]],
+        discharge: [rate, duration, width, d],
         across_fraction: path.normal.extend(0.0).to_array(),
-        edge_receiver: path.end.place.extend(lip.edge_receiver[1]).to_array(),
+        edge_receiver: path.end.place.extend(e).to_array(),
     }
+}
+
+// Six bits per component and clearance give a 5.7 mm step. Keep the
+// integer exactly representable in a float on both native and WebGPU.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "four clamped six-bit fields occupy at most 24 bits"
+)]
+fn clearance_plane(delta: Vec3) -> f32 {
+    let n = delta.normalize_or(Vec3::Y);
+    let [x, y, z] = (n * 31.5 + 31.5)
+        .clamp(Vec3::ZERO, Vec3::splat(63.0))
+        .round()
+        .as_uvec3()
+        .to_array();
+    let d = (delta.length() * (63.0 / 0.36)).min(63.0) as u32;
+    (x | (y << 6) | (z << 12) | (d << 18)) as f32
 }
 
 fn section_vertex(section: [Vertex; 3], distance: f32) -> Vertex {
