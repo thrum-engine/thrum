@@ -51,8 +51,19 @@ fn followed(apart: f32) -> f32 {
 // A deck outshines the ground it lights by 2.5 stops in every view of it. A picture of such a day shows
 // the ground as softly lit as it is and the deck nearly white, so the eye goes only far enough to keep
 // the deck's shape. What outshines the deck itself is a lamp, and the eye follows that whole.
+// Looking out from under a roof reverses the imbalance: chasing a dark interior several stops down
+// clips the overcast deck and wet exterior puddles to solid white, so negative adaptation compresses
+// smoothly toward a bounded indoor lift.
 fn followed_under_deck(apart: f32) -> f32 {
-    if apart <= 0.0 { return followed(apart); }
+    if apart <= 0.0 {
+        let lift = -followed(apart);
+        let knee = 0.80;
+        let cap = 1.80;
+        if lift <= knee { return -lift; }
+        let headroom = cap - knee;
+        let excess = lift - knee;
+        return -(knee + headroom * excess / (headroom + excess));
+    }
     return apart * mix(0.1, 1.0, smoothstep(4.0, 7.0, apart));
 }
 // How many stops the low-light key already darkens a picture lit by this many lux.

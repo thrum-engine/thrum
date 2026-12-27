@@ -12,10 +12,13 @@
         let depth_norm = clamp(w_depth / 2.4, 0.0, 1.0);
         let depth_resist = (0.72 * depth_norm + 0.28 * sqrt(depth_norm)) * 0.74;
         let flow_resist = clamp(w_speed / 1.25, 0.0, 1.0) * 0.86;
-        let base_resist = depth_resist + flow_resist;
+        let flow_shear = smoothstep(0.15, 0.55, flow_resist);
+        // Swift narrow riverbanks scour away jagged sub-cell cyan shore-ice slivers without
+        // disturbing still lake coves (`flow_shear == 0`) or solid deep freezes.
+        let bank_scour = flow_shear * (1.0 - smoothstep(0.06, 0.36, w_depth)) * 0.36;
+        let base_resist = depth_resist + flow_resist + bank_scour;
         let reach = weather_ice_cover * 1.02 - 0.02;
         let delta = reach - base_resist;
-        let flow_shear = smoothstep(0.15, 0.55, flow_resist);
         let guard = 0.27 + 0.26 * flow_shear;
 
         // `edge_noise` is bounded within `[-guard, +guard]` and the transition/fringe band is <= 0.09.

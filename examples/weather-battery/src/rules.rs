@@ -148,15 +148,15 @@ pub fn height(x: Num, z: Num) -> Num {
     let r_outer = num(21.5) + shore_wobble;
     let lake_u = (Num::ONE - (ldx * ldx + ldz * ldz) / (r_outer * r_outer)).max(Num::ZERO);
     let lake_bowl = lake_u * lake_u * num(2.55);
-    // Gently carved lower river valley and flared estuary channel from z = -24..20 so the visible
-    // river stays below the whitewater cliff threshold and reaches lake level (-0.34 m)
-    // tangentially well upstream of the shoreline with zero horizontal kink or turbulence cutoff.
-    let rx_center = num(11.0) - num(0.175) * (z - 2).clamp(num(-28.0), num(24.0));
+    // Gently carved lower river valley and flared estuary channel from z = -24..34 overlapping
+    // smoothly into the lake basin so the visible river stays below the whitewater cliff
+    // threshold and the submerged bed grades monotonically into deep water with no mouth sill.
+    let rx_center = num(11.0) - num(0.175) * (z - 2).clamp(num(-28.0), num(28.0));
     let mouth_flare = smooth((z - 8) / 14);
     let half_w = num(4.6) + num(2.2) * mouth_flare;
     let cross = Num::ONE - smooth((x - rx_center).abs() / half_w);
     let along_in = smooth((z + 24) / 38);
-    let along_out = Num::ONE - smooth((z - 20) / 9);
+    let along_out = Num::ONE - smooth((z - 24) / 10);
     let river_inlet = cross * along_in * along_out * num(0.44);
     base - lake_bowl - river_inlet
 }
@@ -307,9 +307,9 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
             Weather::thunderstorm()
                 .lightning(0)
                 .rain(32)
-                .fog(0.12)
+                .fog(0.18)
                 .wind(vec3(11, 0, 3))
-                .temperature(7),
+                .temperature(3),
             seconds(2.2),
         );
         let rain_share = (weather.rain_now() / 32).clamp(Num::ZERO, Num::ONE);
@@ -320,36 +320,40 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
         } else if gone == seconds(6.95) {
             weather.strike_lightning(vec3(-5, 0, 28));
         }
-    } else if t < num(8.6) {
-        // Ease gale wind across the rain-to-snow handoff so airborne autumn leaves do not burst
-        // as rain damping drops before the ground snowpack settles.
-        weather.turn_to(
-            Weather::snowy()
-                .snow(18)
-                .fog(0.18)
-                .wind(vec3(6, 0, 2))
-                .temperature(-3),
-            seconds(1.5),
-        );
-        if weather.snow_now() > Num::ZERO || weather.temperature_now() < Num::ZERO {
-            let snow_rate = (weather.snow_now() / 28).clamp(num(0.25), Num::ONE);
-            let snow =
-                (weather.snow_cover_now() + snow_rate * tick.dt() * num(0.36)).min(num(0.90));
-            weather.set_snow_cover(snow);
-        }
-        if weather.temperature_now() < Num::ZERO {
-            let ice = (weather.ice_now() + tick.dt() * num(0.32)).min(num(0.84));
-            weather.set_ice(ice);
-        }
     } else if t < num(11.8) {
-        weather.turn_to(
-            Weather::blizzard()
-                .snow(28)
-                .fog(0.22)
-                .wind(vec3(9, 0, 3))
-                .temperature(-10),
-            seconds(2.2),
-        );
+        if t < num(8.0) {
+            // Sleet / freezing-rain bridge: keep rain falling under the closed storm deck while
+            // snow ramps in and valley mist deepens so there is zero clear-air pocket at the handoff.
+            weather.turn_to(
+                Weather::blizzard()
+                    .rain(28)
+                    .snow(22)
+                    .fog(0.28)
+                    .wind(vec3(9, 0, 2))
+                    .temperature(-2),
+                seconds(0.8),
+            );
+        } else if t < num(8.8) {
+            // Taper rain out cleanly once snowfall is established, holding moderated wind (< 10 m/s)
+            // across 8.5 s before the full blizzard gale builds.
+            weather.turn_to(
+                Weather::blizzard()
+                    .snow(24)
+                    .fog(0.30)
+                    .wind(vec3(9, 0, 2))
+                    .temperature(-5),
+                seconds(0.9),
+            );
+        } else {
+            weather.turn_to(
+                Weather::blizzard()
+                    .snow(30)
+                    .fog(0.34)
+                    .wind(vec3(15, 0, 4))
+                    .temperature(-10),
+                seconds(2.0),
+            );
+        }
         if weather.snow_now() > Num::ZERO || weather.temperature_now() < Num::ZERO {
             let snow_rate = (weather.snow_now() / 28).clamp(num(0.25), Num::ONE);
             let snow =
@@ -427,9 +431,9 @@ pub fn build(mut level: LevelMut3d<'_>) {
     // Stone hearth pad under the sheltered fire inside the shed.
     put(&mut level, [1.5, 0.08, 1.5], [-7.4, 0.98, -5.0], stone);
     // Downward-sloping stone runoff ramp (19 deg) joining flush with the stone terrace edge
-    // (z = 0.0, y_top = 0.86) and descending cleanly toward the lake/pier for overland rivulets.
-    let ramp = Transform3d::at(num(-2.6), num(0.23), num(1.43)).turned_x(Angle::degrees(19));
-    level.add(Model::cuboid(4.6, 0.24, 3.2).material(stone), ramp, GROUND);
+    // (z = 0.0, y_top = 0.86) and seated firmly into the meadow slope toward the lake/pier.
+    let ramp = Transform3d::at(num(-2.6), num(0.18), num(1.43)).turned_x(Angle::degrees(19));
+    level.add(Model::cuboid(4.6, 0.34, 3.2).material(stone), ramp, GROUND);
 
     // Open-front shelter shed at (-7.4, 0.86, -5.0): plank floor, three walls, timber posts, pitched roof.
     put(&mut level, [4.8, 0.14, 4.8], [-7.4, 0.90, -5.0], board);

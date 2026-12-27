@@ -1,6 +1,8 @@
 //! Composition of the prepared scene's forward shader source, the text a
 //! [`crate::contribution::SceneSurface`] lends to contributions.
 
+use std::fmt::Write as _;
+
 use super::air_shadow;
 use crate::atmosphere::overlay::{self, Lighting};
 use crate::capabilities::{
@@ -586,6 +588,63 @@ fn compose_probes(mut source: String, has_environment: bool) -> String {
     source
 }
 
+/// Weather scenes with ray-traced probe volumes disabled (`bounce(false)`): approximate valley
+/// horizon occlusion and realistic lower-hemisphere snow bounce so `Balanced` and `Performance`
+/// preserve `Standard` luminance and mood parity at zero texture-fetch cost.
+fn compose_weather_ambient(mut source: String, has_environment: bool, shadowed: bool) -> String {
+    let snow_expr = if shadowed {
+        "clamp(shadows.weather_surface.x, 0.0, 1.0)"
+    } else {
+        "0.0"
+    };
+    let _ = write!(
+        source,
+        "\nfn weather_ambient_scale(n: vec3<f32>) -> f32 {{\n\
+         \x20   let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);\n\
+         \x20   let horizon = mix(0.68, 0.85, up);\n\
+         \x20   let snow = {snow_expr};\n\
+         \x20   let snow_bounce_fix = mix(1.0, 0.45, snow * (1.0 - up));\n\
+         \x20   let cloud = select(\n\
+         \x20       0.0,\n\
+         \x20       clamp(environment_light.sky_diffuse[4].w, 0.0, 1.0),\n\
+         \x20       environment_light.sky_diffuse[2].w != 0.0,\n\
+         \x20   );\n\
+         \x20   let overcast_valley = mix(1.0, 0.93, snow * cloud);\n\
+         \x20   return horizon * snow_bounce_fix * overcast_valley;\n\
+         }}\n\
+         fn weather_open_sky(far_field: vec3<f32>, sky: vec3<f32>) -> f32 {{\n\
+         \x20   let sky_lum = dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722));\n\
+         \x20   if sky_lum <= 1e-4 {{ return 1.0; }}\n\
+         \x20   return clamp(dot(far_field, vec3<f32>(0.2126, 0.7152, 0.0722)) / sky_lum, 0.0, 1.0);\n\
+         }}\n"
+    );
+    let old_irradiance = "fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    return ambient_source(n);\n}";
+    let new_irradiance = "fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    return ambient_source(n) * weather_ambient_scale(n);\n}";
+    let (head, tail) = source
+        .split_once(old_irradiance)
+        .expect("weather ambient composition requires ambient_irradiance");
+    source = format!("{head}{new_irradiance}{tail}");
+    if has_environment {
+        let surf_marker =
+            "    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
+        let surf_replacement = "    let environment_open_sky=weather_open_sky(far_field,ambient_source(n));\n    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
+        let surf_parts: Vec<&str> = source.split(surf_marker).collect();
+        let surf_count = surf_parts.len();
+        assert!(
+            surf_count > 1,
+            "weather ambient composition found no environment_surface diffuse line"
+        );
+        source = surf_parts.join(surf_replacement);
+        let reflections: Vec<&str> = source.split("*environment*ess").collect();
+        assert!(
+            reflections.len() >= surf_count,
+            "weather ambient composition must scale every environment reflection site"
+        );
+        source = reflections.join("*(environment_open_sky*environment)*ess");
+    }
+    source
+}
+
 /// LIGHTING's screen-space bounce: one more read in the light step, added to
 /// the indirect term and never to the occlusion loss. Only a scene that
 /// selects it composes this text.
@@ -704,8 +763,21 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
     } else {
         source
     };
+    let weather_ambient = !variant.probes && variant.rain;
     let source = if variant.rain {
         rained(&source)
+    } else {
+        source
+    };
+    let source = if weather_ambient {
+        compose_weather_ambient(
+            source,
+            !matches!(
+                variant.atmosphere,
+                crate::shaders::AtmosphereVariant::Absent
+            ),
+            variant.shadows == SunShadows::Enabled,
+        )
     } else {
         source
     };
@@ -717,7 +789,7 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
                 crate::shaders::AtmosphereVariant::Absent
             ),
             ambient,
-            variant.probes,
+            variant.probes || weather_ambient,
             variant.charts,
         )
     } else {
@@ -772,6 +844,7 @@ pub(crate) fn late(forward: &str, shadowed: bool, cloud: bool) -> String {
         .expect("the light step holds what quads share");
     let alone = wgsl!("synthetic/forward/quad_alone.wgsl");
     let probes = forward.contains("fn probe_irradiance(");
+    let weather_ambient = !probes && forward.contains("fn weather_ambient_scale(");
     let point_sun = if shadowed && !forward.contains("fn point_sun_visibility(") {
         wgsl!("synthetic/forward/point_sun.wgsl")
     } else {
@@ -779,6 +852,13 @@ pub(crate) fn late(forward: &str, shadowed: bool, cloud: bool) -> String {
     };
     let given =
         |has: bool, value: &'static str, without: &'static str| if has { value } else { without };
+    let far_light = if probes {
+        "probe_irradiance(at, normal, probe_volume.eye.xyz, sky)"
+    } else if weather_ambient {
+        "sky * weather_ambient_scale(normal)"
+    } else {
+        "sky"
+    };
     format!(
         "{before}{alone}{after}\n{point_sun}
 fn late_sun_seen(input: VertexOutput, receiver: ShadowReceiver) -> f32 {{ return {}; }}
@@ -789,11 +869,7 @@ fn late_far_light(at: vec3<f32>, normal: vec3<f32>, sky: vec3<f32>) -> vec3<f32>
         given(shadowed, "sun_visibility(input, receiver)", "1.0"),
         given(shadowed, "point_sun_visibility(at)", "1.0"),
         given(cloud, "cloud_factor(at)", "1.0"),
-        given(
-            probes,
-            "probe_irradiance(at, normal, probe_volume.eye.xyz, sky)",
-            "sky"
-        ),
+        far_light,
         wgsl!("synthetic/forward/late_light.wgsl"),
     )
 }
@@ -1189,6 +1265,79 @@ mod ambient_occlusion_selection {
                         "validation failed for lighting={label} occlusion={occlusion:?}: {err:?}"
                     )
                 });
+            }
+        }
+    }
+
+    #[test]
+    fn unprobed_weather_ambient_scales_every_environment_site_and_validates() {
+        for (label, lighting) in [
+            ("clear", Lighting::Clear),
+            ("overlay", Lighting::Overlay),
+            ("overlay_and_haze", Lighting::OverlayAndHaze),
+        ] {
+            for (occlusion, reflections, translucent) in [
+                (None, false, false),
+                (None, false, true),
+                (Some(AmbientOcclusionMethod::ScreenSpace), false, false),
+                (Some(AmbientOcclusionMethod::ScreenSpace), true, false),
+                (Some(AmbientOcclusionMethod::ScreenSpace), true, true),
+            ] {
+                let source = main_source(SceneVariant {
+                    lighting,
+                    atmosphere: AtmosphereVariant::Clear,
+                    cloud: CloudVariant::Absent,
+                    charts: overlay::ChartBindings::Uniform,
+                    wetness: None,
+                    sun_path: None,
+                    shadows: SunShadows::Enabled,
+                    mapped_sun: MappedSunFilter::WideGather,
+                    sun: SunShadowMethod::Maps,
+                    lamps: None,
+                    soft_sun: false,
+                    occlusion,
+                    bounce: false,
+                    probes: false,
+                    translucent,
+                    reflections,
+                    laid: false,
+                    rain: true,
+                });
+                let expected_sites = match (occlusion, reflections) {
+                    (None, _) => 1,
+                    (Some(_), true) => 2,
+                    (Some(_), false) => 3,
+                };
+                assert_eq!(
+                    source.matches("environment_open_sky*environment").count(),
+                    expected_sites,
+                    "lighting={label} occlusion={occlusion:?} must scale every environment reflection site"
+                );
+                assert!(source.contains("fn weather_ambient_scale("));
+                let module = wgpu::naga::front::wgsl::parse_str(&source)
+                    .unwrap_or_else(|err| panic!("parse failed: {}", err.emit_to_string(&source)));
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::all(),
+                )
+                .validate(&module)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "validation failed for lighting={label} occlusion={occlusion:?}: {err:?}"
+                    )
+                });
+                let late_src = late(&source, true, false);
+                assert!(late_src.contains("sky * weather_ambient_scale(normal)"));
+                let late_module =
+                    wgpu::naga::front::wgsl::parse_str(&late_src).unwrap_or_else(|err| {
+                        panic!("late parse failed: {}", err.emit_to_string(&late_src))
+                    });
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::all(),
+                )
+                .validate(&late_module)
+                .unwrap_or_else(|err| panic!("late validation failed for {label}: {err:?}"));
             }
         }
     }

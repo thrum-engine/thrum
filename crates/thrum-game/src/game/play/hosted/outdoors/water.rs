@@ -229,6 +229,7 @@ impl Shown {
             deep_scatter: [0.010, 0.038, 0.030],
             optics: Some(Optics {
                 extinction: [0.52, 0.24, 0.32],
+                downwelling: [0.30, 0.15, 0.20],
                 reflection_reach: 145.0,
                 ..Optics::default()
             }),

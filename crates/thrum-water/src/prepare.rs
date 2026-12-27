@@ -5,6 +5,7 @@ pub(crate) mod hollow_tiles;
 mod mesh;
 mod pipeline;
 mod portable;
+mod river_helpers;
 mod spray;
 use super::{river_work, underwater::glass::Glass};
 use pipeline::{SurfaceDraw, create_pipeline};
@@ -1221,7 +1222,7 @@ pub(super) fn new(
         surf_cache.as_ref(),
         map.surf_profile().and_then(|s| s.section.breaker()),
         has_shore(map),
-        tidal_grid,
+        (tidal_grid, river_helpers::has_river_receiver_join(map)),
         match (ambient.is_some(), rain.is_some()) {
             (_, true) => SurfaceWaves::RainAndWind,
             (true, false) => SurfaceWaves::Wind,
@@ -1550,7 +1551,7 @@ fn surface_pipelines(
     cache: Option<&Cache>,
     breaker: Option<&thrum_water_model::BreakerRun>,
     shore: bool,
-    tidal_grid: bool,
+    (tidal_grid, river_receiver_join): (bool, bool),
     waves: SurfaceWaves,
     flow: Option<(thrum_water_model::FlowBandsProfile, u32)>,
     falls: Option<&falls::Falls>,
@@ -1687,15 +1688,10 @@ fn surface_pipelines(
         "\nconst PROJECTED_WATER_FOOTPRINT: bool = {projected_footprint};"
     )
     .expect("write footprint variant");
-    suffix.push_str(if has_rivers {
-        "\nfn footprint_motion(point: vec2<f32>, row: SurfaceRow) -> CascadeMotion { return river_surface_motion(point, row); }\n\
-        fn footprint_has_joins(row: SurfaceRow) -> bool { return map.bodies[row.body].joins[0].w != 0.0; }\n\
-        fn river_bed(row: SurfaceRow) -> bool { return map.bodies[row.body].layers.x == 2u; }"
-    } else {
-        "\nfn footprint_motion(point: vec2<f32>, row: SurfaceRow) -> CascadeMotion { return cascade_motion(point, row.current, row.track, water.carriage.w, water.carriage.y); }\n\
-        fn footprint_has_joins(_row: SurfaceRow) -> bool { return false; }\n\
-        fn river_bed(_row: SurfaceRow) -> bool { return false; }"
-    });
+    suffix.push_str(river_helpers::river_bed_helpers(
+        has_rivers,
+        river_receiver_join,
+    ));
     suffix.push_str(if mirror && map.is_some_and(MapGpu::has_sea_mouth) {
         include_str!("optics/mouth.wgsl")
     } else {
@@ -1976,6 +1972,7 @@ fn shader_source(
     let spill = map.is_some_and(MapGpu::has_spillway);
     let shadowed = has_hollows || has_rivers || surface.sun_path.is_some();
     let sun_visibility = surface.point_sun_visibility_shader(shadowed);
+    let wind_speed = river_helpers::weather_wind_speed(surface, shadowed);
     let [ring, ringed, iced] = rain_rings(surface, shadowed);
     // The opt-out composition reproduces the existing surface source byte for byte.
     let (rain_geometry, rain_normal) = if rain {
@@ -2008,7 +2005,7 @@ fn shader_source(
     };
     let fall_optics = falls.is_some() && matches!(optics, ShaderOptics::Surface);
     format!(
-        "{}\n{sun}\n{sun_visibility}\nconst FALL_OPTICS = {fall_optics};\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{sun}\n{sun_visibility}\n{wind_speed}\nconst FALL_OPTICS = {fall_optics};\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         library,
         super::VIEW_RECORDS,
         include_str!("fresnel.wgsl").to_owned() + ring,
@@ -2111,7 +2108,7 @@ fn shader_source(
             }
             + include_str!("surface_atmosphere.wgsl")
             + if has_rivers && gather {
-                "    if river_bed(row) { opacity = smoothstep(0.0, river_edge, paths.edge_depth); }\n"
+                "    let river_edge_weight = river_bed_weight(input.world.xz, row);\n    if river_edge_weight > 0.0 { opacity = mix(opacity, smoothstep(0.0, river_edge, paths.edge_depth), river_edge_weight); }\n"
             } else { "" }
             + if has_hollows && gather {
                 include_str!("map_gpu/hollows_composite.wgsl")

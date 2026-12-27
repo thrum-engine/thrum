@@ -99,12 +99,6 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                 }
             }
         }
-
-        // Softly compensate underlying dark mortar/grout and sand-ripple AO under deep pillowed snow.
-        if snow_grout_fill > 0.005 {
-            let sky_fill = ambient_source(n);
-            extra += sky_fill * base * (snow_grout_fill / 3.14159265);
-        }
     }
 
     // 2. Dramatic directional electric-blue lightning flash: vivid cyan-blue diffuse + gloss-gated wet specular.
@@ -170,7 +164,9 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                     let spec_diff_sub = (1.0 - metalness) * (vec3(1.0) - fresnel_spec) * base
                         * (ci_spec / 3.14159265) * flash_rad;
                     let ggx_spec = max(full_brdf - spec_diff_sub, vec3(0.0));
-                    let wet_spike = blinn_gate * mix(0.25, 1.0, roof_open) * sheen_allow;
+                    let cam_dist = distance(at, view.camera_xyz_time.xyz);
+                    let spike_dist_fade = 1.0 - smoothstep(24.0, 52.0, cam_dist);
+                    let wet_spike = blinn_gate * mix(0.25, 1.0, roof_open) * sheen_allow * spike_dist_fade;
                     let nh_spec = clamp(dot(n, h_spec), 0.0, 1.0);
                     let blinn_exp = mix(48.0, 150.0, 1.0 - smoothstep(0.03, 0.25, roughness));
                     let blinn_spike = pow(nh_spec, blinn_exp)

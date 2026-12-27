@@ -299,7 +299,7 @@ fn lamp_sample(
     // Outdoor cones start immediately below the hood (zero dead-gap); sheltered lanterns use `sheltered_atten` directly.
     let near_fade = select(smoothstep(0.03, 0.22, r), 1.0, lamp_sheltered);
     // Gentle cone distance decay reaches down to grass/terrace while keeping outdoor point lanterns localized.
-    let dist_decay = select(exp(-r * select(0.075, 0.28, outer <= 0.01)), 1.0, lamp_sheltered);
+    let dist_decay = select(exp(-r * select(0.075, 0.36, outer <= 0.01)), 1.0, lamp_sheltered);
     let ends = 1.0 - r / reach;
     let cos_lamp = dot(-dir_from_lamp, way);
     let phase_g = select(0.52, 0.30, lamp_sheltered);
@@ -534,9 +534,13 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
     // C. Rain & blizzard distance curtains (shelter-aware near camera, localized lightning fill).
     let rain_w = falls.goes.w;
     let snow_w = falls.snow_goes.w;
-    let wind_bliz = smoothstep(7.0, 17.0, length(falls.wind_meta.xy));
-    let snow_veil = (0.0075 + 0.0115 * snow_w * wind_bliz) * snow_w;
-    let hides = VEIL_HIDES * rain_w + snow_veil;
+    let wind_bliz = smoothstep(4.5, 16.5, length(falls.wind_meta.xy));
+    let snow_rate = 0.0105 + 0.0095 * snow_w * wind_bliz;
+    let precip_sum = rain_w + snow_w;
+    let precip_mix = clamp(precip_sum, 0.0, 1.0);
+    let precip_eff = mix(max(rain_w, snow_w), precip_mix, 0.15);
+    let snow_share = snow_w / max(precip_sum, 1e-4);
+    let hides = mix(VEIL_HIDES, snow_rate, snow_share) * precip_eff;
     if hides > 1e-5 && trans > 0.02 {
         let bliz_factor = clamp(snow_w * wind_bliz, 0.0, 1.0);
         let curtain_far = min(far, mix(110.0, 175.0, bliz_factor));

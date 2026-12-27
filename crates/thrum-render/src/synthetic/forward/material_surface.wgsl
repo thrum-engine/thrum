@@ -3,7 +3,8 @@
     // Material occlusion (the record's strength times the ORM texture's red) attenuates
     // ambient light alone. Flag bit 0 marks an occlusion-only texture, such as a greyscale
     // map with R = G = B, whose green and blue must not scale roughness or metalness.
-    let surface_ao = clamp(material.surface.x*orm.r, 0.0, 1.0);
+    var surface_ao = clamp(material.surface.x*orm.r, 0.0, 1.0);
+    var weather_fresnel = 1.0;
     let orm_rm = select(orm.gb, vec2(1.0), (material.flags.x & 1u) != 0u);
     let surface_base = material.base.rgb*base.rgb;
     let metalness = material.surface.z*orm_rm.y;
@@ -17,7 +18,7 @@
         let hv = light.direction_to_light.xyz+v;
         h = v;
         if dot(hv,hv)>0.000001 { h = normalize(hv); }
-        fresnel_power = surface_sheen*pow(clamp(1.0-dot(v,h),0.0,1.0),5.0);
+        fresnel_power = surface_sheen*weather_fresnel*pow(clamp(1.0-dot(v,h),0.0,1.0),5.0);
     }
     // Smooth interpolation can put a shading normal behind V on the visible
     // face: a front-facing triangle, or either face of a two-sided material

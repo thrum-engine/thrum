@@ -153,6 +153,7 @@ struct RainWetted {
     normal: vec3<f32>,
     snow: f32,
     ice: f32,
+    fresnel_scale: f32,
 }
 
 fn weather_wind_dir() -> vec2<f32> {
@@ -161,13 +162,9 @@ fn weather_wind_dir() -> vec2<f32> {
     return select(vec2(1.0, 0.0), w / max(len, 1e-4), len > 0.05);
 }
 
-// Per-fragment ambient fill lifting buried paver mortar/grout and sand-ripple AO under deep snow.
-var<private> snow_grout_fill: f32 = 0.0;
-
 fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32, roughness: f32,
                normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> RainWetted {
-    snow_grout_fill = 0.0;
-    var out = RainWetted(base, metalness, roughness, normal, 0.0, 0.0);
+    var out = RainWetted(base, metalness, roughness, normal, 0.0, 0.0, 1.0);
     let wet = shadows.rain_state.x;
     let falling = shadows.rain_state.y;
     let clock = shadows.rain_state.z;
@@ -215,6 +212,13 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
     let permeable_ground = max(max(turf, winter_soil), smoothstep(0.87, 0.91, roughness) * (1.0 - metalness) * warm_chroma);
     let hard_surface = (1.0 - smoothstep(0.82, 0.905, roughness))
         * (1.0 - max(foliage_canopy, permeable_ground));
+    // Warm-brown slotted wood planks (piers, barrel tops) drain through seams and grain rather than
+    // holding flat silver mirror stickers, while neutral/cool stone and slate keep full puddles.
+    let wood_plank = smoothstep(1.65, 2.35, base.r / max(base.b, 0.01))
+        * smoothstep(1.22, 1.55, base.r / max(base.g, 0.01))
+        * (1.0 - smoothstep(0.75, 0.84, roughness))
+        * (1.0 - metalness)
+        * (1.0 - max(foliage_canopy, permeable_ground));
 
     // Gentle low-frequency border feathering scaled by upwardness avoids harsh texel zig-zags
     // along terrace steps and shed eaves without smearing rain under roofs. Active thaw widens
@@ -231,7 +235,7 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         fray_offset = vec3(fray.x, 0.0, fray.y) * fray_amp;
     }
     let eff_wet_raw = max(wet, melt * 0.85);
-    let need_hollow = (eff_wet_raw > 0.20 && facing.y > 0.985 && max(foliage_canopy, permeable_ground) < 0.99)
+    let need_hollow = (eff_wet_raw > 0.20 && facing.y > 0.993 && max(foliage_canopy, permeable_ground) < 0.99)
         || (snow_cover > 0.10 && detail >= 2.5 && facing.y > 0.82);
     let reach = rain_reach_ex(at + fray_offset, facing, need_hollow);
     let exposed = reach.open;
@@ -310,8 +314,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         let metal_smooth = max(metalness, 1.0 - smoothstep(0.32, 0.46, roughness));
         let ultra_matte = smoothstep(0.885, 0.935, roughness) * (1.0 - metalness);
         let smooth_wet_rough = min(out.roughness, 0.06 + 0.16 * out.roughness);
-        let damp_lo = mix(0.46, 0.56, melt_active);
-        let damp_hi = mix(0.76, 0.80, melt_active);
+        let damp_lo = mix(0.48, 0.58, melt_active);
+        let damp_hi = mix(0.78, 0.82, melt_active);
         let damp_sheen_rough = mix(damp_lo, damp_hi, clamp((roughness - 0.45) / 0.43, 0.0, 1.0));
         let matte_wet_rough = mix(max(0.78, damp_hi), 0.84, smoothstep(0.90, 0.96, roughness));
         var film_rough = mix(damp_sheen_rough, smooth_wet_rough, metal_smooth);
@@ -322,7 +326,13 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             0.76 * foliage_canopy,
         );
         film_rough = min(out.roughness, max(film_rough, matte_floor));
-        out.roughness = mix(out.roughness, film_rough, film);
+        // Swollen wet timber grain stays textured damp-matte (~0.72) rather than catching grazing glare.
+        let wet_wood_rough = mix(film_rough, max(film_rough, 0.72), wood_plank);
+        out.roughness = mix(out.roughness, wet_wood_rough, film);
+        // Micro-cavity self-occlusion on rough wet dielectrics (slate roofs, porous stone, timber)
+        // damps the unattenuated mirror Schlick grazing spike under low backlit direct sun.
+        let rough_fres_damp = mix(1.0, 0.06, smoothstep(0.42, 0.76, out.roughness));
+        out.fresnel_scale = mix(out.fresnel_scale, rough_fres_damp, max(pores, film) * (1.0 - metalness));
         // Keep normal flattening gentle on porous stone/wood (0.08) so individual stone bevels
         // and mortar joints break up grazing low sun instead of turning patios into glare sheets.
         let norm_flat = mix(0.08, 0.38, metal_smooth)
@@ -391,20 +401,26 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             }
         }
 
-        // Standing puddles strictly on level impermeable upward-facing ground with feathered organic
-        // shorelines and dark porous capillary damp collars (never on sloped ramps, turf, or loose sand).
-        let level = smoothstep(0.985, 0.996, facing.y) * (1.0 - max(foliage_canopy, permeable_ground));
+        // Standing puddles strictly on level impermeable upward-facing ground (< ~6 deg slope so
+        // pitched shed roofs shed water cleanly instead of pooling mirror sheets) with feathered
+        // organic shorelines and dark porous capillary damp collars.
+        let level = smoothstep(0.994, 0.9985, facing.y) * (1.0 - max(foliage_canopy, permeable_ground));
         if reach.stands && level > 0.0 {
             let stood = mix(-0.10, 0.52, smoothstep(0.22, 0.95, eff_wet))
                 + clamp(3.6 * reach.hollow, -0.08, 0.20);
             let margin_height = stood - pattern;
             pool = caught * top_up * level * smoothstep(-0.04, 0.20, margin_height);
+            if wood_plank > 0.01 && pool > 0.0 {
+                let grain_break = rain_noise(at.xz * 7.5 + vec2(3.1, 8.7));
+                let plank_drain = smoothstep(0.45, 0.88, grain_break) * 0.22;
+                pool *= mix(1.0, plank_drain, wood_plank);
+            }
             let damp_collar = caught * top_up * level
                 * smoothstep(-0.18, 0.04, margin_height) * (1.0 - pool);
             if damp_collar > 0.005 {
                 let collar_rough = mix(
-                    mix(0.46, 0.58, melt_active),
-                    mix(0.74, 0.78, melt_active),
+                    mix(0.48, 0.60, melt_active),
+                    mix(0.76, 0.82, melt_active),
                     clamp(roughness, 0.0, 1.0),
                 );
                 out.base = mix(out.base, out.base * 0.78, damp_collar);
@@ -418,16 +434,47 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                 if ring_gate > 0.0 && ice_cover < 0.55 {
                     rings = puddle_rain_rings(at.xz, footprint, detail) * ring_gate;
                 }
+                // Gentle wind-driven capillary micro-ripples break up flat mirror cutouts during
+                // calm/thawing weather when raindrop rings are absent.
+                var breeze_slope = vec2(0.0);
+                let calm_rain = 1.0 - smoothstep(0.04, 0.20, falling);
+                let wind_sp = length(shadows.weather_wind.xy);
+                let breeze_gate = smoothstep(0.18, 0.45, pool) * calm_rain
+                    * smoothstep(0.4, 4.0, wind_sp)
+                    * (1.0 - smoothstep(0.04, 0.24, footprint))
+                    * (1.0 - smoothstep(0.35, 0.72, ice_cover) * (1.0 - thaw_open));
+                if breeze_gate > 0.01 && detail >= 0.5 {
+                    let wd = weather_wind_dir();
+                    let wp = vec2(-wd.y, wd.x);
+                    let wa = dot(at.xz, wd);
+                    let wc = dot(at.xz, wp);
+                    let p1 = vec2(wa * 9.5 - clock * 2.4, wc * 4.2 + 1.7);
+                    let p2 = vec2(wa * 17.0 - clock * 3.8 + 5.3, wc * 9.0 - clock * 0.9);
+                    let n1 = rain_noise(p1);
+                    let n2 = rain_noise(p2);
+                    let gx = (rain_noise(p1 + vec2(0.22, 0.0)) - n1) * 1.15
+                           + (rain_noise(p2 + vec2(0.22, 0.0)) - n2) * 0.65;
+                    let gz = (rain_noise(p1 + vec2(0.0, 0.22)) - n1) * 0.90
+                           + (rain_noise(p2 + vec2(0.0, 0.22)) - n2) * 0.55;
+                    let amp = mix(0.08, 0.14, melt_active) * breeze_gate;
+                    breeze_slope = (wd * gx + wp * gz) * amp;
+                }
                 let depth_share = smoothstep(0.25, 0.78, pool);
-                let thaw_water_floor = mix(0.035, 0.055, smoothstep(0.15, 0.45, melt));
-                let water_edge_rough = mix(0.055, 0.075, melt_active);
+                // Keep standing water crisp (0.035..0.055) rather than broadening into the 0.11..0.35
+                // direct-sun GGX glare peak, with a tight meniscus edge and water-IOR grazing Fresnel
+                // damping so backlit thaw puddles reflect rich sky + subtle ripples without whiteouts
+                // while side-lit and rain puddles stay unmistakably mirror-glossy.
+                let thaw_water_floor = mix(0.035, 0.050, smoothstep(0.10, 0.40, melt));
+                let water_edge_rough = mix(0.050, 0.062, melt_active);
                 let water_rough = mix(water_edge_rough, thaw_water_floor, depth_share) + min(rings.z, 0.025);
-                // Crisp meniscus transition prevents a broad r=0.25..0.50 glare halo around puddles.
-                let water_gloss = smoothstep(0.14, 0.38, pool);
-                let water_norm_blend = pool * mix(0.55, 0.96, depth_share);
-                out.base = mix(out.base, 0.52 * soaked, pool);
+                let water_gloss = smoothstep(0.24, 0.30, pool);
+                let water_norm_blend = pool * mix(0.65, mix(0.96, 0.88, melt_active), depth_share);
+                let puddle_albedo_scale = mix(0.52, 0.38, melt_active);
+                let water_ripple_n = normalize(vec3(-(rings.x + breeze_slope.x), 1.0, -(rings.y + breeze_slope.y)));
+                out.base = mix(out.base, puddle_albedo_scale * soaked, pool);
                 out.roughness = mix(out.roughness, min(out.roughness, water_rough), water_gloss);
-                out.normal = normalize(mix(out.normal, normalize(vec3(-rings.x, 1.0, -rings.y)), water_norm_blend));
+                out.normal = normalize(mix(out.normal, water_ripple_n, water_norm_blend));
+                out.fresnel_scale = mix(out.fresnel_scale, 0.08, water_gloss * (1.0 - metalness));
             }
         }
     }
@@ -441,15 +488,15 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         let crack_thaw_gate = 1.0 - smoothstep(0.06, 0.22, melt);
         if pool > 0.02 && ice_cover > 0.05 {
             // Active warm thaw clears Voronoi cracks completely and melts puddle interiors back
-            // into 100% clean mirror-glossy dark meltwater.
+            // into rich dark rippled meltwater without flattening out capillary wavelets.
             let melt_edge = rain_noise(at.xz * 3.6 + vec2(6.1, 2.3));
             let thaw_pool = thaw_open * smoothstep(0.06, 0.34, pool + 0.18 * (melt_edge - 0.5));
             let melt_water = pool * thaw_pool;
             if melt_water > 0.01 {
-                let thaw_water_floor = mix(0.035, 0.055, smoothstep(0.15, 0.45, melt));
-                out.base = mix(out.base, 0.48 * soaked, melt_water);
+                let thaw_water_floor = mix(0.035, 0.050, smoothstep(0.10, 0.40, melt));
+                out.base = mix(out.base, 0.38 * soaked, melt_water);
                 out.roughness = mix(out.roughness, thaw_water_floor, melt_water);
-                out.normal = normalize(mix(out.normal, facing, melt_water * 0.92));
+                out.fresnel_scale = mix(out.fresnel_scale, 0.08, melt_water * (1.0 - metalness));
             }
             if hard_surface > 0.01 {
                 let rim_bias = (1.0 - pool) * 0.24;
@@ -607,7 +654,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             melt_dither = (0.55 * melt_mid + 0.45 * melt_fine - 0.5) * 0.24 * melt_active;
         }
         let snow_open = smoothstep(0.06, 0.88, exposed + melt_dither * 0.55);
-        let melt_patch = melt * (0.14 + 0.16 * (1.0 - drift_macro) + 0.10 * (1.0 - sastrugi));
+        let pitched_shed = 0.14 * melt_active * (1.0 - smoothstep(0.994, 0.9985, facing.y));
+        let melt_patch = melt * (0.14 + 0.16 * (1.0 - drift_macro) + 0.10 * (1.0 - sastrugi)) + pitched_shed;
         let ice_shed = out.ice * 0.24 * (1.0 - smoothstep(0.65, 0.88, snow_cover));
         let cliff_shed = rocky_surface * (1.0 - rock_up) * 0.42;
         let threshold = mix(0.92, -0.18, snow_cover) + melt_patch + ice_shed + cliff_shed;
@@ -664,23 +712,6 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             ));
             let pillow_n = normalize(flat_n + wind_n);
 
-            // Calibrated ambient fill compensates the exact baked AO dip across mortar centers
-            // (~0.42->0.88), anti-aliased joint lips (~0.64->0.88), and paver bevels (~0.74->0.88)
-            // under deep exposed snowpack without over-brightening mortar into white lines, merging
-            // open terraces smoothly into snowy meadow while keeping sheltered pavers under roofs crisp.
-            let normal_tilt = clamp(1.0 - dot(normal, facing), 0.0, 1.0);
-            let flat_paved = smoothstep(0.88, 0.94, facing.y) * (1.0 - max(foliage_canopy, permeable_ground));
-            let bevel_crevice = flat_paved * smoothstep(0.008, 0.075, normal_tilt);
-            let mortar_gap = flat_paved * smoothstep(0.860, 0.932, roughness) * smoothstep(0.24, 0.065, base_luma);
-            let deep_pillow = smoothstep(0.42, 0.56, snow_cover) * bury
-                * (1.0 - smoothstep(0.02, 0.22, slush)) * smoothstep(0.35, 0.82, exposed);
-            let paver_grout = max(mortar_gap, bevel_crevice * 0.34);
-            let sand_tilt = smoothstep(0.010, 0.085, normal_tilt);
-            let sand_ripple = permeable_ground * (1.0 - turf)
-                * max(smoothstep(0.36, 0.22, base_luma) * 0.78, sand_tilt * 0.85);
-            snow_grout_fill = max(paver_grout * mix(0.32, 0.40, deep_pillow), sand_ripple * 0.30)
-                * bury * (1.0 - slush) * smoothstep(0.30, 0.85, exposed);
-
             // Keep melting slush genuinely rough granular matte on both permeable soils/sand and
             // impermeable stone/slate/wood so low direct sun never clips thawing patios or riverbanks.
             let slush_rough = mix(mix(0.76, 0.84, slush), mix(0.78, 0.88, slush), permeable_slush);
@@ -689,6 +720,7 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             out.roughness = mix(out.roughness, slush_rough, base_cover);
             out.normal = pillow_n;
             out.snow = base_cover * (1.0 - 0.85 * slush);
+            out.fresnel_scale = mix(out.fresnel_scale, 0.08, base_cover * melt_active);
         }
     }
 

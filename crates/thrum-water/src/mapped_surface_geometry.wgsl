@@ -53,8 +53,14 @@ fn surface_opacity(row: SurfaceRow, world: vec3<f32>, view_y: f32) -> f32 {
     // loses visible coverage as the advancing sheet runs out of thickness.
     let agitation = smoothstep(0.0, 0.4, length(water.heights));
     // Keep the breaker trough reflective. The bounded swash shows the sand
-    // through the thinning sheet as it approaches the wet edge.
-    let edge_depth = select(0.12, mix(0.055, 0.12, swash), SURF_CACHE_ENABLED);
+    // through the thinning sheet as it approaches the wet edge. On inland
+    // channels, keep interior gale wave troughs wet instead of exposing dry sand.
+    let interior_channel = select(
+        0.0,
+        smoothstep(0.08, 0.22, max(0.0, row.level - row.bed)),
+        !SURF_CACHE_ENABLED && river_bed(row),
+    );
+    let edge_depth = select(mix(0.12, 0.03, interior_channel), mix(0.055, 0.12, swash), SURF_CACHE_ENABLED);
     return opacity * mix(1.0, smoothstep(0.0, edge_depth, depth), agitation);
 }
 
