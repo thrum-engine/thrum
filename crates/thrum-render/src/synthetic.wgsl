@@ -654,10 +654,14 @@ fn mapped_sun_visibility(eye: vec3<f32>, receiver: ShadowReceiver) -> f32 {
     if shares { away = quad_first(round(quad_sum(vec4(away)).xyz * 256.0)).x / 1024.0; }
     let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x, away);
     if choice.fade >= 1.0 { return horizon_visibility(receiver); }
-    var visibility = cascade_visibility(choice.layer, receiver);
-    if choice.blend > 0.0 {
+    // Keep a single copy of the blocker search and filter in the light step.
+    // Only the overlap needs a second turn. Each starts with the whole quad again.
+    var visibility = 1.0;
+    let count = select(1u, 2u, choice.blend > 0.0);
+    for (var layer = 0u; layer < count; layer++) {
         sun_shares = shares;
-        visibility = mix(visibility, cascade_visibility(choice.layer + 1u, receiver), choice.blend);
+        let found = cascade_visibility(choice.layer + layer, receiver);
+        visibility = select(found, mix(visibility, found, choice.blend), layer != 0u);
     }
     if choice.fade > 0.0 {
         let horizon = horizon_visibility(receiver);
