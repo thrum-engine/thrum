@@ -203,7 +203,7 @@ impl Foam {
         if self.shore_spray {
             (6 * 6, self.shore_slots)
         } else {
-            (6, Self::SPRAY_COUNT)
+            (6 * 6, Self::SPRAY_COUNT)
         }
     }
 

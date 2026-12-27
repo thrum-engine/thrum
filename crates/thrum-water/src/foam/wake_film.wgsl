@@ -95,12 +95,16 @@ fn plume_coverage(p: vec2<f32>, weights: vec4<f32>, threshold: f32, gain: f32) -
     return gaussian_lower_tail((threshold - signal) * gain);
 }
 
-fn wake_plume(air: f32, carried: Carriage, footprint: f32, wet: f32) -> vec2<f32> {
+fn plume_area(air: f32, weight: f32) -> f32 {
     // At low concentrations assume five percent air inside a clump.
     // Randomly overlapping clumps merge. At full stock they must
     // fill the cell, so no dense column exceeds a unit of stock.
     let clump = 0.05 * AIR_SCALE / AIR_COLUMN;
-    let area = mix(1., max(air, 1. - exp(-air / clump)), wet);
+    return mix(1., max(air, 1. - exp(-air / clump)), weight);
+}
+
+fn wake_plume(air: f32, carried: Carriage, footprint: f32, wet: f32) -> vec2<f32> {
+    let area = plume_area(air, wet);
     if area >= 0.999 || air <= 0. { return vec2(1.); }
     let threshold = film_quantile(area);
     let span = footprint * vec4(0.53, 1.53, 4.7, 13.9);

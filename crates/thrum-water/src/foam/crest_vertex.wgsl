@@ -71,29 +71,8 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
     if age < 0.0 || age >= life { return blank; }
     if seed >= BOW_CODE { return bow_sheet(parcel, instance, vertex, blank); }
     if parcel.drift_cover_seed.z == 0.0 { return blank; }
-    if seed >= 256.0 {return spray_fan(parcel,vertex,age,life,blank,0.);}
-    if seed >= 192.0 {return impact_vertex(parcel,instance,vertex,age,life,blank);}
-    if seed >= 2.0 { return spray_fan(parcel, vertex, age, life, blank, 0.); }
-    let progress = age / life;
-    let envelope = smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.55, 1.0, progress));
-    let coverage = parcel.drift_cover_seed.z * envelope;
-    if coverage < 0.01 { return blank; }
-    let velocity = parcel.drift_cover_seed.xy;
-    let drift = velocity * age;
-    let rise = 0.18 + age * (5.0 - 2.2 * age);
-    let world = parcel.origin_time.xyz + vec3(drift.x, rise, drift.y);
-    var clip = view.view_proj * vec4(world, 1.0);
-    if clip.w <= 0.1 { return blank; }
-    let corner = array(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0),
-        vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0))[vertex];
-    let along = normalize(velocity + vec2(0.00001));
-    let tip = view.view_proj * vec4(world + vec3(along.x, 0.29, along.y), 1.0);
-    let projected = tip.xy / max(0.1, tip.w) - clip.xy / clip.w;
-    let axis = projected / max(0.0001, length(projected));
-    let normal = vec2(-axis.y, axis.x);
-    let half_angle = min(vec2(0.025, 0.009), vec2(1.55, 0.55) *
-        (0.30 + 0.55 * progress) / clip.w);
-    let ndc = corner.x * half_angle.x * axis + corner.y * half_angle.y * normal;
-    clip = vec4(clip.xy + ndc * clip.w, clip.zw);
-    return SprayVertex(clip, corner, coverage, world, seed);
+    if seed >= 192. && seed < 256. {
+        return impact_vertex(parcel, instance, vertex, age, life, blank);
+    }
+    return spray_fan(parcel, vertex, age, life, blank, 0.);
 }

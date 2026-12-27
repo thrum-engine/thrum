@@ -69,7 +69,7 @@ fn prepare_transport(@builtin(global_invocation_id) id: vec3<u32>) {
             if level == 0u { eddy = wake_mixing(point, stocks, row.row.water.yz); }
             var wash = orbital + eddy.xy;
             let hull = hull_births(point, row.row.water.yz, orbital, spacing, &wash);
-            var breaking = smoothstep(0.54, 0.26, compression);
+            var breaking = 1. - smoothstep(0.26, 0.54, compression);
             let shape = water.crest_now;
             if shape.anchor_gain.w > 0.0 {
                 let support = crest_weight(point, depth, gain.x, shape) * (1.0 - hull.z);
@@ -80,12 +80,12 @@ fn prepare_transport(@builtin(global_invocation_id) id: vec3<u32>) {
                 let sweep = 0.5 * dt * 0.32 * wind;
                 let front = compression * crest_map_jacobian(displaced + sweep, shape, support);
                 let rear = compression * crest_map_jacobian(displaced - sweep, shape, support);
-                let swept = 0.5 * (smoothstep(0.64, 0.27, front) + smoothstep(0.64, 0.27, rear));
+                let swept = 1. - 0.5 * (smoothstep(0.27, 0.64, front) + smoothstep(0.27, 0.64, rear));
                 breaking = mix(breaking, swept, shape.anchor_gain.w);
-                // The young stock is injected on the same tall parts of the
-                // compressed ridge the rendered crest rises from.
-                let group = crest_group(point, shape).x;
-                let lip = smoothstep(0.62, 1.16, relative_height) * mix(0.25, 1.7, group);
+                // The front of a moving crest sheds foam where the
+                // horizontal map is still converging toward the ridge.
+                let front_weight = smoothstep(-0.02, 0.05, rear - front);
+                let lip = smoothstep(0.58, 1.20, relative_height) * mix(0.62, 1.45, front_weight);
                 let exposed = support * shape.anchor_gain.w * (1.0 - smoothstep(0.01, 0.07, stocks.w));
                 ridge_birth = mix(1.0, lip, exposed);
                 // The bright lip foams briefly before the whitewater becomes

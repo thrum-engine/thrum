@@ -282,16 +282,24 @@ because it blinks with the crest and leaves nothing behind.
 - A wake displaces the surface vertically. On a positive crest, its height times the negative Laplacian gives
   squared steepness for a sinusoid. This drives the crest light even when the wind spectrum is flat. The change
   in refracted beam area with depth also changes the direct light returned by the water below the wake.
+- In open water the wind band nearest 44 m steepens the advancing face. Its moving phases drive both the
+  horizontal squeeze and the test for breaking. The extra height of a drawn crest grows from half the wave
+  number times the squared positive elevation. It approaches a ceiling of twice the RMS wave height.
+  This is a visual approximation. It fades out around floating bodies so the hull meets the water it samples.
+- The whitecap film and submerged bubbles travel on the same displaced surface. As the clusters thin, blend their
+  occupied area before computing the local air density. Blending the two separately brightens the transition.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.
 - **A tick with no hull posted gives no hull foam.** The game posts its contacts every tick.
 
 **Spray** takes its launch velocity from the displaced water. The vertex shader flies the parcels without a readback.
-The foam step emits gale crests above 8 m/s of wind, bow sheets, impact crowns and shore spray
+The foam step emits gale spray above 12 m/s of wind, bow sheets, impact crowns and shore spray
 (`foam/contact_spray.wgsl`, `crest_spray.wgsl`). For still water with interactions, `Water::enable_impact_spray`
 keeps only the latest 16 wet strikes. One uniform records their positions, ages, loads and wind. On both paths
 `foam/impact_launch.wgsl` derives the crown radius and speed from the energy and momentum delivered to the water.
 Enabling transported foam selects the full path and leaves the small bank unallocated.
 
+- A breaking wind wave gives its spray the water velocity at release, with part of the crest head converted to a
+  forward and upward kick. The same six drop classes as the shore spray then separate in the wind.
 - The connected bow sheet breaks up as air crosses the stream at the speed set by the air to water density
   ratio. The drops follow the sheet until release, then their drag depends on diameter.
 - A bow sheet's launch adds hull speed and wave rise as signed squares. Adding the speeds threw absurdly high sheets when a

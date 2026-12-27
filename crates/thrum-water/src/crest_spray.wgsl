@@ -267,13 +267,7 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
     let dims = vec2<i32>(textureDimensions(spray_depth));
     let at = clamp(vec2<i32>(input.clip.xy), vec2(0), dims - 1);
     if input.clip.z < textureLoad(spray_depth, at, 0) - 0.000001 || water_at_lens(at) { discard; }
-    let along = 0.5 + 0.5 * input.local.x;
-    let curl = 0.20 * sin(4.0 * along + input.seed * 6.28);
-    let width = (0.24 + 0.51 * along) * (1.0 - smoothstep(0.80, 1.0, along));
-    let silhouette = 1.0 - smoothstep(0.0, width + 0.01, abs(input.local.y - curl));
-    let broken = mix(0.15, 1.0,
-        foam_noise(input.local * vec2(4.5, 9.0) + 17.0 * input.seed));
-    var cover = 0.76 * input.coverage * broken * silhouette * smoothstep(0.0, 0.17, along);
+    var cover: f32;
     var attached = vec3(0.);
     if input.seed == 9. {
         let arc = vec2(cos(input.local.x),sin(input.local.x));
@@ -312,7 +306,7 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
         let torn=smoothstep(0.19,0.49,0.7*edge+0.3*streak+0.33*(1.0-arc.y));
         let rim=smoothstep(0.81,0.99,arc.y);
         cover=input.coverage*torn*(film+0.29*rim);
-    }else if input.seed >= 2.0 {
+    } else {
         let p = input.local;
         let r = dot(p,p);
         let seed = fract(input.seed);
@@ -321,6 +315,7 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
         } else if input.seed >= 4.0 {
             cover = input.coverage * (1.0 - smoothstep(0.05, 0.93, r));
         } else {
+            let broken = mix(0.15, 1.0, foam_noise(p * vec2(4.5, 9.0) + 17.0 * input.seed));
             let contour = foam_noise(p * vec2(2.7, 3.7) + seed * 31.0);
             let grain = foam_noise(p * vec2(14.5, 17.2) + seed * 59.0);
             // A translucent plume with a diffuse root and sparse streaks
@@ -337,7 +332,7 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
     let direct=water_sun(input.world)*point_sun_visibility(input.world);
     let diffuse=environment_diffuse(vec3(0.0,1.0,0.0));
     var irradiance=diffuse+direct*max(sun.y,0.0);
-    if input.seed>=2.0 && (input.seed<7.0 || input.seed>=8.0) {
+    if input.seed < 7.0 || input.seed >= 8.0 {
         // The small airborne scatterers see the solar disk even at a
         // grazing elevation. Blend diffuse multiple scattering with a
         // normalized forward lobe, strongest when viewed into the Sun.

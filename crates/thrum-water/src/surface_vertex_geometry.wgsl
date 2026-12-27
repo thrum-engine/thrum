@@ -93,18 +93,15 @@
         let near = crest_contact(world.xz, water.crest_now);
         let contact = near.x;
         let support = crest_support(rest, row.level - row.bed, row.gains.x, water.crest_now, contact);
-        crest_map = crest_map_differential(world.xz, water.crest_now, support);
-        crest_slope = crest_height_gradient(rest, f.displacement.y, f.slope.xy, row, water.crest_now, support, contact, basin);
-        let shift = crest_shift(world, rest, row, row.level, water.crest_now, support, contact, basin);
-        if contact > 0.0 && contact < 1.0 {
-            // The lift tapers across the band round a hull; its slope there
-            // belongs to the drawn normal as much as the crest's own does.
-            let step = min(0.01, 1.0 - contact);
-            let after = crest_support(rest, row.level - row.bed, row.gains.x, water.crest_now, contact + step);
-            let tapered = crest_shift(world, rest, row, row.level, water.crest_now, after, contact + step, basin);
-            crest_slope += (tapered.y - shift.y) / step * near.yz;
+        let ridge = ridge_at(world.xz, water.crest_now, support);
+        crest_map = ridge.derivative;
+        let crown = crest_crown(f.displacement.y - wake.x, rest, row, row.level - row.bed, water.crest_now, support, contact, basin);
+        crest_slope = crown.y * f.slope.xy;
+        if contact > 0. && contact < 1. {
+            // The clearance weight is linear in (1 - contact).
+            crest_slope -= crown.x * near.yz / (1. - contact);
         }
-        world += shift;
+        world += vec3(ridge.shift.x, crown.x, ridge.shift.y);
     }
     if !SURF_CACHE_ENABLED && has_history && water.crest_before.anchor_gain.w > 0.0 {
         // The hulls move between accepted frames, and so does the band the
@@ -112,7 +109,10 @@
         // hulls, wake and water level of that frame.
         let contact = crest_contact(old_world.xz, water.crest_before).x;
         let support = crest_support(rest, row.previous_level - row.bed, row.gains.x, water.crest_before, contact);
-        old_world += crest_shift(old_world, rest, row, row.previous_level, water.crest_before, support, contact, basin);
+        let ridge = ridge_at(old_world.xz, water.crest_before, support);
+        let height = old_world.y - row.previous_level - previous_wake_height;
+        let crown = crest_crown(height, rest, row, row.previous_level - row.bed, water.crest_before, support, contact, basin);
+        old_world += vec3(ridge.shift.x, crown.x, ridge.shift.y);
     }
     var clip=view.view_proj*vec4(world,1.0);clip.z=max(clip.z,0.0000001);
     let current=view.unjittered_view_proj*vec4(world,1.0);

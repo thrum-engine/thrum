@@ -12,7 +12,7 @@ pub(super) struct Crests {
     modes: [[f32; 4]; DIRS],
     anchor_gain: [f32; 4],
     crown: [f32; 4],
-    /// Wave-group vector and phase, then the current spray exposure in seconds.
+    /// Wave number of the wind band in X and spray exposure in seconds in W.
     group: [f32; 4],
     /// XYZ lanes keep the crown clear of each hull. Slot zero's W
     /// carries the minimum spray radius in clip space for this view.
@@ -74,7 +74,7 @@ impl Crests {
                 kx as f32,
                 kz as f32,
                 wave.anchored_phase(anchor.map(f64::from), seconds) as f32,
-                amplitude as f32,
+                (amplitude / k) as f32,
             ]
         });
         if contraction == 0.0 {
@@ -86,30 +86,20 @@ impl Crests {
                 .zip(modes)
                 .fold((0.0, 0.0), |sum, (wave, mode)| {
                     let k = length(wave);
-                    let compression = gain * k * f64::from(mode[3]);
+                    let compression = gain * k * k * f64::from(mode[3]);
                     let field = choppiness * k * wave.amplitude;
                     (
                         sum.0 + 0.5 * compression * compression,
                         sum.1 + field * compression,
                     )
                 });
-        // A shorter crosswind beat breaks the long ridge into wave groups.
-        // Anchor its phase just like the mode phases for large world coordinates.
-        let group = [-z / speed * 2.7 * ridge_k, x / speed * 2.7 * ridge_k];
-        let phase = group[0].mul_add(f64::from(anchor[0]), group[1] * f64::from(anchor[1]))
-            - 0.016 * seconds;
         Self {
             modes,
-            group: [
-                group[0] as f32,
-                group[1] as f32,
-                phase.rem_euclid(std::f64::consts::TAU) as f32,
-                0.0,
-            ],
+            group: [ridge_k as f32, 0.0, 0.0, 0.0],
             anchor_gain: [anchor[0], anchor[1], gain as f32, strength as f32],
             crown: [
                 height_rms.max(0.001),
-                (2.65 * 2.05) * height_rms * strength as f32,
+                2.0 * height_rms.max(0.001),
                 added_variance as f32,
                 cross_term as f32,
             ],
@@ -152,10 +142,10 @@ impl Crests {
         if self.anchor_gain[3] == 0.0 {
             return displacement;
         }
-        let amplitude: f32 = self.modes.iter().map(|mode| mode[3]).sum();
+        let amplitude: f32 = self.modes.iter().map(|m| m[3] * m[0].hypot(m[1])).sum();
         [
             (displacement[0] + amplitude * self.anchor_gain[2]).next_up(),
-            (displacement[1] + amplitude + self.crown[1]).next_up(),
+            (displacement[1] + self.crown[1]).next_up(),
         ]
     }
 }
@@ -163,6 +153,39 @@ impl Crests {
 #[cfg(test)]
 pub(super) mod tests {
     use super::Crests;
+
+    #[test]
+    fn the_wind_band_moves_with_the_waves_and_cannot_fold_or_raise_a_spike() {
+        let sea = thrum_sea_model::Spectrum::build(&thrum_sea_model::Forcing {
+            wind_speed: 19.,
+            wind_direction: 0.,
+            fetch: 100_000.,
+            swells: Vec::new(),
+        })
+        .expect("wind sea");
+        let shape = |wind, time| Crests::new(&sea.long, [wind, 0.], [142., 32.], time, 1.15, 1.);
+        assert!(!shape(8., 0.).active());
+        let a = shape(19., 0.);
+        let b = shape(19., 1.);
+        assert!(a.active());
+        let mut contraction = 0.;
+        let mut moving = false;
+        for (now, after) in a.modes.iter().zip(b.modes) {
+            let [x, z, phase, scale] = *now;
+            let k = x.hypot(z);
+            assert!((35. ..=55.).contains(&(std::f32::consts::TAU / k)));
+            if x <= 0. {
+                assert_eq!(scale, 0.);
+            }
+            contraction += a.anchor_gain[2] * k * k * scale;
+            moving |= scale > 0. && (phase.cos() - after[2].cos()).abs() > 0.05;
+        }
+        assert!(moving);
+        assert!(contraction > 0. && contraction <= 0.560_001);
+        let bounds = a.expand_bounds([0., 0.]);
+        assert!(bounds[0] > 0.);
+        assert!((2.3..=2.300_001).contains(&bounds[1]));
+    }
 
     pub(crate) fn record_layout() -> thrum_test_support::records::RecordLayout {
         thrum_test_support::record!(Crests as "CrestField", modes, anchor_gain, crown, group, hulls)
