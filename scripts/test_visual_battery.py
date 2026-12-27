@@ -168,6 +168,9 @@ class Review(unittest.TestCase):
                 self.assertFalse(any(track['edits']))
             elif shot['id'] not in ('buoys', 'strand', 'hold', 'barrel'):
                 self.assertTrue(track['edits'][0])
+            if shot['id'] == 'crossing':
+                self.assertEqual(track['route'], '?foam=calm&view=crossing&speed=6&quality=high')
+                self.assertLess(track['edits'][144]['camera.optics_height'], 3)
             if shot['id'] in ('sill', 'spill'):
                 self.assertEqual(track['route'], '?island=spill&quality=high')
                 self.assertEqual(track['edits'][0]['camera.island'], 5 if shot['id'] == 'sill' else 6)

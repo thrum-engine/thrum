@@ -200,6 +200,9 @@ ROUTES = {
         'camera.height': path(t, (0, 34), (6, 3.5))[0], 'sun.elevation': 16, 'craft.present': 0}),
     'player.buoys': ('water', 'bodies=gale&heading=beam&speed=0', lambda _: {}),
     'player.turn': ('water', 'foam=calm&view=overhead&speed=3', run_down),
+    'player.crossing': ('water', 'foam=calm&view=crossing&speed=6', lambda t: {
+        'camera.optics_height': path(t, (0, 5), (2, 4), (4.8, 2.7), (6.6, 2.7), (9, 6))[0],
+        'sun.elevation': 34}),
     'player.strand': ('water', 'walk=sea', lambda _: {}),
     'player.dive': ('water', 'dive=trade&location=deep-sea', dive),
     'player.shallows': ('water', 'dive=breeze&location=lake-high-stage', lambda t: {

@@ -1024,6 +1024,7 @@ water-scene::it	under_once_gpu::the_lens_applies_one_water_path_and_one_exposure
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_at_the_window_centre	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_in_the_window_fade	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_outside_the_window	workspace
+water-scene::it	wake_scene_gpu::a_launch_rides_the_crossing_wake	workspace
 water-scene::it	wake_scene_gpu::float_twenty_metres_off_track_responds_to_the_public_query	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_when_only_one_level_admits_pressure	ignored:workspace, long:water-scene:it::wake_scene_gpu:release

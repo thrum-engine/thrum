@@ -15,6 +15,65 @@ use water_scene::floating::{Body, Hull, WakeDemo, build_wake};
 use water_scene::island::Wind;
 
 thrum_test_support::macos_gpu_test! {
+fn a_launch_rides_the_crossing_wake() {
+    let Some(test_gpu) = thrum_test_support::gpu(
+        "a_launch_rides_the_crossing_wake",
+        Some(wgpu::Backend::Metal),
+    ) else {
+        return;
+    };
+    // Same geometry, heading, speed and self pressure in both runs. In
+    // the second run also admit the reaction of the crossing launch.
+    let ride = |capacity| {
+        let scene = build_wake(
+            Wind::Calm,
+            false,
+            6.0,
+            std::f32::consts::PI,
+            WakeDemo {
+                view: water_scene::floating::WakeView::Crossing,
+                body_capacity: Some(capacity),
+                ..WakeDemo::default()
+            },
+        )
+        .expect("crossing");
+        let bodies = scene.observer();
+        let mut host = support::Fixture::from_game(&test_gpu, [64, 40], scene.game, scene.report);
+        (0..=420)
+            .step_by(2)
+            .map(|tick| {
+                host.frame_without_timings(f64::from(tick) * 0.016_666_667);
+                let craft = bodies()[0];
+                let axis = craft.rotation * glam::DVec3::X;
+                [craft.position.y, axis.y, craft.water_reaction]
+            })
+            .collect::<Vec<_>>()
+    };
+    let solo = ride(1);
+    let wave = ride(2);
+    let mut peaks = [[0.0_f64; 3]; 2];
+    for (frame, (a, b)) in solo.iter().zip(wave).enumerate() {
+        let interval = match frame {
+            0..90 => 0,     // The first launch is still approaching.
+            120..180 => 1,  // The second crosses the wake.
+            _ => continue,
+        };
+        for (i, peak) in peaks[interval].iter_mut().enumerate() {
+            let change = (a[i] - b[i]).abs();
+            assert!(change.is_finite());
+            *peak = peak.max(change);
+        }
+    }
+    let [early, [heave, pitch, reaction]] = peaks;
+    eprintln!("peak change in heave, pitch sine and reaction: {peaks:?}");
+    assert!(early[0] < 0.02 && early[1] < 0.01);
+    assert!((0.04..0.35).contains(&heave));
+    assert!((0.03..0.25).contains(&pitch));
+    assert!((1.0..35.0).contains(&reaction));
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 #[ignore = "long: `./dev long-tests` runs it on main, from .config/long-tests.txt"]
 fn moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity() {
     let Some(test_gpu) = thrum_test_support::gpu(

@@ -38,6 +38,8 @@ WATER = [
      'Watch the hull and the buoys roll, ride over the swell and settle into the troughs.'),
     ('turn', 'Cut the engine', 'player.turn', 10, 1,
      'Follow both arms of the wake through acceleration, a hard turn and a stop.'),
+    ('crossing', 'Across the wake', 'player.crossing', 9, 1,
+     'Watch a launch cross the bow. Follow the rolling crests past the buoys and under the second hull.'),
     player_routes._scenes['launch'],
     ('strand', 'The strand', 'player.strand', 9, 1, CLASSIC[1][-1]),
     player_routes._scenes['break'],

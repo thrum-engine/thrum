@@ -157,7 +157,7 @@ Rank faults of the engine. Change a scene's assets only when that helps to show 
 
 Use `--suite water` on `list`, both `capture` calls and `build`. This round uses only the engine checkout. It
 travels from ocean swells into the surf, below the waterline, through rivers and lakes and into a flooding
-boat, a barrel, a cup and rain puddles. At the waterfall keep the original view, vary the spring discharge
+boat, a barrel, a cup and rain puddles. Cross a launch's wake on calm water and in driving rain. At the waterfall keep the original view, vary the spring discharge
 and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
 retreats. Rise above the edge to see what feeds it. Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
 advances 90 seconds of spill for each second on screen. Two SDK journeys follow ice forming on the lake and the change of

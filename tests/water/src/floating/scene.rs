@@ -19,6 +19,8 @@ use thrum_water::{
 };
 use thrum_water_model::{Bed, BodyKind, Map, Stage};
 
+mod crossing;
+
 pub(super) struct Fleet {
     pub(super) stone: Option<Stone>,
     pub(super) previous: Vec<Body>,
@@ -71,6 +73,8 @@ pub enum WakeView {
     Chase,
     /// Follow the craft from 40 metres above the still level.
     Overhead,
+    /// Follow the launch across a second launch's trail on the sea.
+    Crossing,
     /// Watch the lake from two metres above the still level.
     Shore,
     /// Look out across the sea from two metres.
@@ -86,6 +90,7 @@ impl WakeView {
     pub fn named(option: &str) -> Self {
         match option {
             "overhead" => Self::Overhead,
+            "crossing" => Self::Crossing,
             "shore" => Self::Shore,
             "waterline" => Self::Waterline,
             "vista" => Self::Vista,
@@ -268,6 +273,9 @@ fn build_scene(
 ) -> Result<FloatingScene, Box<dyn Error>> {
     let demo = demo.map(|mut demo| {
         demo.stone &= lake;
+        if lake && demo.view == WakeView::Crossing {
+            demo.view = WakeView::Chase;
+        }
         demo
     });
     let map = Arc::new(Mutex::new(if lake {
@@ -328,32 +336,36 @@ fn build_scene(
     let forward = (bodies[0].rotation * DVec3::X).with_y(0.0);
     bodies[0].propulsion = forward * f64::from(speed);
     bodies[0].velocity = bodies[0].propulsion;
-    // The example's prevailing wind runs along X. Leave more clearance
-    // when its drift carries the floats across the course.
-    let moving_clearance = if forward.z.abs() > forward.x.abs() {
-        6.6
+    if demo.is_some_and(|d| d.view == WakeView::Crossing) {
+        bodies.extend(crossing::fleet(bodies[0], level, f64::from(heading)));
     } else {
-        5.0
-    };
-    for id in 1..=8 {
-        let (x, z) = if speed > 0.0 && !lake {
-            if demo.is_some() && id <= 2 {
-                (17.0, if id == 1 { 20.0 } else { -20.0 })
+        // The example's prevailing wind runs along X. Leave more clearance
+        // when its drift carries the floats across the course.
+        let moving_clearance = if forward.z.abs() > forward.x.abs() {
+            6.6
+        } else {
+            5.0
+        };
+        for id in 1..=8 {
+            let (x, z) = if speed > 0.0 && !lake {
+                if demo.is_some() && id <= 2 {
+                    (17.0, if id == 1 { 20.0 } else { -20.0 })
+                } else {
+                    (
+                        f64::from(id - 1) * 5.0 + 2.0,
+                        moving_clearance + f64::from(id % 2),
+                    )
+                }
             } else {
                 (
-                    f64::from(id - 1) * 5.0 + 2.0,
-                    moving_clearance + f64::from(id % 2),
+                    f64::from((id - 1) % 4) * 2.4 - 3.6,
+                    f64::from((id - 1) / 4) * 2.8 + 2.2,
                 )
-            }
-        } else {
-            (
-                f64::from((id - 1) % 4) * 2.4 - 3.6,
-                f64::from((id - 1) / 4) * 2.8 + 2.2,
-            )
-        };
-        let hull = &bodies[0];
-        let p = hull.position + hull.rotation * DVec3::new(x, 0.0, z);
-        bodies.push(Body::new(id, Hull::Float, [p.x, p.z], level, 0.0));
+            };
+            let hull = &bodies[0];
+            let p = hull.position + hull.rotation * DVec3::new(x, 0.0, z);
+            bodies.push(Body::new(id, Hull::Float, [p.x, p.z], level, 0.0));
+        }
     }
     {
         let authored = map.lock().map_err(|_| "floating scene map")?;
@@ -432,6 +444,7 @@ fn build_scene(
             (49.0, 76.0)
         }
         Some(WakeView::Overhead) => (79.0, 269.0),
+        Some(WakeView::Crossing) => (34.0, 76.0),
         Some(WakeView::Shore) if demo.is_some_and(|demo| demo.stone) => (15.0, 23.0),
         Some(WakeView::Shore) => (14.0, 43.0),
         Some(WakeView::Chase) => (23.0, 251.0),
@@ -581,7 +594,15 @@ fn build_scene(
             let axis = craft.rotation * DVec3::X;
             craft.angular.y += 2.5 * axis.cross(course).y * step.as_secs_f64();
         }
-        let first = usize::from(!fleet.craft_present);
+        let first = if fleet.craft_present {
+            0
+        } else {
+            fleet
+                .current
+                .iter()
+                .take_while(|b| matches!(b.hull, Hull::Craft))
+                .count()
+        };
         let active = &mut fleet.current[first..];
         let answers = advance_fleet(
             active,
@@ -832,8 +853,15 @@ fn camera(body: &Body, chase: bool, level: f64, demo: Option<WakeDemo>) -> Camer
             WakeView::Overhead => {
                 return Camera::look_at([190.0, 52.0, 27.5], [184.0, 12.0, 27.0], 65.0);
             }
-            WakeView::Chase | WakeView::Waterline | WakeView::Vista | WakeView::LensCost => {}
+            WakeView::Chase
+            | WakeView::Crossing
+            | WakeView::Waterline
+            | WakeView::Vista
+            | WakeView::LensCost => {}
         }
+    }
+    if demo.is_some_and(|demo| demo.view == WakeView::Crossing) {
+        return crossing::camera(centre, heading);
     }
     if demo.is_some_and(|demo| demo.view == WakeView::LensCost) {
         let eye = centre - 4.0 * heading + 5.0 * DVec3::Y;
