@@ -14,6 +14,7 @@ use thrum_render::{
 use thrum_water_model::{Map, PathPoint};
 
 mod contact;
+mod film;
 pub(super) use contact::{Bends, route};
 
 pub(in crate::falls) const ROWS: usize = 32;
@@ -22,11 +23,10 @@ const TRANSLUCENCY: &str = "waterfall translucency";
 const COLUMNS: usize = 12;
 const SPLASHES_PER_COLUMN: usize = 8;
 const SPLASHES_PER_SEGMENT: usize = COLUMNS * SPLASHES_PER_COLUMN;
-const SPLASHES_PER_HIT: usize = 9;
+const SPLASHES_PER_HIT: u32 = 40;
 const PARCELS: u32 = 256;
 const FLIGHTS_PER_SEGMENT: usize = COLUMNS * super::runoff::FLIGHTS;
-const VERTICES_PER_SEGMENT: usize =
-    6 * (2 * COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT + COLUMNS * SPLASHES_PER_HIT);
+const VERTICES_PER_SEGMENT: usize = 6 * (2 * COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT);
 const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
 
 #[repr(C)]
@@ -52,6 +52,8 @@ pub(crate) struct Sheet {
     group: wgpu::BindGroup,
     pipelines: [thrum_render::runtime::RenderPipeline; 3],
     flights: Vec<Vertex>,
+    film: Vec<Vertex>,
+    strikes: u32,
     vertices: Vec<Vertex>,
     reflectors: Vec<BodyBounds>,
     key: Option<([u64; 2], u32)>,
@@ -82,7 +84,7 @@ fn mesh_bytes(falls: &Falls, limit: u64) -> Result<u64, String> {
     // first contact. One instance covers that entire path.
     let per_segment = COLUMNS
         + if falls.rocks.is_some() {
-            VERTICES_PER_SEGMENT + FLIGHTS_PER_SEGMENT
+            VERTICES_PER_SEGMENT + FLIGHTS_PER_SEGMENT + COLUMNS * super::runoff::STEPS
         } else {
             6 * (COLUMNS * (ROWS + 3) + SPLASHES_PER_SEGMENT)
         };
@@ -181,6 +183,8 @@ impl Sheet {
                 include_str!("pattern.wgsl"),
                 "\n",
                 include_str!("sheet.wgsl"),
+                "\n",
+                include_str!("film.wgsl"),
                 "\n",
                 include_str!("flight.wgsl")
             )
@@ -292,6 +296,8 @@ impl Sheet {
             pipelines,
             vertices: Vec::new(),
             flights: Vec::new(),
+            film: Vec::new(),
+            strikes: 0,
             reflectors: Vec::new(),
             key: None,
             levels: Vec::new(),
@@ -328,15 +334,18 @@ impl Sheet {
             std::mem::swap(&mut self.levels, &mut self.next_levels);
             self.vertices.clear();
             self.flights.clear();
+            self.film.clear();
             self.reflectors.clear();
             for segments in active(falls, map) {
                 let first = self.vertices.len();
                 mesh(
                     &mut self.vertices,
                     &mut self.flights,
+                    &mut self.film,
                     &segments,
                     f64::from(spacing) * 0.001,
                     falls.profile.sheet,
+                    falls.rocks.as_deref(),
                 );
                 let points = self.vertices[first..]
                     .iter()
@@ -352,6 +361,7 @@ impl Sheet {
                     (high + drift).to_array(),
                 ));
             }
+            self.strikes = film::partition(&mut self.film);
             if !self.vertices.is_empty() {
                 let mesh = bytemuck::cast_slice(&self.vertices);
                 queue.write_buffer(&self.mesh, 0, mesh);
@@ -361,6 +371,10 @@ impl Sheet {
                         mesh.len() as u64,
                         bytemuck::cast_slice(&self.flights),
                     );
+                }
+                if !self.film.is_empty() {
+                    let offset = mesh.len() + self.flights.len() * size_of::<Vertex>();
+                    queue.write_buffer(&self.mesh, offset as u64, bytemuck::cast_slice(&self.film));
                 }
             }
             self.key = Some(key);
@@ -410,6 +424,18 @@ impl Sheet {
         pass.set_vertex_buffer(0, self.mesh.slice(..));
         pass.set_pipeline(&self.pipelines[usize::from(translucent)]);
         pass.draw(0..count, 0..1);
+        if translucent && !self.film.is_empty() {
+            let first = (u64::from(count) + self.flights.len() as u64) * size_of::<Vertex>() as u64;
+            pass.set_vertex_buffer(0, self.mesh.slice(first..));
+            pass.set_pipeline(&self.pipelines[2]);
+            let contacts = u32::try_from(self.film.len()).expect("bounded film contacts");
+            if self.strikes > 0 {
+                pass.draw(0..6 * (1 + SPLASHES_PER_HIT), 0..self.strikes);
+            }
+            if self.strikes < contacts {
+                pass.draw(0..6, self.strikes..contacts);
+            }
+        }
         if translucent && !self.flights.is_empty() {
             let first = u64::from(count) * size_of::<Vertex>() as u64;
             pass.set_vertex_buffer(0, self.mesh.slice(first..));
@@ -588,9 +614,11 @@ fn strip(
 fn mesh(
     vertices: &mut Vec<Vertex>,
     flights: &mut Vec<Vertex>,
+    film: &mut Vec<Vertex>,
     segments: &[Segment],
     spacing: f64,
     sheet: thrum_water_model::SheetProfile,
+    rocks: Option<&super::rocks::Rocks>,
 ) {
     let rows = segments
         .iter()
@@ -609,7 +637,15 @@ fn mesh(
         // neighbour is already a trickle. Only local coverage changes.
         let mut top = section(-1.0);
         for fraction in stations() {
-            let bottom = section(fraction);
+            let mut bottom = section(fraction);
+            if fraction > 0.0
+                && fraction < 1.0
+                && let Some(rocks) = rocks
+            {
+                for vertex in &mut bottom {
+                    vertex.shelter(rocks);
+                }
+            }
             stitch(vertices, &top, &bottom);
             top = bottom;
         }
@@ -641,7 +677,7 @@ fn mesh(
                 flights.push(free);
             }
             if let Some(runoff) = path {
-                rock_spray(vertices, vertex, runoff);
+                film::record(film, vertex, width, runoff);
                 for flight in &runoff.flights {
                     flights.push(detached(vertex, width, flight));
                 }
@@ -707,6 +743,9 @@ fn curtain(section: [Vertex; 3]) -> [Vertex; COLUMNS + 1] {
 fn stitch(vertices: &mut Vec<Vertex>, top: &[Vertex; COLUMNS + 1], bottom: &[Vertex; COLUMNS + 1]) {
     for i in 0..COLUMNS {
         let [a, b, c, d] = [top[i], top[i + 1], bottom[i], bottom[i + 1]];
+        if [a, b, c, d].iter().all(|v| v.edge_receiver[3] >= 1.0) {
+            continue;
+        }
         let upper = contact::split(a, b);
         let lower = contact::split(c, d);
         if upper.is_none() && lower.is_none() {
@@ -753,25 +792,6 @@ fn splash(vertices: &mut Vec<Vertex>, foot: &[Vertex; COLUMNS + 1]) {
         vertex.world_time[1] = vertex.edge_receiver[1];
         vertex.discharge[2] = drop as f32;
         vertex.across_fraction[1] = -1.0;
-        spray_quad(vertices, vertex);
-    }
-}
-
-#[expect(clippy::cast_precision_loss, reason = "bounded spray count")]
-fn rock_spray(vertices: &mut Vec<Vertex>, mut vertex: Vertex, path: &super::runoff::Runoff) {
-    let hit = path.spray;
-    let flux = vertex.discharge[0] * vertex.discharge[3];
-    vertex.discharge[3] = flux / hit.velocity.length().max(0.01);
-    vertex.world_time = hit.place.extend(hit.time).to_array();
-    vertex.velocity_along[..3].copy_from_slice(&hit.velocity.to_array());
-    vertex.edge_receiver = path.normal.extend(1.0).to_array();
-    vertex.across_fraction[1] = -1.25;
-    for drop in 0..SPLASHES_PER_HIT {
-        vertex.discharge[2] = if drop == 0 {
-            0.0
-        } else {
-            (drop + COLUMNS) as f32
-        };
         spray_quad(vertices, vertex);
     }
 }

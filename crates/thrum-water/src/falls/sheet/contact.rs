@@ -18,6 +18,28 @@ impl Vertex {
         }
     }
 
+    // A passing fold reaches either side of the still trajectory. Resolve
+    // both clearances when the geometry changes, including near misses
+    // that did not turn the stream. Leave room for the film and the chord
+    // between adjacent stations. Negative air distance carries attenuation
+    // only until the vertex shader. Detached paths never need this slot.
+    pub(super) fn shelter(&mut self, rocks: &Rocks) {
+        if self.edge_receiver[3] >= 1.0 {
+            return;
+        }
+        let [x, _, z, _] = self.across_fraction;
+        let place = Vec3::from_slice(&self.world_time);
+        let reserve = 0.045 + 0.5 * self.discharge[3];
+        let reach = 0.22 + reserve;
+        let axis = Vec3::new(-z, 0.0, x) * reach;
+        for to in [place - axis, place + axis] {
+            if let Some(hit) = rocks.sweep(place, to) {
+                let allowed = (hit.fraction * reach - reserve).max(0.0) / 0.22;
+                self.discharge[2] = self.discharge[2].min(allowed - 1.0);
+            }
+        }
+    }
+
     fn deflect(&mut self, path: &Runoff) {
         let f = self.across_fraction[3];
         // Unresolved folding would push the skin through the support.
@@ -172,5 +194,28 @@ impl Segment {
         result.normal_speed = vertical / COLUMNS as f64;
         result.drop = head / COLUMNS as f64;
         Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn folds_respect_clearance_on_both_sides_of_the_trajectory() {
+        let wall = |z| [[-1.0, -1.0, z], [1.0, -1.0, z], [0.0, 1.0, z]];
+        let limits = |front: f32, back: f32| {
+            let rocks = Rocks::new([wall(front), wall(-back)]).unwrap();
+            let mut vertex = Vertex::zeroed();
+            vertex.across_fraction[0] = 1.0;
+            vertex.discharge[3] = 0.02;
+            vertex.shelter(&rocks);
+            0.22 * (1.0 + vertex.discharge[2])
+        };
+        assert!((limits(0.7, 0.8) - 0.22).abs() < 1e-5);
+        assert!(limits(0.04, 0.22) < 1e-5);
+        assert!((limits(0.17, 0.14) - 0.085).abs() < 1e-5);
+        assert!((limits(0.14, 0.17) - 0.085).abs() < 1e-5);
     }
 }

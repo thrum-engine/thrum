@@ -2,7 +2,7 @@
 //! follow gravity between successive contacts. Store time as well as
 //! distance so that texture, spray and the plunge all see the delay.
 use super::rocks::{Hit, Rocks};
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use thrum_water_model::Plunge;
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
@@ -40,6 +40,7 @@ impl Knot {
 // Macroscopic free flights between contacts. Travel on the surface
 // (including tiny hops over faceted rock) stays a continuous wet film.
 pub(super) const FLIGHTS: usize = 4;
+pub(super) const STEPS: usize = 128;
 pub(super) struct Flight {
     pub start: Knot,
     pub end: Knot,
@@ -48,7 +49,8 @@ pub(super) struct Flight {
 
 pub(super) struct Runoff {
     pub flights: Vec<Flight>,
-    supports: Vec<Vec3>,
+    // XYZ is the contact normal and W the incoming normal speed.
+    supports: Vec<Vec4>,
     path: Vec<Knot>,
     pub first: f32,
     pub spray: Knot,
@@ -90,7 +92,8 @@ impl Runoff {
         let mut lost_head = 0.0;
         // Bound time on a closed shelf. A trapped stream cannot seed
         // waves or a submerged plume in the pool behind the rock.
-        for _ in 0..128 {
+        for _ in 0..STEPS {
+            let incoming = normal.map_or(0.0, |n| (-place.velocity.dot(n)).max(0.0));
             if let Some(n) = normal {
                 Self::flight(&mut flights, start, place, support);
                 support = n;
@@ -102,7 +105,7 @@ impl Runoff {
                 start = place;
             }
             path.push(place);
-            supports.push(normal.unwrap_or(Vec3::ZERO));
+            supports.push(normal.unwrap_or(Vec3::ZERO).extend(incoming));
             let dt = (0.065 / place.velocity.length().max(0.01)).min(1.0 / 30.0);
             let next = place.step(dt);
             let solid = rocks.sweep(place.place, next.place);
@@ -122,7 +125,7 @@ impl Runoff {
         }
         let arrived = place.place.y <= level;
         Self::flight(&mut flights, start, place, support);
-        supports.push(Vec3::ZERO);
+        supports.push(Vec4::ZERO);
         path.push(place);
         Self {
             flights,
@@ -178,17 +181,22 @@ impl Runoff {
             .find(|f| f.start.distance <= distance && distance <= f.end.distance + 1e-5);
         let n = self.supports[index - 1]
             .lerp(self.supports[index], t)
+            .truncate()
             .normalize_or(flight.map_or(self.normal, |leg| leg.normal));
         let air = flight.map_or(0.0, |f| distance - f.start.distance);
         Some((a.between(b, t), n, air))
     }
 
-    pub(super) fn support(&self) -> impl Iterator<Item = Vec3> + '_ {
+    pub(super) fn contacts(&self) -> impl Iterator<Item = (Knot, Vec3, f32)> + '_ {
         self.path
             .iter()
             .zip(&self.supports)
-            .filter(|(_, n)| n.length_squared() > 0.0)
-            .map(|(p, _)| p.place)
+            .filter(|(_, s)| s.truncate().length_squared() > 0.0)
+            .map(|(p, s)| (*p, s.truncate(), s.w))
+    }
+
+    pub(super) fn support(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.contacts().map(|(p, _, _)| p.place)
     }
 
     pub(super) fn arrival(&self, mut free: Plunge) -> Option<Plunge> {
@@ -279,6 +287,29 @@ mod tests {
             assert!(b.time >= a.time && b.distance >= a.distance);
             assert!(b.place.z > 0.42 || b.place.y >= 1.0 - 1e-5);
         }
+    }
+
+    #[test]
+    fn each_struck_shelf_receives_the_jet_at_its_own_normal_speed() {
+        let shelves = shelf(1.0, 0.38).into_iter().chain(shelf(0.52, 1.55));
+        let stream = strike(&Rocks::new(shelves).unwrap());
+        let landings = stream
+            .contacts()
+            .filter(|(_, _, speed)| *speed > 0.82)
+            .collect::<Vec<_>>();
+        let [(first, n1, v1), (next, n2, v2)] = landings.as_slice() else {
+            panic!("expected two strikes, got {landings:?}");
+        };
+        assert!((first.place.y - 1.0 - SKIN).abs() < 1e-5);
+        assert!((next.place.y - 0.52 - SKIN).abs() < 1e-5);
+        assert!(next.place.z > 0.38 && next.place.z < 1.55);
+        assert!(first.time < next.time && n1.y > 0.99 && n2.y > 0.99);
+        assert!(*v1 > 4.3 && (2.9..3.2).contains(v2));
+        for (p, _, _) in stream.contacts() {
+            assert!(p.place.y > 0.99 || (p.place.y - 0.52).abs() < 0.002);
+        }
+        let pool = stream.arrival(free()).expect("leaves both shelves");
+        assert!(pool.time > f64::from(next.time) && pool.place[1] > 1.55);
     }
 
     #[test]

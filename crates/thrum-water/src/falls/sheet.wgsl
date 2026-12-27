@@ -46,11 +46,11 @@ fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: ve
     let rock = across_fraction.y < -1.1;
     // The short dense splash folds back on itself. Smaller droplets
     // retain more of the incident speed above this turbulent layer.
-    let crown = !rock && !mist && discharge.z < 4.0 * FALL_CONTACT_DROPS;
+    let crown = !mist && discharge.z < select(4.0, 1.83, rock) * FALL_CONTACT_DROPS;
     let normal = select(vec3(0.0, 1.0, 0.0), contact.xyz, rock);
     let speed = max(0.01, -dot(velocity_along.xyz, normal));
     let thickness = 1.0 - exp(-64.0 * discharge.w);
-    let entrained = smoothstep(0.50, 5.2, speed) * sqrt(thickness);
+    let entrained = smoothstep(0.50, select(5.2,3.8,rock), speed) * sqrt(thickness);
     let fraction = mix(0.12, select(0.64, 0.36, crown), noise_hash(seed + vec2(7.0))) * (0.50 + 0.50 * entrained);
     // A parcel launched at v lands after 2v/g. Quantise the return
     // period to close the loop without resetting the particle field.
@@ -74,7 +74,10 @@ fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: ve
     var ejection = (outward * mix(0.07, 0.27, kick) + across * (random - 0.5) * 0.31)
         * min(10.0, speed) * select(1.0, 0.52, crown);
     if rock {
-        ejection = 0.52 * jet + speed * (0.32 * normal + 0.23 * outward + (random - 0.5) * across);
+        // A small returning crown follows the tangent. The fast
+        // fraction leaves in a broader fan around the point of impact.
+        let fan = (random - 0.5) * across + (kick - 0.44) * outward;
+        ejection = 0.45 * jet + speed * (0.23 * normal + fan * select(0.96,0.42,crown));
         ejection.y = 0.0;
     }
     let t = phase * lifetime;
@@ -89,7 +92,7 @@ fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: ve
     let corner = vec2(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
     let size = select(mix(0.014, 0.044, random), mix(0.066, 0.18, random) * (0.72 + 0.29 * phase), crown);
     let radius = select(size, mix(0.12, 0.25, random) * (0.74 + phase), mist)
-        * mix(0.25, 1.0, entrained) * select(1.0, 0.57, rock);
+        * mix(0.25, 1.0, entrained) * select(1.0, select(0.86, 0.66, crown), rock);
     let point = centre + radius * (right * corner.x + up * corner.y * select(1.7, 1.05, mist || crown));
     let world = vec4(point, phase);
     let last = spray_offset(max(0.0, t - fall_frame.clock.y), lifetime, ejection, drag);
@@ -125,13 +128,14 @@ fn lip_roll(along: f32, departure: f32, station: f32, depth: f32, axis: vec2f) -
     let birth = sheet_age(fall_frame.clock.x - world_time.w);
     let station = across_fraction.w;
     let last = station - length(velocity_along.xyz) * fall_frame.clock.y / max(0.001, across_fraction.y);
-    let wave = sheet_fold(velocity_along.w, birth, across_fraction.xz) * (1.0 - edge_receiver.w);
+    let free = (1.0 - edge_receiver.w) * (1.0 + min(discharge.z, 0.0));
+    let wave = sheet_fold(velocity_along.w, birth, across_fraction.xz) * free;
     var position = world_time.xyz + fold_weight(station) * wave;
     var motion = (fold_weight(station) - fold_weight(last)) * wave;
     if last < 0.39 {
         let roll = lip_roll(velocity_along.w, birth, station, discharge.w, across_fraction.xz);
-        position += roll * (1.0 - edge_receiver.w);
-        motion += (roll - lip_roll(velocity_along.w, birth, last, discharge.w, across_fraction.xz)) * (1.0 - edge_receiver.w);
+        position += roll * free;
+        motion += (roll - lip_roll(velocity_along.w, birth, last, discharge.w, across_fraction.xz)) * free;
     }
     var receiving_motion = 0.0;
     var receiving_level = edge_receiver.y;
@@ -148,8 +152,8 @@ fn lip_roll(along: f32, departure: f32, station: f32, depth: f32, axis: vec2f) -
         foam = fall_foam(position.xz);
     }
     let world = vec4(position, world_time.w);
-    return SheetVertex(view.view_proj * vec4(world.xyz, 1.0), world, velocity_along, discharge,
-        across_fraction, edge_receiver.x, vec3(receiving_motion, position.y - receiving_level, edge_receiver.z),
+    return SheetVertex(view.view_proj * vec4(world.xyz, 1.0), world, velocity_along,
+        vec4f(discharge.xy, max(discharge.z, 0.0), discharge.w), across_fraction, edge_receiver.x, vec3(receiving_motion, position.y - receiving_level, edge_receiver.z),
         foam, motion, edge_receiver.w);
 }
 
@@ -285,7 +289,10 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     // Hand off to volume parcels as the film leaves its support.
     let attached = 1.0 - smoothstep(0.018, 0.22 + 0.19 * parcel + 0.068 * wave, input.discharge.z);
     let detached = detached_share(ratio, input.world_time.w) * (1.0 - input.on_rock);
-    let coverage = cover * attached * (1.0 - 0.81 * detached);
+    // The projected film takes over at the swept hit. The mesh beyond
+    // it joins unrelated contact points and has no physical surface.
+    let support = 1.0 - smoothstep(0.52, 1.0, input.on_rock);
+    let coverage = cover * attached * (1.0 - 0.81 * detached) * support;
     let core = coverage * density > 0.52 && fraction > -0.71;
     if coverage < 0.008 || (solid && !core) { discard; }
     let width = mix(0.004, mix(0.035, 0.008, input.on_rock), free);
@@ -361,9 +368,15 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
 }
 
 fn sheet_shade(input: SheetVertex, solid: bool) -> FallOutput {
+    let lip = input.velocity_along.w;
+    let footprint = fwidth(vec2(lip, input.world_time.w));
+    if input.across_fraction.y < 0.0 {
+        if solid { discard; }
+        if input.across_fraction.y < -2.5 { return film_shade(input); }
+        return splash_shade(input);
+    }
     let point = input.world_time.xyz;
     let look = normalize(view.camera_xyz_time.xyz - point);
-    let lip = input.velocity_along.w;
     let birth = sheet_age(fall_frame.clock.x - input.world_time.w);
     let down = birth * input.discharge.x;
     let xy = vec2(lip, down) * vec2(2.4, 0.68);
@@ -374,11 +387,6 @@ fn sheet_shade(input: SheetVertex, solid: bool) -> FallOutput {
     let coarse = sheet_noise(xy, span, vec2(2.4), vec2(0.0));
     let fine = sheet_noise(xy, span, vec2(8.7), vec2(0.0));
     let rank = 0.28 * coarse + 0.10 * fine + 0.62 * grouped;
-    let footprint = fwidth(vec2(lip, input.world_time.w));
-    if input.across_fraction.y < 0.0 {
-        if solid { discard; }
-        return splash_shade(input);
-    }
     return curtain_shade(input, solid, look, birth, footprint, rank);
 }
 

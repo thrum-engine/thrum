@@ -284,11 +284,14 @@ pool on the shelf or erode the rock. Use `FallContacts::wet_points` with the sam
 surface film dry on fixed ticks.
 
 The mesh changes when the gauge, receiving level or path spacing changes. A sheet has 12 cells across a segment and at most
-35 along it. Separate paths open a gap. As the sheet thins it transfers coverage to falling drops. The first flight ends at
+35 along it. Two sweeps across each free vertex limit the folds near rock, even when the centre of the stream clears it.
+Separate paths open a gap. As the sheet thins it transfers coverage to falling drops. The first flight ends at
 the swept contact or pool. The four longest flights after contact on each path also shed parcels, sized by the flight's
-discharge and duration. Shorter hops stay in the film. Including spray, the capacity per segment is 3,108 records of 80 bytes
-in free fall and 6,324 with obstacles. A steady fall uploads 32 bytes for time, wind and solar radius each frame. Depth and
-colour use the same departures. All the spray is drawn without particle readback.
+discharge and duration. At the rock, overlapping footprints shade the visible solid at its actual depth. Each strike has
+its own normal speed for spray and its own time for the bubbles draining from the film. The contact step count bounds the
+footprints. Including spray, the capacity per segment is 3,108 records of 80 bytes in free fall and 7,212 with obstacles.
+A steady fall uploads 32 bytes for time, wind and solar radius each frame. Depth and colour use the same departures.
+All the spray is drawn without particle readback.
 
 ### Optics
 

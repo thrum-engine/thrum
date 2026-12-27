@@ -605,7 +605,7 @@ fn selection_game(
         .slider(
             "camera.river",
             "River view",
-            if falls { 0.0..=12.0 } else { 0.0..=18.0 },
+            if falls { 0.0..=13.0 } else { 0.0..=18.0 },
         )
         .step(1.0)
         .add()?;
@@ -791,7 +791,7 @@ fn river_camera(fall: Option<&FallViews>, view: usize, pan: f32, walk: f32) -> C
 }
 
 struct FallViews {
-    cameras: [Camera; 13],
+    cameras: [Camera; 14],
     pool: [f64; 2],
 }
 
@@ -925,6 +925,7 @@ impl FallViews {
                 ),
                 Camera::look_at([183.32, 13.41, -23.42], [184.58, 13.30, -25.97], 50.0),
                 Camera::look_at([176.92, 13.08, -23.02], [175.62, 13.23, -25.84], 54.0),
+                Camera::look_at([182.39, 14.31, -24.86], [185.31, 12.58, -24.4], 38.0),
             ],
             pool: pool.to_array(),
         })

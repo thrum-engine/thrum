@@ -10,6 +10,7 @@
     @location(3) support: vec4f,
     @location(4) end: vec4f,
 ) -> SheetVertex {
+    if support.w < 0.0 { return film_vertex(ix, source, initial, flux, support.xyz); }
     let count = f32(PARCELS);
     let slot = f32(ix / 6u);
     let cycles = max(1.0, round(FALL_LOOP / max(flux.y, 0.001)));
