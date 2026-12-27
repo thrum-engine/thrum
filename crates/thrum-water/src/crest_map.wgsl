@@ -5,12 +5,18 @@
 // its gradient in world metres.
 fn crest_contact(place: vec2<f32>, shape: CrestField) -> vec3<f32> {
     let band = max(6.0, 2.0 * shape.crown.y);
+    if shape.hulls[0].z <= 0. || any(abs(place - shape.anchor_gain.xy) > shape.group.yz + vec2(band)) {
+        return vec3(0.);
+    }
     var contact = vec3(0.0);
     for (var i = 0u; i < 16u; i++) {
         let hull = shape.hulls[i];
         if hull.z <= 0.0 { break; }
         let offset = place - hull.xy;
-        let distance = length(offset);
+        let d2 = dot(offset, offset);
+        let reach = hull.z + band;
+        if d2 >= reach * reach { continue; }
+        let distance = sqrt(d2);
         let x = clamp((distance - hull.z) / band, 0.0, 1.0);
         let weight = 1.0 - x * x * (3.0 - 2.0 * x);
         if weight > contact.x {

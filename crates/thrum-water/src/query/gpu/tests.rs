@@ -43,6 +43,42 @@ mod held_answer {
         )
     }
 
+    #[test]
+    fn only_a_current_floating_post_leaves_discs_on_the_crests() {
+        let mailbox = mailbox();
+        let point = |position, radius| QueryPoint {
+            position,
+            radius,
+            use_tick: 4,
+        };
+        let mut hull = BodyQuery {
+            id: 1,
+            generation: 1,
+            points: vec![point([2., 4.], 0.75)],
+        };
+        let discs = || mailbox.state.lock().expect("query mailbox").hulls.clone();
+        let mut other = hull.clone();
+        other.id = 2;
+        // A refused hull and an older generation do not get through.
+        let mut older = hull.clone();
+        older.generation = 0;
+        older.points[0].radius = 5.;
+        mailbox.post_floating(endpoint(3), vec![other, older, hull.clone()]);
+        assert_eq!(discs(), [([2., 4.], 0.75)]);
+        mailbox.post(endpoint(4), vec![hull.clone()]);
+        assert_eq!(discs(), []);
+        mailbox.post_floating(endpoint(5), vec![hull.clone()]);
+        assert_eq!(discs(), [([2., 4.], 0.75)]);
+        let rewind = SourceTick {
+            timeline: 1,
+            ..endpoint(4)
+        };
+        mailbox.drain(rewind, STEP);
+        assert_eq!(discs(), []);
+        hull.points.push(point([8., 12.], 1.));
+        assert_eq!(hull.hull_disc(), ([5., 8.], 6.));
+    }
+
     fn publish(mailbox: &QueryMailbox, posted: u64, generation: u32, height: f64) {
         let endpoint = endpoint(posted);
         let use_tick = posted + 1;

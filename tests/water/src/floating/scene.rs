@@ -688,7 +688,11 @@ fn build_scene(
             }
             requests.extend(stones.requests(number, dt));
         }
-        world_mailbox.post(endpoint, requests);
+        if interaction.is_none() {
+            world_mailbox.post_floating(endpoint, requests);
+        } else {
+            world_mailbox.post(endpoint, requests);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         drop(answers);
         #[cfg(target_arch = "wasm32")]

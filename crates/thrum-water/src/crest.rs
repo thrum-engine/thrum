@@ -12,7 +12,7 @@ pub(super) struct Crests {
     modes: [[f32; 4]; DIRS],
     anchor_gain: [f32; 4],
     crown: [f32; 4],
-    /// Wave number of the wind band in X and spray exposure in seconds in W.
+    /// Wind wave number, hull bounds about the anchor in YZ, spray exposure in W.
     group: [f32; 4],
     /// XYZ lanes keep the crown clear of each hull. Slot zero's W
     /// carries the minimum spray radius in clip space for this view.
@@ -107,35 +107,64 @@ impl Crests {
         }
     }
 
-    /// Name the hulls whose surroundings the drawn crown lift keeps clear, nearest the
-    /// crest anchor first. The lift is drawn only: the query does not see it, so a hull
-    /// left inside a lifted crest would read as sunk in it.
-    #[expect(clippy::cast_possible_truncation, reason = "hull discs are GPU metres")]
-    pub(super) fn keep_clear(&mut self, bodies: &[crate::interaction::BodyPressure]) {
-        self.hulls = [[0.0; 4]; HULLS];
-        if !self.active() {
+    pub(super) fn from_live(
+        sample: &crate::live_waves::Sample,
+        anchor: [f32; 2],
+        seconds: f64,
+    ) -> Self {
+        Self::new(
+            &sample.long,
+            sample.wind,
+            anchor,
+            seconds,
+            sample.rms,
+            sample.choppiness,
+        )
+    }
+
+    pub(super) fn clear_hulls(
+        &mut self,
+        time: thrum_render::contribution::EffectTime,
+        interaction: Option<&crate::interaction::Mailbox>,
+        query: Option<&crate::query::QueryMailbox>,
+    ) {
+        if self.active() {
+            if let Some(mailbox) = interaction {
+                mailbox.clear_crests(time.tick, self);
+            } else if let Some(mailbox) = query {
+                mailbox.clear_crests(time, self);
+            }
+        }
+    }
+
+    /// Keep a packed list of the sixteen nearest discs. Both pressure
+    /// loads and passive buoyancy samples use this small shader record.
+    pub(super) fn keep_clear(&mut self, place: [f32; 2], radius: f32) {
+        if radius <= 0. || !radius.is_finite() || !place.iter().all(|v| v.is_finite()) {
             return;
         }
-        let anchor = [
-            f64::from(self.anchor_gain[0]),
-            f64::from(self.anchor_gain[1]),
-        ];
-        let reach = |body: &crate::interaction::BodyPressure| {
-            (body.place[0] - anchor[0]).hypot(body.place[1] - anchor[1])
+        let [x, z, ..] = self.anchor_gain;
+        let distance = |p: [f32; 2]| (p[0] - x).powi(2) + (p[1] - z).powi(2);
+        let reach = distance(place);
+        let Some(at) = self
+            .hulls
+            .iter()
+            .position(|h| h[2] == 0. || distance([h[0], h[1]]) > reach)
+        else {
+            return;
         };
-        let mut nearest: Vec<_> = bodies.iter().collect();
-        nearest.sort_by(|a, b| reach(a).total_cmp(&reach(b)));
-        for (slot, body) in self.hulls.iter_mut().zip(nearest) {
-            // The footprint is a Gaussian of the hull's pressure; 2.5 standard
-            // deviations along its longer axis covers the hull at any heading.
-            let radius = 2.5 * body.footprint[0].max(body.footprint[1]);
-            *slot = [
-                body.place[0] as f32,
-                body.place[1] as f32,
-                radius as f32,
-                0.0,
-            ];
+        // The W lane of the first disc stores pixel scale, independently
+        // of how many hulls are present.
+        let pixel = self.hulls[0][3];
+        if self.hulls[at][2] > 0. {
+            self.hulls.copy_within(at..HULLS - 1, at + 1);
         }
+        // The extra extent of an evicted disc is conservative. Rebuilt on
+        // each frame, this lets most vertices skip the entire hull list.
+        self.group[1] = self.group[1].max((place[0] - x).abs() + radius);
+        self.group[2] = self.group[2].max((place[1] - z).abs() + radius);
+        self.hulls[at] = [place[0], place[1], radius, 0.];
+        self.hulls[0][3] = pixel;
     }
 
     pub(super) fn expand_bounds(self, displacement: [f32; 2]) -> [f32; 2] {
@@ -153,6 +182,27 @@ impl Crests {
 #[cfg(test)]
 pub(super) mod tests {
     use super::Crests;
+
+    #[test]
+    fn only_the_nearest_hulls_are_packed_and_all_are_inside_the_early_out() {
+        use bytemuck::Zeroable;
+        let mut shape = Crests::zeroed();
+        shape.anchor_gain = [120., -3., 1., 1.];
+        shape.set_spray_exposure(0.01, 1080);
+        let radius = shape.hulls[0][3];
+        shape.keep_clear([120., -3.], 0.);
+        shape.keep_clear([120., f32::NAN], 4.);
+        for dx in (1_i16..=21).rev() {
+            shape.keep_clear([120. + f32::from(dx), -5.], 2.5);
+        }
+        assert_eq!(shape.hulls[0][3], radius);
+        for ([x, z, r, _], dx) in shape.hulls.into_iter().zip(1_i16..) {
+            assert_eq!(x, 120. + f32::from(dx));
+            assert_eq!([z, r], [-5., 2.5]);
+            assert!((x - 120.).abs() + r <= shape.group[1]);
+            assert!((z + 3.).abs() + r <= shape.group[2]);
+        }
+    }
 
     #[test]
     fn the_wind_band_moves_with_the_waves_and_cannot_fold_or_raise_a_spike() {

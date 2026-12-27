@@ -1726,21 +1726,10 @@ impl SceneContribution for Water {
                         )
                     })
             },
-            |sample| {
-                crest::Crests::new(
-                    &sample.long,
-                    sample.wind,
-                    anchor,
-                    now,
-                    sample.rms,
-                    sample.choppiness,
-                )
-            },
+            |sample| crest::Crests::from_live(sample, anchor, now),
         );
-        if let Some(mailbox) = &self.interaction {
-            self.recorded_crest
-                .keep_clear(&mailbox.bodies_at(frame.time.tick));
-        }
+        self.recorded_crest
+            .clear_hulls(frame.time, self.interaction.as_ref(), self.query.as_ref());
         self.offshore_displacement = self.recorded_crest.expand_bounds(
             live.as_ref()
                 .map_or(self.offshore_base, |sample| sample.displacement),

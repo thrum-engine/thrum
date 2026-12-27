@@ -124,6 +124,28 @@ pub struct BodyQuery {
     pub points: Vec<QueryPoint>,
 }
 
+impl BodyQuery {
+    // All points belong to one physical body when the caller posts
+    // floating hulls. Enclose its station discs about the box centre.
+    fn hull_disc(&self) -> ([f32; 2], f32) {
+        let mut lo = [f32::INFINITY; 2];
+        let mut hi = [f32::NEG_INFINITY; 2];
+        for p in &self.points {
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(p.position[axis]);
+                hi[axis] = hi[axis].max(p.position[axis]);
+            }
+        }
+        let centre = std::array::from_fn(|i| lo[i].midpoint(hi[i]));
+        let radius = self
+            .points
+            .iter()
+            .map(|p| (p.position[0] - centre[0]).hypot(p.position[1] - centre[1]) + p.radius)
+            .fold(0., f32::max);
+        (centre, radius)
+    }
+}
+
 /// Result at the requested tick, before any correction by the receiving game.
 #[derive(Clone, Copy, Debug)]
 pub struct QueryAnswer {
@@ -280,6 +302,7 @@ struct State {
     cut_tap: Weak<Mutex<QueryRecords>>,
     overlay: Option<crate::OverlaySelection>,
     inspected_post: Option<Page>,
+    hulls: Vec<([f32; 2], f32)>,
 }
 
 impl State {
@@ -294,6 +317,7 @@ impl State {
             self.last_post = None;
             self.last_drain = None;
             self.inspected_post = None;
+            self.hulls.clear();
             self.epoch += 1;
             self.world = Some(world);
         }
@@ -500,7 +524,33 @@ impl QueryMailbox {
     /// same tick are immutable once posted. Call after releasing the water map lock.
     /// # Panics
     /// Panics if a thread panicked while mutating the mailbox.
-    pub fn post(&self, endpoint: SourceTick, mut bodies: Vec<BodyQuery>) {
+    pub fn post(&self, endpoint: SourceTick, bodies: Vec<BodyQuery>) {
+        self.enqueue(endpoint, bodies, false);
+    }
+
+    /// Post a complete tick of buoyancy probes, one station group per hull.
+    /// Without an interaction grid these discs keep the drawn crest clear of
+    /// the floating bodies. The samples and forces are the same as [`Self::post`].
+    /// # Panics
+    /// Panics if a thread panicked while mutating the mailbox.
+    pub fn post_floating(&self, endpoint: SourceTick, bodies: Vec<BodyQuery>) {
+        self.enqueue(endpoint, bodies, true);
+    }
+
+    pub(super) fn clear_crests(
+        &self,
+        time: thrum_render::contribution::EffectTime,
+        crests: &mut crate::crest::Crests,
+    ) {
+        let state = self.state.lock().expect("water query mailbox");
+        if state.world == Some((time.epoch, time.timeline)) && state.last_post == Some(time.tick) {
+            for &(centre, radius) in &state.hulls {
+                crests.keep_clear(centre, radius);
+            }
+        }
+    }
+
+    fn enqueue(&self, endpoint: SourceTick, mut bodies: Vec<BodyQuery>, floating: bool) {
         let tick = endpoint.tick;
         let map = self.map.lock().expect("water query map");
         let mut state = self.state.lock().expect("water query mailbox");
@@ -557,6 +607,10 @@ impl QueryMailbox {
             valid && !body.points.is_empty()
         });
         state.stats.refused += refused;
+        state.hulls.clear();
+        if floating {
+            state.hulls.extend(bodies.iter().map(BodyQuery::hull_disc));
+        }
         state.inspected_post = state
             .overlay
             .as_ref()

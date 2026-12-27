@@ -260,18 +260,23 @@ impl Mailbox {
         }
     }
 
-    /// The places and footprints of the bodies posted for the newest tick at or before
-    /// `tick` (or the oldest page kept, when every page is later).
-    /// # Panics
-    /// Panics if another thread poisoned the mailbox.
-    pub(super) fn bodies_at(&self, tick: u64) -> Vec<BodyPressure> {
+    // The footprint is a Gaussian. 2.5 standard deviations along the
+    // longer axis cover a hull at any heading. Read the newest tick
+    // no later than the draw, falling back to the oldest retained page.
+    #[expect(clippy::cast_possible_truncation, reason = "hull discs are GPU metres")]
+    pub(super) fn clear_crests(&self, tick: u64, crests: &mut crate::crest::Crests) {
         let pages = self.pages.lock().expect("water interaction mailbox");
-        pages
+        if let Some((_, page)) = pages
             .bodies
             .range(..=tick)
             .next_back()
             .or_else(|| pages.bodies.first_key_value())
-            .map_or_else(Vec::new, |(_, page)| page.bodies.clone())
+        {
+            for body in &page.bodies {
+                let radius = 2.5 * body.footprint[0].max(body.footprint[1]);
+                crests.keep_clear(body.place.map(|v| v as f32), radius as f32);
+            }
+        }
     }
 
     /// Post a vertical impulse for its named tick. Pending impulses remain

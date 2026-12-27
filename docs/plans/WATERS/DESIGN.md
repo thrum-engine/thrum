@@ -176,6 +176,8 @@ preparation refuses more. Overturning is the breaker section's job.
 **River depth is refined in the pixel** (`map_gpu/river_depth_refine.wgsl`), because a coarse triangle cuts through a steep
 reach. The lens cut calls the same height function, so the views from above and below agree. It
 stops a tenth of a pixel from the place, whatever the lens, because nobody sees less and each step reads every wave again.
+Near the camera both views correct vertex heights before clipping. Shallow triangles keep enough clearance
+to cover the bed, but a refined trough uses the same limited wind and flow gains as the query.
 A pass that writes its own depth is tested against the scene only after it is shaded, so the shader leaves out water behind
 the ground itself.
 
@@ -286,6 +288,8 @@ because it blinks with the crest and leaves nothing behind.
   horizontal squeeze and the test for breaking. The extra height of a drawn crest grows from half the wave
   number times the squared positive elevation. It approaches a ceiling of twice the RMS wave height.
   This is a visual approximation. It fades out around floating bodies so the hull meets the water it samples.
+  The pressure footprints locate the hulls. Without interaction waves, `QueryMailbox::post_floating` uses each
+  body's buoyancy stations for that tick. Ordinary measurements leave the shape of the water alone.
 - The whitecap film and submerged bubbles travel on the same displaced surface. As the clusters thin, blend their
   occupied area before computing the local air density. Blending the two separately brightens the transition.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.
