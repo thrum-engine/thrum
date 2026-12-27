@@ -408,7 +408,10 @@ level instead of being deleted. The governor starts at the preset's value and ne
 - **The governor takes only what a player does not see go.** Each module's `quality()` lists its steps and `shape` caps
   them. The net of light gets coarser cells and a smaller window, and never fewer pictures or depths. How far a shore is
   reflected and how far down the water is clear are not governed, because both change while somebody looks at them. The
-  mirror views go with the scene's other reflections, last of all (`GivesWay` in `thrum-render/src/governor.rs`).
+  mirror views go with the scene's other reflections, last of all (`GivesWay` in `thrum-render/src/governor.rs`). A
+  prepared mirror can lose the second plane and shrink the first to a quarter of the render size on each axis. Keep the
+  first plane. Replacing a whole reflected hillside with sky made the lake flash when a frame ran late. Low still
+  prepares no mirrors, and the explicit view count can still be set to zero.
 
 ### Checks
 

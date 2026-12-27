@@ -95,6 +95,8 @@ fn water_governor_steps_down_and_recovers_without_changing_queries() {
         };
         let mut previous = rig.frame_without_timings(0.01);
         let dense = check_water_history(&rig, true);
+        let initial_plane = rig.report.lock().expect("water report").submitted_mirrors
+            .expect("prepared mirrors").into_iter().flatten().next().expect("visible sea");
         let mut opportunity = 0;
         for (frame, (time, tier, reason)) in [
             (0.05, 1, ChangeReason::Thermal),
@@ -130,6 +132,18 @@ fn water_governor_steps_down_and_recovers_without_changing_queries() {
                         }
                     }
                 }
+            }
+            // The one visible sea plane must survive every change. It can shrink
+            // under pressure, but losing it turns a reflected hillside into sky.
+            let mirrors = rig.report.lock().expect("water report").submitted_mirrors
+                .expect("prepared mirrors");
+            let plane = mirrors.into_iter().flatten().next()
+                .unwrap_or_else(|| panic!("lost the visible reflection at tier {tier}"));
+            assert_eq!(plane.level, initial_plane.level);
+            if governed && tier > 0 {
+                assert!(plane.extent[0] < initial_plane.extent[0]);
+            } else {
+                assert_eq!(plane.extent, initial_plane.extent);
             }
             let indices = check_water_history(&rig, !governed);
             if governed && tier > 0 {

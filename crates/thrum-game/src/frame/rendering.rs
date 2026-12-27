@@ -235,7 +235,7 @@ pub enum GivesWay {
     /// ```
     Particles,
     /// Reflections of what the camera sees: first those in rough surfaces, then all of them. The
-    /// mirror of a lake goes last of all, and the water then shows what the camera sees.
+    /// water gives up a second mirror last and keeps the main one at a smaller size.
     ///
     /// ```
     /// let _dull = thrum::Look::standard().gives_way(&[thrum::GivesWay::Reflections]);

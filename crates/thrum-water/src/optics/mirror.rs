@@ -63,7 +63,10 @@ pub(crate) fn quality() -> QualitySettings {
             value: 2,
             range: 0..=2,
             invalidation: QualityInvalidation::None,
-            governor_steps: Some([2, 1, 0]),
+            // The dominant plane can cover the entire image. Trading it for the
+            // screen trace in one frame swaps off-screen scenery for bright sky.
+            // Keep its coverage and reduce its viewport under load.
+            governor_steps: Some([2, 1, 1]),
         },
         QualityKnob {
             name: "water.mirror_view_extent".into(),
