@@ -621,6 +621,7 @@ thrum-water::it	hollows_gpu::ordinary_map_keeps_its_shader_and_binding_set	works
 thrum-water::it	interaction_gpu::a_half_dry_window_absorbs_an_incoming_packet	workspace
 thrum-water::it	interaction_gpu::a_hitch_puts_pressure_along_the_path	workspace
 thrum-water::it	interaction_gpu::a_shared_frequency_is_emitted_by_its_own_level	workspace
+thrum-water::it	interaction_gpu::a_skipping_stones_ripples_reinforce_and_cancel_in_the_same_water	workspace
 thrum-water::it	interaction_gpu::a_uniform_current_advects_the_ring_and_source_sum_matches_the_beach	workspace
 thrum-water::it	interaction_gpu::admitted_impulses_survive_future_pages_and_discard	workspace
 thrum-water::it	interaction_gpu::barrier_keeps_disconnected_water_at_exact_rest_and_counts_refused_sources	workspace
@@ -1028,6 +1029,7 @@ water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_at_the_window_ce
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_in_the_window_fade	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_outside_the_window	workspace
 water-scene::it	wake_scene_gpu::a_launch_rides_the_crossing_wake	workspace
+water-scene::it	wake_scene_gpu::a_sinking_sphere_raises_a_delayed_column_then_clears_the_air	workspace
 water-scene::it	wake_scene_gpu::float_twenty_metres_off_track_responds_to_the_public_query	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_when_only_one_level_admits_pressure	ignored:workspace, long:water-scene:it::wake_scene_gpu:release

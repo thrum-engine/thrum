@@ -156,10 +156,10 @@ pub(in crate::interaction) struct Schedule {
 }
 
 impl Schedule {
-    pub(in crate::interaction) fn new(carriage: bool) -> Self {
+    pub(in crate::interaction) fn new(carriage: bool, focused: bool) -> Self {
         Self {
-            active: Window::new(carriage),
-            spare: Some(Window::new(carriage)),
+            active: Window::new(carriage, focused),
+            spare: Some(Window::new(carriage, focused)),
             pending: None,
             next: None,
             uniform: false,
@@ -176,7 +176,7 @@ impl Schedule {
     fn spare(&mut self) -> Window {
         self.spare
             .take()
-            .unwrap_or_else(|| Window::new(self.active.carriage.is_some()))
+            .unwrap_or_else(|| Window::new(self.active.carriage.is_some(), self.active.focused))
     }
 
     /// The published layer remains fixed until a complete set's deadline.

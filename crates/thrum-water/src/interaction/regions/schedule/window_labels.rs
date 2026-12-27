@@ -135,7 +135,7 @@ fn passage(rising: bool) {
         hollows: Arc::clone(&hollows),
     };
     let (_, full) = fresh.immediate(Window::default(), &Window::default());
-    let levels = || CELL_METRES.map(|_| Schedule::new(false));
+    let levels = || CELL_METRES.map(|_| Schedule::new(false, false));
     let (mut steps, mut early) = (levels(), levels());
     let mut crossings = CELL_METRES.map(|_| Crossing::default());
     for tick in 0..=600_u32 {
@@ -199,7 +199,7 @@ fn window_labels_constant_sea_never_rewrites_the_layer_after_loading() {
     let map = deep();
     let hollows = Arc::default();
     for level in 0..3 {
-        let mut labels = Schedule::new(false);
+        let mut labels = Schedule::new(false, false);
         for x in [0, 7, 9, 16, 207, 800, 4000] {
             assert_eq!(labels.select(&map, &hollows, level, [x, 0], [1, 0]), x == 0);
             labels.submit();
@@ -251,7 +251,7 @@ fn window_labels_full_river_keeps_the_requested_stage_and_deadline() {
     .unwrap();
     let origin = [-128; 2];
     let hollows = Arc::default();
-    let mut labels = Schedule::new(true);
+    let mut labels = Schedule::new(true, false);
     assert!(labels.select(&map, &hollows, 0, origin, [0; 2]));
     labels.submit();
     map.set_stage(0, 0.2).unwrap();
@@ -262,7 +262,7 @@ fn window_labels_full_river_keeps_the_requested_stage_and_deadline() {
             map: map.clone(),
             hollows: Arc::clone(&hollows),
         }
-        .immediate(Window::new(true), &Window::new(true))
+        .immediate(Window::new(true, false), &Window::new(true, false))
         .0
     };
     let rise = exact(&map);

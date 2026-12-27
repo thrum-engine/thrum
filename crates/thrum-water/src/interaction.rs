@@ -21,6 +21,14 @@ const NEAR: usize = 0;
 const FAR: usize = 1;
 const FINE: usize = 2;
 const CELL_METRES: [f32; 3] = [0.25, 2.0, 0.02];
+
+fn spacing(focused: bool) -> [f32; 3] {
+    let mut metres = CELL_METRES;
+    if focused {
+        metres[NEAR] *= 0.25;
+    }
+    metres
+}
 const FINE_TICKS: u64 = 2;
 const GRAVITY: f32 = 9.81;
 /// Density of the fluid carrying interaction waves, in kilograms per cubic metre.
@@ -96,6 +104,7 @@ pub(crate) struct Kick {
     pub impulse: Impulse,
     couple: Option<[f32; 2]>,
     horizontal: [f64; 2],
+    pub(crate) cavity: f32,
     pub work_j: f64,
 }
 
@@ -105,6 +114,7 @@ impl Kick {
             impulse,
             couple: None,
             horizontal: [0.; 2],
+            cavity: 0.,
             work_j,
         }
     }
@@ -173,19 +183,26 @@ impl Pages {
 pub struct Mailbox {
     limits: Limits,
     fine: bool,
+    focus: Option<[f64; 2]>,
     pages: Arc<Mutex<Pages>>,
 }
 
 impl Mailbox {
-    pub(super) fn new(limits: Limits, fine: bool) -> Self {
+    pub(super) fn new(limits: Limits, fine: bool, focus: Option<[f64; 2]>) -> Self {
         Self {
             limits,
             fine,
+            focus,
             pages: Arc::default(),
         }
     }
 
+    fn spacing(&self) -> [f32; 3] {
+        spacing(self.focus.is_some())
+    }
+
     /// Post the reactions for this tick and optionally name the body the windows follow.
+    /// A fixed [`crate::Profile::ripple_focus`] takes precedence over that body.
     /// # Panics
     /// Panics if another thread poisoned the mailbox.
     pub fn post_bodies(&self, tick: u64, follow: Option<u32>, bodies: Vec<BodyPressure>) {
@@ -279,6 +296,32 @@ impl Mailbox {
     pub fn post_impact(&self, impulse: Impulse, work_j: f64) {
         if work_j.is_finite() && work_j >= 0.0 {
             self.post_kick(Kick::impact(impulse, work_j));
+        }
+    }
+
+    /// Vertical entry of a sphere that entrains an air cavity. Supply the
+    /// solid radius in metres, independent of the footprint over which the
+    /// impulse acts. The cavity must have room to close below the surface.
+    /// Use [`Self::post_impact`] for a wetting entry without an air pocket.
+    /// Nonpositive or nonfinite radii and invalid work reject the entry.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    #[expect(clippy::cast_possible_truncation, reason = "the spray uses GPU metres")]
+    pub fn post_sphere_entry(&self, impulse: Impulse, work_j: f64, radius: f64) {
+        if radius.is_finite() && radius > 0. && work_j.is_finite() && work_j >= 0. {
+            // Reserve the directed tag below -64 for a cavity. A positive
+            // kick here is down into the surface, just as for post_impact.
+            let mut kick = Kick::impact(impulse, work_j);
+            if impulse.vertical > 0. && work_j > 0. {
+                // Use at most a hemisphere of the entrained mass J²/(2E).
+                // Bound the represented opening so the leading drop lands
+                // within the two-second lifetime even at the speed limit.
+                let mass = 0.5 * impulse.vertical / work_j * impulse.vertical;
+                let opening =
+                    (3. * mass / (std::f64::consts::TAU * thrum_water_model::WATER_DENSITY)).cbrt();
+                kick.cavity = radius.min(opening).min(impulse.radius).min(1.8) as f32;
+            }
+            self.post_kick(kick);
         }
     }
 
@@ -418,6 +461,8 @@ pub struct FineEndpoint {
 /// Opt-in diagnostic access to the two committed endpoints.
 #[derive(Clone)]
 pub struct Witness {
+    /// Actual near and far cell widths in metres for these banks.
+    pub cell_metres: [f32; 2],
     /// Previous and current submitted banks.
     pub endpoints: [Endpoint; 2],
     /// Packed row-major `[height, potential]` pairs in GPU memory.
@@ -427,7 +472,7 @@ pub struct Witness {
 impl Witness {
     /// Width and height of each level in cells.
     pub const SIDE: usize = SIDE;
-    /// Metres per cell in each level.
+    /// Default metres per cell. Use [`Self::cell_metres`] for a recorded field.
     pub const CELL_METRES: [f32; 2] = [CELL_METRES[NEAR], CELL_METRES[FAR]];
     /// Metres per cell on the fine level.
     pub const FINE_CELL_METRES: f32 = CELL_METRES[FINE];

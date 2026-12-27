@@ -65,7 +65,8 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
     let blank = SprayVertex(vec4(2.0, 2.0, 0.0, 1.0), vec2(0.0), 0.0, vec3(0.0), 0.0);
     let parcel = foam_stocks.spray[instance];
     let seed = parcel.drift_cover_seed.w;
-    let life = spray_life(seed);
+    let cavity = seed >= 192. && seed < 193. && parcel.drift_cover_seed.x < 0.;
+    let life = select(spray_life(seed), 2., cavity);
     let age = foam_settings.hold.y - parcel.origin_time.w;
     if age < 0.0 || age >= life { return blank; }
     if seed >= BOW_CODE { return bow_sheet(parcel, instance, vertex, blank); }

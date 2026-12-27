@@ -7,7 +7,13 @@
         if paths.bed_depth > 0. && any(beam_spread != vec2(0.)) {
             // The gather already contains the light on the ground. Apply
             // just the change in direct sunlight over the submerged path.
-            let varied = (l.y + beam_spread.y) * (1. - tanh(beam_spread.x * paths.bed_depth));
+            // Parallel rays spreading over two axes cover (1 + D/2)^2
+            // times the original area. Continue the converging side
+            // smoothly through the focus with finite peak irradiance.
+            let dilation = beam_spread.x * paths.bed_depth;
+            let stretch = 1. + 0.5 * max(0., dilation);
+            let flux = 1. / (stretch*stretch) - tanh(min(0., dilation));
+            let varied = (l.y + beam_spread.y) * flux;
             let sky_and_sun = sky_light + incident_beam * l.y;
             bed += bed * (varied - l.y) * incident_beam / max(vec3(0.0001), sky_and_sun);
         }

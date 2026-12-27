@@ -53,5 +53,8 @@ pub(super) fn source(under: bool, transported: bool) -> String {
     } else {
         foam::ImpactSpray::source()
     };
-    medium.to_owned() + &launch + include_str!("../crest_spray.wgsl")
+    medium.to_owned()
+        + &launch
+        + include_str!("../foam/cavity.wgsl")
+        + include_str!("../crest_spray.wgsl")
 }

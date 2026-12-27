@@ -26,15 +26,16 @@ pub(super) fn at(
     point: [f64; 2],
     origins: [[i32; 2]; 3],
     fine: bool,
+    widths: [f32; 3],
     previous: Option<(BodyPressure, f64)>,
 ) -> [f32; 4] {
     if admitted == 0 || source.force == 0.0 {
         return [0.0; 4];
     }
     let dent = if fine {
-        split_dent(source, admitted, point, origins)
+        split_dent(source, admitted, point, origins, widths)
     } else {
-        legacy_dent(source, admitted, point, origins)
+        legacy_dent(source, admitted, point, origins, widths)
     };
     // Transport the asking body's hydrostatic correction with its hull.
     // The footprint and load are held at this endpoint. For a rigidly
@@ -55,11 +56,18 @@ fn legacy_dent(
     admitted: u32,
     point: [f64; 2],
     origins: [[i32; 2]; 3],
+    widths: [f32; 3],
 ) -> [f64; 3] {
     match admitted {
         NEAR_BIT => {
-            let Some(long) = long_band(source, point, origins[NEAR], NEAR, DIVIDER_METRES, true)
-            else {
+            let Some(long) = long_band(
+                source,
+                point,
+                origins[NEAR],
+                widths[NEAR],
+                DIVIDER_METRES,
+                true,
+            ) else {
                 return [0.0; 3];
             };
             // The short band is the Gaussian less its long-band complement
@@ -67,9 +75,15 @@ fn legacy_dent(
             let full = gaussian(source, point);
             std::array::from_fn(|i| full[i] - long[i])
         }
-        FAR_BIT => {
-            long_band(source, point, origins[FAR], FAR, DIVIDER_METRES, false).unwrap_or([0.0; 3])
-        }
+        FAR_BIT => long_band(
+            source,
+            point,
+            origins[FAR],
+            widths[FAR],
+            DIVIDER_METRES,
+            false,
+        )
+        .unwrap_or([0.0; 3]),
         _ => gaussian(source, point),
     }
 }
@@ -79,10 +93,11 @@ fn split_dent(
     admitted: u32,
     point: [f64; 2],
     origins: [[i32; 2]; 3],
+    widths: [f32; 3],
 ) -> [f64; 3] {
     // When all bands cover this point, their shares have the same sum as the original source.
     let covers = |level: usize| {
-        let metres = f64::from(CELL_METRES[level]);
+        let metres = f64::from(widths[level]);
         (0..2).all(|i| {
             let cell = point[i] / metres - f64::from(origins[level][i]);
             (0.0..f64::from(GRID_WIDTH - 1)).contains(&cell)
@@ -92,7 +107,7 @@ fn split_dent(
         return gaussian(source, point);
     }
     let low = |level: usize, divider, dc| {
-        long_band(source, point, origins[level], level, divider, dc).unwrap_or([0.0; 3])
+        long_band(source, point, origins[level], widths[level], divider, dc).unwrap_or([0.0; 3])
     };
     let mut dent = [0.0; 3];
     let mut add = |positive: [f64; 3], negative: [f64; 3]| {
@@ -145,11 +160,11 @@ fn long_band(
     source: BodyPressure,
     point: [f64; 2],
     origin: [i32; 2],
-    level: usize,
+    pitch: f32,
     divider: f64,
     dc: bool,
 ) -> Option<[f64; 3]> {
-    let metres = f64::from(CELL_METRES[level]);
+    let metres = f64::from(pitch);
     let side = f64::from(GRID_WIDTH);
     let span = side * metres;
     let grid = std::array::from_fn::<_, 2, _>(|i| point[i] / metres - f64::from(origin[i]));
@@ -238,7 +253,15 @@ mod tests {
                 let p = [centre[0] + x, centre[1] + z];
                 let speed = [vx - omega * z, vz + omega * x];
                 let levels = NEAR_BIT | FAR_BIT;
-                let [_, sx, sz, rate] = at(body, levels, p, [[0; 2]; 3], false, Some((old, dt)));
+                let [_, sx, sz, rate] = at(
+                    body,
+                    levels,
+                    p,
+                    [[0; 2]; 3],
+                    false,
+                    CELL_METRES,
+                    Some((old, dt)),
+                );
                 let encounter =
                     f64::from(rate) + speed[0] * f64::from(sx) + speed[1] * f64::from(sz);
                 assert!(
@@ -256,7 +279,10 @@ mod tests {
                     )[0]
                 };
                 assert!(((h(1e-6) - h(-1e-6)) * 5e5 - f64::from(rate)).abs() < 1e-6);
-                assert_eq!(at(body, levels, p, [[0; 2]; 3], false, None)[3], 0.0);
+                assert_eq!(
+                    at(body, levels, p, [[0; 2]; 3], false, CELL_METRES, None)[3],
+                    0.0
+                );
             }
         }
     }

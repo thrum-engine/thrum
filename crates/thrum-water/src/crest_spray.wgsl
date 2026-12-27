@@ -187,23 +187,33 @@ fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
     let ring=f32(lane)+uv.x;
     let a=6.2831853*ring/f32(FAN_COUNT);
     let direction=vec2(cos(a),sin(a));
-    let radius=parcel.drift_cover_seed.x;
+    let radius=abs(parcel.drift_cover_seed.x);
     let velocity=impact_velocity(parcel);
     let u=velocity.y;
     let noise=fract(parcel.drift_cover_seed.w);
+    let cavity = parcel.drift_cover_seed.x < 0.;
     let phase=19.0*noise;
     let edge=0.76+0.12*sin(7.0*a+phase)+0.08*cos(13.0*a-1.6*phase)+0.045*sin(27.0*a-2.0*phase);
-    let speed=u*edge;
+    let speed=u*edge*select(1.,0.65,cavity);
     let lift=age*(speed-4.905*age);
     let t=age*u/max(0.01,radius);
-    let span=radius*(0.39+0.38*uv.y+0.29*log(1.0+t))+age*u*uv.y*0.19;
+    var span=radius*(0.39+0.38*uv.y+0.29*log(1.0+t))+age*u*uv.y*0.19;
+    let time = age*sqrt(9.81/radius);
+    if cavity {
+        // The rim expands with the entering body, then rolls back
+        // towards the throat as the cavity closes.
+        let width = radius * (1.-smoothstep(0.82,2.1,time));
+        let base = width * (0.50 + 0.39*min(t,1.3));
+        let lip = width*(0.82+0.26*edge)+speed*age*0.68*max(0.,1.-0.45*time);
+        span = mix(base,lip,uv.y);
+    }
     let y=mix(-0.2*radius,max(-0.1*radius,lift),uv.y);
     // The top edge travels with the stone's impulse, the root with the pool.
     let travel=velocity.xz*(age*uv.y);
     let world=parcel.origin_time.xyz+vec3(span*direction.x+travel.x,y,span*direction.y+travel.y);
     let clip=view.view_proj*vec4(world,1.0);
     let oblique=parcel.drift_cover_seed.w>=193.;
-    let release=select(t,min(t,age*sqrt(9.81/radius)*2.1),oblique);
+    let release=select(select(t,min(t,time*2.1),oblique),time*1.94,cavity);
     let fading=smoothstep(0.0,0.12*radius,lift)*(1.0-smoothstep(0.85,3.8,release));
     // The projected area of this connected sheet already shrinks with
     // the opening. Only the mist needs the population coverage. A strike
@@ -216,18 +226,22 @@ fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
 fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,empty:SprayVertex)->SprayVertex{
     let lane=instance%FAN_COUNT;
     if vertex<6u {return impact_sheet(parcel,lane,vertex,age);}
+    if parcel.drift_cover_seed.x < 0. && vertex >= 18u {
+        return cavity_jet(parcel, lane, vertex, age, empty);
+    }
     // Each fan already spans the circumference. Use four mist plumes,
     // a connected crown, and individual droplets around the full rim.
     if vertex < 12u && lane % (FAN_COUNT / 4u) != 0u {return empty;}
     let velocity=impact_velocity(parcel);
     let u=velocity.y;
-    let r=parcel.drift_cover_seed.x;
+    let r=abs(parcel.drift_cover_seed.x);
     let key=fract(parcel.drift_cover_seed.w);
     let p=fract(vec3(0.618,0.324,0.143)*f32(lane)+key*vec3(3.21,6.17,0.4));
     let theta=6.2831853*(f32(lane)+p.x)/f32(FAN_COUNT);
     let radial=vec2(cos(theta),sin(theta));
     let centre=vertex>=30u;
-    let lift=u*select(0.74+0.74*p.z,0.88+0.47*p.y,centre);
+    let rim=select(0.74+0.74*p.z,0.49+0.53*p.z,parcel.drift_cover_seed.x < 0.);
+    let lift=u*select(rim,0.88+0.47*p.y,centre);
     let start=select(0.0,sqrt(r/9.81),centre);
     if age<start {return empty;}
     let origin=parcel.origin_time.xyz+vec3(radial.x,0.0,radial.y)*r*select(0.54+0.32*p.y,0.08,centre);
@@ -261,7 +275,15 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
         foam_noise(input.local * vec2(4.5, 9.0) + 17.0 * input.seed));
     var cover = 0.76 * input.coverage * broken * silhouette * smoothstep(0.0, 0.17, along);
     var attached = vec3(0.);
-    if input.seed >= 8. {
+    if input.seed == 9. {
+        let arc = vec2(cos(input.local.x),sin(input.local.x));
+        let q = arc*1.7 + input.local.y*vec2(1.43,-0.27);
+        let coarse = foam_noise(q) - 0.5;
+        let small = foam_noise(q*4.7+coarse)-0.5;
+        let air = smoothstep(-0.17,0.28,coarse+0.94*small+0.19/(1.+abs(input.local.y)));
+        attached = vec3(air,coarse,small);
+        cover = input.coverage * (0.21 + 0.56*air);
+    } else if input.seed >= 8. {
         // Trace the fragments to their release time so the tears
         // sweep away from the hull as the connected film breaks up.
         let arc = vec2(input.local.x, spray_seconds() - input.local.y);
@@ -341,7 +363,25 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
         let rim=smoothstep(0.20,0.91,dot(input.local,input.local));
         mist=mix(mist, diffuse*0.49,0.5*rim)+direct*disk*1.15;
     }
-    if input.seed >= 8. && attached.x > 0. {
+    if input.seed == 9. {
+        let v = normalize(view.camera_xyz_time.xyz - input.world);
+        let face = cross(world_dx, world_dy);
+        let plane = face * inverseSqrt(max(1.e-24, dot(face, face)));
+        let facet = select(-plane, plane, dot(plane,v) > 0.);
+        let radial = vec2(cos(input.local.x),sin(input.local.x));
+        let theta = select(-radial,radial,dot(radial,facet.xz)>0.);
+        let slope = vec3(theta.x*length(facet.xz),facet.y,theta.y*length(facet.xz));
+        let n = normalize(mix(slope, facet, 0.24) + 0.72*vec3(attached.y, attached.z, -attached.y));
+        let ray = reflect(-v,n);
+        let sky = environment_sky_radiance(normalize(vec3(ray.x,max(0.01,ray.y),ray.z)));
+        let foam = (environment_diffuse(n) + direct * max(0., dot(n,sun))) * froth(1.);
+        let tint = vec3(0.56,0.71,0.69)*diffuse;
+        let f = water_fresnel(abs(dot(n,v)));
+        let highlight = pow(max(0., dot(ray,sun)),80.);
+        let reflected = f * (sky + direct * highlight * 35.);
+        mist = reflected + (1.-f)*mix(tint,foam,attached.x);
+    }
+    if input.seed == 8. && attached.x > 0. {
         let v = normalize(view.camera_xyz_time.xyz - input.world);
         let face = cross(world_dx, world_dy);
         let sheet = face * inverseSqrt(max(1e-24, dot(face, face)));

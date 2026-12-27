@@ -88,11 +88,11 @@ impl Endpoint {
         clippy::cast_precision_loss,
         reason = "enclose the wake shader's rounded f32 origin and extent"
     )]
-    fn overlaps_live_window(self, [low, high]: [[f64; 2]; 2]) -> bool {
+    fn overlaps_live_window(self, [low, high]: [[f64; 2]; 2], widths: [f32; 3]) -> bool {
         self.live
             .into_iter()
             .zip(self.origins)
-            .zip(CELL_METRES)
+            .zip(widths)
             .any(|((live, origin), metres)| {
                 if !live {
                     return false;
@@ -594,6 +594,7 @@ impl Interaction {
                 cache: None,
             })
         });
+        let focused = mailbox.focus.is_some();
         Self {
             mailbox,
             endpoints,
@@ -613,7 +614,7 @@ impl Interaction {
             committed: None,
             recorded: None,
             transform_bytes,
-            windows: std::array::from_fn(|_| Schedule::new(varying_current)),
+            windows: std::array::from_fn(|_| Schedule::new(varying_current, focused)),
             wet_hollows: std::sync::Arc::default(),
             committed_activity: Default::default(),
             recorded_activity: Default::default(),
@@ -698,11 +699,15 @@ impl Interaction {
             .range(first..=time.tick)
             .rev()
             .find_map(|(_, page)| page.impulses.first());
-        let named =
-            page.and_then(|page| page.bodies.iter().find(|body| Some(body.id) == page.follow));
+        let named = page
+            .filter(|_| mailbox.focus.is_none())
+            .and_then(|page| page.bodies.iter().find(|body| Some(body.id) == page.follow));
+        let widths = mailbox.spacing();
         let mut origin = self.committed.map_or([0.0; 2], |old| old.follow);
         let mut direction = self.committed.map_or([0.0; 2], |old| old.direction);
-        if let Some(body) = named {
+        if let Some(at) = mailbox.focus {
+            origin = at;
+        } else if let Some(body) = named {
             if !reset {
                 let delta = [body.place[0] - origin[0], body.place[1] - origin[1]];
                 let distance = delta[0].hypot(delta[1]);
@@ -724,7 +729,7 @@ impl Interaction {
         } else {
             [0; 2]
         };
-        let mut origins = CELL_METRES.map(|metres| {
+        let mut origins = widths.map(|metres| {
             std::array::from_fn(|axis| {
                 let anchor = (origin[axis] / f64::from(metres)).clamp(-1.0e8, 1.0e8);
                 (anchor - direction[axis] * (SIDE as f64 / 8.0)).floor() as i32
@@ -850,7 +855,7 @@ impl Interaction {
                     let motion = if named.is_some() {
                         self.committed.map_or([0; 2], |old| {
                             std::array::from_fn(|axis| {
-                                ((origin[axis] - old.follow[axis]) / f64::from(CELL_METRES[level]))
+                                ((origin[axis] - old.follow[axis]) / f64::from(widths[level]))
                                     .clamp(-64.0, 64.0)
                                     .round() as i32
                             })
@@ -881,7 +886,7 @@ impl Interaction {
                         );
                     }
                 }
-                let metres = CELL_METRES[level];
+                let metres = widths[level];
                 let local = |world: [f64; 2]| {
                     std::array::from_fn(|axis| {
                         (world[axis] / f64::from(metres) - f64::from(origins[level][axis])) as f32
@@ -1210,7 +1215,7 @@ impl Interaction {
             frame
                 .endpoint
                 .into_iter()
-                .any(|end| end.overlaps_live_window(rest))
+                .any(|end| end.overlaps_live_window(rest, self.mailbox.spacing()))
         })
     }
 
@@ -1256,6 +1261,7 @@ impl Interaction {
             point.map(f64::from),
             endpoint.origins,
             self.mailbox.fine,
+            self.mailbox.spacing(),
             prior,
         )
     }
@@ -1335,14 +1341,16 @@ impl Interaction {
     }
 
     pub(crate) fn witness(&self) -> Option<Witness> {
+        let metres = self.mailbox.spacing();
         self.committed.map(|frame| Witness {
+            cell_metres: [metres[NEAR], metres[FAR]],
             buffer: self.endpoints.clone(),
             endpoints: std::array::from_fn(|i| {
                 let endpoint = frame.endpoint[i];
                 super::Endpoint {
                     tick: endpoint.tick,
                     origins: std::array::from_fn(|level| {
-                        endpoint.origins[level].map(|cell| cell as f32 * CELL_METRES[level])
+                        endpoint.origins[level].map(|cell| cell as f32 * metres[level])
                     }),
                     offsets: std::array::from_fn(|level| {
                         Self::level_base(endpoint.bank, level) as usize
@@ -1390,7 +1398,7 @@ impl Interaction {
         }
         SampleSettings {
             origins: std::array::from_fn(|i| {
-                let metres = CELL_METRES[i % 2];
+                let metres = self.mailbox.spacing()[i % 2];
                 let [x, z] = endpoint[i / 2].origins[i % 2];
                 [x as f32 * metres, z as f32 * metres, metres, 0.0]
             }),

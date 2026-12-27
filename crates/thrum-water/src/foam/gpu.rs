@@ -823,7 +823,13 @@ impl Foam {
                 && (used > 0
                     || page.0 == time.tick && page.1.iter().any(|b| b.hull.drag_power > 0.0));
             if active_contact && let Some(f) = &mut self.recorded {
-                f.spray_until = seconds + 1.1;
+                let cavity = settings.release[..used].iter().any(|r| r[1] < -64.);
+                let duration = if cavity {
+                    f64::from(impact_spray::CAVITY_LIFE)
+                } else {
+                    1.1
+                };
+                f.spray_until = f.spray_until.max(seconds + duration);
             }
         }
         self.contact_work = if active_contact {

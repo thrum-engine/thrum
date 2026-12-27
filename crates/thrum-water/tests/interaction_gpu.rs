@@ -30,6 +30,69 @@ fn impact(tick: u64, id: u64, x: f64, vertical: f64) -> Impulse {
 }
 
 #[test]
+fn a_skipping_stones_ripples_reinforce_and_cancel_in_the_same_water() {
+    // Two successive contacts, representative of a 16 cm diameter
+    // skipping stone. Move the camera between independent replays.
+    let Some(mut f) = Fixture::with_focus(
+        terrain(|_| -1.0),
+        Some(Limits::default()),
+        None,
+        false,
+        Some([3., 0.]),
+    ) else {
+        return;
+    };
+    let mut run = |which: u64| {
+        f.timeline(which);
+        f.move_camera(if which == 1 { -8. } else { 14. });
+        f.draw(0);
+        for (tick, x, p, id) in [(1, 2.1, 4.7, 1), (21, 3.98, 3.24, 2)] {
+            if which & id != 0 {
+                f.mailbox().post_impulse(Impulse {
+                    radius: 0.08,
+                    ..impact(tick, id, x, p)
+                });
+            }
+        }
+        for tick in (2..=158).step_by(2) {
+            f.draw(tick);
+        }
+        let field = f.read();
+        let pitch = field.endpoint.cell_metres[0];
+        let bank = field.endpoint.endpoints[1];
+        assert_eq!(pitch, 0.0625);
+        assert_eq!(bank.origins[0], [-5., -8.]);
+        (-30_i16..=30)
+            .flat_map(|z| {
+                (-24_i16..=24).map(move |x| [3. + pitch * f32::from(x), pitch * f32::from(z)])
+            })
+            .map(|p| field.height(p))
+            .collect::<Vec<_>>()
+    };
+    let a = run(1);
+    let b = run(2);
+    let total = run(3);
+    let mut worst = 0_f32;
+    let mut crest = 0_f32;
+    let mut null = 0_f32;
+    for ((x, y), z) in a.into_iter().zip(b).zip(total) {
+        worst = worst.max((x + y - z).abs());
+        if x > 0. && y > 0. {
+            crest = crest.max(z - x.max(y));
+        }
+        if x * y < 0. {
+            null = null.max(x.abs().min(y.abs()) - z.abs());
+        }
+    }
+    println!("overlap, metres: gain={crest}, cancellation={null}, residual={worst}");
+    assert!(
+        crest > 0.0002 && null > 0.0002,
+        "gain {crest}, cancellation {null}"
+    );
+    assert!(worst < 0.00001, "superposition error {worst}");
+}
+
+#[test]
 fn moving_pressure_answers_from_its_submitted_endpoints() {
     let Some(mut fixture) = Fixture::new(terrain(|_| -4.0), Limits::default()) else {
         return;

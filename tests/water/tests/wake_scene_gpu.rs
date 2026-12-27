@@ -74,6 +74,62 @@ fn a_launch_rides_the_crossing_wake() {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
+    let Some(gpu) = thrum_test_support::gpu("cavity collapse", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    let name = "wake_scene_gpu::a_sinking_sphere_raises_a_delayed_column_then_clears_the_air";
+    support::island::with_cooked_island(name, || {
+        let scene = build_wake(
+            Wind::Calm,
+            true,
+            0.0,
+            0.0,
+            WakeDemo {
+                view: water_scene::floating::WakeView::Shore,
+                stone: true,
+                ..WakeDemo::default()
+            },
+        )
+        .expect("vertical drop");
+        let mut host = support::Fixture::from_game(&gpu, [480, 270], scene.game, scene.report);
+        host.parameters(r#"{"stone.view":1}"#);
+        host.frame_without_timings(0.);
+        let mut current = 0;
+        let mut picture = |to: u32| {
+            while current < to {
+                current = (current + 4).min(to);
+                host.frame_without_timings(f64::from(current) * 0.016_666_667);
+            }
+            host.image()
+        };
+        // A row near the jet axis should change in a connected column
+        // well clear of the surface. The rim alone only leaves sparse
+        // drops this high at pinch-off. All must fall away again.
+        let rim = picture(72);
+        let raised = picture(98);
+        let draining = picture(181);
+        let clear = picture(205);
+        let column = |frame: &[u8]| {
+            (68_usize..148)
+                .filter(|&y| {
+                    (218..262)
+                        .filter(|x| {
+                            let i = 4 * (480 * y + x);
+                            frame[i + 1].abs_diff(clear[i + 1]) > 18
+                        })
+                        .count() >= 3
+                })
+                .count()
+        };
+        let [early, peak, late] = [rim, raised, draining].each_ref().map(|pixels| column(pixels));
+        eprintln!("occupied rows before, during and after the jet {early} {peak} {late}");
+        assert!(peak > 40 && early * 2 < peak && late * 4 < peak);
+    });
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 #[ignore = "long: `./dev long-tests` runs it on main, from .config/long-tests.txt"]
 fn moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity() {
     let Some(test_gpu) = thrum_test_support::gpu(

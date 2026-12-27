@@ -144,6 +144,7 @@ fn water_optical_paths(
 
     var edge_depth = depth;
     var straight = empty_hit();
+    let allow_ground_overlap = hollow_surface || is_basin(body_slot);
     if SEE_THROUGH_WATER && (mask & (GATHER_SHALLOW | GATHER_BODY_MASK)) != 0u {
         let sample = gather_at(optics_uv(pixel));
         // Contact is measured on the incident pixel, including a hull.
@@ -156,7 +157,7 @@ fn water_optical_paths(
             let path = sample.distance - surface_distance;
             if path >= -0.0001 {
                 edge_depth = min(edge_depth, max(0.0, path));
-                if path > 0.0 && (hollow_surface || !registered_source(sample)) { straight = sample; }
+                if path > 0.0 && (allow_ground_overlap || !registered_source(sample)) { straight = sample; }
             }
         }
     }
@@ -170,7 +171,45 @@ fn water_optical_paths(
         && depth < optics.extinction_sight.w {
         if straight.distance > 0.0 {
             through=straight;
-            if !dry_ice_low && (!low_trace || low_gale_fade > 0.0) {
+            if is_basin(body_slot) && !dry_ice_low && depth > 0. {
+                // In a basin a shallow floor can lie within the padded
+                // bounds of a grounded body. Seek the floor on the same
+                // Snell ray as the submerged part of the body.
+                let at = world + refracted_ray*column_length;
+                let local = reflection_bed(at.xz);
+                let distance = (world.y - local) / max(0.08, -refracted_ray.y);
+                let floor_point = world + refracted_ray * clamp(distance, 0.25*column_length, 2.*column_length);
+                let incident_uv = optics_uv(pixel);
+                let delta = optics_project(floor_point).xy - incident_uv;
+                // Ease the last half of the travel towards the image edge.
+                // Clamping there would stretch a shadow into a stripe.
+                let room = select(incident_uv, vec2(1.) - incident_uv, delta > vec2(0.));
+                let span = abs(delta) / max(room, vec2(1.e-6));
+                let edge = max(0., 1. - 0.5 / max(0.5, max(span.x, span.y)));
+                let uv = incident_uv + delta * (1. - edge*edge);
+                var candidate = gather_at(uv);
+                // The separate body ray missed. Do not copy the incident
+                // silhouette back onto the ground. Recover a neighbouring
+                // sample of the floor just outside that silhouette.
+                var bits = mask & GATHER_BODY_MASK & ~(falls | optics.trace_budget.w);
+                while bits != 0u && candidate.distance > 0. {
+                    let j = firstTrailingBit(bits);
+                    bits &= bits - 1u;
+                    let region = optics.sources[j];
+                    if all(candidate.pixel >= region.xy) && all(candidate.pixel < region.zw)
+                        && in_box(candidate.point, optics.bodies[j])
+                        && candidate.point.y > reflection_bed(candidate.point.xz) + 0.012 {
+                        let right = candidate.pixel.x*2u > region.x + region.z;
+                        let x = select(f32(region.x) - 2., f32(region.z) + 2., right);
+                        candidate = gather_at(vec2(x * view_aux.viewport_inv_viewport.z, uv.y));
+                        break;
+                    }
+                }
+                if candidate.distance > 0. && candidate.point.y <= world.y + 0.005 {
+                    moved = candidate;
+                    moved.edge = 1.;
+                }
+            } else if !dry_ice_low && (!low_trace || low_gale_fade > 0.0) {
                 // Keep the gathered perspective as the reference for a plane.
                 // Move the lookup by the change of the intersection of two
                 // Snell rays with the local bottom. A normal tilted to +X
@@ -191,7 +230,7 @@ fn water_optical_paths(
                 let uv=optics_project(straight.point + vec3(shift.x,0.,shift.y)).xy;
                 let candidate=gather_at(uv);
                 if candidate.distance>surface_distance && candidate.point.y<=world.y+0.005 &&
-                    (hollow_surface || !registered_source(candidate)) {
+                    (allow_ground_overlap || !registered_source(candidate)) {
                     moved=candidate;
                     // The displacement at the bottom may land on the side
                     // of a post much nearer the surface. Project the same
@@ -204,7 +243,7 @@ fn water_optical_paths(
                         let end=straight.point+vec3(shift.x,0.,shift.y);
                         let retry=gather_at(optics_project(world+(end-world)*(y/d)).xy);
                         if retry.distance>surface_distance && retry.point.y<=world.y+0.005
-                            && (hollow_surface || !registered_source(retry)) {
+                            && (allow_ground_overlap || !registered_source(retry)) {
                             let error=abs(retry.point.y-candidate.point.y);
                             let support=1.-smoothstep(0.25,0.75,error/gap);
                             if y<d {

@@ -7,6 +7,7 @@ use thrum_render::{binding, contribution::EffectTime, runtime::DeviceSite};
 use thrum_water_model::Map;
 
 const LIFE: f32 = 1.08;
+pub(super) const CAVITY_LIFE: f32 = 2.;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -82,7 +83,13 @@ impl Bank {
                             hit.radius as f32,
                             momentum,
                             kick.work_j.min(f64::from(f32::MAX)) as f32,
-                            if sweep > 0. { sweep } else { phase },
+                            if kick.cavity > 0. {
+                                -kick.cavity
+                            } else if sweep > 0. {
+                                sweep
+                            } else {
+                                phase
+                            },
                         ],
                     },
                 );
@@ -100,7 +107,12 @@ impl Bank {
     }
 
     fn push(&mut self, tick: u64, contact: Contact) {
-        if self.count < IMPACT_LIMIT && contact.position_age[3] < LIFE {
+        let life = if contact.load[3] < 0. {
+            CAVITY_LIFE
+        } else {
+            LIFE
+        };
+        if self.count < IMPACT_LIMIT && contact.position_age[3] < life {
             self.ticks[self.count] = tick;
             self.data.contacts[self.count] = contact;
             self.count += 1;

@@ -166,7 +166,10 @@
             let transmitted = sqrt(1. - eta*eta * dot(l.xz,l.xz));
             let angular = 0.5 * (1. + 1. / (transmitted * transmitted));
             let divergence = (1. - eta*l.y/transmitted) * angular * wake_lap;
-            let path = 1. / max(0.055, column_loss(max(0.1, v.y)).y);
+            // The mean scattering point lies at half depth in clear
+            // water, approaching one extinction length as depth grows.
+            let path = min(0.5 * max(0., input.world.y - row.bed),
+                           1. / max(0.055, column_loss(max(0.1, v.y)).y));
             let projected = max(0., l.y - dot(wake_slope, l.xz));
             beam_spread = vec2(divergence, projected - l.y);
             incident = sky_light + incident_beam * projected * (1. - tanh(divergence * path));

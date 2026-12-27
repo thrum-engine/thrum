@@ -301,6 +301,7 @@ fn build_scene(
         let mut limits = Limits::default();
         limits.bodies = demo.body_capacity.unwrap_or(limits.bodies);
         profile.interaction = Some(limits);
+        profile.ripple_focus = demo.stone.then_some(super::stone::FOCUS);
     }
     let fallback = fallback(&spectrum, profile.waves.choppiness)?;
     let whitewater = demo.is_some_and(|demo| demo.whitewater != WhitewaterDemo::Off);
@@ -430,6 +431,20 @@ fn build_scene(
         .filter(|d| d.stone)
         .map(|_| controls.toggle("stone.drop", "Drop another stone", false))
         .transpose()?;
+    let stone_view = demo
+        .filter(|d| d.stone)
+        .map(|_| {
+            controls
+                .slider(
+                    "stone.view",
+                    "Bank / drop / crossings / overhead / submerged",
+                    0.0..=4.0,
+                )
+                .default(0.)
+                .step(1.)
+                .add()
+        })
+        .transpose()?;
     let heading_control = demo
         .map(|_| {
             controls
@@ -488,7 +503,7 @@ fn build_scene(
                 .add()
         })
         .transpose()?;
-    let camera_angles = Arc::new(Mutex::new([0.0_f32, 0.0, 40.0]));
+    let camera_angles = Arc::new(Mutex::new([0.0_f32, 0.0, 40.0, 0.0]));
     let presented_angles = Arc::clone(&camera_angles);
     let speed_value = Arc::new(Mutex::new((speed, 0.0)));
     let current_speed = Arc::clone(&speed_value);
@@ -534,6 +549,7 @@ fn build_scene(
             controls.get(optics_height),
             controls.get(optics_pan),
             vista_height.map_or(40.0, |height| controls.get(height)),
+            stone_view.map_or(0.0, |id| controls.get(id)),
         ];
         sky.sun_elevation_degrees = controls.get(sun);
         sky.sun_azimuth_degrees = azimuth;
@@ -555,7 +571,16 @@ fn build_scene(
             .rotation
             .slerp(body.rotation, f64::from(alpha));
         let mut camera = camera(&body, view_choice.load(Ordering::Relaxed), level, demo);
-        let [height, pan, vista] = *presented_angles.lock().expect("optics angles");
+        let [height, pan, vista, stone] = *presented_angles.lock().expect("optics angles");
+        if stone > 3.5 {
+            camera = Camera::look_at([184.3, 11.6, 30.0], [184., 11.77, 28.], 71.);
+        } else if stone > 2.5 {
+            camera = Camera::look_at([184.5, 23.0, 29.0], [184.5, 12.0, 28.56], 38.);
+        } else if stone > 1.5 {
+            camera = Camera::look_at([185.6, 15.2, 36.8], [184.5, 12.0, 28.56], 40.);
+        } else if stone > 0.5 {
+            camera = Camera::look_at([184.35, 12.88, 31.4], [184., 12.64, 28.], 51.);
+        }
         if vista < 40.0 {
             camera.position[1] += vista - 40.0;
             camera.target[1] += (vista - 40.0) * 0.3;
@@ -651,7 +676,11 @@ fn build_scene(
             );
             if let Some(input) = &interaction {
                 for hit in impacts {
-                    input.post_oblique_impact(hit.impulse, hit.work, [hit.along, 0.]);
+                    if let Some(radius) = hit.cavity {
+                        input.post_sphere_entry(hit.impulse, hit.work, radius);
+                    } else {
+                        input.post_oblique_impact(hit.impulse, hit.work, [hit.along, 0.]);
+                    }
                 }
             }
             requests.extend(stones.requests(number, dt));

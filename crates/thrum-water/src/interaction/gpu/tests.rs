@@ -4,7 +4,7 @@ use thrum_test_support::{record, records};
 #[test]
 fn the_spray_tag_transmits_bearing_and_partitions_the_same_momentum() {
     use crate::interaction::{Limits, Mailbox};
-    let mailbox = Mailbox::new(Limits::default(), false);
+    let mailbox = Mailbox::new(Limits::default(), false, None);
     let impulse = thrum_water_model::Impulse {
         id: 0,
         tick: 1,

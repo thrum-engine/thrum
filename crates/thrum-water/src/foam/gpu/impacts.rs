@@ -42,8 +42,11 @@ impl Impacts {
             let (momentum, sweep) = kick.spray();
             self.hits[self.len] = Strike {
                 shape: [x, z, hit.radius as f32, momentum],
-                // Negative values carry a directed launch in the salt lane.
-                salt: if sweep > 0. {
+                // A directed burst uses (-64, 0). Below that, store
+                // the solid radius for a vertical air cavity.
+                salt: if kick.cavity > 0. {
+                    -64. - kick.cavity
+                } else if sweep > 0. {
                     -sweep
                 } else {
                     (hit.id & 65535) as f32

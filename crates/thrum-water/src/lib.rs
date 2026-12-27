@@ -116,6 +116,10 @@ pub struct Profile {
     pub interaction: Option<interaction::Limits>,
     /// Give sub-metre source waves their own 2 cm interaction level. Requires interaction waves.
     pub fine_interaction: bool,
+    /// Pin the interaction windows to this world x/z in metres. The near
+    /// window covers 16 m at 6.25 cm instead of following a body or the
+    /// latest impulse across 64 m. Useful for a fixed group of ripples.
+    pub ripple_focus: Option<[f64; 2]>,
     /// Maximum renewal period of carried detail in a current. None selects four seconds.
     pub carriage_period: Option<std::time::Duration>,
     /// Draw view-local falling rain streaks from the committed rain interval and shelter.
@@ -611,7 +615,11 @@ impl Water {
         {
             return Err(WaterError::InvalidCarriagePeriod);
         }
-        if (profile.fine_interaction && profile.interaction.is_none())
+        if ((profile.fine_interaction || profile.ripple_focus.is_some())
+            && profile.interaction.is_none())
+            || profile
+                .ripple_focus
+                .is_some_and(|p| !p.into_iter().all(f64::is_finite))
             || profile.interaction.is_some_and(|limits| {
                 limits.bodies > 64 || limits.impulses > 64 || !(1..=16).contains(&limits.solves)
             })
@@ -805,9 +813,9 @@ impl Water {
             projection: CausticProjection::default(),
             carried: None,
             query,
-            interaction: profile
-                .interaction
-                .map(|limits| interaction::Mailbox::new(limits, profile.fine_interaction)),
+            interaction: profile.interaction.map(|limits| {
+                interaction::Mailbox::new(limits, profile.fine_interaction, profile.ripple_focus)
+            }),
             interaction_tap: None,
             foam: None,
             impact_wind: None,

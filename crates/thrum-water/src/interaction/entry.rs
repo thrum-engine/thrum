@@ -177,12 +177,11 @@ impl Entry {
                 radius,
                 vertical,
             };
-            self.history.emit(impulse, direction, dt);
+            self.history
+                .emit(impulse, direction, dt, to.spacing()[super::NEAR]);
             to.post_kick(Kick {
-                impulse,
                 couple: Some(direction.as_vec2().to_array()),
-                horizontal: [0.; 2],
-                work_j: 0.0,
+                ..Kick::impact(impulse, 0.)
             });
             track.energy = 0.;
             track.number += 1;
@@ -229,7 +228,7 @@ mod tests {
         let (_, starboard) = bow.flux(1.);
         assert!(port > starboard);
         let mut entry = Entry::new(0);
-        let to = Mailbox::new(Limits::default(), false);
+        let to = Mailbox::new(Limits::default(), false, None);
         for tick in 1..=60 {
             for _ in 0..2 {
                 entry.post(&to, tick, 1. / 60., c, [0.; 2]);
@@ -257,7 +256,7 @@ mod tests {
     fn entry_follows_the_current_and_forgets_unspent_work_after_a_gap() {
         let mut entry = Entry::new(3);
         let c = contact();
-        let to = Mailbox::new(Limits::default(), false);
+        let to = Mailbox::new(Limits::default(), false, None);
         for tick in 1..=60 {
             entry.post(&to, tick, 1. / 60., c, [6., 0.]);
         }

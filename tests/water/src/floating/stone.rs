@@ -4,6 +4,7 @@ use glam::DVec3;
 use thrum_water::query::{BodyAnswers, BodyQuery, QueryPoint};
 use thrum_water_model::{GRAVITY, Impulse, Surface, WATER_DENSITY};
 const COLUMN: [f64; 2] = [184.0, 28.0];
+pub(super) const FOCUS: [f64; 2] = [COLUMN[0] + 0.5, COLUMN[1] + 0.5];
 const ID: u32 = 9;
 const DENSITY: f64 = 2700.0;
 const MASS: f64 = 1250.0 / GRAVITY;
@@ -19,6 +20,7 @@ pub(super) struct Strike {
     pub(super) impulse: Impulse,
     pub(super) work: f64,
     pub(super) along: f64,
+    pub(super) cavity: Option<f64>,
 }
 
 pub(super) struct Stones {
@@ -262,10 +264,13 @@ impl Stone {
                         place: [entry, self.z],
                         tick,
                         vertical: mass * (speed - normal),
-                        radius: if self.flat { PEBBLE.x } else { 0.58 },
+                        radius: self.radii().x,
                     },
                     work,
                     along,
+                    cavity: (!self.flat
+                        && bed.is_none_or(|floor| surface_y - floor > 2. * Self::radius()))
+                    .then(Self::radius),
                 });
             }
         }
@@ -404,7 +409,9 @@ mod tests {
                     impulse: impact,
                     work,
                     along,
+                    cavity,
                 } = hit;
+                assert_eq!(cavity, Some(Stone::radius()));
                 assert_eq!(along, 0.);
                 let entrained =
                     2. * std::f64::consts::PI * Stone::radius().powi(3) * WATER_DENSITY / 3.;
@@ -450,7 +457,9 @@ mod tests {
                     impulse: impact,
                     work,
                     along,
+                    cavity,
                 } = hit;
+                assert_eq!(cavity, None);
                 assert!(along > 0.);
                 assert!(work.is_finite() && work > 0.0);
                 hits.push(impact);

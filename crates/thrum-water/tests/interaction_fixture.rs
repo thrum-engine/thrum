@@ -287,6 +287,16 @@ impl Fixture {
         foam: Option<(Spectrum, [f32; 2])>,
         fine_interaction: bool,
     ) -> Option<Self> {
+        Self::with_focus(map, limits, foam, fine_interaction, None)
+    }
+
+    pub(super) fn with_focus(
+        map: Map,
+        limits: Option<Limits>,
+        foam: Option<(Spectrum, [f32; 2])>,
+        fine_interaction: bool,
+        ripple_focus: Option<[f64; 2]>,
+    ) -> Option<Self> {
         let device_slot = INTERACTION_DEVICE
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -338,6 +348,7 @@ impl Fixture {
         let profile = thrum_water::Profile {
             interaction: limits,
             fine_interaction,
+            ripple_focus,
             query: limits.map(|_| QueryLimits {
                 points: 16,
                 max_age: 32,
@@ -465,7 +476,7 @@ impl Fixture {
     pub(super) fn seed_near(&self, state: impl Fn(f64, f64) -> [f32; 2]) {
         let witness = self.tap.latest().expect("seed a submitted calm bank");
         let endpoint = witness.endpoints[1];
-        let spacing = f64::from(Witness::CELL_METRES[0]);
+        let spacing = f64::from(witness.cell_metres[0]);
         let [x, z] = endpoint.origins[0].map(f64::from);
         let points: Vec<_> = (0..Witness::SIDE.pow(2))
             .map(|i| {
@@ -664,7 +675,7 @@ impl Field {
             .map(|level| {
                 sample(
                     endpoint.origins[level],
-                    Witness::CELL_METRES[level],
+                    self.endpoint.cell_metres[level],
                     self.level(level),
                 )
             })

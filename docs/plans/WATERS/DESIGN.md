@@ -233,7 +233,10 @@ pattern forgets what the boat did, and a decal lifts nothing.
 
 - **Two windows of 256² cells follow the body the game names** in `post_bodies`, or else the latest impulse. They are near
   at 0.25 m and far at 2 m. `Profile::fine_interaction` adds a third at 2 cm. Each window owns its own wavelengths, split at
-  12 m and 1 m. Windows that shared wavelengths were badly wrong.
+  12 m and 1 m. Windows that shared wavelengths were badly wrong. For a small, fixed play area set
+  `Profile::ripple_focus` to a world point. This pins the windows and spends the same near cells on a 16 m square
+  at 6.25 cm. The far spacing stays at 2 m. All entries use the same height and potential, so successive strikes
+  reinforce and cancel as their rings cross. `Witness::cell_metres` gives the actual spacing.
 - **Each stretch of connected water is solved apart** (`interaction/regions.rs`). One transform over the whole window sent
   waves through a sand bar.
 - **Depth is a ladder of solves blended cell by cell**: 0.25–8 m near, 1–128 m far, 5–320 mm fine. The deepest rung stands
@@ -262,6 +265,11 @@ because it blinks with the crest and leaves nothing behind.
   For a glancing strike, `post_oblique_impact` takes the lost horizontal momentum too. The ratio of horizontal
   to total impulse splits the available launch speed between forward spray and lift. The foot of the crown
   stays at the point of entry as the rim travels with the spray.
+- Use `post_sphere_entry` for a sphere that takes air below the surface with room for the cavity to close.
+  A wetting entry without a pocket uses `post_impact`. Supply the solid radius separately from the pressure width.
+  The rim rolls in as the cavity closes. Its time scale is the square root of radius over gravity.
+  The delayed Worthington jet uses the same spray budget. Each successive ring leaves more slowly and narrows
+  as it stretches. The jet is a model of the free surface at entry, with no simulation of compressed air.
 - A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
   from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
   fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.

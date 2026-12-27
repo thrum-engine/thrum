@@ -43,6 +43,7 @@ struct Wet {
 
 #[derive(Default)]
 pub(super) struct Window {
+    focused: bool,
     key: Option<([i32; 2], [u64; 2])>,
     wet: WaterSamples,
     stack: Vec<usize>,
@@ -108,8 +109,9 @@ impl RegionActivity {
 }
 
 impl Window {
-    pub(super) fn new(varying_current: bool) -> Self {
+    pub(super) fn new(varying_current: bool, focused: bool) -> Self {
         Self {
+            focused,
             carriage: varying_current.then(currents::Carriage::default),
             ..Self::default()
         }
@@ -130,7 +132,7 @@ impl Window {
         previous: Option<([i32; 2], WaterSamples)>,
         budget: &mut Budget,
     ) {
-        let metres = super::CELL_METRES[level];
+        let metres = super::spacing(self.focused)[level];
         let revision = map.query_revision();
         let joins = if self.carriage.is_some() {
             joins::Join::prepared(map)

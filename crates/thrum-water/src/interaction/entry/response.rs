@@ -2,7 +2,7 @@
 //! Integrate the prescribed source history at a point in unbounded deep
 //! water. No evolving surface or dependency on the presentation cadence.
 use super::{DENSITY, Impulse};
-use crate::interaction::{CELL_METRES, GRAVITY, NEAR};
+use crate::interaction::GRAVITY;
 use glam::DVec2;
 use std::{collections::VecDeque, f64::consts::TAU, sync::LazyLock};
 
@@ -110,11 +110,11 @@ impl History {
         });
     }
 
-    pub(super) fn emit(&mut self, impulse: Impulse, direction: DVec2, dt: f64) {
+    pub(super) fn emit(&mut self, impulse: Impulse, direction: DVec2, dt: f64, pitch: f32) {
         // Match the near grid's tent variance. The pair spans two source
         // radii even after filtering. The solver splits a kick equally
         // before and after the step, so use its time centroid here.
-        let width = (impulse.radius.powi(2) + f64::from(CELL_METRES[NEAR]).powi(2) / 6.).sqrt();
+        let width = (impulse.radius.powi(2) + f64::from(pitch).powi(2) / 6.).sqrt();
         let frequency = (f64::from(GRAVITY) / width).sqrt();
         let mass = TAU * f64::from(DENSITY) * width.powi(3);
         if self.0.len() == CAPACITY {
@@ -162,7 +162,7 @@ mod tests {
             vertical: 1.,
         };
         let dt = 1. / 60.;
-        h.emit(impulse, DVec2::X, dt);
+        h.emit(impulse, DVec2::X, dt, 0.25);
         assert!(h.height([0.25, 0.]) < 0.);
         for _ in 0..15 {
             h.advance(dt, [2., 0.]);
