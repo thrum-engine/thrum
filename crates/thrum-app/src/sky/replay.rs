@@ -3,7 +3,7 @@
 use std::{
     error::Error,
     fs::File,
-    io::Write,
+    io::{BufRead, Write},
     path::Path,
     time::{Duration, Instant},
 };
@@ -76,6 +76,18 @@ fn record(
     // The passage starts with no history, so it does not depend on how many pictures were drawn
     // while the content loaded.
     scene.invalidate_history();
+    if let Some(rate) = plan.get("measure_hz") {
+        let rate = rate
+            .as_u64()
+            .filter(|n| (1..=1000).contains(n))
+            .ok_or("invalid measurement rate")?;
+        scene.set_timing_requested(true);
+        let result = measure(&mut scene, &plan, edits, rate);
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            return Err(error.into());
+        }
+        return result;
+    }
     scene.enable_capture(1)?;
     let mut raw = File::create(directory.join("passage.rgba"))?;
     let mut frames = Vec::with_capacity(edits.len());
@@ -110,5 +122,80 @@ fn record(
             "look":scene.host().resolved_look().to_string(),
             "reconstructor":format!("{:?}", scene.host().resolved_reconstructor())}),
     )?;
+    Ok(())
+}
+
+// The same input track with the image tap off. Answer the paired timing
+// exchange so two builds can take turns at identical simulation times.
+fn measure(
+    scene: &mut Offscreen<SkyGame>,
+    plan: &Value,
+    edits: &[Value],
+    rate: u64,
+) -> Result<(), Box<dyn Error>> {
+    let mut next = None;
+    for line in std::io::stdin().lock().lines() {
+        let request: Value = serde_json::from_str(&line?)?;
+        let reply = if let Some(prepare) = request.get("prepare") {
+            if next.is_some()
+                || prepare["output"] != plan["extent"]
+                || prepare["walk"] != plan["passage"]
+                || prepare["scale_percent"] != 100
+            {
+                return Err("wrong replay, scale or extent".into());
+            }
+            next = Some(0);
+            json!({"prepared":{"frames":edits.len(), "settings":{
+                "look":scene.host().resolved_look().to_string(),
+                "rate":rate.to_string(),"route":plan["route"]}}})
+        } else if let Some(index) = request.get("draw").and_then(Value::as_u64) {
+            if next != Some(index) {
+                return Err("nonconsecutive frame".into());
+            }
+            let edit = edits.get(usize::try_from(index)?).ok_or("frame past end")?;
+            if index != 0 && !edit.as_object().ok_or("expected panel edits")?.is_empty() {
+                scene.parameters(&edit.to_string())?;
+            }
+            // Use the scene's exact tick interval, including at a non-integral
+            // number of ticks per picture. Never skip a simulation step.
+            let now = Duration::from_nanos(index * 60 * 16_666_667 / rate);
+            if !scene.step_at(now)?.submitted {
+                return Err(format!("missed submission at frame {index}").into());
+            }
+            let frames = scene.finish_frames()?;
+            let [frame] = frames.as_slice() else {
+                return Err("expected one completion".into());
+            };
+            let gpu = frame
+                .gpu_pass_ns
+                .as_ref()
+                .filter(|gpu| {
+                    !frame.timing_fault
+                        && gpu
+                            .frame()
+                            .is_some_and(|id| id.submission_order == frame.submission_order)
+                })
+                .ok_or("missing or misaligned GPU time")?;
+            let span = gpu.timed_pass_span_nanoseconds().ok_or("no frame span")?;
+            let passes: serde_json::Map<_, _> = gpu
+                .passes()
+                .iter()
+                .zip(gpu.pass_endpoints())
+                .map(|(pass, at)| (pass.name.to_string(), json!([at.begin, at.end])))
+                .collect();
+            next = Some(index + 1);
+            json!({"finished":{"frame":index, "pose":[frame.tick,frame.presentation_alpha],
+                "output":plan["extent"],"drawn":frame.render_extent,
+                "gpu_ms":span/1e6,"cpu_ms":frame.wall.as_secs_f64()*1000.,
+                "tick_ms":frame.tick_cpu.as_secs_f64()*1000., "passes":passes}})
+        } else if request == "stop" {
+            break;
+        } else {
+            return Err("expected prepare, draw or stop".into());
+        };
+        let mut output = std::io::stdout().lock();
+        writeln!(output, "paired-timing {reply}")?;
+        output.flush()?;
+    }
     Ok(())
 }

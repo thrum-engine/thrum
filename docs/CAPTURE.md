@@ -162,6 +162,29 @@ season. The rain yard speeds up storage only, and the valley accelerates the wea
 before ranking the five most disruptive defects. Keep the same camera tracks, quality and resolution for
 the next comparison.
 
+#### Water frame budget
+
+Time the same 21 journeys without film or pixel readback. The first path keeps release programs for paired
+comparisons, the second keeps timings. Use a fresh first path when the code changes. Build before asking
+for the device.
+
+```sh
+python3 scripts/water_rates.py tmp/water/base .evidence/WATER/01/cost --build-only
+python3 scripts/device_lock.py gpu -- python3 scripts/water_rates.py tmp/water/base .evidence/WATER/01/cost --hz 30
+```
+
+Default to 1920 × 1080, the water scene's high preset and the SDK valley's standard look. Keep every
+submission, including the first after the assets arrive. Compare the CPU time to submit with the GPU
+timestamp span, using the slower of the two as the throughput estimate. The two can overlap in play.
+For each frame take the median of three visits to the same moment, then check the 95th percentile and
+the slowest rolling second in **every** journey. The report keeps peaks and over-budget counts too.
+One visit with `--repeats 1` is diagnostic only. This estimates offscreen Metal work. It does not measure
+display swaps, Chrome or time to load. After a pass raise `--hz` by ten for the next round with a new output path.
+
+To check a gain use `--only turn --before tmp/water/base` on a new build with the same inputs.
+This runs [paired timing](PAIRED-TIMING.md) including its noise control. A whole-battery run can show where
+time goes, but separate runs on a shared machine cannot establish a speedup.
+
 ## Weather passages
 
 A passage is a named stretch of weather in the water scene that plays the same way each time. See one live with

@@ -34,12 +34,20 @@ fn picture(
     offscreen: &mut Offscreen<Hosted>,
     index: u64,
     rate: u64,
-    mut done: impl FnMut(&FrameSample),
+    done: impl FnMut(&FrameSample),
 ) -> Result<u64, Failure> {
     let now = Duration::from_nanos(index * 1_000_000_000 / (2 * rate));
+    picture_at(offscreen, now, done)
+}
+
+fn picture_at(
+    offscreen: &mut Offscreen<Hosted>,
+    now: Duration,
+    mut done: impl FnMut(&FrameSample),
+) -> Result<u64, Failure> {
     let report = offscreen.step_at(now)?;
     if !report.submitted {
-        return Err(format!("picture {index} did not submit: {report:?}").into());
+        return Err(format!("picture at {now:?} did not submit: {report:?}").into());
     }
     let started = Instant::now();
     while offscreen.pending_frames() != 0 {
@@ -157,8 +165,9 @@ pub(super) fn take_turns(hosted: Hosted) -> Result<(), Failure> {
         let reply = if let Some(prepare) = request.get("prepare") {
             let hosted = hosted.take().ok_or("prepared twice")?;
             open_turns(hosted, prepare).map(|(turns, settings)| {
+                let frames = turns.replay.map_or(2 * TICKS, |(_, frames)| frames);
                 stage = Some(turns);
-                serde_json::json!({"prepared": {"frames": 2 * TICKS, "settings": settings}})
+                serde_json::json!({"prepared": {"frames": frames, "settings": settings}})
             })
         } else if let Some(frame) = request.get("draw").and_then(serde_json::Value::as_u64) {
             stage
@@ -179,6 +188,8 @@ pub(super) fn take_turns(hosted: Hosted) -> Result<(), Failure> {
 }
 
 struct Turns {
+    // A fixed camera track starts on the same first tick as a captured game.
+    replay: Option<(u64, u64)>,
     offscreen: Offscreen<Hosted>,
     rate: u64,
     output: [u32; 2],
@@ -235,9 +246,22 @@ fn open_turns(
     if scale != RenderScale::Native {
         offscreen.host_mut().set_render_scale(scale)?;
     }
-    for index in 1..=2 * WARM {
-        picture(&mut offscreen, index, rate, |_| ())?;
-    }
+    let replay = if let Some(hz) = prepare.get("measure_hz") {
+        let rate = hz
+            .as_u64()
+            .filter(|n| (1..=1000).contains(n))
+            .ok_or("invalid measurement rate")?;
+        let frames = prepare["frames"]
+            .as_u64()
+            .filter(|n| (1..=21601).contains(n))
+            .ok_or("invalid frame count")?;
+        Some((rate, frames))
+    } else {
+        for index in 1..=2 * WARM {
+            picture(&mut offscreen, index, rate, |_| ())?;
+        }
+        None
+    };
     #[cfg_attr(
         not(feature = "dev"),
         expect(unused_mut, reason = "only a development build edits shaders")
@@ -249,6 +273,7 @@ fn open_turns(
     }
     Ok((
         Turns {
+            replay,
             offscreen,
             rate,
             output,
@@ -339,10 +364,16 @@ impl Turns {
 
     fn draw(&mut self, frame: u64) -> Result<serde_json::Value, Failure> {
         let mut drawn = None;
-        let index = 2 * WARM + 1 + frame;
-        picture(&mut self.offscreen, index, self.rate, |sample| {
-            drawn = Some(sample.clone());
-        })?;
+        let done = |sample: &FrameSample| drawn = Some(sample.clone());
+        if let Some((hz, count)) = self.replay {
+            if frame >= count {
+                return Err("frame past end".into());
+            }
+            let now = Duration::from_nanos(16_666_667 + frame * 60 * 16_666_667 / hz);
+            picture_at(&mut self.offscreen, now, done)?;
+        } else {
+            picture(&mut self.offscreen, 2 * WARM + 1 + frame, self.rate, done)?;
+        }
         let sample = drawn.ok_or("the picture did not complete")?;
         let gpu = sample
             .gpu_pass_ns
