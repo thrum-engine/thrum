@@ -340,20 +340,70 @@ fn ign(p: vec2<f32>) -> f32 {
 struct VeilSample {
     base_scatter: vec3<f32>,
     alpha: f32,
-    shaft_scatter: vec3<f32>,
-    shaft_depth: f32,
+    shaft_stored: vec3<f32>,
+}
+
+fn upsample_depth_weight(d_full: f32, d_half: f32) -> f32 {
+    let sky_f = d_full > 400.0;
+    let sky_h = d_half > 400.0;
+    if sky_f != sky_h { return 0.0; }
+    if sky_f { return 1.0; }
+    let rel = abs(d_full - d_half) / max(min(d_full, d_half), 1.0);
+    return 1.0 - smoothstep(0.08, 0.25, rel);
+}
+
+// 4-tap depth-aware bilateral upsample from the blurred half-resolution shaft buffer.
+// Sky/geometry separation and a physically-bounded nearest-depth fallback keep thin pine twigs
+// and rocky silhouettes razor-crisp with zero halo bleed.
+fn sample_shaft_upsample(pixel_xy: vec2<f32>, full_depth_key: f32) -> vec3<f32> {
+    let full_dim = max(vec2<u32>(view_aux.viewport_inv_viewport.xy), vec2(1u));
+    let half_dim = min((full_dim + vec2(1u)) >> vec2(1u), textureDimensions(shaft_blur));
+    let max_hp = vec2<i32>(half_dim) - vec2<i32>(1, 1);
+    let hc = pixel_xy * 0.5 - vec2(0.5, 0.5);
+    let h0 = vec2<i32>(floor(hc));
+    let f = clamp(hc - vec2<f32>(h0), vec2(0.0), vec2(1.0));
+    let p00 = clamp(h0 + vec2(0, 0), vec2(0, 0), max_hp);
+    let p10 = clamp(h0 + vec2(1, 0), vec2(0, 0), max_hp);
+    let p01 = clamp(h0 + vec2(0, 1), vec2(0, 0), max_hp);
+    let p11 = clamp(h0 + vec2(1, 1), vec2(0, 0), max_hp);
+    let s00 = textureLoad(shaft_blur, p00, 0);
+    let s10 = textureLoad(shaft_blur, p10, 0);
+    let s01 = textureLoad(shaft_blur, p01, 0);
+    let s11 = textureLoad(shaft_blur, p11, 0);
+
+    let w00 = (1.0 - f.x) * (1.0 - f.y) * upsample_depth_weight(full_depth_key, s00.a);
+    let w10 = f.x * (1.0 - f.y) * upsample_depth_weight(full_depth_key, s10.a);
+    let w01 = (1.0 - f.x) * f.y * upsample_depth_weight(full_depth_key, s01.a);
+    let w11 = f.x * f.y * upsample_depth_weight(full_depth_key, s11.a);
+    let wsum = w00 + w10 + w01 + w11;
+    if wsum > 1e-4 {
+        return (s00.rgb * w00 + s10.rgb * w10 + s01.rgb * w01 + s11.rgb * w11) / wsum;
+    }
+    var best_s = s00;
+    var best_err = abs(full_depth_key - s00.a);
+    let e10 = abs(full_depth_key - s10.a);
+    if e10 < best_err { best_err = e10; best_s = s10; }
+    let e01 = abs(full_depth_key - s01.a);
+    if e01 < best_err { best_err = e01; best_s = s01; }
+    let e11 = abs(full_depth_key - s11.a);
+    if e11 < best_err { best_s = s11; }
+    let scale = select(
+        clamp(full_depth_key / max(best_s.a, 1.0), 0.0, 1.0),
+        clamp(full_depth_key / 115.4, 0.0, 1.0),
+        (best_s.a > 400.0) && (full_depth_key <= 400.0),
+    );
+    return best_s.rgb * scale;
 }
 
 // Fullscreen volumetric atmosphere pass:
-// 1. Height-stratified, wind-drifted volumetric fog/mist with shadow-cascade Sun shafts when sunlit,
-//    and a fast 2-step analytic mist integral when overcast or at dusk/night.
+// 1. Height-stratified, wind-drifted volumetric fog/mist with 2-step analytic ambient & transmittance
+//    paired with the blurred half-resolution bilateral-upsampled Sun shafts when sunlit.
 // 2. Smooth, shelter-aware height-stratified amber dust/sandstorm veil.
 // 3. Shelter-aware rain & blizzard distance curtains.
 // 4. Tier-scaled equi-angular volumetric spotlight/lantern raymarch with roof isolation & HDR shoulder.
 // 5. Localized intra-cloud sheet-lightning glow centered on the bolt origin and modulated by smooth noise.
 fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
     let eye = view.camera_xyz_time.xyz;
-    let sun_irr = sun_irradiance(eye + vec3(0.0, 3.0, 0.0));
     let uv = pixel.xy * view_aux.viewport_inv_viewport.zw;
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let raw_depth = textureLoad(scene_depth, vec2<i32>(pixel.xy), 0);
@@ -365,23 +415,10 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
     let way = ray / max(length(ray), 1e-4);
 
     var scatter_sum = vec3(0.0);
-    var shaft_scatter = vec3(0.0);
-    var shaft_depth = 0.0;
+    var shaft_stored = vec3(0.0);
     var trans = 1.0;
 
-    // 2x2 ordered Bayer phase paired with per-quad Interleaved Gradient Noise + Golden-Ratio temporal
-    // stratification: each 2x2 hardware quad samples 4 strictly stratified sub-slices per slice step,
-    // which `drop_fragment` recombines via a depth-aware bilateral 2x2 quad filter in uniform flow.
     let frame_idx = u32(falls.air.z * 60.0) & 63u;
-    let qx = i32(pixel.x) & 1;
-    let qy = i32(pixel.y) & 1;
-    let bayer_2x2 = select(
-        select(0.0, 0.50, qx == 1),
-        select(0.75, 0.25, qx == 1),
-        qy == 1,
-    );
-    let quad_ign = fract(ign(floor(pixel.xy * 0.5)) + f32(frame_idx) * 0.61803399);
-    let shaft_dither = bayer_2x2 + 0.25 * quad_ign;
     let lamp_dither = fract(ign(pixel.xy) + f32(frame_idx) * 0.61803399);
     let detail = falls.snow_laps.w;
 
@@ -400,14 +437,13 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
     let night_scale = mix(1.0, 0.24, night);
     let night_tint = mix(vec3(1.0), vec3(0.68, 0.78, 1.0), night);
 
-    // A. Volumetric ground fog / valley mist: shadow-cascade Sun shafts when sunlit & clear of heavy storm decks,
-    //    and a fast 2-step height-stratified analytic mist integral for overcast storms, blizzards, and dusk/night fog.
+    // A. Volumetric ground fog / valley mist: fast 2-step height-stratified analytic mist integral
+    //    (zero per-pixel shadow fetches), plus depth-aware bilateral upsample of the blurred
+    //    half-resolution volumetric Sun shaft buffer when sunlit & clear of heavy storm decks.
     if fog_density > 0.005 {
         let sun_dir = light.direction_to_light.xyz;
         let sun_up = smoothstep(-0.02, 0.08, sun_dir.y);
         let shafts_possible = (sun_up > 0.04) && ((falls.goes.w + falls.snow_goes.w) < 0.55);
-        // Horizon-continuous sky march depth reaches 115.4 m (matching fixed quadratic slice extent)
-        // along ridge tree lines and tapers cleanly higher in the sky.
         let mist_top = fog_base + eff_scale_h * 2.4;
         let sky_depth = clamp(max(mist_top - eye.y, 24.0) / max(way.y, 0.14), 24.0, 115.4);
         let march_max = select(min(far, 115.4), sky_depth, is_sky);
@@ -422,138 +458,40 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
         }
 
         let roll_t = falls.air.z * 0.28;
-        if shafts_possible {
-            shaft_depth = march_max;
-            // With 4-phase 2x2 stratified quad reconstruction each step delivers 4x effective shadow
-            // resolution (36 / 44 / 48 / 64 stratified samples across Low / Med / High / Ultra).
-            var steps = 9u;
-            if detail == 1u {
-                steps = 11u;
-            } else if detail == 2u {
-                steps = 12u;
-            } else if detail >= 3u {
-                steps = 16u;
-            }
-
-            let cos_sun = dot(way, sun_dir);
-            let shaft_active = smoothstep(0.05, 0.20, fog_density) * sun_up;
-            let phase_sun = 0.14 / (4.0 * HALF_TURN)
-                + 0.64 * hg_phase(cos_sun, 0.72)
-                + 0.22 * hg_phase(cos_sun, 0.38);
-            let low_sun = 1.0 - smoothstep(0.10, 0.42, sun_dir.y);
-            let shaft_tint = mix(vec3(1.06, 0.99, 0.90), vec3(1.26, 0.94, 0.60), low_sun);
-            let shaft_gain = mix(1.30, 2.45, shaft_active);
-            let cloud_mid = late_cloud(eye + way * min(march_max * 0.5, 40.0));
-            let sun_base = sun_irr * (cloud_mid * phase_sun * shaft_gain) * shaft_tint;
-
-            // Fixed camera-space quadratic-clustered slice planes decouple slice depths from scene
-            // geometry so curved pine cones never show contour banding, pack half the slices within
-            // 0.4..29 m, and early-terminate cleanly at `march_max`. Every slice — including the
-            // clipped surface-boundary slice — uses 4-phase 2x2 stratified Bayer+IGN jitter staying
-            // clear of exact surface depth `seg_end`, paired with a C0-continuous lagged 3-slice
-            // tent filter (0.24, 0.52, 0.24 = zero extra shadow fetches) and uniform 2x2 quad
-            // depth-aware reconstruction so god rays stay silky smooth with zero grain or wedges.
-            let jitter = mix(0.02, 0.96, shaft_dither);
-            let inv_steps = 1.0 / f32(steps);
-            var has_cur = false;
-            var prev_vis = 0.0;
-            var cur_vis = 0.0;
-            var cur_step_t = 1.0;
-            var cur_base_in = vec3(0.0);
-            for (var i = 0u; i < steps; i++) {
-                let s0 = f32(i) * inv_steps;
-                let s1 = f32(i + 1u) * inv_steps;
-                let t0 = 0.4 + 115.0 * s0 * s0;
-                if t0 >= march_max { break; }
-                let t1 = 0.4 + 115.0 * s1 * s1;
-                let seg_end = min(t1, march_max);
-                let dt = seg_end - t0;
-                if dt <= 0.02 { break; }
-                let t = mix(t0, seg_end, jitter);
-                let pos = eye + way * t;
-                let height_above = max(pos.y - fog_base, 0.0);
-                let h_norm = height_above / eff_scale_h;
-                if h_norm > 2.65 {
-                    if way.y >= 0.0 { break; }
-                    continue;
-                }
-                let h_falloff = exp(-h_norm * (1.0 + 0.35 * h_norm));
-                // Smooth wind-drifted trigonometric mist roll (2 native sin ops instead of 4-hash rain_noise
-                // per slice) keeps valley fog visibly drifting while saving ~20% GPU cost per slice.
-                let drift = pos.xz - falls.air.xy * 0.75 + vec2(pos.y * 0.35 + roll_t * 0.4, -pos.y * 0.25);
+        // Weights (0.62, 0.38) at nodes (0.33, 0.78) integrate linear profiles accurately and match
+        // the half-res shaft raymarch's mean optical depth (mean modulation == 1.00).
+        for (var k = 0u; k < 2u; k++) {
+            let frac_t = select(0.33, 0.78, k == 1u);
+            let frac_dt = select(0.62, 0.38, k == 1u);
+            let pos = eye + way * (frac_t * march_max);
+            let height_above = max(pos.y - fog_base, 0.0);
+            let h_norm = height_above / eff_scale_h;
+            let h_falloff = exp(-h_norm * (1.0 + 0.35 * h_norm));
+            let drift = pos.xz - falls.air.xy * 0.75 + vec2(pos.y * 0.35 + roll_t * 0.4, -pos.y * 0.25);
+            var wisp_mod: f32;
+            if shafts_possible {
                 let wp = drift * 0.14 + vec2(roll_t * 0.28, -pos.y * 0.16);
                 let wisp = 0.5 + 0.30 * sin(wp.x + 0.65 * sin(wp.y * 1.17))
                     + 0.20 * sin(wp.y * 1.43 - 0.55 * cos(wp.x * 0.89));
-                let local_sigma = sigma_base * h_falloff * (0.62 + 0.76 * wisp);
-                if local_sigma < 1e-5 { continue; }
-                let d_tau = local_sigma * dt;
-                let step_t = exp(-d_tau);
-                // Single shadow-cascade visibility tap per fixed slice (hoisted irradiance + cloud).
-                let shaft_range = mix(1.0, 0.42, smoothstep(45.0, 100.0, t));
-                let next_vis = late_point_seen(pos) * shaft_range;
-                var flash_in = vec3(0.0);
-                if has_bolt {
-                    let d_strike = length(pos.xz - falls.bolt.xz);
-                    let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
-                    flash_in = flash_base * (0.25 + 0.75 * flash_prox);
-                }
-                let next_base_in = amb_in + flash_in;
-                if has_cur {
-                    // Scale forward tent weight by clipped slice fraction so crossing a fixed slice
-                    // sphere transitions C0-continuously without stamping a step onto surfaces.
-                    let w_next = 0.24 * clamp(dt / max(t1 - t0, 1e-4), 0.0, 1.0);
-                    let vis_filt = 0.24 * prev_vis + (0.76 - w_next) * cur_vis + w_next * next_vis;
-                    let step_weight = trans * (1.0 - cur_step_t);
-                    scatter_sum += step_weight * cur_base_in;
-                    shaft_scatter += step_weight * (sun_base * vis_filt);
-                    trans *= cur_step_t;
-                    prev_vis = cur_vis;
-                    cur_vis = next_vis;
-                    cur_step_t = step_t;
-                    cur_base_in = next_base_in;
-                    if trans < 0.02 {
-                        has_cur = false;
-                        break;
-                    }
-                } else {
-                    prev_vis = next_vis;
-                    cur_vis = next_vis;
-                    cur_step_t = step_t;
-                    cur_base_in = next_base_in;
-                    has_cur = true;
-                }
-            }
-            if has_cur {
-                let vis_filt = 0.24 * prev_vis + 0.76 * cur_vis;
-                let step_weight = trans * (1.0 - cur_step_t);
-                scatter_sum += step_weight * cur_base_in;
-                shaft_scatter += step_weight * (sun_base * vis_filt);
-                trans *= cur_step_t;
-            }
-        } else {
-            // Fast 2-step height-stratified analytic mist integral with zero shadow-cascade fetches.
-            // Weights (0.62, 0.38) at nodes (0.33, 0.78) integrate linear profiles exactly and match the
-            // full raymarch's mean optical depth (0.71 + 0.58 * 0.5 == 1.00).
-            for (var k = 0u; k < 2u; k++) {
-                let frac_t = select(0.33, 0.78, k == 1u);
-                let frac_dt = select(0.62, 0.38, k == 1u);
-                let pos = eye + way * (frac_t * march_max);
-                let height_above = max(pos.y - fog_base, 0.0);
-                let h_norm = height_above / eff_scale_h;
-                let h_falloff = exp(-h_norm * (1.0 + 0.35 * h_norm));
-                let drift = pos.xz - falls.air.xy * 0.75 + vec2(pos.y * 0.35 + roll_t * 0.4, -pos.y * 0.25);
+                wisp_mod = 0.62 + 0.76 * wisp;
+            } else {
                 let wisp = rain_noise(drift * 0.065 + vec2(roll_t * 0.14, -pos.y * 0.08));
-                let local_sigma = sigma_base * h_falloff * (0.71 + 0.58 * wisp);
-                let step_t = exp(-local_sigma * (frac_dt * march_max));
-                var flash_in = vec3(0.0);
-                if has_bolt {
-                    let d_strike = length(pos.xz - falls.bolt.xz);
-                    let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
-                    flash_in = flash_base * (0.25 + 0.75 * flash_prox);
-                }
-                scatter_sum += trans * (amb_in + flash_in) * (1.0 - step_t);
-                trans *= step_t;
+                wisp_mod = 0.71 + 0.58 * wisp;
             }
+            let local_sigma = sigma_base * h_falloff * wisp_mod;
+            let step_t = exp(-local_sigma * (frac_dt * march_max));
+            var flash_in = vec3(0.0);
+            if has_bolt {
+                let d_strike = length(pos.xz - falls.bolt.xz);
+                let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
+                flash_in = flash_base * (0.25 + 0.75 * flash_prox);
+            }
+            scatter_sum += trans * (amb_in + flash_in) * (1.0 - step_t);
+            trans *= step_t;
+        }
+        if shafts_possible {
+            let depth_key = select(min(far, 200.0), 500.0, is_sky);
+            shaft_stored = sample_shaft_upsample(pixel.xy, depth_key);
         }
     }
 
@@ -586,7 +524,8 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
             let cos_sun = dot(way, light.direction_to_light.xyz);
             let dust_phase = 0.30 / (4.0 * HALF_TURN) + 0.70 * hg_phase(cos_sun, 0.45);
             let dust_tint = vec3(0.86, 0.62, 0.36);
-            let dust_sun = sun_irr * (1.0 - 0.72 * falls.goes.w) * dust_phase * 0.48;
+            let dust_sun = sun_irradiance(eye + vec3(0.0, 3.0, 0.0))
+                * (1.0 - 0.72 * falls.goes.w) * dust_phase * 0.48;
             scatter_sum += trans * (amb_base * 0.85 + dust_sun) * dust_tint * (1.0 - dust_t);
             trans *= dust_t;
         }
@@ -616,7 +555,8 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
         let curtain_amb = amb_base * night_scale * night_tint;
         let sun_a = max(dot(way, light.direction_to_light.xyz), 0.0);
         let sun_a2 = sun_a * sun_a;
-        let curtain_sun = sun_irr * (late_point_seen(at) * late_cloud(at))
+        let curtain_sun = sun_irradiance(eye + vec3(0.0, 3.0, 0.0))
+            * (late_point_seen(at) * late_cloud(at))
             * (0.04 + 0.35 * sun_a2 * sun_a2 * sun_a2)
             * (1.0 - 0.85 * rain_w) / HALF_TURN;
         let curtain_flash = vec3(0.68, 0.80, 1.05) * (falls.bolt.w * 850.0 / HALF_TURN)
@@ -801,7 +741,7 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> VeilSample {
         }
     }
 
-    return VeilSample(scatter_sum, clamp(1.0 - trans, 0.0, 1.0), shaft_scatter, shaft_depth);
+    return VeilSample(scatter_sum, clamp(1.0 - trans, 0.0, 1.0), shaft_stored);
 }
 
 // Wind-sheared organic wisp mask for ground-skimming sand streamers and blizzard spindrift plumes.
@@ -829,48 +769,13 @@ fn wind_wisp(local: vec2<f32>, world: vec3<f32>, seed: u32, lo: f32, hi: f32) ->
     let reach = max(length(dpdx(drop.local)), length(dpdy(drop.local)));
     let mode = drop.shows.y;
     let is_veil = (mode < -1.5) && (mode > -2.5);
-    var veiled = VeilSample(vec3(0.0), 0.0, vec3(0.0), 0.0);
     if is_veil {
-        veiled = veil(drop.clip, drop.light);
-    }
-    // Evaluate all 2x2 quad derivatives in strictly uniform control flow (Metal & WebGPU safe)
-    // to reconstruct all 4 stratified Bayer+IGN sub-slice lanes with bilateral depth gating.
-    let quad_x = i32(drop.clip.x) & 1;
-    let quad_y = i32(drop.clip.y) & 1;
-    let sx = select(1.0, -1.0, quad_x == 1);
-    let sy = select(1.0, -1.0, quad_y == 1);
-    let s00 = veiled.shaft_scatter;
-    let d00 = veiled.shaft_depth;
-    let s_x = s00 + sx * dpdxFine(s00);
-    let d_x = d00 + sx * dpdxFine(d00);
-    let s_y = s00 + sy * dpdyFine(s00);
-    let d_y = d00 + sy * dpdyFine(d00);
-    let s_xy = s_x + sy * dpdyFine(s_x);
-    let d_xy = d_x + sy * dpdyFine(d_x);
-    if is_veil {
-        var shafts = s00;
-        if d00 > 0.0 {
-            // Thresholds (0.12..0.35) preserve full 4-lane averaging across curved grazing pine cones
-            // and sloped cliffs while strictly rejecting foreground-to-sky/background silhouette jumps.
-            let wx = select(
-                0.0,
-                1.0 - smoothstep(0.12, 0.35, abs(d00 - d_x) / max(min(d00, d_x), 1.0)),
-                d_x > 0.0,
-            );
-            let wy = select(
-                0.0,
-                1.0 - smoothstep(0.12, 0.35, abs(d00 - d_y) / max(min(d00, d_y), 1.0)),
-                d_y > 0.0,
-            );
-            let wxy = select(
-                0.0,
-                1.0 - smoothstep(0.12, 0.35, abs(d00 - d_xy) / max(min(d00, d_xy), 1.0)),
-                d_xy > 0.0,
-            );
-            shafts = (s00 + s_x * wx + s_y * wy + s_xy * wxy) / (1.0 + wx + wy + wxy);
-        }
-        let scatter = veiled.base_scatter + shafts;
-        return Output(vec4(scatter * scene_storage_scale(), veiled.alpha), vec4(0.0), vec4(0.0));
+        let veiled = veil(drop.clip, drop.light);
+        return Output(
+            vec4(veiled.base_scatter * scene_storage_scale() + veiled.shaft_stored, veiled.alpha),
+            vec4(0.0),
+            vec4(0.0),
+        );
     }
 
     let deep = textureLoad(scene_depth, vec2<i32>(drop.clip.xy), 0);

@@ -22,6 +22,7 @@ struct Falling {
 }
 @group(2) @binding(0) var scene_depth: texture_depth_2d;
 @group(3) @binding(0) var<uniform> falls: Falling;
+@group(3) @binding(1) var shaft_blur: texture_2d<f32>;
 
 const HALF_TURN: f32 = 3.14159265;
 const BOX_DROPS: u32 = 16384u;

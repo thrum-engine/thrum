@@ -104,24 +104,68 @@ fn the_shader_reads_the_record_as_it_is_written() {
     );
     assert!(
         !veil_fn.contains("late_sunlight("),
-        "fog shafts should hoist sun_irradiance/late_cloud outside the slice loop and call late_point_seen per slice"
+        "fog shafts must stay in half-res shafts.wgsl, never calling late_sunlight in veil()"
     );
     assert!(
         !veil_fn.contains("0.75487766"),
-        "veil() must use isotropic rain_random dithering rather than diagonal linear R2"
+        "veil() must not use diagonal linear R2 dithering"
     );
-    let shafts_loop = veil_fn
-        .split_once("if shafts_possible")
-        .expect("sunlit shafts branch")
+    let fog_section = veil_fn
+        .split_once("// A. Volumetric ground fog")
+        .expect("fog section in veil")
         .1
         .split_once("// B. Wind-driven dust")
-        .expect("dust section after shafts")
+        .expect("dust section after fog")
         .0;
     assert_eq!(
-        shafts_loop.matches("late_point_seen(").count(),
-        1,
-        "3-slice tent filter must stay lagged by one slice with exactly one shadow fetch per slice"
+        fog_section.matches("late_point_seen(").count(),
+        0,
+        "full-res veil() must do zero shadow-cascade fetches in the fog section"
     );
+    assert!(
+        fog_section.contains("sample_shaft_upsample("),
+        "full-res veil() must bilaterally upsample the blurred half-res shaft buffer"
+    );
+
+    // Validate all half-res sun-shaft shaders (compute, fragment fallback, and LDS bilateral blur)
+    // with `ValidationFlags::all()` and verify layout parity with Rust `Falling`/`Lamp`.
+    let shafts_src = include_str!("shafts.wgsl");
+    assert_eq!(
+        shafts_src.matches("shaft_point_seen(").count(),
+        1,
+        "half-res 3-slice lagged tent filter must do exactly one shadow fetch per slice"
+    );
+    let compute_env = "
+fn environment_sun_direction() -> vec3<f32> { return vec3(0.0, 1.0, 0.0); }
+fn sun_irradiance(at: vec3<f32>) -> vec3<f32> { return at; }
+fn cloud_factor(at: vec3<f32>) -> f32 { return at.x; }
+fn environment_storage_scale() -> f32 { return 1.0; }
+";
+    let sun_vis = "fn point_sun_visibility(at: vec3<f32>) -> f32 { return at.x; }";
+    for (label, wgsl) in [
+        (
+            "shafts compute (cloud)",
+            gpu::shafts_compute_source(sun_vis, compute_env, true),
+        ),
+        (
+            "shafts compute (clear)",
+            gpu::shafts_compute_source(sun_vis, compute_env, false),
+        ),
+        ("shafts fragment fallback", gpu::shafts_render_source(LENT)),
+        (
+            "shafts bilateral blur",
+            gpu::shafts_blur_source().to_owned(),
+        ),
+    ] {
+        let sub = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        );
+        validator
+            .validate(&sub)
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+    }
 }
 
 #[test]
@@ -556,10 +600,80 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
 
 #[test]
 fn quality_tier_budgets_scale_progressively_from_low_to_ultra() {
-    assert_eq!(tier_budget(WeatherDetail::Low), (44, 8));
-    assert_eq!(tier_budget(WeatherDetail::Medium), (55, 10));
-    assert_eq!(tier_budget(WeatherDetail::High), (82, 12));
-    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 16));
+    assert_eq!(tier_budget(WeatherDetail::Low), (44, 12));
+    assert_eq!(tier_budget(WeatherDetail::Medium), (55, 14));
+    assert_eq!(tier_budget(WeatherDetail::High), (82, 16));
+    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 20));
+}
+
+#[test]
+fn melt_tapers_smoothly_to_zero_as_final_snow_and_ice_clear() {
+    // Sub-zero or completely bare ground has zero active melt.
+    assert_eq!(
+        snapshot(
+            Some(&Weather::clear().temperature(-2).snow_cover(0.5)),
+            [0.0; 3]
+        )
+        .melt,
+        0.0
+    );
+    assert_eq!(
+        snapshot(
+            Some(&Weather::clear().temperature(14).snow_cover(0.0).ice(0.0)),
+            [0.0; 3]
+        )
+        .melt,
+        0.0
+    );
+
+    // Warm thaw across the former 0.01 cliff tapers monotonically and C1-smoothly down to 0.0,
+    // while reaching full 1.0 plateau by 0.14 so freeze/thaw scenes (snow = 0.32) stay unchanged.
+    let samples = [
+        0.0_f32, 0.005, 0.009, 0.01, 0.011, 0.02, 0.04, 0.07, 0.10, 0.14, 0.15, 0.32,
+    ];
+    let snow_melts: Vec<f32> = samples
+        .iter()
+        .map(|&s| {
+            snapshot(
+                Some(&Weather::clear().temperature(14).snow_cover(s).ice(0.0)),
+                [0.0; 3],
+            )
+            .melt
+        })
+        .collect();
+    for pair in snow_melts.windows(2) {
+        assert!(
+            pair[1] >= pair[0],
+            "melt must be monotonically non-decreasing: {snow_melts:?}"
+        );
+    }
+    // No abrupt jump across snow_cover = 0.01 (0.009 -> 0.011).
+    let step_across_001 = (snow_melts[4] - snow_melts[2]).abs();
+    assert!(
+        step_across_001 < 0.01,
+        "melt must be continuous across snow_cover = 0.01, got jump {step_across_001}: {snow_melts:?}"
+    );
+    assert!(
+        snow_melts[1] > 0.0 && snow_melts[1] < 0.02,
+        "melt at snow_cover = 0.005 should be a gentle tail, got {}",
+        snow_melts[1]
+    );
+    assert_eq!(snow_melts[9], 1.0, "melt at snow_cover = 0.14 reaches 1.0");
+    assert_eq!(snow_melts[10], 1.0, "melt at snow_cover = 0.15 stays 1.0");
+    assert_eq!(snow_melts[11], 1.0, "melt at snow_cover = 0.32 stays 1.0");
+
+    // Ice cover alone tapers identically.
+    let ice_melts: Vec<f32> = samples
+        .iter()
+        .map(|&i| {
+            snapshot(
+                Some(&Weather::clear().temperature(14).snow_cover(0.0).ice(i)),
+                [0.0; 3],
+            )
+            .melt
+        })
+        .collect();
+    assert_eq!(ice_melts, snow_melts);
 }
 
 #[test]

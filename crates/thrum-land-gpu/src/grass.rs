@@ -122,7 +122,7 @@ pub(crate) struct Seen {
     pixel: f32,
     near: f32,
     thins: f32,
-    wider: f32,
+    pub(crate) wider: f32,
     padding: f32,
 }
 

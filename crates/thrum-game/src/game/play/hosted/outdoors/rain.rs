@@ -147,13 +147,19 @@ fn snow_share(snow: f32) -> f32 {
     (snow / HARDEST_SNOW).clamp(0.0, 1.0).powf(0.62)
 }
 
-/// Quality tier scaling for particle density (%) and volumetric fog raymarch steps.
+/// Cubic Hermite smoothstep on `[edge0, edge1]`.
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Quality tier scaling for particle density (%) and half-resolution volumetric fog raymarch steps.
 const fn tier_budget(detail: WeatherDetail) -> (u32, u32) {
     match detail {
-        WeatherDetail::Low => (44, 8),
-        WeatherDetail::Medium => (55, 10),
-        WeatherDetail::High => (82, 12),
-        WeatherDetail::Ultra => (100, 16),
+        WeatherDetail::Low => (44, 12),
+        WeatherDetail::Medium => (55, 14),
+        WeatherDetail::High => (82, 16),
+        WeatherDetail::Ultra => (100, 20),
     }
 }
 
@@ -321,8 +327,10 @@ fn snapshot(weather: Option<&Weather>, eye: [f32; 3]) -> WeatherSnapshot {
     let snow_cover = weather.snow_cover_now().float();
     let ice_cover = weather.ice_now().float();
     let temperature = weather.temperature_now().float();
-    let melt = if temperature > 0.0 && (snow_cover > 0.01 || ice_cover > 0.01) {
-        (temperature / 12.0 + rain / 30.0).clamp(0.0, 1.0)
+    let frozen = snow_cover.max(ice_cover);
+    let melt = if temperature > 0.0 && frozen > 0.0 {
+        let frozen_fade = smoothstep(0.0, 0.14, frozen);
+        (temperature / 12.0 + rain / 30.0).clamp(0.0, 1.0) * frozen_fade
     } else {
         0.0
     };

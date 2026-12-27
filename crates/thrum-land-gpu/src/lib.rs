@@ -595,7 +595,7 @@ impl SceneContribution for Ground {
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Grass first: what it hides of the ground is then never lit.
         self.draw_grass(pass);
-        self.draw_seen(pass, |programs| Some(&programs.forward));
+        self.draw_seen(pass, |programs| Some(self.forward_program(programs)));
     }
 
     fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
@@ -607,7 +607,7 @@ impl SceneContribution for Ground {
             picked.thing(Thing::System(GRASS.into()), |pass| self.draw_grass(pass));
         }
         picked.thing(Thing::System(OWNER.into()), |pass| {
-            self.draw_seen(pass, |programs| Some(&programs.forward));
+            self.draw_seen(pass, |programs| Some(self.forward_program(programs)));
         });
     }
 
@@ -680,6 +680,18 @@ impl SceneContribution for Ground {
 }
 
 impl Ground {
+    fn forward_program<'a>(&self, programs: &'a Programs) -> &'a RenderPipeline {
+        let fast = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.store.seen().wider > 1.38);
+        if fast {
+            &programs.forward_fast
+        } else {
+            &programs.forward
+        }
+    }
+
     fn draw_grass(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let (Some(programs), Some(live)) = (&self.programs, &self.live)
             && let Some(grass) = live.store.grass()

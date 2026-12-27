@@ -1,5 +1,5 @@
             let shift = fma(direction, vec2(height), origin);
-            if !river_trial_in_bounds(height, water.heights.x, below, shift, spacing) {
+            if !river_trial_in_bounds(height, wave_limit, below, shift, spacing) {
                 // Bypass an ill-conditioned origin. On later steps the
                 // height cap leaves the best owned intersection in place.
                 work.reason = select(0u, 5u, i > 0u);
@@ -37,9 +37,26 @@
                 best_error = error;
                 best_step = i;
                 surface.rest = rest;
-                surface.world = input.world + vec3(shift.x, height, shift.y);
+                var final_height = height;
+                var final_shift = shift;
+                if !transformed && !below && sample.bed > -1e20 && sample.level > sample.bed {
+                    let sample_depth = sample.level - sample.bed;
+                    if sample_depth < 1.6 {
+                        let clearance = min(sample_depth * 0.48, 0.16);
+                        let min_y = sample.bed + clearance;
+                        let candidate_y = input.world.y + height;
+                        if candidate_y < min_y {
+                            let shallow_w = inland_weight(column, sample.body)
+                                * (1.0 - smoothstep(1.0, 1.6, sample_depth));
+                            let floor_y = mix(candidate_y, min_y, shallow_w);
+                            final_height = floor_y - input.world.y;
+                            final_shift = fma(direction, vec2(final_height), origin);
+                        }
+                    }
+                }
+                surface.world = input.world + vec3(final_shift.x, final_height, final_shift.y);
                 row = sample;
-                let corrected = fma(m[2].zw, vec2(shift.y),
-                    fma(m[1].zw, vec2(height), fma(m[0].zw, vec2(shift.x), clip.zw)));
+                let corrected = fma(m[2].zw, vec2(final_shift.y),
+                    fma(m[1].zw, vec2(final_height), fma(m[0].zw, vec2(final_shift.x), clip.zw)));
                 depth = clamp(corrected.x / corrected.y, 0.0, 1.0);
             }

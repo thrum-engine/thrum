@@ -303,29 +303,31 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         // Water in pores traps light via total internal reflection, darkening porous soils/stone/wood/cloth.
         soaked = 0.98 * 0.40 * out.base / max(vec3(0.01), vec3(1.0) - 0.60 * out.base);
         out.base = mix(out.base, soaked, pores * porous);
-        // Keep non-puddled damp timber and porous stone in a realistic wet-sheen band (0.26..0.37,
-        // lifted to 0.60..0.72 during active warm thaw so direct low sun never clips wet stone
-        // patios into a white glare slab while keeping meltwater puddles unmistakably glossy) while
-        // metals and low-roughness glazes gleam below 0.12 and sand/earth/cloth/granite/foliage stay matte.
+        // Keep non-puddled damp timber and porous stone in a genuinely textured damp-matte band
+        // (0.46..0.76 across smooth wood..rough hewn stone) independent of `melt` so direct low
+        // sun never blows wet stone patios into a flat #FFFFFF glare slab once snow finishes
+        // melting, while dark wet pores give rich wet contrast against crisp mirror puddles.
         let metal_smooth = max(metalness, 1.0 - smoothstep(0.32, 0.46, roughness));
         let ultra_matte = smoothstep(0.885, 0.935, roughness) * (1.0 - metalness);
         let smooth_wet_rough = min(out.roughness, 0.06 + 0.16 * out.roughness);
-        let damp_lo = mix(0.26, 0.60, melt_active);
-        let damp_hi = mix(0.37, 0.72, melt_active);
+        let damp_lo = mix(0.46, 0.56, melt_active);
+        let damp_hi = mix(0.76, 0.80, melt_active);
         let damp_sheen_rough = mix(damp_lo, damp_hi, clamp((roughness - 0.45) / 0.43, 0.0, 1.0));
-        let matte_wet_rough = mix(0.52, 0.66, smoothstep(0.90, 0.96, roughness));
+        let matte_wet_rough = mix(max(0.78, damp_hi), 0.84, smoothstep(0.90, 0.96, roughness));
         var film_rough = mix(damp_sheen_rough, smooth_wet_rough, metal_smooth);
         film_rough = mix(film_rough, matte_wet_rough, ultra_matte);
-        let soil_matte_floor = mix(0.56, 0.68, melt_active);
+        let soil_matte_floor = 0.74;
         let matte_floor = max(
             max(soil_matte_floor * green_veg, soil_matte_floor * permeable_soil),
-            0.70 * foliage_canopy,
+            0.76 * foliage_canopy,
         );
         film_rough = min(out.roughness, max(film_rough, matte_floor));
         out.roughness = mix(out.roughness, film_rough, film);
-        let norm_flat = mix(0.18, 0.42, metal_smooth)
+        // Keep normal flattening gentle on porous stone/wood (0.08) so individual stone bevels
+        // and mortar joints break up grazing low sun instead of turning patios into glare sheets.
+        let norm_flat = mix(0.08, 0.38, metal_smooth)
             * (1.0 - 0.75 * max(ultra_matte, max(foliage_canopy, permeable_soil)))
-            * (1.0 - 0.65 * melt_active * (1.0 - metal_smooth));
+            * (1.0 - 0.45 * melt_active * (1.0 - metal_smooth));
         out.normal = normalize(mix(out.normal, facing, norm_flat * film));
 
         // Wind-driven vertical rain streaks on exposed windward walls (never on ceilings/undersides).
@@ -401,8 +403,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                 * smoothstep(-0.18, 0.04, margin_height) * (1.0 - pool);
             if damp_collar > 0.005 {
                 let collar_rough = mix(
-                    mix(0.22, 0.48, melt_active),
-                    mix(0.34, 0.62, melt_active),
+                    mix(0.46, 0.58, melt_active),
+                    mix(0.74, 0.78, melt_active),
                     clamp(roughness, 0.0, 1.0),
                 );
                 out.base = mix(out.base, out.base * 0.78, damp_collar);
@@ -417,12 +419,14 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                     rings = puddle_rain_rings(at.xz, footprint, detail) * ring_gate;
                 }
                 let depth_share = smoothstep(0.25, 0.78, pool);
-                let thaw_water_floor = mix(0.032, 0.068, smoothstep(0.15, 0.45, melt));
-                let water_edge_rough = mix(0.065, 0.095, melt_active);
+                let thaw_water_floor = mix(0.035, 0.055, smoothstep(0.15, 0.45, melt));
+                let water_edge_rough = mix(0.055, 0.075, melt_active);
                 let water_rough = mix(water_edge_rough, thaw_water_floor, depth_share) + min(rings.z, 0.025);
+                // Crisp meniscus transition prevents a broad r=0.25..0.50 glare halo around puddles.
+                let water_gloss = smoothstep(0.14, 0.38, pool);
                 let water_norm_blend = pool * mix(0.55, 0.96, depth_share);
                 out.base = mix(out.base, 0.52 * soaked, pool);
-                out.roughness = mix(out.roughness, min(out.roughness, water_rough), pool);
+                out.roughness = mix(out.roughness, min(out.roughness, water_rough), water_gloss);
                 out.normal = normalize(mix(out.normal, normalize(vec3(-rings.x, 1.0, -rings.y)), water_norm_blend));
             }
         }
@@ -442,7 +446,7 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
             let thaw_pool = thaw_open * smoothstep(0.06, 0.34, pool + 0.18 * (melt_edge - 0.5));
             let melt_water = pool * thaw_pool;
             if melt_water > 0.01 {
-                let thaw_water_floor = mix(0.032, 0.068, smoothstep(0.15, 0.45, melt));
+                let thaw_water_floor = mix(0.035, 0.055, smoothstep(0.15, 0.45, melt));
                 out.base = mix(out.base, 0.48 * soaked, melt_water);
                 out.roughness = mix(out.roughness, thaw_water_floor, melt_water);
                 out.normal = normalize(mix(out.normal, facing, melt_water * 0.92));
@@ -615,15 +619,19 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         snow_depth *= 1.0 - smoothstep(0.08, 0.62, pool * thaw_open);
 
         if snow_depth > 0.005 {
-            // Active melt feathers receding snow margins gently into damp translucent slush.
+            // Active melt feathers receding snow into dark wet translucent granular slush.
             let margin = 1.0 - smoothstep(0.15, 0.85, snow_depth);
-            let slush = melt_active * clamp(0.28 + 0.72 * margin, 0.0, 1.0);
-            let crest = smoothstep(0.22, 0.80, 0.62 * sastrugi + 0.38 * drift_macro);
+            let thin_thaw = 1.0 - smoothstep(0.30, 0.92, snow_cover);
+            let slush = melt_active * clamp(0.62 + 0.28 * thin_thaw + 0.38 * margin, 0.0, 1.0);
+            let crest = smoothstep(0.24, 0.78, 0.68 * sastrugi + 0.32 * drift_macro);
             // Calibrated linear snow albedo preserves cool-blue sastrugi troughs and creamy drift
             // relief with ample headroom below #FFFFFF clipping under direct winter sun.
-            let fresh_snow = mix(vec3(0.35, 0.42, 0.51), vec3(0.43, 0.48, 0.56), crest);
-            let slush_col = mix(soaked * 1.25 + vec3(0.12, 0.15, 0.19), vec3(0.35, 0.40, 0.46), 0.58);
-            let snow_col = mix(fresh_snow, slush_col, slush * 0.75);
+            let fresh_snow = mix(vec3(0.28, 0.35, 0.45), vec3(0.37, 0.42, 0.50), crest);
+            let permeable_slush = max(permeable_soil, green_veg);
+            let stone_slush = mix(soaked * 1.10 + vec3(0.03, 0.035, 0.045), vec3(0.16, 0.19, 0.23), 0.42);
+            let ground_slush = mix(soaked * 1.08 + vec3(0.025, 0.03, 0.035), vec3(0.14, 0.16, 0.19), 0.36);
+            let slush_col = mix(stone_slush, ground_slush, permeable_slush);
+            let snow_col = mix(fresh_snow, slush_col, slush * 0.92);
 
             // Soften underlying bumpy normals under pillowy snow; compute sculpted wind-aligned
             // sastrugi relief normals on near snow at High/Ultra tiers with 2 forward-difference taps.
@@ -632,9 +640,9 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                 let d_eps = 0.18;
                 let r_dx = rain_noise(ripple_phase + vec2(d_eps * 0.42, 0.0)) - sastrugi;
                 let r_dz = rain_noise(ripple_phase + vec2(0.0, d_eps * 1.45)) - sastrugi;
-                let g_along = r_dx * 2.85 + (drift_macro - 0.5) * 0.22;
-                let g_across = r_dz * 2.45 + (fine_pack - 0.5) * 0.14;
-                let ripple_amp = (0.34 + 0.38 * wind_sculpt) * snow_depth * (1.0 - 0.65 * slush)
+                let g_along = r_dx * 5.6 + (drift_macro - 0.5) * 0.32;
+                let g_across = r_dz * 4.6 + (fine_pack - 0.5) * 0.20;
+                let ripple_amp = (0.58 + 0.52 * wind_sculpt) * snow_depth * (1.0 - 0.75 * slush)
                     * (1.0 - smoothstep(0.04, 0.20, footprint));
                 wind_n = vec3(
                     wind_dir.x * g_along + wind_perp.x * g_across,
@@ -643,31 +651,39 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                 ) * (-ripple_amp);
             }
             // Thick snowpack visibly pillows over paver grout joints and sand ripples before adding
-            // sculpted sastrugi relief normals.
+            // sculpted sastrugi relief normals; scale flattening down strongly as snow turns to slush
+            // so underlying sand ripples and stone textures re-emerge naturally during thaw.
             let bury = smoothstep(0.18, 0.58, snow_depth) * (1.0 - melt_active * 0.72);
             let soft_melt_cover = mix(snow_depth, snow_depth * smoothstep(0.0, 0.55, snow_depth), melt_active * 0.60);
             let base_cover = clamp(soft_melt_cover + 0.42 * bury, 0.0, 1.0);
-            let flat_n = normalize(mix(out.normal, facing, clamp(0.86 * base_cover + 0.14 * bury, 0.0, 0.995)));
+            let norm_bury = base_cover * (1.0 - 0.85 * slush);
+            let flat_n = normalize(mix(
+                out.normal,
+                facing,
+                clamp(0.86 * norm_bury + 0.14 * bury * (1.0 - slush), 0.0, 0.995),
+            ));
             let pillow_n = normalize(flat_n + wind_n);
 
-            // Softly lift underlying dark mortar/grout and sand-ripple AO under deep pillowed snow
-            // via ambient-only fill in `weather_extra_light` so joints pillow over without inverting in sun.
+            // Calibrated ambient fill compensates the exact baked AO dip across mortar centers
+            // (~0.42->0.88), anti-aliased joint lips (~0.64->0.88), and paver bevels (~0.74->0.88)
+            // under deep exposed snowpack without over-brightening mortar into white lines, merging
+            // open terraces smoothly into snowy meadow while keeping sheltered pavers under roofs crisp.
             let normal_tilt = clamp(1.0 - dot(normal, facing), 0.0, 1.0);
-            let bevel_crevice = smoothstep(0.040, 0.15, normal_tilt);
             let flat_paved = smoothstep(0.88, 0.94, facing.y) * (1.0 - max(foliage_canopy, permeable_ground));
-            let mortar_gap = flat_paved * smoothstep(0.915, 0.948, roughness) * smoothstep(0.18, 0.075, base_luma);
-            let paver_grout = max(mortar_gap, flat_paved * bevel_crevice * 0.18);
+            let bevel_crevice = flat_paved * smoothstep(0.008, 0.075, normal_tilt);
+            let mortar_gap = flat_paved * smoothstep(0.860, 0.932, roughness) * smoothstep(0.24, 0.065, base_luma);
+            let deep_pillow = smoothstep(0.42, 0.56, snow_cover) * bury
+                * (1.0 - smoothstep(0.02, 0.22, slush)) * smoothstep(0.35, 0.82, exposed);
+            let paver_grout = max(mortar_gap, bevel_crevice * 0.34);
             let sand_tilt = smoothstep(0.010, 0.085, normal_tilt);
             let sand_ripple = permeable_ground * (1.0 - turf)
                 * max(smoothstep(0.36, 0.22, base_luma) * 0.78, sand_tilt * 0.85);
-            snow_grout_fill = max(paver_grout * 0.42, sand_ripple * 0.30)
+            snow_grout_fill = max(paver_grout * mix(0.32, 0.40, deep_pillow), sand_ripple * 0.30)
                 * bury * (1.0 - slush) * smoothstep(0.30, 0.85, exposed);
 
-            // Keep melting slush granular damp-matte on permeable soils/sand/turf/foliage
-            // (never glossy plastic), and granular damp-wet on impermeable stone/slate/wood so
-            // low direct sun never clips thawing stone patios into a solid white glare slab.
-            let permeable_slush = max(permeable_soil, green_veg);
-            let slush_rough = mix(mix(0.76, 0.64, slush), mix(0.78, 0.68, slush), permeable_slush);
+            // Keep melting slush genuinely rough granular matte on both permeable soils/sand and
+            // impermeable stone/slate/wood so low direct sun never clips thawing patios or riverbanks.
+            let slush_rough = mix(mix(0.76, 0.84, slush), mix(0.78, 0.88, slush), permeable_slush);
             out.base = mix(out.base, snow_col, base_cover);
             out.metalness = mix(out.metalness, 0.0, base_cover);
             out.roughness = mix(out.roughness, slush_rough, base_cover);

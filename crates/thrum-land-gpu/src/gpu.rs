@@ -253,6 +253,10 @@ impl Bindings {
 /// The programs, compiled against one prepared scene.
 pub(crate) struct Programs {
     pub(crate) forward: RenderPipeline,
+    /// Dedicated fast-path pipeline for Low/Performance and Medium/Balanced density
+    /// (`grass_wider > 1.38`), compiled as its own entry point so neither path pays for the
+    /// other's register footprint.
+    pub(crate) forward_fast: RenderPipeline,
     /// Blades of grass, where the ground they stand on is drawn after them.
     pub(crate) grass: Drawers,
     pub(crate) receiver: Option<RenderPipeline>,
@@ -279,23 +283,9 @@ pub(crate) fn group(at: u32) -> String {
     )
 }
 
-/// The scene's own source with the ground's shading after it, and the entries that end it.
-fn forward_source(scene: &str, entries: &str) -> String {
-    // A scene whose Sun is traced by rays takes the triangle that each pixel lies on as well.
-    let traced = scene.contains("fn shadow_tangent_surface(");
-    // One with no clouds has no name for their shade, and one whose lamps throw shadows wants the
-    // surface's own normal for them.
-    let clouds = if scene.contains("fn cloud_factor(") {
-        "cloud_factor(point)"
-    } else {
-        "1.0"
-    };
-    let lamps = if scene.contains("screen_position: vec4<f32>, geometric_normal: vec3<f32>)") {
-        ", slope"
-    } else {
-        ""
-    };
-    let grass_weather = if scene.contains("fn rain_wetted(") {
+/// WGSL weather helpers for grass blades and terrain turf when the scene supplies `rain_wetted`.
+const fn grass_weather_bridge(has_rain: bool) -> &'static str {
+    if has_rain {
         "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32, melt: f32 }
         fn grass_weather_open(root: vec3<f32>) -> f32 {
             let wet = shadows.rain_state.x;
@@ -365,12 +355,170 @@ fn forward_source(scene: &str, entries: &str) -> String {
         fn grass_weather_factors(_at: vec3<f32>, _slope: vec3<f32>, _open: f32) -> GrassWeather {
             return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         }"
+    }
+}
+
+/// WGSL wrappers connecting terrain's fast lighting path to optional scene weather/water hooks.
+fn ground_weather_bridge(has_rain: bool, has_weather_extra: bool, has_sun_path: bool) -> String {
+    format!(
+        "struct GroundWetted {{ base: vec3<f32>, metalness: f32, roughness: f32, normal: vec3<f32>, snow: f32 }}
+        fn ground_deep_snow() -> f32 {{ {} }}
+        fn ground_wet_surface(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32,
+            roughness: f32, normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> GroundWetted {{
+            {}
+        }}
+        fn ground_weather_extra(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32,
+            roughness: f32, n: vec3<f32>, v: vec3<f32>, snow: f32, sun_factor: f32,
+            raw_sun: vec3<f32>) -> vec3<f32> {{
+            {}
+        }}
+        fn ground_sun_path(point: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {{
+            {}
+        }}",
+        if has_rain {
+            "return smoothstep(0.55, 0.75, shadows.weather_surface.x) * (1.0 - smoothstep(0.01, 0.08, shadows.weather_surface.z));"
+        } else {
+            "return 0.0;"
+        },
+        if has_rain {
+            "let r = rain_wetted(at, facing, base, metalness, roughness, normal, dx, dy);
+            return GroundWetted(r.base, r.metalness, r.roughness, r.normal, r.snow);"
+        } else {
+            "return GroundWetted(base, metalness, roughness, normal, 0.0);"
+        },
+        if has_weather_extra {
+            "if snow > 0.05 || shadows.weather_flash.w > 0.001 {
+                return weather_extra_light(at, facing, base, metalness, roughness, n, v, snow, sun_factor, raw_sun);
+            }
+            return vec3(0.0);"
+        } else {
+            "return vec3(0.0);"
+        },
+        if has_sun_path {
+            "let path = sun_path(point, dir);
+            return vec2(path.factor, select(0.0, 1.0, path.submerged));"
+        } else {
+            "return vec2(1.0, 0.0);"
+        },
+    )
+}
+
+/// Fast 4-tap / 1-tap mapped Sun shadow lookups for Performance/Balanced terrain, mirrors, and grass.
+const fn ground_shadow_bridge(has_fast_shadows: bool) -> &'static str {
+    if has_fast_shadows {
+        "const GROUND_FAST_SHADOWS: bool = true;
+        fn ground_fast_sun(point: vec3<f32>, slope: vec3<f32>, one_tap: bool) -> f32 {
+            let away = distance(point, view.camera_xyz_time.xyz);
+            let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x, away);
+            if choice.fade >= 1.0 { return 1.0; }
+            let metrics = shadows.cascade_metrics[choice.layer];
+            let matrix = shadows.light_view_proj[choice.layer];
+            let lifted = point + slope * (0.015 + 1.2 * metrics.y);
+            let place = (matrix * vec4(lifted, 1.0)).xyz;
+            let uv = place.xy * vec2(0.5, -0.5) + 0.5;
+            if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) || place.z < 0.0 || place.z > 1.0 { return 1.0; }
+            let extent = vec2<f32>(textureDimensions(shadow_maps));
+            if one_tap {
+                let at = clamp(vec2<i32>(floor(uv * extent)), vec2(0), vec2<i32>(extent) - 1);
+                let caster = textureLoad(shadow_maps, at, i32(choice.layer), 0);
+                return select(0.0, 1.0, caster <= place.z + metrics.w);
+            }
+            let east = vec3(slope.y, -slope.x, 0.0);
+            let south = vec3(0.0, -slope.z, slope.y);
+            let plane = cross((matrix * vec4(east, 0.0)).xyz, (matrix * vec4(south, 0.0)).xyz);
+            var rises = vec2(0.0);
+            if abs(plane.z) > 1e-12 { rises = -plane.xy / plane.z * vec2(2.0, -2.0); }
+            let texel = uv * extent - 0.5;
+            let first = floor(texel);
+            let part = texel - first;
+            var seen = 0.0;
+            for (var index = 0u; index < 4u; index++) {
+                let step = vec2(f32(index & 1u), f32(index >> 1u));
+                let at = clamp(first + step, vec2(0.0), extent - 1.0);
+                let caster = textureLoad(shadow_maps, vec2<i32>(at), i32(choice.layer), 0);
+                let own = place.z + max(dot(rises, (at + 0.5) / extent - uv), 0.0) + metrics.w;
+                let share = mix(1.0 - part, part, step);
+                seen += share.x * share.y * select(0.0, 1.0, caster <= own);
+            }
+            return seen;
+        }
+        fn grass_sun_fast(point: vec3<f32>, slope: vec3<f32>) -> f32 {
+            let away = distance(point, view.camera_xyz_time.xyz);
+            let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x, away);
+            if choice.fade >= 1.0 { return 1.0; }
+            let metrics = shadows.cascade_metrics[choice.layer];
+            let matrix = shadows.light_view_proj[choice.layer];
+            let lifted = point + slope * (0.05 + 1.5 * metrics.y);
+            let place = (matrix * vec4(lifted, 1.0)).xyz;
+            let uv = place.xy * vec2(0.5, -0.5) + 0.5;
+            if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) || place.z < 0.0 || place.z > 1.0 { return 1.0; }
+            let extent = vec2<f32>(textureDimensions(shadow_maps));
+            if ground.grass_wider > 2.0 && away > 8.0 {
+                let at = clamp(vec2<i32>(floor(uv * extent)), vec2(0), vec2<i32>(extent) - 1);
+                let caster = textureLoad(shadow_maps, at, i32(choice.layer), 0);
+                return select(0.0, 1.0, caster <= place.z + metrics.w);
+            }
+            let east = vec3(slope.y, -slope.x, 0.0);
+            let south = vec3(0.0, -slope.z, slope.y);
+            let plane = cross((matrix * vec4(east, 0.0)).xyz, (matrix * vec4(south, 0.0)).xyz);
+            var rises = vec2(0.0);
+            if abs(plane.z) > 1e-12 { rises = -plane.xy / plane.z * vec2(2.0, -2.0); }
+            let texel = uv * extent - 0.5;
+            let first = floor(texel);
+            let part = texel - first;
+            var seen = 0.0;
+            for (var index = 0u; index < 4u; index++) {
+                let step = vec2(f32(index & 1u), f32(index >> 1u));
+                let at = clamp(first + step, vec2(0.0), extent - 1.0);
+                let caster = textureLoad(shadow_maps, vec2<i32>(at), i32(choice.layer), 0);
+                let own = place.z + max(dot(rises, (at + 0.5) / extent - uv), 0.0) + metrics.w;
+                let share = mix(1.0 - part, part, step);
+                seen += share.x * share.y * select(0.0, 1.0, caster <= own);
+            }
+            return seen;
+        }"
+    } else {
+        "const GROUND_FAST_SHADOWS: bool = false;
+        fn ground_fast_sun(point: vec3<f32>, slope: vec3<f32>, _one_tap: bool) -> f32 {
+            return grass_sun(point, slope);
+        }
+        fn grass_sun_fast(point: vec3<f32>, slope: vec3<f32>) -> f32 {
+            return grass_sun(point, slope);
+        }"
+    }
+}
+
+/// The scene's own source with the ground's shading after it, and the entries that end it.
+fn forward_source(scene: &str, entries: &str) -> String {
+    // A scene whose Sun is traced by rays takes the triangle that each pixel lies on as well.
+    let traced = scene.contains("fn shadow_tangent_surface(");
+    let has_rain = scene.contains("fn rain_wetted(");
+    let has_weather_extra = scene.contains("fn weather_extra_light(");
+    let has_sun_path = scene.contains("fn sun_path(");
+    let has_fast_shadows = !traced
+        && scene.contains("fn sun_cascade_choice(")
+        && scene.contains("fn opaque_radiance(");
+    // One with no clouds has no name for their shade, and one whose lamps throw shadows wants the
+    // surface's own normal for them.
+    let clouds = if scene.contains("fn cloud_factor(") {
+        "cloud_factor(point)"
+    } else {
+        "1.0"
     };
+    let lamps = if scene.contains("screen_position: vec4<f32>, geometric_normal: vec3<f32>)") {
+        ", slope"
+    } else {
+        ""
+    };
+    let grass_weather = grass_weather_bridge(has_rain);
+    let ground_weather = ground_weather_bridge(has_rain, has_weather_extra, has_sun_path);
+    let ground_shadow = ground_shadow_bridge(has_fast_shadows);
     [
         scene,
         &format!(
             "fn grass_clouds(point: vec3<f32>) -> f32 {{ return {clouds}; }}
             {grass_weather}
+            {ground_weather}
             fn grass_lamps(colour: vec3<f32>, rough: f32, normal: vec3<f32>, v: vec3<f32>,
                 point: vec3<f32>, pixel: vec4<f32>, slope: vec3<f32>) -> vec3<f32> {{
                 return local_radiance(colour, 0.0, rough, normal, v, point, pixel{lamps});
@@ -386,6 +534,7 @@ fn forward_source(scene: &str, entries: &str) -> String {
         } else {
             include_str!("mapped.wgsl")
         },
+        ground_shadow,
         include_str!("forward.wgsl"),
         entries,
     ]
@@ -515,11 +664,23 @@ impl Programs {
         } else {
             "ground_fragment"
         };
+        let fast_entry = if shadowed {
+            "ground_fast_shadowed_fragment"
+        } else {
+            "ground_fast_fragment"
+        };
         Self {
             grass: Drawers::new(surface, &shading.module, &shading.layout, shadowed),
             forward: shading.program(
                 "ground",
                 entry,
+                &surface.color_formats,
+                surface.depth_format,
+                false,
+            ),
+            forward_fast: shading.program(
+                "ground fast",
+                fast_entry,
                 &surface.color_formats,
                 surface.depth_format,
                 false,

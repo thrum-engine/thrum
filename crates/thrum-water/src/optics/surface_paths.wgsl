@@ -8,6 +8,7 @@ fn water_optical_paths(
     let slope_weight = smoothstep(slope_limit, mix(slope_limit, 1.0, 0.44), n.y);
     let reflected_ray = reflect(-v, n);
     let refracted_ray = refract(-v, n, 1.0 / 1.333);
+    let depth = max(0.0, world.y - row.bed);
     let mirror = mirror_slot(row.level, hollow_surface);
     var mirror_weight = 0.0;
     if mirror >= 0 {
@@ -17,7 +18,6 @@ fn water_optical_paths(
             mirror_weight *= smoothstep(0.52, 0.94, n.y) * smoothstep(0.0, 0.10, reflected_ray.y);
         }
     }
-    let depth = max(0.0, world.y - row.bed);
     let variance = max(0.0, covariance.x + covariance.z);
     let rough_limit = optics.downwelling_mirror.w;
     var still = 1.0 - smoothstep(rough_limit * 0.5, rough_limit, sqrt(variance));
@@ -138,8 +138,9 @@ fn water_optical_paths(
                 reflected_light += outgoing * share;
             }
         }
-        outgoing = mix(outgoing, reflected_light, mirror_weight);
-        mirror_coverage = light.a * mirror_weight;
+        let blend_weight = mirror_weight * mirror_weight * (3.0 - 2.0 * mirror_weight);
+        outgoing = mix(outgoing, reflected_light, blend_weight);
+        mirror_coverage = light.a * blend_weight;
     }
 
     var edge_depth = depth;
