@@ -9,6 +9,10 @@
         work.play=play;
         work.chop=has_chop;
         let far_view = length(input.world.xz - view.camera_xyz_time.xz) > 4.0;
-        let base_limit = select(select(12u, 5u, far_view), 5u, has_chop);
+        let gale_shallow_graze = row.bed > -1e20 && row.level - row.bed < 0.75
+            && length(water.heights.yzw) > 0.25
+            && dot(direction, direction) > 25.0;
+        let far_limit = select(5u, 7u, gale_shallow_graze);
+        let base_limit = select(select(12u, far_limit, far_view), far_limit, has_chop);
         let limit = select(base_limit, 2u, water.overlay.w <= 2u && !below);
         for (var i = 0u; i < limit; i++) {

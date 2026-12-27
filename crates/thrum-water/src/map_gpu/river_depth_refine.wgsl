@@ -68,8 +68,8 @@ fn river_hidden(world: vec3<f32>, opaque: f32, limit: f32) -> bool {
     let retained_gradient = vec2(dpdx(retained), dpdy(retained));
     let mesh_gradient = vec2(x.y, y.y);
     let mesh_det = cross2(x.xz, y.xz);
-    let rise = max(0.25, water.heights.x);
-    if river_hidden(input.world, gather_depth(vec2<u32>(input.clip.xy)), rise) { discard; }
+    let wave_limit = max(0.25, length(water.heights));
+    if river_hidden(input.world, gather_depth(vec2<u32>(input.clip.xy)), wave_limit) { discard; }
     var work: RiverTrial;
     var surface = input;
     var depth = input.clip.z;

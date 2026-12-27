@@ -11,7 +11,14 @@ fn river_column_level(point: vec2<f32>, spacing: f32, row: SurfaceRow, slack: f3
             height += gain * transported_height(motion, band, slack);
         }
     }
-    return row.level + height + river_rain_height(point, spacing, row, motion);
+    height += river_rain_height(point, spacing, row, motion);
+    if !RUNUP_SURF && row.bed > -1e20 && height < 0.0 {
+        let water_depth = max(0.0, row.level - row.bed);
+        if water_depth < 2.0 {
+            height = inland_trough(height, water_depth, inland_weight(point, row.body));
+        }
+    }
+    return row.level + height;
 }
 
 fn sampled_river(id: u32) -> bool {

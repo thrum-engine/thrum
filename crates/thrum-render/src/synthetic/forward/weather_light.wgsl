@@ -25,16 +25,17 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
             let nl = dot(n, l);
             if sun_factor > 0.005 {
                 let sun_light = raw_sun * (sun_factor * wrap_sky_open);
-                // Soft creamy-cool subsurface wrap around the solar terminator prevents harsh chalky snow.
-                let wrap = clamp((nl + 0.42) / 1.42, 0.0, 1.0) - max(nl, 0.0);
-                extra += sun_light * base * vec3(0.72, 0.86, 1.0) * (max(wrap, 0.0) * 0.13 * snow / 3.14159265);
+                // Soft creamy-cool subsurface wrap around the solar terminator prevents harsh chalky snow
+                // while preserving crisp sastrugi relief contrast inside direct sunlit wedges.
+                let wrap = clamp((nl + 0.34) / 1.34, 0.0, 1.0) - max(nl, 0.0);
+                extra += sun_light * base * vec3(0.72, 0.86, 1.0) * (max(wrap, 0.0) * 0.10 * snow / 3.14159265);
             }
 
             // Subtle cool-blue indirect sky bounce in shadowed snow troughs and cast shadows under direct sun.
             let shade_share = clamp(1.0 - sun_factor * smoothstep(-0.05, 0.25, nl), 0.0, 1.0) * wrap_sky_open;
             if shade_share > 0.01 {
                 let sky_fill = ambient_source(vec3(0.0, 1.0, 0.0));
-                extra += sky_fill * base * vec3(0.55, 0.78, 1.18) * (0.065 * shade_share * snow / 3.14159265);
+                extra += sky_fill * base * vec3(0.55, 0.78, 1.18) * (0.085 * shade_share * snow / 3.14159265);
             }
 
             // Crisp multi-layer pinpoint diamond ice-crystal glints strictly under sharp unclouded direct sunbeams
@@ -93,7 +94,7 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                             let prism = mix(vec3(0.94, 1.03, 1.18), vec3(1.12, 1.06, 0.95), h2.y);
                             glint_rgb += prism * spark;
                         }
-                        extra += sparkle_sun * min(glint_rgb, vec3(1.35)) * (snow_sun_fade * 12.5);
+                        extra += sparkle_sun * min(glint_rgb, vec3(1.35)) * (snow_sun_fade * 13.5);
                     }
                 }
             }

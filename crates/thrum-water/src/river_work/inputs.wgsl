@@ -27,6 +27,7 @@ var<private> water: Water;
 var<private> map: Map;
 fn map_cell(p: vec2f) -> Cell { return Cell(); }
 fn surface_body(id: u32) -> u32 { return id; }
+fn inland_weight(_point: vec2f, _id: u32) -> f32 { return 1.; }
 fn surface_pixel(p: vec2f, id: u32) -> SurfaceRow { return SurfaceRow(); }
 fn river_column_level(p: vec2f, s: f32, row: SurfaceRow, slack: f32) -> f32 { return row.level; }
 fn river_refinement(p: vec2f, id: u32, s: f32) -> f32 { return 1.; }

@@ -66,11 +66,23 @@
     var inland = 0.;
     let water_depth = max(0., row.level - row.bed);
     let prev_depth = max(0., row.previous_level - row.bed);
-    if !sea && !RUNUP_SURF && !use_surf && min(water_depth, prev_depth) < 2. {
+    if !sea && !RUNUP_SURF && !use_surf && row.bed > -1e20 && min(water_depth, prev_depth) < 2. {
         inland = inland_weight(rest, surface_body(body));
-        f.displacement = vec4(inland_displacement(f.displacement.xyz, water_depth, inland), f.displacement.w);
+        if inland > 0. {
+            f.displacement = vec4(inland_displacement(f.displacement.xyz, water_depth, inland), f.displacement.w);
+        }
     }
     var world=vec3(rest.x+f.displacement.x,row.level+f.displacement.y,rest.y+f.displacement.z);
+    if inland > 0. && water_depth < 2.0 && world.y < row.level && (f.displacement.x != 0.0 || f.displacement.z != 0.0) {
+        let displaced_bed = reflection_bed(world.xz);
+        if displaced_bed > -1e20 {
+            let displaced_depth = max(0.0, row.level - displaced_bed);
+            let clearance = min(displaced_depth * 0.48, 0.16);
+            let floor_y = min(row.level, displaced_bed + clearance);
+            let shallow_w = inland * (1.0 - smoothstep(1.2, 2.0, displaced_depth));
+            world.y = max(world.y, mix(world.y, floor_y, shallow_w));
+        }
+    }
     // Infinite final edge: clamp reverse-Z to the far plane, preserving the horizon.
     let horizon = sea && max(abs(vertex.x), abs(vertex.y)) >= 524288.0;
     if horizon {world=vec3(anchor.x+vertex.x*100.0,row.level,anchor.y+vertex.y*100.0);}
@@ -79,6 +91,16 @@
     before.y += previous_wake_height;
     if inland > 0. { before = inland_displacement(before, prev_depth, inland); }
     var old_world = vec3(rest.x, row.previous_level, rest.y) + before;
+    if has_history && inland > 0. && prev_depth < 2.0 && old_world.y < row.previous_level && (before.x != 0.0 || before.z != 0.0) {
+        let prev_displaced_bed = reflection_bed(old_world.xz);
+        if prev_displaced_bed > -1e20 {
+            let prev_displaced_depth = max(0.0, row.previous_level - prev_displaced_bed);
+            let clearance = min(prev_displaced_depth * 0.48, 0.16);
+            let floor_y = min(row.previous_level, prev_displaced_bed + clearance);
+            let shallow_w = inland * (1.0 - smoothstep(1.2, 2.0, prev_displaced_depth));
+            old_world.y = max(old_world.y, mix(old_world.y, floor_y, shallow_w));
+        }
+    }
     if horizon {
         old_world = vec3(world.x, row.previous_level, world.z);
     }
