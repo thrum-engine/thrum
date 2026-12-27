@@ -8,36 +8,38 @@ use water_scene::{
 #[test]
 fn island_gale_coarse_to_fine_matches_the_whole_cut() {
     const REVIEW: [f64; 2] = [-142.176_859_373_527_12, 8.880_178_254_307_927];
-    // WP13 revised the breaker section after the design review. Its original
-    // column now has one surface. This column separates the two margin rules
-    // on the shipped section.
-    const PITCH: [f64; 2] = [-155.827_841_241_636_04, 45.897_123_314_728_31];
-    const FOLD_TIME: f64 = 18.5;
+    // The staggered long waves move the fold. Retain the former column
+    // as a depth check and exercise the margin on a new three-hit column
+    // where a fixed margin misses the upper branch by over two metres.
+    const PREVIOUS: [f64; 2] = [-155.827_841_241_636_04, 45.897_123_314_728_31];
+    const PITCH: [f64; 2] = [-163.873_204_208_261_11, 46.553_765_407_535_78];
+    const FOLD_TIME: f64 = 142.72;
     let (map, spectrum) = surf_inputs(Wind::Gale).expect("island gale");
     let field = fallback(&spectrum, surf_water_profile(&spectrum).waves.choppiness)
         .expect("valid long waves");
     let config = map.surf_profile().expect("surf profile").cut;
 
-    let review_sheet = map.surf_sheet(&field, 0, 2.0).expect("review sheet");
-    let reference = WholeCut::new(&review_sheet, &[REVIEW], config).expect("review reach");
-    let expected = reference.column(REVIEW).expect("review column").height;
-    let actual = map
-        .surface(&field, REVIEW, 2.0)
-        .expect("review query")
-        .sample
-        .height;
-    assert!(
-        (actual - expected).abs() <= 0.01,
-        "review: {actual} vs {expected}"
-    );
-    drop(reference);
+    for (point, time) in [(REVIEW, 2.), (PREVIOUS, 18.5)] {
+        let sheet = map.surf_sheet(&field, 0, time).expect("review sheet");
+        let reference = WholeCut::new(&sheet, &[point], config).expect("review reach");
+        let expected = reference.column(point).expect("review column").height;
+        let actual = map
+            .surface(&field, point, time)
+            .expect("review query")
+            .sample
+            .height;
+        assert!(
+            (actual - expected).abs() <= 0.01,
+            "review {point:?}: {actual} vs {expected}"
+        );
+    }
 
     let sheet = map
         .surf_sheet(&field, 0, FOLD_TIME)
         .expect("island surf sheet");
     let mut columns = vec![PITCH];
-    'folds: for z in 140..=193 {
-        for x in -672..=-603 {
+    'folds: for z in 128..208 {
+        for x in -680..-592 {
             let a = [f64::from(x) * config.cell, f64::from(z) * config.cell];
             let [a, b, c] = [
                 a,

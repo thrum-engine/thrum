@@ -152,8 +152,10 @@ fn check_wind_waves(chart: &thrum_water_model::Map, field: &thrum_water_model::F
     let x = run.transect().0[0] - run.strike().unwrap()[1];
     let across = 7. * run.runup().unwrap().grid()[3];
     let mut movement = [0_f64; 3];
+    // Sample all phases over four successive cycles. At one flank
+    // two particular crests can coincide despite a crossing sea.
     for i in 0..64 {
-        let t = period * f64::from(i) / 64.;
+        let t = period * f64::from(i) * (4. / 64.);
         let left = chart.surf_sheet(field, 0, t).unwrap();
         let right = chart.surf_sheet(field, 0, t + period).unwrap();
         for (sum, z) in movement.iter_mut().zip([-across, 0., across]) {

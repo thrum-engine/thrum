@@ -212,8 +212,10 @@ fn gale_body_answers_match_checkpoint() {
     let forcing = water_scene::island::Wind::Gale.forcing();
     let spectrum = thrum_sea_model::Spectrum::build(&forcing).expect("Gale spectrum");
     let mut profile = water_scene::profile(&spectrum);
+    let long = thrum_sea_model::LongWaves::new(spectrum.long.clone(), profile.waves.choppiness)
+        .expect("contractive gale");
     profile.smallest_force_wavelength_m = Some(0.30);
-    profile.query = Some(QueryLimits { points: 2, max_age: 4 });
+    profile.query = Some(QueryLimits { points: 4, max_age: 4 });
     let mut water = water_with_spectrum(Some((-1000.0, [-1.0; 2], 2.0)), profile, spectrum).with_crest_wind([19.0, 0.0]);
     water.enable_foam([19.0, 0.0]).expect("Gale foam");
     let eye = water_scene::camera_position(10.0, 90.0);
@@ -231,7 +233,7 @@ fn gale_body_answers_match_checkpoint() {
         .find(|knob| knob.name == "water.foam_level_size").expect("foam quality control");
     rig.host.set_quality_knob(&foam_size.name, *foam_size.range.start()).expect("small foam window");
 
-    // Four successive submitted ticks at the retained breaking crest's presentation time.
+    // Four successive submitted ticks at the retained replay time.
     rig.frame_at(Duration::ZERO);
     let samples = [16.75_f64, 16.766_666_666_666_666, 16.783_333_333_333_335, 16.8]
         .map(|time| rig.frame_at(Duration::from_secs_f64(time)));
@@ -245,15 +247,25 @@ fn gale_body_answers_match_checkpoint() {
     mailbox.post(endpoint, vec![BodyQuery {
         id: 1,
         generation: 1,
-        points: [0.0, 0.2].map(|radius| QueryPoint {
-            position: [147.33, 32.02], radius, use_tick: use_endpoint.tick,
-        }).to_vec(),
+        // Keep the original position, now in a trough, and sample the
+        // new wave group's crest with both footprints on the same tick.
+        points: [[147.33, 32.02], [230.0, 53.0]].into_iter().flat_map(|position| {
+            [0.0, 0.2].map(|radius| QueryPoint { position, radius, use_tick: use_endpoint.tick })
+        }).collect(),
     }]);
     rig.host.ask_tick_stage().expect("submit query cut");
     rig.device.poll(wgpu::PollType::wait_indefinitely()).expect("query completion");
     let batch = mailbox.drain(use_endpoint, step).pop().expect("Gale mailbox result");
     assert!(!batch.held);
-    assert_eq!(batch.points.len(), 2);
+    assert_eq!(batch.points.len(), 4);
+    let time = step.as_secs_f64() * 1008.;
+    for point in &batch.points {
+        assert_eq!(point.sources[0], Some(time));
+        let expected = long.evaluate(point.point.position.map(f64::from), time).expect("gale");
+        assert!((f64::from(point.wave_heights[0]) - expected.height).abs() < 0.002);
+    }
+    assert!(batch.points[0].wave_heights[0] < -0.5);
+    assert!(batch.points[2].wave_heights[0] > 2.5);
 
     // Keep every returned field, including infinite still depth, in exact float bits.
     let points: Vec<_> = batch.points.into_iter().map(|answer| {
@@ -283,13 +295,14 @@ fn gale_body_answers_match_checkpoint() {
     let record = json!({
         "draw_ticks": samples.map(|sample| sample.tick),
         "replay_position_m": [147.33, 32.02],
+        "crest_position_m": [230.0, 53.0],
         "points": points,
     });
     let expected: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/gale-body-checkpoint.json"))
             .expect("retained checkpoint answers");
-    assert_eq!(record, expected["answer"]);
     eprintln!("GALE_BODY_RECEIPT {record}");
+    assert_eq!(record, expected["answer"]);
 }
 }
 
