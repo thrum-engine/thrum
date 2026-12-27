@@ -114,9 +114,11 @@ fn fine_slopes(position: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, tail: f32) -> 
     }
     // The clock, capillary dispersion and shutter transfer are common
     // to the entire submission. Only the phase at this material point
-    // and the footprint vary per fragment.
-    let variance = tail / 12.0;
-    for (var i=0u;i<24u;i++) {
+    // and the footprint vary per fragment. On Preset::Low (`overlay.w <= 2`),
+    // every third mode (8 samples) preserves the exact isotropic second moment.
+    let step = select(1u, 3u, water.overlay.w <= 2u);
+    let variance = tail / select(12.0, 4.0, water.overlay.w <= 2u);
+    for (var i=0u;i<24u;i+=step) {
         let q = water.ripples[i];
         let width=vec2(dot(dx,q.xy),dot(dy,q.xy));
         let cutoff=1.0-smoothstep(1.5708,3.14159,max(abs(width.x),abs(width.y)));

@@ -34,6 +34,21 @@ impl CausticProjection {
     }
 }
 
+enum SurfaceWake {
+    Absent,
+    Present,
+}
+
+impl SurfaceWake {
+    fn from_shader(source: &str) -> Self {
+        if source.contains("fn wake_at(world:") {
+            Self::Present
+        } else {
+            Self::Absent
+        }
+    }
+}
+
 enum Projection {
     Sheets {
         pipeline: thrum_render::runtime::RenderPipeline,
@@ -68,6 +83,9 @@ const RUNGS: u32 = 13;
 const HALF_RESOLUTION_START: u32 = 7;
 const QUARTER_RESOLUTION_START: u32 = 9;
 const BORDER_CELLS: u32 = 16;
+// Below ~7 deg solar elevation (`sin(7 deg) ~= 0.12`), grazing air-water Fresnel
+// reflection and slant-path extinction leave negligible focused caustics on the bed.
+const MIN_CAUSTIC_SUN_Y: f32 = 0.12;
 const COLUMNS_PASS: &str = "water caustic columns";
 const RECEIVER: &str = concat!(
     include_str!("caustics/refraction.wgsl"),
@@ -125,6 +143,7 @@ pub(super) struct Caustics {
     view: wgpu::BindGroup,
     rays: rays::Rays,
     beam_difference: f32,
+    wake: SurfaceWake,
     current: Option<quality::Values>,
     // Published only by an ordinary submission. A rejected upload may
     // have written the mapping, so the next attempt must restore it.
@@ -232,6 +251,7 @@ impl Caustics {
                 resource: wgpu::BindingResource::Buffer(surface.mesh_view_uniform.clone()),
             }],
         });
+        let wake = SurfaceWake::from_shader(source);
         let source = format!(
             "{source}\nconst HALF_RESOLUTION_START = {HALF_RESOLUTION_START}u;\nconst QUARTER_RESOLUTION_START = {QUARTER_RESOLUTION_START}u;\n{}",
             concat!(
@@ -339,6 +359,7 @@ impl Caustics {
                     .dot(Vec3::new(0.2126, 0.7152, 0.0722))
                     .max(0.0)
             },
+            wake,
             current: None,
             published: None,
             lit: false,
@@ -426,9 +447,13 @@ impl Caustics {
             level as f32,
             span,
         );
-        // The Sun draws a net only on ground under water that this view can see.
-        self.lit =
-            sun[1] > 0.0 && map.is_none_or(|(map, _, sheets)| sheets.reach(map, origin, span));
+        // The Sun draws a net only on disturbed ground under water that this view can see,
+        // and only above grazing twilight where Fresnel and slant extinction leave real focus.
+        let disturbed = matches!(self.wake, SurfaceWake::Present)
+            || map.is_none_or(|(map, ..)| map_disturbed(map));
+        self.lit = sun_admits_caustics(sun[1])
+            && disturbed
+            && map.is_none_or(|(map, _, sheets)| sheets.reach(map, origin, span));
         // Dawn, dusk and water coming into sight publish the whole group once, even off cadence.
         self.pending = self.pending
             || self.published != Some((quality, self.lit))
@@ -639,6 +664,18 @@ impl Caustics {
     }
 }
 
+fn sun_admits_caustics(sun_y: f32) -> bool {
+    sun_y >= MIN_CAUSTIC_SUN_Y
+}
+
+fn map_disturbed(map: &thrum_water_model::Map) -> bool {
+    map.flow_bands_enabled()
+        || map.rain().is_some()
+        || (0..)
+            .map_while(|index| map.body(index))
+            .any(|body| body.gains.iter().any(|&gain| gain > 0.0))
+}
+
 fn grid_scale(rung: u32, cell_scale: u32) -> u32 {
     let rung_scale =
         u32::from(rung >= HALF_RESOLUTION_START) + u32::from(rung >= QUARTER_RESOLUTION_START);
@@ -791,7 +828,7 @@ impl Columns {
 
 #[cfg(test)]
 mod tests {
-    use super::{CausticProjection, window_origin};
+    use super::{CausticProjection, map_disturbed, sun_admits_caustics, window_origin};
     use glam::Vec3;
 
     #[test]
@@ -842,5 +879,52 @@ mod tests {
         assert_eq!(Automatic.resolve(false, true), Sheets);
         assert_eq!(Cells.resolve(false, true), Cells);
         assert_eq!(Sheets.resolve(true, true), Sheets);
+    }
+
+    #[test]
+    fn low_sun_and_frozen_flat_maps_sleep_the_caustic_ladder() {
+        use thrum_water_model::{Bed, Body, BodyKind, FlowBands, FlowBandsProfile, Map, Stage};
+
+        assert!(!sun_admits_caustics(-0.2));
+        assert!(!sun_admits_caustics(0.0));
+        assert!(!sun_admits_caustics(6.0_f32.to_radians().sin()));
+        assert!(!sun_admits_caustics(0.119));
+        assert!(sun_admits_caustics(0.12));
+        assert!(sun_admits_caustics(20.0_f32.to_radians().sin()));
+
+        let body = |gains| Body {
+            name: "lake".into(),
+            kind: BodyKind::Sea,
+            level: 0.0,
+            stage: Stage {
+                min: 0.0,
+                max: 0.0,
+                value: 0.0,
+            },
+            fetch: 100.0,
+            gains,
+        };
+        let profile = thrum_water_model::Profile {
+            margin_height: 0.1,
+            swash_ratio: 0.7,
+        };
+        let flat = Map::prepare(
+            Bed::new([-4.0; 2], 4.0, [2, 2], vec![-2.0; 4]).expect("bed"),
+            vec![body([0.0; 4])],
+            profile,
+        )
+        .expect("flat map");
+        assert!(!map_disturbed(&flat));
+
+        let mut riffle = flat.clone();
+        riffle.set_flow_bands(Some(
+            FlowBands::new(FlowBandsProfile::default()).expect("flow bands"),
+        ));
+        assert!(map_disturbed(&riffle));
+
+        let mut wavy = flat;
+        wavy.set_wave_gains(0, [0.0, 0.0, 0.25, 0.0])
+            .expect("wave gains");
+        assert!(map_disturbed(&wavy));
     }
 }

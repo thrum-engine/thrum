@@ -92,7 +92,7 @@ fn trace(
             var left = previous;
             var right = t;
             var best = hit;
-            let refine = select(7u, 5u, registered && side == 0.0);
+            let refine = select(select(7u, 5u, registered && side == 0.0), 3u, optics.trace_budget.x <= 16u);
             for (var j = 0u; j < refine; j++) {
                 let middle = 0.5 * (left + right);
                 let q = origin + ray * middle;

@@ -33,14 +33,27 @@ fn water_optical_paths(
     // trace stands in for it. Like the mirror lookup, it keeps reflecting
     // rippled water: its ray relaxes toward the level reflection as the
     // footprint spans many wave normals, instead of fading at the cutoff.
+    // On Low / governor-reduced trace budgets (`<= 16` steps), rough storm
+    // chop scrambles coherent screen reflections anyway; fade smoothly on
+    // phase-invariant slope `variance` so whole SIMD groups skip the trace
+    // cleanly into the filtered sky above `variance >= 0.028`.
     var scene_ray = reflected_ray;
+    let low_rough_fade = select(
+        1.0,
+        1.0 - smoothstep(0.012, 0.028, variance),
+        optics.trace_budget.x <= 16u,
+    );
     if optics.trace_budget.z != 0u && !hollow_surface {
-        let rms = sqrt(variance);
-        let ripple = smoothstep(0.001, 0.035, max(rms, length(n.xz)));
-        let broad = smoothstep(0.045, 0.18, rms * ripple);
-        let relaxed = normalize(mix(vec3(0.0, 1.0, 0.0), n, ripple * (1.0 - 0.92 * broad)));
-        scene_ray = reflect(-v, relaxed);
-        still = 1.0;
+        still = low_rough_fade;
+        if still > 0.0 {
+            let rms = sqrt(variance);
+            let ripple = smoothstep(0.001, 0.035, max(rms, length(n.xz)));
+            let broad = smoothstep(0.045, 0.18, rms * ripple);
+            let relaxed = normalize(mix(vec3(0.0, 1.0, 0.0), n, ripple * (1.0 - 0.92 * broad)));
+            scene_ray = reflect(-v, relaxed);
+        }
+    } else {
+        still *= low_rough_fade;
     }
     let needs_local = mirror_weight < 1.0 || mouth > 0.0;
     var reflected = empty_hit();

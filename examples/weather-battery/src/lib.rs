@@ -19,7 +19,7 @@
 
 pub mod rules;
 
-use rules::{Battery, Fire, Lamp, SteamWisp};
+use rules::{Battery, Fire, FireLight, Lamp, LampBulb, SteamWisp};
 use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 
 /// Describe the weather battery with `WeatherDetail::High`.
@@ -48,7 +48,7 @@ pub fn game_with_look(look: Look) -> Game {
 ///   clouds, volumetric sun shafts, falling precipitation, and parallax lake ice while shedding
 ///   ray-traced bounce light, planar water reflections, and lamp shadow maps.
 /// - `"performance"` (weaker devices / 90-120 FPS goal): lightweight [`Look::plain`] base with
-///   smooth edges, gentle bloom, and [`WeatherDetail::Low`] across all weather systems.
+///   smooth edges, bloom disabled, and [`WeatherDetail::Low`] across all weather systems.
 /// - `"ultra"`: maximum [`WeatherDetail::Ultra`] and [`WaterDetail::Fine`] fidelity.
 pub fn look_for_preset(preset: &str, detail: WeatherDetail) -> Look {
     match preset.trim().to_ascii_lowercase().as_str() {
@@ -59,7 +59,7 @@ pub fn look_for_preset(preset: &str, detail: WeatherDetail) -> Look {
             .lamp_shadows(false),
         "performance" => Look::plain()
             .edges(Edges::Smooth)
-            .bloom(0.6)
+            .bloom(0.0)
             .weather(WeatherDetail::Low),
         "ultra" => Look::standard()
             .weather(WeatherDetail::Ultra)
@@ -85,7 +85,7 @@ fn valley(scene: &mut Scene<Battery>) {
         rules::drift_river_leaves,
         rules::blow_windsock,
     ));
-    scene.each_frame((sky, watch, glow));
+    scene.each_frame((sky, watch, glow_fires, glow_lamps));
 }
 
 /// Smoothly interpolate between `a` and `b` using a C1 smoothstep ramp over `[t0, t1]`.
@@ -265,14 +265,14 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
         }
         _ => {
             let t = elapsed.clamp(0.0, 20.0);
-            if t < 4.0 {
+            if t < 3.8 {
                 0.0
-            } else if t < 5.2 {
-                smooth_lerp(0.0, 1.0, t, 4.0, 5.2)
+            } else if t < 5.5 {
+                smooth_lerp(0.0, 1.0, t, 3.8, 5.5)
             } else if t < 11.5 {
                 1.0
-            } else if t < 13.0 {
-                smooth_lerp(1.0, 0.0, t, 11.5, 13.0)
+            } else if t < 13.5 {
+                smooth_lerp(1.0, 0.0, t, 11.5, 13.5)
             } else {
                 0.0
             }
@@ -280,29 +280,43 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
     }
 }
 
-/// Flicker campfires and lamps, switch streetlamps realistically by daylight/storm state, and show
-/// rising steam wisps off a rain-quenched firepit.
+/// Flicker campfires and show rising steam wisps off an actively rain-quenched outdoor firepit.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "frame parameters are lent by value"
 )]
-fn glow(
+fn glow_fires(
     place: Res<'_, Battery>,
     frame: Frame,
     fires: Query<'_, (Entity, &Fire)>,
+    fire_lights: Query<'_, (Entity, &FireLight)>,
     wisps: Query<'_, (Entity, &SteamWisp)>,
-    lamps: Query<'_, Entity, With<Lamp>>,
     mut lights: Shown<'_, Light3d>,
     mut models: Shown<'_, Model>,
 ) {
+    let (sun, _, _) = lighting_for(&place, frame.seconds());
+    // In bright daytime/snow exposure, scale the sheltered hearth fire smoothly so ray-traced
+    // sky occlusion under the shed roof stays warmly readable alongside unoccluded presets,
+    // while preserving twilight/dusk photometry untouched.
+    let hearth_day_boost = smooth_lerp(1.0, 110.0, sun, 8.0, 15.0);
     for (entity, fire) in &fires {
         let heat = fire.heat.f32();
-        lights.of(entity).strength(heat);
-        lights.of(entity).flicker(0.24 * heat);
         if heat <= 0.02 {
             models.of(entity).hide();
         } else {
             models.of(entity).scale(0.45 + 0.55 * heat);
+        }
+    }
+    for (entity, fire_light) in &fire_lights {
+        let heat = fire_light.heat.f32();
+        let boost = if fire_light.index == 0 {
+            hearth_day_boost
+        } else {
+            1.0
+        };
+        lights.of(entity).strength(heat * boost);
+        if heat > 0.02 {
+            lights.of(entity).flicker(0.24 * heat);
         }
     }
     for (entity, wisp) in &wisps {
@@ -310,16 +324,41 @@ fn glow(
         if active <= 0.02 {
             models.of(entity).hide();
         } else {
-            models.of(entity).scale(0.45 + 0.75 * active);
+            models.of(entity).scale(0.35 + 0.55 * active);
         }
     }
-    let lamp_on = lamp_on_for(&place, frame.seconds());
-    for lamp in &lamps {
-        if lamp_on <= 0.01 {
-            lights.of(lamp).strength(0.0);
-        } else {
-            lights.of(lamp).strength(lamp_on);
-            lights.of(lamp).flicker(0.025 * lamp_on);
+}
+
+/// Switch streetlamps and the porch lantern smoothly by daylight/storm state alongside their bulbs.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "frame parameters are lent by value"
+)]
+fn glow_lamps(
+    place: Res<'_, Battery>,
+    frame: Frame,
+    lamps: Query<'_, (Entity, &Lamp)>,
+    bulbs: Query<'_, Entity, With<LampBulb>>,
+    mut lights: Shown<'_, Light3d>,
+    mut models: Shown<'_, Model>,
+) {
+    let elapsed = frame.seconds();
+    let (sun, _, _) = lighting_for(&place, elapsed);
+    let lamp_on = lamp_on_for(&place, elapsed);
+    let porch_day_boost = smooth_lerp(1.0, 65.0, sun, 8.0, 15.0);
+    for (entity, lamp) in &lamps {
+        let boost = if lamp.is_porch { porch_day_boost } else { 1.0 };
+        lights.of(entity).strength(lamp_on * boost);
+        if lamp_on > 0.0 {
+            lights.of(entity).flicker(0.025 * lamp_on);
         }
+    }
+    let bulb_mat = if lamp_on <= 0.001 {
+        Material::matte(Color::hex(0xd8_d2c6)).roughness(0.35)
+    } else {
+        Material::glowing(Color::hex(0xff_c878)).glow(1.25 * lamp_on)
+    };
+    for bulb in &bulbs {
+        models.of(bulb).material(bulb_mat);
     }
 }
