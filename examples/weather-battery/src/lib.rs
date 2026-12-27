@@ -153,7 +153,7 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
         9 => (32.0, 215.0, 0.14), // Crisp broken-cumulus cloud-shadow transit
         10 => (26.0, 210.0, 0.14), // Sun angled directly into cabin south/west picture windows
         11 => (-18.0, 215.0, 0.28), // True pitch-dark nocturnal thunderstorm
-        12 => (11.5, 228.0, 0.24), // Low golden-hour Sun breaking under dark storm clouds
+        12 => (22.5, 228.0, 0.48), // Low golden-hour Sun breaking over ridge under dark storm clouds
         13 => match place.phase {
             0 => (15.5, 212.0, 0.10), // Low winter Sun for warm snow crests, cerulean shadows & cabin bounce
             _ => (22.0, 210.0, 0.24), // Diffuse overcast winter flat-light
@@ -327,6 +327,17 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
     }
 }
 
+/// Deep-night photometric attenuation for outdoor streetlamps, porch lantern, and hearth fire
+/// when `sun < -10 deg`, keeping dusk (`Mode 3` at `-4 deg`) and twilight (`Mode 5` at `+6 deg`)
+/// 100% unchanged while preventing `-18 deg` night auto-exposure from blowing out the yard and shed.
+fn deep_night_scale(sun: f32, floor: f32) -> f32 {
+    if sun >= -10.0 {
+        1.0
+    } else {
+        smooth_lerp(1.0, floor, -sun, 10.0, 14.0)
+    }
+}
+
 /// Daytime exposure compensation multiplier for the sheltered shed hearth fire.
 ///
 /// Keeps dusk/night photometry untouched (`sun <= 0.0`), compensates for ray-traced sky occlusion
@@ -402,7 +413,8 @@ fn glow_fires(
     mut models: Shown<'_, Model>,
 ) {
     let (sun, _, _) = lighting_for(&place, frame.seconds());
-    let hearth_boost = hearth_day_boost(sun, interior.0);
+    let night_fire = deep_night_scale(sun, 0.07);
+    let hearth_boost = hearth_day_boost(sun, interior.0) * night_fire;
     for (entity, fire) in &fires {
         let heat = fire.heat.f32();
         if heat <= 0.02 {
@@ -416,7 +428,7 @@ fn glow_fires(
         let boost = if fire_light.index == 0 {
             hearth_boost
         } else {
-            1.0
+            night_fire
         };
         lights.of(entity).strength(heat * boost);
         if heat > 0.02 {
@@ -450,18 +462,25 @@ fn glow_lamps(
     let elapsed = frame.seconds();
     let (sun, _, _) = lighting_for(&place, elapsed);
     let lamp_on = lamp_on_for(&place, elapsed);
+    let night_street = deep_night_scale(sun, 0.025);
+    let night_porch = deep_night_scale(sun, 0.05);
     let porch_boost = porch_day_boost(sun, interior.0);
     for (entity, lamp) in &lamps {
-        let boost = if lamp.is_porch { porch_boost } else { 1.0 };
-        lights.of(entity).strength(lamp_on * boost);
+        let (boost, night) = if lamp.is_porch {
+            (porch_boost, night_porch)
+        } else {
+            (1.0, night_street)
+        };
+        lights.of(entity).strength(lamp_on * boost * night);
         if lamp_on > 0.0 {
             lights.of(entity).flicker(0.025 * lamp_on);
         }
     }
+    let bulb_scale = 0.40 + 0.60 * night_street;
     let bulb_mat = if lamp_on <= 0.001 {
         Material::matte(Color::hex(0xd8_d2c6)).roughness(0.35)
     } else {
-        Material::glowing(Color::hex(0xff_c878)).glow(1.25 * lamp_on)
+        Material::glowing(Color::hex(0xff_c878)).glow(1.25 * lamp_on * bulb_scale)
     };
     for bulb in &bulbs {
         models.of(bulb).material(bulb_mat);
@@ -481,7 +500,7 @@ fn glow_cabin_lamp(
     mut lights: Shown<'_, Light3d>,
     mut models: Shown<'_, Model>,
 ) {
-    let cabin_on = if place.mode == 11 { 1.0 } else { 0.0 };
+    let cabin_on = if place.mode == 11 { 0.28 } else { 0.0 };
     for entity in &cabin_lamps {
         lights.of(entity).strength(cabin_on);
         if cabin_on > 0.0 {
@@ -491,7 +510,7 @@ fn glow_cabin_lamp(
     let cabin_bulb_mat = if cabin_on <= 0.001 {
         Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)
     } else {
-        Material::glowing(Color::hex(0xff_b868)).glow(1.1)
+        Material::glowing(Color::hex(0xff_b868)).glow(0.65)
     };
     for bulb in &cabin_bulbs {
         models.of(bulb).material(cabin_bulb_mat);

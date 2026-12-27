@@ -268,12 +268,19 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
             .wind(vec3(15, 0, 5))
             .wetness(0.96),
         // Mode 12: Golden-hour low-sun sunbreak cutting under dark storm clouds onto rain-soaked materials.
-        12 => Weather::cloudy()
-            .cover(0.72)
-            .rain(6)
-            .fog(0.20)
-            .wind(vec3(7, 0, 2))
-            .wetness(0.94),
+        12 => {
+            let mut w = Weather::cloudy()
+                .cover(0.58)
+                .rain(6)
+                .fog(0.16)
+                .wind(vec3(7, 0, 2))
+                .wetness(0.94);
+            // Place a departing cumulonimbus storm cell off to the southeast (left of the valley
+            // view) so dark brooding storm clouds fill the upper sky while the southwest golden-hour
+            // sunbreak at 228 deg stays completely open.
+            w.call_thunderhead(vec3(2400, 0, 4200), Seconds::ZERO);
+            w
+        }
         // Mode 13: Snow albedo bounce & winter light (`phase 0` low-sun blue shadows + snow ceiling bounce;
         // `phase 1` overcast snow flat-light whiteout).
         13 => match place.phase {
@@ -323,9 +330,9 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
         // through the windowed cabin's south picture window.
         if place.view == 2 {
             if gone == seconds(0.85) {
-                weather.strike_lightning(vec3(-3, 0, 14));
+                weather.strike_lightning(vec3(-6, 0, 18));
             } else if gone == seconds(2.05) {
-                weather.strike_lightning(vec3(4, 0, 24));
+                weather.strike_lightning(vec3(-8, 0, 24));
             }
         } else if gone == seconds(0.75) {
             weather.strike_lightning(vec3(3, 0, 34));
@@ -1025,7 +1032,7 @@ pub fn light(mut entities: Entities<'_>) {
     ));
     entities.spawn((
         Transform3d::at(num(2.42), num(2.68), num(-21.55)),
-        Light3d::point(tungsten, 9).lumens(950),
+        Light3d::point(tungsten, 8).lumens(900),
         CabinLamp,
     ));
 }
