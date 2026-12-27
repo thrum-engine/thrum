@@ -705,8 +705,8 @@ fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Res
         w.cover_now()
     );
     assert!(
-        w.fog_now() >= num(0.10) && w.fog_now() <= num(0.25),
-        "mode 12 should keep light golden mist shafts, got {:?}",
+        w.fog_now() >= num(0.05) && w.fog_now() <= num(0.12),
+        "mode 12 should keep crisp low mist without washing out storm clouds, got {:?}",
         w.fog_now()
     );
     let storm_cell = w
@@ -770,6 +770,34 @@ fn mode_13_snow_albedo_sets_snow_cover_and_sub_zero_temperature() -> Result {
         w0.cover_now(),
         w0.snow_now()
     );
+
+    // Regression guard: Mode 13 phase 0's winter Sun (24.0 deg elev, 212 deg bearing) must clear
+    // the southwest valley ridge so direct winter sunlight illuminates the snowy ground outside
+    // both cabin windows (driving ceiling bounce) and the outdoor snowdrift hillside.
+    let bearing = 212.0_f32.to_radians();
+    let (ux, uz) = (bearing.sin(), -bearing.cos());
+    for (label, ox, oz) in [
+        ("outside cabin south window snow", -1.0_f32, -12.0_f32),
+        ("outside cabin west window snow", -8.0_f32, -19.5_f32),
+        ("outdoor snowdrift hillside", -10.0_f32, 10.0_f32),
+    ] {
+        let oy = height(num(ox), num(oz)).f32() + 0.1;
+        let mut max_elev_deg = -90.0_f32;
+        for step in 3..=200 {
+            let d = step as f32;
+            let x = ox + ux * d;
+            let z = oz + uz * d;
+            if x.abs() > 127.0 || z.abs() > 127.0 {
+                break;
+            }
+            let h = height(num(x), num(z)).f32();
+            max_elev_deg = max_elev_deg.max((h - oy).atan2(d).to_degrees());
+        }
+        assert!(
+            max_elev_deg < 23.0,
+            "{label} ridge along 212 deg must stay below Mode 13's 24.0 deg winter sun, got {max_elev_deg:.2} deg"
+        );
+    }
 
     // Phase 1: overcast winter flat-light whiteout (closed sky, light snowfall, sub-zero snowpack).
     let mut flat = game().test_in(Battery {

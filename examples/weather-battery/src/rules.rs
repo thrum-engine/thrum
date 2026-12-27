@@ -272,13 +272,13 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
             let mut w = Weather::cloudy()
                 .cover(0.58)
                 .rain(6)
-                .fog(0.16)
+                .fog(0.08)
                 .wind(vec3(7, 0, 2))
                 .wetness(0.94);
-            // Place a departing cumulonimbus storm cell off to the southeast (left of the valley
-            // view) so dark brooding storm clouds fill the upper sky while the southwest golden-hour
+            // Place a departing cumulonimbus storm cell off to the southeast behind the lake so
+            // dark brooding storm clouds fill the upper-left sky while the southwest golden-hour
             // sunbreak at 228 deg stays completely open.
-            w.call_thunderhead(vec3(2400, 0, 4200), Seconds::ZERO);
+            w.call_thunderhead(vec3(1400, 0, 4600), Seconds::ZERO);
             w
         }
         // Mode 13: Snow albedo bounce & winter light (`phase 0` low-sun blue shadows + snow ceiling bounce;
@@ -611,7 +611,7 @@ pub fn build(mut level: LevelMut3d<'_>) {
     );
 
     place_boulders(&mut level);
-    build_windowed_cabin(&mut level, stone, board, beam, roof_slate, steel);
+    build_windowed_cabin(&mut level, stone, beam, roof_slate, steel);
 
     // Planted woods framing the valley while leaving clear sightlines over yard, river, lake,
     // and the windowed observatory cabin's south/west views.
@@ -656,7 +656,6 @@ pub fn build(mut level: LevelMut3d<'_>) {
 fn build_windowed_cabin(
     level: &mut LevelMut3d<'_>,
     stone: Material,
-    board: Material,
     beam: Material,
     roof_slate: Material,
     steel: Material,
@@ -670,7 +669,10 @@ fn build_windowed_cabin(
         );
     }
 
-    let plaster = Material::matte(Color::hex(0xe2_ddd3)).roughness(0.90);
+    let plaster = Material::matte(Color::hex(0xea_e9e6)).roughness(0.90);
+    let board = Material::planks(Color::hex(0x80_6c56))
+        .aged(0.42)
+        .sized(0.18);
     let clay = Material::matte(Color::hex(0xec_e8e0)).roughness(0.92);
     let brass = Material::metal(Color::hex(0xd6_b474)).roughness(0.18);
     let glaze = Material::matte(Color::hex(0x20_2832)).roughness(0.14);
@@ -1022,9 +1024,9 @@ pub fn light(mut entities: Entities<'_>) {
             Lamp { is_porch: false },
         ));
     }
-    // Cozy warm tungsten table lamp inside the windowed cabin (off in daytime Modes 10/13 so pure
-    // natural window daylight & bounce read uncontaminated; on during Mode 11 night storm).
-    let tungsten = Color::hex(0xff_b05c);
+    // Cozy warm bedside/kerosene table lamp inside the windowed cabin (off in daytime Modes 10/13
+    // so pure natural window daylight & bounce read uncontaminated; softly lit during Mode 11 night).
+    let tungsten = Color::hex(0xff_c276);
     entities.spawn((
         Transform3d::at(num(2.86), num(2.58), num(-21.55)),
         Model::cylinder(0.14, 0.22).material(Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)),
@@ -1032,7 +1034,7 @@ pub fn light(mut entities: Entities<'_>) {
     ));
     entities.spawn((
         Transform3d::at(num(2.42), num(2.68), num(-21.55)),
-        Light3d::point(tungsten, 8).lumens(900),
+        Light3d::point(tungsten, num(5.5)).lumens(400),
         CabinLamp,
     ));
 }

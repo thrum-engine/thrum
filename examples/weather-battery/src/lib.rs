@@ -153,9 +153,9 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
         9 => (32.0, 215.0, 0.14), // Crisp broken-cumulus cloud-shadow transit
         10 => (26.0, 210.0, 0.14), // Sun angled directly into cabin south/west picture windows
         11 => (-18.0, 215.0, 0.28), // True pitch-dark nocturnal thunderstorm
-        12 => (22.5, 228.0, 0.48), // Low golden-hour Sun breaking over ridge under dark storm clouds
+        12 => (22.5, 228.0, 0.22), // Low golden-hour Sun breaking over ridge under crisp dark storm clouds
         13 => match place.phase {
-            0 => (15.5, 212.0, 0.10), // Low winter Sun for warm snow crests, cerulean shadows & cabin bounce
+            0 => (24.0, 212.0, 0.10), // Crisp winter Sun clearing southwest ridge for sunlit snow crests, blue shadows & cabin ceiling bounce
             _ => (22.0, 210.0, 0.24), // Diffuse overcast winter flat-light
         },
         // Mode 8: Smooth 20-second transition cycle with C1-continuous Sun & haze ramps.
@@ -462,7 +462,7 @@ fn glow_lamps(
     let elapsed = frame.seconds();
     let (sun, _, _) = lighting_for(&place, elapsed);
     let lamp_on = lamp_on_for(&place, elapsed);
-    let night_street = deep_night_scale(sun, 0.025);
+    let night_street = deep_night_scale(sun, 0.014);
     let night_porch = deep_night_scale(sun, 0.05);
     let porch_boost = porch_day_boost(sun, interior.0);
     for (entity, lamp) in &lamps {
@@ -500,7 +500,9 @@ fn glow_cabin_lamp(
     mut lights: Shown<'_, Light3d>,
     mut models: Shown<'_, Model>,
 ) {
-    let cabin_on = if place.mode == 11 { 0.28 } else { 0.0 };
+    // Keep effective flux (~4 lm) below the dark-sky eye-adaptation cliff so exposure stays
+    // anchored at night darkness, giving a soft amber sideboard glow without drowning out lightning.
+    let cabin_on = if place.mode == 11 { 0.010 } else { 0.0 };
     for entity in &cabin_lamps {
         lights.of(entity).strength(cabin_on);
         if cabin_on > 0.0 {
@@ -510,7 +512,7 @@ fn glow_cabin_lamp(
     let cabin_bulb_mat = if cabin_on <= 0.001 {
         Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)
     } else {
-        Material::glowing(Color::hex(0xff_b868)).glow(0.65)
+        Material::glowing(Color::hex(0xff_c276)).glow(0.55)
     };
     for bulb in &cabin_bulbs {
         models.of(bulb).material(cabin_bulb_mat);
