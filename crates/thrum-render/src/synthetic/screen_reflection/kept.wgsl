@@ -30,7 +30,8 @@ fn kept_moved(kept: vec2<u32>) -> f32 {
     return f32(kept.y >> 28u) / 15.0;
 }
 
-// A tile's nearest and farthest depth.
-fn kept_depths(kept: vec2<u32>) -> vec2<f32> {
-    return bitcast<vec2<f32>>(kept);
+// A tile or block holds its farthest depth beside its nearest. A pixel holds colour
+// there instead, so select its only depth before interpreting the word as a float.
+fn kept_farthest(kept: vec2<u32>, pixel: bool) -> f32 {
+    return bitcast<f32>(select(kept.y, kept.x, pixel));
 }

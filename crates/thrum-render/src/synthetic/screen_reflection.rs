@@ -260,37 +260,32 @@ impl DepthImage {
                 break;
             }
             let from = t;
-            if side > 1 {
+            let pixel = self.pixel(place(t));
+            let (leave, scene, farthest) = if side == 1 {
+                let depth = self.depth[(pixel[1] * self.extent[0] + pixel[0]) as usize];
+                (t, depth, depth)
+            } else {
                 let size = side as f32;
                 let cell = (place(t) / size).floor();
                 let leave = ((cell + ahead) * size - px0) / dpx;
                 let t_leave = (leave.min_element().max(t) + 0.02 * dt).min(t_end);
-                let z_leave = z0 + dz * t_leave;
                 let [x, y] = self.pixel(cell * size);
                 let across = self.extent[0].div_ceil(side);
                 let [nearest, farthest] =
                     self.tiles[usize::from(side == BLOCK)][(y / side * across + x / side) as usize];
-                let in_front = z_before.min(z_leave) > nearest;
-                let behind = self.view_depth(z_before.max(z_leave))
-                    > self.view_depth(farthest) + THICKNESS_METRES;
-                if nearest <= 0.0 || in_front || behind {
-                    t = t_leave;
-                    t_before = (t_leave - dt).max(t_begin);
-                    z_before = z0 + dz * t_before;
-                    side = next(from, t);
-                } else {
-                    side = if side == BLOCK { TILE } else { 1 };
-                    t_walked = t_leave;
-                }
+                (t_leave, nearest, farthest)
+            };
+            let z = z0 + dz * leave;
+            let far = if side == 1 { z } else { z_before.min(z) };
+            let hits = scene > 0.0
+                && far <= scene
+                && self.view_depth(z_before.max(z)) <= self.view_depth(farthest) + THICKNESS_METRES;
+            if side > 1 && hits {
+                side = if side == BLOCK { TILE } else { 1 };
+                t_walked = leave;
                 continue;
             }
-            let z = z0 + dz * t;
-            let pixel = self.pixel(place(t));
-            let scene = self.depth[(pixel[1] * self.extent[0] + pixel[0]) as usize];
-            if scene > 0.0
-                && z <= scene
-                && self.view_depth(z_before.max(z)) <= self.view_depth(scene) + THICKNESS_METRES
-            {
+            if side == 1 && hits {
                 let to_ndc = |at: Vec2, z: f32| {
                     Vec3::new(at.x / extent.x * 2.0 - 1.0, 1.0 - at.y / extent.y * 2.0, z)
                 };
@@ -314,10 +309,14 @@ impl DepthImage {
                     });
                 }
             }
-            t_before = t;
-            z_before = z;
-            t += dt;
-            if t >= t_walked {
+            t_before = if side == 1 {
+                t
+            } else {
+                (leave - dt).max(t_begin)
+            };
+            z_before = z0 + dz * t_before;
+            t = if side == 1 { t + dt } else { leave };
+            if side > 1 || t >= t_walked {
                 side = next(from, t);
             }
         }

@@ -161,29 +161,23 @@ fn reflection_march(position: vec3<f32>, n: vec3<f32>, ray: vec3<f32>, budget: u
         let at = clamp(vec2<i32>(cell), vec2<i32>(0), last >> vec2<u32>(3u * level));
         let kept = textureLoad(reflection_image,
             at + select(select(blocks_at, tiles_at, level == 1u), vec2<i32>(0), level == 0u), 0).xy;
-        if level > 0u {
-            let leave = ((cell + ahead) * side - px0) / dpx;
-            let t_leave = min(max(min(leave.x, leave.y), t) + 0.02 * dt, t_end);
-            let z_leave = z0 + dz * t_leave;
-            let depths = kept_depths(kept);
-            let in_front = min(z_before, z_leave) > depths.x;
-            let behind = reflection_view_depth(max(z_before, z_leave)) > reflection_view_depth(depths.y) + thickness;
-            if depths.x <= 0.0 || in_front || behind {
-                // The next pixel compares with the one before it, as inside a tile.
-                t = t_leave;
-                t_before = max(t_leave - dt, t_begin);
-                z_before = z0 + dz * t_before;
-                level = reflection_level(place, px0 + dpx * t);
-            } else {
-                level -= 1u;
-                t_walked = t_leave;
-            }
+        // Lanes of the same quad can be at three different levels. Test one depth interval
+        // for all of them. At a pixel both ends are its depth, and only the ray's current
+        // point must be behind it. The previous point still counts against thickness.
+        let pixel = level == 0u;
+        let leave = ((cell + ahead) * side - px0) / dpx;
+        let t_leave = select(min(max(min(leave.x, leave.y), t) + 0.02 * dt, t_end), t, pixel);
+        let z = z0 + dz * t_leave;
+        let depth = kept_depth(kept);
+        let far = kept_farthest(kept, pixel);
+        let hits = depth > 0.0 && select(min(z_before, z), z, pixel) <= depth
+            && reflection_view_depth(max(z_before, z)) <= reflection_view_depth(far) + thickness;
+        if !pixel && hits {
+            level -= 1u;
+            t_walked = t_leave;
             continue;
         }
-        let z = z0 + dz * t;
-        let depth = kept_depth(kept);
-        if depth > 0.0 && z <= depth
-            && reflection_view_depth(max(z_before, z)) <= reflection_view_depth(depth) + thickness {
+        if pixel && hits {
             let centre = (vec2<f32>(at) + 0.5) / extent;
             let world = reflection_kept_world(vec3<f32>(centre.x * 2.0 - 1.0, 1.0 - centre.y * 2.0, depth));
             let ray_world = reflection_kept_world(
@@ -206,10 +200,11 @@ fn reflection_march(position: vec3<f32>, n: vec3<f32>, ray: vec3<f32>, budget: u
                 break;
             }
         }
-        t_before = t;
-        z_before = z;
-        t += dt;
-        if t >= t_walked { level = reflection_level(place, px0 + dpx * t); }
+        // Skipping a group leaves the comparison at the pixel just before its edge.
+        t_before = select(max(t_leave - dt, t_begin), t, pixel);
+        z_before = z0 + dz * t_before;
+        t = select(t_leave, t + dt, pixel);
+        level = select(reflection_level(place, px0 + dpx * t), 0u, pixel && t < t_walked);
     }
     return met;
 }

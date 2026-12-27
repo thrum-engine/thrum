@@ -254,7 +254,8 @@ roughness limit and where things moved.
   trails it.
 - **Nearest and furthest depths let the march skip empty space**, for each tile of 8 × 8 pixels and each block of 8 × 8
   tiles, in rows below the picture. It looks into a block only where the ray could meet it, and into a tile the same.
-  Every pixel along the rest is read, so nothing falls between two steps.
+  Every pixel along the rest is read, so nothing falls between two steps. The rays of a quad can be at all three
+  levels at once. They use the same test for overlap at each level, with a single depth at a pixel.
 - **A thin thing is assumed 0.45 m deep.** A ray that passes further behind it is a miss, so a post does not smear.
 - **A ray starts off its surface** by at least 3 cm or a pixel and a half, or open ground reflects itself.
 
