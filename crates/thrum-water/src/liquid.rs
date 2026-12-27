@@ -350,15 +350,22 @@ where
         }
     }
 
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        // Decide before opening the compute pass. Metal writes no timestamps
+        // for an empty encoder, so issuing it would invalidate the whole frame.
+        self.prepared
+            .as_ref()
+            .is_some_and(|p| !p.layer(index, self.vertices.len()).is_empty())
+    }
+
     fn encode_after_opaque(
         &mut self,
-        index: usize,
+        _: usize,
         pass: &mut wgpu::ComputePass<'_>,
         frame: &ContributionFrame,
     ) {
         if let Some(p) = &self.prepared
             && let Some(pipeline) = &p.capture
-            && !p.layer(index, self.vertices.len()).is_empty()
         {
             pass.set_pipeline(pipeline);
             let [x, y] = frame.render_extent;
