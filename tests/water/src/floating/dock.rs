@@ -455,8 +455,8 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
                 }),
             );
         } else {
-            dock.receive(tick, dt, ProbeLine(heads), |impulse| {
-                waves.post_impulse(impulse);
+            dock.receive(tick, dt, ProbeLine(heads), |impulse, work| {
+                waves.post_impact(impulse, work);
             });
         }
     })
@@ -551,7 +551,7 @@ mod tests {
             let mut dock = Dock::new(false);
             let advance = |dock: &mut Dock, fill, hits, height| {
                 dock.step(1.0 / 60.0, &[0.0; contact::N], fill, hits, height);
-                dock.receive(0, 1.0 / 60.0, ProbeLine::default(), |_| {});
+                dock.receive(0, 1.0 / 60.0, ProbeLine::default(), |_, _| {});
             };
             for _ in 0..180 {
                 advance(&mut dock, true, 0, sill);
@@ -615,7 +615,7 @@ mod tests {
                 }
                 d.step(dt, &heads, !boat && i < 255, hits, 0.34);
                 if !boat {
-                    d.receive(i, dt, ProbeLine::default(), |_| {});
+                    d.receive(i, dt, ProbeLine::default(), |_, _| {});
                 }
                 if i % 7 != 0 {
                     continue;

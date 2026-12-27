@@ -92,9 +92,20 @@ struct Page {
 // Both lobes of an entry are one source for capacity, regional
 // admission and projection. A rejected source cannot leave a lone lobe.
 #[derive(Clone, Copy)]
-struct Kick {
-    impulse: Impulse,
+pub(crate) struct Kick {
+    pub impulse: Impulse,
     couple: Option<[f32; 2]>,
+    pub work_j: f64,
+}
+
+impl Kick {
+    pub(crate) fn impact(impulse: Impulse, work_j: f64) -> Self {
+        Self {
+            impulse,
+            couple: None,
+            work_j,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -219,13 +230,28 @@ impl Mailbox {
 
     /// Post a vertical impulse for its named tick. Pending impulses remain
     /// queued until submission reaches that tick. Retired ticks ignore late posts.
+    /// Foam assumes the impulse accelerates a hemisphere of water. For
+    /// a stream or a bouncing object use [`Self::post_impact`] with the
+    /// energy lost by the incoming water or object.
     /// # Panics
     /// Panics if another thread poisoned the mailbox.
     pub fn post_impulse(&self, impulse: Impulse) {
-        self.post_kick(Kick {
-            impulse,
-            couple: None,
-        });
+        let radius = impulse.radius.max(0.02);
+        let mass = thrum_water_model::WATER_DENSITY * std::f64::consts::TAU * radius.powi(3) / 3.0;
+        self.post_impact(impulse, 0.5 * impulse.vertical.powi(2) / mass);
+    }
+
+    /// Post a vertical impulse with the kinetic energy lost to the
+    /// water in joules. A jet landing at normal speed `v` delivers
+    /// `0.5 * mass * v * v` for the mass arriving during this tick.
+    /// Only admitted downward impacts can feed foam and spray.
+    /// Negative or non-finite energy rejects the whole impact.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    pub fn post_impact(&self, impulse: Impulse, work_j: f64) {
+        if work_j.is_finite() && work_j >= 0.0 {
+            self.post_kick(Kick::impact(impulse, work_j));
+        }
     }
 
     fn post_kick(&self, kick: Kick) {

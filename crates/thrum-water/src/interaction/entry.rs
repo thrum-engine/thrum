@@ -181,6 +181,7 @@ impl Entry {
             to.post_kick(Kick {
                 impulse,
                 couple: Some(direction.as_vec2().to_array()),
+                work_j: 0.0,
             });
             track.energy = 0.;
             track.number += 1;

@@ -79,7 +79,7 @@ impl Stone {
         skip: bool,
         answers: &[BodyAnswers],
         fallback: impl FnOnce([f64; 2]) -> (Surface, Option<f64>),
-    ) -> Option<Impulse> {
+    ) -> Option<(Impulse, f64)> {
         let answer = answers
             .iter()
             .find(|r| r.id == ID && r.generation == self.generation);
@@ -109,12 +109,21 @@ impl Stone {
         } else {
             MASS
         };
+        // Approximate normal added mass in deep water. A sphere
+        // accelerates half its displaced mass. A thin disc moving
+        // broadside entrains water on the scale of its full radius.
+        let added = if self.flat {
+            (8.0 / 3.0) * WATER_DENSITY * PEBBLE.x.powi(3)
+        } else {
+            0.5 * WATER_DENSITY * mass / DENSITY
+        };
         if self.under {
             // Sink under weight minus displacement and quadratic drag.
             let relative = self.downward + surface.sample.velocity[1];
             let area = std::f64::consts::PI * self.radii().x.powi(2);
-            let drag = 0.5 * WATER_DENSITY * area * 0.47 * relative * relative.abs() / mass;
-            self.downward += dt * (GRAVITY * (1.0 - WATER_DENSITY / DENSITY) - drag);
+            let drag = 0.5 * WATER_DENSITY * area * 0.47 * relative * relative.abs();
+            self.downward +=
+                dt * (mass * GRAVITY * (1.0 - WATER_DENSITY / DENSITY) - drag) / (mass + added);
             self.bottom -= self.downward * dt;
         } else {
             self.bottom -= dt * (self.downward + 0.5 * GRAVITY * dt);
@@ -133,17 +142,32 @@ impl Stone {
                 let bounce = speed < self.speed * 0.42 && lift > mass * GRAVITY && speed > 0.35;
                 self.under = !bounce;
                 self.bottom = surface_y;
-                let rebound = if bounce { 0.69 * speed } else { 0.0 };
-                self.speed *= if bounce { 0.74 } else { 0.0 };
-                self.downward = -surface.sample.velocity[1] - rebound;
+                // A sinking stone keeps moving. Apply one impulse for
+                // entraining water, then carry that inertia underwater.
+                // The kinetic energy still in the joint motion cannot
+                // also feed a burst of surface foam.
+                let (normal, effective) = if bounce {
+                    (-0.69 * speed, mass)
+                } else {
+                    (mass * speed / (mass + added), mass + added)
+                };
+                let outgoing = if bounce { 0.74 * self.speed } else { 0.0 };
+                let work = 0.5
+                    * (mass * (speed * speed + self.speed * self.speed - outgoing * outgoing)
+                        - effective * normal * normal);
+                self.speed = outgoing;
+                self.downward = normal - surface.sample.velocity[1];
                 self.generation = self.generation.wrapping_add(1);
-                return Some(Impulse {
-                    id: u64::from(self.generation),
-                    place: [self.x, COLUMN[1]],
-                    tick,
-                    vertical: mass * (speed + rebound),
-                    radius: if self.flat { PEBBLE.x } else { 0.58 },
-                });
+                return Some((
+                    Impulse {
+                        id: u64::from(self.generation),
+                        place: [self.x, COLUMN[1]],
+                        tick,
+                        vertical: mass * (speed - normal),
+                        radius: if self.flat { PEBBLE.x } else { 0.58 },
+                    },
+                    work,
+                ));
             }
         }
         if let Some(bed) = bed.filter(|h| self.bottom <= *h) {
@@ -181,14 +205,22 @@ mod tests {
                 &[],
                 surface,
             ) {
-                hits.push(hit);
+                let (impact, work) = hit;
+                let entrained =
+                    2. * std::f64::consts::PI * Stone::radius().powi(3) * WATER_DENSITY / 3.;
+                let moving = 0.5 * stone.downward.powi(2) * (MASS + entrained);
+                assert!(stone.downward > 0. && stone.downward < GRAVITY);
+                assert!((work + moving - 0.5 * MASS * GRAVITY.powi(2)).abs() < 1e-8);
+                assert!((impact.vertical - entrained * stone.downward).abs() < 1e-8);
+                assert!((impact.vertical + MASS * stone.downward - 1250.).abs() < 1e-8);
+                hits.push(impact);
             }
             assert!(stone.bottom >= -2.0);
         }
         assert_eq!(hits.len(), 2);
         for (hit, expected) in hits.iter().zip([60, 220]) {
             assert_eq!(hit.tick, expected);
-            assert!((hit.vertical - 1250.0).abs() < 1e-8);
+            assert!(hit.vertical > 0.0);
         }
         assert!((stone.bottom + 2.0).abs() < 1e-8);
     }
@@ -207,7 +239,9 @@ mod tests {
                     Some(-1.),
                 )
             }) {
-                hits.push(hit);
+                let (impact, work) = hit;
+                assert!(work.is_finite() && work > 0.0);
+                hits.push(impact);
             }
         }
         assert!(hits.len() >= 3);

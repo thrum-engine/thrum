@@ -198,7 +198,7 @@ impl Dock {
         tick: u64,
         dt: f64,
         water: ProbeLine,
-        mut post: impl FnMut(Impulse),
+        mut post: impl FnMut(Impulse, f64),
     ) {
         for (id, p) in self.history.iter_mut().enumerate() {
             if p.outflow_kg <= 0.0 || p.landed.is_some() {
@@ -213,13 +213,17 @@ impl Dock {
             let above = p.jet_gap(start, self.receiver).max(0.0);
             let crossing = start + (age - start) * above / (above - gap).max(f64::EPSILON);
             p.landed = Some(crossing);
-            post(Impulse {
-                id: id as u64,
-                tick,
-                place: [0.0, NOZZLE - p.speeds[0] * crossing],
-                vertical: p.outflow_kg * GRAVITY * crossing,
-                radius: 0.13,
-            });
+            let speed = GRAVITY * crossing;
+            post(
+                Impulse {
+                    id: id as u64,
+                    tick,
+                    place: [0.0, NOZZLE - p.speeds[0] * crossing],
+                    vertical: p.outflow_kg * speed,
+                    radius: 0.13,
+                },
+                0.5 * p.outflow_kg * speed * speed,
+            );
         }
         self.receiver = water;
     }
@@ -250,12 +254,13 @@ mod tests {
             let line = ProbeLine(std::array::from_fn(|i| {
                 surface(NOZZLE + i as f64 * DX, time)
             }));
-            dock.receive(tick, dt, line, |hit| {
+            dock.receive(tick, dt, line, |hit, work| {
                 let p = awaiting
                     .remove(&(tick - hit.id))
                     .expect("each receipt exactly once");
                 let age = hit.vertical / (p.outflow_kg * GRAVITY);
                 let height = BASE + p.sill - 0.5 * GRAVITY * age * age;
+                assert!((work - p.outflow_kg * GRAVITY * (BASE + p.sill - height)).abs() < 1e-10);
                 let crossing_time = (tick - hit.id) as f64 * dt + age;
                 assert!((crossing_time - time).abs() <= dt + 1e-10);
                 assert!((height - surface(hit.place[1], crossing_time)).abs() < 0.0005);

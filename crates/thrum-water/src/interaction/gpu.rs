@@ -128,7 +128,7 @@ struct Dispatch {
 
 enum Cause {
     Pressure(usize),
-    Impact(thrum_water_model::Impulse),
+    Impact(Kick),
     Plunge,
     Entry,
 }
@@ -178,7 +178,7 @@ pub(crate) struct Interaction {
     admitted: Vec<usize>,
     committed_pressures: [Vec<Pressure>; 2],
     recorded_pressures: Vec<Pressure>,
-    impacts: Vec<thrum_water_model::Impulse>,
+    impacts: Vec<Kick>,
 }
 
 fn buffer(device: &DeviceSite, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -938,11 +938,11 @@ impl Interaction {
                         .into_iter()
                         .flat_map(|impacts| impacts.impulses(tick))
                         .take((mailbox.limits.impulses as usize).saturating_sub(game_count));
-                    let fall = fall.map(|impulse| Kick {
-                        impulse,
-                        couple: None,
-                    });
-                    for (i, Kick { impulse, couple }) in game.copied().chain(fall).enumerate() {
+                    let fall = fall.map(|impulse| Kick::impact(impulse, 0.0));
+                    for (i, kick) in game.copied().chain(fall).enumerate() {
+                        let Kick {
+                            impulse, couple, ..
+                        } = kick;
                         let place = local(impulse.place);
                         self.candidates.push(Source {
                             patch: Patch {
@@ -959,7 +959,7 @@ impl Interaction {
                             cause: if couple.is_some() {
                                 Cause::Entry
                             } else if i < game_count {
-                                Cause::Impact(impulse)
+                                Cause::Impact(kick)
                             } else {
                                 Cause::Plunge
                             },
@@ -1047,7 +1047,10 @@ impl Interaction {
                             // impact. Neither the long split nor a fine
                             // substep may generate a second burst.
                             Cause::Impact(hit)
-                                if level == NEAR && depths != 0 && hit.vertical > 0.0 =>
+                                if level == NEAR
+                                    && depths != 0
+                                    && hit.impulse.vertical > 0.0
+                                    && hit.work_j > 0.0 =>
                             {
                                 self.impacts.push(hit);
                             }
@@ -1180,7 +1183,7 @@ impl Interaction {
         self.write_sample(queue, &recorded, time);
     }
 
-    pub(crate) fn impacts(&self) -> &[thrum_water_model::Impulse] {
+    pub(crate) fn impacts(&self) -> &[Kick] {
         &self.impacts
     }
 

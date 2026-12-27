@@ -645,7 +645,7 @@ impl Foam {
         long: &[thrum_sea_model::Component],
         chop: f64,
         seconds: f64,
-        hits: &[thrum_water_model::Impulse],
+        hits: &[crate::interaction::Kick],
         budget: Budget,
     ) -> bool {
         // Retry the copy on a cancelled frame, before any resampling or step.

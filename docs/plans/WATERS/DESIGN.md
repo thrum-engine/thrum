@@ -242,6 +242,9 @@ falls, impacts and a river's own losses. Then it ages and travels. Foam drawn fr
 because it blinks with the crest and leaves nothing behind.
 
 - A river's loss is a power per square metre. It feeds foam at `CHART_LOSS_BIRTH_RATE`.
+- `Mailbox::post_impact` takes the downward impulse for the waves and the kinetic energy lost to water in joules.
+  Split a stream by the mass that lands during each tick. The two transport levels spread the same work around the
+  cavity at their own spacing. `post_impulse` estimates work from a hemisphere of water when only momentum is known.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.
 - **A tick with no hull posted gives no hull foam.** The game posts its contacts every tick.
 

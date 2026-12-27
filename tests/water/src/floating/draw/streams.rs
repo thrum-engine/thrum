@@ -425,9 +425,9 @@ pub(in crate::floating) fn liquid_mesh(out: &mut Vec<Vertex>, dock: &Dock, alpha
         }
     } else {
         impacts[0] = tap::fall(out, dock.barrel.as_ref().expect("round tank"), s, dt);
-        if let Some(hit) = jet(out, dock, s, 0, s.sea as f32, dt) {
-            splash(out, hit, t, dt);
-        }
+        // The receiving sea owns the burst. Its contact bank uses
+        // the mass that lands, even after the inlet closes.
+        jet(out, dock, s, 0, s.sea as f32, dt);
     }
     for hit in impacts.into_iter().flatten() {
         splash(out, hit, t, dt);

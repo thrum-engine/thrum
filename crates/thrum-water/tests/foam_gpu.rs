@@ -153,6 +153,75 @@ fn resizing_active_foam_recovers_both_endpoint_banks() {
     }
 }
 
+// Sum the first deposit before transport. Hitting a cell once or
+// dividing the same stream over several arrivals must spend the same
+// work, including when the jet is smaller than one foam cell.
+#[test]
+fn the_impact_work_survives_splitting_and_changes_of_footprint() {
+    let limits = thrum_water::interaction::Limits {
+        bodies: 0,
+        impulses: 8,
+        solves: 1,
+    };
+    let Some(mut f) = Fixture::with_fields(
+        terrain(|_| -8.),
+        Some(limits),
+        Some((Fixture::spectrum(None), [0.; 2])),
+        false,
+    ) else {
+        return;
+    };
+    f.draw(0);
+    for (x, radius, count) in [(-7., 0.13, 1_u32), (0., 0.13, 6), (7., 0.40, 1)] {
+        for id in 0..count {
+            let hit = thrum_water_model::Impulse {
+                id: u64::from(id)
+                    + if x < 0. {
+                        6
+                    } else if x > 0. {
+                        7
+                    } else {
+                        0
+                    },
+                tick: 1,
+                place: [x, 0.],
+                radius,
+                vertical: 8. / f64::from(count),
+            };
+            f.mailbox().post_impact(hit, 16. / f64::from(count));
+        }
+    }
+    f.draw(1);
+    let (page, cells) = f.foam_parcels();
+    let h = f64::from(page.spacing[0]);
+    let [x0, z0] = page.origins[0][0].map(f64::from);
+    for x in [-7., 0., 7.] {
+        let mut air = 0.;
+        let mut film = 0.;
+        for j in 0..page.active_side {
+            let dz = z0 + (f64::from(j) + 0.5) * h;
+            for i in 0..page.active_side {
+                let dx = x0 + (f64::from(i) + 0.5) * h - x;
+                if dx.hypot(dz) > 1.5 {
+                    continue;
+                }
+                let [stocks, _] = cells[(j * page.side + i) as usize];
+                air -= (-f64::from(stocks[0])).ln_1p() * h * h;
+                film -= (-f64::from(stocks[1])).ln_1p() * h * h;
+            }
+        }
+        let lifted = air * 1000. * 9.81 * 0.12 * 0.637;
+        assert!(
+            (lifted / (16. * 0.065) - 1.).abs() < 0.07,
+            "at {x} lifted {lifted} J"
+        );
+        assert!(
+            (film / (16. * 0.0011) - 1.).abs() < 0.07,
+            "at {x} film {film} m²"
+        );
+    }
+}
+
 #[test]
 fn foam_cadence_defers_the_step_and_integrates_the_elapsed_ticks() {
     let Some(mut fixture) = Fixture::new_foam(terrain(|_| -8.0), None, [9.0, -2.0]) else {

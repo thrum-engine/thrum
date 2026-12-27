@@ -303,9 +303,13 @@ fn build_scene(
     .with_crest_wind(wind.velocity())
     .with_quality(crate::quality::launch())
     .with_caustic_projection(crate::quality::projection());
-    let foam_input = whitewater
+    // Impacts use the same event bank as hull spray. Keep the calm
+    // stone course free of unrelated propeller and bow contacts.
+    let impacts = demo.is_some_and(|d| d.stone && !d.disabled);
+    let foam_input = (whitewater || impacts)
         .then(|| water.enable_foam(wind.velocity()))
-        .transpose()?;
+        .transpose()?
+        .filter(|_| whitewater);
     let foam_tap = whitewater.then(|| water.tap_foam());
     let mailbox = water
         .query_mailbox()
@@ -621,10 +625,10 @@ fn build_scene(
                     )
                 },
             );
-            if let Some(hit) = impact
+            if let Some((hit, work)) = impact
                 && let Some(input) = &interaction
             {
-                input.post_impulse(hit);
+                input.post_impact(hit, work);
             }
             requests.push(stone.request(number));
         }

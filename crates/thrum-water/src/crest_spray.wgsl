@@ -184,6 +184,9 @@ fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
 fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,empty:SprayVertex)->SprayVertex{
     let lane=instance%FAN_COUNT;
     if vertex<6u {return impact_sheet(parcel,lane,vertex,age);}
+    // Each fan already spans the circumference. Use four mist plumes,
+    // a connected crown, and individual droplets around the full rim.
+    if vertex < 12u && lane % (FAN_COUNT / 4u) != 0u {return empty;}
     let u=parcel.drift_cover_seed.y;
     let r=parcel.drift_cover_seed.x;
     let key=fract(parcel.drift_cover_seed.w);

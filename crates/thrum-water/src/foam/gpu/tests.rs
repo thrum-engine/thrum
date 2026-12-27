@@ -44,12 +44,17 @@ fn foam_settings_match_the_shader_layout() {
 fn held_contacts_survive_discard_and_keep_distinct_spray_slots() {
     use super::{IMPACT_LIMIT, impacts::Impacts};
     use bytemuck::Zeroable;
-    let hit = |tick, id| thrum_water_model::Impulse {
-        id,
-        tick,
-        place: [6.0, 2.0],
-        vertical: 12.0,
-        radius: 0.3,
+    let hit = |tick, id| {
+        crate::interaction::Kick::impact(
+            thrum_water_model::Impulse {
+                id,
+                tick,
+                place: [6.0, 2.0],
+                vertical: 12.0,
+                radius: 0.3,
+            },
+            2. * f64::from(u32::try_from(id).expect("test ID")),
+        )
     };
     let mut settings = Settings::zeroed();
     let mut a = Impacts::default();
@@ -64,16 +69,16 @@ fn held_contacts_survive_discard_and_keep_distinct_spray_slots() {
     assert_eq!(settings.release, first);
     assert_eq!(
         settings.release[..3],
-        [[1.25, 2., 0., 0.], [1.25, 3., 1., 0.], [1.5, 4., 2., 0.]]
+        [[1.25, 2., 0., 4.], [1.25, 3., 1., 6.], [1.5, 4., 2., 8.]]
     );
     b.stage(&a, false, &[hit(7, 5)]);
     assert_eq!(b.release(&mut settings, 7, 1.75, 0.25), 1);
-    assert_eq!(settings.release[0], [1.75, 5., 3., 0.]);
+    assert_eq!(settings.release[0], [1.75, 5., 3., 10.]);
     a.stage(&b, false, &[hit(8, 6); IMPACT_LIMIT - 1]);
     b.stage(&a, false, &[hit(9, 7), hit(9, 8)]);
     assert_eq!(b.release(&mut settings, 9, 2.25, 0.25), IMPACT_LIMIT);
     assert_eq!(b.dropped, 1);
-    assert_eq!(settings.release[IMPACT_LIMIT - 1], [2.25, 7., 3., 0.]);
+    assert_eq!(settings.release[IMPACT_LIMIT - 1], [2.25, 7., 3., 14.]);
     a.stage(&b, false, &[hit(10, 9)]);
     b.stage(&a, true, &[]);
     assert_eq!(b.release(&mut settings, 1, 0.25, 0.25), 0);

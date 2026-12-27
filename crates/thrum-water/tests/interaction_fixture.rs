@@ -281,7 +281,7 @@ impl Fixture {
         Self::with_fields(map, limits, Some((spectrum, wind)), false)
     }
 
-    fn with_fields(
+    pub(super) fn with_fields(
         map: Map,
         limits: Option<Limits>,
         foam: Option<(Spectrum, [f32; 2])>,

@@ -78,21 +78,26 @@ fn hull_births(point: vec2<f32>, ambient: vec2<f32>, orbital: vec2<f32>, spacing
             rates.z = max(rates.z, 1.0 - smoothstep(1.55, 2.45, edge));
         }
     }
-    // A hit is already an integrated impulse. Deposit once over the
-    // step with a footprint broad enough for this level of the field.
-    for (var i=0u;i<u32(foam_settings.hold.w);i++){
-        let hit=foam_settings.strikes[i];
-        let r=max(0.02,hit.z);
-        let d=point-hit.xy;
-        let width=max(0.55*r,0.65*spacing);
-        let bound=0.74*r+2.7*width;
-        if dot(d,d)>bound*bound{continue;}
-        let u=hit.w/(2094.395*r*r*r);
-        let energy=min(2.0,u*u/(9.81*r));
-        let annulus=(length(d)-0.74*r)/width;
-        let dilution=min(1.0,0.55*r/width);
-        let source=energy*exp(-0.5*annulus*annulus)*dilution*dilution;
-        rates+=vec4(0.56,0.41,0.0,0.09)*source/max(0.0001,foam_settings.time_wind.x);
+    // A contact brings joules, once. Spread them over the ring where
+    // the cavity turns up. Scaling the radius to grid resolution alone
+    // would change the total energy on every level.
+    for (var i = 0u; i < u32(foam_settings.hold.w); i++) {
+        let hit = foam_settings.strikes[i];
+        let r = max(0.02, hit.z);
+        let d = point - hit.xy;
+        let width = max(0.55*r, 0.65*spacing);
+        let centre = 0.74*r;
+        let bound = centre + 3.25*width;
+        if dot(d, d) > bound*bound { continue; }
+        // Integral of exp(-0.5*((distance-centre)/width)^2) over
+        // the plane. The second term uses the positive half of erf.
+        let a = centre / width;
+        let erf = sqrt(1.0 - exp(-0.63662*a*a));
+        let area = 6.2831853 * width*width * (exp(-0.5*a*a) + 1.253314*a*(1.0 + erf));
+        let offset = (length(d) - centre) / width;
+        let work = foam_settings.release[i].w * exp(-0.5*offset*offset) / area;
+        let film = work * CHART_LOSS_BIRTH_RATE;
+        rates += vec4(work * AIR_PER_WORK, film, 0.0, 0.14*film) / max(0.0001, foam_settings.time_wind.x);
     }
     return rates;
 }
