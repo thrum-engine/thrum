@@ -34,7 +34,7 @@ fn water_optical_paths(
     let mirror = mirror_slot(row.level, hollow_surface);
     var mirror_weight = 0.0;
     if mirror >= 0 {
-        mirror_weight = mirror_surface_weight(mirror, row.level, hollow_surface);
+        mirror_weight = mirror_surface_weight(mirror, row.level, hollow_surface,length(world-view.camera_xyz_time.xyz));
         if PLUNGING_SURF {
             // A level reflection plane has no valid projection on a hanging lip.
             mirror_weight *= smoothstep(0.52, 0.94, n.y) * smoothstep(0.0, 0.10, reflected_ray.y);

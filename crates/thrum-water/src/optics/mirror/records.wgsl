@@ -5,7 +5,8 @@ struct MirrorHistory {
 
 struct WaterMirrors {
     levels: vec4<f32>,
-    hollows: vec4<u32>,
+    hollows: vec2<u32>,
+    tolerance: vec2<f32>,
     history: array<MirrorHistory, 2>,
     records: array<SecondaryViewRecord, 2>,
 }

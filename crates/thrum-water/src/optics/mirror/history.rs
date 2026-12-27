@@ -121,6 +121,7 @@ mod tests {
             [
                 std::mem::offset_of!(MirrorInputs, levels),
                 std::mem::offset_of!(MirrorInputs, hollows),
+                std::mem::offset_of!(MirrorInputs, tolerance),
                 std::mem::offset_of!(MirrorInputs, history),
                 size_of::<MirrorInputs>(),
             ]

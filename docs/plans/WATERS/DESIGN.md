@@ -501,6 +501,12 @@ reflections at the screen's edge. A cube probe at the camera puts nearby banks i
 
 - Planes go to the water that covers most of the screen and is not hidden (`optics/mirror/bands.rs`).
 - A sheet up to 1 m from a plane can share it, and the share fades with distance.
+- On a sloping river the selector estimates how far a height error would move the image. Each visible sample
+  contributes the square of the change in viewing angle per metre. Reaches of the same river share their weighted
+  mean height while the root mean square movement across the selector is below a quarter of a cell. They separate
+  smoothly up to half a cell. A distant bend coming into view used to turn a second mirror on for a single frame.
+- For a sloping reach the lookup also fades towards local reflections when the height error is large for the
+  viewing distance. The 1 m limit alone let the reflected sky show through the nearby bank.
 - The camera and the water set a plane's height. A delayed read of the scene must not, or the reflection swims.
 
 ### Under water

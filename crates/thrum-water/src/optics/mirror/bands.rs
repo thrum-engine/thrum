@@ -24,6 +24,7 @@ struct Level {
     height: f64,
     pixels: u32,
     receivers: u32,
+    sensitivity: f64,
     samples: Vec<f64>,
     has_film: bool,
 }
@@ -31,6 +32,7 @@ struct Level {
 #[derive(Clone, Copy)]
 pub(super) struct Pick {
     pub(super) key: LevelKey,
+    pub(super) tolerance: f32,
     height: f64,
 }
 
@@ -210,6 +212,7 @@ fn levels(
                         height,
                         pixels: 0,
                         receivers: 0,
+                        sensitivity: 0.,
                         samples,
                         has_film,
                     });
@@ -233,6 +236,7 @@ fn levels(
                     height,
                     pixels: 0,
                     receivers: 0,
+                    sensitivity: 0.,
                     samples: vec![height],
                     has_film: false,
                 });
@@ -329,7 +333,18 @@ pub(super) fn select(
                     continue;
                 }
                 let visible = !sample.is_some_and(|sample| sample.hides(x, y, eye, ray, t));
-                chart::observe(levels, permanent, id, height, origin.y, visible);
+                let displacement = t * direction;
+                let horizontal2 = displacement.x * displacement.x + displacement.z * displacement.z;
+                let sensitivity = horizontal2 / displacement.length_squared().powi(2);
+                chart::observe(
+                    levels,
+                    permanent,
+                    id,
+                    height,
+                    origin.y,
+                    visible,
+                    sensitivity,
+                );
                 continue;
             } else if let Some(hit) = flat {
                 hit
@@ -341,10 +356,27 @@ pub(super) fn select(
             }
         }
     }
-    let competing = levels.len() > count;
+    let mut tolerance = 0.;
+    let mut candidates = permanent;
+    if has_chart {
+        let lens = Mat4::from_cols_array_2d(&frame.unjittered_view_proj)
+            .transpose()
+            .y_axis
+            .truncate()
+            .length();
+        let scale = 0.5 * GRID[1] as f32 * lens;
+        chart::share(&mut levels[permanent..], f64::from(scale));
+        candidates += levels[permanent..]
+            .iter()
+            .filter(|l| l.receivers > 0)
+            .count();
+        tolerance = 1. / (3. * scale.max(1.));
+    }
+    let competing = candidates > count;
     let picks = choose(levels, previous, count).map(|level| {
         level.map(|level| Pick {
             key: level.key,
+            tolerance: if level.receivers > 0 { tolerance } else { 0. },
             height: level.height,
         })
     });
@@ -942,6 +974,7 @@ mod tests {
                     height: body as f64 * 2.0,
                     pixels,
                     receivers: 0,
+                    sensitivity: 0.,
                     samples: Vec::new(),
                     has_film: false,
                 })

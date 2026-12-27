@@ -26,10 +26,13 @@ fn mirror_band_weight(slot: i32, level: f32) -> f32 {
 // On a graded sheet the candidate mirror can drop out between adjacent
 // samples. Fade smoothly to local reflection paths across the grade while
 // keeping flat lake/sea interiors (`departure ~ 0`) at full planar mirror weight.
-fn mirror_surface_weight(slot: i32, level: f32, hollows: bool) -> f32 {
+fn mirror_surface_weight(slot: i32, level: f32, hollows: bool, range: f32) -> f32 {
     if hollows { return mirror_band_weight(slot, level); }
     let departure = abs(level - mirrors.state.levels[u32(slot)]);
-    return 1.0 - smoothstep(0.03, MIRROR_LEVEL_REACH, departure);
+    // On a slope, allow a third of one selector cell at range.
+    // Always retain a fade over the last quarter of the vertical reach.
+    let limit = min(0.75 * MIRROR_LEVEL_REACH, 0.03 + mirrors.state.tolerance[u32(slot)] * range);
+    return 1.0 - smoothstep(limit, MIRROR_LEVEL_REACH, departure);
 }
 
 // Only a still plane shares the surface motion vector. A moving source

@@ -70,7 +70,8 @@ pub(super) fn band(levels: &mut Vec<Level>, body: usize, height: f64, eye: f64) 
         }
         if level.samples.is_empty() {
             // Fixed bucket boundaries do not depend on receiver traversal order.
-            return level.key.band == band;
+            // A bucket follows its own river when the other reaches move.
+            return level.key.body == body && level.key.band == band;
         }
         (level.height - height).abs() <= 0.48
     }) {
@@ -86,6 +87,7 @@ pub(super) fn band(levels: &mut Vec<Level>, body: usize, height: f64, eye: f64) 
         height: plane,
         pixels: 0,
         receivers: 0,
+        sensitivity: 0.,
         samples: Vec::new(),
         has_film: false,
     });
@@ -102,6 +104,7 @@ pub(super) fn observe(
     height: f64,
     eye: f64,
     visible: bool,
+    sensitivity: f64,
 ) {
     let index = band(levels, id, height, eye);
     let plane = &mut levels[index];
@@ -109,7 +112,77 @@ pub(super) fn observe(
     // A receiver sharing an open-water plane cannot move that plane.
     if index >= permanent {
         plane.receivers += 1;
-        plane.height += (height - plane.height) / f64::from(plane.receivers);
+        plane.sensitivity += sensitivity;
+        let weight = if plane.sensitivity > 0. {
+            sensitivity / plane.sensitivity
+        } else {
+            f64::from(plane.receivers).recip()
+        };
+        plane.height += (height - plane.height) * weight;
+    }
+}
+
+// For a receiver at range r, moving the plane by dh changes the
+// elevation angle by cos(elevation) dh/r. Its squared coefficient
+// weights the least-squares fit. Accumulate over the whole view, so
+// a distant surface covering few samples cannot switch an entire reach.
+#[derive(Default, Clone, Copy)]
+struct Fit {
+    leader: usize,
+    weight: f64,
+    mean: f64,
+    squared: f64,
+}
+
+pub(super) fn share(levels: &mut [Level], cells_per_radian: f64) {
+    if levels.len() < 2 {
+        return;
+    }
+    let mut fits = [Fit::default(); super::BODY_LIMIT];
+    for (i, p) in levels.iter().enumerate() {
+        let fit = &mut fits[p.key.body];
+        if p.sensitivity <= 0. {
+            continue;
+        }
+        if fit.weight == 0. || p.sensitivity > levels[fit.leader].sensitivity {
+            fit.leader = i;
+        }
+        fit.weight += p.sensitivity;
+        let delta = p.height - fit.mean;
+        fit.mean += delta * (p.sensitivity / fit.weight);
+        fit.squared += p.sensitivity * delta * (p.height - fit.mean);
+    }
+    let area = f64::from(super::GRID[0] * super::GRID[1]);
+    for fit in fits {
+        if fit.weight <= 0. {
+            continue;
+        }
+        let (left, rest) = levels.split_at_mut(fit.leader);
+        let (main, right) = rest.split_first_mut().expect("leading receiver");
+        // Resolve a grade as the RMS deviation goes from a quarter
+        // to half a selector cell. Also limit the shift of the
+        // leading plane as a fraction of its vertical reach.
+        let rms = cells_per_radian * (fit.squared / area).sqrt();
+        let error = rms.max((main.height - fit.mean).abs() / super::PLANE_TOLERANCE);
+        if error >= 0.5 {
+            continue;
+        }
+        let u = (4. * error - 1.).max(0.);
+        let spread = u * u * (3. - 2. * u);
+        let height = |h: f64| fit.mean + spread * (h - fit.mean);
+        main.height = height(main.height);
+        for other in left.iter_mut().chain(right) {
+            if other.key.body != main.key.body {
+                continue;
+            }
+            other.height = height(other.height);
+            if spread == 0. {
+                main.receivers += other.receivers;
+                main.pixels += other.pixels;
+                other.pixels = 0;
+                other.receivers = 0;
+            }
+        }
     }
 }
 
@@ -119,11 +192,64 @@ mod tests {
     use thrum_water_model::{Bed, Body, BodyKind, Chart, Profile, Stage};
 
     #[test]
+    fn one_sample_on_a_distant_bend_cannot_switch_the_reflection() {
+        for visible in [false, true] {
+            for votes in [0, 1, 3, 7, 10] {
+                let mut levels = Vec::new();
+                for _ in 0..268 {
+                    observe(&mut levels, 0, 0, -0.65, 0.94, true, 1. / 49.);
+                }
+                for _ in 0..votes {
+                    observe(&mut levels, 0, 0, 0.14, 0.94, visible, 1. / 1024.);
+                }
+                // A single ray can see beyond the next rise too.
+                observe(&mut levels, 0, 0, 0.88, 0.94, visible, 1. / 10000.);
+                share(&mut levels, 16.);
+                let selected = super::super::choose(&levels, [None; 2], 2);
+                let plane = selected[0].unwrap();
+                assert!((plane.height + 0.65).abs() < 0.002);
+                assert_eq!(plane.pixels, 268 + if visible { votes + 1 } else { 0 });
+                assert!(selected[1].is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn different_rivers_keep_their_own_views_and_zoom_resolves_a_second_reach() {
+        let planes = |id, zoom, height| {
+            let mut levels = Vec::new();
+            for _ in 0..200 {
+                observe(&mut levels, 0, 0, -0.7, 1., true, 1. / 49.);
+            }
+            for _ in 0..64 {
+                observe(&mut levels, 0, id, height, 1., true, 1. / 256.);
+            }
+            share(&mut levels, zoom);
+            levels
+        };
+        // Including two rivers in the same half-metre band.
+        for h in [-0.35, 0.1] {
+            let narrow = planes(1, 2., h);
+            assert!((narrow[0].height + 0.7).abs() < 1e-12);
+            assert!((narrow[1].height - h).abs() < 1e-12);
+        }
+        let mut last = 0.;
+        for i in 1..=360 {
+            let at = planes(0, f64::from(i) * 0.1, 0.1);
+            let d = at[1].height - at[0].height;
+            assert!(d >= last - 1e-12 && d - last < 0.015);
+            assert_eq!(at[0].pixels + at[1].pixels, 264);
+            last = d;
+        }
+        assert!((last - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
     fn occlusion_ranks_visible_graded_receivers_without_shifting_their_plane() {
         let sample = |visible: [bool; 4]| {
             let mut levels = Vec::new();
             for (height, clear) in [-0.62, -0.5, -0.39, -1.1].into_iter().zip(visible) {
-                observe(&mut levels, 0, 1, height, 1.2, clear);
+                observe(&mut levels, 0, 1, height, 1.2, clear, 1.);
             }
             levels
         };

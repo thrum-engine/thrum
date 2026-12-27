@@ -243,6 +243,7 @@ fn graded_mirror_keeps_a_competing_basin_until_the_quarter_boundary() {
         height: 0.,
         pixels: 8,
         receivers: 0,
+        sensitivity: 0.,
         samples: vec![0.],
         has_film: false,
     }];

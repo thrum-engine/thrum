@@ -47,7 +47,8 @@ fn records() -> String {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MirrorInputs {
     levels: [f32; 4],
-    hollows: [u32; 4],
+    hollows: [u32; COUNT],
+    tolerance: [f32; COUNT],
     history: [History; COUNT],
 }
 
@@ -272,6 +273,7 @@ impl Mirrors {
                     self.mask |= 1 << i;
                     state.levels[i] = level.render_height();
                     state.levels[i + COUNT] = 1.0;
+                    state.tolerance[i] = level.tolerance;
                     state.hollows[i] = u32::from(level.key.hollows);
                     let draw = crate::MirrorViewDraw {
                         level: state.levels[i],
