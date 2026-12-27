@@ -153,7 +153,7 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
         9 => (32.0, 215.0, 0.14), // Crisp broken-cumulus cloud-shadow transit
         10 => (26.0, 210.0, 0.14), // Sun angled directly into cabin south/west picture windows
         11 => (-18.0, 215.0, 0.28), // True pitch-dark nocturnal thunderstorm
-        12 => (22.5, 228.0, 0.22), // Low golden-hour Sun breaking over ridge under crisp dark storm clouds
+        12 => (23.5, 245.0, 0.14), // Low golden-hour Sun breaking over western ridge under dark storm clouds
         13 => match place.phase {
             0 => (24.0, 212.0, 0.10), // Crisp winter Sun clearing southwest ridge for sunlit snow crests, blue shadows & cabin ceiling bounce
             _ => (22.0, 210.0, 0.24), // Diffuse overcast winter flat-light

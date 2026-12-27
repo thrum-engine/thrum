@@ -233,14 +233,31 @@ fn rained_light(source: &str) -> String {
         "fn weather_local_cloud(at: vec3<f32>) -> f32 { return 1.0; }\n"
     };
     let flash_rays = if out.contains("fn shadow_ray_blocked(") {
-        "fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32) -> f32 {
+        "fn weather_flash_hash(at: vec3<f32>) -> vec2<f32> {
+    let a = fract(sin(dot(at, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+    let b = fract(sin(dot(at, vec3(269.5, 183.3, 246.1))) * 43758.5453);
+    return vec2(a, b);
+}
+fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32) -> f32 {
     let origin = shadow_ray_origin(at, facing);
-    return select(1.0, 0.0, shadow_ray_blocked(origin, l_flash, clamp(dist, 0.1, 220.0)));
+    let max_d = clamp(dist, 0.1, 220.0);
+    // 4 jittered taps across the vertical lightning plasma column (~3.5 deg angular span) give
+    // realistic soft penumbra across indoor window mullions and outdoor tree/building shadows.
+    let h = weather_flash_hash(at);
+    let side = normalize(cross(l_flash, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+    let up_c = cross(side, l_flash);
+    var lit = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+        let u = (f32(k) + h.x) * 0.25 - 0.5;
+        let v = (fract(h.y + f32(k) * 0.61803399) - 0.5);
+        let tap_dir = normalize(l_flash + up_c * (u * 0.068) + side * (v * 0.044));
+        lit += select(1.0, 0.0, shadow_ray_blocked(origin, tap_dir, max_d));
+    }
+    return lit * 0.25;
 }
 fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) -> f32 {
     let origin = shadow_ray_origin(at, facing);
-    let cell = vec3<i32>(floor(at * 64.0));
-    let h = rain_random(cell.xz + vec2(cell.y * 37, -cell.y * 19), 211u);
+    let h = weather_flash_hash(at);
     let up_ref = select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(facing.y) > 0.9);
     let tangent = normalize(cross(facing, up_ref));
     let bitangent = cross(facing, tangent);
@@ -248,39 +265,47 @@ fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) 
     let bolt_len = length(bolt_horiz);
     let bolt_az = select(vec3(0.0, 0.0, 1.0), bolt_horiz / max(bolt_len, 1e-4), bolt_len > 1e-4);
     let sky_bias = normalize(vec3(0.0, 0.72, 0.0) + bolt_az * 0.48);
+    let phi_off = h.x * 6.2831853;
     if facing.y < -0.25 {
+        // 4 rotated downward-then-sky rays wash the ceiling softly from lit floor & windows
+        // with zero fixed-angle stencil stripes and zero persistent probe ghosting.
         var bounce_open = 0.0;
-        for (var i = 0u; i < 2u; i++) {
-            let phi = (f32(i) + h.x) * 3.14159265 + h.z * 0.7;
-            let cos_t = mix(0.20, 0.58, fract(h.y + 0.5 * f32(i)));
+        for (var i = 0u; i < 4u; i++) {
+            let u = (f32(i) + h.y) * 0.25;
+            let phi = f32(i) * 2.3999632 + phi_off;
+            let cos_t = mix(0.24, 0.68, u);
             let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
             let dir = normalize((cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t);
-            let hit = closest_shadow_hit(origin, dir, 32.0);
+            let hit = closest_shadow_hit(origin, dir, 24.0);
             if hit.kind == RAY_QUERY_INTERSECTION_NONE {
                 bounce_open += 1.0;
             } else {
                 let bounce_at = origin + dir * max(hit.t - 0.06, hit.t * 0.5);
-                let up_dir = normalize(select(sky_bias, l_flash, i == 0u));
-                bounce_open += select(0.65, 0.0, shadow_ray_blocked(bounce_at, up_dir, 32.0));
+                let jitter_sky = normalize(
+                    sky_bias + vec3((fract(h.x + f32(i) * 0.37) - 0.5) * 0.55, 0.15, (fract(h.y + f32(i) * 0.53) - 0.5) * 0.55)
+                );
+                bounce_open += select(0.65, 0.0, shadow_ray_blocked(bounce_at, jitter_sky, 28.0));
             }
         }
-        return bounce_open * 0.5;
+        return bounce_open * 0.25;
     }
+    // 6 per-pixel rotated Fibonacci hemisphere rays: silky-smooth window-aperture storm fill
+    // on walls and floors with zero geometric stencil stripes and zero cost on non-flash frames.
     var open = 0.0;
-    let bias_w = clamp(dot(facing, sky_bias), 0.0, 1.0) * 0.28;
-    for (var i = 0u; i < 4u; i++) {
-        let el_slot = select(select(0.0, 2.0, i == 1u), select(1.0, 3.0, i == 3u), i >= 2u);
-        let phi = (f32(i) + 0.15 + 0.70 * h.x) * 1.5707963;
-        let cos_t = mix(0.24, 0.86, (el_slot + h.y) * 0.25);
+    let bias_w = clamp(dot(facing, sky_bias), 0.0, 1.0) * 0.24;
+    for (var i = 0u; i < 6u; i++) {
+        let u = (f32(i) + h.y) / 6.0;
+        let phi = f32(i) * 2.3999632 + phi_off;
+        let cos_t = mix(0.24, 0.88, u);
         let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
         var dir = (cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t;
-        dir = normalize(mix(dir, sky_bias, bias_w) + vec3(0.0, 0.22 * (1.0 - abs(facing.y)), 0.0));
-        if dot(dir, facing) < 0.08 {
-            dir = normalize(dir + facing * (0.12 - dot(dir, facing)));
+        dir = normalize(mix(dir, sky_bias, bias_w) + vec3(0.0, 0.20 * (1.0 - abs(facing.y)), 0.0));
+        if dot(dir, facing) < 0.16 {
+            dir = normalize(dir + facing * (0.20 - dot(dir, facing)));
         }
-        open += select(1.0, 0.0, shadow_ray_blocked(origin, dir, 32.0));
+        open += select(1.0, 0.0, shadow_ray_blocked(origin, dir, 24.0));
     }
-    return open * 0.25;
+    return open / 6.0;
 }
 "
     } else {
@@ -896,6 +921,25 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
         source
     };
     let source = if variant.rain {
+        // When hardware traced lamp shadows already bind `scene_structure` at group 1 binding 15
+        // (the default `Look::standard()` path on RT hardware even when Sun shadows use maps or
+        // the Sun is below the horizon), expose `shadows.wgsl` so lightning shafts and storm-sky
+        // aperture fill use hardware ray queries instead of falling back to the rain heightmap.
+        let source = if variant.lamps == Some(LampShadowMethod::Traced)
+            && !source.contains("fn shadow_ray_blocked(")
+        {
+            let enable = if source.starts_with("enable wgpu_ray_query;") {
+                ""
+            } else {
+                "enable wgpu_ray_query;\n"
+            };
+            format!(
+                "{enable}{source}\n{}",
+                wgsl!("synthetic/raytrace/shadows.wgsl")
+            )
+        } else {
+            source
+        };
         rained_light(&source)
     } else {
         source
@@ -1417,11 +1461,17 @@ mod ambient_occlusion_selection {
             ("gpu", CloudVariant::Gpu),
             ("gpu_ground", CloudVariant::GpuGround),
         ] {
-            for (shadows, sun, soft_sun) in [
-                (SunShadows::Disabled, SunShadowMethod::Maps, false),
-                (SunShadows::Enabled, SunShadowMethod::Maps, false),
-                (SunShadows::Enabled, SunShadowMethod::Traced, false),
-                (SunShadows::Enabled, SunShadowMethod::Traced, true),
+            for (shadows, sun, lamps, soft_sun) in [
+                (SunShadows::Disabled, SunShadowMethod::Maps, None, false),
+                (SunShadows::Enabled, SunShadowMethod::Maps, None, false),
+                (
+                    SunShadows::Enabled,
+                    SunShadowMethod::Maps,
+                    Some(LampShadowMethod::Traced),
+                    false,
+                ),
+                (SunShadows::Enabled, SunShadowMethod::Traced, None, false),
+                (SunShadows::Enabled, SunShadowMethod::Traced, None, true),
             ] {
                 for (probes, translucent, laid) in [
                     (false, false, false),
@@ -1429,8 +1479,9 @@ mod ambient_occlusion_selection {
                     (true, false, true),
                 ] {
                     let has_cloud = cloud.present();
-                    let has_traced =
-                        shadows == SunShadows::Enabled && sun == SunShadowMethod::Traced;
+                    let has_traced = (shadows == SunShadows::Enabled
+                        && sun == SunShadowMethod::Traced)
+                        || lamps == Some(LampShadowMethod::Traced);
                     let source = main_source(SceneVariant {
                         lighting: Lighting::OverlayAndHaze,
                         atmosphere: AtmosphereVariant::Shadowed,
@@ -1441,7 +1492,7 @@ mod ambient_occlusion_selection {
                         shadows,
                         mapped_sun: MappedSunFilter::WideGather,
                         sun,
-                        lamps: None,
+                        lamps,
                         soft_sun,
                         occlusion: Some(AmbientOcclusionMethod::ScreenSpace),
                         bounce: probes,
@@ -1468,11 +1519,11 @@ mod ambient_occlusion_selection {
                     }
                     if has_traced {
                         assert!(
-                            source.contains("shadow_ray_blocked(origin, l_flash"),
+                            source.contains("shadow_ray_blocked(origin, tap_dir, max_d)"),
                             "traced rain variant must trace direct lightning shadows"
                         );
                         assert!(
-                            source.contains("closest_shadow_hit(origin, dir, 32.0)"),
+                            source.contains("closest_shadow_hit(origin, dir, 24.0)"),
                             "traced rain variant must trace sky/window bounce fill"
                         );
                     } else {

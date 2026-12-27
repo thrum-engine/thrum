@@ -270,15 +270,15 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
         // Mode 12: Golden-hour low-sun sunbreak cutting under dark storm clouds onto rain-soaked materials.
         12 => {
             let mut w = Weather::cloudy()
-                .cover(0.58)
+                .cover(0.56)
                 .rain(6)
-                .fog(0.08)
+                .fog(0.0)
                 .wind(vec3(7, 0, 2))
                 .wetness(0.94);
             // Place a departing cumulonimbus storm cell off to the southeast behind the lake so
-            // dark brooding storm clouds fill the upper-left sky while the southwest golden-hour
-            // sunbreak at 228 deg stays completely open.
-            w.call_thunderhead(vec3(1400, 0, 4600), Seconds::ZERO);
+            // dark brooding storm clouds frame the upper-left/center valley sky while the western
+            // golden-hour sunbreak at 245 deg stays completely open with crisp washed-air clarity.
+            w.call_thunderhead(vec3(1100, 0, 3800), Seconds::ZERO);
             w
         }
         // Mode 13: Snow albedo bounce & winter light (`phase 0` low-sun blue shadows + snow ceiling bounce;

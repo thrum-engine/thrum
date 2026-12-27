@@ -271,7 +271,7 @@ let wf = shadows.weather_flash.w;
 if wf > 0.001 {
  let sky_lux = dot(environment_light.horizontal_irradiance.rgb, vec3(0.2126, 0.7152, 0.0722));
  let day_share = smoothstep(2.0, 600.0, sky_lux);
- let flash_key = mix(0.0016, 1.0, day_share);
+ let flash_key = mix(0.00042, 1.0, day_share);
  let tb = shadows.weather_flash.xz - input.world.xz; let bd = max(length(tb), 1.0); let bdir = tb / bd;
  let lf = normalize(vec3(bdir.x, clamp(shadows.weather_flash.y * 0.26 / bd, 0.12, 0.52), bdir.y));
  let nhf = max(dot(n, normalize(lf + v)), 0.0); let rf = reflect(-v, n);

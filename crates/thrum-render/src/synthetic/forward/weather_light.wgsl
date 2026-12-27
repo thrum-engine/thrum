@@ -122,13 +122,13 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
         );
         let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
         let day_share = smoothstep(2.0, 600.0, sky_lux);
-        // Aim nocturnal ground-strike rays toward the lower trunk (~15 deg elevation for 20..40 m
-        // bolts) so shafts pass cleanly through both south and west cabin windows to stretch across
-        // foreground oak floors, tables, and opposite plaster walls, while blending back to ~21 deg
-        // in twilight/daytime so bright-sky ground-flash incidence stays unchanged; keep intra-cloud
+        // Aim nocturnal ground-strike rays toward the lower trunk (~19 deg elevation for 25..45 m
+        // bolts) so shafts clear window sills and tabletops cleanly to paint crisp mullion bars
+        // across foreground oak floors and opposite walls, while blending back to ~21 deg in
+        // twilight/daytime so bright-sky ground-flash incidence stays unchanged; keep intra-cloud
         // sheet flashes high inside the storm deck.
         let ground_dy = mix(
-            clamp(horiz_dist * 0.27, 4.5, 22.0),
+            clamp(horiz_dist * 0.34, 6.0, 26.0),
             clamp(horiz_dist * 0.38, 6.0, 32.0),
             day_share,
         );
@@ -145,35 +145,43 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
 
         let dist2 = horiz_dist * horiz_dist + 900.0;
         let atten = 1.0 / (1.0 + dist2 / 14000.0);
-        let flash_lux = flash_power * (2400.0 + 7200.0 * atten) * mix(0.0014, 1.0, day_share);
+        let flash_lux = flash_power * (2400.0 + 7200.0 * atten) * mix(0.00072, 1.0, day_share);
 
         // Soft cool electric-blue storm-sky / window bounce fill (zero inside windowless rooms).
         let sky_fill = weather_flash_sky_fill(at, facing, l_flash);
         if sky_fill > 0.001 {
-            let fill_tint = mix(vec3(0.30, 0.62, 1.38), vec3(0.38, 0.66, 1.25), day_share);
-            let fill_weight = mix(0.30, 0.24, day_share);
+            let fill_tint = mix(vec3(0.28, 0.58, 1.38), vec3(0.38, 0.66, 1.25), day_share);
+            let fill_weight = mix(0.16, 0.24, day_share);
             let fill_raw = (1.0 - metalness) * base * (1.0 / 3.14159265)
                 * fill_tint * (flash_lux * fill_weight * sky_fill);
             let fill_luma = dot(fill_raw, vec3(0.2126, 0.7152, 0.0722));
-            let fill_limit = max(flash_lux * 0.08 * sky_fill, 1e-3);
+            let fill_limit = max(flash_lux * 0.055 * sky_fill, 1e-3);
             extra += fill_raw / (1.0 + fill_luma / fill_limit);
         }
 
-        // Strictly gate vertical-shaft specular by low-roughness gloss so only genuine puddles,
-        // wet steel, and smooth glazed pavers catch bright bolt streaks; medium damp surfaces get
-        // only a soft broad GGX sheen with zero Blinn spike, and matte surfaces (wet foliage,
-        // meadow soil, sandbanks, bark, snow) receive diffuse cyan-blue flash alone.
+        // Gate vertical-shaft specular by gloss so puddles, wet steel, and smooth pavers catch
+        // crisp bolt streaks, satin floors (roughness ~ 0.45..0.68) catch grazing dielectric
+        // Fresnel lightning reflections inside window shafts, and matte surfaces (roughness >= 0.80:
+        // plaster, foliage, meadow soil, sandbanks, snow) receive diffuse cyan-blue flash alone.
         let gloss_gate = 1.0 - smoothstep(0.16, 0.36, roughness);
-        let damp_sheen = 1.0 - smoothstep(0.32, 0.56, roughness);
+        let damp_sheen = 1.0 - smoothstep(0.42, 0.78, roughness);
         let blinn_gate = 1.0 - smoothstep(0.12, 0.25, roughness);
         let sheen_allow = clamp(surface_sheen, 0.0, 1.0);
-        let ggx_weight = mix(0.20 * damp_sheen, 1.35, gloss_gate) * sheen_allow;
+        let ggx_weight = mix(0.55 * damp_sheen, 1.35, gloss_gate) * sheen_allow;
         let want_spec = co > 0.0 && ggx_weight > 0.001;
         if ci > 0.0 || want_spec {
             let direct_vis = weather_flash_vis(at, facing, l_flash, bolt_dist);
             if direct_vis > 0.001 {
-                let flash_tint = mix(vec3(0.36, 0.70, 1.42), vec3(0.46, 0.74, 1.28), day_share);
-                let flash_rad = flash_tint * (flash_lux * direct_vis);
+                // Window-framed indoor shafts stand out dramatically against dark lamplit rooms
+                // while open-sky outdoor ground and wet sandbanks stay moody dark midnight blue.
+                let indoor_shaft_boost = mix(
+                    1.0,
+                    3.4,
+                    (1.0 - day_share) * (1.0 - smoothstep(0.18, 0.55, sky_fill)),
+                );
+                let direct_lux = flash_lux * direct_vis * indoor_shaft_boost;
+                let flash_tint = mix(vec3(0.40, 0.72, 1.48), vec3(0.46, 0.74, 1.28), day_share);
+                let flash_rad = flash_tint * direct_lux;
                 let f0 = mix(vec3(0.04), base, metalness);
                 if ci > 0.0 {
                     let hv_d = l_flash + v;
@@ -185,7 +193,7 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                     // Color-preserving luminance soft-knee keeps lightning diffuse vivid cyan-blue
                     // without ever clipping terrain or indoor walls into blown-out white chrome.
                     let diff_luma = dot(diffuse_flash, vec3(0.2126, 0.7152, 0.0722));
-                    let diff_limit = max(flash_lux * direct_vis * 0.14, 1e-3);
+                    let diff_limit = max(direct_lux * 0.14, 1e-3);
                     extra += diffuse_flash / (1.0 + diff_luma / diff_limit);
                 }
                 if want_spec {
@@ -211,7 +219,8 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                         let ggx_spec = max(full_brdf - spec_diff_sub, vec3(0.0));
                         let cam_dist = distance(at, view.camera_xyz_time.xyz);
                         let spike_dist_fade = 1.0 - smoothstep(24.0, 52.0, cam_dist);
-                        let wet_spike = blinn_gate * mix(0.25, 1.0, direct_vis) * sheen_allow * spike_dist_fade;
+                        let wet_spike = blinn_gate * mix(0.25, 1.0, direct_vis) * sheen_allow
+                            * spike_dist_fade * mix(0.40, 1.0, day_share);
                         let nh_spec = clamp(dot(n, h_spec), 0.0, 1.0);
                         let blinn_exp = mix(48.0, 150.0, 1.0 - smoothstep(0.03, 0.25, roughness));
                         let blinn_spike = pow(nh_spec, blinn_exp)
@@ -219,7 +228,7 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
                             * max(fresnel_spec.b, 0.08) * wet_spike * flash_rad;
                         let raw_spec = ggx_spec * ggx_weight + blinn_spike;
                         let spec_luma = dot(raw_spec, vec3(0.2126, 0.7152, 0.0722));
-                        let spec_limit = max(flash_lux * direct_vis * mix(0.16, 0.72, gloss_gate), 1e-3);
+                        let spec_limit = max(direct_lux * mix(0.20, 0.72, gloss_gate), 1e-3);
                         extra += raw_spec / (1.0 + spec_luma / spec_limit);
                     }
                 }

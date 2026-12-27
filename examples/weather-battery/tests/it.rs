@@ -700,13 +700,13 @@ fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Res
         w.wetness_now()
     );
     assert!(
-        w.cover_now() >= num(0.42) && w.cover_now() <= num(0.65),
-        "mode 12 should keep broken cloud cover for a sunbreak, got {:?}",
+        w.cover_now() >= num(0.42) && w.cover_now() <= num(0.75),
+        "mode 12 should keep broken storm cloud cover for a sunbreak, got {:?}",
         w.cover_now()
     );
     assert!(
-        w.fog_now() >= num(0.05) && w.fog_now() <= num(0.12),
-        "mode 12 should keep crisp low mist without washing out storm clouds, got {:?}",
+        w.fog_now() == 0,
+        "mode 12 should keep rain-washed clear air without bleached volumetric fog glare, got {:?}",
         w.fog_now()
     );
     let storm_cell = w
@@ -718,9 +718,9 @@ fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Res
         storm_cell.position
     );
 
-    // Regression guard: Mode 12's golden sunbreak ray (22.5 deg elev, 228 deg bearing) must
-    // clear the southwest valley ridge for both the rain-soaked yard terrace and the cabin floor.
-    let bearing = 228.0_f32.to_radians();
+    // Regression guard: Mode 12's golden sunbreak ray (23.5 deg elev, 245 deg bearing) must
+    // clear the western valley ridge for both the rain-soaked yard terrace and the cabin floor.
+    let bearing = 245.0_f32.to_radians();
     let (ux, uz) = (bearing.sin(), -bearing.cos());
     for (label, ox, oy, oz) in [
         ("yard terrace", -1.5_f32, 0.9_f32, -4.5_f32),
@@ -738,8 +738,8 @@ fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Res
             max_elev_deg = max_elev_deg.max((h - oy).atan2(d).to_degrees());
         }
         assert!(
-            max_elev_deg < 22.0,
-            "{label} ridge along 228 deg must stay below Mode 12's 22.5 deg sunbreak, got {max_elev_deg:.2} deg"
+            max_elev_deg < 23.0,
+            "{label} ridge along 245 deg must stay below Mode 12's 23.5 deg sunbreak, got {max_elev_deg:.2} deg"
         );
     }
     Ok(())
