@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn scene_colour_can_feed_a_private_target_without_a_view_sized_allocation() {
+    use crate::contribution::AfterOpaquePass;
+    let mut graph = EffectGraph::default();
+    let pass = AfterOpaquePass {
+        name: "small image".into(),
+        kind: AfterOpaqueKind::Compute,
+        cadence: EffectCadence::Skippable,
+        accesses: vec![],
+        depth: false,
+        write_depth: false,
+        refraction: false,
+        images: AfterOpaqueImages::Capture(&[]),
+    };
+    graph.after_opaque.push(pass.clone());
+    assert!(matches!(
+        graph.validate_after_opaque(),
+        Err(EffectGraphError::AfterOpaqueImages(_))
+    ));
+    graph.after_opaque[0].accesses.push(EffectAccess {
+        resource: 0,
+        range: 0..1,
+        kind: AccessKind::StorageWrite,
+        view: None,
+        history: None,
+    });
+    graph.validate_after_opaque().expect("private storage");
+    let inputs = graph.after_opaque[0].input_entries();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].binding, 2);
+    graph.after_opaque.push(AfterOpaquePass {
+        name: "no view image".into(),
+        images: AfterOpaqueImages::Sample {
+            producer: 0,
+            count: 0,
+        },
+        ..pass
+    });
+    assert!(matches!(
+        graph.validate_after_opaque(),
+        Err(EffectGraphError::AfterOpaqueImages(_))
+    ));
+}
+
+#[test]
 fn history_previous_and_next_are_distinct_and_result_orders_its_consumer() {
     let access = |kind, history| EffectAccess {
         resource: 0,

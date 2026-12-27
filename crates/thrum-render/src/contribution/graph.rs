@@ -300,12 +300,18 @@ impl EffectGraph {
         for (index, pass) in self.after_opaque.iter().enumerate() {
             match pass.images {
                 AfterOpaqueImages::Capture(formats)
-                    if formats.is_empty() || pass.kind != AfterOpaqueKind::Compute =>
+                    if pass.kind != AfterOpaqueKind::Compute
+                        || (formats.is_empty()
+                            && !pass
+                                .accesses
+                                .iter()
+                                .any(|a| a.kind == AccessKind::StorageWrite)) =>
                 {
                     return Err(Error::AfterOpaqueImages(pass.name.clone()));
                 }
                 AfterOpaqueImages::Sample { producer, count }
-                    if producer >= index
+                    if count == 0
+                        || producer >= index
                         || !matches!(
                             self.after_opaque[producer].images,
                             AfterOpaqueImages::Capture(formats) if formats.len() == count as usize

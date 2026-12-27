@@ -25,7 +25,9 @@ pub enum AfterOpaqueImages {
     #[default]
     None,
     /// A compute pass sampling live scene colour at group 1, binding 2.
-    /// Its write-only images begin at binding 3, in format order.
+    /// Its write-only view-sized images begin at binding 3, in format order.
+    /// Use an empty slice to write only to explicitly declared storage,
+    /// for example a small, fixed-size image of the scene.
     Capture(&'static [wgpu::TextureFormat]),
     /// Sample the images of an earlier capture, at group 1 starting at binding 3.
     Sample {
