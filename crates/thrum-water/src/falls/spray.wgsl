@@ -135,7 +135,8 @@ fn pool_vertex(ix: u32, origin: vec4f, incident: vec4f, site: vec4f, span: vec3f
     let last = pool_shift(clamp(wake_at(origin.xz,-fall_frame.clock.y).x,-0.42,0.42),incident.xyz,span.y);
     let centre = origin.xyz + displacement + pool;
     let eye = normalize(view.camera_xyz_time.xyz - centre);
-    let direction = select(velocity,select(up,displacement,crown),crown || mist);
+    let vertical = vec3f(view.view_proj[0].y,view.view_proj[1].y,view.view_proj[2].y);
+    let direction = select(velocity,vertical,crown || mist);
     let side = normalize(cross(eye,direction) + vec3f(1e-6,0.0,0.0));
     let axis = cross(side,eye);
     let corner = spray_corner(ix);
@@ -148,12 +149,21 @@ fn pool_vertex(ix: u32, origin: vec4f, incident: vec4f, site: vec4f, span: vec3f
     if crown {
         // A pressure burst is connected to its foot while it rises.
         // The slow tail and the fast leading edge spread along the throw.
-        let along = 0.5 + 0.5 * corner.y;
-        let edge_lift = normalize(launch) * (0.89 * radius);
-        let skirt = mix(-0.15 * head * up,edge_lift,along);
-        let advance = mix(0.23 * phase,1.0,along);
-        local = advance * displacement + skirt + radius * corner.x * side;
-        travel *= advance;
+        let tail = 0.23 * phase;
+        let foot = tail * displacement - 0.15 * head * up;
+        let tip = displacement + normalize(launch) * (0.76 * radius);
+        // The lobe has thickness even looking along the throw. Project a
+        // round cross section stretched along its half-chord. For a chord
+        // projection p, the square root of r²I + p pᵀ is
+        // rI + p pᵀ / (r + sqrt(r² + pᵀp)). No axis flips at the apex.
+        let chord = 0.5 * (tip - foot);
+        let projected = chord - dot(chord,eye) * eye;
+        let width = 0.77 * radius;
+        let along = sqrt(width * width + dot(projected,projected));
+        let plane = corner.x * side + corner.y * axis;
+        let reach = dot(projected,plane) / (width + along);
+        local = 0.5 * (foot + tip) + width * plane + reach * chord;
+        travel *= mix(tail,1.0,0.5 + 0.5 * reach);
     }
     let point = origin.xyz + pool + local;
     let motion = travel + (pool - last);
