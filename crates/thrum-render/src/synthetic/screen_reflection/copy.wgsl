@@ -25,7 +25,7 @@ struct ScreenReflectionFrame {
 const REFLECTION_MOVED_START: f32 = 0.01;
 const REFLECTION_MOVED_END: f32 = 0.03;
 
-// The nearest and farthest depth of 4 x 4 pixels, of a tile and of a row of tiles.
+// The nearest and farthest depth of a quarter of a tile, of a tile and of a row of tiles.
 var<workgroup> parts: array<vec2<f32>, 256>;
 var<workgroup> tiles: array<vec2<f32>, 64>;
 var<workgroup> rows: array<vec2<f32>, 8>;
@@ -59,8 +59,9 @@ fn keep_depths(at: vec2<u32>, depths: vec2<f32>) {
         vec4<u32>(bitcast<vec2<u32>>(depths), 0u, 0u));
 }
 
-// One group copies a block of 64 x 64 pixels, 4 x 4 to each of its members. A few of them then join what
-// they found, in steps of four or eight, so that nobody waits for a long walk of one.
+// One group copies a block of 64 x 64 pixels. Four neighbouring lanes share each 8 x 8 tile.
+// Each lane owns one corner of every 2 x 2 square in the tile, so at each step they read and
+// write adjacent pixels. The same four lanes still supply the tile's depth bounds.
 @compute @workgroup_size(16, 16)
 fn copy_frame(
     @builtin(global_invocation_id) id: vec3<u32>,
@@ -70,9 +71,10 @@ fn copy_frame(
     if id.x == 0u && id.y == 0u {
         kept_exposure = source_exposure;
     }
+    let first_pixel = (id.xy >> vec2(1u)) * 8u + (id.xy & vec2(1u));
     var found = vec2<f32>(0.0, 2.0);
     for (var i = 0u; i < 16u; i++) {
-        let place = id.xy * 4u + vec2<u32>(i & 3u, i >> 2u);
+        let place = first_pixel + 2u * vec2<u32>(i & 3u, i >> 2u);
         if all(place < frame.drawn_tile_row.xy) {
             let coord = vec2<i32>(place);
             let depth = textureLoad(source_depth, coord, 0);
