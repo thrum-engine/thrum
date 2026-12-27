@@ -65,11 +65,13 @@
     if !use_sheet_normal && row.gains.x > 0.0 {
         let shortened = long_max_level() < 7u;
         if !shortened || fade > 0.0 {
+            let lod_frac = fract(cache_lod);
             for(var side=0u;side<2u;side++) {
+                let w=select(1.0-lod_frac,lod_frac,side==1u);
+                if w <= 0.0 { continue; }
                 let level=min(low_cache+side,long_max_level());let scale=128.0*water.cache[level].z;
                 let uv=(input.rest-water.cache[level].xy)/scale;
                 let m=filtered_layer(long_field,bounded,uv,dx/scale,dy/scale,i32(level*5u));
-                let w=select(1.0-fract(cache_lod),fract(cache_lod),side==1u);
                 long_mean+=w*m.slope;
                 long_second+=w*(m.second+water.long_covariance[level].xyz);
                 long_differential+=w*m.differential;

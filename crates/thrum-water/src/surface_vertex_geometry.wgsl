@@ -63,6 +63,29 @@
     let wake=wake_at(rest,0.0);
     f.displacement.y+=wake.x;
     f.velocity.y+=wake.w;
+    // Keep shallow inland river/lake wave troughs cleanly above the bed so gale
+    // troughs never slice dry sandbars across choppy water. Ocean beach swash
+    // (`sea`), surf runup (`RUNUP_SURF`), surf cache (`use_surf`), and deep water
+    // (`water_depth >= 2.0`) remain untouched.
+    if !sea && !RUNUP_SURF && !use_surf && row.bed > -1e20 {
+        let water_depth = max(0.0, row.level - row.bed);
+        let horiz_damp = smoothstep(0.02, 0.35, water_depth);
+        f.displacement.x *= horiz_damp;
+        f.displacement.z *= horiz_damp;
+        if f.displacement.y < 0.0 && water_depth < 2.0 {
+            let clearance = min(water_depth * 0.42, 0.14);
+            let max_drop = max(0.0, water_depth - clearance);
+            let knee = 0.5 * max_drop;
+            let d = -f.displacement.y;
+            if d > knee {
+                let excess = d - knee;
+                let room = max_drop - knee;
+                let clamped = -(knee + (excess * room) / (excess + room + 1e-5));
+                let shallow_w = 1.0 - smoothstep(1.2, 2.0, water_depth);
+                f.displacement.y = mix(f.displacement.y, clamped, shallow_w);
+            }
+        }
+    }
     var world=vec3(rest.x+f.displacement.x,row.level+f.displacement.y,rest.y+f.displacement.z);
     // Infinite final edge: clamp reverse-Z to the far plane, preserving the horizon.
     let horizon = sea && max(abs(vertex.x), abs(vertex.y)) >= 524288.0;
@@ -70,6 +93,25 @@
     var previous_wake_height = 0.0;
     if has_history { previous_wake_height = accepted_wake_height(rest); }
     before.y += previous_wake_height;
+    if !sea && !RUNUP_SURF && !use_surf && row.bed > -1e20 {
+        let prev_depth = max(0.0, row.previous_level - row.bed);
+        let prev_horiz = smoothstep(0.02, 0.35, prev_depth);
+        before.x *= prev_horiz;
+        before.z *= prev_horiz;
+        if before.y < 0.0 && prev_depth < 2.0 {
+            let clearance = min(prev_depth * 0.42, 0.14);
+            let max_drop = max(0.0, prev_depth - clearance);
+            let knee = 0.5 * max_drop;
+            let d = -before.y;
+            if d > knee {
+                let excess = d - knee;
+                let room = max_drop - knee;
+                let clamped = -(knee + (excess * room) / (excess + room + 1e-5));
+                let shallow_w = 1.0 - smoothstep(1.2, 2.0, prev_depth);
+                before.y = mix(before.y, clamped, shallow_w);
+            }
+        }
+    }
     var old_world = vec3(rest.x, row.previous_level, rest.y) + before;
     if horizon {
         old_world = vec3(world.x, row.previous_level, world.z);

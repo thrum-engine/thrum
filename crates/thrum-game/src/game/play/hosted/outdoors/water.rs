@@ -115,7 +115,7 @@ fn direct_sun_visible(weather: Option<&Weather>) -> bool {
     let dust = weather.dust_now().float();
     let ice = weather.ice_now().float();
     let fog = weather.fog_now().float();
-    !(cover >= 0.78 || rain >= 6.0 || snow >= 5.0 || dust >= 0.45 || ice >= 0.85 || fog >= 0.82)
+    !(cover >= 0.72 || rain >= 6.0 || snow >= 5.0 || dust >= 0.35 || ice >= 0.72 || fog >= 0.60)
 }
 
 /// The wind over the water in x and z, ice cover from 0 to 1, and whether direct sun reaches the bed.
@@ -201,7 +201,20 @@ impl Shown {
             fetch: storm_fetch(breadth),
             swells: Vec::new(),
         };
-        let spectrum = storm_spectrum(&forcing)?;
+        let mut spectrum = storm_spectrum(&forcing)?;
+        if matches!(detail, WaterDetail::Simple) {
+            // On Performance/Balanced (`WaterDetail::Simple`), omit sub-5 cm long-wave ocean
+            // swell on fetch-limited lakes so `thrum-water` skips `sea long waves` and its
+            // filtered cache mips altogether while keeping all three wind-chop cascades active.
+            let long_variance: f64 = spectrum
+                .long
+                .iter()
+                .map(|mode| 0.5 * mode.amplitude * mode.amplitude)
+                .sum();
+            if 4.0 * long_variance.sqrt() < 0.05 {
+                spectrum.long.clear();
+            }
+        }
         let waves = Waves::of(&forcing, breadth, &spectrum)?;
         let mut map = chart(land)?;
         let gains = damped_gains(&waves, speed, weather.ice);
@@ -269,6 +282,8 @@ fn storm_fetch(breadth: f64) -> f64 {
 
 /// Build the storm spectrum with crisp short-wave steepness so gale crests break cleanly into whitecaps.
 fn storm_spectrum(forcing: &Forcing) -> Result<Spectrum, String> {
+    const MIN_LONG_AMPLITUDE_M: f64 = 1.0e-4;
+    const LONG_DIRECTIONS: usize = 8;
     let base = chop(forcing, STORM)?;
     let mut amplitudes = Vec::with_capacity(
         base.long.len()
@@ -285,8 +300,24 @@ fn storm_spectrum(forcing: &Forcing) -> Result<Spectrum, String> {
         amplitudes.extend(band.components().iter().map(|mode| mode.amplitude * boost));
     }
     let tail = base.tail_slope_variance * 1.55;
-    base.with_amplitudes(&amplitudes, tail)
-        .map_err(|error| format!("storm waves: {error:?}"))
+    let mut spectrum = base
+        .with_amplitudes(&amplitudes, tail)
+        .map_err(|error| format!("storm waves: {error:?}"))?;
+    // Fetch-limited scenic lakes concentrate wind energy in the three short-wave cascades
+    // (wavelengths < 20 m); most of the 192 ocean-scale long-wave bins (>= 20 m) carry zero
+    // or sub-0.1 mm amplitude yet still execute full 192-mode loops per cache texel in
+    // `sea long waves`. Retain whole 8-direction radial bands that carry visible energy.
+    let mut kept = Vec::with_capacity(spectrum.long.len());
+    for band in spectrum.long.as_chunks::<LONG_DIRECTIONS>().0 {
+        if band
+            .iter()
+            .any(|mode| mode.amplitude >= MIN_LONG_AMPLITUDE_M)
+        {
+            kept.extend_from_slice(band);
+        }
+    }
+    spectrum.long = kept;
+    Ok(spectrum)
 }
 
 /// Wind vector fed to transported foam so strong winds (`>= 10 m/s`) trigger responsive whitecaps.
@@ -870,6 +901,13 @@ mod tests {
             assert_eq!(solid_ice[layer], 0.0);
         }
 
+        // Pruned storm spectrum omits zero/sub-0.1 mm ocean-scale long modes while keeping
+        // 8-direction bands intact for crest extraction and leaving Hs / whitecap steepness exact.
+        assert!(
+            spectrum.long.len().is_multiple_of(8) && spectrum.long.len() <= 16,
+            "lake fetch should prune negligible long-wave modes, got {}",
+            spectrum.long.len()
+        );
         // Verify significant wave height stays energetic yet safely below the pier deck (+0.37 m).
         assert!(
             (0.26..=0.48).contains(&hs),
@@ -925,6 +963,14 @@ mod tests {
         assert!(!super::direct_sun_visible(Some(&Weather::freezing())));
         let deep_ice = Weather::clear().temperature(-12).ice(num(0.92));
         assert!(!super::direct_sun_visible(Some(&deep_ice)));
+        let heavy_ice = Weather::clear().temperature(-8).ice(num(0.74));
+        assert!(!super::direct_sun_visible(Some(&heavy_ice)));
+        let dusty_gale = Weather::windy().dust(num(0.45));
+        assert!(!super::direct_sun_visible(Some(&dusty_gale)));
+        let dense_mist = Weather::misty().cover(num(0.06)).fog(num(0.68));
+        assert!(!super::direct_sun_visible(Some(&dense_mist)));
+        let heavy_clouds = Weather::cloudy().cover(num(0.74));
+        assert!(!super::direct_sun_visible(Some(&heavy_clouds)));
         let thick_fog = Weather::foggy().cover(num(0.35)).fog(num(0.88));
         assert!(!super::direct_sun_visible(Some(&thick_fog)));
     }

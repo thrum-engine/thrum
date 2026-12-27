@@ -41,9 +41,12 @@ fn water_optical_paths(
     let surface_distance = length(world - view.camera_xyz_time.xyz);
     let low_trace = optics.trace_budget.x <= 16u;
     let dry_ice_low = low_trace && row.previous_level < -1.0e20;
+    let low_wave_rms = select(0.0, length(row.gains * water.heights), low_trace);
+    let low_gale_fade = 1.0 - smoothstep(0.16, 0.38, low_wave_rms);
     let low_rough_fade = select(
         1.0,
         (1.0 - smoothstep(0.008, 0.020, variance))
+            * low_gale_fade
             * smoothstep(0.035, 0.085, fresnel)
             * (1.0 - smoothstep(100.0, 145.0, surface_distance)),
         low_trace,
@@ -167,7 +170,7 @@ fn water_optical_paths(
         && depth < optics.extinction_sight.w {
         if straight.distance > 0.0 {
             through=straight;
-            if !dry_ice_low {
+            if !dry_ice_low && (!low_trace || low_gale_fade > 0.0) {
                 // Keep the gathered perspective as the reference for a plane.
                 // Move the lookup by the change of the intersection of two
                 // Snell rays with the local bottom. A normal tilted to +X

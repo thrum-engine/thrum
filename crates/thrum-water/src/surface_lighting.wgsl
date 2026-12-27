@@ -108,15 +108,23 @@
             * smoothstep(0.06,0.24,length(wake.yz));
         let power=max(front, (1.-exp(-AIR_OPACITY*whitewater.x))*smoothstep(0.004,0.05,whitewater.w));
         if power>0. && !use_sheet_normal {
-            // Count unresolved crests by the projected area of a
-            // pixel. Its longest side erases glints across the short
-            // axis at grazing angles and turns them into a broad sheen.
-            // Use twice the standard deviation of an equal-area box.
-            let span = sqrt(abs(dx.x * dy.y - dx.y * dy.x) / 3.0);
-            let r=foam_agitation(input.world.xz,row.current,span,0.028*power);
-            slope+=r.xy;
-            covariance.x+=r.z;
-            covariance.z+=r.z;
+            if water.overlay.w <= 2u {
+                // On Preset::Low, retain aerated capillary slope energy in the
+                // statistical covariance without 48-hash procedural agitation.
+                let energy = 0.028 * power;
+                covariance.x += energy;
+                covariance.z += energy;
+            } else {
+                // Count unresolved crests by the projected area of a
+                // pixel. Its longest side erases glints across the short
+                // axis at grazing angles and turns them into a broad sheen.
+                // Use twice the standard deviation of an equal-area box.
+                let span = sqrt(abs(dx.x * dy.y - dx.y * dy.x) / 3.0);
+                let r=foam_agitation(input.world.xz,row.current,span,0.028*power);
+                slope+=r.xy;
+                covariance.x+=r.z;
+                covariance.z+=r.z;
+            }
         }
     }
     let variance=max(0.0,covariance.x+covariance.z);

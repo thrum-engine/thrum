@@ -8,7 +8,7 @@ struct VertexOut {
     @location(4) surf_weight: f32,
 }
 struct View { view_proj: mat4x4f, viewport_inv_viewport: vec4f, camera_xyz_time: vec4f }
-struct Water { long_covariance: array<vec4f, 6>, heights: vec4f }
+struct Water { long_covariance: array<vec4f, 6>, heights: vec4f, overlay: vec4u }
 struct Chart { layers: vec4u }
 struct Map {
     bodies: array<Chart, 4>,

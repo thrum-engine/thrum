@@ -199,13 +199,34 @@ fn rained(source: &str) -> String {
 }
 
 /// Add weather lighting (snow subsurface wrap, snow sparkles, HDR lightning flash) onto `sun`
-/// after `compose_translucent` so both opaque and thin-translucent forward shaders match cleanly.
+/// after `compose_translucent` so both opaque and thin-translucent forward shaders match cleanly,
+/// caching `sun_irradiance(input.world_position)` once so snow shading reuses it with zero extra
+/// atmosphere LUT reads.
 fn rained_light(source: &str) -> String {
-    let from = "        sun, material.emissive_cutoff.rgb";
-    let to = "        sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor), material.emissive_cutoff.rgb";
-    let parts: Vec<_> = source.split(from).collect();
-    assert!(parts.len() > 1, "the light step has no place for `{to}`");
-    parts.join(to)
+    let mut out = source.to_owned();
+    for (from, to) in [
+        (
+            "    let sun = direct_brdf",
+            "    let cached_sun_irradiance = sun_irradiance(input.world_position);\n    let sun = direct_brdf",
+        ),
+        (
+            "sun_irradiance(input.world_position)*",
+            "cached_sun_irradiance*",
+        ),
+        (
+            "        sun, material.emissive_cutoff.rgb",
+            "        sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor, cached_sun_irradiance), material.emissive_cutoff.rgb",
+        ),
+    ] {
+        let parts: Vec<_> = out.split(from).collect();
+        assert_eq!(
+            parts.len(),
+            2,
+            "the light step expected exactly one `{from}` for `{to}`"
+        );
+        out = parts.join(to);
+    }
+    out
 }
 
 /// Ask the lamps' maps how much of each lamp's light arrives. A lamp behind the surface lights nothing, and is not
