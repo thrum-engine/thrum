@@ -68,6 +68,26 @@ fn wet_volume_supports_the_body_and_stops_growing_at_full_immersion() {
 }
 
 #[test]
+fn horizontal_drag_does_not_move_vertical_support_to_the_side_of_a_box() {
+    for speed in [-3., 0., 2.] {
+        let body = BodyMotion {
+            centre: [8.0e5, 9., -4.1e5],
+            velocity: [speed, 0., 0.],
+            ..BodyMotion::default()
+        };
+        let load = cube(body, &wet(9.));
+        let [x, y, z] = body.centre;
+        same(load.vertical.mean, [x, y - 1., z]);
+        same(load.vertical.covariance(), [1. / 3., 0., 1. / 3.]);
+        near(load.vertical.weight, 4. * WATER_DENSITY * GRAVITY);
+        if speed != 0. {
+            near(load.pressure_centre().unwrap()[0] - x, speed.signum());
+            assert!(load.dynamic[0] * speed < 0.);
+        }
+    }
+}
+
+#[test]
 fn a_sloping_waterline_moves_the_pressure_centre_inside_a_clipped_gate() {
     let mut water = wet(0.);
     water.sample.slope[0] = 1.;

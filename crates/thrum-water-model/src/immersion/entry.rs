@@ -109,12 +109,19 @@ impl Crossing<'_> {
         // the predictor, by the incident speed before accepting it.
         let flow = offset(from.velocity, self.water.sample.velocity);
         let budget = 0.01 * (dot(flow, flow) + 0.001 * GRAVITY * span);
+        // Track the entire fluid impulse during the short entry. Only
+        // the subsequent heave solver has a resting waterplane. There
+        // the weight already supported does not accelerate the solid.
+        let mut force = load.force;
+        if self.heave.area > 0. && load.waterplane > 0. {
+            force[1] -= self.mass * GRAVITY;
+        }
         let mut step = base;
         let mut next;
         loop {
             next = self.advance(from, step, load);
             let kick = offset(next.0.velocity, from.velocity);
-            let predictor = dot(load.force, load.force) * (step / self.mass).powi(2);
+            let predictor = dot(force, force) * (step / self.mass).powi(2);
             if dot(kick, kick) <= budget && predictor <= budget && next.1.loss.is_finite() {
                 return Ok((step, next));
             }
@@ -141,11 +148,7 @@ impl Crossing<'_> {
         };
         let middle = move_by(0.5 * step, prior);
         let load = self.load(middle);
-        let [x, _, z] = along(
-            middle.centre,
-            load.pressure_centre().unwrap_or_default(),
-            1.,
-        );
+        let [x, _, z] = along(middle.centre, load.vertical.mean, 1.);
         let end = move_by(step, &load);
         // Work of the impulse uses the actual mean relative velocity.
         // Using the predictor here would also spend the kinetic energy
@@ -160,7 +163,7 @@ impl Crossing<'_> {
             EntryLoad {
                 time: middle.time,
                 place: [x, z],
-                spread: load.pressure_spread(),
+                spread: load.vertical.covariance(),
                 impulse: load.force.map(|v| step * v),
                 loss: work.max(0.),
             },

@@ -267,9 +267,13 @@ This model does not resolve the submerged flow or carry horizontal momentum away
 For a small free object with fixed attitude, `TranslatingSolid` joins those steps. Supply a closed shell in
 world axes relative to its centre or use `ellipsoid` with three half-axes. Advance it against a local `Surface`
 at the tick endpoint and an optional horizontal bed. The bed cuts the pressure history short on a shallow
-entry. Each crossing uses the incident water until its endpoint. The caller posts each new path from
+entry. Bed support is unilateral. Recheck the load at rest and resume motion if the water lifts the solid,
+including a rise partway through a tick. A grounded floater still needs water queries.
+Each crossing uses the incident water until its endpoint. The caller posts each new path from
 `entries()` once and includes `BodyPressure::from_solid` alongside the other continuing loads. Those loads
-exclude both the path already posted and fully submerged motion. A fully submerged shell still feels
+exclude both the path already posted and fully submerged motion. The vertical reaction uses the centre and
+spread of the pressure projected onto the horizontal plane. Side drag contributes to the moving pressure
+and the torque without shifting the vertical reaction. A fully submerged shell still feels
 buoyancy and drag. Draw at the presentation fraction with `at` and `wet_height`. The latter is a horizontal
 high-water mark. The lake fixture supplies launch, shape, orientation, mass and wetting and uses this path
 for both releases.

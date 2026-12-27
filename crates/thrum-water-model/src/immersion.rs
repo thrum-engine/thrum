@@ -38,9 +38,37 @@ pub struct WaterLoad {
     // also used for the free heave approximation.
     waterplane: f64,
     vertical_area: f64,
+    moving: Pressure,
+    vertical: Pressure,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Pressure {
     weight: f64,
     mean: [f64; 3],
     spread: [f64; 3],
+}
+
+impl Pressure {
+    // Centred moments keep small footprints precise far from the origin.
+    fn add(&mut self, place: Vector, weight: f64) {
+        if weight > 0. {
+            let delta = offset(place, self.mean);
+            let [x, _, z] = delta;
+            let share = weight / (self.weight + weight);
+            self.mean = along(self.mean, delta, share);
+            self.spread = along(self.spread, [x * x, x * z, z * z], self.weight * share);
+            self.weight += weight;
+        }
+    }
+
+    fn covariance(&self) -> Vector {
+        if self.weight > 0. {
+            self.spread.map(|v| v / self.weight)
+        } else {
+            [0.; 3]
+        }
+    }
 }
 
 fn offset(a: Vector, b: Vector) -> Vector {
@@ -80,18 +108,14 @@ impl WaterLoad {
     /// of dynamic pressure. Opposing forces may give a non-zero torque.
     #[must_use]
     pub fn pressure_centre(&self) -> Option<[f64; 3]> {
-        (self.weight > 0.).then_some(self.mean)
+        (self.moving.weight > 0.).then_some(self.moving.mean)
     }
 
     /// Horizontal covariance of the moving pressure in square metres,
     /// ordered xx, xz, zz. Zero when no momentum is being exchanged.
     #[must_use]
     pub fn pressure_spread(&self) -> [f64; 3] {
-        if self.weight > 0. {
-            self.spread.map(|v| v / self.weight)
-        } else {
-            [0.; 3]
-        }
+        self.moving.covariance()
     }
 
     /// Add the wet portion of a triangle in world metres. Supply the
@@ -189,18 +213,14 @@ impl WaterLoad {
                 let pressure = share * (submerged + (front - submerged) * ventilated);
                 self.dynamic = along(self.dynamic, normal, -pressure);
                 self.dissipation += pressure * approach;
-                // Accumulate centred moments so translating a small contact
-                // far from the origin does not erase the width of the load.
-                if pressure > 0. {
-                    let delta = offset(along(motion.centre, arm, 1.), self.mean);
-                    let [x, _, z] = delta;
-                    let share = pressure / (self.weight + pressure);
-                    self.mean = along(self.mean, delta, share);
-                    self.spread = along(self.spread, [x * x, x * z, z * z], self.weight * share);
-                    self.weight += pressure;
-                }
+                self.moving.add(along(motion.centre, arm, 1.), pressure);
                 load += pressure;
             }
+            // The footprint of a vertical reaction follows the pressure
+            // on the supporting faces. Drag on a vertical wall cannot
+            // move the whole weight of a floating shell onto its bow.
+            self.vertical
+                .add(along(motion.centre, arm, 1.), load * normal[1].abs());
             self.force = along(self.force, normal, -load);
             self.torque = along(self.torque, cross(arm, normal), -load);
         }

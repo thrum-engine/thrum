@@ -6,7 +6,7 @@ use crate::WATER_DENSITY as RHO;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Heave {
-    area: f64,
+    pub(super) area: f64,
     added: f64,
     damping: f64,
 }

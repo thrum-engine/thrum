@@ -43,6 +43,59 @@ fn pool() -> Surface {
         ..Surface::default()
     }
 }
+
+#[test]
+fn the_bed_stops_descent_but_cannot_hold_a_buoyant_box_down() {
+    for rate in [30u32, 60, 120] {
+        let dt = 1. / f64::from(rate);
+        let mut solid = block(6.);
+        let bed = -0.22;
+        let mut touched = false;
+        for _ in 0..15 * rate {
+            solid.advance(dt, [0.; 2], &pool(), Some(bed)).unwrap();
+            let y = solid.at(1.).centre[1];
+            assert!(y >= bed + 0.1 - 1.0e-9);
+            touched |= solid
+                .frame
+                .iter()
+                .any(|k| (k.point.centre[1] - (bed + 0.1)).abs() < 1.0e-9);
+        }
+        assert!(touched);
+        assert!(!solid.stopped());
+        assert!((solid.at(1.).centre[1] + 0.05).abs() < 0.005);
+    }
+}
+
+#[test]
+fn rising_water_refloats_grounded_cargo_and_a_retreating_bed_releases_it() {
+    let bed = -0.1;
+    let mut solid = block(6.);
+    for _ in 0..60 {
+        solid
+            .advance(1. / 60., [0.; 2], &pool(), Some(bed))
+            .unwrap();
+    }
+    assert!(solid.stopped());
+    let mut tide = pool();
+    tide.sample.height = 0.06;
+    tide.sample.height_dt = 1.;
+    solid.advance(0.06, [0.; 2], &tide, Some(bed)).unwrap();
+    assert!(solid.at(0.8).centre[1].abs() < 1.0e-10);
+    assert!(!solid.stopped());
+    assert!(solid.at(1.).velocity[1] > 0.);
+    let mut dense = block(16.);
+    for _ in 0..60 {
+        dense
+            .advance(1. / 60., [0.; 2], &pool(), Some(bed))
+            .unwrap();
+    }
+    assert!(dense.stopped());
+    dense
+        .advance(0.1, [0.; 2], &pool(), Some(bed - 0.25))
+        .unwrap();
+    assert!(!dense.stopped());
+    assert!(dense.at(1.).centre[1] < -0.01);
+}
 fn block(mass: f64) -> TranslatingSolid {
     TranslatingSolid::new(shell([0.1; 3], 0.), mass, [0., 0.4, 0.], [0.; 3]).unwrap()
 }
@@ -114,6 +167,11 @@ fn the_waterline_is_stationary_when_displaced_water_already_balances_the_load() 
                 .advance(1. / 60., [0.; 2], &pool(), Some(-3.))
                 .unwrap();
             assert!(solid.entries().next().is_none());
+            assert_eq!(
+                solid.frame.len(),
+                2,
+                "a balanced body needs one integration step"
+            );
         }
         let p = solid.at(1.);
         assert!(

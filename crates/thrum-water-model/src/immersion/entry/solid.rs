@@ -16,7 +16,8 @@ struct Key {
 /// A solid in free translation under gravity and water pressure. Orientation
 /// is fixed. Intended for small objects which see one flow and one local
 /// surface. For rotating or driven objects integrate [`crate::WaterLoad`]
-/// instead. One optional horizontal bed arrests the solid on contact.
+/// instead. An optional horizontal bed arrests descent. Pressure can lift
+/// the body again after contact.
 #[derive(Debug)]
 pub struct TranslatingSolid {
     faces: Vec<[Vector; 3]>,
@@ -119,7 +120,14 @@ impl TranslatingSolid {
         *self.frame.last().expect("initial position")
     }
 
-    /// The bed has arrested the body and no more queries are needed.
+    /// Can the submerged volume support the body in still water?
+    #[must_use]
+    pub fn can_float(&self) -> bool {
+        self.heave.area > 0.
+    }
+
+    /// The bed supports the body at the end of the last step. Keep
+    /// sampling if the solid can refloat or the bed or flow can change.
     #[must_use]
     pub fn stopped(&self) -> bool {
         self.stopped
@@ -261,18 +269,13 @@ impl TranslatingSolid {
         if let Some((at, entry)) = self.entries.last() {
             step.follow(*at, entry);
         }
+        self.stopped = false;
         for _ in 0..512 {
-            let from = step.state.point;
-            if self.stopped || from.centre[1] <= step.floor {
+            if step.state.point.centre[1] <= step.floor && step.grounded() {
                 self.stopped = true;
-                let mut rest = from;
-                rest.centre[1] = rest.centre[1].max(step.floor);
-                rest.velocity = [0.; 3];
-                step.push(rest, false);
-                rest.time = dt;
-                step.push(rest, false);
                 return Ok(());
             }
+            let from = step.state.point;
             if from.time >= dt {
                 return Ok(());
             }
@@ -344,6 +347,45 @@ impl Step<'_> {
             self.state.wet = self.state.wet.max(self.scene.height(point).min(self.high));
         }
         self.frame.push(self.state);
+    }
+
+    // Inelastic contact with a rough, horizontal bed. Its reaction
+    // can push up but cannot pull down. A rising surface can unload the
+    // bed partway through this tick. Preserve that instant in the replay.
+    fn grounded(&mut self) -> bool {
+        let mut rest = self.state.point;
+        rest.centre[1] = self.floor;
+        if rest.velocity[1] > 0. {
+            self.push(rest, self.scene.water.wet);
+            return false;
+        }
+        rest.velocity = [0.; 3];
+        let wet = self.scene.water.wet;
+        self.push(rest, wet);
+        let lifted = |t| {
+            wet && self.scene.load(EntryPoint { time: t, ..rest }).force[1]
+                > self.scene.mass * GRAVITY * (1. + 1.0e-10)
+        };
+        if lifted(rest.time) {
+            return false;
+        }
+        if self.scene.water.sample.height_dt > 0. && lifted(self.dt) {
+            let (mut lo, mut hi) = (rest.time, self.dt);
+            for _ in 0..28 {
+                let t = lo.midpoint(hi);
+                if lifted(t) {
+                    hi = t;
+                } else {
+                    lo = t;
+                }
+            }
+            rest.time = hi;
+            self.push(rest, wet);
+            return false;
+        }
+        rest.time = self.dt;
+        self.push(rest, wet);
+        true
     }
 
     fn follow(&mut self, start: f64, entry: &WaterEntry) {
