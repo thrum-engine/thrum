@@ -28,6 +28,7 @@ struct OpticalPaths {
     transmission: vec3<f32>,
     scatter: vec3<f32>,
     edge_depth: f32,
+    bed_depth: f32,
     mirror_coverage: f32,
     mirror: i32,
 }

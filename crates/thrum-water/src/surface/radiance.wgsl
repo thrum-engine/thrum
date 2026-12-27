@@ -3,7 +3,15 @@
     let low_sun = 1.0 - smoothstep(0.14, 0.46, l.y);
     var transmitted=(incident*water.scatter.rgb/3.14159265)*paths.scatter;
     if OPTICS_ENABLED {
-        transmitted+=paths.transmission*paths.behind;
+        var bed = paths.behind;
+        if paths.bed_depth > 0. && any(beam_spread != vec2(0.)) {
+            // The gather already contains the light on the ground. Apply
+            // just the change in direct sunlight over the submerged path.
+            let varied = (l.y + beam_spread.y) * (1. - tanh(beam_spread.x * paths.bed_depth));
+            let sky_and_sun = sky_light + incident_beam * l.y;
+            bed += bed * (varied - l.y) * incident_beam / max(vec3(0.0001), sky_and_sun);
+        }
+        transmitted+=paths.transmission*bed;
     }
     // Air in the water scatters the transmitted path. Mixing it into
     // the outgoing sum would also absorb reflected sky and solar glitter.

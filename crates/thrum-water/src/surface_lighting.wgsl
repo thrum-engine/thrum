@@ -152,6 +152,7 @@
     var foam_beam=incident_beam;
     var incident=sky_light+incident_beam*max(l.y,0.0);
     var interaction_compression = 0.;
+    var beam_spread = vec2(0.);
     if !hollow_surface && !use_sheet_normal && (wake.x != 0. || any(wake_slope != vec2(0.))) {
         // For h = A cos(kx), -h times its curvature is the squared
         // wave steepness on a crest.
@@ -167,6 +168,7 @@
             let divergence = (1. - eta*l.y/transmitted) * angular * wake_lap;
             let path = 1. / max(0.055, column_loss(max(0.1, v.y)).y);
             let projected = max(0., l.y - dot(wake_slope, l.xz));
+            beam_spread = vec2(divergence, projected - l.y);
             incident = sky_light + incident_beam * projected * (1. - tanh(divergence * path));
         }
     }

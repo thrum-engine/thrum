@@ -7,6 +7,7 @@ struct OpticalPaths {
     transmission: vec3<f32>,
     scatter: vec3<f32>,
     edge_depth: f32,
+    bed_depth: f32,
     mirror_coverage: f32,
     mirror: i32,
 }
@@ -21,5 +22,5 @@ fn water_optical_paths(
     // light between the interface and the scattering point.
     let downward = max(0.08, -refract(-v, n, 1.0 / 1.333).y);
     let scatter = column_scatter(DEEP_EXTINCTION, DEEP_DOWNWELLING, downward, vec3(0.), vec3(0.));
-    return OpticalPaths(sky, vec3(0.0), vec3(0.0), scatter, -1.0, 0.0, -1);
+    return OpticalPaths(sky, vec3(0.0), vec3(0.0), scatter, -1.0, 0.0, 0.0, -1);
 }

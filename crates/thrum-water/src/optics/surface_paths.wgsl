@@ -291,5 +291,6 @@ fn water_optical_paths(
         transmission *= footprint;
         scatter = mix(deep, scatter, footprint);
     }
-    return OpticalPaths(outgoing, behind, transmission, scatter, edge_depth, mirror_coverage, mirror);
+    let bed_depth = select(0., descent, !body_hit && through.distance > 0.);
+    return OpticalPaths(outgoing, behind, transmission, scatter, edge_depth, bed_depth, mirror_coverage, mirror);
 }
