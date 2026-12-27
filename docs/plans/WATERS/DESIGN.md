@@ -242,6 +242,20 @@ motion to foam. The wader (`tests/water/src/shore/stride/body.rs`) prescribes th
 A flat hull with an existing displacement curve can keep the cheaper curve. Adding both estimates would count
 buoyancy twice.
 
+`WaterEntry::from_touch` integrates a short contact for a translating shell with a fixed orientation. Start when
+its lowest support first reaches the incident plane. The prescribed orientation must hold through the crossing.
+The midpoint steps follow the surface's motion and slope, bound the momentum change on light bodies and find the
+time the shell clears the surface or submerges. `EntryEnd::Wet` hands an unresolved contact back for continuing
+force integration. The entry does not test the bed, rotate the body, resolve impacts with other solids or follow
+changing currents across a long hull. Use `WaterLoad` directly for those steps.
+
+`WaterEntry::loads` reports intervals of the reaction, their centres and horizontal pressure covariance. The
+impulse includes buoyancy. The loss is the dynamic impulse's work against relative motion. The optional cavity
+uses the [contact-line threshold measured on spheres](https://arxiv.org/pdf/cond-mat/0701093) with the advancing
+contact angle in radians. Applying it to the equivalent projected radius, allowing a transition band and
+reducing the opening for lateral travel are estimates. A coherent central collapse needs full immersion and
+room below the interface.
+
 `Compartment` and the slosh types hold water inside a vessel and pass it through openings. `liquid.rs` draws the skin the
 game gives it for jets, drops and tanks, and keeps no water of its own.
 

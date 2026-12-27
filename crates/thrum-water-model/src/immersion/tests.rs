@@ -194,3 +194,32 @@ fn tilt_pushes_sideways_and_the_same_load_balances_the_body_and_water() {
     near(loss, load.dissipation);
     assert!(loss > 0.);
 }
+
+#[test]
+fn the_pressure_footprint_follows_a_plate_at_any_heading_far_from_the_origin() {
+    for theta in [0_f64, 0.6, -1.2] {
+        let (s, c) = theta.sin_cos();
+        let body = BodyMotion {
+            centre: [273_000., -0.1, -812_000.],
+            velocity: [0., -2., 0.],
+            ..BodyMotion::default()
+        };
+        let [a, b, d, e] = [[-1., -0.25], [1., -0.25], [1., 0.25], [-1., 0.25]]
+            .map(|[u, v]| along(body.centre, [c * u - s * v, 0., s * u + c * v], 1.));
+        let mut load = WaterLoad::default();
+        for face in [[a, b, d], [a, d, e]] {
+            load.add_face(body, face, [body.centre[0], body.centre[2]], &wet(0.));
+        }
+        same(load.pressure_centre().unwrap(), body.centre);
+        // Uniform load. A rectangle has variance side²/12 along each axis.
+        let (wide, narrow) = (1. / 3., 1. / 48.);
+        same(
+            load.pressure_spread(),
+            [
+                c * c * wide + s * s * narrow,
+                s * c * (wide - narrow),
+                s * s * wide + c * c * narrow,
+            ],
+        );
+    }
+}

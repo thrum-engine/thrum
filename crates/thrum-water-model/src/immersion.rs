@@ -1,6 +1,8 @@
 //! Water pressure on a moving, outward-wound triangle surface.
 //! The caller owns the solid and its integration. There is no contact cache.
+mod entry;
 use crate::{GRAVITY, Surface, WATER_DENSITY};
+pub use entry::{EntryEnd, EntryLoad, EntryPoint, WaterEntry};
 use std::array::from_fn;
 
 type Vector = [f64; 3];
@@ -32,7 +34,8 @@ pub struct WaterLoad {
     /// Submerged area in square metres.
     pub wet_area: f64,
     weight: f64,
-    moment: [f64; 3],
+    mean: [f64; 3],
+    spread: [f64; 3],
 }
 
 fn offset(a: Vector, b: Vector) -> Vector {
@@ -72,7 +75,18 @@ impl WaterLoad {
     /// of dynamic pressure. Opposing forces may give a non-zero torque.
     #[must_use]
     pub fn pressure_centre(&self) -> Option<[f64; 3]> {
-        (self.weight > 0.).then(|| self.moment.map(|x| x / self.weight))
+        (self.weight > 0.).then_some(self.mean)
+    }
+
+    /// Horizontal covariance of the moving pressure in square metres,
+    /// ordered xx, xz, zz. Zero when no momentum is being exchanged.
+    #[must_use]
+    pub fn pressure_spread(&self) -> [f64; 3] {
+        if self.weight > 0. {
+            self.spread.map(|v| v / self.weight)
+        } else {
+            [0.; 3]
+        }
     }
 
     /// Add the wet portion of a triangle in world metres. Supply the
@@ -164,12 +178,20 @@ impl WaterLoad {
                 // This head ratio approximates the transition to deep flow.
                 let front = 0.5 * approach * dot(velocity, velocity).sqrt();
                 let submerged = 0.5 * approach * approach;
-                let ventilated = front / (front + static_head);
+                let ventilated = front / (front + static_head).max(f64::MIN_POSITIVE);
                 let pressure = share * (submerged + (front - submerged) * ventilated);
                 self.dynamic = along(self.dynamic, normal, -pressure);
                 self.dissipation += pressure * approach;
-                self.weight += pressure;
-                self.moment = along(self.moment, along(motion.centre, arm, 1.), pressure);
+                // Accumulate centred moments so translating a small contact
+                // far from the origin does not erase the width of the load.
+                if pressure > 0. {
+                    let delta = offset(along(motion.centre, arm, 1.), self.mean);
+                    let [x, _, z] = delta;
+                    let share = pressure / (self.weight + pressure);
+                    self.mean = along(self.mean, delta, share);
+                    self.spread = along(self.spread, [x * x, x * z, z * z], self.weight * share);
+                    self.weight += pressure;
+                }
                 load += pressure;
             }
             self.force = along(self.force, normal, -load);
