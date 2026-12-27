@@ -1024,7 +1024,7 @@ fn build_island(
     }
     configure(&mut water);
     if rain_mirrors {
-        water.enable_foam(wind.velocity())?;
+        water.enable_impact_spray(wind.velocity())?;
     }
     let probes = if foam {
         water.enable_foam(wind.velocity())?;

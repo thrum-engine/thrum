@@ -18,6 +18,52 @@ fn submitted_yard_depth_matches_the_hollows_map() {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn a_small_strike_throws_drops_without_a_foam_field() {
+    use support::{Fixture, island};
+    use water_scene::island::{Wind, build_rain_all};
+    let Some(gpu) = thrum_test_support::gpu("yard spray", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    island::with_cooked_island("puddles_gpu::a_small_strike_throws_drops_without_a_foam_field", || {
+        let (game, report, _, _) = build_rain_all(Wind::Calm, true).expect("rain yard");
+        let mut scene = Fixture::from_game(&gpu, [480,270], game, report);
+        scene.parameters(r#"{"camera.island":19,"rain.rate":95,"rain.time_scale":600,"sun.elevation":24,"sun.azimuth":62}"#);
+        scene.warm_cooked_with_clock(|_| 0.0);
+        let advance = |scene: &mut Fixture, tick: u32| {
+            scene.frame_without_timings(f64::from(tick)*0.016_666_667);
+        };
+        for tick in (6..=120).step_by(6) { advance(&mut scene,tick); }
+        scene.parameters(r#"{"rain.rate":0,"rain.time_scale":1}"#);
+        for tick in (126..=156).step_by(6) { advance(&mut scene,tick); }
+        let clear = scene.host.capture_pixels().expect("quiet yard");
+        scene.parameters(r#"{"rain.stone_left":1}"#);
+        for tick in (158..=166).step_by(2) { advance(&mut scene,tick); }
+        let splash = scene.host.capture_pixels().expect("rising spray");
+        for tick in (172..=238).step_by(6) { advance(&mut scene,tick); }
+        let after = scene.host.capture_pixels().expect("settled spray");
+        assert!(scene.report.lock().expect("report").foam.is_none());
+        // Against the stationary post and wall, well clear of the surface.
+        // Count moving highlights and check that none hang in the air.
+        let glints = |frame:&[u8]| {
+            let mut count=0;
+            for y in 20..115 {
+                for x in 263..455 {
+                    let i=4*(y*480+x);
+                    if frame[i+1].saturating_sub(clear[i+1])>25 {
+                        count+=1;
+                    }
+                }
+            }
+            count
+        };
+        let rising=glints(&splash);
+        let settled=glints(&after);
+        assert!(rising>26 && settled*6<rising, "visible drops {rising}, remaining {settled}");
+    });
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn crossing_impulses_lift_and_light_both_sides_of_the_post() {
     use support::{Fixture, island};
     use water_scene::island::{Wind, build_rain_all};

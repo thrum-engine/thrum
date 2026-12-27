@@ -262,9 +262,12 @@ because it blinks with the crest and leaves nothing behind.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.
 - **A tick with no hull posted gives no hull foam.** The game posts its contacts every tick.
 
-**Spray** is parcels the foam step emits and the vertex shader flies, with nothing read back: gale crests (only above 8 m/s
-of wind), bow sheets, impact crowns and shore spray (`foam/contact_spray.wgsl`, `crest_spray.wgsl`). Water draws them itself
-and does not use the particle system.
+**Spray** takes its launch velocity from the displaced water. The vertex shader flies the parcels without a readback.
+The foam step emits gale crests above 8 m/s of wind, bow sheets, impact crowns and shore spray
+(`foam/contact_spray.wgsl`, `crest_spray.wgsl`). For still water with interactions, `Water::enable_impact_spray`
+keeps only the latest 16 wet strikes. One uniform records their positions, ages, loads and wind. On both paths
+`foam/impact_launch.wgsl` derives the crown radius and speed from the energy and momentum delivered to the water.
+Enabling transported foam selects the full path and leaves the small bank unallocated.
 
 - A bow sheet's launch adds hull speed and wave rise as signed squares. Adding the speeds threw absurdly high sheets when a
   crest met the stem.

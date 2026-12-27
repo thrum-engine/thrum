@@ -15,7 +15,9 @@ use thrum_render::{
     runtime::DeviceSite,
 };
 
+mod impact_spray;
 mod impacts;
+pub(crate) use impact_spray::ImpactSpray;
 #[cfg(test)]
 mod tests;
 
@@ -229,6 +231,7 @@ impl Foam {
              const HULL_LIMIT: u32 = {HULL_LIMIT}u;\nconst COMPONENT_LIMIT: u32 = {COMPONENT_LIMIT}u;\n\
              const IMPACT_LIMIT:u32 = {IMPACT_LIMIT}u;\nconst FAN_COUNT:u32 = {FAN_COUNT}u;\nconst SPRAY_SIDE: u32 = {SPRAY_SIDE}u;\n"
         ) + include_str!("../column/records.wgsl")
+            + include_str!("parcel.wgsl")
     }
 
     fn shore_source(surf: Option<&SurfGpu>, shore_spray: bool) -> String {
@@ -474,6 +477,7 @@ impl Foam {
             };
             writeln!(source, "\nconst CONTACT_START:u32={first}u;").expect("write contact start");
             source.push_str(include_str!("bow.wgsl"));
+            source.push_str(include_str!("impact_launch.wgsl"));
             source.push_str(include_str!("contact_spray.wgsl"));
         }
         if let Some((profile, first)) = flow {

@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-pub(crate) use gpu::Foam;
+pub(crate) use gpu::{Foam, ImpactSpray};
 /// Active foam cells along each axis of a level at the full foam level size.
 pub(crate) const LEVEL_SIDE: u32 = gpu::SIDE;
 

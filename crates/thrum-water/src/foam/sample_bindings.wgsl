@@ -29,10 +29,6 @@ struct FoamSettings {
     window: vec4<u32>, // size, old size, linked-sheet seconds, tick lead (both in f32 bits)
     hold: vec4<f32>, // elapsed hold, presentation seconds, open crest foam, impact count
 }
-struct SprayParcel {
-    origin_time: vec4<f32>,
-    drift_cover_seed: vec4<f32>,
-}
 struct FoamEndpoints {
     stocks: array<vec4<f32>, FOAM_STOCK_RECORDS>,
     coarse_deficit: array<f32, FOAM_HANDOFF_CELLS>,
@@ -41,10 +37,6 @@ struct FoamEndpoints {
 @group(3) @binding(9) var<storage, read> foam_stocks: FoamEndpoints;
 @group(3) @binding(10) var<uniform> foam_settings: FoamSettings;
 
-// Below 448 are crest, impact and ordinary contact parcels. A free
-// bow fan stores launch speed like a strike. The attached sheet uses
-// the higher range to identify adjacent stations in the hull bank.
-const BOW_FAN = 448.0;
 const BOW_CODE = 512.0;
 const BOW_STATIONS = 16u;
 const BOW_LIFE = 0.12;

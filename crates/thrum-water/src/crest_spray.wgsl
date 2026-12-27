@@ -10,7 +10,7 @@ struct SprayVertex {
 
 // A parcel carries a short fan of mist and droplets. Resolve their
 // ballistic paths at presentation time, with no particle readback.
-fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: SprayVertex) -> SprayVertex {
+fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: SprayVertex, drop_radius: f32) -> SprayVertex {
     let code = parcel.drift_cover_seed.w;
     let base = fract(code);
     let fan = vertex / 6u;
@@ -30,7 +30,7 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let drops = bin >= mist_classes;
     let terminal=array(0.256,0.710,1.60,3.25,5.17,7.27)[bin];
     let radial = 2.0 * h.xy - 1.0;
-    let wind=foam_settings.time_wind.zw;
+    let wind=spray_parameters().zw;
     let relative=parcel.drift_cover_seed.xy-wind;
     // The overturning edge has its own moving release points. Estimate
     // initial velocity spread from the dynamic pressure of the passing
@@ -69,7 +69,7 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     // feeds it the material follows gravity together. Approximate
     // fragmentation over one passage of the jet across the cavity.
     // Individual drops then inherit position and velocity continuously.
-    let detach=bitcast<f32>(foam_settings.window.z)*(0.5+0.5*h.x);
+    let detach=spray_parameters().y*(0.5+0.5*h.x);
     // A bow fan travels with the sheet for part of its ascent.
     // Applying air drag at the hull would carry fine mist through it.
     let separate = select(detach, (0.45 + 0.45 * h.x) * lift / 9.81, flung);
@@ -103,7 +103,8 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let dx=(velocity-wind)*sensitivity;
     let dy=(departure+terminal)*sensitivity+9.81*(travel-free);
     let spread = 0.36 * tau * (vec3(dx.x, dy, dx.y) - gust * sensitivity);
-    let exposure=0.25*water.crest_now.group.w;
+    let resolved = drops && drop_radius > 0.;
+    let exposure = select(0.25 * water.crest_now.group.w, min(0.002, 0.125 * water.crest_now.group.w), resolved);
     // A continuous column has a range of release ages. Stretch
     // the fine plume along its flight as it leaves the outlet.
     let trail=select(vec3(0.),velocity3*min(0.065,seconds*0.5),shore);
@@ -121,8 +122,10 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let spreading=length(vec2(half_wave,spread_speed*travel));
     let jet=select(0.28,min(0.24,0.08+0.33*kick*seconds),shore);
     let plume=select(select(select(jet,0.19,crown),0.105,contact)+expansion,spreading,rim);
-    let bundle=0.0045+0.006*h.x;
-    let radius=select(plume,bundle,drops)*lens/clip.w;
+    let bundle=select(0.0045+0.006*h.x,drop_radius*(0.64+0.63*h.x),resolved);
+    let angle=select(plume,bundle,drops)*lens/clip.w;
+    // The full diameter covers at least 1.4 pixels at the current resolution.
+    let radius=select(angle,max(angle,water.crest_now.hulls[0].w),resolved);
     var major = min(0.32, radius + length(screen_extent) / aspect);
     var minor = min(0.32, radius);
     if rim && !drops {
@@ -139,6 +142,10 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     }
     // A long streak has the same optical cross section as the bundle.
     var density = select(1.0, minor / max(major, 1.e-6), drops || shore);
+    if resolved {
+        if rise < -bundle {return empty;}
+        density *= min(1.,angle*angle/(radius*radius));
+    }
     if strike && !drops {
         // Each of the three mist classes spans part of the fan. Let
         // their directions spread for the same flight as their centres,
@@ -153,8 +160,9 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     }
     let ndc=(corner.x*major*axis+corner.y*minor*normal)*vec2(aspect,1.0);
     clip=vec4(clip.xy+ndc*clip.w,clip.zw);
-    let kind=select(2.0,4.0,drops);
-    return SprayVertex(clip, corner, density * alpha * smoothstep(0.19, 1.30, clip.w), world, kind + h.z);
+    let kind=select(select(2.0,4.0,drops),5.0,resolved);
+    let fade=select(smoothstep(0.19,1.30,clip.w),smoothstep(0.12,0.31,clip.w),resolved);
+    return SprayVertex(clip, corner, density * alpha * fade, world, kind + h.z);
 }
 
 // The earliest sheet of a vertical impact leaves the surface as an
@@ -199,107 +207,24 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
     if age<start {return empty;}
     let origin=parcel.origin_time.xyz+vec3(radial.x,0.0,radial.y)*r*select(0.54+0.32*p.y,0.08,centre);
     let launch=radial*u*select(0.24+0.52*p.x,0.09,centre);
-    let density=select(0.21,0.91,vertex>=12u)*parcel.drift_cover_seed.z;
+    // Reserve five percent of the affected hemisphere for the four
+    // resolved drops per lane. Their area already shrinks with the strike,
+    // so only the unresolved mist still needs the population coverage.
+    // Large strikes reach the original clump size. Surplus water
+    // remains with the crown rather than forming outsized droplets.
+    let drop_radius = min(0.009, r * pow(0.05/(8.0*f32(FAN_COUNT)),1.0/3.0));
+    let density=select(0.21*parcel.drift_cover_seed.z,0.93*smoothstep(0.3,1.6,u),vertex>=12u);
     let kick=128.0+clamp(round(lift*4.0),1.0,40.0)+p.x;
     let fan=SprayParcel(vec4(origin,0.0),vec4(launch,density,kick));
-    return spray_fan(fan,vertex+6u,age-start,min(life-start,2.0*lift/9.81),empty);
-}
-
-// Six intervals between adjacent stations. Three follow the high
-// edge of the spray, three follow the lower part rolling out with the
-// bow. The other lanes still resolve independent drops in the wind.
-fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -> SprayVertex {
-    let id = u32(parcel.drift_cover_seed.w - BOW_CODE);
-    let lane = id % FAN_COUNT;
-    let source = id / FAN_COUNT;
-    let at = lane / 2u;
-    if at + 1u >= BOW_STATIONS || source >= foam_settings.banks.z { return blank; }
-    let hull = foam_settings.hulls[source];
-    if !hull_driven(hull) { return blank; }
-    let next = foam_stocks.spray[index + 2u];
-    if next.drift_cover_seed.w != parcel.drift_cover_seed.w + 2. ||
-       next.origin_time.w != parcel.origin_time.w { return blank; }
-    // A replacement body can reuse the bank on a held frame. Reject
-    // an implausible jump for the entire strip, never one triangle tip.
-    let bow = bow_section(hull, lane);
-    let anchor = bow.point;
-    let age = foam_settings.hold.y - parcel.origin_time.w;
-    let predicted = parcel.origin_time.xz + bow.velocity * age;
-    if distance(anchor, predicted) > hull.extent_rate.y { return blank; }
-    let corner = array(vec2(0.,0.), vec2(1.,0.), vec2(0.,1.),
-        vec2(0.,1.), vec2(1.,0.), vec2(1.,1.))[vertex % 6u];
-    let span = (f32(at) + corner.x) / f32(BOW_STATIONS - 1u);
-    let low = vertex < 18u;
-    let t = array(0., 0.19, 0.41, 0.85)[(vertex / 6u) % 3u + u32(corner.y)];
-    let adjacent = bow_section(hull, lane + 2u);
-    let start = mix(anchor, adjacent.point, corner.x);
-    let level = mix(parcel.origin_time.y, next.origin_time.y, corner.x);
-    let velocity = mix(parcel.drift_cover_seed.xyz, next.drift_cover_seed.xyz, corner.x);
-    var drift = velocity.xy;
-    var lift = velocity.z;
-    if low {
-        // Turn part of the upward head outwards. Tangential flow
-        // is unchanged and both arcs have the same squared speed.
-        let normal = mix(bow.normal, adjacent.normal, corner.x);
-        let outflow = dot(drift, normal);
-        let lateral = sqrt(outflow * outflow + 0.40 * lift * lift);
-        drift += normal * (lateral - outflow);
-        lift *= sqrt(0.60);
-    }
-    let seconds = (2. * lift / 9.81) * t;
-    let xz = start + drift * seconds;
-    let y = level + seconds * (lift - 4.905 * seconds);
-    let p = vec3(xz.x, y, xz.y);
-    // A connected triangle can cross the eye plane. Leave homogeneous
-    // clipping to the rasterizer. Replacing just one vertex stretches it.
-    let clip = view.view_proj * vec4(p, 1.);
-    let strength = smoothstep(0.15, 0.87, velocity.z) * (1. - smoothstep(0.36, 0.85, t))
-        * smoothstep(0., select(0.068, 0.14, low), span);
-    let side = select(-1., 1., (lane & 1u) != 0u);
-    let coord = side * span * hull.extent_rate.x;
-    return SprayVertex(clip, vec2(coord, seconds), strength, p, 8.);
-}
-
-@vertex fn spray_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> SprayVertex {
-    let blank = SprayVertex(vec4(2.0, 2.0, 0.0, 1.0), vec2(0.0), 0.0, vec3(0.0), 0.0);
-    let parcel = foam_stocks.spray[instance];
-    let seed = parcel.drift_cover_seed.w;
-    let life = spray_life(seed);
-    let age = foam_settings.hold.y - parcel.origin_time.w;
-    if age < 0.0 || age >= life { return blank; }
-    if seed >= BOW_CODE { return bow_sheet(parcel, instance, vertex, blank); }
-    if parcel.drift_cover_seed.z == 0.0 { return blank; }
-    if seed >= 256.0 {return spray_fan(parcel,vertex,age,life,blank);}
-    if seed >= 192.0 {return impact_vertex(parcel,instance,vertex,age,life,blank);}
-    if seed >= 2.0 { return spray_fan(parcel, vertex, age, life, blank); }
-    let progress = age / life;
-    let envelope = smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.55, 1.0, progress));
-    let coverage = parcel.drift_cover_seed.z * envelope;
-    if coverage < 0.01 { return blank; }
-    let velocity = parcel.drift_cover_seed.xy;
-    let drift = velocity * age;
-    let rise = 0.18 + age * (5.0 - 2.2 * age);
-    let world = parcel.origin_time.xyz + vec3(drift.x, rise, drift.y);
-    var clip = view.view_proj * vec4(world, 1.0);
-    if clip.w <= 0.1 { return blank; }
-    let corner = array(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0),
-        vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0))[vertex];
-    let along = normalize(velocity + vec2(0.00001));
-    let tip = view.view_proj * vec4(world + vec3(along.x, 0.29, along.y), 1.0);
-    let projected = tip.xy / max(0.1, tip.w) - clip.xy / clip.w;
-    let axis = projected / max(0.0001, length(projected));
-    let normal = vec2(-axis.y, axis.x);
-    let half_angle = min(vec2(0.025, 0.009), vec2(1.55, 0.55) *
-        (0.30 + 0.55 * progress) / clip.w);
-    let ndc = corner.x * half_angle.x * axis + corner.y * half_angle.y * normal;
-    clip = vec4(clip.xy + ndc * clip.w, clip.zw);
-    return SprayVertex(clip, corner, coverage, world, seed);
+    return spray_fan(fan,vertex+6u,age-start,min(life-start,2.0*lift/9.81),empty,drop_radius);
 }
 
 @fragment fn spray_fragment(input: SprayVertex) -> Output {
     let world_dx = dpdx(input.world);
     let world_dy = dpdy(input.world);
-    let local_span = fwidth(input.local);
+    let local_dx = dpdx(input.local);
+    let local_dy = dpdy(input.local);
+    let local_span = abs(local_dx) + abs(local_dy);
     let dims = vec2<i32>(textureDimensions(spray_depth));
     let at = clamp(vec2<i32>(input.clip.xy), vec2(0), dims - 1);
     if input.clip.z < textureLoad(spray_depth, at, 0) - 0.000001 || water_at_lens(at) { discard; }
@@ -314,7 +239,7 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
     if input.seed >= 8. {
         // Trace the fragments to their release time so the tears
         // sweep away from the hull as the connected film breaks up.
-        let arc = vec2(input.local.x, foam_settings.hold.y - input.local.y);
+        let arc = vec2(input.local.x, spray_seconds() - input.local.y);
         let footprint = max(local_span, vec2(0., water.crest_now.group.w));
         let widths = vec3(dot(footprint, vec2(4.1, 6.3)),
             dot(footprint, vec2(16.7, 11.7)), dot(footprint, vec2(49., 24.)));
@@ -344,7 +269,9 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
         let p = input.local;
         let r = dot(p,p);
         let seed = fract(input.seed);
-        if input.seed >= 4.0 {
+        if input.seed >= 5.0 {
+            cover = input.coverage * (1.0 - smoothstep(0.38,1.0,r));
+        } else if input.seed >= 4.0 {
             cover = input.coverage * (1.0 - smoothstep(0.05, 0.93, r));
         } else {
             let contour = foam_noise(p * vec2(2.7, 3.7) + seed * 31.0);
@@ -374,6 +301,21 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
         irradiance=diffuse+direct*mix(0.75,phase*0.25,0.62);
     }
     var mist=vec3(0.89,0.93,0.96)*irradiance/3.14159265;
+    if input.seed >= 5. && input.seed < 6. {
+        // The small drop reflects the bright sky along its rim. Resolve
+        // a solar highlight in the projected disk, softening at minification.
+        let eye = normalize(view.camera_xyz_time.xyz - input.world);
+        let incoming = view.view_proj*vec4(eye+sun,0.);
+        let toward_light = normalize(incoming.xy*vec2(1.,-1.)+vec2(1e-6));
+        let axis = normalize(vec2(local_dx.x,local_dy.x)+vec2(1e-6));
+        let cross_axis = vec2(axis.y,-axis.x);
+        let highlight=0.54*vec2(dot(toward_light,axis),dot(toward_light,cross_axis));
+        let offset=input.local-highlight;
+        let blur=0.036+0.18*dot(local_span,local_span);
+        let disk=exp(-dot(offset,offset)/blur)*(0.036/blur);
+        let rim=smoothstep(0.20,0.91,dot(input.local,input.local));
+        mist=mix(mist, diffuse*0.49,0.5*rim)+direct*disk*1.15;
+    }
     if input.seed >= 8. && attached.x > 0. {
         let v = normalize(view.camera_xyz_time.xyz - input.world);
         let face = cross(world_dx, world_dy);

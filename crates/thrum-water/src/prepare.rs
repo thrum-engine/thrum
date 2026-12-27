@@ -5,6 +5,7 @@ pub(crate) mod hollow_tiles;
 mod mesh;
 mod pipeline;
 mod portable;
+mod spray;
 use super::river_work;
 use pipeline::{SurfaceDraw, create_pipeline};
 pub(super) mod support;
@@ -68,6 +69,7 @@ pub(super) struct Prepared {
     pub(super) query: Option<Readback>,
     pub(super) interaction: Option<Interaction>,
     pub(super) foam: Option<Foam>,
+    pub(super) impact_spray: Option<foam::ImpactSpray>,
     pub(super) sheet: Option<falls::Sheet>,
     pub(super) plunges: Option<falls::Plunges>,
     pub(super) environment: EnvironmentProducts,
@@ -258,33 +260,6 @@ impl Prepared {
             + usize::from(self.spray.is_some())
             + usize::from(self.rain_streaks.is_some())
             + 1
-    }
-
-    pub(super) fn draw_spray(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &thrum_render::contribution::ContributionFrame,
-        crest: bool,
-    ) {
-        let foam = self.foam.as_ref().expect("prepared spray");
-        if !crest && !foam.contact_visible() {
-            return;
-        }
-        let pipeline = self.spray.as_ref().expect("prepared spray pass");
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(
-            2,
-            self.environment
-                .group(frame.exposure_side)
-                .expect("exposure side"),
-            &[],
-        );
-        pass.set_bind_group(3, self.render_group(), &[]);
-        if crest {
-            let (vertices, instances) = foam.spray_draw();
-            pass.draw(0..vertices, 0..instances);
-        }
-        foam.draw_contact(pass);
     }
 
     pub(super) fn draw_rain_streaks(
@@ -679,7 +654,12 @@ pub(super) fn new(
     whitewater: Option<(foam::Whitewater, foam::Report)>,
     (measure_surf_work, lens_tap, measure_river_work): (bool, Option<&super::LensTap>, bool),
     (falls, gather_tap): (Option<&falls::Falls>, Option<&optics::GatherTap>),
-    (thrown_water, carried, lent_pattern): (bool, Option<Carried>, bool),
+    (thrown_water, impact_wind, carried, lent_pattern): (
+        bool,
+        Option<[f32; 2]>,
+        Option<Carried>,
+        bool,
+    ),
 ) -> Result<Prepared, String> {
     let device = surface.device;
     let carried = carried.unwrap_or_default();
@@ -957,6 +937,13 @@ pub(super) fn new(
         bindings[3].resource =
             wgpu::BindingResource::Sampler(&samplers.expect("wave samplers").periodic);
     }
+    let impact_spray = impact_wind
+        .filter(|_| spray && foam.is_none())
+        .map(|wind| foam::ImpactSpray::new(device, wind));
+    if let Some(bursts) = &impact_spray {
+        entries.push(foam::ImpactSpray::layout());
+        bindings.push(bursts.entry());
+    }
     let fallback = foam.as_ref().map(|_| fallback_pattern(device));
     if let (Some(foam), Some(fallback)) = (&foam, &fallback) {
         entries.extend(Foam::sample_layout().map(|mut entry| {
@@ -1230,7 +1217,7 @@ pub(super) fn new(
             overlay_inputs.as_ref().map(|(layout, _)| &**layout),
             overlay_surf.is_some(),
             overlay_depth.is_some(),
-            foam.as_ref().is_some_and(Foam::has_spray),
+            impact_spray.is_some() || foam.as_ref().is_some_and(Foam::has_spray),
             rain_streaks_resources.as_ref().map(|(layout, _)| layout),
         ),
     )?;
@@ -1305,6 +1292,7 @@ pub(super) fn new(
         sheet,
         interaction,
         foam,
+        impact_spray,
         environment,
         gather,
         mirror_visibility: mirrors
@@ -1741,20 +1729,8 @@ fn surface_pipelines(
             },
         )
     });
-    let spray = spray.then(|| {
-        let medium = if under {
-            include_str!("underwater/lens_input.wgsl")
-        } else {
-            "fn water_at_lens(_pixel: vec2<i32>) -> bool {return false;}"
-        };
-        diagnostic(
-            &(medium.to_owned()
-                + include_str!("foam/section.wgsl")
-                + include_str!("foam/bow.wgsl")
-                + include_str!("crest_spray.wgsl")),
-            SurfaceDraw::Spray,
-        )
-    });
+    let spray =
+        spray.then(|| diagnostic(&spray::source(under, foam.is_some()), SurfaceDraw::Spray));
     let rain_streaks = rain_streaks_layout.map(|streak_layout| {
         let shader = module(source.clone() + UNUSED_UNDERSIDE + include_str!("rain_streaks.wgsl"));
         create_pipeline(

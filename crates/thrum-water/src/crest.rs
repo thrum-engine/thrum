@@ -14,13 +14,19 @@ pub(super) struct Crests {
     crown: [f32; 4],
     /// Wave-group vector and phase, then the current spray exposure in seconds.
     group: [f32; 4],
-    /// World x, z and radius of each hull the crown lift keeps clear; radius 0 is unused.
+    /// XYZ lanes keep the crown clear of each hull. Slot zero's W
+    /// carries the minimum spray radius in clip space for this view.
     hulls: [[f32; 4]; HULLS],
 }
 
 impl Crests {
-    #[expect(clippy::cast_possible_truncation, reason = "shutter bounded to 1/30 s")]
-    pub(super) fn set_spray_exposure(&mut self, interval: f64) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "bounded shutter speed and physical render height"
+    )]
+    pub(super) fn set_spray_exposure(&mut self, interval: f64, height: u32) {
+        self.hulls[0][3] = 1.4 / height.max(1) as f32;
         self.group[3] = interval.min(1. / 30.) as f32;
     }
 

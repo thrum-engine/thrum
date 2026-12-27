@@ -320,6 +320,7 @@ pub struct Water {
     interaction: Option<interaction::Mailbox>,
     interaction_tap: Option<interaction::WitnessTap>,
     foam: Option<foam::Whitewater>,
+    impact_wind: Option<[f32; 2]>,
     foam_tap: Option<foam::Tap>,
     falls: Option<falls::Falls>,
     surf_tap: Option<SurfTap>,
@@ -522,15 +523,16 @@ impl Water {
             caustics: self.requested.caustics,
             shafts: self.requested.shafts,
             foam: self.foam.is_some(),
-            thrown_water: self.foam.is_some()
-                && (self.requested.interaction.is_some()
-                    || match self.foam_source {
-                        FoamSource::Plunging => true,
-                        FoamSource::OpenWater => {
-                            self.crest_wind.is_some() || self.live_waves.is_some()
-                        }
-                        FoamSource::Surf | FoamSource::Flow => false,
-                    }),
+            thrown_water: self.impact_wind.is_some()
+                || self.foam.is_some()
+                    && (self.requested.interaction.is_some()
+                        || match self.foam_source {
+                            FoamSource::Plunging => true,
+                            FoamSource::OpenWater => {
+                                self.crest_wind.is_some() || self.live_waves.is_some()
+                            }
+                            FoamSource::Surf | FoamSource::Flow => false,
+                        }),
         }
     }
 
@@ -804,6 +806,7 @@ impl Water {
                 .map(|limits| interaction::Mailbox::new(limits, profile.fine_interaction)),
             interaction_tap: None,
             foam: None,
+            impact_wind: None,
             foam_tap: None,
             falls: None,
             surf_tap: None,
@@ -915,6 +918,22 @@ impl Water {
             map.validate_falls(samples).map_err(WaterError::FallMap)?;
         }
         self.falls = Some(falls::Falls::new(records, profile, &map));
+        Ok(())
+    }
+
+    /// Draw impact crowns on still water without transporting a foam field.
+    /// Only downward hits admitted by the interaction solver can launch.
+    /// Wind is in world X/Z metres per second. With [`Self::enable_foam`]
+    /// the foam simulation supplies all spray instead.
+    ///
+    /// # Errors
+    /// Requires a mapped surface, interaction waves and finite wind.
+    pub fn enable_impact_spray(&mut self, wind: [f32; 2]) -> Result<(), &'static str> {
+        if !self.mapped || self.interaction.is_none() || !wind.into_iter().all(f32::is_finite) {
+            return Err("impact spray requires mapped water, interaction waves and finite wind");
+        }
+        self.impact_wind = Some(wind);
+        self.apply_quality();
         Ok(())
     }
 
@@ -1279,7 +1298,12 @@ impl Water {
                 self.river_tap.is_some(),
             ),
             (self.falls.as_ref(), self.gather_tap.as_ref()),
-            (self.spray(), carried, self.foam_pattern.is_some()),
+            (
+                self.spray(),
+                self.impact_wind,
+                carried,
+                self.foam_pattern.is_some(),
+            ),
         )
         .map_err(thrum_render::runtime::FrameError::Scene)?;
         Ok((prepared, previous_report))
@@ -1977,6 +2001,14 @@ impl SceneContribution for Water {
                 [now, now - previous, self.profile.waves.choppiness],
             );
         }
+        if let Some(spray) = &mut p.impact_spray {
+            let hits = p
+                .interaction
+                .as_ref()
+                .expect("impact spray requires interaction")
+                .impacts();
+            spray.record(&p.queue, frame.time, frame.generation, &map, hits);
+        }
         if let Some(foam) = &mut p.foam {
             if let Some(live) = &live {
                 foam.update_forcing(
@@ -2062,7 +2094,9 @@ impl SceneContribution for Water {
             parameters.overlay[1..3].copy_from_slice(&incident);
         }
         parameters.crest_now = self.recorded_crest;
-        parameters.crest_now.set_spray_exposure(sample.exposure);
+        parameters
+            .crest_now
+            .set_spray_exposure(sample.exposure, frame.render_extent[1]);
         parameters.crest_before = if self.invalid {
             self.recorded_crest
         } else {
@@ -2658,6 +2692,9 @@ impl SceneContribution for Water {
             if let Some(p) = &mut self.prepared {
                 self.submitted_cache_levels = self.cache_quality.knobs()[0].value;
                 self.submitted_mesh_density = self.cache_quality.knobs()[3].value;
+                if let Some(spray) = &mut p.impact_spray {
+                    spray.submit();
+                }
                 let (pattern, changed) = p.submit_pattern();
                 let mut report = self.report.lock().expect("water report");
                 report.lens_history_valid = p
