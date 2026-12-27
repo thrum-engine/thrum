@@ -13,6 +13,25 @@ Each area begins with what a player or a maker notices first. The word at the en
 What was never built is not a fault: that is in [what is not built](../../book/not-built.md) and [the roadmap](ROADMAP.md).
 Paths that begin with `game/` or `frame/` are in `crates/thrum-game/src/`.
 
+The [review findings at `822bd8f`](FAULTS/822bd8f/README.md) include a searchable catalogue of reports to
+check against today's code. One change may settle more than one report.
+
+## Saved games
+
+- A save can replace a good checkpoint with one the same game refuses to open. In
+  `crates/thrum-game/tests/save_profile.rs`, advancing from 99 to 102 crosses the validator's limit of 100.
+  The writer checks the byte limit, but the validator runs only on reading (`crates/thrum-game/src/save.rs`,
+  `SlotBytes::encode_at` and `read_at`). Try opening the replacement before giving up the old slot. Read.
+- A capture of 80 unparented `Kept<()>` rows sharing the name `coin` fits in a 1 KiB slot at 896 bytes.
+  Reading them needs more than the 4 KiB allocation allowance (`crates/thrum-game/src/save/kept.rs`).
+  Check that every accepted capture can be opened within the reader's limits. Read.
+- A write already in progress can clear a newer request to keep a backup. In
+  `crates/thrum-game/src/save/disk.rs`, `Shared::drain` drops the lock while it writes, then clears the
+  request for that path even when it did not use it. Request the backup while the first write is waiting. Read.
+- In two browser tabs the same backup name can be chosen from different snapshots. The second tab's
+  `slots.put` can replace the first tab's only copy of an unreadable save. Reserve an unused name inside
+  the transaction that makes the backup (`crates/thrum-game/src/save/browser.rs`). Read.
+
 ## Light and sky
 
 - A scene with no weather is far too bright after the game has been in a scene with `Weather::storm()`: 37 of 255 off, and
@@ -105,6 +124,11 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 
 ## Tools
 
+- Export can delete a maker's own files. `Staging::new` accepts a folder with an export marker without
+  checking its owner or contents. `Staging::publish` removes the folder even if a file arrived during
+  the build (`crates/thrum-cli/src/export.rs`). Check both cases in a disposable folder and preserve the
+  old export until the replacement succeeds. Read.
+
 - `thrum shot` says nothing when the game's `main` does nothing. Seen.
 - While a save is taken over, an agent that asked for a picture waits up to 8 s and is not told why
   (`crates/thrum-cli/src/mcp.rs`). Measured.
@@ -143,6 +167,11 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 - On a phone the prompts show keys until the first touch. Older.
 
 ## The tests and the build
+
+- In the same `thrum-game` test process, run `a_game_goes_on_without_what_will_not_come` followed by
+  `a_slot_the_game_cannot_read_is_kept_beside_the_new_one` on one test thread. Both pass alone. Together
+  the second fails with T0210 because `game/play/hosted/loading.rs` registers `BOULDER` for later games
+  as well as its own. Isolate that declaration in the fixture. Seen.
 
 - These can fail on a busy Mac and pass alone: `a_long_play_forgets_its_beginning_and_no_more_than_that` and
   `live_buffer_forgets_its_beginning_and_exports_from_an_image`. Seen.
