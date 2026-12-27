@@ -392,7 +392,7 @@ impl Waves {
 
 /// Smooth abrupt river-to-lake mouth drops in visual current and whitewater dissipation along the
 /// flow direction across wet cells, preserving mid-river velocity and dry banks while replacing
-/// single-cell horizontal cutoffs at a mouth with an organic dissipating plume.
+/// single-cell cutoffs at a mouth with a broad organic estuary plume.
 fn feather_mouth_transition(
     wet: &[bool],
     width: usize,
@@ -400,7 +400,7 @@ fn feather_mouth_transition(
     currents: &mut [[f64; 2]],
     loss: &mut [f64],
 ) {
-    const PASSES: usize = 6;
+    const PASSES: usize = 16;
     const OFFSETS: [(isize, isize, f64); 8] = [
         (-1, 0, 1.0),
         (1, 0, 1.0),
@@ -423,9 +423,9 @@ fn feather_mouth_transition(
                 }
                 let center_c = currents[index];
                 let center_l = loss[index];
-                let mut sum_c = [center_c[0] * 2.0, center_c[1] * 2.0];
-                let mut sum_l = center_l * 2.0;
-                let mut weight = 2.0;
+                let mut sum_c = [center_c[0] * 1.5, center_c[1] * 1.5];
+                let mut sum_l = center_l * 1.5;
+                let mut weight = 1.5;
                 let mut active = center_c[0] != 0.0 || center_c[1] != 0.0 || center_l > 0.0;
                 for (dx, dz, dist) in OFFSETS {
                     let nb = row.wrapping_add_signed(dz) * width + col.wrapping_add_signed(dx);
@@ -441,14 +441,17 @@ fn feather_mouth_transition(
                     let fx = center_c[0] + nb_c[0];
                     let fz = center_c[1] + nb_c[1];
                     let fmag = fx.hypot(fz);
-                    let align = if fmag > 1e-6 {
-                        ((dx as f64 * fx + dz as f64 * fz) / (dist * fmag)).abs()
+                    let (align, downstream) = if fmag > 1e-6 {
+                        let dot_dir = (dx as f64 * fx + dz as f64 * fz) / (dist * fmag);
+                        // Prefer carrying upstream river momentum gently outward into the still
+                        // lake bay (`dot_dir < 0` means neighbor sits upstream of `index`).
+                        (dot_dir.abs(), if dot_dir < 0.0 { 1.35 } else { 0.85 })
                     } else {
-                        0.0
+                        (0.0, 1.0)
                     };
-                    // Couple strongly along the flow axis to feather mouth cliffs while keeping
-                    // gentle lateral spreading so narrow channels retain their cross-section.
-                    let w = (0.18 + 0.82 * align * align) / dist;
+                    // Couple strongly along the flow axis with gentle lateral spreading so the
+                    // estuary plume flares smoothly into the lake while channels keep their speed.
+                    let w = (0.28 + 0.72 * align * align) * downstream / dist;
                     sum_c[0] += nb_c[0] * w;
                     sum_c[1] += nb_c[1] * w;
                     sum_l += nb_l * w;
@@ -466,13 +469,81 @@ fn feather_mouth_transition(
         currents.copy_from_slice(&next_currents);
         loss.copy_from_slice(&next_loss);
     }
-    // Trim negligible numerical tails far out in still lake water back to exact zero.
+    // Taper weak numerical tails smoothly down to exact zero across the far lake bay
+    // instead of snapping at a sharp contour.
     for index in 0..count {
-        if currents[index][0].hypot(currents[index][1]) < 0.015 {
+        let speed = currents[index][0].hypot(currents[index][1]);
+        if speed < 0.015 {
             currents[index] = [0.0; 2];
+        } else if speed < 0.14 {
+            let fade = smoothstep(0.015, 0.14, speed);
+            currents[index][0] *= fade;
+            currents[index][1] *= fade;
         }
         if loss[index] < 0.5 {
             loss[index] = 0.0;
+        } else if loss[index] < 4.0 {
+            loss[index] *= smoothstep(0.5, 4.0, loss[index]);
+        }
+    }
+}
+
+/// Smooth flow-band ripple gains gently across wet estuary cells so depth-driven short/long
+/// flow ripples blend organically into lake wind chop without a crescent step at the mouth.
+fn feather_flow_gains(wet: &[bool], width: usize, depth: usize, gains: &mut [[f64; 2]]) {
+    const PASSES: usize = 6;
+    const OFFSETS: [(isize, isize, f64); 8] = [
+        (-1, 0, 1.0),
+        (1, 0, 1.0),
+        (0, -1, 1.0),
+        (0, 1, 1.0),
+        (-1, -1, std::f64::consts::SQRT_2),
+        (1, -1, std::f64::consts::SQRT_2),
+        (-1, 1, std::f64::consts::SQRT_2),
+        (1, 1, std::f64::consts::SQRT_2),
+    ];
+    let count = width * depth;
+    let mut next = vec![[0.0; 2]; count];
+    for _ in 0..PASSES {
+        for row in 1..depth.saturating_sub(1) {
+            for col in 1..width.saturating_sub(1) {
+                let index = row * width + col;
+                if !wet[index] {
+                    continue;
+                }
+                let center = gains[index];
+                let mut sum = [center[0] * 2.0, center[1] * 2.0];
+                let mut weight = 2.0;
+                let mut active = center[0] > 0.0 || center[1] > 0.0;
+                for (dx, dz, dist) in OFFSETS {
+                    let nb = row.wrapping_add_signed(dz) * width + col.wrapping_add_signed(dx);
+                    if !wet[nb] {
+                        continue;
+                    }
+                    let nb_g = gains[nb];
+                    if !active && nb_g[0] == 0.0 && nb_g[1] == 0.0 {
+                        continue;
+                    }
+                    active = true;
+                    let w = 0.5 / dist;
+                    sum[0] += nb_g[0] * w;
+                    sum[1] += nb_g[1] * w;
+                    weight += w;
+                }
+                next[index] = if active {
+                    [sum[0] / weight, sum[1] / weight]
+                } else {
+                    [0.0; 2]
+                };
+            }
+        }
+        gains.copy_from_slice(&next);
+    }
+    for gain in gains.iter_mut() {
+        for band in gain.iter_mut() {
+            if *band < 1e-3 {
+                *band = 0.0;
+            }
         }
     }
 }
@@ -556,6 +627,7 @@ fn chart(land: &Flooded) -> Result<Map, String> {
                 gains[index] = ripples.gains(deep, speed, MANNING);
             }
         }
+        feather_flow_gains(&wet, width, depth, &mut gains);
     }
     // Ground just past the shore may fall away again, as behind a narrow bank. The map asks that
     // whatever stands beside the chart holds its water, and nothing there is drawn from this bed.

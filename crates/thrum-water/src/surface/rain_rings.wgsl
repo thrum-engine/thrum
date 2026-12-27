@@ -16,11 +16,11 @@
         let reach = weather_ice_cover * 1.02 - 0.02;
         let delta = reach - base_resist;
 
-        // `edge_noise` is bounded in [-0.15, +0.16] and the transition/fringe band is <= 0.115.
+        // `edge_noise` is bounded in [-0.15, +0.16] and the transition/fringe band is <= 0.09.
         // Skip multi-octave edge synthesis in solid ice interior and deep open water.
-        if delta > 0.29 {
+        if delta > 0.27 {
             water_ice_mask = 1.0;
-        } else if delta > -0.28 {
+        } else if delta > -0.26 {
             // Sample on stationary rest coordinates so Gerstner wave sway never drags the frozen shelf.
             let p_ice = input.rest;
             // Organic multi-scale crystalline edge perturbation (non-blob, jagged angular crystal shelves).
@@ -41,18 +41,18 @@
                 + (clamp(crystal_edge, 0.0, 0.8) - 0.32) * 0.09;
             let resist = base_resist + edge_noise;
 
-            // Crisp jagged crystal freeze edge when freezing; softer wet slushy margin during active thaw.
+            // Crisp thin crystal freeze edge when freezing; softer wet slushy margin during active thaw.
             let melt_edge = smoothstep(0.05, 0.72, shadows.weather_surface.z);
-            let edge_soft = mix(0.024, 0.092, melt_edge);
+            let edge_soft = mix(0.018, 0.088, melt_edge);
             water_ice_mask = smoothstep(resist - edge_soft, resist + edge_soft * 0.8, reach);
-            // Tight frosted nucleation collar right along the freeze boundary; broadens into a wet slushy edge on thaw.
-            let rim_core = smoothstep(0.10, 0.28, water_ice_mask)
-                * (1.0 - smoothstep(0.44, 0.72, water_ice_mask));
-            let fringe_in = mix(0.068, 0.098, melt_edge);
-            let fringe_out = mix(0.082, 0.112, melt_edge);
-            let rim_fringe = smoothstep(resist - fringe_in, resist - 0.005, reach)
-                * (1.0 - smoothstep(resist + 0.012, resist + fringe_out, reach));
-            water_ice_edge = max(rim_core, rim_fringe * 0.88);
+            // Tight frosted crystal lip (~15-30 cm) on freeze; slightly wider wet slushy margin on thaw.
+            let rim_core = smoothstep(0.18, 0.42, water_ice_mask)
+                * (1.0 - smoothstep(0.54, 0.78, water_ice_mask));
+            let fringe_in = mix(0.016, 0.036, melt_edge);
+            let fringe_out = mix(0.020, 0.042, melt_edge);
+            let rim_fringe = smoothstep(resist - fringe_in, resist - 0.002, reach)
+                * (1.0 - smoothstep(resist + 0.004, resist + fringe_out, reach));
+            water_ice_edge = max(rim_core * 0.85, rim_fringe * 0.75);
         }
 
         // Solid ice damps surface waves cleanly to a rigid crystalline sheet.
@@ -60,6 +60,11 @@
             let damp = 1.0 - 0.99 * water_ice_mask;
             slope *= damp;
             covariance *= damp * damp;
+            // On Preset::Low, signal solid dry ice via unused fragment `row.previous_level`
+            // so `water_optical_paths` skips SSR raymarching and displaced refraction lookups.
+            if water.overlay.w <= 2u && water_ice_mask >= 0.99 && shadows.weather_surface.z <= 0.05 {
+                row.previous_level = -1.0e30;
+            }
         }
     }
     // Drops ring liquid water whatever the wind does with it, and stop where water is frozen.

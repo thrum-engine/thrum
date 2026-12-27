@@ -180,55 +180,69 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
     let blur = vec2<f32>(vec2(input.picture.w & 255u, (input.picture.w >> 8u) & 255u)) / 32.0
         * max(0.85 / max(place.normal.y, 0.1), 1.0);
     let steep = smoothstep(0.80, 0.50, place.normal.y);
-    let v = normalize(view.camera_xyz_time.xyz - input.world_position);
+    let to_eye = view.camera_xyz_time.xyz - input.world_position;
+    let eye_dist = length(to_eye);
+    let v = to_eye / max(eye_dist, 1e-6);
     // How far it is from being seen along: nothing or all.
     let squarely = smoothstep(0.15, 0.75, dot(place.normal, v));
+    // On Low/Performance density (`grass_wider > 2.0`, i.e., `<= 31%`), transition mid/far level-0
+    // terrain smoothly onto its already-painted level-1 page (2 texture reads instead of up to 36).
+    let low_tier = ground.grass_wider > 2.0;
+    let perf_far = select(0.0, smoothstep(16.0, 24.0, eye_dist),
+        low_tier && level == 0u && level < ground.top);
+    let coarse_mix = max(input.slid, perf_far);
     var surface: GroundSurface;
     if level == 0u {
-        // Whole pictures of soils from the world's own middle, so that pages meet.
-        let look = ground_near_look(input.picture.y, input.uv, place);
-        surface.colour = look.colour;
-        surface.occlusion = look.occlusion;
-        surface.normal = normalize(place.normal - look.bends);
-        surface.roughness = look.roughness;
-        surface.metal = look.metal;
-        surface.varies = look.varies;
-        if look.grown > 0.0 {
-            // Near by it lies in the shade of the blades on it. Farther off it takes over from them.
-            let thinned = grass_fills(distance(input.world_position, ground.grass_eye),
-                ground.grass_near, ground.grass_thins);
-            // So does it from blades that a picture leaves out, as far as wider ones do not hide it.
-            // A view that draws no blades has nothing but it.
-            let far = select(1.0, 1.0 - (1.0 - thinned) * pow(max(ground.grass_wider, 1.0), -0.67),
-                GROUND_HAS_BLADES);
-            // The lower the Sun, the less of it comes down between them.
-            let shade = mix(0.24, 0.72, saturate(light.direction_to_light.y * 1.3));
-            surface.grown = look.grown;
-            surface.grass = look.grown * far;
-            surface.colour = mix(surface.colour * mix(1.0, shade, look.grown), look.leaf / look.grown,
-                surface.grass);
-            surface.normal = normalize(mix(surface.normal, place.normal, surface.grass));
+        if coarse_mix < 1.0 {
+            // Whole pictures of soils from the world's own middle, so that pages meet.
+            let look = ground_near_look(input.picture.y, input.uv, place);
+            surface.colour = look.colour;
+            surface.occlusion = look.occlusion;
+            surface.normal = normalize(place.normal - look.bends);
+            surface.roughness = look.roughness;
+            surface.metal = look.metal;
+            surface.varies = look.varies;
+            if look.grown > 0.0 {
+                // Near by it lies in the shade of the blades on it. Farther off it takes over from them.
+                let thinned = grass_fills(distance(input.world_position, ground.grass_eye),
+                    ground.grass_near, ground.grass_thins);
+                // So does it from blades that a picture leaves out, as far as wider ones do not hide it.
+                // A view that draws no blades has nothing but it.
+                let far = select(1.0, 1.0 - (1.0 - thinned) * pow(max(ground.grass_wider, 1.0), -0.67),
+                    GROUND_HAS_BLADES);
+                // The lower the Sun, the less of it comes down between them.
+                let shade = mix(0.24, 0.72, saturate(light.direction_to_light.y * 1.3));
+                surface.grown = look.grown;
+                surface.grass = look.grown * far;
+                surface.colour = mix(surface.colour * mix(1.0, shade, look.grown), look.leaf / look.grown,
+                    surface.grass);
+                surface.normal = normalize(mix(surface.normal, place.normal, surface.grass));
+            }
         }
     } else {
         surface = ground_far_look(input.picture.y, input.uv / f32(1u << level), dx / stride,
             dy / stride, blur.x);
     }
-    if input.slid > 0.0 {
+    if coarse_mix > 0.0 {
         // The same ground as the coarser page has it, which is all there is once it has slid.
         let side = i32(128u << level);
         let inside = vec2<f32>(input.corner & vec2(side - 1)) + input.uv;
         let coarse = ground_far_look(input.picture.z, inside / f32(2u << level),
             dx / (2.0 * stride), dy / (2.0 * stride), blur.y);
-        surface.colour = mix(surface.colour, coarse.colour, input.slid);
-        surface.occlusion = mix(surface.occlusion, coarse.occlusion, input.slid);
-        surface.normal = normalize(mix(surface.normal, coarse.normal, input.slid));
-        surface.roughness = mix(surface.roughness, coarse.roughness, input.slid);
-        surface.metal = mix(surface.metal, coarse.metal, input.slid);
-        surface.varies = mix(surface.varies, coarse.varies, input.slid);
-        surface.grass = mix(surface.grass, coarse.grass, input.slid);
-        surface.grown = mix(surface.grown, coarse.grown, input.slid);
+        if level == 0u && coarse_mix >= 1.0 {
+            surface = coarse;
+        } else {
+            surface.colour = mix(surface.colour, coarse.colour, coarse_mix);
+            surface.occlusion = mix(surface.occlusion, coarse.occlusion, coarse_mix);
+            surface.normal = normalize(mix(surface.normal, coarse.normal, coarse_mix));
+            surface.roughness = mix(surface.roughness, coarse.roughness, coarse_mix);
+            surface.metal = mix(surface.metal, coarse.metal, coarse_mix);
+            surface.varies = mix(surface.varies, coarse.varies, coarse_mix);
+            surface.grass = mix(surface.grass, coarse.grass, coarse_mix);
+            surface.grown = mix(surface.grown, coarse.grown, coarse_mix);
+        }
     }
-    let painted = select(1.0, input.slid, level == 0u);
+    let painted = select(1.0, coarse_mix, level == 0u);
     // A blotch that is round on a rock face is a streak to who looks along it. On real rock what
     // stands out hides what is dark, so there it shows its mean.
     let rock = saturate(surface.varies * 2.0 - 0.5);
@@ -241,7 +255,7 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
         // piece of it does.
         let leans = ground_leans(page.x, cells, 6.0 / GROUND_TEXELS);
         surface.normal = normalize(mix(surface.normal, leans, 0.85 * max(steep, dull) * painted));
-        if dull > 0.02 {
+        if dull > 0.02 && !low_tier {
             let mean = ground_mean(page.x, cells);
             let light = max(dot(surface.colour, vec3(0.3, 0.6, 0.1)), 1e-3);
             surface.colour *= mix(1.0, clamp(mean.x / light, 0.4, 2.5), 0.9 * dull * painted);
@@ -252,18 +266,24 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
         // Near and far alike, so nothing in it changes as ground comes near.
         let shows = mix(mix(mix(0.2, 0.05, rock), 0.5, surface.grass), 1.0, mix(squarely,
             smoothstep(0.05, 0.5, dot(place.normal, v)), surface.grass));
-        let vary = ground_vary(ground_evened(place), surface.varies, surface.grass, painted, shows);
+        var vary_place = ground_evened(place);
+        if low_tier && rock < 0.1 && place.normal.y > 0.55 {
+            vary_place.normal = vec3(0.0, 1.0, 0.0);
+        }
+        let vary = ground_vary(vary_place, surface.varies, surface.grass, painted, shows);
         surface.colour *= vary.tint;
         surface.normal = normalize(surface.normal - vary.bends * (1.0 - 0.7 * surface.grass)
             * mix(1.0, shows, rock * painted));
     }
     surface.normal = ground_lit(surface.normal, place.normal);
     var snow_bury = 0.0;
-    if surface.grown > 0.0 {
-        let raw_snow = grass_weather_factors(input.world_position, place.normal, 1.0).snow;
-        if raw_snow > 0.20 {
+    var turf_wet = 0.0;
+    if surface.grown > 0.0 || surface.grass > 0.0 {
+        let gw = grass_weather_factors(input.world_position, place.normal, 1.0);
+        turf_wet = gw.wet;
+        if surface.grown > 0.0 && gw.snow > 0.20 {
             let snow_open = grass_weather_open(input.world_position);
-            snow_bury = smoothstep(0.20, 0.65, raw_snow * snow_open) * smoothstep(0.44, 0.72, place.normal.y);
+            snow_bury = smoothstep(0.20, 0.65, gw.snow * snow_open) * smoothstep(0.44, 0.72, place.normal.y);
         }
     }
     if surface.grass > 0.0 {
@@ -279,6 +299,26 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
             surface.normal = normalize(mix(surface.normal, canopy.normal, canopy_weight));
             surface.occlusion = mix(surface.occlusion, canopy.occlusion, canopy_weight);
             surface.roughness = mix(surface.roughness, 0.92, canopy_weight);
+        }
+    }
+    // Fibrous meadow turf and grass-canopy soil stay genuinely matte regardless of sun angle so
+    // storm wetting never drops meadow terrain into glossy stone film, sloped mirror runoff, or
+    // standing mirror puddles across level grassy meadows.
+    let turf = max(surface.grown, surface.grass) * (1.0 - snow_bury);
+    if turf > 0.0 {
+        surface.roughness = max(surface.roughness, mix(0.0, 0.95, turf));
+        if turf_wet > 0.01 {
+            let damp_turf = smoothstep(0.15, 0.65, turf) * smoothstep(0.01, 0.15, turf_wet);
+            let min_r = min(surface.colour.r, max(surface.colour.g / 1.35, 0.008));
+            let target_r = mix(surface.colour.r, min_r, damp_turf);
+            let target_b = min(surface.colour.b, target_r);
+            let floor_g = max(max(target_r, target_b), 0.01) * 1.35;
+            let target_g = mix(surface.colour.g, max(surface.colour.g, floor_g), damp_turf);
+            let lifted = vec3(target_r, target_g, target_b);
+            let old_lum = max(dot(surface.colour, vec3(0.3, 0.6, 0.1)), 1e-4);
+            let new_lum = max(dot(lifted, vec3(0.3, 0.6, 0.1)), 1e-4);
+            surface.occlusion *= clamp(old_lum / new_lum, 0.55, 1.0);
+            surface.colour = lifted;
         }
     }
     if snow_bury > 0.0 {

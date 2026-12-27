@@ -19,7 +19,7 @@
 
 pub mod rules;
 
-use rules::{Battery, Fire, FireLight, Lamp, LampBulb, SteamWisp};
+use rules::{Battery, Fire, FireLight, Lamp, LampBulb, ShedInterior, SteamWisp};
 use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 
 /// Describe the weather battery with `WeatherDetail::High`.
@@ -32,10 +32,20 @@ pub fn game_with_detail(detail: WeatherDetail) -> Game {
     game_with_look(Look::standard().weather(detail))
 }
 
+/// Whether the active [`Look`] enables bounced light (and its ray-traced sky occlusion).
+///
+/// When bounce is disabled (`Balanced` and `Performance`), unoccluded skylight already fills the
+/// open-front shed interior, so daytime hearth and porch lamp boosts scale back to preserve
+/// exposure and warm dark-wood parity with `Standard (High)`.
+#[derive(Resource)]
+struct InteriorBounce(bool);
+
 /// Describe the weather battery with an explicit [`Look`] quality configuration.
 pub fn game_with_look(look: Look) -> Game {
+    let bounce = look == look.bounce(true);
     Game::new("Weather Battery")
         .add(rules_module!(crate::rules))
+        .resource(InteriorBounce(bounce))
         .look(look)
         .scene(valley)
 }
@@ -85,7 +95,7 @@ fn valley(scene: &mut Scene<Battery>) {
         rules::drift_river_leaves,
         rules::blow_windsock,
     ));
-    scene.each_frame((sky, watch, glow_fires, glow_lamps));
+    scene.each_frame((sky, watch, glow_fires, glow_lamps, shade_shed_interior));
 }
 
 /// Smoothly interpolate between `a` and `b` using a C1 smoothstep ramp over `[t0, t1]`.
@@ -280,6 +290,65 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
     }
 }
 
+/// Daytime exposure compensation multiplier for the sheltered shed hearth fire.
+///
+/// Keeps dusk/night photometry untouched (`sun <= 0.0`), compensates for ray-traced sky occlusion
+/// under the shed roof when `bounce` is enabled (`Standard`/`Ultra`), and dials back sharply when
+/// `bounce` is off (`Balanced`/`Performance`) so unoccluded sky ambient does not wash out the shed.
+fn hearth_day_boost(sun: f32, bounce: bool) -> f32 {
+    if bounce {
+        if sun <= 8.0 {
+            smooth_lerp(1.0, 48.0, sun, 0.0, 8.0)
+        } else {
+            smooth_lerp(48.0, 110.0, sun, 8.0, 15.0)
+        }
+    } else if sun <= 8.0 {
+        smooth_lerp(1.0, 5.5, sun, 0.0, 8.0)
+    } else {
+        smooth_lerp(5.5, 10.0, sun, 8.0, 15.0)
+    }
+}
+
+/// Keep shed interior baked sky-occlusion linings hidden when ray-traced bounce is active (or at
+/// dusk/night), and show them in daylight when bounce is disabled so `Balanced` and `Performance`
+/// preserve `Standard (High)`'s rich dark-wood warmth rather than washing out under unoccluded sky.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "frame parameters are lent by value"
+)]
+fn shade_shed_interior(
+    place: Res<'_, Battery>,
+    interior: Res<'_, InteriorBounce>,
+    frame: Frame,
+    panels: Query<'_, (Entity, &ShedInterior)>,
+    mut models: Shown<'_, Model>,
+) {
+    let (sun, _, _) = lighting_for(&place, frame.seconds());
+    let hide = interior.0 || sun <= 0.0;
+    for (entity, panel) in &panels {
+        if hide {
+            models.of(entity).hide();
+        } else {
+            let _ = panel.is_brick;
+        }
+    }
+}
+
+/// Daytime exposure compensation multiplier for the shed porch lantern.
+fn porch_day_boost(sun: f32, bounce: bool) -> f32 {
+    if bounce {
+        if sun <= 8.0 {
+            smooth_lerp(1.0, 32.0, sun, 0.0, 8.0)
+        } else {
+            smooth_lerp(32.0, 65.0, sun, 8.0, 15.0)
+        }
+    } else if sun <= 8.0 {
+        smooth_lerp(1.0, 2.5, sun, 0.0, 8.0)
+    } else {
+        smooth_lerp(2.5, 4.5, sun, 8.0, 15.0)
+    }
+}
+
 /// Flicker campfires and show rising steam wisps off an actively rain-quenched outdoor firepit.
 #[expect(
     clippy::needless_pass_by_value,
@@ -287,6 +356,7 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
 )]
 fn glow_fires(
     place: Res<'_, Battery>,
+    interior: Res<'_, InteriorBounce>,
     frame: Frame,
     fires: Query<'_, (Entity, &Fire)>,
     fire_lights: Query<'_, (Entity, &FireLight)>,
@@ -295,14 +365,7 @@ fn glow_fires(
     mut models: Shown<'_, Model>,
 ) {
     let (sun, _, _) = lighting_for(&place, frame.seconds());
-    // Keep dusk/night photometry untouched (`sun <= 0`, e.g. Mode 3 dusk at -4 deg), lift gently
-    // for low-sun storm twilight (`sun = 6 deg` in Mode 5 so shed walls stay warmly legible during
-    // lightning strikes), and scale smoothly for bright daytime/snow exposure (`sun >= 15 deg`).
-    let hearth_day_boost = if sun <= 8.0 {
-        smooth_lerp(1.0, 48.0, sun, 0.0, 8.0)
-    } else {
-        smooth_lerp(48.0, 110.0, sun, 8.0, 15.0)
-    };
+    let hearth_boost = hearth_day_boost(sun, interior.0);
     for (entity, fire) in &fires {
         let heat = fire.heat.f32();
         if heat <= 0.02 {
@@ -314,7 +377,7 @@ fn glow_fires(
     for (entity, fire_light) in &fire_lights {
         let heat = fire_light.heat.f32();
         let boost = if fire_light.index == 0 {
-            hearth_day_boost
+            hearth_boost
         } else {
             1.0
         };
@@ -340,6 +403,7 @@ fn glow_fires(
 )]
 fn glow_lamps(
     place: Res<'_, Battery>,
+    interior: Res<'_, InteriorBounce>,
     frame: Frame,
     lamps: Query<'_, (Entity, &Lamp)>,
     bulbs: Query<'_, Entity, With<LampBulb>>,
@@ -349,13 +413,9 @@ fn glow_lamps(
     let elapsed = frame.seconds();
     let (sun, _, _) = lighting_for(&place, elapsed);
     let lamp_on = lamp_on_for(&place, elapsed);
-    let porch_day_boost = if sun <= 8.0 {
-        smooth_lerp(1.0, 32.0, sun, 0.0, 8.0)
-    } else {
-        smooth_lerp(32.0, 65.0, sun, 8.0, 15.0)
-    };
+    let porch_boost = porch_day_boost(sun, interior.0);
     for (entity, lamp) in &lamps {
-        let boost = if lamp.is_porch { porch_day_boost } else { 1.0 };
+        let boost = if lamp.is_porch { porch_boost } else { 1.0 };
         lights.of(entity).strength(lamp_on * boost);
         if lamp_on > 0.0 {
             lights.of(entity).flicker(0.025 * lamp_on);

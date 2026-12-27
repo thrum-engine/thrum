@@ -30,10 +30,15 @@ fn trace(
     body: OpticsBody, registered: bool, offset: vec2<f32>, side: f32,
 ) -> GatherHit {
     if interval.x >= interval.y { return empty_hit(); }
+    // On Preset::Low, skip the 4x offset retry rays around hidden banks in `trace_scene`.
+    if optics.trace_budget.x <= 16u && !registered && any(offset != vec2(0.0)) {
+        return empty_hit();
+    }
     // The scene's silhouettes need finer brackets over the full reach.
     // Registered geometry already restricts the trace to its short interval.
     let air_body = registered && side > 0.0;
-    let steps = select(optics.trace_budget.x, select(16u, 32u, air_body), registered);
+    let scene_steps = select(optics.trace_budget.x, min(optics.trace_budget.x, 8u), optics.trace_budget.x <= 16u);
+    let steps = select(scene_steps, select(16u, 32u, air_body), registered);
     let step = (interval.y - interval.x) / f32(steps);
     var previous = interval.x;
     var clear = false;
@@ -49,10 +54,12 @@ fn trace(
         let projected = optics_project(p);
         if projected.z < 0.0 { return near_texel; }
         let uv = projected.xy + offset;
-        // Underwater traces begin at the visible surface fragment and use
-        // zero screen offset. While clip w stays positive, the projection of
-        // this ray is monotone on both axes, so it cannot re-enter the view.
-        if side != 0.0 && (any(uv < vec2(0.0)) || any(uv >= vec2(1.0))) {
+        // Underwater traces and primary scene reflections begin at the visible
+        // surface fragment with zero screen offset. While clip w stays positive,
+        // the projection is monotone on both axes and cannot re-enter the view.
+        if (side != 0.0 || (!registered && all(offset == vec2(0.0))))
+            && (any(uv < vec2(0.0)) || any(uv >= vec2(1.0)))
+        {
             return near_texel;
         }
         let hit = gather_at(uv);
@@ -93,7 +100,7 @@ fn trace(
             var left = previous;
             var right = t;
             var best = hit;
-            let refine = select(select(7u, 5u, registered && side == 0.0), 3u, optics.trace_budget.x <= 16u);
+            let refine = select(select(7u, 5u, registered && side == 0.0), 2u, optics.trace_budget.x <= 16u);
             for (var j = 0u; j < refine; j++) {
                 let middle = 0.5 * (left + right);
                 let q = origin + ray * middle;

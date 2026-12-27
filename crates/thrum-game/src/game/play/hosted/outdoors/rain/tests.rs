@@ -33,6 +33,8 @@ fn scene_storage_scale() -> f32 { return 1.0; }
 fn sun_irradiance(at: vec3<f32>) -> vec3<f32> { return at; }
 fn late_ambient(at: vec3<f32>, normal: vec3<f32>, open: f32) -> vec3<f32> { return normal * open; }
 fn late_sunlight(at: vec3<f32>) -> vec3<f32> { return at; }
+fn late_point_seen(at: vec3<f32>) -> f32 { return at.x; }
+fn late_cloud(at: vec3<f32>) -> f32 { return at.y; }
 fn late_air(at: vec3<f32>, pixel: vec4<f32>) -> LateAir { return LateAir(at, pixel.xyz); }
 fn rain_random(cell: vec2<i32>, seed: u32) -> vec3<f32> { return vec3(f32(cell.x), f32(cell.y), f32(seed)); }
 fn rain_noise(at: vec2<f32>) -> f32 { return at.x; }
@@ -78,7 +80,8 @@ fn the_shader_reads_the_record_as_it_is_written() {
         offset_of!(Lamp, toward_inner),
     ];
     assert_eq!(read("Lamp"), (lamp.to_vec(), size_of::<Lamp>()));
-    // Fragment shading must never re-evaluate probe-backed sky_light per pixel.
+    // Fragment shading (including fullscreen `veil`) must never re-evaluate probe-backed
+    // `sky_light`, `late_ambient`, or `sun_irradiance` per pixel.
     let veil_bolt = include_str!("veil_bolt.wgsl");
     let frag = veil_bolt
         .split_once("@fragment fn drop_fragment")
@@ -87,6 +90,21 @@ fn the_shader_reads_the_record_as_it_is_written() {
     assert!(
         !frag.contains("sky_light("),
         "sky_light must stay hoisted in drop_vertex, not called in drop_fragment"
+    );
+    let veil_fn = veil_bolt
+        .split_once("fn veil(")
+        .expect("veil helper")
+        .1
+        .split_once("@fragment fn drop_fragment")
+        .expect("drop_fragment after veil")
+        .0;
+    assert!(
+        !veil_fn.contains("late_ambient(") && !frag.contains("late_ambient("),
+        "probe-backed late_ambient must stay hoisted in drop_vertex, not called per pixel in veil()"
+    );
+    assert!(
+        !veil_fn.contains("late_sunlight("),
+        "fog shafts should hoist sun_irradiance/late_cloud outside the slice loop and call late_point_seen per slice"
     );
 }
 
@@ -522,10 +540,10 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
 
 #[test]
 fn quality_tier_budgets_scale_progressively_from_low_to_ultra() {
-    assert_eq!(tier_budget(WeatherDetail::Low), (44, 6));
-    assert_eq!(tier_budget(WeatherDetail::Medium), (55, 8));
-    assert_eq!(tier_budget(WeatherDetail::High), (82, 10));
-    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 14));
+    assert_eq!(tier_budget(WeatherDetail::Low), (44, 8));
+    assert_eq!(tier_budget(WeatherDetail::Medium), (55, 10));
+    assert_eq!(tier_budget(WeatherDetail::High), (82, 12));
+    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 16));
 }
 
 #[test]
@@ -640,6 +658,38 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
     assert!(
         !active.has(gpu::FLAG_SPINDRIFT),
         "calm snow below 7.5 m/s must keep spindrift off"
+    );
+
+    // Dry snowpack with moderate wind (9.5 m/s) stays below the gale spindrift gate (11.5 m/s),
+    // while true gale wind (14 m/s) over snowpack activates the airborne spindrift pass.
+    let moderate_dry = yard(
+        Weather::fair()
+            .temperature(-5)
+            .wind(vec3(9, 0, 3))
+            .snow_cover(0.70),
+    );
+    let (rains, _) = prepare(&moderate_dry);
+    rains
+        .over(&moderate_dry, tick, &view)
+        .expect("moderate dry snowpack");
+    assert!(
+        rains.shared.lock().expect("lock").is_none(),
+        "moderate 9.5 m/s wind over dry snowpack must stay below the 11.5 m/s spindrift gate"
+    );
+
+    let gale_dry = yard(
+        Weather::fair()
+            .temperature(-5)
+            .wind(vec3(14, 0, 2))
+            .snow_cover(0.70),
+    );
+    let (rains, _) = prepare(&gale_dry);
+    rains
+        .over(&gale_dry, tick, &view)
+        .expect("gale dry snowpack");
+    assert!(
+        rains.shared.lock().expect("lock").is_some(),
+        "gale 14 m/s wind over snowpack must activate the airborne spindrift pass"
     );
 }
 

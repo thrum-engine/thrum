@@ -38,13 +38,18 @@ fn water_optical_paths(
     // phase-invariant slope `variance` so whole SIMD groups skip the trace
     // cleanly into the filtered sky above `variance >= 0.028`.
     var scene_ray = reflected_ray;
+    let surface_distance = length(world - view.camera_xyz_time.xyz);
+    let low_trace = optics.trace_budget.x <= 16u;
+    let dry_ice_low = low_trace && row.previous_level < -1.0e20;
     let low_rough_fade = select(
         1.0,
-        1.0 - smoothstep(0.012, 0.028, variance),
-        optics.trace_budget.x <= 16u,
+        (1.0 - smoothstep(0.008, 0.020, variance))
+            * smoothstep(0.035, 0.085, fresnel)
+            * (1.0 - smoothstep(52.0, 78.0, surface_distance)),
+        low_trace,
     );
     if optics.trace_budget.z != 0u && !hollow_surface {
-        still = low_rough_fade;
+        still = select(low_rough_fade, 0.0, dry_ice_low);
         if still > 0.0 {
             let rms = sqrt(variance);
             let ripple = smoothstep(0.001, 0.035, max(rms, length(n.xz)));
@@ -53,7 +58,7 @@ fn water_optical_paths(
             scene_ray = reflect(-v, relaxed);
         }
     } else {
-        still *= low_rough_fade;
+        still *= select(low_rough_fade, 0.0, dry_ice_low);
     }
     let needs_local = mirror_weight < 1.0 || mouth > 0.0;
     var reflected = empty_hit();
@@ -83,7 +88,25 @@ fn water_optical_paths(
     }
     var scene = no_reflection(reach);
     if needs_local && SCENE_REFLECTION && optics.reach_slope_scene.z != 0.0 && still > 0.0 && scene_ray.y > 0.0 {
-        scene = scene_reflection(world, scene_ray, reach, still, body);
+        if low_trace {
+            // On Preset::Low, march the depth pyramid directly without `bank_crossing` (31 bed
+            // lookups) or `nearby_bank` (64 search taps), keeping crisp shore/tree reflections fast.
+            let limit = select(min(reach, 54.0), body.along, body.weight >= 1.0);
+            if limit > 0.06 {
+                let hit = trace(
+                    world, scene_ray, vec2(0.06, limit),
+                    OpticsBody(vec4(0.0), vec4(0.0)), false, vec2(0.0), 0.0,
+                );
+                if hit.distance > 0.0 {
+                    let along = dot(hit.point - world, scene_ray);
+                    let border = scene_edge(optics_uv(hit.pixel));
+                    let weight = still * reach_weight(along, limit) * border * hit.edge;
+                    scene = ReflectionLayer(hit, along, weight);
+                }
+            }
+        } else {
+            scene = scene_reflection(world, scene_ray, reach, still, body);
+        }
     }
     var outgoing: vec3<f32>;
     if body.along < scene.along {
@@ -115,7 +138,6 @@ fn water_optical_paths(
     }
 
     var edge_depth = depth;
-    let surface_distance = length(world - view.camera_xyz_time.xyz);
     var straight = empty_hit();
     if SEE_THROUGH_WATER && (mask & (GATHER_SHALLOW | GATHER_BODY_MASK)) != 0u {
         let sample = gather_at(optics_uv(pixel));
@@ -141,43 +163,45 @@ fn water_optical_paths(
         && depth < optics.extinction_sight.w {
         if straight.distance > 0.0 {
             through=straight;
-            // Keep the gathered perspective as the reference for a plane.
-            // Move the lookup by the change of the intersection of two
-            // Snell rays with the local bottom. A normal tilted to +X
-            // bends light travelling into the water toward -X.
-            let flat = refract(-v, vec3(0.,1.,0.), 1.0/1.333);
-            let d=max(0.0,world.y-straight.point.y);
-            let bent_ray=refract(-v,bent_n,1.0/1.333);
-            let down=-bent_ray.y;
-            let bent=bent_ray.xz/max(0.1,down);
-            let delta=bent-flat.xz/max(0.1,-flat.y);
-            let shift=d*delta*smoothstep(0.12,0.54,down);
-            let uv=optics_project(straight.point + vec3(shift.x,0.,shift.y)).xy;
-            let candidate=gather_at(uv);
-            if candidate.distance>surface_distance && candidate.point.y<=world.y+0.005 &&
-                !registered_source(candidate) {
-                moved=candidate;
-                // The displacement at the bottom may land on the side
-                // of a post much nearer the surface. Project the same
-                // ray to that depth before taking anything from the post.
-                let y=world.y-candidate.point.y;
-                let gap=abs(d-y);
-                if optics.trace_budget.y!=1u {
-                    moved.edge*=1.-smoothstep(0.02,0.18,gap);
-                } else if gap>0.02 && d>0.001 && v.y>0.01 && y>0.0 {
-                    let end=straight.point+vec3(shift.x,0.,shift.y);
-                    let retry=gather_at(optics_project(world+(end-world)*(y/d)).xy);
-                    if retry.distance>surface_distance && retry.point.y<=world.y+0.005
-                        && !registered_source(retry) {
-                        let error=abs(retry.point.y-candidate.point.y);
-                        let support=1.-smoothstep(0.25,0.75,error/gap);
-                        if y<d {
-                            moved.edge*=support;
-                        } else {
-                            moved=retry;
-                            moved.edge*=support;
-                        }
-                    } else { moved.edge=0.; }
+            if !dry_ice_low {
+                // Keep the gathered perspective as the reference for a plane.
+                // Move the lookup by the change of the intersection of two
+                // Snell rays with the local bottom. A normal tilted to +X
+                // bends light travelling into the water toward -X.
+                let flat = refract(-v, vec3(0.,1.,0.), 1.0/1.333);
+                let d=max(0.0,world.y-straight.point.y);
+                let bent_ray=refract(-v,bent_n,1.0/1.333);
+                let down=-bent_ray.y;
+                let bent=bent_ray.xz/max(0.1,down);
+                let delta=bent-flat.xz/max(0.1,-flat.y);
+                let shift=d*delta*smoothstep(0.12,0.54,down);
+                let uv=optics_project(straight.point + vec3(shift.x,0.,shift.y)).xy;
+                let candidate=gather_at(uv);
+                if candidate.distance>surface_distance && candidate.point.y<=world.y+0.005 &&
+                    !registered_source(candidate) {
+                    moved=candidate;
+                    // The displacement at the bottom may land on the side
+                    // of a post much nearer the surface. Project the same
+                    // ray to that depth before taking anything from the post.
+                    let y=world.y-candidate.point.y;
+                    let gap=abs(d-y);
+                    if optics.trace_budget.y!=1u {
+                        moved.edge*=1.-smoothstep(0.02,0.18,gap);
+                    } else if gap>0.02 && d>0.001 && v.y>0.01 && y>0.0 {
+                        let end=straight.point+vec3(shift.x,0.,shift.y);
+                        let retry=gather_at(optics_project(world+(end-world)*(y/d)).xy);
+                        if retry.distance>surface_distance && retry.point.y<=world.y+0.005
+                            && !registered_source(retry) {
+                            let error=abs(retry.point.y-candidate.point.y);
+                            let support=1.-smoothstep(0.25,0.75,error/gap);
+                            if y<d {
+                                moved.edge*=support;
+                            } else {
+                                moved=retry;
+                                moved.edge*=support;
+                            }
+                        } else { moved.edge=0.; }
+                    }
                 }
             }
         }

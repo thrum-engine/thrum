@@ -35,8 +35,8 @@ pub(super) struct Lands {
 /// Blade density in hundredths of full coverage for a weather detail tier.
 const fn grass_percent_for(detail: WeatherDetail) -> u32 {
     match detail {
-        WeatherDetail::Low => 35,
-        WeatherDetail::Medium => 65,
+        WeatherDetail::Low => 26,
+        WeatherDetail::Medium => 55,
         WeatherDetail::High | WeatherDetail::Ultra => 100,
     }
 }
@@ -214,8 +214,8 @@ mod tests {
 
     #[test]
     fn weather_detail_maps_to_expected_grass_percent() {
-        assert_eq!(grass_percent_for(WeatherDetail::Low), 35);
-        assert_eq!(grass_percent_for(WeatherDetail::Medium), 65);
+        assert_eq!(grass_percent_for(WeatherDetail::Low), 26);
+        assert_eq!(grass_percent_for(WeatherDetail::Medium), 55);
         assert_eq!(grass_percent_for(WeatherDetail::High), 100);
         assert_eq!(grass_percent_for(WeatherDetail::Ultra), 100);
     }
@@ -224,8 +224,8 @@ mod tests {
     fn lands_ground_wires_grass_percent_from_look_weather() {
         const LAYER: Layer = Layer::new("ground");
         for (detail, expected) in [
-            (WeatherDetail::Low, 35),
-            (WeatherDetail::Medium, 65),
+            (WeatherDetail::Low, 26),
+            (WeatherDetail::Medium, 55),
             (WeatherDetail::High, 100),
             (WeatherDetail::Ultra, 100),
         ] {

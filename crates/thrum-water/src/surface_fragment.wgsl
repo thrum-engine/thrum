@@ -35,6 +35,13 @@ fn jet_scatter(ray:vec3<f32>, sun:vec3<f32>, exterior:vec3<f32>,
 
 struct FilteredLayer { slope:vec2<f32>, second:vec3<f32>, differential:vec3<f32>, }
 fn filtered_layer(t:texture_2d_array<f32>,s:sampler,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,layer:i32)->FilteredLayer {
+    // On Preset::Low (`overlay.w <= 2`), use hardware anisotropic filtering directly
+    // instead of 4-tap cubic reconstruction (uniform branch, 4x fewer cascade fetches).
+    if water.overlay.w <= 2u {
+        let derivative=textureSampleGrad(t,s,uv,layer+1,dx,dy);
+        let moments=textureSampleGrad(t,s,uv,layer+3,dx,dy);
+        return FilteredLayer(derivative.xy,moments.xyz,vec3(derivative.zw,moments.w));
+    }
     let derivative=sample_field(t,s,uv,layer+1,dx,dy);
     let moments=sample_field(t,s,uv,layer+3,dx,dy);
     return FilteredLayer(derivative.xy,moments.xyz,vec3(derivative.zw,moments.w));
@@ -198,11 +205,26 @@ fn sample_facet_rule(order:u32, slope: vec2<f32>, covariance: vec3<f32>, v: vec3
     return result/visible;
 }
 
-// Each view has one order. Give the compiler constant loop bounds
-// without asking for a second pipeline when the setting changes.
+// Single variance-softened sky-environment evaluation for Preset::Low (`overlay.w <= 2`),
+// matching the 2x2 Gauss-Hermite visible-facet Fresnel and horizon lift at 1/4 the sky LUT cost.
+fn reflected_sky_fast(slope: vec2<f32>, covariance: vec3<f32>, v: vec3<f32>,
+                      frame: mat3x3<f32>, passage: SkyPassage) -> vec4<f32> {
+    let n = normalize(vec3(-slope.x, 1.0, -slope.y));
+    let nv = dot(n, v);
+    if nv <= 0.0 { return vec4(facet_environment(-(frame * v), passage), 1.0); }
+    let rms = sqrt(max(0.0, 0.5 * (covariance.x + covariance.z)));
+    let eff_nv = clamp(nv + 0.35 * rms * (1.0 - nv), 0.001, 1.0);
+    let f = water_fresnel(eff_nv);
+    var ray = frame * reflect(-v, n);
+    ray.y = max(ray.y, 0.25 * rms);
+    let sky = facet_environment(normalize(ray), passage);
+    return vec4(sky * f, f);
+}
+
+// Keep one dynamic loop for orders 3 and 4 so Metal doesn't inline 25 unrolled
+// sky-LUT evaluations into `water_fragment`, and use the 1-tap path on Preset::Low.
 fn reflected_sky(slope:vec2<f32>, covariance:vec3<f32>, v:vec3<f32>,
                  frame:mat3x3<f32>, passage:SkyPassage)->vec4<f32>{
-    if water.overlay.w==4u {return sample_facet_rule(4u,slope,covariance,v,frame,passage);}
-    if water.overlay.w==3u {return sample_facet_rule(3u,slope,covariance,v,frame,passage);}
-    return sample_facet_rule(2u,slope,covariance,v,frame,passage);
+    if water.overlay.w <= 2u {return reflected_sky_fast(slope,covariance,v,frame,passage);}
+    return sample_facet_rule(min(water.overlay.w,4u),slope,covariance,v,frame,passage);
 }
