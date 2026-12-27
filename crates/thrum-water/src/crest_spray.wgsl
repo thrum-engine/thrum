@@ -338,17 +338,37 @@ fn impact_velocity(parcel: SprayParcel) -> vec3f {
         let r2 = min(1.0,dot(q,q));
         let rim = sqrt(1.-r2);
         let m = view.view_proj;
-        let right = normalize(vec3f(m[0].x,m[1].x,m[2].x));
-        let up = normalize(vec3f(m[0].y,m[1].y,m[2].y));
+        let rx = vec3f(m[0].x,m[1].x,m[2].x);
+        let ry = vec3f(m[0].y,m[1].y,m[2].y);
+        let right = normalize(rx-eye*dot(rx,eye));
+        let up = normalize(ry-eye*dot(ry,eye)-right*dot(ry,right));
         let d = normalize(vec2f(local_dx.x,local_dy.x)+vec2f(1e-6));
-        let normal = normalize(rim*eye + right*dot(q,vec2f(d.x,d.y)) + up*dot(q,vec2f(-d.y,d.x)));
+        let x = right*d.x-up*d.y;
+        let y = right*d.y+up*d.x;
+        let normal = rim*eye + x*q.x + y*q.y;
         let outgoing = reflect(-eye,normal);
         let sky = environment_sky_radiance(normalize(vec3f(outgoing.x,max(0.01,outgoing.y),outgoing.z)));
+        // A drop acts as a ball lens. Trace the refracted chord to the
+        // opposite surface. The view of the sky inside the drop inverts.
+        let chord = refract(-eye,normal,1./1.333);
+        let far_side = normal - 2.*dot(chord,normal)*chord;
+        let through = refract(chord,-far_side,1.333);
+        let background = environment_sky_radiance(normalize(vec3f(through.x,max(0.01,through.y),through.z)));
+        let behind = mix(diffuse*vec3f(0.096,0.151,0.173),background,smoothstep(-0.19,0.18,through.y));
         let f = water_fresnel(rim);
-        let glint = pow(max(0.,dot(outgoing,sun)),98.)*min(1.0,0.4/max(0.01,length(local_span)));
-        let scatter = 0.11+0.54*fract(input.seed)+0.1*r2;
-        mist = mix(diffuse*vec3f(0.089,0.15,0.172),sky,2.*f/(1.+f)) + mist*scatter + glint*direct*4.2;
-        cover *= 0.64+0.26*r2+0.1*glint;
+        // Integrate the bright point over the pixel, retaining its
+        // energy even if it falls between two fragment centres.
+        let halfway = normalize(sun+eye+vec3f(1e-6));
+        let off = q - vec2f(dot(halfway,x),dot(halfway,y));
+        let width = vec2f(0.011)+(local_dx*local_dx+local_dy*local_dy)/6.;
+        let glint = exp(-dot(off,off/width))*0.011*inverseSqrt(width.x*width.y);
+        let scatter = 0.13+0.38*fract(input.seed)+0.1*r2;
+        // A sphere maps each solid angle of the beam onto a quarter
+        // of that area on its projected unit disk. Fold the Fresnel
+        // return into the integrated Gaussian highlight.
+        let peak = water_fresnel(max(0.,dot(halfway,eye))) / (4.*3.14159265*0.011);
+        mist = mix(behind,sky,2.*f/(1.+f)) + mist*scatter + glint*direct*peak;
+        cover *= 0.73+0.24*r2+0.03*glint;
     } else if input.seed >= 9. || (input.seed >= 7. && input.seed < 8.) {
         let v = normalize(view.camera_xyz_time.xyz - input.world);
         let face = cross(world_dx, world_dy);

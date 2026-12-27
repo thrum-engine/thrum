@@ -437,7 +437,9 @@ Enabling transported foam selects the full path and leaves the small bank unallo
   narrows under the rim, then folds into the cavity. Three rows become available to the returning
   jet. These curves approximate the sheet shape and breakup. They do not solve the flow of air.
   Two drops per sector leave from the moving lip. Estimate drag at launch and integrate it with
-  gravity and wind. Spread the projected area over the exposure to resolve small fast drops.
+  gravity and wind. Share a fixed volume between a pair before limiting drop size. Spread the
+  projected area over the exposure to resolve small fast drops. The refracted chord through a
+  sphere gives the inverted sky inside a drop. The lower hemisphere uses a diffuse estimate.
 - When the centre of pressure travels more than 1.3 radii during a resolved entry, `foam/entry.wgsl`
   raises a sheet on either side of the track. Fit a straight path between the first and last upward
   loads before grouping them into ticks. Their time centroid sets the position of strongest lift.

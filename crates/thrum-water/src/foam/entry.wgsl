@@ -53,7 +53,7 @@ fn swept_impact(parcel:SprayParcel,path:vec4f,lane:u32,vertex:u32,age:f32,empty:
         let drift=forward+across*lateral*(0.68+0.65*seed.z);
         let density=strength*smoothstep(0.38,1.35,speed)*smoothstep(0.,0.007,flight);
         // Two drops per sector, sharing at most 0.8% of the displaced volume.
-        let radius=min(0.006,r*pow(0.008/(4.*f32(FAN_COUNT)),1./3.))*(0.43+0.57*seed.z);
+        let radius=bead_radius(r,0.008,lane,quad,key);
         return impact_bead(world,vec3f(drift.x,up,drift.y),parcel.origin_time.y,flight,radius,density,seed.y,vertex,empty);
     }
     let clip=view.view_proj*vec4(world,1.);

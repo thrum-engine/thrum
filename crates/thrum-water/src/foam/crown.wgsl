@@ -11,6 +11,15 @@ fn impact_seed(lane: u32, quad: u32, key: f32) -> vec3f {
     return vec3f(noise_hash(v),noise_hash(v+3.711),noise_hash(v+17.14));
 }
 
+// Share each sector's allowance between two drops. Vary their size
+// without changing the volume. Larger splashes retain any surplus in film.
+fn bead_radius(r: f32, fraction: f32, lane: u32, quad: u32, key: f32) -> f32 {
+    let v = 0.06 + 0.88 * fract(0.618034*f32(lane)+31.417*key);
+    let share = select(v,1.-v,quad == 1u);
+    let pair = min(0.006,r*pow(fraction/(2.*f32(FAN_COUNT)),1./3.));
+    return pair * pow(share,1./3.);
+}
+
 fn impact_station(quad: u32, height: f32) -> f32 {
     return array(1.,1.,0.,0.27,0.59,0.86,1.)[quad+u32(height)*u32(quad>=2u)];
 }
@@ -42,7 +51,8 @@ fn impact_bead(origin: vec3f, launch: vec3f, level: f32, age: f32, radius: f32, 
     let across = vec2f(-along.y,along.x);
     let projected = radius * focus;
     let minor = max(projected,water.crest_now.hulls[0].w * clip.w);
-    let major = minor + length(trail) / aspect;
+    // Match the projected area of a circular disk swept by one full trail.
+    let major = minor + (2.0/3.14159265)*length(trail) / aspect;
     let disk = along * (corner.x * major) + across * (corner.y * minor);
     clip = vec4f(clip.xy + disk*vec2f(aspect,1.),clip.zw);
     let opacity = cover * projected*projected/(major*minor) * smoothstep(-radius,2.*radius,world.y-level);
@@ -149,7 +159,7 @@ fn impact_vertex(parcel:SprayParcel,path:vec4f,instance:u32,vertex:u32,age:f32,e
         let upward=section.z/start-4.905*start+u*(0.36*seed.z-0.065);
         let horizontal=velocity.xz+radial*u*(0.15+0.32*seed.x);
         let launch=vec3f(horizontal.x,upward,horizontal.y);
-        let radius=min(0.007,r*pow(0.048/(4.0*f32(FAN_COUNT)),1./3.))*(0.34+0.66*seed.z);
+        let radius=bead_radius(r,0.048,lane,quad,key);
         let opacity=strength*smoothstep(0.,0.013,t);
         return impact_bead(world,launch,parcel.origin_time.y,t,radius,opacity,seed.x,vertex,empty);
     }

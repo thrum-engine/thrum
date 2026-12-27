@@ -58,6 +58,7 @@ fn a_small_strike_throws_drops_without_a_foam_field() {
         };
         let rising=glints(&splash);
         let settled=glints(&after);
+        eprintln!("Metal puddle highlights at launch {rising}, remaining {settled}");
         assert!(rising>26 && settled*6<rising, "visible drops {rising}, remaining {settled}");
     });
 }
