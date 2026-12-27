@@ -1,6 +1,13 @@
+struct FallBand {
+    cycles: vec4f,
+    across: vec4f,
+    weight: vec4f,
+}
+
 struct FallFrame {
     clock: vec4f,
     wind: vec4f,
+    bands: array<FallBand, 2>,
 }
 @group(3) @binding(0) var<uniform> fall_frame: FallFrame;
 
@@ -18,6 +25,19 @@ struct SheetVertex {
 }
 
 fn sheet_age(age: f32) -> f32 { return age - floor(age / FALL_LOOP) * FALL_LOOP; }
+
+// The same release drives the plunge after the local time of flight.
+fn packet_band(u: f32, clock: f32, band: FallBand) -> f32 {
+    let phase = band.cycles * clock + band.across * u;
+    return dot(band.weight, sin(6.28318530718 * fract(phase)));
+}
+
+fn fall_packet(u: f32, birth: f32) -> f32 {
+    let clock = birth / FALL_LOOP;
+    let broad = u + 0.31 * sin(2.31 * u);
+    let tight = u + 0.073 * sin(8.65 * u);
+    return packet_band(broad, clock, fall_frame.bands[0]) + packet_band(tight, clock, fall_frame.bands[1]);
+}
 
 fn fold_weight(fraction: f32) -> f32 {
     let departure = smoothstep(0.025, 0.38, fraction);
@@ -378,15 +398,7 @@ fn sheet_shade(input: SheetVertex, solid: bool) -> FallOutput {
     let point = input.world_time.xyz;
     let look = normalize(view.camera_xyz_time.xyz - point);
     let birth = sheet_age(fall_frame.clock.x - input.world_time.w);
-    let down = birth * input.discharge.x;
-    let xy = vec2(lip, down) * vec2(2.4, 0.68);
-    let span = FALL_LOOP * input.discharge.x * 0.68;
-    // Broader parcels leave nearby parts of the lip together. Smaller
-    // strands within the parcel stretch at their own speeds.
-    let grouped = sheet_noise(vec2(lip * 0.12, birth), FALL_LOOP, vec2(2.7), vec2(0.0));
-    let coarse = sheet_noise(xy, span, vec2(2.4), vec2(0.0));
-    let fine = sheet_noise(xy, span, vec2(8.7), vec2(0.0));
-    let rank = 0.28 * coarse + 0.10 * fine + 0.62 * grouped;
+    let rank = 0.5 + fall_packet(lip, birth);
     return curtain_shade(input, solid, look, birth, footprint, rank);
 }
 

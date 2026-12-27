@@ -1,6 +1,5 @@
 use super::{Falls, active};
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
 use thrum_water_model::{FallSegment, Impulse, Map, PatternLoop, Plunge, PlungeProfile};
 
 #[repr(C)]
@@ -13,7 +12,6 @@ pub(crate) struct Source {
 struct Impact {
     segment: FallSegment,
     plunge: Plunge,
-    pattern: Option<PatternLoop>,
 }
 
 #[derive(Default)]
@@ -35,20 +33,21 @@ impl Plunges {
         map: &Map,
         tick: std::time::Duration,
         waves: bool,
+        rebuilt: Option<Vec<Vec<super::Segment>>>,
     ) -> bool {
         let key = (map.query_revision(), tick);
         if self.key == Some(key) {
             return false;
         }
-        let same_tick_length = self.key.is_some_and(|(_, previous)| previous == tick);
         self.key = Some(key);
         self.profile = PlungeProfile {
             tick: tick.as_secs_f64(),
             ..falls.profile.plunge
         };
-        let previous = std::mem::take(&mut self.impacts);
+        self.impacts.clear();
         self.births.clear();
-        for source in active(falls, map).flatten() {
+        let paths = rebuilt.unwrap_or_else(|| active(falls, map).collect());
+        for source in paths.into_iter().flatten() {
             let Some(plunge) = source.arrival() else {
                 continue;
             };
@@ -71,87 +70,114 @@ impl Plunges {
                     (birth.foam * gain) as f32,
                 ],
             });
-            let pattern = if waves && self.profile.wave_share > 0.0 {
-                previous
-                    .iter()
-                    .find(|old| {
-                        same_tick_length
-                            && old.segment.id == segment.id
-                            && old.segment.launch_speed.to_bits() == segment.launch_speed.to_bits()
-                            && old.segment.lip == segment.lip
-                    })
-                    .and_then(|old| old.pattern)
-                    .or_else(|| {
-                        Some(segment.pattern_loop(&self.profile, &|along, down| {
-                            rank(along, down, segment.launch_speed)
-                        }))
-                    })
-            } else {
-                None
-            };
-            self.impacts.push(Impact {
-                segment,
-                plunge,
-                pattern,
-            });
+            if waves && self.profile.wave_share > 0.0 {
+                self.impacts.push(Impact { segment, plunge });
+            }
         }
         true
     }
 
     pub(crate) fn impulses(&self, tick: u64) -> impl Iterator<Item = Impulse> + '_ {
-        self.impacts.iter().filter_map(move |impact| {
-            let loop_stats = impact.pattern.as_ref()?;
-            Some(impact.segment.impulse(
+        self.impacts.iter().map(move |impact| {
+            let launch = impact.segment.launch_speed;
+            impact.segment.impulse(
                 &self.profile,
-                &|along, down| rank(along, down, impact.segment.launch_speed),
-                loop_stats,
+                &|along, down| {
+                    let birth = if launch > 0.0 {
+                        down / launch
+                    } else {
+                        // A drop straight down still has a departure time.
+                        (tick as f64 * self.profile.tick - impact.plunge.time)
+                            .rem_euclid(thrum_sea_model::LOOP_SECONDS)
+                    };
+                    packet(along, birth)
+                },
+                &moments(),
                 &impact.plunge,
                 tick,
-            ))
+            )
         })
+    }
+}
+
+// Release time labels the falling water. Changing the launch velocity
+// changes the time of flight, not the identity of every parcel in the loop.
+// The sheet takes the same two bands of travelling waves as the plunge.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Band {
+    cycles: [f32; 4],
+    across: [f32; 4],
+    weight: [f32; 4],
+}
+
+pub(super) const BANDS: [Band; 2] = [
+    Band {
+        cycles: [757., 1109., 1597., 2293.],
+        across: [0.172, -0.293, 0.431, -0.612],
+        weight: [0.081, 0.104, 0.095, 0.072],
+    },
+    Band {
+        cycles: [2833., 3761., 5113., 7457.],
+        across: [-0.755, 1.53, -2.13, 3.28],
+        weight: [0.053, 0.046, 0.032, 0.017],
+    },
+];
+
+// Distinct non-zero whole harmonics close on the loop. Each sine has
+// mean zero and variance 1/2. Cross terms vanish for any spatial phase,
+// so changing river level never requires sampling the whole loop again.
+fn moments() -> PatternLoop {
+    let squares = BANDS
+        .iter()
+        .flat_map(|band| band.weight)
+        .map(|w| f64::from(w).powi(2));
+    PatternLoop {
+        mean: 0.0,
+        deviation: (0.5 * squares.sum::<f64>()).sqrt(),
     }
 }
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "matches the sheet shader's f32 foam pattern"
+    reason = "matches the sheet shader's bounded f32 phase"
 )]
-fn rank(along: f64, down: f64, launch: f64) -> f64 {
-    let at = Vec2::new(along as f32, down as f32) * Vec2::new(2.4, 0.68);
-    let span = (thrum_sea_model::LOOP_SECONDS * launch) as f32 * 0.68;
-    let seconds = down as f32 / (launch as f32).max(0.001);
-    let seconds_span = thrum_sea_model::LOOP_SECONDS as f32;
-    let grouped = noise(Vec2::new(along as f32 * 0.12, seconds), seconds_span, 2.7);
-    f64::from(0.28 * noise(at, span, 2.4) + 0.10 * noise(at, span, 8.7) + 0.62 * grouped)
+fn packet(along: f64, birth: f64) -> f64 {
+    let u = along as f32;
+    let clock = (birth / thrum_sea_model::LOOP_SECONDS) as f32;
+    let mut result = 0.0;
+    for (band, bend) in BANDS
+        .iter()
+        .zip([0.31 * (2.31 * u).sin(), 0.073 * (8.65 * u).sin()])
+    {
+        for i in 0..4 {
+            let phase = band.cycles[i] * clock + band.across[i] * (u + bend);
+            result += band.weight[i] * (std::f32::consts::TAU * phase.fract()).sin();
+        }
+    }
+    f64::from(result)
 }
 
-fn noise(point: Vec2, span: f32, frequency: f32) -> f32 {
-    let period = (span * frequency + 0.5).floor().max(1.0);
-    let at = Vec2::new(point.x * frequency, point.y * period / span.max(0.001));
-    let tile = at.floor();
-    let f = at - tile;
-    let w = f * f * (3.0 - 2.0 * f);
-    let mix = |a: f32, b: f32, t: f32| (b - a).mul_add(t, a);
-    let hash = |at: Vec2| {
-        let p = Vec3::new(at.x, at.y, at.x) * Vec3::new(0.1031, 0.103, 0.0973);
-        let p = p - p.floor();
-        let p = p + p.dot(Vec3::new(p.y, p.z, p.x) + 33.33);
-        let rank = (p.x + p.y) * p.z;
-        rank - rank.floor()
-    };
-    let a = tile.y.rem_euclid(period);
-    let b = (a + 1.0).rem_euclid(period);
-    mix(
-        mix(
-            hash(Vec2::new(tile.x, a)),
-            hash(Vec2::new(tile.x + 1.0, a)),
-            w.x,
-        ),
-        mix(
-            hash(Vec2::new(tile.x, b)),
-            hash(Vec2::new(tile.x + 1.0, b)),
-            w.x,
-        ),
-        w.y,
-    )
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use thrum_sea_model::LOOP_SECONDS;
+
+    #[test]
+    fn travelling_packets_keep_their_power_and_delay_on_the_whole_loop() {
+        for (rate, along, delay) in [(30, 0.0, 0.0), (60, 184.8, 1.288), (120, -73.3, 0.547)] {
+            let mut sum = 0.;
+            let mut power = 0.;
+            let count = thrum_water_model::loop_ticks(1.0 / f64::from(rate));
+            for tick in 0..count {
+                let t = (tick as f64 / f64::from(rate) - delay).rem_euclid(LOOP_SECONDS);
+                let pressure = packet(along, t) / moments().deviation;
+                sum += pressure;
+                power += pressure * pressure;
+            }
+            assert!((sum / count as f64).abs() < 0.0001);
+            assert!((power / count as f64 - 1.0).abs() < 0.0001);
+            assert!((packet(along, LOOP_SECONDS) - packet(along, 0.)).abs() < 0.001);
+        }
+    }
 }

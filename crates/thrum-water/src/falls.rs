@@ -48,6 +48,19 @@ pub(super) struct Falls {
 }
 
 impl Falls {
+    // Interpolated maps can share a revision within one tick even when
+    // receiving stages and launch conditions differ.
+    fn levels<'a>(&'a self, map: &'a Map) -> impl Iterator<Item = u64> + 'a {
+        (0..)
+            .map_while(|i| map.body(i))
+            .map(|body| body.stage.value.to_bits())
+            .chain(self.records.iter().map(|(id, _)| map.gauge(*id).to_bits()))
+    }
+
+    pub(super) fn same_paths(&self, a: &Map, b: &Map) -> bool {
+        a.query_revision() == b.query_revision() && self.levels(a).eq(self.levels(b))
+    }
+
     pub(super) fn new(
         records: Vec<(usize, FallSamples)>,
         profile: FallsProfile,

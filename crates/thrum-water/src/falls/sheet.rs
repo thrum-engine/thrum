@@ -44,6 +44,7 @@ struct Vertex {
 struct Clock {
     phase: [f32; 4],
     wind: [f32; 4],
+    bands: [super::plunge::Band; 2],
 }
 
 pub(crate) struct Sheet {
@@ -317,25 +318,19 @@ impl Sheet {
         (now, previous): (f64, f64),
         (wind, solar_radius): ([f32; 2], f32),
         reset: bool,
-    ) {
+    ) -> Option<Vec<Vec<Segment>>> {
+        let mut rebuilt = None;
         let spacing = falls.quality.knobs()[0].value;
         let key = (map.query_revision(), spacing);
-        // Interpolated maps can share a revision within one tick even though
-        // their receiving stages and source gauges differ.
         self.next_levels.clear();
-        self.next_levels.extend(
-            (0..)
-                .map_while(|i| map.body(i))
-                .map(|body| body.stage.value.to_bits()),
-        );
-        self.next_levels
-            .extend(falls.records.iter().map(|(id, _)| map.gauge(*id).to_bits()));
+        self.next_levels.extend(falls.levels(map));
         if self.key != Some(key) || self.levels != self.next_levels {
             std::mem::swap(&mut self.levels, &mut self.next_levels);
             self.vertices.clear();
             self.flights.clear();
             self.film.clear();
             self.reflectors.clear();
+            let paths = rebuilt.insert(Vec::new());
             for segments in active(falls, map) {
                 let first = self.vertices.len();
                 mesh(
@@ -360,6 +355,7 @@ impl Sheet {
                     (low - drift).to_array(),
                     (high + drift).to_array(),
                 ));
+                paths.push(segments);
             }
             self.strikes = film::partition(&mut self.film);
             if !self.vertices.is_empty() {
@@ -394,8 +390,10 @@ impl Sheet {
                     solar_radius,
                 ],
                 wind: [wind[0], 0.0, wind[1], 0.0],
+                bands: super::plunge::BANDS,
             }),
         );
+        rebuilt
     }
 
     pub(crate) fn reflectors(&self) -> &[BodyBounds] {

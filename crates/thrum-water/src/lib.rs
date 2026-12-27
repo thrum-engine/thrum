@@ -1866,8 +1866,11 @@ impl SceneContribution for Water {
         let solar_radius = frame
             .environment
             .map_or(0.0, |e| e.true_sun.angular_radius_radians);
+        // The displayed sheet has already swept the scene's triangles.
+        // Consume its paths for this tick only when the map inputs agree.
+        let mut paths = None;
         if let (Some(config), Some(sheet)) = (&self.falls, &mut p.sheet) {
-            sheet.record(
+            paths = sheet.record(
                 &p.queue,
                 config,
                 displayed_map,
@@ -1895,6 +1898,7 @@ impl SceneContribution for Water {
                 &map,
                 frame.time.tick_duration,
                 p.interaction.is_some(),
+                paths.filter(|_| config.same_paths(displayed_map, &map)),
             )
             && let Some(foam) = &p.foam
         {
