@@ -168,6 +168,17 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     return SprayVertex(clip, corner, density * alpha * fade, world, kind + h.z);
 }
 
+// The tag carries the horizontal fraction of the launch and its bearing.
+// Split the speed by direction so an oblique entry cannot add energy.
+fn impact_velocity(parcel: SprayParcel) -> vec3f {
+    let code = parcel.drift_cover_seed.w;
+    let u = parcel.drift_cover_seed.y;
+    let across = (floor(code) - 192.) / 63.;
+    if across == 0. { return vec3(0., u, 0.); }
+    let bearing = fract(code) * 6.2831853;
+    return u * vec3(across * cos(bearing), sqrt(max(0., 1. - across * across)), across * sin(bearing));
+}
+
 // The earliest sheet of a vertical impact leaves the surface as an
 // expanding annulus. Its edge and detached drops follow the same launch.
 fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
@@ -177,7 +188,8 @@ fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
     let a=6.2831853*ring/f32(FAN_COUNT);
     let direction=vec2(cos(a),sin(a));
     let radius=parcel.drift_cover_seed.x;
-    let u=parcel.drift_cover_seed.y;
+    let velocity=impact_velocity(parcel);
+    let u=velocity.y;
     let noise=fract(parcel.drift_cover_seed.w);
     let phase=19.0*noise;
     let edge=0.76+0.12*sin(7.0*a+phase)+0.08*cos(13.0*a-1.6*phase)+0.045*sin(27.0*a-2.0*phase);
@@ -186,10 +198,19 @@ fn impact_sheet(parcel: SprayParcel, lane:u32,vertex:u32,age:f32)->SprayVertex{
     let t=age*u/max(0.01,radius);
     let span=radius*(0.39+0.38*uv.y+0.29*log(1.0+t))+age*u*uv.y*0.19;
     let y=mix(-0.2*radius,max(-0.1*radius,lift),uv.y);
-    let world=parcel.origin_time.xyz+vec3(span*direction.x,y,span*direction.y);
+    // The top edge travels with the stone's impulse, the root with the pool.
+    let travel=velocity.xz*(age*uv.y);
+    let world=parcel.origin_time.xyz+vec3(span*direction.x+travel.x,y,span*direction.y+travel.y);
     let clip=view.view_proj*vec4(world,1.0);
-    let fading=smoothstep(0.0,0.12*radius,lift)*(1.0-smoothstep(0.85,3.8,t));
-    return SprayVertex(clip,vec2(a,uv.y),fading*parcel.drift_cover_seed.z,world,7.0+noise);
+    let oblique=parcel.drift_cover_seed.w>=193.;
+    let release=select(t,min(t,age*sqrt(9.81/radius)*2.1),oblique);
+    let fading=smoothstep(0.0,0.12*radius,lift)*(1.0-smoothstep(0.85,3.8,release));
+    // The projected area of this connected sheet already shrinks with
+    // the opening. Only the mist needs the population coverage. A strike
+    // below a few capillary lengths cannot support a connected sheet.
+    let capillary = sqrt(0.0728 / (1000. * 9.81));
+    let connected = smoothstep(capillary, 5. * capillary, radius) * smoothstep(0.28, 1.8, u);
+    return SprayVertex(clip,vec2(a,uv.y),fading*connected,world,7.0+noise);
 }
 
 fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,empty:SprayVertex)->SprayVertex{
@@ -198,7 +219,8 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
     // Each fan already spans the circumference. Use four mist plumes,
     // a connected crown, and individual droplets around the full rim.
     if vertex < 12u && lane % (FAN_COUNT / 4u) != 0u {return empty;}
-    let u=parcel.drift_cover_seed.y;
+    let velocity=impact_velocity(parcel);
+    let u=velocity.y;
     let r=parcel.drift_cover_seed.x;
     let key=fract(parcel.drift_cover_seed.w);
     let p=fract(vec3(0.618,0.324,0.143)*f32(lane)+key*vec3(3.21,6.17,0.4));
@@ -209,7 +231,7 @@ fn impact_vertex(parcel:SprayParcel,instance:u32,vertex:u32,age:f32,life:f32,emp
     let start=select(0.0,sqrt(r/9.81),centre);
     if age<start {return empty;}
     let origin=parcel.origin_time.xyz+vec3(radial.x,0.0,radial.y)*r*select(0.54+0.32*p.y,0.08,centre);
-    let launch=radial*u*select(0.24+0.52*p.x,0.09,centre);
+    let launch=radial*u*select(0.24+0.52*p.x,0.09,centre)+velocity.xz;
     // Reserve five percent of the affected hemisphere for the four
     // resolved drops per lane. Their area already shrinks with the strike,
     // so only the unresolved mist still needs the population coverage.

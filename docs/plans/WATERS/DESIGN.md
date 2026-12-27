@@ -259,6 +259,9 @@ because it blinks with the crest and leaves nothing behind.
 - `Mailbox::post_impact` takes the downward impulse for the waves and the kinetic energy lost to water in joules.
   Split a stream by the mass that lands during each tick. The two transport levels spread the same work around the
   cavity at their own spacing. `post_impulse` estimates work from a hemisphere of water when only momentum is known.
+  For a glancing strike, `post_oblique_impact` takes the lost horizontal momentum too. The ratio of horizontal
+  to total impulse splits the available launch speed between forward spray and lift. The foot of the crown
+  stays at the point of entry as the rim travels with the spray.
 - A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
   from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
   fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.

@@ -74,6 +74,8 @@ pub(super) struct Draw {
     prepared: Option<Prepared>,
     previous: Vec<Matrix>,
     recorded: Vec<Matrix>,
+    previous_tick: u64,
+    recorded_tick: u64,
     pane_order: Vec<u32>,
     opaque: OpticsBodies,
     visible_count: usize,
@@ -97,6 +99,8 @@ impl Draw {
             prepared: None,
             previous: Vec::new(),
             recorded: Vec::new(),
+            previous_tick: 0,
+            recorded_tick: 0,
             pane_order: Vec::new(),
             opaque,
             visible_count,
@@ -123,7 +127,10 @@ impl Draw {
         }
         if !prepared.stone.is_empty() {
             let index = u32::try_from(fleet.current.len()).expect("bounded float count");
-            pass.draw(prepared.stone.clone(), index..index + 1);
+            let end = u32::try_from(self.recorded.len()).expect("bounded float and stone count");
+            if end > index {
+                pass.draw(prepared.stone.clone(), index..end);
+            }
         }
     }
 
@@ -218,7 +225,7 @@ impl Draw {
         let bounds = [local_bounds(craft_vertices), local_bounds(float_vertices)];
         let (count, drop_enabled) = {
             let fleet = self.fleet.lock().expect("fleet");
-            (fleet.current.len(), fleet.stone.is_some())
+            (fleet.current.len(), fleet.stones.is_some())
         };
         if drop_enabled {
             stone_mesh(&mut vertices);
@@ -251,7 +258,7 @@ impl Draw {
         };
         #[cfg(target_arch = "wasm32")]
         let initialization = Vec::new();
-        let count = count + usize::from(drop_enabled);
+        let count = count + usize::from(drop_enabled) * super::stone::CAPACITY;
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("floating hull poses"),
             size: (size_of::<Instance>() * count) as u64,
@@ -402,10 +409,10 @@ impl SceneContribution for Draw {
                 instances.offer(mesh, affine_transform(model), 0b11);
             }
         }
-        if let Some(stone) = &rays.stone
-            && let Some(&model) = self.recorded.get(fleet.current.len())
-        {
-            instances.offer(stone, affine_transform(model), 0b11);
+        if let Some(stone) = &rays.stone {
+            for &model in self.recorded.iter().skip(fleet.current.len()) {
+                instances.offer(stone, affine_transform(model), 0b11);
+            }
         }
     }
 
@@ -466,6 +473,7 @@ impl SceneContribution for Draw {
         };
         let fleet = self.fleet.lock().expect("floating fleet");
         let alpha = f64::from(frame.time.alpha);
+        self.recorded_tick = fleet.tick;
         self.recorded.clear();
         self.recorded.extend(
             fleet
@@ -492,14 +500,22 @@ impl SceneContribution for Draw {
                 (placed_bounds(model, bounds), motion)
             })
             .collect::<Vec<_>>();
-        if let Some(stone) = &fleet.stone {
+        // A newly thrown stone can reuse an old bed slot. Never reproject
+        // the submerged stone onto the new one flying through the air.
+        let previous = |index: usize| {
+            self.previous.get(index).filter(|_| {
+                !frame.history_reset
+                    && (index < fleet.current.len()
+                        || fleet.stones.as_ref().is_some_and(|s| {
+                            s.items[index - fleet.current.len()].born <= self.previous_tick
+                        }))
+            })
+        };
+        for stone in fleet.stones.iter().flat_map(|s| &s.items) {
             let centre = stone.centre(alpha).as_vec3();
             let radius = stone.radii().as_vec3();
             let model = Mat4::from_translation(centre) * Mat4::from_scale(radius / stone_radius());
-            let motion = self
-                .previous
-                .get(self.recorded.len())
-                .filter(|_| !frame.history_reset)
+            let motion = previous(self.recorded.len())
                 .map(|before| Mat4::from_cols_array_2d(before) * model.inverse());
             placements.push((
                 ((centre - radius).to_array(), (centre + radius).to_array()),
@@ -544,7 +560,7 @@ impl SceneContribution for Draw {
             .iter()
             .enumerate()
             .map(|(index, &model)| {
-                let old = self.previous.get(index).filter(|_| !frame.history_reset);
+                let old = previous(index);
                 Instance {
                     model,
                     previous: old.copied().unwrap_or(model),
@@ -620,6 +636,7 @@ impl SceneContribution for Draw {
 
     fn submitted(&mut self, history_advanced: bool) {
         if history_advanced {
+            self.previous_tick = self.recorded_tick;
             std::mem::swap(&mut self.recorded, &mut self.previous);
             std::mem::swap(&mut self.casts, &mut self.cast);
         }

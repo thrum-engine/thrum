@@ -2,6 +2,32 @@ use super::{Cell, CellCarriage, Interaction, Patch, SampleSettings, Step, step_s
 use thrum_test_support::{record, records};
 
 #[test]
+fn the_spray_tag_transmits_bearing_and_partitions_the_same_momentum() {
+    use crate::interaction::{Limits, Mailbox};
+    let mailbox = Mailbox::new(Limits::default(), false);
+    let impulse = thrum_water_model::Impulse {
+        id: 0,
+        tick: 1,
+        place: [0.; 2],
+        vertical: 0.8,
+        radius: 0.04,
+    };
+    mailbox.post_oblique_impact(impulse, 2., [0., f64::NAN]);
+    mailbox.post_oblique_impact(impulse, 2., [0., -0.6]);
+    let hits = mailbox.pages.lock().unwrap();
+    let kicks = &hits.impulses[&1].impulses;
+    assert_eq!(kicks.len(), 1);
+    let (strength, encoded) = kicks[0].spray();
+    assert!((strength - 1.).abs() < 1e-6);
+    assert_eq!(kicks[0].work_j, 2.);
+    let tag = encoded + 192.;
+    let across = (tag.floor() - 192.) / 63.;
+    assert!((across - 0.6).abs() <= 0.5 / 63.);
+    assert_eq!(tag.fract(), 0.75);
+    assert_eq!(kicks[0].impulse.vertical, 0.8);
+}
+
+#[test]
 fn interaction_records_match_the_shader_layout() {
     let step = step_source(false);
     let ladder = step_source(true);

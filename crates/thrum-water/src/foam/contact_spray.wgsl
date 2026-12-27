@@ -113,7 +113,8 @@ fn emit_contact_spray(@builtin(workgroup_id) group: vec3<u32>,
         let i=source-HULL_LIMIT;
         let radius=opening;
         let key=noise_hash(foam_settings.release[i].xy);
-        let tag=192.0+key;
+        let salt=foam_settings.release[i].y;
+        let tag=192.0+select(key,-salt,salt<0.);
         let base=vec3(point.x,level-min(wake.x,0.0),point.y);
         foam_stocks.spray[slot]=SprayParcel(vec4(base,start),vec4(radius,kick,opacity,tag));
         return;

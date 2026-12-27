@@ -72,6 +72,7 @@ impl Bank {
                     continue;
                 };
                 let [x, z] = hit.place;
+                let (momentum, sweep) = kick.spray();
                 let phase = ((hit.tick.wrapping_mul(40503) ^ hit.id) & 65535) as f32 / 65536.;
                 next.push(
                     hit.tick,
@@ -79,9 +80,9 @@ impl Bank {
                         position_age: [x as f32, y as f32, z as f32, age(hit.tick)],
                         load: [
                             hit.radius as f32,
-                            hit.vertical as f32,
+                            momentum,
                             kick.work_j.min(f64::from(f32::MAX)) as f32,
-                            phase,
+                            if sweep > 0. { sweep } else { phase },
                         ],
                     },
                 );

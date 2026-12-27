@@ -9,7 +9,94 @@ const DENSITY: f64 = 2700.0;
 const MASS: f64 = 1250.0 / GRAVITY;
 const ENTRY_TIME: f64 = 1.0;
 const PEBBLE: DVec3 = DVec3::new(0.08, 0.016, 0.08);
+
+// The lake also draws a boat and eight floats. Keep their nine reflection
+// entries and give the remaining seven to stones, in stable instance order.
+const LANES: [f64; 7] = [0.0, 0.56, -0.56, 1.12, -1.12, 1.68, -1.68];
+pub(super) const CAPACITY: usize = LANES.len();
+
+pub(super) struct Strike {
+    pub(super) impulse: Impulse,
+    pub(super) work: f64,
+    pub(super) along: f64,
+}
+
+pub(super) struct Stones {
+    pub(super) items: Vec<Stone>,
+    held: [bool; 2],
+    level: f64,
+}
+
+impl Stones {
+    pub(super) fn new(level: f64) -> Self {
+        Self {
+            items: vec![Stone::launch(0, 0, level, false, 0)],
+            held: [false; 2],
+            level,
+        }
+    }
+
+    fn throw(&mut self, tick: u64, flat: bool) {
+        let n = self.items.len();
+        if n < CAPACITY {
+            self.items.push(Stone::launch(n, tick, self.level, flat, 0));
+        } else if let Some((i, old)) = self
+            .items
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, s)| s.settled)
+            .min_by_key(|(_, s)| s.born)
+        {
+            // Only reuse a resting slot. Its last query can still be in flight.
+            *old = Stone::launch(i, tick, self.level, flat, old.generation.wrapping_add(1));
+        }
+    }
+
+    pub(super) fn step(
+        &mut self,
+        tick: u64,
+        dt: f64,
+        buttons: [bool; 2],
+        answers: &[BodyAnswers],
+        mut fallback: impl FnMut([f64; 2]) -> (Surface, Option<f64>),
+    ) -> Vec<Strike> {
+        if tick == 0 {
+            self.items.clear();
+            self.throw(tick, buttons[1]);
+        } else {
+            for (i, down) in buttons.into_iter().enumerate() {
+                if down && !self.held[i] {
+                    self.throw(tick, i == 1);
+                }
+            }
+        }
+        self.held = buttons;
+        let mut hits = Vec::new();
+        for stone in &mut self.items {
+            stone.previous = stone.bottom;
+            stone.previous_x = stone.x;
+            if stone.settled || stone.born == tick {
+                continue;
+            }
+            if let Some(hit) = stone.advance(tick, dt, answers, &mut fallback) {
+                hits.push(hit);
+            }
+        }
+        hits
+    }
+
+    pub(super) fn requests(&self, tick: u64, dt: f64) -> impl Iterator<Item = BodyQuery> {
+        self.items
+            .iter()
+            .filter(|s| !s.settled)
+            .map(move |s| s.request(tick, dt))
+    }
+}
+
 pub(super) struct Stone {
+    id: u32,
+    pub(super) born: u64,
+    z: f64,
     x: f64,
     previous_x: f64,
     speed: f64,
@@ -18,24 +105,40 @@ pub(super) struct Stone {
     bottom: f64,
     downward: f64,
     under: bool,
-    held: bool,
+    settled: bool,
     generation: u32,
 }
 
 impl Stone {
-    pub(super) fn new(level: f64) -> Self {
-        let bottom = level + 0.5 * GRAVITY * ENTRY_TIME * ENTRY_TIME;
+    fn launch(slot: usize, born: u64, level: f64, flat: bool, generation: u32) -> Self {
+        let id = ID + u32::try_from(slot).expect("stone capacity");
+        // Adjacent throws have separate tracks along the bank.
+        let z = COLUMN[1] + LANES[slot];
+        let (x, bottom, speed, downward) = if flat {
+            // Release from the near bank, climbing slightly before the first strike.
+            (COLUMN[0] - 8.0, level + 0.48, 10.1, -1.65)
+        } else {
+            (
+                COLUMN[0],
+                level + 0.5 * GRAVITY * ENTRY_TIME * ENTRY_TIME,
+                0.0,
+                0.0,
+            )
+        };
         Self {
-            x: COLUMN[0],
-            previous_x: COLUMN[0],
-            speed: 0.0,
-            flat: false,
+            id,
+            born,
+            x,
+            z,
+            previous_x: x,
+            speed,
+            flat,
             previous: bottom,
             bottom,
-            downward: 0.0,
+            downward,
             under: false,
-            held: false,
-            generation: 0,
+            settled: false,
+            generation,
         }
     }
 
@@ -54,56 +157,36 @@ impl Stone {
     pub(super) fn centre(&self, alpha: f64) -> DVec3 {
         let y = (self.bottom - self.previous).mul_add(alpha, self.previous);
         let x = (self.x - self.previous_x).mul_add(alpha, self.previous_x);
-        DVec3::new(x, y + self.radii().y, COLUMN[1])
+        DVec3::new(x, y + self.radii().y, self.z)
     }
     #[expect(
         clippy::cast_possible_truncation,
         reason = "lake coordinates in the GPU query"
     )]
-    pub(super) fn request(&self, tick: u64) -> BodyQuery {
+    fn request(&self, tick: u64, dt: f64) -> BodyQuery {
         BodyQuery {
-            id: ID,
+            id: self.id,
             generation: self.generation,
             points: vec![QueryPoint {
-                position: [self.x as f32, COLUMN[1] as f32],
+                position: [(self.x + 2. * dt * self.speed) as f32, self.z as f32],
                 radius: if self.flat { PEBBLE.x as f32 } else { 0.22 },
                 use_tick: tick + 2,
             }],
         }
     }
-    pub(super) fn step(
+    fn advance(
         &mut self,
         tick: u64,
         dt: f64,
-        release: bool,
-        skip: bool,
         answers: &[BodyAnswers],
         fallback: impl FnOnce([f64; 2]) -> (Surface, Option<f64>),
-    ) -> Option<(Impulse, f64)> {
+    ) -> Option<Strike> {
+        self.x += dt * self.speed;
         let answer = answers
             .iter()
-            .find(|r| r.id == ID && r.generation == self.generation);
+            .find(|r| r.id == self.id && r.generation == self.generation);
         let (surface, bed) = super::sample_answer(answer, 0, self.centre(1.0))
-            .unwrap_or_else(|| fallback([self.x, COLUMN[1]]));
-        if tick == 0 || ((release || skip) && !self.held) {
-            let generation = self.generation.wrapping_add(1);
-            *self = Self::new(surface.sample.height);
-            if skip {
-                self.flat = true;
-                self.speed = 8.5;
-                self.x = COLUMN[0] - 4.8;
-                self.previous_x = self.x;
-                self.bottom = surface.sample.height + 0.32;
-                self.previous = self.bottom;
-            }
-            self.generation = generation;
-            self.held = release || skip;
-            return None;
-        }
-        self.held = release || skip;
-        self.previous = self.bottom;
-        self.previous_x = self.x;
-        self.x += dt * self.speed;
+            .unwrap_or_else(|| fallback([self.x, self.z]));
         let mass = if self.flat {
             4.0 * std::f64::consts::PI / 3.0 * PEBBLE.element_product() * DENSITY
         } else {
@@ -130,7 +213,17 @@ impl Stone {
             self.downward += GRAVITY * dt;
             let surface_y = surface.sample.height;
             if surface.wet && self.bottom <= surface_y + 1e-10 {
-                let speed = (self.downward + surface.sample.velocity[1]).max(0.0);
+                // Find the contact within the tick against the moving tangent
+                // plane. At throwing speed a whole tick can span two radii.
+                let approach = surface.sample.velocity[1]
+                    + surface.sample.slope[0] * (self.speed - surface.sample.velocity[0])
+                    - surface.sample.slope[1] * surface.sample.velocity[2];
+                let end = (self.downward + approach).max(0.);
+                let depth = (surface_y - self.bottom).max(0.);
+                let root = (end * end - 2. * GRAVITY * depth).max(0.).sqrt();
+                let remaining = ((end - root) / GRAVITY).clamp(0., dt);
+                let speed = end - remaining * GRAVITY;
+                let entry = self.x - remaining * self.speed;
                 // A flat, spinning stone can plane on the surface only while
                 // the incidence is shallow and dynamic lift exceeds weight.
                 let lift = 0.5
@@ -141,7 +234,7 @@ impl Stone {
                     * 0.18;
                 let bounce = speed < self.speed * 0.42 && lift > mass * GRAVITY && speed > 0.35;
                 self.under = !bounce;
-                self.bottom = surface_y;
+                self.bottom = surface_y - remaining * approach;
                 // A sinking stone keeps moving. Apply one impulse for
                 // entraining water, then carry that inertia underwater.
                 // The kinetic energy still in the joint motion cannot
@@ -155,25 +248,32 @@ impl Stone {
                 let work = 0.5
                     * (mass * (speed * speed + self.speed * self.speed - outgoing * outgoing)
                         - effective * normal * normal);
+                let along = mass * (self.speed - outgoing);
                 self.speed = outgoing;
-                self.downward = normal - surface.sample.velocity[1];
+                self.x = entry + remaining * outgoing;
+                self.downward = normal - approach;
+                let gravity = if bounce { GRAVITY } else { 0. };
+                self.bottom -= remaining * (self.downward + 0.5 * gravity * remaining);
+                self.downward += remaining * gravity;
                 self.generation = self.generation.wrapping_add(1);
-                return Some((
-                    Impulse {
-                        id: u64::from(self.generation),
-                        place: [self.x, COLUMN[1]],
+                return Some(Strike {
+                    impulse: Impulse {
+                        id: (u64::from(self.id) << 32) | u64::from(self.generation),
+                        place: [entry, self.z],
                         tick,
                         vertical: mass * (speed - normal),
                         radius: if self.flat { PEBBLE.x } else { 0.58 },
                     },
                     work,
-                ));
+                    along,
+                });
             }
         }
         if let Some(bed) = bed.filter(|h| self.bottom <= *h) {
             self.bottom = bed;
             self.downward = 0.0;
             self.speed = 0.0;
+            self.settled = true;
         }
         None
     }
@@ -182,6 +282,101 @@ impl Stone {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn still(_: [f64; 2]) -> (Surface, Option<f64>) {
+        (
+            Surface {
+                wet: true,
+                body: Some(0),
+                ..Surface::default()
+            },
+            Some(-2.0),
+        )
+    }
+
+    #[test]
+    fn rebound_positions_and_momentum_are_independent_of_tick_size() {
+        let flight = |hz: u32| {
+            let mut stones = Stones::new(0.);
+            (0..hz * 4)
+                .flat_map(|tick| {
+                    stones.step(
+                        u64::from(tick),
+                        1. / f64::from(hz),
+                        [false, true],
+                        &[],
+                        still,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let reference = flight(120);
+        let mass = 4. * std::f64::consts::PI / 3. * PEBBLE.element_product() * DENSITY;
+        assert!(reference.len() > 2);
+        for hz in [30, 60, 90] {
+            let hits = flight(hz);
+            assert_eq!(hits.len(), reference.len(), "{hz} Hz");
+            let mut momentum = mass * 10.1;
+            for (hit, expected) in hits.iter().zip(&reference) {
+                momentum -= hit.along;
+                assert!((hit.impulse.place[0] - expected.impulse.place[0]).abs() < 1e-8);
+                assert!((hit.impulse.vertical - expected.impulse.vertical).abs() < 1e-8);
+                assert!((hit.work - expected.work).abs() < 1e-8);
+            }
+            assert!(momentum.abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn skipping_during_the_drop_does_not_replace_it_or_repeat_while_held() {
+        let mut stones = Stones::new(0.0);
+        let dt = 1. / 60.;
+        let mut impacts = Vec::new();
+        for tick in 0..300 {
+            impacts.extend(stones.step(tick, dt, [false, tick >= 20], &[], still));
+            if tick == 30 {
+                let requests: Vec<_> = stones.requests(tick, dt).collect();
+                assert_eq!(requests.len(), 2);
+                assert_ne!(requests[0].id, requests[1].id);
+                let first = &stones.items[0];
+                assert_eq!(first.born, 0);
+                assert!((first.bottom - 0.375 * GRAVITY).abs() < 1e-8);
+                assert!(stones.items[1].x < first.x);
+            }
+        }
+        let heavy: Vec<_> = impacts
+            .iter()
+            .filter(|hit| hit.impulse.place == COLUMN)
+            .collect();
+        assert_eq!(heavy.len(), 1);
+        assert_eq!(heavy[0].impulse.tick, 60);
+        let ids = impacts
+            .iter()
+            .map(|hit| hit.impulse.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(ids.len(), impacts.len());
+        assert!(impacts.len() >= 4);
+        assert_eq!(stones.items.len(), 2);
+        assert!(stones.items.iter().all(|s| s.settled));
+        assert_eq!(stones.items[0].bottom, -2.);
+    }
+
+    #[test]
+    fn only_a_settled_slot_is_reused_and_its_old_answer_expires() {
+        let mut stones = Stones::new(0.);
+        for tick in 1..=12 {
+            stones.throw(tick, false);
+        }
+        assert_eq!(stones.items.len(), CAPACITY);
+        assert_eq!(stones.items[0].born, 0);
+        stones.items[1].settled = true;
+        let old = stones.items[1].generation;
+        stones.throw(14, true);
+        let new = &stones.items[1];
+        assert_eq!(new.born, 14);
+        assert_ne!(new.generation, old);
+        assert_eq!(stones.items[0].born, 0);
+    }
+
     #[test]
     fn one_momentum_transfer_per_entry_including_a_held_control() {
         let surface = |_| {
@@ -194,18 +389,23 @@ mod tests {
                 Some(-2.0),
             )
         };
-        let mut stone = Stone::new(0.0);
+        let mut stones = Stones::new(0.0);
         let mut hits = Vec::new();
         for tick in 0..400 {
-            if let Some(hit) = stone.step(
+            for hit in stones.step(
                 tick,
                 1.0 / 60.0,
-                (160..350).contains(&tick),
-                false,
+                [(160..350).contains(&tick), false],
                 &[],
                 surface,
             ) {
-                let (impact, work) = hit;
+                let stone = stones.items.last().expect("thrown");
+                let Strike {
+                    impulse: impact,
+                    work,
+                    along,
+                } = hit;
+                assert_eq!(along, 0.);
                 let entrained =
                     2. * std::f64::consts::PI * Stone::radius().powi(3) * WATER_DENSITY / 3.;
                 let moving = 0.5 * stone.downward.powi(2) * (MASS + entrained);
@@ -215,22 +415,29 @@ mod tests {
                 assert!((impact.vertical + MASS * stone.downward - 1250.).abs() < 1e-8);
                 hits.push(impact);
             }
-            assert!(stone.bottom >= -2.0);
+            assert!(stones.items.iter().all(|s| s.bottom >= -2.0));
         }
         assert_eq!(hits.len(), 2);
         for (hit, expected) in hits.iter().zip([60, 220]) {
             assert_eq!(hit.tick, expected);
             assert!(hit.vertical > 0.0);
         }
-        assert!((stone.bottom + 2.0).abs() < 1e-8);
+        assert_eq!(stones.items.len(), 2);
+        assert!(
+            stones
+                .items
+                .iter()
+                .all(|s| (s.bottom + 2.0).abs() < 1e-8 && s.settled)
+        );
+        assert_eq!(stones.requests(400, 1. / 60.).count(), 0);
     }
 
     #[test]
     fn a_shallow_throw_loses_speed_at_each_contact_and_finally_sinks() {
-        let mut stone = Stone::new(0.);
+        let mut stones = Stones::new(0.);
         let mut hits = Vec::new();
         for tick in 0..360 {
-            if let Some(hit) = stone.step(tick, 1. / 60., false, true, &[], |_| {
+            for hit in stones.step(tick, 1. / 60., [false, true], &[], |_| {
                 (
                     Surface {
                         wet: true,
@@ -239,7 +446,12 @@ mod tests {
                     Some(-1.),
                 )
             }) {
-                let (impact, work) = hit;
+                let Strike {
+                    impulse: impact,
+                    work,
+                    along,
+                } = hit;
+                assert!(along > 0.);
                 assert!(work.is_finite() && work > 0.0);
                 hits.push(impact);
             }
@@ -250,6 +462,6 @@ mod tests {
             assert!(pair[0].vertical > pair[1].vertical && pair[1].vertical > 0.);
             assert!(pair[0].tick + 1 < pair[1].tick);
         }
-        assert_eq!(stone.bottom, -1.);
+        assert_eq!(stones.items[0].bottom, -1.);
     }
 }

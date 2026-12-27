@@ -1,4 +1,4 @@
-use super::stone::Stone;
+use super::stone::Stones;
 use super::{Body, BodyStep, Hull, advance_fleet, draw::Draw, fallback};
 use crate::island::Wind;
 use glam::DVec3;
@@ -22,11 +22,11 @@ use thrum_water_model::{Bed, BodyKind, Map, Stage};
 mod crossing;
 
 pub(super) struct Fleet {
-    pub(super) stone: Option<Stone>,
+    pub(super) stones: Option<Stones>,
     pub(super) previous: Vec<Body>,
     pub(super) current: Vec<Body>,
     pub(super) craft_present: bool,
-    tick: u64,
+    pub(super) tick: u64,
     observe: Option<Box<dyn FnMut(BodyStep) + Send>>,
     #[cfg(target_arch = "wasm32")]
     reply_ages: std::collections::VecDeque<(u32, u64, u64)>,
@@ -389,7 +389,7 @@ fn build_scene(
         current: bodies,
         craft_present: true,
         tick: 0,
-        stone: demo.filter(|d| d.stone).map(|_| Stone::new(level)),
+        stones: demo.filter(|d| d.stone).map(|_| Stones::new(level)),
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),
@@ -625,13 +625,15 @@ fn build_scene(
             .iter()
             .map(|body| body.request(number, step))
             .collect::<Vec<_>>();
-        if let Some(stone) = &mut fleet.stone {
+        if let Some(stones) = &mut fleet.stones {
             let dt = step.as_secs_f64();
-            let impact = stone.step(
+            let impacts = stones.step(
                 number,
                 dt,
-                release_stone.load(Ordering::Relaxed),
-                skip_stone.load(Ordering::Relaxed),
+                [
+                    release_stone.load(Ordering::Relaxed),
+                    skip_stone.load(Ordering::Relaxed),
+                ],
                 &answers,
                 |p| {
                     if number > 0 {
@@ -646,12 +648,12 @@ fn build_scene(
                     )
                 },
             );
-            if let Some((hit, work)) = impact
-                && let Some(input) = &interaction
-            {
-                input.post_impact(hit, work);
+            if let Some(input) = &interaction {
+                for hit in impacts {
+                    input.post_oblique_impact(hit.impulse, hit.work, [hit.along, 0.]);
+                }
             }
-            requests.push(stone.request(number));
+            requests.extend(stones.requests(number, dt));
         }
         world_mailbox.post(endpoint, requests);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1018,7 +1020,7 @@ pub(crate) fn install_moored_craft(
         current: vec![initial],
         craft_present: true,
         tick: 0,
-        stone: None,
+        stones: None,
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),
@@ -1038,7 +1040,7 @@ pub(crate) fn install_mirror_craft(game: SkyGame, water: &Water) -> SkyGame {
         current: vec![initial],
         craft_present: true,
         tick: 0,
-        stone: None,
+        stones: None,
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),
@@ -1092,7 +1094,7 @@ pub(crate) fn install_channel_float(
         current: vec![initial],
         craft_present: false,
         tick: 0,
-        stone: None,
+        stones: None,
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),
@@ -1193,7 +1195,7 @@ impl YardFloat {
             current: vec![initial],
             craft_present: false,
             tick: 0,
-            stone: None,
+            stones: None,
             observe: None,
             #[cfg(target_arch = "wasm32")]
             reply_ages: std::collections::VecDeque::new(),
@@ -1245,7 +1247,7 @@ impl YardWalk {
                 current: Vec::from(feet),
                 craft_present: false,
                 tick: 0,
-                stone: None,
+                stones: None,
                 observe: None,
                 #[cfg(target_arch = "wasm32")]
                 reply_ages: std::collections::VecDeque::new(),
@@ -1300,7 +1302,7 @@ impl CraftAndFloats {
     ) -> (Self, Box<dyn thrum_render::contribution::SceneContribution>) {
         let count = bodies.len();
         let fleet = Arc::new(Mutex::new(Fleet {
-            stone: None,
+            stones: None,
             previous: bodies.clone(),
             current: bodies,
             craft_present: true,

@@ -95,6 +95,7 @@ struct Page {
 pub(crate) struct Kick {
     pub impulse: Impulse,
     couple: Option<[f32; 2]>,
+    horizontal: [f64; 2],
     pub work_j: f64,
 }
 
@@ -103,8 +104,35 @@ impl Kick {
         Self {
             impulse,
             couple: None,
+            horizontal: [0.; 2],
             work_j,
         }
+    }
+
+    /// The parcel tag has 64 free integer values above 192. Use the
+    /// integer for the share of the launch speed travelling across the
+    /// surface, and the fractional turn for its bearing. Zero leaves
+    /// the fraction free for the ordinary radial burst's random seed.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "spray inputs are bounded GPU data"
+    )]
+    pub(crate) fn spray(&self) -> (f32, f32) {
+        let [x, z] = self.horizontal;
+        let across = x.hypot(z);
+        let speed_impulse = across.hypot(self.impulse.vertical);
+        let tag = if across > 0. {
+            let code = (63. * across / speed_impulse).round();
+            let turn = (z.atan2(x) / std::f64::consts::TAU).rem_euclid(1.);
+            if code > 0. {
+                code + turn.min(1. - 1. / 65536.)
+            } else {
+                0.
+            }
+        } else {
+            0.
+        };
+        (speed_impulse.min(f64::from(f32::MAX)) as f32, tag as f32)
     }
 }
 
@@ -251,6 +279,28 @@ impl Mailbox {
     pub fn post_impact(&self, impulse: Impulse, work_j: f64) {
         if work_j.is_finite() && work_j >= 0.0 {
             self.post_kick(Kick::impact(impulse, work_j));
+        }
+    }
+
+    /// Post a strike with horizontal momentum transfer in world x/z
+    /// (newton seconds). The wave impulse remains normal to the surface.
+    /// Spray shares its launch energy between the crown and forward travel.
+    /// Include the loss of horizontal kinetic energy in `work_j` once.
+    /// Non-finite components and negative work reject the whole strike.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    pub fn post_oblique_impact(&self, impulse: Impulse, work_j: f64, horizontal: [f64; 2]) {
+        if work_j.is_finite()
+            && work_j >= 0.
+            && horizontal[0]
+                .hypot(horizontal[1])
+                .hypot(impulse.vertical)
+                .is_finite()
+        {
+            self.post_kick(Kick {
+                horizontal,
+                ..Kick::impact(impulse, work_j)
+            });
         }
     }
 

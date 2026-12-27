@@ -39,9 +39,15 @@ impl Impacts {
         for kick in &hits[..take] {
             let hit = kick.impulse;
             let [x, z] = hit.place.map(|v| v as f32);
+            let (momentum, sweep) = kick.spray();
             self.hits[self.len] = Strike {
-                shape: [x, z, hit.radius as f32, hit.vertical as f32],
-                salt: (hit.id & 65535) as f32,
+                shape: [x, z, hit.radius as f32, momentum],
+                // Negative values carry a directed launch in the salt lane.
+                salt: if sweep > 0. {
+                    -sweep
+                } else {
+                    (hit.id & 65535) as f32
+                },
                 work_j: kick.work_j.min(f64::from(f32::MAX)) as f32,
                 tick: hit.tick,
             };

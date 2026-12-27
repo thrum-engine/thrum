@@ -37,7 +37,7 @@ pub(crate) fn install_river_floats(
         current: initial.to_vec(),
         craft_present: false,
         tick: 0,
-        stone: None,
+        stones: None,
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),

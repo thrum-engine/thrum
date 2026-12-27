@@ -39,7 +39,13 @@ struct FloatingFragment {
     out.object_position = local.xyz;
     out.wet_line = input.hold_level;
     out.body = index;
-    out.normal = normalize((model * vec4(input.normal, 0.0)).xyz);
+    // Rigid poses can include a non-uniform scale for the flat skipping
+    // stones. Divide by the squared column lengths for the inverse transpose.
+    let x = input.model0.xyz;
+    let y = input.model1.xyz;
+    let z = input.model2.xyz;
+    let scale2 = vec3(dot(x, x), dot(y, y), dot(z, z));
+    out.normal = normalize(mat3x3(x, y, z) * (input.normal / max(scale2, vec3(1.e-12))));
     out.clip_delta = view.previous_view_proj * (previous * local) - out.current_clip;
     out.valid = input.valid;
     out.colour = input.colour;
