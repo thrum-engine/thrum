@@ -9,12 +9,7 @@ fn river_surface_motion(point: vec2<f32>, row: SurfaceRow) -> CascadeMotion {
     for (var e = 0u; e < chart.layers.w; e++) {
         let join = chart.joins[e];
         if join.z <= 1.0 { continue; }
-        let segment = chart.ends[e];
-        let delta = segment.zw - segment.xy;
-        let offset = point - segment.xy;
-        let distance = length(offset - delta * clamp(dot(offset, delta) / dot(delta, delta), 0.0, 1.0));
-        let spacing = map.origin_spacing_margin.z;
-        let blend = smoothstep(2.0 * spacing, max(6.0 * spacing, join.y), distance);
+        let blend = inland_blend(point, chart, e);
         if blend >= 1.0 { continue; }
         let id = u32(join.x);
         var current = vec2(0.0);

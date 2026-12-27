@@ -15,17 +15,7 @@ fn river_column_level(point: vec2<f32>, spacing: f32, row: SurfaceRow, slack: f3
     if !RUNUP_SURF && row.bed > -1e20 && height < 0.0 {
         let water_depth = max(0.0, row.level - row.bed);
         if water_depth < 2.0 {
-            let clearance = min(water_depth * 0.42, 0.14);
-            let max_drop = max(0.0, water_depth - clearance);
-            let knee = 0.5 * max_drop;
-            let d = -height;
-            if d > knee {
-                let excess = d - knee;
-                let room = max_drop - knee;
-                let clamped = -(knee + (excess * room) / (excess + room + 1e-5));
-                let shallow_w = 1.0 - smoothstep(1.2, 2.0, water_depth);
-                height = mix(height, clamped, shallow_w);
-            }
+            height = inland_trough(height, water_depth, inland_weight(point, row.body));
         }
     }
     return row.level + height;

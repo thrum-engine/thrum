@@ -11,6 +11,21 @@
     @location(14) exit_plane:vec4<f32>,
 }
 
+// Leave room above a shallow bed at the trough. At a tidal join both
+// sheets must agree on the full displacement, including horizontal drift.
+fn inland_trough(height: f32, depth: f32, weight: f32) -> f32 {
+    let room = 0.5 * (depth - min(depth * 0.42, 0.14));
+    let excess = -height - room;
+    if excess <= 0. { return height; }
+    let bounded = -(room + (excess * room) / (excess + room + 1e-5));
+    return mix(height, bounded, weight * (1. - smoothstep(1.2, 2., depth)));
+}
+
+fn inland_displacement(d: vec3f, depth: f32, weight: f32) -> vec3f {
+    let horizontal = mix(1., smoothstep(0.02, 0.35, depth), weight);
+    return vec3(d.x * horizontal, inland_trough(d.y, depth, weight), d.z * horizontal);
+}
+
 fn displaced_water_vertex(vertex: vec4<f32>, index: u32, track_history: bool) -> VertexOut {
     let sea=vertex.w==0.0;
     let body=u32(vertex.w);
