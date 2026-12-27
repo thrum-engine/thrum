@@ -5,6 +5,8 @@ use crate::{GRAVITY, Surface, WaterError};
 use std::f64::consts::PI;
 mod heave;
 use heave::Heave;
+mod hull;
+pub use hull::WaterHull;
 mod solid;
 pub use solid::TranslatingSolid;
 

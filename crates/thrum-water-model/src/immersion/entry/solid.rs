@@ -1,8 +1,8 @@
 //! Free translation of a small solid using a local moving plane. The same
 //! shell supplies contact support, dynamic pressure, buoyancy and wetting.
 use super::{
-    Crossing, EntryEnd, EntryLoad, EntryPoint, Flux, GRAVITY, Surface, Vector, WaterEntry,
-    WaterError, along, offset,
+    Crossing, EntryEnd, EntryLoad, EntryPoint, Flux, GRAVITY, Surface, WaterEntry, WaterError,
+    WaterHull, along, offset,
 };
 use std::sync::Arc;
 mod ellipsoid;
@@ -15,19 +15,14 @@ struct Key {
 
 /// A solid in free translation under gravity and water pressure. Orientation
 /// is fixed. Intended for small objects which see one flow and one local
-/// surface. For rotating or driven objects integrate [`crate::WaterLoad`]
+/// surface. For rotating or driven objects integrate [`crate::WaterHull::load`]
 /// instead. An optional horizontal bed arrests descent. Pressure can lift
 /// the body again after contact.
 #[derive(Debug)]
 pub struct TranslatingSolid {
-    faces: Vec<[Vector; 3]>,
-    mass: f64,
-    heave: super::Heave,
-    radius: f64,
+    hull: WaterHull,
     reactions: Vec<EntryLoad>,
     swept: [Flux; 2],
-    low: f64,
-    high: f64,
     stopped: bool,
     immersed: bool,
     frame: Vec<Key>,
@@ -70,46 +65,20 @@ impl TranslatingSolid {
         centre: [f64; 3],
         velocity: [f64; 3],
     ) -> Result<Self, WaterError> {
-        let vertices = faces.iter().flatten();
-        let finite = vertices
-            .clone()
-            .flatten()
-            .copied()
-            .chain(centre)
-            .chain(velocity)
-            .chain([mass])
-            .all(f64::is_finite);
-        let low = vertices.clone().map(|x| x[1]).fold(f64::INFINITY, f64::min);
-        let high = vertices.map(|x| x[1]).fold(f64::NEG_INFINITY, f64::max);
-        if !finite || mass <= 0. || high <= low || !(high - low).is_normal() {
-            return Err(WaterError::new(
-                "solid",
-                "invalid shell or initial conditions",
-            ));
+        if !centre.into_iter().chain(velocity).all(f64::is_finite) {
+            return Err(WaterError::new("solid", "invalid initial conditions"));
         }
         let point = EntryPoint {
             time: 0.,
             centre,
             velocity,
         };
-        let heave = super::Heave::for_shell(&faces, mass, low, high);
-        let area: f64 = faces
-            .iter()
-            .map(|&[a, b, c]| 0.5 * super::cross(offset(b, a), offset(c, a))[1].max(0.))
-            .sum();
-        let radius = (area / std::f64::consts::PI).sqrt();
-        if !radius.is_normal() {
-            return Err(WaterError::new("solid", "expected positive projected area"));
-        }
+        let hull = WaterHull::new(faces, mass)?;
+        let low = hull.low;
         Ok(Self {
-            faces,
-            mass,
-            heave,
-            radius,
+            hull,
             reactions: Vec::new(),
             swept: [Flux::default(); 2],
-            low,
-            high,
             stopped: false,
             immersed: false,
             frame: vec![Key { point, wet: low }],
@@ -125,7 +94,7 @@ impl TranslatingSolid {
     /// Can the submerged volume support the body in still water?
     #[must_use]
     pub fn can_float(&self) -> bool {
-        self.heave.area > 0.
+        self.hull.heave.area > 0.
     }
 
     /// The bed supports the body at the end of the last step. Keep
@@ -138,7 +107,7 @@ impl TranslatingSolid {
     /// Radius of a circle with this shell's projected horizontal area.
     #[must_use]
     pub fn radius(&self) -> f64 {
-        self.radius
+        self.hull.radius()
     }
 
     /// Volume swept by the continuing motion in this step. Fast entries
@@ -240,7 +209,7 @@ impl TranslatingSolid {
         let [sx, sz] = sample.slope;
         let mut bottom = f64::INFINITY;
         let mut top = f64::NEG_INFINITY;
-        for &[x, y, z] in self.faces.iter().flatten() {
+        for &[x, y, z] in self.hull.faces.iter().flatten() {
             let h = y - sx * x - sz * z;
             bottom = bottom.min(h);
             top = top.max(h);
@@ -248,10 +217,10 @@ impl TranslatingSolid {
         self.reactions.clear();
         self.swept = [Flux::default(); 2];
         let scene = Crossing {
-            faces: &self.faces,
+            faces: &self.hull.faces,
             water,
-            mass: self.mass,
-            heave: self.heave,
+            mass: self.hull.mass,
+            heave: self.hull.heave,
             first: EntryPoint {
                 centre: [at[0], 0., at[1]],
                 ..start.point
@@ -260,9 +229,9 @@ impl TranslatingSolid {
         let mut step = Step {
             scene,
             dt,
-            span: self.high - self.low,
-            floor: bed.map_or(f64::NEG_INFINITY, |y| y - self.low),
-            high: self.high,
+            span: self.hull.high - self.hull.low,
+            floor: bed.map_or(f64::NEG_INFINITY, |y| y - self.hull.low),
+            high: self.hull.high,
             state: start,
             frame: &mut self.frame,
             top,

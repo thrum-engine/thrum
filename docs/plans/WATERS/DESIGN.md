@@ -264,6 +264,14 @@ uses the net momentum direction and receives half the relative loss once. A Gaus
 estimate from the other half, even with constructive interference. These are isolated deep-water estimates.
 This model does not resolve the submerged flow or carry horizontal momentum away as a bulk current.
 
+For a small rigid body integrated elsewhere, prepare a `WaterHull` from its outward triangles relative
+to the centre of mass and its mass in kg. At each step pass the three rotated unit axes, angular and
+linear velocity, mass centre and local sample to `load`. Apply its force at the mass centre and its
+torque in world axes. The rigid-body solver still owns gravity, inertia and solid contacts. The
+free-heave approximation below acts through the mass centre. The changing pose changes pressure on
+every face and the lever arm of each force. Large hulls spanning different waves need several local
+samples and `WaterLoad::add_face`.
+
 For a small free object with fixed attitude, `TranslatingSolid` joins those steps. Supply a closed shell in
 world axes relative to its centre or use `ellipsoid` with three half-axes. Advance it against a local `Surface`
 at the tick endpoint and an optional horizontal bed. The bed cuts the pressure history short on a shallow

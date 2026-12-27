@@ -5,7 +5,7 @@ use displacement::Flux;
 pub use displacement::SweptVolume;
 mod entry;
 use crate::{GRAVITY, Surface, WATER_DENSITY};
-pub use entry::{EntryEnd, EntryLoad, EntryPoint, TranslatingSolid, WaterEntry};
+pub use entry::{EntryEnd, EntryLoad, EntryPoint, TranslatingSolid, WaterEntry, WaterHull};
 use std::array::from_fn;
 
 type Vector = [f64; 3];

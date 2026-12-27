@@ -30,6 +30,47 @@ fn pool() -> Surface {
     }
 }
 
+// Dimensions and mass from SPHERIC Test 12 (free floating box),
+// https://www.spheric-sph.org/tests/test-12 . This checks the analytic
+// hydrostatic limit, not the measured response to the flap wavemaker.
+#[test]
+fn a_free_hull_has_the_expected_draft_and_righting_moment() {
+    let width: f64 = 0.1;
+    let length = 0.29;
+    let height = 0.05;
+    let mass = 0.986;
+    let faces = shell([width / 2., height / 2., length / 2.], 0.);
+    let hull = WaterHull::new(faces, mass).unwrap();
+    let draft = mass / (crate::WATER_DENSITY * width * length);
+    let gm = width.powi(2) / (12. * draft) - (height - draft) / 2.;
+    assert!((draft - 0.034).abs() < 1e-12);
+    let water = Surface {
+        wet: true,
+        ..Surface::default()
+    };
+    let motion = BodyMotion {
+        centre: [45.1, height / 2. - draft, 32.4],
+        ..BodyMotion::default()
+    };
+    for angle in [-0.0001_f64, 0., 0.0001] {
+        let (s, c) = angle.sin_cos();
+        let load = hull.load(
+            motion,
+            [[c, s, 0.], [-s, c, 0.], [0., 0., 1.]],
+            [45.1, 32.4],
+            &water,
+        );
+        assert!((load.force[1] - mass * GRAVITY).abs() < 1e-7);
+        let predicted = -mass * GRAVITY * gm * angle;
+        assert!(
+            (load.torque[2] - predicted).abs() < 1e-10,
+            "{:?} vs {predicted}",
+            load.torque
+        );
+        assert!(load.displacements(1. / 60.).next().is_none());
+    }
+}
+
 #[test]
 fn the_same_shell_admits_air_according_to_wetting_motion_and_clearance() {
     let faces = shell([0.03; 3], 0.);
