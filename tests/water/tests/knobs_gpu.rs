@@ -193,6 +193,75 @@ fn display_cadence_preserves_all_body_answers(gpu: &thrum_test_support::Gpu) {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn gale_chop_reaches_the_height_sampled_at_a_floating_hull() {
+    use std::time::Duration;
+    use support::optics::{Rig, camera, sun, water_with_spectrum};
+    use thrum_app::sky::StillWorld;
+    use thrum_render::{extract::SourceTick, runtime::FrameWorld, synthetic::DisplayOverlay};
+    use thrum_water::query::{BodyQuery, QueryLimits, QueryPoint};
+
+    let Some(gpu) = thrum_test_support::gpu("Gale hull waterline", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    let forcing = water_scene::island::Wind::Gale.forcing();
+    let spectrum = thrum_sea_model::Spectrum::build(&forcing).expect("Gale spectrum");
+    let mut profile = water_scene::profile(&spectrum);
+    profile.smallest_force_wavelength_m = Some(0.30);
+    profile.query = Some(QueryLimits { points: 1, max_age: 4 });
+    let water = water_with_spectrum(None, profile, spectrum).with_crest_wind([19., 0.]);
+    let mailbox = water.query_mailbox().expect("query mailbox");
+    // Where the first buoy rides a crest four seconds into the beam sea.
+    let [x, z] = [155.112_87, 35.678_364];
+    let view = camera([x, 5., z - 0.000_01], [x, 0., z], 0.5, 1. / 1024.)
+        .with_temporal_inputs(true)
+        .with_display_overlay(DisplayOverlay::TemporalInputs);
+    let inverse = glam::Mat4::from_cols_array_2d(&view.view_proj_columns()).inverse();
+    let [width, height] = [97, 111];
+    let mut rig = Rig::with_extent(&gpu, &view, sun(60., 0.), &[], None, [width, height]);
+    let step = Duration::from_secs_f64(1.0 / 60.0);
+    *rig.host.world_mut() = StillWorld::with_tick_duration(step).expect("60 Hz clock");
+    rig.host.set_scene_contribution(Box::new(water)).expect("prepare Gale water");
+    rig.host.set_timing_requested(false);
+    rig.frame_at(Duration::ZERO);
+    let world = rig.host.world().source();
+    let mut count = 0;
+    let mut square = 0.;
+    let mut worst = 0_f64;
+    for tick in (180_u32..=270).step_by(5) {
+        // Give the query the field of the preceding tick, as in play.
+        rig.frame_at(step * tick);
+        let endpoint = SourceTick { tick: u64::from(tick) + 1, ..world };
+        mailbox.post_floating(endpoint, vec![BodyQuery {
+            id: 1,
+            generation: 1,
+            points: vec![QueryPoint { position: [x, z], radius: 0.128, use_tick: u64::from(tick) }],
+        }]);
+        let frame = rig.frame_at(step * (tick + 1));
+        assert_eq!(frame.tick, endpoint.tick);
+        assert!(frame.presentation_alpha.abs() < 1e-5);
+        let depth = rig.submitted_depth()[((height / 2) * width + width / 2) as usize];
+        assert!(depth > 0., "missing sea at tick {tick}");
+        let hit = inverse.project_point3(glam::vec3(0., 0., depth));
+        rig.host.ask_tick_stage().expect("submit query cut");
+        rig.device.poll(wgpu::PollType::wait_indefinitely()).expect("query completion");
+        let next = SourceTick { tick: endpoint.tick + 1, ..endpoint };
+        let body = mailbox.drain(next, step).pop().expect("buoy");
+        let answer = &body.points[0];
+        assert!(!body.held && answer.surface.wet);
+        assert_eq!(answer.point.use_tick, u64::from(tick));
+        let difference = f64::from(hit.y) - answer.surface.sample.height;
+        count += 1;
+        square += difference * difference;
+        worst = worst.max(difference.abs());
+    }
+    // A disc average from the previous tick differs slightly from the
+    // drawn centre. Keep the error below the buoy's 10 cm lower skirt.
+    let rms = (square / f64::from(count)).sqrt();
+    assert!(rms < 0.04 && worst < 0.08, "hull waterline rms {rms}, peak {worst}");
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn gale_body_answers_match_checkpoint() {
     use serde_json::json;
     use std::time::Duration;

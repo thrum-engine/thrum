@@ -100,10 +100,10 @@ fn transported_height(motion: CascadeMotion, band: u32, slack: f32) -> f32 {
 }
 
 fn field_at(point: vec2<f32>, spacing: f32, row: SurfaceRow) -> Field {
-    return field_at_with_long(point, spacing, row, true);
+    return field_at_with_long(point, spacing, row, true).waves;
 }
 
-fn field_at_with_long(point: vec2<f32>, spacing: f32, row: SurfaceRow, include_long: bool) -> Field {
+fn field_at_with_long(point: vec2<f32>, spacing: f32, row: SurfaceRow, include_long: bool) -> SurfaceField {
     var f = Field(vec4(0.0), vec4(0.0), vec4(0.0));
     if include_long && row.gains.x > 0.0 {
         f = add_field(f, long_at(point, spacing), row.gains.x);

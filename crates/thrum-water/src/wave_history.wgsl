@@ -39,13 +39,19 @@ fn accepted_long_displacement(point: vec2<f32>, spacing: f32) -> vec3<f32> {
     return mix(a, accepted_long_level(point, min(low + 1u, maximum)), blend) * fade;
 }
 
-fn accepted_displacement(point: vec2<f32>, spacing: f32, row: SurfaceRow, short_only: bool) -> vec3<f32> {
+fn accepted_displacement(point: vec2<f32>, spacing: f32, row: SurfaceRow, short_only: bool) -> vec4<f32> {
     let parameters = accepted_wave.parameters;
-    let motion = cascade_motion(point, row.current, row.track, parameters.carriage.w, parameters.carriage.y);
+    var motion = cascade_motion(point, row.current, row.track, parameters.carriage.w, parameters.carriage.y);
     var displacement = vec3(0.0);
     if !short_only && row.gains.x > 0.0 {
         displacement = row.gains.x * accepted_long_displacement(point, spacing);
     }
+    var follow = 0.;
+    if !SURF_CACHE_ENABLED {
+        follow = crest_contact(point + displacement.xz, water.crest_before).x;
+    }
+    motion.departure += follow * displacement.xz;
+    motion.second += follow * displacement.xz;
     for (var band = 0u; band < 3u; band++) {
         let length = parameters.lengths[band];
         let gain = row.gains[band + 1u] * (1.0 - smoothstep(length / 128.0, length / 32.0, spacing));
@@ -54,8 +60,8 @@ fn accepted_displacement(point: vec2<f32>, spacing: f32, row: SurfaceRow, short_
             if motion.blend < 1.0 {
                 sample = mix(accepted_band(motion.second, band), sample, motion.blend);
             }
-            displacement += gain * sample;
+            displacement += gain * sample * vec3(1.-follow, 1., 1.-follow);
         }
     }
-    return displacement;
+    return vec4(displacement, follow);
 }

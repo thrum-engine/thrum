@@ -1,3 +1,9 @@
+    // The geometry already located the short waves for this hull. Carry
+    // that position through the footprint and the reflected highlights.
+    let hull = select(input.exit_plane.xyz, vec3(0.), SURF_CACHE_ENABLED);
+    var chop = motion;
+    chop.departure += hull.xy;
+    chop.second += hull.xy;
     var departure_dx: vec2<f32>;
     var departure_dy: vec2<f32>;
     var second_dx: vec2<f32>;
@@ -17,10 +23,10 @@
             second_dy = my.second - motion.second;
         }
     } else {
-        departure_dx = dpdx(motion.departure);
-        departure_dy = dpdy(motion.departure);
-        second_dx = dpdx(motion.second);
-        second_dy = dpdy(motion.second);
+        departure_dx = dpdx(chop.departure);
+        departure_dy = dpdy(chop.departure);
+        second_dx = dpdx(chop.second);
+        second_dy = dpdy(chop.second);
     }
     if !row.owned || inside_hull(input.world) { discard; }
     let surf_normal = input.surf_normal_variance.xyz;
@@ -85,6 +91,8 @@
         covariance+=row.gains.x*row.gains.x*(long_second-fade*fade*vec3(long_mean.x*long_mean.x,long_mean.x*long_mean.y,long_mean.y*long_mean.y));
         differential+=row.gains.x*fade*long_differential;
     }
+    let stretch = hull.z * mat2x2(vec2(differential.x - 1., differential.y),
+        vec2(differential.y, differential.z - 1.));
     // Plane gather only. At normal incidence the transmitted direction
     // turns by (1 - 1/1.333) times the facet slope. Project the angular
     // variance to the bed and filter its displacement by each band's
@@ -98,9 +106,9 @@
     // At the lowest Surface detail setting this band stays entirely
     // in the covariance, with no change to total slope energy.
     if !(PLUNGING_SURF && use_sheet_normal) && tail>0.0 && water.overlay.w>=3u {
-        var fine=fine_slopes(motion.departure,departure_dx,departure_dy,tail);
+        var fine=fine_slopes(chop.departure,departure_dx,departure_dy,tail);
         if motion.blend<1.0 {
-            let other=fine_slopes(motion.second,second_dx,second_dy,tail);
+            let other=fine_slopes(chop.second,second_dx,second_dy,tail);
             let f=motion.blend;
             fine.slope=mix(other.slope,fine.slope,f);
             fine.resolved=other.resolved*(1.0-f)*(1.0-f)+fine.resolved*f*f;
@@ -120,10 +128,10 @@
         let gain=row.gains[band+1u];
         if gain<=0.0 { lower_k=upper_k; continue; }
         let layer=i32(band*5u);
-        let first=filtered_layer(cascades,periodic,motion.departure/scale,departure_dx/scale,departure_dy/scale,layer);
+        let first=filtered_layer(cascades,periodic,chop.departure/scale,departure_dx/scale,departure_dy/scale,layer);
         var m=resolved_wind(first,band,departure_dx,departure_dy,scale);
         if motion.blend < 1.0 {
-            let other = filtered_layer(cascades,periodic,motion.second/scale,second_dx/scale,second_dy/scale,layer);
+            let other = filtered_layer(cascades,periodic,chop.second/scale,second_dx/scale,second_dy/scale,layer);
             let ambient=resolved_wind(other,band,second_dx,second_dy,scale);
             m = FilteredLayer(mix(ambient.slope,m.slope,motion.blend),
                 mix(ambient.second,m.second,motion.blend),mix(ambient.differential,m.differential,motion.blend));
@@ -134,7 +142,7 @@
         let mean = resolved_share * m.slope;
         decorrelated+=gain*mean*(1.-exp(-.5*refraction_variance*lower_k*upper_k));
         lower_k=upper_k;
-        slope += gain * mean;
+        slope += gain * (mean + stretch * mean);
         covariance += gain * gain * (m.second - vec3(mean.x * mean.x, mean.x * mean.y, mean.y * mean.y));
-        differential+=gain*m.differential;
+        differential += (1. - hull.z) * gain * m.differential;
     }

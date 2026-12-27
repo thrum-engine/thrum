@@ -1,6 +1,6 @@
     let row=surface_vertex(rest,body);
-    var f: Field;
-    var before = vec3(0.0);
+    var node: SurfaceField;
+    var prior = vec4(0.);
     let has_history = track_history && water.level_dt_reset.z == 0.0;
     var surf_weight = 0.0;
     var tangent_x = vec3(1.0, 0.0, 0.0);
@@ -29,18 +29,25 @@
         let blend = select(0.5, max(fraction.x, fraction.y), SURF_CACHE_ENABLED);
         let ap = surface_vertex(p, body);
         let a = field_at_with_long(p, spacing, ap, !use_surf);
-        f = a;
-        if has_history { before = accepted_displacement(p, spacing, ap, use_surf); }
+        node = a;
+        if has_history { prior = accepted_displacement(p, spacing, ap, use_surf); }
         if blend > 0.0 && any(q != p) {
             let bp = surface_vertex(q, body);
             let b = field_at_with_long(q, spacing, bp, !use_surf);
-            f = add_field(add_field(Field(vec4(0.0), vec4(0.0), vec4(0.0)), a, 1.0 - blend), b, blend);
-            if has_history { before = mix(before, accepted_displacement(q, spacing, bp, use_surf), blend); }
+            node.waves = add_field(add_field(Field(), a.waves, 1.0 - blend), b.waves, blend);
+            node.contact = mix(a.contact, b.contact, blend);
+            node.shift = mix(a.shift, b.shift, blend);
+            if has_history { prior = mix(prior, accepted_displacement(q, spacing, bp, use_surf), blend); }
         }
     } else {
-        f = field_at_with_long(rest, vertex.z, row, !use_surf);
-        if has_history { before = accepted_displacement(rest, vertex.z, row, use_surf); }
+        node = field_at_with_long(rest, vertex.z, row, !use_surf);
+        if has_history { prior = accepted_displacement(rest, vertex.z, row, use_surf); }
     }
+    var f = node.waves;
+    var before = prior.xyz;
+    // The overturning profile and free-wave contact are exclusive.
+    // Pass the wind coordinates in the unused section-plane lanes.
+    if !SURF_CACHE_ENABLED { sheet_plane = vec4(node.shift, node.contact.x, 0.); }
     if use_surf {
         surf_weight = 1.0;
         let short = surf_short_weights(index, PLUNGING_SURF);
@@ -112,7 +119,7 @@
     }
     let basin = is_basin(body);
     if !SURF_CACHE_ENABLED && water.crest_now.anchor_gain.w > 0.0 {
-        let near = crest_contact(world.xz, water.crest_now);
+        let near = node.contact;
         let contact = near.x;
         let support = crest_support(rest, row.level - row.bed, row.gains.x, water.crest_now, contact);
         let ridge = ridge_at(world.xz, water.crest_now, support);
@@ -129,7 +136,7 @@
         // The hulls move between accepted frames, and so does the band the
         // lift keeps clear round them. Recreate the prior position using the
         // hulls, wake and water level of that frame.
-        let contact = crest_contact(old_world.xz, water.crest_before).x;
+        let contact = prior.w;
         let support = crest_support(rest, row.previous_level - row.bed, row.gains.x, water.crest_before, contact);
         let ridge = ridge_at(old_world.xz, water.crest_before, support);
         let height = old_world.y - row.previous_level - previous_wake_height;

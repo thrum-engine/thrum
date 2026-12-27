@@ -290,6 +290,9 @@ because it blinks with the crest and leaves nothing behind.
   This is a visual approximation. It fades out around floating bodies so the hull meets the water it samples.
   The pressure footprints locate the hulls. Without interaction waves, `QueryMailbox::post_floating` uses each
   body's buoyancy stations for that tick. Ordinary measurements leave the shape of the water alone.
+  At a hull the short waves use the column already displaced by the long wave, as they do in the query.
+  Their own sideways drift returns gradually outside the hull. The accepted frame keeps its own hulls
+  for motion vectors, and the same short-wave coordinates feed the surface normals.
 - The whitecap film and submerged bubbles travel on the same displaced surface. As the clusters thin, blend their
   occupied area before computing the local air density. Blending the two separately brightens the transition.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.

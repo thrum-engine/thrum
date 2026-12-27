@@ -918,6 +918,7 @@ water-scene::it	held_frames_gpu::gale_wet_provider_yard	ignored:workspace, long:
 water-scene::it	inland_floating_gpu::lake_remains_sheltered_in_the_gale_and_settles_in_calm	workspace
 water-scene::it	inland_floating_gpu::query_current_carries_a_float_and_the_dry_bank_stops_it	workspace
 water-scene::it	knobs_gpu::gale_body_answers_match_checkpoint	workspace
+water-scene::it	knobs_gpu::gale_chop_reaches_the_height_sampled_at_a_floating_hull	workspace
 water-scene::it	knobs_gpu::preset_change_keeps_query_answers_and_wake	workspace
 water-scene::it	lens_admission_gpu::rain_on_lake_skips_and_splits	workspace
 water-scene::it	lens_admission_gpu::river_skips_and_splits	workspace

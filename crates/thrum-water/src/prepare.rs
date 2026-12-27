@@ -2027,14 +2027,14 @@ fn shader_source(
                     + include_str!("surface_cascades.wgsl")
                     + rain_geometry
                     + if flow { include_str!("flow/geometry.wgsl") } else { "" }
-                    + "    return f;\n}\n"
+                    + "    return SurfaceField(f, contact, shift);\n}\n"
             } else {
                 include_str!("surface/still.wgsl").into()
             }
             + if waves && track_history {
                 include_str!("wave_history.wgsl")
             } else {
-                "fn accepted_displacement(_point: vec2<f32>, _spacing: f32, _row: SurfaceRow, _short_only: bool) -> vec3<f32> { return vec3(0.0); }"
+                "fn accepted_displacement(_point: vec2<f32>, _spacing: f32, _row: SurfaceRow, _short_only: bool) -> vec4<f32> { return vec4(0.0); }"
             }
             + include_str!("surface_vertex.wgsl")
             + if has_rivers { "    body: u32,\n" } else { "" }
