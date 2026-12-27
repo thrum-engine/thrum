@@ -79,6 +79,12 @@
                         // Their phase difference is -2i sin(k_parallel sigma).
                         projected = (2.0 * strength * sin(q.x)) * vec2(rotation.y, -rotation.x);
                     }
+                    if source.spread < 0.0 {
+                        // At the instant of contact only potential jumps.
+                        // Height accumulates over the time since contact.
+                        radiation += 2. * aged_half(projected, source.age, travel, omega, dispersion);
+                        continue;
+                    }
                     if step.ticks > 1.0 && source.age != age {
                         if age >= 0.0 {
                             radiation += project_kick(index, impulse, age, travel, omega, dispersion);
@@ -138,7 +144,7 @@ fn blend_depth(@builtin(global_invocation_id) invocation: vec3<u32>) {
         border = min(loss.x, loss.y);
     }
     let shore = select(1.0, cell.blend * cell.blend, cell.low == REST_DEPTH);
-    let decay = pow(border * shore * 0.997, step.ticks) * exp(-cell.shore_loss * step.seconds);
+    let decay = pow(border * shore * OPEN_WATER_RETENTION, step.ticks) * exp(-cell.shore_loss * step.seconds);
     var weight = 0.0;
     if cell.low == step.depth_index {
         weight += 1.0 - cell.blend;

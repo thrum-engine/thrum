@@ -98,6 +98,17 @@ struct Page {
     refused_bodies: u64,
 }
 
+/// How an object transfers momentum at its contact with the surface.
+#[derive(Clone, Copy, Debug)]
+pub enum Collision {
+    /// Lost horizontal momentum in world x/z, in newton seconds.
+    /// Use zero for a vertical strike that does not entrain a cavity.
+    Oblique([f64; 2]),
+    /// Vertical entry with room for an air cavity. The solid radius
+    /// in metres can differ from the width of the pressure footprint.
+    Sphere(f64),
+}
+
 // Both lobes of an entry are one source for capacity, regional
 // admission and projection. A rejected source cannot leave a lone lobe.
 #[derive(Clone, Copy)]
@@ -106,6 +117,8 @@ pub(crate) struct Kick {
     couple: Option<[f32; 2]>,
     horizontal: [f64; 2],
     pub(crate) cavity: f32,
+    // Fraction of the tick after a resolved contact. None integrates a whole tick.
+    pub(crate) remaining: Option<f32>,
     pub work_j: f64,
 }
 
@@ -116,6 +129,7 @@ impl Kick {
             couple: None,
             horizontal: [0.; 2],
             cavity: 0.,
+            remaining: None,
             work_j,
         }
     }
@@ -312,23 +326,8 @@ impl Mailbox {
     /// Nonpositive or nonfinite radii and invalid work reject the entry.
     /// # Panics
     /// Panics if another thread poisoned the mailbox.
-    #[expect(clippy::cast_possible_truncation, reason = "the spray uses GPU metres")]
     pub fn post_sphere_entry(&self, impulse: Impulse, work_j: f64, radius: f64) {
-        if radius.is_finite() && radius > 0. && work_j.is_finite() && work_j >= 0. {
-            // Reserve the directed tag below -64 for a cavity. A positive
-            // kick here is down into the surface, just as for post_impact.
-            let mut kick = Kick::impact(impulse, work_j);
-            if impulse.vertical > 0. && work_j > 0. {
-                // Use at most a hemisphere of the entrained mass J²/(2E).
-                // Bound the represented opening so the leading drop lands
-                // within the two-second lifetime even at the speed limit.
-                let mass = 0.5 * impulse.vertical / work_j * impulse.vertical;
-                let opening =
-                    (3. * mass / (std::f64::consts::TAU * thrum_water_model::WATER_DENSITY)).cbrt();
-                kick.cavity = radius.min(opening).min(impulse.radius).min(1.8) as f32;
-            }
-            self.post_kick(kick);
-        }
+        self.collide(Kick::impact(impulse, work_j), Collision::Sphere(radius));
     }
 
     /// Post a strike with horizontal momentum transfer in world x/z
@@ -339,18 +338,58 @@ impl Mailbox {
     /// # Panics
     /// Panics if another thread poisoned the mailbox.
     pub fn post_oblique_impact(&self, impulse: Impulse, work_j: f64, horizontal: [f64; 2]) {
-        if work_j.is_finite()
-            && work_j >= 0.
-            && horizontal[0]
-                .hypot(horizontal[1])
-                .hypot(impulse.vertical)
-                .is_finite()
-        {
-            self.post_kick(Kick {
-                horizontal,
-                ..Kick::impact(impulse, work_j)
-            });
+        self.collide(
+            Kick::impact(impulse, work_j),
+            Collision::Oblique(horizontal),
+        );
+    }
+
+    /// Post a collision at a known instant within the named tick.
+    /// `fraction` runs from 0 at the previous endpoint to 1 at this one.
+    /// The waves, jet and spray take their age from that instant. Include
+    /// all kinetic energy lost to water in `work_j`, in joules. Invalid
+    /// fractions, negative work and non-finite contacts are ignored.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a fraction of one tick on the GPU"
+    )]
+    pub fn post_collision(&self, impulse: Impulse, work_j: f64, fraction: f64, kind: Collision) {
+        if (0.0..=1.0).contains(&fraction) {
+            let mut kick = Kick::impact(impulse, work_j);
+            kick.remaining = Some((1. - fraction) as f32);
+            self.collide(kick, kind);
         }
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "the spray uses GPU metres")]
+    fn collide(&self, mut kick: Kick, kind: Collision) {
+        let Kick {
+            impulse, work_j, ..
+        } = kick;
+        if !work_j.is_finite() || work_j < 0. {
+            return;
+        }
+        match kind {
+            Collision::Oblique([x, z]) if x.hypot(z).hypot(impulse.vertical).is_finite() => {
+                kick.horizontal = [x, z];
+            }
+            Collision::Sphere(radius) if radius.is_finite() && radius > 0. => {
+                if impulse.vertical > 0. && work_j > 0. {
+                    // Use at most a hemisphere of the entrained mass J²/(2E).
+                    // Bound the represented opening so the leading drop lands
+                    // within the two-second lifetime even at the speed limit.
+                    let mass = 0.5 * impulse.vertical / work_j * impulse.vertical;
+                    let opening = (3. * mass
+                        / (std::f64::consts::TAU * thrum_water_model::WATER_DENSITY))
+                        .cbrt();
+                    kick.cavity = radius.min(opening).min(impulse.radius).min(1.8) as f32;
+                }
+            }
+            _ => return,
+        }
+        self.post_kick(kick);
     }
 
     fn post_kick(&self, kick: Kick) {

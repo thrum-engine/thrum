@@ -8,6 +8,7 @@ use thrum_water_model::{GRAVITY, Impulse, WATER_DENSITY};
 #[derive(Clone, Copy)]
 struct Jet {
     entry: Impulse,
+    remaining: f64,
     radius: f64,
     first: f64,
     span: f64,
@@ -49,6 +50,7 @@ impl Jet {
             wet * WATER_DENSITY * 4. * PI / 3. * (0.107 * r).powi(2) * (0.145 * r) * (1.066 * head);
         Some(Self {
             entry,
+            remaining: f64::from(kick.remaining.unwrap_or_default()),
             radius: r,
             first: delay + emission,
             span: flight - emission,
@@ -78,7 +80,7 @@ impl Jet {
         reason = "only the two-second flight is converted"
     )]
     fn age(&self, tick: u64, dt: f64) -> f64 {
-        tick.saturating_sub(self.entry.tick) as f64 * dt
+        (tick.saturating_sub(self.entry.tick) as f64 + self.remaining) * dt
     }
 
     fn landing(&self, tick: u64, dt: f64) -> Option<Kick> {

@@ -14,7 +14,7 @@ use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGa
 use thrum_sea_model::Spectrum;
 use thrum_water::{
     Water,
-    interaction::{BodyPressure, Limits},
+    interaction::{BodyPressure, Collision, Limits},
     query::{QueryLimits, QueryMailbox},
 };
 use thrum_water_model::{Bed, BodyKind, Map, Stage};
@@ -446,8 +446,8 @@ fn build_scene(
             controls
                 .slider(
                     "stone.view",
-                    "Bank / drop / crossings / overhead / submerged",
-                    0.0..=4.0,
+                    "Bank / drop / rings / overhead / below / skip",
+                    0.0..=5.0,
                 )
                 .default(0.)
                 .step(1.)
@@ -581,7 +581,10 @@ fn build_scene(
             .slerp(body.rotation, f64::from(alpha));
         let mut camera = camera(&body, view_choice.load(Ordering::Relaxed), level, demo);
         let [height, pan, vista, stone] = *presented_angles.lock().expect("optics angles");
-        if stone > 3.5 {
+        if stone > 4.5 {
+            // Profile of the first skip in still water.
+            camera = Camera::look_at([181.6, 12.22, 29.88], [181.43, 12.12, 28.56], 36.);
+        } else if stone > 3.5 {
             // The bed rises towards the launch bank. Look back up the
             // slope from deeper water to see both the impact and the bed.
             camera = Camera::look_at([183.40, 11.53, 26.35], [184., 11.79, 28.], 58.);
@@ -688,11 +691,10 @@ fn build_scene(
             );
             if let Some(input) = &interaction {
                 for hit in impacts {
-                    if let Some(radius) = hit.cavity {
-                        input.post_sphere_entry(hit.impulse, hit.work, radius);
-                    } else {
-                        input.post_oblique_impact(hit.impulse, hit.work, [hit.along, 0.]);
-                    }
+                    let kind = hit
+                        .cavity
+                        .map_or(Collision::Oblique([hit.along, 0.]), Collision::Sphere);
+                    input.post_collision(hit.impulse, hit.work, hit.fraction, kind);
                 }
             }
             requests.extend(stones.requests(number, dt));

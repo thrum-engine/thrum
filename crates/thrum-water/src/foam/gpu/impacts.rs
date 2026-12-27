@@ -11,11 +11,14 @@ struct Strike {
     salt: f32,
     work_j: f32,
     tick: u64,
+    remaining: Option<f32>,
 }
 
 #[derive(Default, Clone)]
 pub(super) struct Impacts {
-    hits: [Strike; IMPACT_LIMIT],
+    // One full batch can be waiting for contact while the previous
+    // batch enters transport. The GPU still sees at most IMPACT_LIMIT.
+    hits: [Strike; 2 * IMPACT_LIMIT],
     len: usize,
     next_slot: usize,
     pub(super) dropped: u64,
@@ -34,7 +37,7 @@ impl Impacts {
         self.next_slot = if reset { 0 } else { previous.next_slot };
         self.dropped = previous.dropped;
         self.hits[..self.len].copy_from_slice(&previous.hits[..self.len]);
-        let take = hits.len().min(IMPACT_LIMIT - self.len);
+        let take = hits.len().min(self.hits.len() - self.len);
         self.dropped = self.dropped.saturating_add((hits.len() - take) as u64);
         for kick in &hits[..take] {
             let hit = kick.impulse;
@@ -53,6 +56,7 @@ impl Impacts {
                 },
                 work_j: kick.work_j.min(f64::from(f32::MAX)) as f32,
                 tick: hit.tick,
+                remaining: kick.remaining,
             };
             self.len += 1;
         }
@@ -71,18 +75,45 @@ impl Impacts {
         seconds: f32,
         dt: f32,
     ) -> usize {
-        for (i, strike) in self.hits[..self.len].iter().enumerate() {
+        let mut waiting = 0;
+        let mut used = 0;
+        // The frame clock is interpolated. A contact stamp is relative
+        // to the simulation endpoint, independent of presentation phase.
+        let endpoint = seconds + f32::from_bits(settings.window[3]);
+        for at in 0..self.len {
+            let strike = self.hits[at];
+            // New air is entrained after the instant of impact. Putting
+            // it in the endpoint the object is still approaching would
+            // blend the splash into earlier frames on a multi-tick step.
+            if strike.tick == tick && strike.remaining.is_some() {
+                if waiting < IMPACT_LIMIT {
+                    self.hits[waiting] = strike;
+                    waiting += 1;
+                } else {
+                    self.dropped = self.dropped.saturating_add(1);
+                }
+                continue;
+            }
+            if used == IMPACT_LIMIT {
+                self.dropped = self.dropped.saturating_add(1);
+                continue;
+            }
+            let i = used;
+            used += 1;
             settings.strikes[i] = strike.shape;
-            let age = tick.saturating_sub(strike.tick) as f32 * dt;
+            let age = (tick.saturating_sub(strike.tick) as f32
+                + strike.remaining.unwrap_or_default())
+                * dt;
             settings.release[i] = [
-                seconds - age,
+                endpoint - age,
                 strike.salt,
                 self.next_slot as f32,
                 strike.work_j,
             ];
             self.next_slot = (self.next_slot + 1) % IMPACT_LIMIT;
         }
-        settings.hold[3] = self.len as f32;
-        std::mem::take(&mut self.len)
+        self.len = waiting;
+        settings.hold[3] = used as f32;
+        used
     }
 }

@@ -574,7 +574,8 @@ impl SceneContribution for Draw {
                         body.draft() as f32 * scale
                     } else {
                         let stones = fleet.stones.as_ref().expect("stone instances");
-                        stones.items[index - fleet.current.len()].wetted as f32 * stone_radius()
+                        stones.items[index - fleet.current.len()].wet_mark(alpha) as f32
+                            * stone_radius()
                     },
                 }
             })

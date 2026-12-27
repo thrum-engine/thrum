@@ -275,6 +275,10 @@ because it blinks with the crest and leaves nothing behind.
   For a glancing strike, `post_oblique_impact` takes the lost horizontal momentum too. The ratio of horizontal
   to total impulse splits the available launch speed between forward spray and lift. The foot of the crown
   stays at the point of entry as the rim travels with the spray.
+- When the game knows where during a tick an object made contact, `post_collision` takes the fraction from the
+  previous endpoint to the current one. At contact the potential jumps. The height, spray and returning jet take
+  their age from that instant. Transport admits the foam in the following interval, so a frame spanning several
+  ticks cannot blend new whitewater into the approach. Use the whole-tick methods for continuous discharge.
 - Use `post_sphere_entry` for a sphere that takes air below the surface with room for the cavity to close.
   A wetting entry without a pocket uses `post_impact`. Supply the solid radius separately from the pressure width.
   The rim rolls in as the cavity closes. Its time scale is the square root of radius over gravity.

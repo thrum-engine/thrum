@@ -77,6 +77,69 @@ fn a_hitch_keeps_each_strikes_age_in_the_lake() {
 }
 
 #[test]
+fn a_collision_changes_velocity_at_contact_and_entrains_air_afterwards() {
+    use thrum_water::interaction::Collision;
+    let Some(mut f) = Fixture::with_focus(
+        terrain(|_| -2.0),
+        Some(Limits::default()),
+        Some((Fixture::spectrum(None), [0.; 2])),
+        false,
+        Some([0.; 2]),
+    ) else {
+        return;
+    };
+    let air = |f: &Fixture| {
+        let (page, cells) = f.foam();
+        let count = usize::try_from(page.side * page.side).expect("foam plane fits");
+        let start = page.banks[1] * 2 * count;
+        cells[start..start + count]
+            .iter()
+            .map(|stock| stock[0])
+            .sum::<f32>()
+    };
+    let strike = Impulse {
+        radius: 0.224,
+        ..impact(4, 17, 0., 195.)
+    };
+    let mut reference_level = 0.;
+    let mut reference_air = 0.;
+    for (run, stride) in [(1, 1_u64), (2, 2), (3, 4)] {
+        f.timeline(run);
+        f.draw(0);
+        f.mailbox()
+            .post_collision(strike, 958., 1., Collision::Sphere(strike.radius));
+        let mut tick = stride;
+        while tick < 4 {
+            f.draw(tick);
+            tick += stride;
+        }
+        f.discard(4);
+        f.capture();
+        f.draw(4);
+        let field = f.read();
+        let mut impulse = 0.0_f32;
+        for cell in field.level(0) {
+            assert_eq!(cell[0], 0., "no displacement before submergence");
+            impulse = impulse.max(cell[1].abs());
+        }
+        assert!(impulse > 0.1);
+        assert_eq!(air(&f), 0.);
+        f.discard(5);
+        f.draw(5);
+        let level = f.read().height([0.; 2]);
+        let bubbles = air(&f);
+        eprintln!("stride {stride}, potential {impulse}, next height {level}, air {bubbles}");
+        assert!(level < -0.01 && bubbles > 0.);
+        if run == 1 {
+            reference_level = level;
+            reference_air = bubbles;
+        }
+        assert!((level - reference_level).abs() < 1e-4);
+        assert!((bubbles - reference_air).abs() < 1e-4);
+    }
+}
+
+#[test]
 fn a_cavity_returns_water_after_its_own_splash() {
     let Some(mut f) = Fixture::with_focus(
         terrain(|_| -2.0),

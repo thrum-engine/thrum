@@ -620,6 +620,7 @@ thrum-water::it	hollows_gpu::hollows_match_at_five_fills	workspace
 thrum-water::it	hollows_gpu::mapped_surface_submits_hollows_through_the_frame_host	workspace
 thrum-water::it	hollows_gpu::ordinary_map_keeps_its_shader_and_binding_set	workspace
 thrum-water::it	interaction_gpu::a_cavity_returns_water_after_its_own_splash	workspace
+thrum-water::it	interaction_gpu::a_collision_changes_velocity_at_contact_and_entrains_air_afterwards	workspace
 thrum-water::it	interaction_gpu::a_half_dry_window_absorbs_an_incoming_packet	workspace
 thrum-water::it	interaction_gpu::a_hitch_keeps_each_strikes_age_in_the_lake	workspace
 thrum-water::it	interaction_gpu::a_hitch_puts_pressure_along_the_path	workspace

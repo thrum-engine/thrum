@@ -18,6 +18,7 @@ pub(super) const CAPACITY: usize = LANES.len();
 
 pub(super) struct Strike {
     pub(super) impulse: Impulse,
+    pub(super) fraction: f64,
     pub(super) work: f64,
     pub(super) along: f64,
     pub(super) cavity: Option<f64>,
@@ -104,8 +105,14 @@ impl Stones {
         for stone in &mut self.items {
             stone.previous = stone.bottom;
             stone.previous_x = stone.x;
+            stone.previous_wet = stone.wetted;
+            stone.contact = None;
+            stone.flight = 0.;
             if stone.settled || stone.born == tick {
                 continue;
+            }
+            if !stone.under {
+                stone.flight = dt;
             }
             if let Some(hit) = stone.advance(tick, dt, answers, &mut fallback) {
                 hits.push(hit);
@@ -122,6 +129,12 @@ impl Stones {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Touch {
+    fraction: f64,
+    bottom: DVec3,
+}
+
 pub(super) struct Stone {
     id: u32,
     pub(super) born: u64,
@@ -135,7 +148,10 @@ pub(super) struct Stone {
     downward: f64,
     under: bool,
     /// Highest wet mark in sphere radii relative to its centre.
-    pub(super) wetted: f64,
+    wetted: f64,
+    previous_wet: f64,
+    flight: f64,
+    contact: Option<Touch>,
     settled: bool,
     generation: u32,
 }
@@ -169,6 +185,9 @@ impl Stone {
             downward,
             under: false,
             wetted: -1.,
+            previous_wet: -1.,
+            flight: 0.,
+            contact: None,
             settled: false,
             generation,
         }
@@ -187,9 +206,36 @@ impl Stone {
     }
 
     pub(super) fn centre(&self, alpha: f64) -> DVec3 {
-        let y = (self.bottom - self.previous).mul_add(alpha, self.previous);
-        let x = (self.x - self.previous_x).mul_add(alpha, self.previous_x);
-        DVec3::new(x, y + self.radii().y, self.z)
+        let mut a = DVec3::new(self.previous_x, self.previous, self.z);
+        let mut b = DVec3::new(self.x, self.bottom, self.z);
+        let mut fraction = alpha;
+        let mut duration = self.flight;
+        // A chord between two airborne endpoints misses the actual
+        // bounce. Reconstruct the two arcs meeting at the contact.
+        if let Some(touch) = self.contact {
+            if alpha < touch.fraction {
+                b = touch.bottom;
+                fraction = alpha / touch.fraction;
+                duration *= touch.fraction;
+            } else if touch.fraction < 1. {
+                a = touch.bottom;
+                fraction = (alpha - touch.fraction) / (1. - touch.fraction);
+                duration *= if self.under { 0. } else { 1. - touch.fraction };
+            }
+        }
+        let mut point = a.lerp(b, fraction);
+        point.y += self.radii().y + 0.5 * GRAVITY * duration.powi(2) * fraction * (1. - fraction);
+        point
+    }
+
+    pub(super) fn wet_mark(&self, alpha: f64) -> f64 {
+        if let Some(touch) = self.contact {
+            if alpha < touch.fraction {
+                return self.previous_wet;
+            }
+            return self.wetted;
+        }
+        (self.wetted - self.previous_wet).mul_add(alpha, self.previous_wet)
     }
     #[expect(
         clippy::cast_possible_truncation,
@@ -275,6 +321,11 @@ impl Stone {
                 let head = speed * speed / (2. * GRAVITY);
                 self.wetted = self.wetted.max((head / self.radii().y).min(1.) - 1.);
                 self.bottom = surface_y - remaining * approach;
+                let fraction = 1. - remaining / dt;
+                self.contact = Some(Touch {
+                    fraction,
+                    bottom: DVec3::new(entry, self.bottom, self.z),
+                });
                 // A sinking stone keeps moving. Apply one impulse for
                 // entraining water, then carry that inertia underwater.
                 // The kinetic energy still in the joint motion cannot
@@ -297,6 +348,7 @@ impl Stone {
                 self.downward += remaining * gravity;
                 self.generation = self.generation.wrapping_add(1);
                 return Some(Strike {
+                    fraction,
                     impulse: Impulse {
                         id: (u64::from(self.id) << 32) | u64::from(self.generation),
                         place: [entry, self.z],
@@ -350,6 +402,35 @@ mod tests {
         assert!(alone.items[0].flat);
         assert_eq!(alone.items[0].centre(1.), mixed.items[1].centre(1.));
         assert_eq!(alone.items[0].id, mixed.items[1].id);
+    }
+
+    #[test]
+    fn both_arcs_touch_at_the_same_instant_that_the_stone_gets_wet() {
+        for hz in [30_u32, 60, 90, 120] {
+            let dt = 1. / f64::from(hz);
+            let mut cast = Stones::new(0., StoneStart::Ready);
+            let flight = (1.65 + (1.65_f64.powi(2) + 2. * GRAVITY * 0.48).sqrt()) / GRAVITY;
+            let (tick, hit) = (0..hz)
+                .find_map(|tick| {
+                    let hits = cast.step(u64::from(tick), dt, [false, true], &[], still);
+                    hits.into_iter().next().map(|hit| (tick, hit))
+                })
+                .expect("first contact");
+            let stone = &cast.items[0];
+            let at = hit.fraction;
+            assert!(at > 0. && at < 1.);
+            let time = (f64::from(tick) - 1. + at) * dt;
+            assert!((time - flight).abs() < 1e-10);
+            let point = stone.centre(at);
+            assert!((point.x - hit.impulse.place[0]).abs() < 1e-10);
+            assert!((point.y - PEBBLE.y).abs() < 1e-10);
+            let incoming = 0.5 * at;
+            let outgoing = f64::midpoint(1., at);
+            assert!(stone.centre(incoming).y > point.y);
+            assert!(stone.centre(outgoing).y > point.y);
+            assert_eq!(stone.wet_mark(incoming), -1.);
+            assert!(stone.wet_mark(outgoing) > -1.);
+        }
     }
 
     #[test]
@@ -464,7 +545,9 @@ mod tests {
                     work,
                     along,
                     cavity,
+                    fraction,
                 } = hit;
+                assert!((fraction - 1.).abs() < 1e-8);
                 assert_eq!(cavity, Some(Stone::radius()));
                 assert_eq!(along, 0.);
                 let entrained =
@@ -513,6 +596,7 @@ mod tests {
                     work,
                     along,
                     cavity,
+                    ..
                 } = hit;
                 assert_eq!(cavity, None);
                 assert!(along > 0.);

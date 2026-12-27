@@ -41,6 +41,56 @@ fn foam_settings_match_the_shader_layout() {
 }
 
 #[test]
+fn a_new_batch_can_arrive_while_the_previous_collisions_start_to_foam() {
+    use super::{IMPACT_LIMIT, impacts::Impacts};
+    use bytemuck::Zeroable;
+    let batch = |tick| {
+        let mut kick = crate::interaction::Kick::impact(
+            thrum_water_model::Impulse {
+                id: 2,
+                tick,
+                place: [0.; 2],
+                radius: 0.3,
+                vertical: 12.,
+            },
+            8.,
+        );
+        kick.remaining = Some(0.25);
+        [kick; IMPACT_LIMIT]
+    };
+    let mut previous = Impacts::default();
+    let mut new = Impacts::default();
+    let mut settings = Settings::zeroed();
+    // Display tick 5.5 when the latest endpoint is 6.
+    settings.window[3] = 0.125_f32.to_bits();
+    previous.stage(&new, false, &batch(5));
+    assert_eq!(previous.release(&mut settings, 5, 1.125, 0.25), 0);
+    for _ in 0..2 {
+        new.stage(&previous, false, &batch(6));
+        assert_eq!(new.release(&mut settings, 6, 1.375, 0.25), IMPACT_LIMIT);
+        assert!(
+            settings
+                .release
+                .iter()
+                .all(|row| row[0].to_bits() == 1.1875_f32.to_bits())
+        );
+        assert_eq!(new.dropped, 0);
+    }
+    previous.stage(&new, false, &[]);
+    assert_eq!(
+        previous.release(&mut settings, 7, 1.625, 0.25),
+        IMPACT_LIMIT
+    );
+    assert!(
+        settings
+            .release
+            .iter()
+            .all(|row| row[0].to_bits() == 1.4375_f32.to_bits())
+    );
+    assert_eq!(previous.dropped, 0);
+}
+
+#[test]
 fn held_contacts_survive_discard_and_keep_distinct_spray_slots() {
     use super::{IMPACT_LIMIT, impacts::Impacts};
     use bytemuck::Zeroable;

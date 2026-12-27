@@ -811,9 +811,8 @@ impl Foam {
         if holding && !time.capture && !hits.is_empty() {
             self.recorded = previous;
         }
-        if let Some(record) = &mut self.recorded {
+        if self.recorded.is_some() {
             self.staged_impacts.stage(&self.impacts, restart, hits);
-            record.report.dropped_impacts = self.staged_impacts.dropped;
         }
         if self.work == Work::Step {
             let used =
@@ -831,6 +830,9 @@ impl Foam {
                 };
                 f.spray_until = f.spray_until.max(seconds + duration);
             }
+        }
+        if let Some(record) = &mut self.recorded {
+            record.report.dropped_impacts = self.staged_impacts.dropped;
         }
         self.contact_work = if active_contact {
             ContactWork::EmitAndDraw

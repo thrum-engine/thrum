@@ -28,6 +28,27 @@ fn stone(tick: u64) -> Kick {
 }
 
 #[test]
+fn a_mid_tick_collision_keeps_its_fraction_on_a_held_frame() {
+    let mut kick = stone(20);
+    kick.remaining = Some(0.25);
+    let at_contact = Bank::default().stage(at(20), 1, [0.; 2], &[kick], |_| Some(1.));
+    assert!((at_contact.data.contacts[0].position_age[3] + 0.005).abs() < 1e-7);
+    let later = at_contact.stage(
+        EffectTime {
+            alpha: 1.,
+            ..at(20)
+        },
+        1,
+        [0.; 2],
+        &[],
+        |_| None,
+    );
+    assert!((later.data.contacts[0].position_age[3] - 0.005).abs() < 1e-7);
+    let next = later.stage(at(21), 1, [0.; 2], &[], |_| None);
+    assert!((next.data.contacts[0].position_age[3] - 0.015).abs() < 1e-7);
+}
+
+#[test]
 fn a_retried_frame_neither_duplicates_nor_ages_a_contact() {
     let old = Bank::default();
     let record = || old.stage(at(23), 1, [2., 3.], &[stone(20)], |_| Some(7.));

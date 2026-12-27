@@ -20,6 +20,7 @@ use thrum_render::{
 use thrum_water_model::{CAPILLARY_COEFFICIENT, Map};
 use web_time::Instant;
 
+const OPEN_WATER_RETENTION: f32 = 0.997;
 const PLANE_BYTES: u64 = (CELLS * size_of::<[f32; 2]>()) as u64;
 const GROUPS: u32 = GRID_CELLS / 64;
 const PASS: &str = "interaction waves";
@@ -204,7 +205,8 @@ fn step_source(varying_current: bool) -> String {
     const COMMON: &str = concat!(include_str!("step.wgsl"), include_str!("forcing.wgsl"));
     const EVOLUTION: &str = include_str!("step_evolution.wgsl");
     const WRITE: &str = include_str!("step_write.wgsl");
-    let constants = shader_constants();
+    let constants = shader_constants()
+        + &format!("const OPEN_WATER_RETENTION: f32 = {OPEN_WATER_RETENTION};\n");
     if !varying_current {
         return constants
             + COMMON
@@ -978,14 +980,23 @@ impl Interaction {
                             impulse, couple, ..
                         } = kick;
                         let place = local(impulse.place);
+                        let age = (last - tick) as f32 + kick.remaining.unwrap_or_default();
+                        let mut force = self.returns.vertical(&kick) as f32;
+                        if kick.remaining.is_some() {
+                            // The final spatial pass damps the whole interval.
+                            // Cancel the open-water loss before this collision.
+                            force *= OPEN_WATER_RETENTION.powf(age - span as f32);
+                        }
                         self.candidates.push(Source {
                             patch: Patch {
                                 place,
                                 axis: couple.unwrap_or([1.0, 0.0]),
                                 footprint: [impulse.radius as f32; 2],
-                                impulse: self.returns.vertical(&kick) as f32,
-                                spread: 0.0,
-                                age: (last - tick) as f32,
+                                impulse: force,
+                                // Negative spread selects a point in time. No
+                                // spatial pressure broadening for either kick.
+                                spread: if kick.remaining.is_some() { -1. } else { 0. },
+                                age,
                                 couple: u32::from(couple.is_some()),
                             },
                             region: window.source_region(place, impulse.place, &self.wet_hollows),
@@ -1064,6 +1075,7 @@ impl Interaction {
                     let source_first = self.patch_rows.len() as u32;
                     let mut plane_ages = 0u32;
                     let mut impulse_ages = 0u32;
+                    let mut resolved = false;
                     for source in self
                         .candidates
                         .iter()
@@ -1073,6 +1085,7 @@ impl Interaction {
                         if source.patch.spread > 0.0 {
                             plane_ages |= 1 << (last - source.tick);
                         } else {
+                            resolved |= source.patch.spread < 0.;
                             impulse_ages |= 1 << (last - source.tick);
                         }
                         next.live[level] |= depths != 0 && source.patch.impulse != 0.0;
@@ -1099,7 +1112,8 @@ impl Interaction {
                     // planes for kicks instead. The spatial sums are shared,
                     // but each solve applies its own depth and current.
                     let timed = span > 1 && impulse_ages != 0;
-                    let reuse = (currents > 1 || depths.count_ones() > 1)
+                    let reuse = !resolved
+                        && (currents > 1 || depths.count_ones() > 1)
                         && (!timed || (plane_ages == 0 && mailbox.limits.bodies > 0));
                     let ages = if timed { impulse_ages } else { plane_ages };
                     let source_count = self.patch_rows.len() as u32 - source_first;

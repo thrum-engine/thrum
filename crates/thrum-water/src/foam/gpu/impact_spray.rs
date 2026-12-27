@@ -27,6 +27,7 @@ struct Group {
 struct Bank {
     previous: Option<(EffectTime, u64)>,
     ticks: [u64; IMPACT_LIMIT],
+    remaining: [f32; IMPACT_LIMIT],
     data: Group,
     count: usize,
 }
@@ -57,8 +58,8 @@ impl Bank {
                 && old.tick_duration == time.tick_duration
                 && old.tick <= time.tick
         });
-        let age = |tick| {
-            (time.tick.saturating_sub(tick) as f32 + time.alpha - 1.)
+        let age = |tick, remaining: f32| {
+            (time.tick.saturating_sub(tick) as f32 + time.alpha - 1. + remaining)
                 * time.tick_duration.as_secs_f32()
         };
         // Keep the most recent contacts on overload. On a read-only
@@ -75,10 +76,12 @@ impl Bank {
                 let [x, z] = hit.place;
                 let (momentum, sweep) = kick.spray();
                 let phase = ((hit.tick.wrapping_mul(40503) ^ hit.id) & 65535) as f32 / 65536.;
+                let remaining = kick.remaining.unwrap_or_default();
                 next.push(
                     hit.tick,
+                    remaining,
                     Contact {
-                        position_age: [x as f32, y as f32, z as f32, age(hit.tick)],
+                        position_age: [x as f32, y as f32, z as f32, age(hit.tick, remaining)],
                         load: [
                             hit.radius as f32,
                             momentum,
@@ -99,14 +102,15 @@ impl Bank {
             for i in 0..self.count {
                 let tick = self.ticks[i];
                 let mut hit = self.data.contacts[i];
-                hit.position_age[3] = age(tick);
-                next.push(tick, hit);
+                let remaining = self.remaining[i];
+                hit.position_age[3] = age(tick, remaining);
+                next.push(tick, remaining, hit);
             }
         }
         next
     }
 
-    fn push(&mut self, tick: u64, contact: Contact) {
+    fn push(&mut self, tick: u64, remaining: f32, contact: Contact) {
         let life = if contact.load[3] < 0. {
             CAVITY_LIFE
         } else {
@@ -114,6 +118,7 @@ impl Bank {
         };
         if self.count < IMPACT_LIMIT && contact.position_age[3] < life {
             self.ticks[self.count] = tick;
+            self.remaining[self.count] = remaining;
             self.data.contacts[self.count] = contact;
             self.count += 1;
         }

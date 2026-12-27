@@ -12,6 +12,10 @@ fn the_spray_tag_transmits_bearing_and_partitions_the_same_momentum() {
         vertical: 0.8,
         radius: 0.04,
     };
+    let sphere = crate::interaction::Collision::Sphere(impulse.radius);
+    for fraction in [-0.01, 1.01, f64::NAN] {
+        mailbox.post_collision(impulse, 100., fraction, sphere);
+    }
     mailbox.post_oblique_impact(impulse, 2., [0., f64::NAN]);
     mailbox.post_oblique_impact(impulse, 2., [0., -0.6]);
     let hits = mailbox.pages.lock().unwrap();
