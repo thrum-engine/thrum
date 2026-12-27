@@ -375,8 +375,13 @@ mix](../AUDIO/DESIGN.md) only what changed. A rule asks for a sound by sending a
 - **The seam is the publication page.** Rules write `Transform3d`, and a rule may change a `Model`: a built-in shape or
   one made from a few numbers, in a colour, a pattern or a picture. Both columns are published at commit, the transform
   with its previous value. `register_picture_columns` names them for both worlds a game can run: its own, and the one a match hands a
-  guest. `game/play/hosted/solids.rs` is the only code that turns them into renderer rows, and the renderer never reads
+  guest. `game/play/hosted/solids/extract.rs` turns them into renderer rows, and the renderer never reads
   the world.
+- **A row that stands still can stay.** When the page names the tick the renderer holds, the picture visits the slots
+  that came or went or whose model or pair of poses changed. A made shape still asks how close the eye is, and a
+  child still asks where its parent took it. A changed family tree, a cut, a level laid anew or a missed tick gets a
+  full walk. So does a picture that would visit three quarters of its rows anyway. Land keeps that walk too, so
+  grass knows who stands near the eye. Both walks place the same pieces.
 - **A row has a stable slot.** Row 0 is the ground, a slab under the camera that reaches past the horizon of the sky's
   round Earth and is laid anew when the camera goes far or high. Each world slot owns one row in the pool of each mesh
   and one row of the material table, so an entity can change shape or colour at any tick with nothing prepared again.

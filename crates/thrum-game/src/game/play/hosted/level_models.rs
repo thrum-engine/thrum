@@ -149,13 +149,13 @@ impl LevelModels {
     }
 
     /// Bring the rows to this level. Each material that changes is written to its place in
-    /// `materials`, and named to `changed`.
+    /// `materials`, and named to `changed`. Return whether the rows were laid anew.
     pub(super) fn follow(
         &mut self,
         level: &Held,
         materials: &mut [Covered],
         mut changed: impl FnMut(u32),
-    ) {
+    ) -> bool {
         let same = !self.waits
             && self.eased == self.shelf.eased()
             && self
@@ -163,7 +163,7 @@ impl LevelModels {
                 .as_ref()
                 .is_some_and(|known| Arc::ptr_eq(known, &level.recipe));
         if same {
-            return;
+            return false;
         }
         self.recipe = Some(Arc::clone(&level.recipe));
         // Where its shapes do not all fit, they are laid again at once with fewer sides.
@@ -174,6 +174,7 @@ impl LevelModels {
                 break;
             }
         }
+        true
     }
 
     fn lay(&mut self, level: &Held, materials: &mut [Covered], changed: &mut impl FnMut(u32)) {

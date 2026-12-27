@@ -54,6 +54,8 @@ use super::{
 };
 
 /// Rows a world slot owns: one for each mesh, and a second dome for a capsule's other end.
+mod extract;
+
 const POOLS: u32 = FAR_DOME + 1;
 const FAR_DOME: u32 = 5;
 const _: () = assert!(Mesh::Dome as u32 + 1 == FAR_DOME);
@@ -143,6 +145,10 @@ struct Retained {
     /// The ground as the last extraction laid it, and as this picture needs it.
     ground: [Slab; 2],
     source: Option<SourceTick>,
+    /// A change to who carries whom or who is visible can affect many more models.
+    tree_stamp: u64,
+    /// Models that depend on the eye or on another entity, even when their own rows stand still.
+    revisit: Vec<u32>,
     /// The daylight the glowing rows were written for.
     light: f32,
 }
@@ -528,6 +534,8 @@ impl Solids {
                 swinging: Vec::new(),
                 ground: [Slab::FIRST; 2],
                 source: None,
+                tree_stamp: 0,
+                revisit: Vec::new(),
                 // No daylight matches it, so the first picture writes the whole table.
                 light: f32::NAN,
             }),
@@ -646,132 +654,6 @@ impl Solids {
             updates: Some(retained.level.meshes()),
         }));
         Ok(scene)
-    }
-
-    pub(super) fn extract(
-        &self,
-        into: &mut RenderExtractor,
-        page: &PublicationPage,
-        game: &TestGame,
-    ) -> ExtractReport {
-        let id = page.id();
-        let source = SourceTick {
-            epoch: id.epoch.0,
-            tick: id.tick,
-            timeline: page.timeline(),
-        };
-        let state = &game.authority.state;
-        let mut retained = self.retained.borrow_mut();
-        let retained = &mut *retained;
-        let new_tick = retained.source.replace(source) != Some(source);
-        let standing = game.standing(page);
-        // A thing goes with what it is attached to, over a jump too. A picture can cover several
-        // ticks, and the jump may be in an earlier one.
-        let jumped = standing.jumped(&game.screen.pending_pose_cuts);
-        retained.ground[0] = retained.ground[1];
-        retained.swinging.clear();
-        let changed = &mut retained.changed;
-        let view = game.screen.view3d;
-        retained.level.shelf().begin(state.scene_entry);
-        retained
-            .level
-            .follow(&state.level3d, &mut retained.materials, |material| {
-                changed.push(material);
-            });
-        if let Some(lands) = &mut retained.lands {
-            lands.follow(&state.level3d);
-            lands.ask_who_stands(game.screen.view3d.map(|view| view.eye));
-        }
-        into.extract(source, [0.0; 3], |sink| {
-            if level_ground(game).is_some() {
-                sink.push_row(retained.ground[0].row());
-            }
-            for row in retained.level.standing() {
-                sink.push_row(*row);
-            }
-            page.visit(|handle, _| {
-                let (Some(id), Some(model), Some(_)) = (
-                    page.stable_id(handle.slot),
-                    page.component::<Stored<Model>>(handle),
-                    page.component::<Stored<Transform3d>>(handle),
-                ) else {
-                    return;
-                };
-                let (entity, model) = (Entity(id.0), whole(&model.0));
-                if state.tree.is_disabled(entity) {
-                    return;
-                }
-                let ends = standing.ends::<Transform3d>(handle, entity);
-                if ends.swings {
-                    retained.swinging.push(entity);
-                }
-                let slot = handle.slot as usize;
-                let covered = if model.material.cover.laid().is_some() {
-                    let scale = [ends.now.scale.float(); 3];
-                    let seed = u16::try_from(id.0 & 0xffff).unwrap_or(0);
-                    Covered::new(&model, scale, Stands::Free { seed })
-                } else {
-                    model.material.into()
-                };
-                if retained.materials[slot] != covered {
-                    retained.materials[slot] = covered;
-                    retained.changed.push(handle.slot);
-                }
-                if let Solid::Made(made) = model.solid {
-                    let at = ends.now.position.f32();
-                    let reach = (model.size.length() / 2 + model.off_centre().length())
-                        * ends.now.scale.abs();
-                    let near = retained.made[slot].1.seen(view, at, reach.float());
-                    let mesh = retained.level.shelf().mesh(made, near, For::Tick);
-                    retained.made[slot] = (mesh, near);
-                }
-                let made = retained.made[slot].0;
-                if let Some(lands) = &mut retained.lands {
-                    lands.stands(entity, &model, ends.now, ends.from != ends.now);
-                }
-                if new_tick && jumped.has(entity) {
-                    retained.cuts[slot] = retained.cuts[slot].wrapping_add(1);
-                }
-                let life = life(handle.generation, retained.cuts[slot], false);
-                let stood = |at: Transform3d| {
-                    let pose = Pose3d::sample(at, None, 1.0, false, false);
-                    parts(&model, pose, [pose.scale; 3])
-                };
-                let mut before = [None; PARTS as usize];
-                // Most of a world stands still, and there each piece comes from where it is.
-                if ends.from != ends.now {
-                    for (slot, part) in before.iter_mut().zip(stood(ends.from)) {
-                        *slot = Some(part);
-                    }
-                }
-                for part in stood(ends.now) {
-                    let mut row = RenderRow::new(
-                        self.slot(part.pool, handle.slot),
-                        life,
-                        id.0,
-                        part.position.map(f64::from),
-                        u64::from(handle.slot) + 1,
-                    )
-                    .with_basis(part.basis);
-                    if matches!(model.solid, Solid::Made(_)) {
-                        row = row.with_mesh(made);
-                    }
-                    // A piece that had no size a tick ago comes from nowhere.
-                    let from = before.iter().flatten().find(|from| from.pool == part.pool);
-                    let from = from.unwrap_or(&part);
-                    let position = from.position.map(f64::from);
-                    sink.push_row(row.with_previous(position, Some(from.basis)));
-                }
-            });
-            // After the entities, whose cuts are counted by now.
-            let (cuts, changed) = (&retained.cuts, &mut retained.changed);
-            retained.wheels.follow(
-                page,
-                |handle| life(handle.generation, cuts[handle.slot as usize], false),
-                &mut retained.materials,
-                |material| changed.push(material),
-            );
-        })
     }
 
     /// Write the table rows whose material or light changed: the world's, then this screen's.
@@ -1344,6 +1226,105 @@ mod tests {
             |walker: &thrum_land_gpu::Walker| (walker.to[0] - 2.0).hypot(walker.to[1] - 4.0) < 0.01;
         assert!(parted.iter().any(waits));
         assert!(parted.len() > 40, "{} of the drove", parted.len());
+        Ok(())
+    }
+
+    #[test]
+    fn changing_just_the_moving_rows_gives_the_same_picture_as_visiting_every_model()
+    -> crate::Result {
+        use crate::prelude::*;
+
+        #[derive(Component)]
+        struct Moving;
+
+        fn change(
+            mut moving: Query<'_, (Entity, &mut Transform3d, &mut Model), With<Moving>>,
+            mut entities: Entities<'_>,
+            tick: Tick,
+        ) {
+            let now = |at| tick.number() == Tick::test(at).number();
+            for (entity, pose, model) in &mut moving {
+                if now(2) || now(3) {
+                    pose.position.x += num(1.0);
+                    pose.turn_y(Angle::degrees(15));
+                }
+                if now(5) {
+                    *model = Model::capsule(0.5, 3.0);
+                }
+                if now(6) {
+                    *model = Model::sphere(0.5);
+                }
+                if now(8) {
+                    entities.despawn(entity);
+                }
+            }
+            if now(9) {
+                entities.spawn((Transform3d::at(0, 3, 0), Model::cuboid(1, 1, 1)));
+            }
+        }
+
+        let mut game = Game::new("Rows")
+            .component::<Moving>()
+            .scene(|scene: &mut Scene| {
+                scene.camera(Camera3d::default());
+                scene.rules(change);
+            })
+            .test()?;
+        game.spawn((Transform3d::ORIGIN, Model::cuboid(1, 1, 1), Moving))?;
+        for i in 1..=30 {
+            game.spawn((Transform3d::at(i, 0, 3), Model::cuboid(1, 2, 1)))?;
+        }
+        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap();
+        let solids = || {
+            Solids::of(
+                &game,
+                capacity,
+                Reconstruction::Off,
+                1 << 27,
+                (None, nothing()),
+            )
+        };
+        let (sparse, full) = (solids(), solids());
+        let rows = (capacity * POOLS + 1) as usize;
+        let (mut a, mut b) = (
+            RenderExtractor::new(rows, rows),
+            RenderExtractor::new(rows, rows),
+        );
+        let mut reordered = false;
+        for ticks in [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1] {
+            game.step_ticks(ticks)?;
+            let page = game.runtime.latest().unwrap();
+            // Ask the other extractor for its complete walk, preserving the previous frame.
+            full.retained.borrow_mut().tree_stamp =
+                game.authority.state.tree.stamp().wrapping_add(1);
+            assert_eq!(
+                sparse.extract(&mut a, &page, &game),
+                full.extract(&mut b, &page, &game)
+            );
+            let (left, right) = (a.frame(), b.frame());
+            // A patch retires a piece in place, so its physical order can differ from a fresh walk.
+            reordered |= left.slots() != right.slots();
+            assert_eq!(left.len(), right.len());
+            for (i, &slot) in left.slots().iter().enumerate() {
+                let j = right.slots().iter().position(|&s| s == slot).unwrap();
+                assert_eq!(left.ids()[i], right.ids()[j]);
+                assert_eq!(
+                    left.generation_at_slot(slot as usize),
+                    right.generation_at_slot(slot as usize)
+                );
+                assert_eq!(left.current()[i], right.current()[j]);
+                assert_eq!(left.previous()[i], right.previous()[j]);
+                assert_eq!(left.basis()[i], right.basis()[j]);
+                assert_eq!(left.previous_basis()[i], right.previous_basis()[j]);
+                assert_eq!(left.history_valid()[i], right.history_valid()[j]);
+                assert_eq!(left.meshes()[i], right.meshes()[j]);
+                assert_eq!(left.visuals()[i], right.visuals()[j]);
+            }
+        }
+        assert!(
+            reordered,
+            "exercise removal and insertion in the retained rows"
+        );
         Ok(())
     }
 
