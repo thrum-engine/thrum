@@ -214,12 +214,12 @@ function results(){
     const e=document.createElement(tag);e.textContent=text;parent.append(e);return e
   }
   const count=(n,label)=>n+' '+label+(n===1?'':'s');
-  node(list,'h2','Next three');
+  node(list,'h2',ranking.batch===5?'Next five':'Next three');
   node(list,'small',count(Object.keys(ranking.coverage).length,'review')+' · Choose a moment to inspect the evidence.');
   if(!ranking.findings.length)node(list,'p','No engine defects reported.');
   ranking.findings.concat(ranking.fixtures||[]).forEach((finding,i)=>{
     if(i===ranking.findings.length)node(list,'h2','Fixture observations');
-    else if(i===3)node(list,'h2','Remaining findings');
+    else if(i===ranking.batch)node(list,'h2','Remaining findings');
     const card=node(list,'details','');
     const number=finding.reason?'':(i+1)+' · ';
     node(card,'summary',number+finding.key.replaceAll('-',' '));

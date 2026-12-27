@@ -72,6 +72,7 @@ def rank(data, reviews, aliases, fixtures=None):
 
     findings.sort(key=priority)
     return dict(round=data['round'], coverage=names, findings=findings,
+                batch=5 if data.get('suite') == 'water' else 3,
                 fixtures=sorted(separate, key=lambda row: row['key']))
 
 
@@ -86,15 +87,14 @@ def count(n, noun):
 def evidence_lines(data, result, prefix=''):
     level = '###' if prefix else '##'
     routes = {s['id']: s['passage'] for s in data['shots']}
-    water = data.get('suite') == 'water'
-    lines = [level + (' Next five' if water else ' Next three'), '']
+    lines = [level + (' Next five' if result['batch'] == 5 else ' Next three'), '']
     if not result['findings']:
         lines += ['No engine defects reported.', '']
     for index, item in enumerate(result['findings'] + result['fixtures']):
         fixture = 'reason' in item
         if fixture and index == len(result['findings']):
             lines += [level + ' Fixture observations', '']
-        elif not fixture and index == (5 if water else 3):
+        elif not fixture and index == result['batch']:
             lines += [level + ' Remaining findings', '']
         number = '' if fixture else f'{index+1}. '
         lines += [f"{level}# {number}{item['key'].replace('-', ' ').capitalize()}",

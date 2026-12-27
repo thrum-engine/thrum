@@ -241,6 +241,22 @@ class Review(unittest.TestCase):
             rows = json.loads((path / 'ranked.json').read_text())['findings']
             self.assertEqual([r['key'] for r in rows], list('dcba'))
 
+    def test_water_prioritizes_five_after_the_complete_walk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            self.run_data['suite'] = 'water'
+            self.run_data['shots'] = schedule('water')
+            for shot in self.run_data['shots']:
+                shot['views'] = {'chrome': {}, 'metal': {}}
+            self.watched = [s['id'] + '/metal' for s in self.run_data['shots']]
+            player(path, self.run_data, None)
+            who = self.review('A', *(observation(k, view=self.watched[i]) for i, k in enumerate('abcdef')))
+            report(path, [who], {})
+            text = (path / 'findings.md').read_text()
+            self.assertIn('## Next five', text)
+            self.assertIn('## Remaining findings\n\n### 6. F', text)
+            self.assertIn('"batch": 5', (path / 'ranked.html').read_text())
+
     def test_proven_fixture_issues_keep_all_sightings_outside_engine_priorities(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'round'
