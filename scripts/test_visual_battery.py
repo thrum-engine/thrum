@@ -118,7 +118,8 @@ class Review(unittest.TestCase):
 
     def test_sdk_ticks_hud_input_and_camera_are_tied_to_the_submissions(self):
         names = {'sdk.bay': 'bodies_sdk::rules::Bay', 'sdk.gap': 'horde_sweep::rules::Close',
-                 'sdk.ember': 'night_street::rules::Street'}
+                 'sdk.ember': 'night_street::rules::Street', 'sdk.ice': 'weather_battery::rules::Battery',
+                 'sdk.thaw': 'weather_battery::rules::Battery'}
         for passage, (_, _, hz) in player_sdk.GAMES.items():
             job = Namespace(passage=passage, seconds=1, fps=30, target='metal', full=False)
             plan = player_sdk.replay(job) | {'commit': 'v1'}
@@ -153,7 +154,7 @@ class Review(unittest.TestCase):
                     player_sdk.compare(data, changed)
 
     def test_same_controls_at_each_tick_on_both_hosts(self):
-        for shot in schedule('transition'):
+        for shot in schedule('transition') + schedule('water'):
             if shot['passage'] not in ROUTES:
                 continue
             job = Namespace(**shot, target='metal', quality='high', full=False, fps=30)
@@ -165,8 +166,11 @@ class Review(unittest.TestCase):
             if shot['id'] == 'bank':
                 self.assertEqual(track['route'], '?rain=slanted-shelter&quality=high')
                 self.assertFalse(any(track['edits']))
-            else:
+            elif shot['id'] not in ('buoys', 'strand', 'hold', 'barrel'):
                 self.assertTrue(track['edits'][0])
+            if shot['id'] == 'skip':
+                self.assertEqual([(i, e['stone.skip']) for i, e in enumerate(track['edits']) if 'stone.skip' in e],
+                                 [(0, False), (72, True), (81, False)])
             if shot['id'] == 'yard':
                 state = {}
                 for n, edits in enumerate(track['edits']):

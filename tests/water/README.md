@@ -91,6 +91,12 @@ after closing the valve. Those litres enter the inventory when they arrive.
 For the boat, leave all three plates open past immersion. Clearance below keel
 and Vertical speed reach zero when the boat rests on the bed.
 
+In the barrel scene, turn on **Watch drips in a cup** (`dock.cup`) for an 8 cm drinking cup on the pier.
+Each falling drop adds its volume and momentum to the round tank model. The gauges still read the barrel.
+In the lake stone scene, **Skip a flat stone** (`stone.skip`) gives a shallow throw alongside the vertical
+drop. The example uses a simple planing threshold and a loss of speed on each bounce.
+Both are in the [water battery](../../docs/CAPTURE.md#water).
+
 ‘Punctures in order’ also opens the plates in sequence. Turning a control off leaves the damage in place. Reset clears both
 the damage and the manual requests. Release it to resume.
 

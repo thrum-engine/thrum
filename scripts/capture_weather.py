@@ -42,13 +42,16 @@ def scene_command(env, directory, plan, target):
         env['THRUM_WEATHER_PASSAGE'] = plan['passage']
         env['THRUM_SCENE_OUTPUT'] = str(cache / 'browser')
         return ['node', 'scripts/check_water_browser.mjs', '--case', 'passage']
-    cargo = ['cargo', 'run', '--locked', '--offline', '--release', '-p']
+    cargo = ['./dev', 'cargo', 'run', '--locked', '--offline', '--release', '-p']
     store = cache / 'metal' / 'store'
     store.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([*cargo, 'thrum-cook', '--', 'cook', f"tests/{plan['example']}/assets", str(store)],
                    cwd=ROOT, env=env, check=True)
     env['THRUM_ASSET_STORE'] = str(store)
     variables = {'rain': 'THRUM_WATER_RAIN', 'walk': 'THRUM_WATER_WALK', 'quality': 'THRUM_WATER_QUALITY',
+                 **{key: 'THRUM_WATER_' + key.upper() for key in
+                    ('foam', 'bodies', 'heading', 'speed', 'wake', 'stone', 'view', 'location',
+                     'island', 'dive', 'fall', 'mirror', 'dock')},
                  'gi': 'THRUM_LIGHTING_GI', 'transmission': 'THRUM_LIGHTING_TRANSMISSION',
                  'bloom': 'THRUM_LIGHTING_BLOOM', 'reflections': 'THRUM_LIGHTING_REFLECTIONS',
                  'journey': 'THRUM_LIGHTING_JOURNEY', 'herd': 'THRUM_HERD', 'skinning': 'THRUM_SKINNING'}
@@ -96,7 +99,7 @@ def record(options):
         if plan:
             command = scene_command(env, directory, plan | {'commit': commit}, target)
         elif target == 'metal':
-            command = ['cargo', 'test', '--locked', '--offline', '--release', '-p', 'water-scene',
+            command = ['./dev', 'cargo', 'test', '--locked', '--offline', '--release', '-p', 'water-scene',
                        '--test', 'it', '--', '--exact', 'clouds_sea_gpu::capture_selected_water_weather']
         else:
             command = ['node', 'scripts/check_water_browser.mjs', '--case', 'passage']

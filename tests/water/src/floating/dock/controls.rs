@@ -2,9 +2,16 @@
 use super::{Dock, Error, SIDE};
 use thrum_app::sky::{Controls, Display};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Focus {
+    Vessel,
+    Cup,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Command {
     pub(super) demo: bool,
+    pub(super) focus: Focus,
     pub(super) reset: bool,
     pub(super) angle: f32,
     pub(super) sill: f64,
@@ -38,6 +45,9 @@ pub(super) fn actions(
     boat: bool,
 ) -> Result<impl Fn(&Controls) -> Command + use<>, Box<dyn Error>> {
     let auto = panel.toggle("dock.demo", "Play sequence", true)?;
+    let cup = (!boat)
+        .then(|| panel.toggle("dock.cup", "Watch drips in a cup", false))
+        .transpose()?;
     let fill = (!boat)
         .then(|| panel.toggle("dock.fill", "Fill barrel", false))
         .transpose()?;
@@ -100,6 +110,11 @@ pub(super) fn actions(
         }
         Command {
             demo: values.is_on(auto),
+            focus: if cup.is_some_and(|id| values.is_on(id)) {
+                Focus::Cup
+            } else {
+                Focus::Vessel
+            },
             fill: fill.is_some_and(|id| values.is_on(id)),
             manual,
             reset: values.is_on(reset),

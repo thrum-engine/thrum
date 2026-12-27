@@ -396,6 +396,9 @@ fn spill(out: &mut Vec<Vertex>, s: Snapshot, dt: f32) {
     reason = "bounded local presentation geometry"
 )]
 pub(in crate::floating) fn liquid_mesh(out: &mut Vec<Vertex>, dock: &Dock, alpha: f32, dt: f32) {
+    if let Some(cup) = &dock.cup {
+        cup_surface(out, cup, f64::from(alpha), dt);
+    }
     let s = dock.display(alpha);
     if dock.boat && s.submerged() {
         return;
@@ -535,6 +538,40 @@ pub(in crate::floating) fn liquid_mesh(out: &mut Vec<Vertex>, dock: &Dock, alpha
             strip(out, a, b);
             a = b;
         }
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "small cup in rendering precision"
+)]
+fn cup_surface(out: &mut Vec<Vertex>, cup: &crate::floating::dock::cup::Cup, alpha: f64, dt: f32) {
+    use crate::floating::dock::cup::{BASE, RADIUS};
+    let field = cup.waves.field(alpha);
+    let depth = cup.depth(alpha);
+    let ring = |i: usize| -> [Vertex; 40] {
+        std::array::from_fn(|j| {
+            let (s, c) = (TAU * j as f32 / 40.).sin_cos();
+            let r = RADIUS as f32 * i as f32 / 9.;
+            let [dx, dy, dz] = field[i][j];
+            let h = (depth + dy) as f32;
+            point(
+                BASE + vec3(r * c, h, r * s),
+                vec3(-dx as f32, 1., -dz as f32).normalize(),
+                h,
+                0.,
+                0.,
+            )
+        })
+    };
+    let mut last = ring(0);
+    for i in 1..field.len() {
+        let next = ring(i);
+        strip(out, last, next);
+        last = next;
+    }
+    if let Some((centre, velocity, radius)) = cup.droplet() {
+        drop(out, centre, velocity, radius, 0., dt);
     }
 }
 

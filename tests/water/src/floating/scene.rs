@@ -403,6 +403,12 @@ fn build_scene(
         .add()?;
     let release_stone = Arc::new(AtomicBool::new(false));
     let release = Arc::clone(&release_stone);
+    let skip_stone = Arc::new(AtomicBool::new(false));
+    let skip = Arc::clone(&skip_stone);
+    let skip_control = demo
+        .filter(|d| d.stone)
+        .map(|_| controls.toggle("stone.skip", "Skip a flat stone", false))
+        .transpose()?;
     let stone_control = demo
         .filter(|d| d.stone)
         .map(|_| controls.toggle("stone.drop", "Drop another stone", false))
@@ -495,6 +501,10 @@ fn build_scene(
         );
         release.store(
             stone_control.is_some_and(|id| controls.is_on(id)),
+            Ordering::Relaxed,
+        );
+        skip.store(
+            skip_control.is_some_and(|id| controls.is_on(id)),
             Ordering::Relaxed,
         );
         view_control.store(controls.get(chase_control) > 0.5, Ordering::Relaxed);
@@ -596,6 +606,7 @@ fn build_scene(
                 number,
                 dt,
                 release_stone.load(Ordering::Relaxed),
+                skip_stone.load(Ordering::Relaxed),
                 &answers,
                 |p| {
                     if number > 0 {

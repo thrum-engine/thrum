@@ -13,6 +13,8 @@ from play_catalog import ROOT, cargo_environment
 
 # Per-game settings stay the same as in play. The movie clock is always 60 ticks/second.
 GAMES = {'sdk.bay': ('bodies-sdk', 'Bay(follow_ticks: 186)', 60),
+         'sdk.ice': ('weather-battery', 'Battery(mode: 7, view: 1, phase: 0, sun: 0, animate: true)', 60),
+         'sdk.thaw': ('weather-battery', 'Battery(mode: 8, view: 0, phase: 0, sun: 0, animate: true)', 60),
          'sdk.gap': ('horde-sweep', 'Close(bodies: 2400)', 30),
          'sdk.ember': ('night-street', None, 30)}
 

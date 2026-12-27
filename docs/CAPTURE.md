@@ -153,6 +153,15 @@ python3 scripts/visual_battery.py build "$out" --previous "<the round before>"
 
 Rank faults of the engine. Change a scene's assets only when that helps to show an engine fault.
 
+### Water
+
+Use `--suite water` on `list`, both `capture` calls and `build`. This round uses only the engine checkout. It
+travels from ocean swells into the surf, below the waterline, through rivers and lakes and into a flooding
+boat, a barrel, a cup and rain puddles. Two SDK journeys follow ice forming on the lake and the change of
+season. The rain yard speeds up storage only, and the valley accelerates the weather. Watch every journey
+before ranking the five most disruptive defects. Keep the same camera tracks, quality and resolution for
+the next comparison.
+
 ## Weather passages
 
 A passage is a named stretch of weather in the water scene that plays the same way each time. See one live with

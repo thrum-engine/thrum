@@ -117,6 +117,27 @@ def breaker(t):
             'walk.pan': pan, 'walk.tilt': tilt, 'walk.shoreward': shore}
 
 
+def dive(t):
+    depth, pitch, bearing = path(t,
+        (0, -1.7, -22, 65), (2, -0.15, -7, 85), (3.3, 0.48, 14, 90),
+        (5.5, 6, 72, 112), (7.5, 13, 30, 154), (9, 7, -32, 180),
+        (11, 0.36, 20, 198), (12, -1.5, 3, 205))
+    return {'camera.depth': depth, 'camera.pitch': pitch, 'camera.bearing': bearing}
+
+
+def rings(t):
+    # Fill at accelerated catchment time, then turn off the rain. Two actual contacts
+    # on the same side of the sill leave crests which meet without falling drops.
+    return {'camera.island': 9, 'rain.rate': 95 if t < 2 else 0,
+            'rain.time_scale': 600 if t < 2 else 1, 'rain.stone_left': int(2.6 <= t < 3),
+            'rain.stone_sill': int(2.85 <= t < 3.25), 'sun.elevation': 24, 'sun.azimuth': 62}
+
+
+def run_down(t):
+    speed, heading = path(t, (0, 3, 0), (2.5, 12, 0), (5, 12, 42), (6.5, 0, 54))
+    return {'craft.speed': speed, 'craft.turn': heading}
+
+
 def door(t):
     x, y, z, yaw, pitch = path(t,
         (0, -1.35, 1.62, 8, 9, 4), (2.4, -0.48, 1.57, 4.58, 32, 12),
@@ -157,6 +178,27 @@ def cargo(t):
 
 
 ROUTES = {
+    'player.swell': ('water', 'foam=gale&view=vista', lambda t: {
+        'camera.height': path(t, (0, 34), (6, 3.5))[0], 'sun.elevation': 16, 'craft.present': 0}),
+    'player.buoys': ('water', 'bodies=gale&heading=beam&speed=0', lambda _: {}),
+    'player.turn': ('water', 'foam=calm&view=overhead&speed=3', run_down),
+    'player.strand': ('water', 'walk=sea', lambda _: {}),
+    'player.dive': ('water', 'dive=trade&location=deep-sea', dive),
+    'player.shallows': ('water', 'dive=breeze&location=lake-high-stage', lambda t: {
+        'camera.depth': path(t, (0, 0.4), (4, 3.8), (7, 1.5))[0],
+        'camera.pitch': path(t, (0, -55), (3, -30), (7, 86))[0]}),
+    'player.fall': ('water', 'fall=trade', lambda t: {'camera.river_pan': t/7}),
+    'player.rapids': ('water', 'walk=bend', lambda _: {'walk.tilt': -12}),
+    'player.mirror': ('water', 'mirror=calm', lambda t: {
+        'camera.island': 1, 'camera.pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),
+    'player.sill': ('water', 'island=calm', lambda t: {
+        'camera.island': 5, 'lake.stage': path(t, (0, 0), (3.5, 1), (7, 0))[0]}),
+    'player.skip': ('water', 'wake=calm&location=lake&stone=1&view=shore',
+                    lambda t: {'stone.skip': 2.4 <= t < 2.7}),
+    'player.rings': ('water', 'rain=calm', rings),
+    'player.hold': ('water', 'dock=boat', lambda _: {}),
+    'player.barrel': ('water', 'dock=barrel', lambda _: {}),
+    'player.cup': ('water', 'dock=barrel', lambda _: {'dock.cup': True}),
     'player.yard': ('water', 'rain=trade', yard),
     'player.ford': ('water', 'walk=river', ford),
     'player.break': ('water', 'walk=reef', breaker),

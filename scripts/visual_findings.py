@@ -86,14 +86,15 @@ def count(n, noun):
 def evidence_lines(data, result, prefix=''):
     level = '###' if prefix else '##'
     routes = {s['id']: s['passage'] for s in data['shots']}
-    lines = [level + ' Next three', '']
+    water = data.get('suite') == 'water'
+    lines = [level + (' Next five' if water else ' Next three'), '']
     if not result['findings']:
         lines += ['No engine defects reported.', '']
     for index, item in enumerate(result['findings'] + result['fixtures']):
         fixture = 'reason' in item
         if fixture and index == len(result['findings']):
             lines += [level + ' Fixture observations', '']
-        elif not fixture and index == 3:
+        elif not fixture and index == (5 if water else 3):
             lines += [level + ' Remaining findings', '']
         number = '' if fixture else f'{index+1}. '
         lines += [f"{level}# {number}{item['key'].replace('-', ' ').capitalize()}",

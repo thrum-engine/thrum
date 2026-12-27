@@ -80,6 +80,7 @@ pub(super) fn pier(out: &mut Vec<Vertex>, boat: bool) {
     if boat {
         return;
     }
+    cup(out);
     for i in -3..=3 {
         block(
             out,
@@ -154,6 +155,51 @@ pub(super) fn pier(out: &mut Vec<Vertex>, boat: bool) {
     tube(out, elbow.with_z(0.0), outlet, 0.078, IRON);
     for z in [-0.55, -0.06] {
         tube(out, elbow.with_z(z), elbow.with_z(z + 0.035), 0.081, IRON);
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "cup geometry in rendering precision"
+)]
+fn cup(out: &mut Vec<Vertex>) {
+    use crate::floating::dock::cup::{BASE, HEIGHT, RADIUS};
+    let r = RADIUS as f32;
+    let h = HEIGHT as f32;
+    let porcelain = [0.79, 0.76, 0.65];
+    let blue = [0.025, 0.15, 0.23];
+    let circle = |y, radius| ring::<48>(BASE + Vec3::Y * y, Vec3::Y, radius);
+    strip(
+        out,
+        circle(-0.005, r + 0.003),
+        circle(h - 0.005, r + 0.003),
+        blue,
+    );
+    strip(
+        out,
+        circle(h - 0.005, r + 0.003),
+        circle(h, r + 0.003),
+        porcelain,
+    );
+    strip(out, circle(h, r + 0.003), circle(h, r), porcelain);
+    strip(out, circle(h, r), circle(0., r), porcelain);
+    cap(out, circle(0., r), porcelain);
+    let handle = |angle: f32| {
+        BASE + vec3(
+            r + 0.002 + 0.025 * angle.sin(),
+            0.044 + 0.024 * angle.cos(),
+            0.,
+        )
+    };
+    for i in 0..16 {
+        let step = TAU / 32.;
+        tube(
+            out,
+            handle(i as f32 * step),
+            handle((i + 1) as f32 * step),
+            0.005,
+            blue,
+        );
     }
 }
 

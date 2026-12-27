@@ -482,8 +482,8 @@ impl SceneContribution for Draw {
             .collect::<Vec<_>>();
         if let Some(stone) = &fleet.stone {
             let centre = stone.centre(alpha).as_vec3();
-            let radius = Vec3::splat(stone_radius());
-            let model = Mat4::from_translation(centre);
+            let radius = stone.radii().as_vec3();
+            let model = Mat4::from_translation(centre) * Mat4::from_scale(radius / stone_radius());
             let motion = self
                 .previous
                 .get(self.recorded.len())

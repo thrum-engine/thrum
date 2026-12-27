@@ -13,6 +13,7 @@ pub(super) mod barrel;
 mod berth;
 pub(super) mod contact;
 mod controls;
+pub(super) mod cup;
 pub(super) mod ends;
 mod froth;
 mod hydrostatics;
@@ -92,6 +93,7 @@ pub(super) struct Dock {
     net_litres: f64,
     pub(super) slosh: Option<RectangularSlosh>,
     pub(super) barrel: Option<Box<barrel::Barrel>>,
+    pub(super) cup: Option<Box<cup::Cup>>,
     pub(super) froth: Option<Box<froth::Froth>>,
     velocity: f64,
     angular_velocity: [f64; 2],
@@ -139,6 +141,7 @@ impl Dock {
             liquid,
             net_litres: 0.,
             barrel: (!boat).then(|| Box::new(barrel::Barrel::new())),
+            cup: None,
             froth: boat.then(Box::default),
             slosh: boat.then(|| RectangularSlosh::new([3.0, 1.4]).expect("hold geometry")),
             velocity: 0.0,
@@ -382,6 +385,7 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
         let columns = Columns::new(boat);
         if tick == 0 || cmd.reset {
             *dock = Dock::new(boat);
+            dock.cup = (cmd.focus == controls::Focus::Cup).then(Box::default);
             dock.ground = ground;
             generation = generation.wrapping_add(1);
             if boat {
@@ -425,6 +429,11 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
         });
         drop(sea);
         mailbox.post(endpoint, vec![columns.request(tick, generation)]);
+        if cmd.focus == controls::Focus::Cup {
+            dock.cup.get_or_insert_with(Box::default).advance(dt);
+        } else {
+            dock.cup = None;
+        }
         let (fill, mask) = cmd.forcing(boat, time);
         let reaction = dock.step(dt, &heads, fill, mask, cmd.sill);
         let s = dock.current;
@@ -460,6 +469,12 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
 }
 
 fn camera(boat: bool, cmd: controls::Command, time: f32) -> Camera {
+    if cmd.focus == controls::Focus::Cup {
+        let centre = cup::BASE + glam::Vec3::Y * 0.065;
+        let angle = cmd.angle + 0.35 * (time * 0.85).sin();
+        let eye = centre + glam::vec3(0.145 * angle.sin(), 0.164, 0.145 * angle.cos());
+        return Camera::look_at(eye.to_array(), centre.to_array(), 36.);
+    }
     let controls::Command {
         demo,
         angle,
