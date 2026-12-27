@@ -83,7 +83,7 @@ fn displace_lens_faces(@builtin(global_invocation_id) id: vec3<u32>,
     if group.y == 0u && group.x < BED_COLUMNS { gather_bed_column(group.x, lane); }
     let cell = id.x + lens_work.count.y * id.y;
     if cell >= lens_work.count.x { return; }
-    if cell == 0u && lens_column_may_reach() {
+    if cell == 0u && (!USE_LENS_CEILING || lens_column_may_reach()) {
         admit_lens_medium();
     }
     let nodes = lens_vertices(cell);

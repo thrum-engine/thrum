@@ -290,6 +290,9 @@ impl History {
         self.compare = before.is_some_and(|before| before.admitted || current.admitted);
         let mut inputs = Parameters::zeroed();
         inputs.extent = frame.render_extent;
+        // An external observer can read every pixel of a dry page.
+        // Internal readers use the corresponding flag instead.
+        inputs.hull_count[1] = u32::from(self.tap.is_some());
         inputs.state = [
             1 - self.side,
             u32::from(admitted),

@@ -5,6 +5,7 @@
 fn resolve_lens_coverage(@builtin(global_invocation_id) pixel: vec3<u32>) {
     if any(pixel.xy >= lens_history.frame.extent) { return; }
     if USE_LENS_CEILING && lens_faces.may_be_wet == 0u && lens_faces.count <= arrayLength(&lens_faces.faces) {
+        if lens_history.frame.hull_count.y == 0u { return; }
         textureStore(lens_coverage_output, vec2<i32>(pixel.xy), i32(lens_history.frame.state.x),
             vec4(-1.0, 0.0, 0.0, 0.0));
         return;
@@ -16,7 +17,7 @@ fn resolve_lens_coverage(@builtin(global_invocation_id) pixel: vec3<u32>) {
 
 fn read_lens(pixel: vec2<u32>) -> LensPoint {
     let point = lens_point(optics_uv(pixel));
-    if lens_history.frame.state.y == 0u { return LensPoint(point, point.y - 1.0, -1.0); }
+    if !has_lens_depths() { return LensPoint(point, point.y - 1.0, -1.0); }
     let depth = textureLoad(lens_coverage_image, vec2<i32>(pixel), i32(lens_history.frame.state.x), 0).x;
     return LensPoint(point, point.y + depth, depth);
 }
@@ -28,13 +29,15 @@ fn previous_lens_clip(world: vec3<f32>) -> vec3<f32> {
 // A point outside the prior view has no old optical path to reject.
 fn switched_lens_medium(pixel: vec2<u32>, before: vec3<f32>) -> bool {
     if lens_history.frame.state.w == 0u || before.z <= 0.0 { return false; }
+    if USE_LENS_CEILING && all(lens_history.cut.zw == vec2(0u)) { return false; }
     let uv = before.xy / before.z * vec2(0.5, -0.5) + 0.5;
     if any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) { return false; }
     let wet = water_at_lens(vec2<i32>(pixel));
     var was_wet = false;
-    if lens_history.frame.state.z != 0u {
+    let old_side = 1u - lens_history.frame.state.x;
+    if lens_history.frame.state.z != 0u && (!USE_LENS_CEILING || lens_history.cut[2u + old_side] != 0u) {
         let old_pixel = vec2<i32>(uv * vec2<f32>(lens_history.frame.before_extent));
-        was_wet = textureLoad(lens_coverage_image, old_pixel, i32(1u - lens_history.frame.state.x), 0).x > 0.0;
+        was_wet = textureLoad(lens_coverage_image, old_pixel, i32(old_side), 0).x > 0.0;
     }
     return wet != was_wet;
 }

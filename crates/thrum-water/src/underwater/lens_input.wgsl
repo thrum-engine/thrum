@@ -21,7 +21,13 @@ struct LensHistory {
 @group(3) @binding(36) var<storage, read> lens_history: LensHistory;
 @group(3) @binding(37) var lens_coverage_image: texture_2d_array<f32>;
 
+// The header and coverage page are committed together. A proven
+// dry page can still hold pixels from an earlier use of that side.
+fn has_lens_depths() -> bool {
+    return lens_history.frame.state.y != 0u && lens_history.cut.y != 0u;
+}
+
 fn water_at_lens(pixel: vec2<i32>) -> bool {
-    if lens_history.frame.state.y == 0u { return false; }
+    if !has_lens_depths() { return false; }
     return textureLoad(lens_coverage_image, pixel, i32(lens_history.frame.state.x), 0).x > 0.0;
 }
