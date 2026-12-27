@@ -195,11 +195,10 @@ fn caulk_highlight(dry: &[u8], storm: &[u8]) {
     };
     let line = |y| (0..COLUMNS).map(|i| difference(i, y)).sum::<i32>();
     let centre = (550..=564).max_by_key(|&y| line(y)).unwrap();
-    let contrast = line(centre) - (line(centre - 4) + line(centre + 4)) / 2;
+    let contrast = line(centre) - i32::midpoint(line(centre - 4), line(centre + 4));
     assert!(contrast > 1170, "missing caulk highlight ({contrast})");
-    let gain: [i32; COLUMNS] = std::array::from_fn(|i| {
-        (centre - 2..=centre + 2).map(|y| difference(i, y)).sum()
-    });
+    let gain: [i32; COLUMNS] =
+        std::array::from_fn(|i| (centre - 2..=centre + 2).map(|y| difference(i, y)).sum());
     let lit = gain.iter().filter(|&&v| v > 10).count();
     let total = gain.iter().sum::<i32>();
     let ripple = gain
