@@ -50,7 +50,7 @@ fn followed(apart: f32) -> f32 {
         // Keep dark-room adaptation slope strictly below 1 so losing a floor sunbeam to a
         // passing cloud lets indoor walls breathe subtly dimmer instead of over-lifting brighter.
         let excess = max(-apart - 1.0, 0.0);
-        return -0.75 * excess * excess / (excess + 0.5);
+        return -0.88 * excess * excess / (excess + 0.35);
     }
     return apart * smoothstep(1.0, 3.0, apart);
 }
@@ -58,13 +58,13 @@ fn followed(apart: f32) -> f32 {
 // the ground as softly lit as it is and the deck nearly white, so the eye goes only far enough to keep
 // the deck's shape. What outshines the deck itself is a lamp, and the eye follows that whole.
 // Looking out from under a roof reverses the imbalance: chasing a dark interior several stops down
-// clips the overcast deck and wet exterior puddles to solid white, so negative adaptation compresses
-// smoothly toward a bounded indoor lift.
+// clips the overcast deck and wet exterior puddles to solid white, so negative adaptation follows the
+// C1 indoor curve unclipped up to the knee and then compresses smoothly toward a bounded lift.
 fn followed_under_deck(apart: f32) -> f32 {
     if apart <= 0.0 {
         let lift = -followed(apart);
-        let knee = 0.80;
-        let cap = 1.80;
+        let knee = 1.55;
+        let cap = 2.10;
         if lift <= knee { return -lift; }
         let headroom = cap - knee;
         let excess = lift - knee;

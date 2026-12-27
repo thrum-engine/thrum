@@ -18,8 +18,8 @@ const CHANGED: f32 = 11.0;
 // Dimming (e.g. a cloud hiding the Sun) has no rare bright-ray spikes or door-crack blotches, so
 // tighter slack and threshold let probes shed a vanished floor sunbeam promptly while keeping
 // brightening and static lamp rooms completely quiet.
-const DIM_SLACK: f32 = 0.42;
-const DIM_CHANGED: f32 = 7.0;
+const DIM_SLACK: f32 = 0.32;
+const DIM_CHANGED: f32 = 5.2;
 const OWN_EVIDENCE: f32 = 1.0;
 // Pictures for which a probe then follows the change. Light goes on from wall to wall for longer than the
 // change. Meanwhile it is hurried, with an update in nearly every picture, and takes a small share of each
@@ -30,12 +30,14 @@ const OWN_EVIDENCE: f32 = 1.0;
 const FOLLOWING: f32 = 96.0;
 const FOLLOWING_GROWS: f32 = 64.0;
 const FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.05, 0.14);
-const DIM_FOLLOWING_GROWS: f32 = 32.0;
-const DIM_FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.12, 0.22);
+const DIM_FOLLOWING_GROWS: f32 = 20.0;
+const DIM_FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.20, 0.32);
 const FOLLOWING_EVENS: f32 = 0.5;
 // Where too many follow at once a probe has only its own turns, takes more from each and has fewer samples
-// in its mean at the end. More than this of one sample shows as a flicker.
+// in its mean at the end. More than this of one sample shows as a flicker. Dimming has no rare bright-ray
+// spikes, so it may shed stale sunlit bounce faster without flickering.
 const FOLLOWING_MOST: f32 = 0.3;
+const DIM_FOLLOWING_MOST: f32 = 0.40;
 const FOLLOWING_AGE: u32 = 3u;
 const HURRIED_AGE: u32 = 16u;
 // How much of the difference between a probe and those beside it, that see it and that it sees, goes
@@ -505,7 +507,8 @@ fn main(
                 let share = select(FOLLOWING_SHARE, DIM_FOLLOWING_SHARE, dimming);
                 let grown = min(since / grows, 1.0);
                 let each = mix(share.x, share.y, grown);
-                keeps = max(pow(1.0 - each, waited), 1.0 - FOLLOWING_MOST);
+                let most = select(FOLLOWING_MOST, DIM_FOLLOWING_MOST, dimming);
+                keeps = max(pow(1.0 - each, waited), 1.0 - most);
                 evens = FOLLOWING_EVENS / (1.0 - keeps);
                 following = max(following - waited, 0.0);
                 averaged = select(min(age, FOLLOWING_AGE), min(age + 1u, HURRIED_AGE), waited < 0.5 * f32(probe_config.schedule.y));
