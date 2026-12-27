@@ -203,6 +203,60 @@ fn trail(witness: &Witness, stocks: &[[f32; 4]]) -> Trail {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn a_launch_leaves_the_same_amount_of_foam_on_both_grids() {
+    let _serial = DEVICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(gpu) = thrum_test_support::gpu("wake crossing the foam window", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    for speed in [6., 12.] {
+        let scene = build_wake(
+            Wind::Calm,
+            false,
+            speed,
+            std::f32::consts::PI,
+            WakeDemo {
+                whitewater: WhitewaterDemo::Procedural,
+                view: WakeView::Overhead,
+                ..WakeDemo::default()
+            },
+        )
+        .expect("calm crossing");
+        let bodies = scene.observer();
+        let foam = scene.foam.expect("foam tap");
+        let mut host = Fixture::from_game(&gpu, [64, 40], scene.game, scene.report);
+        for tick in (0..=360).step_by(2) {
+            host.frame_without_timings(f64::from(tick) * 0.016_666_667);
+        }
+        let marks = foam.latest().expect("submitted foam");
+        let stocks = support::foam_stocks(&host, &marks);
+        let x = bodies()[0].position.x.round();
+        // Measure the same physical rectangle at both spacings. Its
+        // four edges are grid lines. Leave the live propeller and the
+        // last coarse cell across the handover out of the comparison.
+        let integral = |level: usize| {
+            let area = f64::from(marks.spacing[level]).powi(2);
+            let mut total = [0.; 3];
+            for ([u, z], s) in current(&marks, &stocks, level) {
+                if (10. ..36.).contains(&(u - x)) && (18. ..46.).contains(&z) {
+                    total[0] += f64::from(s[0]) * area;
+                    total[1] += f64::from(s[1] + s[2]) * area;
+                    total[2] += f64::from(s[3]) * area;
+                }
+            }
+            total
+        };
+        let fine = integral(0);
+        let coarse = integral(1);
+        eprintln!("{speed} m/s air, film, slick in square metres: fine {fine:?}, coarse {coarse:?}");
+        for (local, distant) in fine.into_iter().zip(coarse) {
+            assert!(local > 1. && (distant / local - 1.).abs() < 0.02,
+                "{speed} m/s: fine {fine:?}, coarse {coarse:?}");
+        }
+    }
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn craft_trail_outlives_removed_source_and_spreads() {
     let _serial = DEVICE
         .lock()

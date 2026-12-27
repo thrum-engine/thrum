@@ -259,6 +259,9 @@ because it blinks with the crest and leaves nothing behind.
 - `Mailbox::post_impact` takes the downward impulse for the waves and the kinetic energy lost to water in joules.
   Split a stream by the mass that lands during each tick. The two transport levels spread the same work around the
   cavity at their own spacing. `post_impulse` estimates work from a hemisphere of water when only momentum is known.
+- A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
+  from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
+  fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.
 - Beyond the coarse level, an estimate continues from what the field last held, so there is no edge.
 - **A tick with no hull posted gives no hull foam.** The game posts its contacts every tick.
 

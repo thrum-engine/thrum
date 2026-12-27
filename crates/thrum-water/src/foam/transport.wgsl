@@ -1,4 +1,28 @@
 
+// For a hull's trail one coarse footprint can cover both the churn
+// and the clear water beside it. Generating the whole wake again at
+// that scale saturates a much larger area. Where the complete square
+// is available, start this step with its area average. Read only the
+// accepted bank so all workgroups see the same instant.
+fn foam_source(level: u32, at: vec2<i32>) -> vec4<f32> {
+    let bank = foam_settings.banks.x;
+    let stock = foam_load(bank, level, at);
+    if level == 0u || stock.w <= 0.00001 { return stock; }
+    const ratio = i32(FOAM_SPACING[1] / FOAM_SPACING[0]);
+    let first = (foam_settings.origins[1].xy + at) * ratio - foam_settings.origins[0].xy;
+    // Leave room for the widest fine transport stencil on every side.
+    if any(first < vec2(3)) || any(first + ratio + 3 > vec2(i32(foam_settings.window.x))) {
+        return stock;
+    }
+    var sum = vec4(0.);
+    for (var j = 0; j < ratio; j++) {
+        for (var i = 0; i < ratio; i++) {
+            sum += foam_stocks.stocks[foam_index(bank, 0u, first + vec2(i, j))];
+        }
+    }
+    return sum / f32(ratio * ratio);
+}
+
 @compute @workgroup_size(8, 8)
 fn prepare_transport(@builtin(global_invocation_id) id: vec3<u32>) {
     let level = id.z;
@@ -9,7 +33,7 @@ fn prepare_transport(@builtin(global_invocation_id) id: vec3<u32>) {
     let point = (vec2<f32>(old + local) + 0.5) * spacing;
     let dt = foam_settings.time_wind.x;
     let row = map_sample(point);
-    var stocks = max(vec4(0.0), age_stocks(foam_load(foam_settings.banks.x, level, local), dt));
+    var stocks = max(vec4(0.0), age_stocks(foam_source(level, local), dt));
     var movement = vec4(0.0);
     if row.body != NO_BODY {
         let depth = select(1e30, row.row.water.x - row.bed, row.has_bed);

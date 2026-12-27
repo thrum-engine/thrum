@@ -687,6 +687,37 @@ fn bow_flux(f: &Fixture, hull: thrum_water::foam::Hull) {
 }
 
 #[test]
+fn new_fine_cells_recover_an_older_coarse_wake() {
+    let Some(mut fixture) = Fixture::new_foam(terrain(|_| -8.0), None, [0.0; 2]) else {
+        return;
+    };
+    fixture.draw(0);
+    // Four coarse cells hold a patch beyond the fine grid. A second
+    // patch without any hull contribution stays on its own level.
+    fixture.seed_foam(1, |[x, z]| {
+        if (x - 52.).abs() < 2. && z.abs() < 2. {
+            [0., 0., 0.25, 0.125]
+        } else if (x - 60.).abs() < 2. && z.abs() < 2. {
+            [0., 0., 0.5, 0.]
+        } else {
+            [0.; 4]
+        }
+    });
+    let expected = 0.25 * 4. * (2.0_f64 / 0.25).powi(2);
+    fixture.move_camera(52.);
+    for tick in [2_u32, 4, 8] {
+        fixture.draw(u64::from(tick));
+        let fine = patch(&fixture, 2);
+        let age = aged_mass(expected, tick);
+        assert!((fine.mass / age - 1.).abs() < 0.001, "{fine:?} vs {age}");
+        assert!(
+            (fine.centre[0] - 52.).abs() < 0.01 && fine.centre[1].abs() < 0.01,
+            "{fine:?}"
+        );
+    }
+}
+
+#[test]
 fn wind_transport_and_shift_keep_the_interior_patch() {
     let Some(mut fixture) = Fixture::new_foam(terrain(|_| -8.0), None, [9.0, -2.0]) else {
         return;

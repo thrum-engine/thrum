@@ -57,6 +57,16 @@ fn step_foam(@builtin(global_invocation_id) id: vec3<u32>) {
             sum += arrival;
         }
     }
+    // When the camera returns, newly exposed fine cells inherit the
+    // older wake. Otherwise an empty strip would erase it on the next
+    // transfer back to the coarse grid.
+    if level == 0u && !foam_inside(relative) && foam_settings.banks.x != foam_settings.banks.y {
+        let point = (vec2<f32>(foam_settings.origins[2].xy + local) + 0.5) * FOAM_SPACING[0];
+        let held = foam_level(point, 0u, 1u);
+        if held.w > 0.00001 {
+            sum = age_stocks(held, dt);
+        }
+    }
     let film = sum.yz / max(1.0, sum.y + sum.z);
     foam_stocks.stocks[foam_index(foam_settings.banks.y, level, local)] = clamp(vec4(sum.x, film, sum.w), vec4(0.0), vec4(1.0));
     if FOAM_HANDOFF && level == 1u {
