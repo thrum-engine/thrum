@@ -22,7 +22,7 @@ fn bounce_point(at: vec2<i32>) -> vec3<f32> {
 // One blocking sector's share of the horizon. The blocker's radiance is the
 // frame's lit opaque colour at the sample, divided by the storage scale it was
 // written with. A blocker that faces away from the receiver adds darkness.
-fn sample_contact(position: vec2<f32>, normal: vec3<f32>, delta: vec3<f32>, falloff: f32, cosine: f32, sectors: u32) {
+fn sample_contact(position: vec2<f32>, normal: vec3<f32>, here: vec3<f32>, delta: vec3<f32>, falloff: f32, cosine: f32, sectors: u32) {
     // Weighted in a different order from the occlusion's own sum, so the
     // compiler keeps that sum's arithmetic exactly as it is without the bounce.
     let share = f32(countOneBits(sectors)) * (cosine * falloff);
@@ -31,7 +31,6 @@ fn sample_contact(position: vec2<f32>, normal: vec3<f32>, delta: vec3<f32>, fall
     // A sample close by has no normal yet.
     var surface = normal;
     if all(normal == vec3(0.0)) {
-        let here = bounce_point(at);
         surface = cross(bounce_point(at + vec2(0, 1)) - here, bounce_point(at + vec2(1, 0)) - here);
     }
     let length_squared = dot(surface, surface);
@@ -76,6 +75,7 @@ fn resolve_bounce(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let point = point_at(surface.pixel, surface.depth);
+    let normal = surface_normal(surface.packed_normal);
     var minimum = vec4(1e30);
     var maximum = vec4(0.0);
     var sum = vec4(0.0);
@@ -86,7 +86,7 @@ fn resolve_bounce(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var x = -2 + ((texel.x + gathered_first(texel.y + y)) & 1); x <= 2; x += 2) {
             let at = texel + vec2(x, y);
             if !ambient_in_bounds(at, extent) { continue; }
-            let weight = same_surface(surface, point, at);
+            let weight = same_surface(normal, point, at);
             if weight < 0.01 { continue; }
             let tap = textureLoad(gathered, at, 0);
             let beside = abs(x) <= 1 && abs(y) <= 1;

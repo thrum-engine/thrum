@@ -62,7 +62,7 @@ fn oct_decode(p: vec2<f32>) -> vec3<f32> {
 // covers, so the low bits of the pixel say which one.
 struct Surface {
     depth: f32,
-    normal: vec3<f32>,
+    packed_normal: u32,
     pixel: vec2<f32>,
 }
 
@@ -72,15 +72,15 @@ fn pack_surface(depth: f32, normal: vec3<f32>, pixel: vec2<i32>) -> vec2<u32> {
     return vec2(bitcast<u32>(depth), faces.x | (faces.y << 13u) | (low.x << 26u) | (low.y << 29u));
 }
 
-fn surface_normal(kept: vec2<u32>) -> vec3<f32> {
-    return oct_decode(vec2<f32>(vec2(kept.y, kept.y >> 13u) & vec2(8191u)) / 8191.0 * 2.0 - 1.0);
+fn surface_normal(bits: u32) -> vec3<f32> {
+    return oct_decode(vec2<f32>(vec2(bits, bits >> 13u) & vec2(8191u)) / 8191.0 * 2.0 - 1.0);
 }
 
 fn surface_at(texel: vec2<i32>, level: i32) -> Surface {
     let kept = textureLoad(surfaces, texel, level).xy;
     let across = vec2(u32(level) + 1u);
     let low = vec2(kept.y >> 26u, kept.y >> 29u) & ((vec2(1u) << across) - 1u) & vec2(7u);
-    return Surface(bitcast<f32>(kept.x), surface_normal(kept), vec2<f32>((vec2<u32>(texel) << across) + low) + 0.5);
+    return Surface(bitcast<f32>(kept.x), kept.y, vec2<f32>((vec2<u32>(texel) << across) + low) + 0.5);
 }
 
 @compute @workgroup_size(8, 8)
@@ -164,7 +164,7 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
     let radius = select(frame.radius, 0.25 * frame.radius, in_hand);
     let right = point_at(pixel + vec2(1.0, 0.0), surface.depth) - point;
     let down = point_at(pixel + vec2(0.0, 1.0), surface.depth) - point;
-    let normal = surface.normal;
+    let normal = surface_normal(surface.packed_normal);
     // How far along the surface the next pixels lie.
     let dx = along_surface(point, right, normal);
     let dy = along_surface(point, down, normal);
@@ -225,14 +225,14 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
                 let level = min(i32(textureNumLevels(surfaces)) - 1, i32(clamp(floor(log2(distance)) - 3.0, 0.0, 2.0)));
                 let sample_texel = clamp(vec2<i32>(sample_pixel) >> vec2<u32>(u32(level + 1)),
                     vec2(0), vec2<i32>(min(textureDimensions(surfaces, level), max(vec2(1u), extent >> vec2<u32>(u32(level))))) - 1);
-                var sample = Surface(0.0, vec3(0.0), vec2(0.0));
+                var sample = Surface(0.0, 0u, vec2(0.0));
                 if distance < 4.0 {
                     // A distant contact spans only a few raster pixels. The
                     // half-resolution representative can miss its silhouette
                     // completely, so use the original depth for short taps.
                     let at = vec2<i32>(sample_pixel);
                     if all(at == vec2<i32>(pixel)) { continue; }
-                    sample = Surface(textureLoad(device_depth, at, 0), vec3(0.0), vec2<f32>(at) + 0.5);
+                    sample = Surface(textureLoad(device_depth, at, 0), 0u, vec2<f32>(at) + 0.5);
                 } else {
                     if level == 0 && all(sample_texel == texel) { continue; }
                     sample = surface_at(sample_texel, level);
@@ -256,12 +256,18 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
                 let front_angle = angle_above(elevation / opposite);
                 let back_angle = angle_above(back / opposite);
                 let mask = sectors((back_angle + HALF_PI) * (16.0 / PI), (front_angle + HALF_PI) * (16.0 / PI));
+                let fresh = mask & ~covered;
+                if fresh == 0u { continue; }
                 // The middle of what the sample covers stands for all of it.
                 let middle = normalize(normalize(vec2(opposite, elevation)) + normalize(vec2(opposite, back)));
                 let slice_cosine = dot(vec2(plane_normal, facing), middle);
                 let cosine = max(0.0, mix(slice_cosine, height / max(span, 1e-5), undersampled));
-                sample_contact(sample.pixel, sample.normal, centre_delta, falloff, cosine, mask & ~covered);
-                slice_occlusion += falloff * cosine * f32(countOneBits(mask & ~covered));
+                // Unfold a sample's normal only when it contributes light. The short taps have
+                // no stored normal, but we already found their position from the original depth.
+                var facing_at_sample = vec3(0.0);
+                if distance >= 4.0 { facing_at_sample = surface_normal(sample.packed_normal); }
+                sample_contact(sample.pixel, facing_at_sample, found, centre_delta, falloff, cosine, fresh);
+                slice_occlusion += falloff * cosine * f32(countOneBits(fresh));
                 covered |= mask;
             }
             obscurance += slice_occlusion;
@@ -281,12 +287,12 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // How much a neighbour's light says about a place: as much as both lie in one plane.
-fn same_surface(surface: Surface, point: vec3<f32>, at: vec2<i32>) -> f32 {
+fn same_surface(normal: vec3<f32>, point: vec3<f32>, at: vec2<i32>) -> f32 {
     let other = surface_at(at, 0);
     if other.depth <= 0.0 { return 0.0; }
     let d = point_at(other.pixel, other.depth) - point;
-    let across = abs(dot(surface.normal, d));
-    let alignment = smoothstep(0.7, 0.95, dot(surface.normal, other.normal));
+    let across = abs(dot(normal, d));
+    let alignment = smoothstep(0.7, 0.95, dot(normal, surface_normal(other.packed_normal)));
     return alignment * (1.0 - smoothstep(0.035, 0.2, across / max(1e-5, length(d))));
 }
 
@@ -324,6 +330,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let point = point_at(surface.pixel, surface.depth);
+    let normal = surface_normal(surface.packed_normal);
     var minimum = 1.0;
     var maximum = 0.0;
     var sum = 0.0;
@@ -332,7 +339,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var x = -1 + ((texel.x + 1 + gathered_first(texel.y + y)) & 1); x <= 1; x += 2) {
             let at = texel + vec2(x, y);
             if !ambient_in_bounds(at, extent) { continue; }
-            let weight = same_surface(surface, point, at);
+            let weight = same_surface(normal, point, at);
             if weight < 0.01 { continue; }
             let tap = textureLoad(gathered, at, 0).a;
             minimum = min(minimum, tap);

@@ -776,7 +776,7 @@ shader_catalog! {
     ScreenOcclusion => concat!(
         wgsl!("synthetic/raytrace/ambient_common.wgsl"),
         wgsl!("synthetic/screen_occlusion.wgsl"),
-        "fn sample_contact(position: vec2<f32>, normal: vec3<f32>, delta: vec3<f32>, falloff: f32, cosine: f32, sectors: u32) {}
+        "fn sample_contact(position: vec2<f32>, normal: vec3<f32>, here: vec3<f32>, delta: vec3<f32>, falloff: f32, cosine: f32, sectors: u32) {}
          fn store_contact(texel: vec2<i32>, visibility: f32) { textureStore(gathered_out, texel, vec4(0.0, 0.0, 0.0, visibility)); }",
     );
     ScreenBounce => concat!(

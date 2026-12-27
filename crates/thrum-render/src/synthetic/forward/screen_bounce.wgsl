@@ -9,26 +9,17 @@ fn screen_bounce(input: VertexOutput) -> vec3<f32> {
     let previous = input.current_clip + input.clip_delta;
     if previous.w <= 0.0 { return vec3(0.0); }
     let screen = ambient_previous_pixel(input.position.xy, motion_vector(input), bounce_frame);
-    let stride = f32(bounce_frame.stride);
-    let offset = f32(bounce_frame.stride / 2u) + 0.5;
-    let position = (screen - offset) / stride;
-    let first = vec2<i32>(floor(position));
-    let alpha = fract(position);
+    let cell = ambient_cell(screen, bounce_frame);
+    let lo = cell.low;
+    let hi = cell.high;
+    let a = textureLoad(bounce_history, lo, 0);
+    let b = textureLoad(bounce_history, vec2(hi.x, lo.y), 0);
+    let c = textureLoad(bounce_history, vec2(lo.x, hi.y), 0);
+    let d = textureLoad(bounce_history, hi, 0);
     let z = previous.z / previous.w;
-    let extent = (bounce_frame.written_extent + bounce_frame.stride - 1u) / bounce_frame.stride;
-    var sum = vec3(0.0);
-    var weight_sum = 0.0;
-    for (var y = 0; y <= 1; y++) {
-        for (var x = 0; x <= 1; x++) {
-            let at = first + vec2(x, y);
-            if !ambient_in_bounds(at, extent) { continue; }
-            let sample = textureLoad(bounce_history, at, 0);
-            let spatial = mix(1.0 - alpha, alpha, vec2<f32>(f32(x), f32(y)));
-            let weight = spatial.x * spatial.y * ambient_depth_weight(sample.w, z);
-            sum += weight * sample.rgb;
-            weight_sum += weight;
-        }
-    }
+    let weights = ambient_cell_weights(cell, vec4(a.w, b.w, c.w, d.w), z);
+    let weight_sum = weights.x + weights.y + weights.z + weights.w;
+    let sum = weights.x * a.rgb + weights.y * b.rgb + weights.z * c.rgb + weights.w * d.rgb;
     if weight_sum <= 1e-4 { return vec3(0.0); }
     return max(sum / weight_sum, vec3(0.0));
 }
