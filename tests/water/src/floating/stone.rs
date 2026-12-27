@@ -23,25 +23,44 @@ pub(super) struct Strike {
     pub(super) cavity: Option<f64>,
 }
 
+/// First action on the lake stone course.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StoneStart {
+    /// Release a heavy sphere on the opening tick.
+    Drop,
+    /// Start with undisturbed water and wait for a throw.
+    Ready,
+}
+
 pub(super) struct Stones {
+    start: StoneStart,
     pub(super) items: Vec<Stone>,
     held: [bool; 2],
     level: f64,
 }
 
 impl Stones {
-    pub(super) fn new(level: f64) -> Self {
+    pub(super) fn new(level: f64, start: StoneStart) -> Self {
         Self {
-            items: vec![Stone::launch(0, 0, level, false, 0)],
+            start,
+            items: if start == StoneStart::Drop {
+                vec![Stone::launch(0, 0, level, false, 0)]
+            } else {
+                Vec::new()
+            },
             held: [false; 2],
             level,
         }
     }
 
     fn throw(&mut self, tick: u64, flat: bool) {
+        // Keep the first throw on the same track with or without the
+        // initial drop. The vacant centre lane can still be filled last.
+        let slot = |i| (i + usize::from(self.start == StoneStart::Ready)) % CAPACITY;
         let n = self.items.len();
         if n < CAPACITY {
-            self.items.push(Stone::launch(n, tick, self.level, flat, 0));
+            self.items
+                .push(Stone::launch(slot(n), tick, self.level, flat, 0));
         } else if let Some((i, old)) = self
             .items
             .iter_mut()
@@ -50,7 +69,13 @@ impl Stones {
             .min_by_key(|(_, s)| s.born)
         {
             // Only reuse a resting slot. Its last query can still be in flight.
-            *old = Stone::launch(i, tick, self.level, flat, old.generation.wrapping_add(1));
+            *old = Stone::launch(
+                slot(i),
+                tick,
+                self.level,
+                flat,
+                old.generation.wrapping_add(1),
+            );
         }
     }
 
@@ -64,7 +89,9 @@ impl Stones {
     ) -> Vec<Strike> {
         if tick == 0 {
             self.items.clear();
-            self.throw(tick, buttons[1]);
+            if self.start == StoneStart::Drop || buttons.iter().any(|&pressed| pressed) {
+                self.throw(tick, buttons[1]);
+            }
         } else {
             for (i, down) in buttons.into_iter().enumerate() {
                 if down && !self.held[i] {
@@ -299,9 +326,25 @@ mod tests {
     }
 
     #[test]
+    fn the_control_throw_starts_on_the_same_track_in_still_water() {
+        let mut alone = Stones::new(0., StoneStart::Ready);
+        let mut mixed = Stones::new(0., StoneStart::Drop);
+        for tick in 0..=144 {
+            let press = [false, tick == 144];
+            assert!(alone.step(tick, 1. / 60., press, &[], still).is_empty());
+            let entries = mixed.step(tick, 1. / 60., press, &[], still);
+            assert_eq!(entries.len(), usize::from(tick == 60));
+        }
+        assert_eq!(alone.items.len(), 1);
+        assert!(alone.items[0].flat);
+        assert_eq!(alone.items[0].centre(1.), mixed.items[1].centre(1.));
+        assert_eq!(alone.items[0].id, mixed.items[1].id);
+    }
+
+    #[test]
     fn rebound_positions_and_momentum_are_independent_of_tick_size() {
         let flight = |hz: u32| {
-            let mut stones = Stones::new(0.);
+            let mut stones = Stones::new(0., StoneStart::Drop);
             (0..hz * 4)
                 .flat_map(|tick| {
                     stones.step(
@@ -333,7 +376,7 @@ mod tests {
 
     #[test]
     fn skipping_during_the_drop_does_not_replace_it_or_repeat_while_held() {
-        let mut stones = Stones::new(0.0);
+        let mut stones = Stones::new(0., StoneStart::Drop);
         let dt = 1. / 60.;
         let mut impacts = Vec::new();
         for tick in 0..300 {
@@ -367,7 +410,7 @@ mod tests {
 
     #[test]
     fn only_a_settled_slot_is_reused_and_its_old_answer_expires() {
-        let mut stones = Stones::new(0.);
+        let mut stones = Stones::new(0., StoneStart::Drop);
         for tick in 1..=12 {
             stones.throw(tick, false);
         }
@@ -394,7 +437,7 @@ mod tests {
                 Some(-2.0),
             )
         };
-        let mut stones = Stones::new(0.0);
+        let mut stones = Stones::new(0., StoneStart::Drop);
         let mut hits = Vec::new();
         for tick in 0..400 {
             for hit in stones.step(
@@ -441,7 +484,7 @@ mod tests {
 
     #[test]
     fn a_shallow_throw_loses_speed_at_each_contact_and_finally_sinks() {
-        let mut stones = Stones::new(0.);
+        let mut stones = Stones::new(0., StoneStart::Drop);
         let mut hits = Vec::new();
         for tick in 0..360 {
             for hit in stones.step(tick, 1. / 60., [false, true], &[], |_| {

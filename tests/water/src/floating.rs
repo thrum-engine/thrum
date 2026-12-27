@@ -11,6 +11,7 @@ pub(crate) use scene::{
     Launch, YardFloat, YardWalk, install_channel_float, install_mirror_craft, install_moored_craft,
     install_river_floats,
 };
+pub use stone::StoneStart;
 
 use glam::{DQuat, DVec2, DVec3};
 pub use scene::{

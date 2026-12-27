@@ -87,7 +87,7 @@ fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
             0.0,
             WakeDemo {
                 view: water_scene::floating::WakeView::Shore,
-                stone: true,
+                stone: Some(water_scene::floating::StoneStart::Drop),
                 ..WakeDemo::default()
             },
         )

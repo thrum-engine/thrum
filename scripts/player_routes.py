@@ -236,6 +236,8 @@ ROUTES = {
                     lambda t: {'stone.skip': 2.4 <= t < 2.7}),
     'player.jet': ('water', 'wake=calm&location=lake&stone=1&view=shore',
                    lambda _: {'stone.view': 1}),
+    'player.skipping': ('water', 'wake=calm&location=lake&stone=ready&view=shore',
+                        lambda t: {'stone.view': 2, 'stone.skip': 2.4 <= t < 2.7}),
     'player.interference': ('water', 'wake=calm&location=lake&stone=1&view=shore',
                             lambda t: {'stone.view': 2, 'stone.skip': 2.4 <= t < 2.7}),
     'player.rings': ('water', 'rain=calm', rings),

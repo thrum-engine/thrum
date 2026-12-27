@@ -4,7 +4,7 @@
 //! its query to [`Settings::from_query`], and the proof tests their environment the same way, so a proof
 //! builds the scene a person opens. The library reads no environment itself. The proof harness's own
 //! variables, which say where a proof writes and what it records, are not parsed here.
-use crate::floating::{WakeDemo, WakeView, WhitewaterDemo};
+use crate::floating::{StoneStart, WakeDemo, WakeView, WhitewaterDemo};
 use crate::island::{DiveSite, Wind};
 use thrum_app::sky::{Controls, Display, Sky};
 
@@ -207,8 +207,8 @@ pub struct Floating {
 pub struct Wake {
     /// Inspection camera, from `view`.
     pub view: WakeView,
-    /// A stone dropped at one second, only when `stone=1`.
-    pub stone: bool,
+    /// The stone course starts with a drop for `stone=1` or still water for `stone=ready`.
+    pub stone: Option<StoneStart>,
     /// Admitted body reactions for a capacity inspection, from `wake-bodies`.
     pub body_capacity: Option<u32>,
     /// Transported whitewater, on whenever `foam` is given.
@@ -369,7 +369,11 @@ impl Settings {
                 chase: view.as_deref() == Some("chase"),
                 wake: wake.map(|_| Wake {
                     view: WakeView::named(view.as_deref().unwrap_or_default()),
-                    stone: get(STONE).as_deref() == Some("1"),
+                    stone: match get(STONE).as_deref() {
+                        Some("1") => Some(StoneStart::Drop),
+                        Some("ready") => Some(StoneStart::Ready),
+                        _ => None,
+                    },
                     body_capacity: get(WAKE_BODIES).and_then(|value| value.parse().ok()),
                     whitewater: foam.is_some(),
                 }),
@@ -552,15 +556,30 @@ mod tests {
             wake,
             Wake {
                 view: WakeView::Shore,
-                stone: true,
+                stone: Some(StoneStart::Drop),
                 body_capacity: Some(0),
                 whitewater: false,
             }
         );
         assert_eq!(floating("?wake=calm&heading=beam").heading, FRAC_PI_2);
-        // The stone is on only when it is `1`.
-        assert!(!floating("?wake=calm&stone=true").wake.expect("wake").stone);
-        assert!(!floating("?wake=calm&stone=0").wake.expect("wake").stone);
+        assert_eq!(
+            floating("?wake=calm&stone=ready").wake.expect("wake").stone,
+            Some(StoneStart::Ready)
+        );
+        assert!(
+            floating("?wake=calm&stone=true")
+                .wake
+                .expect("wake")
+                .stone
+                .is_none()
+        );
+        assert!(
+            floating("?wake=calm&stone=0")
+                .wake
+                .expect("wake")
+                .stone
+                .is_none()
+        );
     }
 
     #[test]

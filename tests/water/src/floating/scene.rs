@@ -1,4 +1,4 @@
-use super::stone::Stones;
+use super::stone::{StoneStart, Stones};
 use super::{Body, BodyStep, Hull, advance_fleet, draw::Draw, fallback};
 use crate::island::Wind;
 use glam::DVec3;
@@ -41,8 +41,8 @@ const STEP: Duration = Duration::from_nanos(16_666_667);
 pub struct WakeDemo {
     /// View used for inspection.
     pub view: WakeView,
-    /// Drop a stone at one second in the lake.
-    pub stone: bool,
+    /// Optional stone course on the lake.
+    pub stone: Option<StoneStart>,
     /// Start with the interaction producer disabled for the paired comparison.
     pub disabled: bool,
     /// Override the number of admitted body reactions for a capacity inspection.
@@ -272,7 +272,7 @@ fn build_scene(
     optics_arm: Option<(bool, usize)>,
 ) -> Result<FloatingScene, Box<dyn Error>> {
     let demo = demo.map(|mut demo| {
-        demo.stone &= lake;
+        demo.stone = demo.stone.filter(|_| lake);
         if lake && demo.view == WakeView::Crossing {
             demo.view = WakeView::Chase;
         }
@@ -301,7 +301,7 @@ fn build_scene(
         let mut limits = Limits::default();
         limits.bodies = demo.body_capacity.unwrap_or(limits.bodies);
         profile.interaction = Some(limits);
-        profile.ripple_focus = demo.stone.then_some(super::stone::FOCUS);
+        profile.ripple_focus = demo.stone.map(|_| super::stone::FOCUS);
     }
     let fallback = fallback(&spectrum, profile.waves.choppiness)?;
     let whitewater = demo.is_some_and(|demo| demo.whitewater != WhitewaterDemo::Off);
@@ -315,7 +315,7 @@ fn build_scene(
     .with_caustic_projection(crate::quality::projection());
     // Impacts use the same event bank as hull spray. Keep the calm
     // stone course free of unrelated propeller and bow contacts.
-    let impacts = demo.is_some_and(|d| d.stone && !d.disabled);
+    let impacts = demo.is_some_and(|d| d.stone.is_some() && !d.disabled);
     let foam_input = (whitewater || impacts)
         .then(|| water.enable_foam(wind.velocity()))
         .transpose()?
@@ -391,7 +391,9 @@ fn build_scene(
         current: bodies,
         craft_present: true,
         tick: 0,
-        stones: demo.filter(|d| d.stone).map(|_| Stones::new(level)),
+        stones: demo
+            .and_then(|d| d.stone)
+            .map(|start| Stones::new(level, start)),
         observe: None,
         #[cfg(target_arch = "wasm32")]
         reply_ages: std::collections::VecDeque::new(),
@@ -424,15 +426,15 @@ fn build_scene(
     let skip_stone = Arc::new(AtomicBool::new(false));
     let skip = Arc::clone(&skip_stone);
     let skip_control = demo
-        .filter(|d| d.stone)
+        .filter(|d| d.stone.is_some())
         .map(|_| controls.toggle("stone.skip", "Skip a flat stone", false))
         .transpose()?;
     let stone_control = demo
-        .filter(|d| d.stone)
+        .filter(|d| d.stone.is_some())
         .map(|_| controls.toggle("stone.drop", "Drop another stone", false))
         .transpose()?;
     let stone_view = demo
-        .filter(|d| d.stone)
+        .filter(|d| d.stone.is_some())
         .map(|_| {
             controls
                 .slider(
@@ -461,7 +463,7 @@ fn build_scene(
         }
         Some(WakeView::Overhead) => (79.0, 269.0),
         Some(WakeView::Crossing) => (34.0, 76.0),
-        Some(WakeView::Shore) if demo.is_some_and(|demo| demo.stone) => (15.0, 23.0),
+        Some(WakeView::Shore) if demo.is_some_and(|demo| demo.stone.is_some()) => (15.0, 23.0),
         Some(WakeView::Shore) => (14.0, 43.0),
         Some(WakeView::Chase) => (23.0, 251.0),
         Some(WakeView::Waterline | WakeView::Vista | WakeView::LensCost) => (56.0, 235.0),
@@ -644,7 +646,8 @@ fn build_scene(
         }
         if let Some(interaction) = &interaction {
             let reactions = active.iter().map(pressure).collect();
-            let follow = (fleet.craft_present && !demo.is_some_and(|demo| demo.stone)).then_some(0);
+            let follow =
+                (fleet.craft_present && demo.is_none_or(|demo| demo.stone.is_none())).then_some(0);
             interaction.post_bodies(number, follow, reactions);
         }
         let mut requests = active
@@ -887,7 +890,7 @@ fn camera(body: &Body, chase: bool, level: f64, demo: Option<WakeDemo>) -> Camer
     let heading = (body.rotation * DVec3::X).with_y(0.0).normalize_or_zero();
     let across = heading.cross(DVec3::Y);
     let centre = body.position.with_y(level);
-    if let Some(demo) = demo.filter(|demo| demo.stone) {
+    if let Some(demo) = demo.filter(|demo| demo.stone.is_some()) {
         match demo.view {
             WakeView::Shore => {
                 return Camera::look_at([181.0, 14.0, 35.0], [184.0, 12.0, 26.2], 62.0);

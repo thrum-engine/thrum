@@ -209,11 +209,13 @@ class Review(unittest.TestCase):
             if shot['id'] == 'gorge':
                 self.assertEqual(track['route'], '?walk=gorge&quality=high')
                 self.assertLess(min(e['walk.height'] for e in track['edits'] if 'walk.height' in e), 0.7)
-            if shot['id'] in ('jet', 'interference'):
+            if shot['id'] == 'skipping':
+                self.assertIn('stone=ready', track['route'])
+            if shot['id'] in ('jet', 'skipping', 'interference'):
                 self.assertEqual(track['edits'][0]['stone.view'], 1 if shot['id'] == 'jet' else 2)
-            if shot['id'] == 'interference':
+            if shot['id'] in ('skipping', 'interference'):
                 self.assertGreaterEqual(shot['seconds'], 12)
-            if shot['id'] in ('skip', 'interference'):
+            if shot['id'] in ('skip', 'skipping', 'interference'):
                 self.assertEqual([(i, e['stone.skip']) for i, e in enumerate(track['edits']) if 'stone.skip' in e],
                                  [(0, False), (72, True), (81, False)])
             if shot['id'] == 'yard':
