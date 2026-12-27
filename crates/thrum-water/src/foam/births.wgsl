@@ -10,6 +10,11 @@ struct FilteredWave {
     horizontal: vec2<f32>,
     velocity: vec3<f32>,
 }
+fn still_wave() -> FilteredWave {
+    var wave: FilteredWave;
+    wave.differential = vec3(1., 0., 1.);
+    return wave;
+}
 fn add_births(stocks: vec4<f32>, rates: vec4<f32>, dt: f32) -> vec4<f32> {
     let room = max(0.0, 1.0 - stocks.y - stocks.z);
     return stocks + max(vec4(0.0), vec4(1.0 - stocks.x, room, 0.0, 1.0 - stocks.w)) * (1.0 - exp(-rates * dt));
