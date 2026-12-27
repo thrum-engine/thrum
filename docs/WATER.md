@@ -142,6 +142,26 @@ contact motion to seed transported foam. The
 [floating scene](../tests/water/src/floating/scene.rs) uses all three inputs with the
 game's own body integration.
 
+## Pour through an opening
+
+The [dock](../tests/water/src/floating/dock.rs) and [stream drawing](../tests/water/src/floating/draw/streams.rs)
+show a slotted hull and a round drain using one model.
+
+1. Advance the vessel with `thrum_water_model::Compartment`. For a wet transfer, divide the magnitude of
+   the accepted volume by the elapsed seconds and exit speed. Give that area in m² and speed in m/s to
+   `JetInlet::new`, with the slot width or `None` for a round stream.
+2. Integrate `label_rate() * dt` on the fixed tick. Keep the label, wet area, world origin, release
+   velocity and time until that parcel lands. If the centre wanders, include `offset` when locating
+   the impact. A closed tap can still have liquid in flight.
+3. In the `thrum_water::liquid::Liquid` callback make a fresh `FreeJet` for each opening.
+   Pass each continuous interval to `append` as `JetRelease` records in increasing age, newest first.
+   Split at dry gaps. Stop the last age at the actual crossing and supply the receiver height,
+   or pass `None` while the tip is airborne.
+4. For a sustained impact use the returned `JetImpact::splash` with the depth, seconds since first
+   contact, display interval and a predicate to keep spray within the vessel. Reserve
+   `FreeJet::triangles(total_records)` per opening plus `JetImpact::TRIANGLES` per active impact.
+   The receiver owns the momentum and inventory. Drawing a stream never transfers water.
+
 ## Inspect without changing the model
 
 Read `Water::report()` for submitted resource bytes, vertex counts, sampled textures, selected

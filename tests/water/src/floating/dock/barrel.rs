@@ -31,7 +31,7 @@ impl Barrel {
         }
     }
 
-    pub(in crate::floating) fn releases(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+    pub(in crate::floating) fn releases(&self) -> impl DoubleEndedIterator<Item = [f64; 2]> + '_ {
         self.pending.iter().copied()
     }
 

@@ -85,14 +85,16 @@ fn clear_background(p:vec3f, exit:vec4f, pixel:vec2f, extent:vec2f) -> vec2f {
 
 struct StreamPath { length_m:f32, direction:vec3f, reflected:f32 }
 
-// Intersect the macroscopic cylinder, then evaluate the finer
-// pressure field at the actual angular and axial exit coordinates.
-fn stream_path(n:vec3f, incoming:vec3f, motion:vec3f, diameter:f32, detail:JetDetail) -> StreamPath {
+// Intersect the cylinder (a sphere with zero axial motion) or a pair
+// of parallel faces. Resolve the pressure modes at the exit point.
+fn stream_path(n:vec3f, incoming:vec3f, motion:vec3f, diameter:f32, sheet:f32, detail:JetDetail) -> StreamPath {
     let tangent=motion-n*dot(motion,n);
     let axis=tangent*inverseSqrt(max(1e-12,dot(tangent,tangent)));
     let across=incoming-axis*dot(incoming,axis);
-    let chord=max(0.,-dot(incoming,n))/max(1e-6,dot(across,across));
-    let back=normalize(n+2.*across*chord);
+    let inward=max(0.,-dot(incoming,n));
+    let tube=inward/max(1e-6,dot(across,across));
+    let chord=mix(tube,1./max(0.35,inward),sheet);
+    let back=normalize(mix(n+2.*across*tube,-n,sheet));
     var exit=back;
     if detail.strength.x>0. {
         let moving=jet_axis(n,motion);

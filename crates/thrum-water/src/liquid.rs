@@ -2,7 +2,11 @@
 //! The caller supplies the visible skin of each compartment, jet or drop. There
 //! is no inventory here. The scene's fixed-step solver remains authoritative.
 mod background;
+mod drop;
+mod jet;
 use bytemuck::{Pod, Zeroable};
+pub use drop::Droplet;
+pub use jet::{FreeJet, JetImpact, JetRelease};
 use thrum_render::{
     atmosphere::EnvironmentProducts,
     contribution::{
@@ -25,7 +29,9 @@ pub struct Vertex {
     pub thickness: f32,
     /// Portion of the column occupied by entrained air, from zero to one.
     pub aeration: f32,
-    /// Zero for a free surface, one for a narrow free jet or droplet.
+    /// Zero for a free surface and -1 for a spherical drop. A crown blends
+    /// toward a cylindrical jet at 1. A slot turns from round shoulders
+    /// at 1 to parallel faces at 2.
     pub curved: f32,
     /// World displacement since the preceding submitted view, metres.
     pub displacement: [f32; 3],
@@ -320,7 +326,7 @@ where
             let (triangles, _) = self.vertices.as_chunks_mut::<3>();
             let mut first_pool = 0;
             for k in 0..triangles.len() {
-                if triangles[k].iter().any(|v| v.curved > 0.) {
+                if triangles[k].iter().any(|v| v.curved != 0.) {
                     if k != first_pool {
                         triangles.swap(k, first_pool);
                     }

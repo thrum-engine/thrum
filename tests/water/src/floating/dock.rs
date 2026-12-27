@@ -6,8 +6,9 @@ use std::{
     time::Duration,
 };
 use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_water::liquid::{FreeJet, JetImpact};
 use thrum_water::query::{BodyQuery, QueryLimits, QueryPoint};
-use thrum_water_model::{Compartment, GRAVITY, Impulse, Opening, WATER_DENSITY};
+use thrum_water_model::{Compartment, GRAVITY, Impulse, JetInlet, Opening, WATER_DENSITY};
 
 pub(super) mod barrel;
 mod berth;
@@ -23,10 +24,17 @@ use contact::{Columns, ProbeLine};
 use loads::Reaction;
 use thrum_water_model::RectangularSlosh;
 
-// 64 intervals in each of three jets, 32 faces and three eight-face
-// droplets per interval, plus three impact crowns, 8 spilling rails
-// and 48 by 24 quads in the hold. The smaller barrel uses two jets.
-const TRIANGLES: u32 = 3 * (64 * (32 + 24) + 32 + 160 + 110 * 8) + 8 * 20 * 9 * 2 + 48 * 24 * 2;
+const fn triangles(boat: bool) -> usize {
+    if boat {
+        // Three open ports and their impact crowns, eight spilling rails
+        // and the 48 by 24 hold.
+        3 * (FreeJet::triangles(65) + JetImpact::TRIANGLES) + 8 * 20 * 9 * 2 + 48 * 24 * 2
+    } else {
+        // Tap and drain, one crown (the sea owns the other), staves and
+        // tank surface, then the small cup and its one travelling drop.
+        2 * FreeJet::triangles(65) + JetImpact::TRIANGLES + 16 + 56 * 23 + 40 * 9 * 2 + 224
+    }
+}
 const EMPTY_KG: f64 = 1600.0 + ends::TANKS_KG;
 const WATERPLANE: f64 = 3.2 * 1.6;
 pub(super) const SIDE: f64 = 0.82;
@@ -62,8 +70,10 @@ pub(super) struct Snapshot {
     pub(super) depth: f64,
     pub(super) speeds: [f64; 3],
     pub(super) areas: [f64; 3],
-    // Advected distance at the throat in local hydraulic radii.
+    // Advected distance at the throat in units of half the hydraulic diameter.
     pub(super) travel: [f64; 3],
+    // Birth of the first parcel in each uninterrupted outflow or inflow.
+    pub(super) started: [f64; 3],
     pub(super) breached: u8,
     pub(super) supply_m3_s: f64,
     pub(super) time: f64,
@@ -124,6 +134,7 @@ impl Dock {
             speeds: [0.0; 3],
             areas: [0.0; 3],
             travel: [0.; 3],
+            started: [0.; 3],
             breached: 0,
             supply_m3_s: 0.0,
             time: 0.0,
@@ -253,7 +264,16 @@ impl Dock {
         });
         for i in 0..3 {
             if s.areas[i] > 1e-8 {
-                s.travel[i] += dt * s.speeds[i].abs() / tap::Inlet::radius(s.areas[i], self.boat);
+                if self.previous.areas[i] <= 1e-8 || self.previous.speeds[i] * s.speeds[i] < 0. {
+                    s.started[i] = self.previous.time;
+                }
+                let inlet = JetInlet::new(
+                    s.areas[i],
+                    s.speeds[i].abs(),
+                    self.boat.then_some(PORT_WIDTH),
+                )
+                .expect("wet opening");
+                s.travel[i] += dt * inlet.label_rate();
             }
         }
         s.over = std::array::from_fn(|i| receipt.transferred_m3[i + 3] / dt);
@@ -334,10 +354,13 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
     let draw = super::draw::DockDraw::new(Arc::clone(&state), water.optics_bodies());
     let inspection = Arc::clone(&state);
     let skin = Arc::clone(&state);
-    let liquid = thrum_water::liquid::Liquid::new(TRIANGLES, move |frame, elapsed, vertices| {
-        let dock = skin.lock().expect("dock endpoints");
-        super::draw::liquid_mesh(vertices, &dock, frame.time.alpha, elapsed);
-    })
+    let liquid = thrum_water::liquid::Liquid::new(
+        u32::try_from(triangles(boat)).expect("bounded liquid mesh"),
+        move |frame, elapsed, vertices| {
+            let dock = skin.lock().expect("dock endpoints");
+            super::draw::liquid_mesh(vertices, &dock, frame.time.alpha, elapsed);
+        },
+    )
     .with_scene_paths(
         crate::quality::launch().level(thrum_water::quality::Setting::SeeThroughWater) >= 2,
     );
@@ -599,7 +622,7 @@ mod tests {
         let dt = 1.0 / 60.0;
         for boat in [true, false] {
             let mut d = Dock::new(boat);
-            let mut vertices = Vec::with_capacity(TRIANGLES as usize * 3);
+            let mut vertices = Vec::with_capacity(triangles(boat) * 3);
             let capacity = vertices.capacity();
             for i in 0..980 {
                 let hits = if i < 80 {

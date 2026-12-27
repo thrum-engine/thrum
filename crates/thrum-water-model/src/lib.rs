@@ -27,6 +27,7 @@ mod wind;
 
 pub use bed::Bed;
 pub use chop::Chop;
+pub use compartment::jet::{JET_SIDES, JetInlet};
 pub use compartment::slosh::{CylindricalSlosh, RectangularSlosh, SurfaceTransfer};
 pub use compartment::{Compartment, Exchange, Opening};
 pub use conformance::{Conformance, Provider, compare};

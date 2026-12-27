@@ -305,6 +305,31 @@ through the free surface can disappear behind the vessel wall. At this edge it t
 the obstruction. This can stretch a hidden detail at the bottom. Without a depth copy the free surface samples
 the opaque scene at the entry pixel. Both routes use the moving normal for reflection.
 
+### Free-flowing water
+
+`JetInlet` takes the accepted area (flow divided by mouth speed), the speed and an optional slot width.
+The fixed tick integrates `label_rate` and stores that distance with each release. Labels count half hydraulic
+diameters. The first pressure mode moves the centre when allowed. The next five corrugate the boundary.
+The stream optics filter the higher modes over a pixel and the exposure. Every polygon is centred and
+scaled so its area times its speed carries exactly the accepted flow.
+
+For a free slot, the head at the sill gives the greatest speed. Inverting the effective area from
+`Compartment::slot` gives the speed at the top. Estimate transverse mixing from one third of the
+flux-weighted variance between them, in addition to the turbulent pipe intensity. This approximates a
+partly drowned opening by an equivalent free one. Let each edge retreat at the
+[Taylor–Culick speed](https://www.cambridge.org/core/journals/journal-of-fluid-mechanics/article/taylorculick-retractions-and-the-influence-of-the-surroundings/8F245EC9BB4BC42D887271686136D59A).
+A shoulder collects liquid as the sheet narrows. This short-flight approximation stops contraction
+at the round section and omits the subsequent oscillation of the axes.
+
+`liquid::FreeJet` samples the falling sections and the lengthwise tangent at material labels. A slot has
+two approximately parallel faces between rounded edges. A `Droplet` has a spherical exit surface.
+When the centre lands, intersect the whole section with the pool and continue the upper edge to that
+contact. The normal momentum flux per unit width gives a length scale for the raised rim.
+The [plunge-pool observations](https://www.frontiersin.org/journals/environmental-science/articles/10.3389/fenvs.2023.1096960/full)
+inform the downstream bias and the attenuation with depth. `JetImpact` reconstructs spray from the
+current inflow, an approximation for slowly changing jets. These droplets depict the arriving volume
+and carry no additional inventory. The caller clips them at solid walls.
+
 ### Interaction waves
 
 Wakes and splashes run on a dispersive wave solver, stepped in frequency space. Long waves outrun short ones, which gives a

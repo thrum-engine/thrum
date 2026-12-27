@@ -46,7 +46,7 @@ fn local_radiance(xy:vec2<f32>,extent:vec2<f32>) -> vec3<f32> {
 }
 @fragment fn liquid_fragment(input:Skin) -> LiquidOutput {
     let v=normalize(view.camera_xyz_time.xyz-input.world);
-    let jet = clamp(input.medium.z,0.0,1.0);
+    let jet = min(abs(input.medium.z),1.0);
     let p=input.world;
     // Resolve only the filaments larger than a pixel. The unresolved part
     // returns to the local mean instead of making pin lights at a distance.
@@ -56,7 +56,9 @@ fn local_radiance(xy:vec2<f32>,extent:vec2<f32>) -> vec3<f32> {
     let detail=JetDetail(input.material,dpdx(input.material),dpdy(input.material),input.turbulence,exposure);
     let wave=jet_slope(detail);
     let turbulent=input.turbulence.x>0.;
-    let uv=input.material*select(1.,input.medium.x*0.5,turbulent);
+    // Inlet labels ride with the parcel. Its current thickness varies
+    // along the flight and must not rescale the accumulated distance.
+    let uv=input.material*select(1.,0.06,turbulent);
     let seed=local_variation(uv*vec2(9.4,6.3));
     let filament=uv+vec2(0.022*seed,0.0);
     let rib=local_variation(filament*vec2(61.0,10.8));
@@ -73,7 +75,8 @@ fn local_radiance(xy:vec2<f32>,extent:vec2<f32>) -> vec3<f32> {
     let air=clamp(aeration*mix(clusters,strands,jet),0.0,0.98);
     let slope=vec3(0.104*rib+0.069*streak,0.048*seed,0.095*streak-0.041*speck);
     let free=vec3(0.006*seed,0.0,0.006*rib);
-    let raw=normalize(input.normal+mix(free,slope,clamp(jet+air,0.,1.)));
+    let film=mix(free,slope,clamp(jet+air,0.,1.));
+    let raw=normalize(input.normal+select(film, vec3(0.), input.medium.z<0.));
     let base=normalize(select(-input.normal,input.normal,dot(input.normal,v)>0.));
     var n=select(-raw,raw,dot(raw,v)>0.);
     if turbulent {
@@ -116,7 +119,10 @@ fn local_radiance(xy:vec2<f32>,extent:vec2<f32>) -> vec3<f32> {
         let incoming=refract(-v,n,1./1.333);
         var stream=StreamPath(0.,incoming,0.);
         if jet>0. {
-            stream=stream_path(select(n,base,turbulent),incoming,input.delta,thickness,subsample);
+            // A sphere has no translational symmetry. Keep its velocity for
+            // temporal reconstruction but take the full refracted chord.
+            let axis=select(input.delta,vec3(0.),input.medium.z<0.);
+            stream=stream_path(select(n,base,turbulent),incoming,axis,thickness,clamp(input.medium.z-1.,0.,1.),subsample);
         }
         // Sum internal returns between the two lossless interfaces.
         let back=stream.reflected;

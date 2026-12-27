@@ -1,5 +1,6 @@
 //! Upright vented compartments. The fixed tick owns stored water. Presentation consumes
 //! the signed transfers, including on the last tick of a stream.
+pub(super) mod jet;
 pub(super) mod slosh;
 
 use crate::{GRAVITY, WATER_DENSITY, WaterError};
