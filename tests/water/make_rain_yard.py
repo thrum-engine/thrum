@@ -48,12 +48,35 @@ def dip(x, z, centre, radii, depth, angle=0.0):
     return -depth * (1.0 - smoothstep(radius))
 
 
+def paving_load(x, z):
+    """Warp the two subsidence profiles along the courses of paving stones."""
+    # The joints separate slabs of varying settlement. Limit the change
+    # to the inside of the paved area, away from the free-draining edges.
+    margin = smoothstep((z - TRACK_EDGE) / 0.6) * smoothstep((SIDE[1] - z) / 0.55)
+    margin *= smoothstep((8.4 - x) / 0.7)
+
+    def course(value):
+        row = math.floor(value * 2)
+        return 0.5 * (row + smoothstep(value * 2 - row))
+
+    u, v = course(x), course(z)
+    bow = 0.13 * math.sin(2.4 * (u - 3.2)) + 0.053 * math.sin(5.2 * u)
+    edge = 0.085 * math.sin(4.0 * v + 0.54 * u) + 0.18 * math.sin(2.3 * v - 0.21 * u)
+    # Keep the lowest point of each pit in its original slab. A shallow
+    # shoulder near the wall changes shape as the two pools meet.
+    weight = smoothstep(min(math.dist((x, z), p) for p in (POTHOLE, SHALLOW_DIP)) / 1.35)
+    settle = margin * weight
+    return (x + settle * edge,
+            z + settle * (bow + 0.043 * math.cos(2.2 * u + 2.8 * v)))
+
+
 def paving(x, z):
     # The two depressions overlap at their lowest pass. The narrow lower pit
     # reaches that pass before the broad depression on the raised paving.
-    pothole = dip(x, z, POTHOLE, (1.9, 0.64), 0.150, 0.09)
+    east, south = paving_load(x, z)
+    pothole = dip(east, south, POTHOLE, (1.9, 0.64), 0.150, 0.09)
     slope = 0.013 * smoothstep((x - 4.8) / 1.5) * smoothstep((z - TRACK_EDGE) / 0.45)
-    bowl = dip(x, z, SHALLOW_DIP, (2.65, 2.32), 0.150, -0.04) + slope
+    bowl = dip(east, south, SHALLOW_DIP, (2.65, 2.32), 0.150, -0.04) + slope
     # Water spreads thinly across the shallow floor on the rise. Give that
     # floor a shallow grade so the receding waterline crosses it over time.
     # The lower pit concentrates the first rain into a visible column.
