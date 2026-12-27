@@ -427,6 +427,7 @@ impl Caustics {
         surface_level: f64,
         tail_variance: f64,
         quality: quality::Values,
+        direct_sun_visible: bool,
     ) {
         // Capture reuses the last ordinary publication. A rejected
         // mapping write still has to be retried on the next live frame.
@@ -448,17 +449,25 @@ impl Caustics {
             span,
         );
         // The Sun draws a net only on disturbed ground under water that this view can see,
+        // when direct sunlight is not blocked by thick overcast, heavy storm, dust, or solid ice,
         // and only above grazing twilight where Fresnel and slant extinction leave real focus.
         let disturbed = matches!(self.wake, SurfaceWake::Present)
             || map.is_none_or(|(map, ..)| map_disturbed(map));
-        self.lit = sun_admits_caustics(sun[1])
-            && disturbed
-            && map.is_none_or(|(map, _, sheets)| sheets.reach(map, origin, span));
-        // Dawn, dusk and water coming into sight publish the whole group once, even off cadence.
-        self.pending = self.pending
-            || self.published != Some((quality, self.lit))
-            || frame.history_reset
-            || (self.lit && self.submitted.is_multiple_of(u64::from(quality.cadence)));
+        self.lit = caustics_lit(
+            direct_sun_visible,
+            sun[1],
+            disturbed,
+            map.is_none_or(|(map, _, sheets)| sheets.reach(map, origin, span)),
+        );
+        // Dawn, dusk, weather occlusion flips, and water coming into sight publish once, even off cadence.
+        self.pending = should_publish_caustics(
+            self.pending,
+            self.published,
+            quality,
+            self.lit,
+            frame.history_reset,
+            self.submitted,
+        );
         // A tide or flood can still move a receiver under the surface
         // while the focusing field sleeps. Refresh only its column map.
         let level_bits = (surface_level as f32).to_bits();
@@ -664,8 +673,31 @@ impl Caustics {
     }
 }
 
-fn sun_admits_caustics(sun_y: f32) -> bool {
+const fn sun_admits_caustics(sun_y: f32) -> bool {
     sun_y >= MIN_CAUSTIC_SUN_Y
+}
+
+const fn caustics_lit(
+    direct_sun_visible: bool,
+    sun_y: f32,
+    disturbed: bool,
+    visible_sheets: bool,
+) -> bool {
+    direct_sun_visible && sun_admits_caustics(sun_y) && disturbed && visible_sheets
+}
+
+fn should_publish_caustics(
+    pending: bool,
+    published: Option<(quality::Values, bool)>,
+    quality: quality::Values,
+    lit: bool,
+    history_reset: bool,
+    submitted: u64,
+) -> bool {
+    pending
+        || published != Some((quality, lit))
+        || history_reset
+        || (lit && submitted.is_multiple_of(u64::from(quality.cadence)))
 }
 
 fn map_disturbed(map: &thrum_water_model::Map) -> bool {
@@ -828,7 +860,10 @@ impl Columns {
 
 #[cfg(test)]
 mod tests {
-    use super::{CausticProjection, map_disturbed, sun_admits_caustics, window_origin};
+    use super::{
+        CausticProjection, caustics_lit, map_disturbed, quality, should_publish_caustics,
+        sun_admits_caustics, window_origin,
+    };
     use glam::Vec3;
 
     #[test]
@@ -926,5 +961,45 @@ mod tests {
         wavy.set_wave_gains(0, [0.0, 0.0, 0.25, 0.0])
             .expect("wave gains");
         assert!(map_disturbed(&wavy));
+    }
+
+    #[test]
+    fn weather_occlusion_sleeps_caustics_after_one_clear_publish_and_wakes_immediately() {
+        let quality = quality::Values {
+            window: 24,
+            cell_scale: 0,
+            rungs: 13,
+            cadence: 2,
+            shaft_steps: 16,
+            shaft_divisor: 2,
+        };
+        let high_sun = 35.0_f32.to_radians().sin();
+
+        // Direct sun lit in clear sky and sunlit partial freeze.
+        assert!(caustics_lit(true, high_sun, true, true));
+        // Thick overcast / heavy storm / blizzard / sandstorm / deep ice blocks direct sunbeams.
+        assert!(!caustics_lit(false, high_sun, true, true));
+
+        // Transition true -> false publishes once to zero out caustic admission, then sleeps forever.
+        let mut published = Some((quality, true));
+        let flip_to_overcast = should_publish_caustics(false, published, quality, false, false, 1);
+        assert!(
+            flip_to_overcast,
+            "transition into overcast must publish the cleared unlit state once"
+        );
+        published = Some((quality, false));
+        for submitted in 2..12 {
+            assert!(
+                !should_publish_caustics(false, published, quality, false, false, submitted),
+                "subsequent overcast frames must sleep with zero caustic GPU passes"
+            );
+        }
+
+        // Transition false -> true wakes immediately even on an off-cadence frame.
+        let wake_on_clear = should_publish_caustics(false, published, quality, true, false, 13);
+        assert!(
+            wake_on_clear,
+            "clearing clouds or thinning ice must wake caustics immediately"
+        );
     }
 }

@@ -258,12 +258,34 @@ fn ground_surface(input: GroundOutput) -> GroundSurface {
             * mix(1.0, shows, rock * painted));
     }
     surface.normal = ground_lit(surface.normal, place.normal);
+    var snow_bury = 0.0;
+    if surface.grown > 0.0 {
+        let raw_snow = grass_weather_factors(input.world_position, place.normal, 1.0).snow;
+        if raw_snow > 0.20 {
+            let snow_open = grass_weather_open(input.world_position);
+            snow_bury = smoothstep(0.20, 0.65, raw_snow * snow_open) * smoothstep(0.44, 0.72, place.normal.y);
+        }
+    }
     if surface.grass > 0.0 {
-        let canopy = grass_canopy(surface.colour, place.normal, v, light.direction_to_light.xyz);
-        surface.colour = mix(surface.colour, canopy.colour, surface.grass);
-        surface.normal = normalize(mix(surface.normal, canopy.normal, surface.grass));
-        surface.occlusion = mix(surface.occlusion, canopy.occlusion, surface.grass);
-        surface.roughness = mix(surface.roughness, 0.92, surface.grass);
+        let sun_dir = light.direction_to_light.xyz;
+        // Smoothly taper grass-canopy back-scatter & occlusion near the solar terminator so
+        // `grass_canopy`'s `falls <= 0` branch never produces a hard scalloped step contour on
+        // low-sun hillsides, and fade the standing canopy out as exposed snow buries the turf.
+        let sun_fade = smoothstep(0.0, 0.10, dot(place.normal, sun_dir));
+        let canopy_weight = surface.grass * (1.0 - snow_bury) * sun_fade;
+        if canopy_weight > 0.0 {
+            let canopy = grass_canopy(surface.colour, place.normal, v, sun_dir);
+            surface.colour = mix(surface.colour, canopy.colour, canopy_weight);
+            surface.normal = normalize(mix(surface.normal, canopy.normal, canopy_weight));
+            surface.occlusion = mix(surface.occlusion, canopy.occlusion, canopy_weight);
+            surface.roughness = mix(surface.roughness, 0.92, canopy_weight);
+        }
+    }
+    if snow_bury > 0.0 {
+        // Under thick snowpack, lift dark bare-turf occlusion toward clean snowpack continuity and
+        // restore snow surface sheen once blades are buried.
+        surface.occlusion = mix(surface.occlusion, max(surface.occlusion, 0.96), snow_bury * surface.grown);
+        surface.grown *= 1.0 - snow_bury;
     }
     return surface;
 }

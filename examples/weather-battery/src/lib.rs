@@ -206,7 +206,7 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
         (1, _) => ([4.5, 2.2, 5.5], [8.0, 5.5, 28.0], 62.0), // Cloud deck & muted lake reflection
 
         // --- Mode 2 (Wind/Sand) POIs ---
-        (2, 1) => ([-2.2, 2.25, -12.6], [0.8, 1.55, 14.0], 62.0), // Windsock, saltating yard sand, grass & choppy lake (clear of pole)
+        (2, 1) => ([12.0, 1.9, 6.2], [4.6, 0.35, 22.5], 58.0), // Wind-swept sandy riverbank, saltating sand ribbons, bending shore grass & choppy lake (clear of pole & pine)
         (2, _) => ([2.8, 2.05, -0.8], [-5.2, 2.15, -6.2], 56.0), // Shed leeward shelter & horizontal fluttering windsock
 
         // --- Mode 3 (Fog/Mist) POIs ---
@@ -295,10 +295,14 @@ fn glow_fires(
     mut models: Shown<'_, Model>,
 ) {
     let (sun, _, _) = lighting_for(&place, frame.seconds());
-    // In bright daytime/snow exposure, scale the sheltered hearth fire smoothly so ray-traced
-    // sky occlusion under the shed roof stays warmly readable alongside unoccluded presets,
-    // while preserving twilight/dusk photometry untouched.
-    let hearth_day_boost = smooth_lerp(1.0, 110.0, sun, 8.0, 15.0);
+    // Keep dusk/night photometry untouched (`sun <= 0`, e.g. Mode 3 dusk at -4 deg), lift gently
+    // for low-sun storm twilight (`sun = 6 deg` in Mode 5 so shed walls stay warmly legible during
+    // lightning strikes), and scale smoothly for bright daytime/snow exposure (`sun >= 15 deg`).
+    let hearth_day_boost = if sun <= 8.0 {
+        smooth_lerp(1.0, 48.0, sun, 0.0, 8.0)
+    } else {
+        smooth_lerp(48.0, 110.0, sun, 8.0, 15.0)
+    };
     for (entity, fire) in &fires {
         let heat = fire.heat.f32();
         if heat <= 0.02 {
@@ -345,7 +349,11 @@ fn glow_lamps(
     let elapsed = frame.seconds();
     let (sun, _, _) = lighting_for(&place, elapsed);
     let lamp_on = lamp_on_for(&place, elapsed);
-    let porch_day_boost = smooth_lerp(1.0, 65.0, sun, 8.0, 15.0);
+    let porch_day_boost = if sun <= 8.0 {
+        smooth_lerp(1.0, 32.0, sun, 0.0, 8.0)
+    } else {
+        smooth_lerp(32.0, 65.0, sun, 8.0, 15.0)
+    };
     for (entity, lamp) in &lamps {
         let boost = if lamp.is_porch { porch_day_boost } else { 1.0 };
         lights.of(entity).strength(lamp_on * boost);

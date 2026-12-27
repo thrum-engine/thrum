@@ -4,7 +4,10 @@
 //! water is one chart over the terrain's own heights, whatever its lakes and rivers are, so one short
 //! path of the surface shader draws it and a new level changes textures alone.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use thrum_app::GameError;
 use thrum_render::{
@@ -56,7 +59,16 @@ struct Shown {
     land: Option<Arc<Flooded>>,
     map: Option<Arc<Mutex<Map>>>,
     waves: Option<Waves>,
+    caustics_sun: Option<Arc<AtomicBool>>,
     notice: Option<String>,
+}
+
+/// Instantaneous weather inputs read by the water surface and caustic ladder each frame.
+#[derive(Clone, Copy, Debug)]
+struct WaterWeather {
+    wind: [f64; 2],
+    ice: f64,
+    direct_sun: bool,
 }
 
 /// How high each layer of the prepared waves stands in winds up to a storm.
@@ -78,9 +90,9 @@ pub(super) fn prepare(
     };
     if let Some(land) = game.authority.state.level3d.flooded() {
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let (wind, ice) = wind_and_ice(game);
+        let weather = water_weather(game);
         let water = shown
-            .pour(land, wind, ice, game.look.water)
+            .pour(land, weather, game.look.water)
             .map_err(FrameError::Scene)?;
         scene.sun_path = water.sun_path_provider().or(scene.sun_path);
         drop(shown);
@@ -90,14 +102,42 @@ pub(super) fn prepare(
     Ok((lakes, place))
 }
 
-/// The wind over the water in x and z, in metres a second, and ice cover from 0 to 1.
-fn wind_and_ice(game: &TestGame) -> ([f64; 2], f64) {
+/// Whether direct sunbeams reach the water bed clearly enough to form focused caustics.
+/// Thick overcast, heavy precipitation, dust storms, dense fog, or solid lake ice extinguish
+/// riverbed sunbeams, allowing the caustic ladder to sleep at zero GPU cost.
+fn direct_sun_visible(weather: Option<&Weather>) -> bool {
+    let Some(weather) = weather else {
+        return true;
+    };
+    let cover = weather.cover_now().float();
+    let rain = weather.rain_now().float();
+    let snow = weather.snow_now().float();
+    let dust = weather.dust_now().float();
+    let ice = weather.ice_now().float();
+    let fog = weather.fog_now().float();
+    !(cover >= 0.78 || rain >= 6.0 || snow >= 5.0 || dust >= 0.45 || ice >= 0.85 || fog >= 0.82)
+}
+
+/// The wind over the water in x and z, ice cover from 0 to 1, and whether direct sun reaches the bed.
+fn water_weather(game: &TestGame) -> WaterWeather {
     let weather = game.authority.state.resources.get::<Weather>();
-    weather.map_or(([BREEZE, 0.0], 0.0), |weather| {
-        let wind = weather.wind_now();
-        let speed = [wind.x, wind.z].map(|axis| f64::from(axis.float()));
-        (speed, f64::from(weather.ice_now().float()))
-    })
+    let direct_sun = direct_sun_visible(weather);
+    weather.map_or(
+        WaterWeather {
+            wind: [BREEZE, 0.0],
+            ice: 0.0,
+            direct_sun,
+        },
+        |weather| {
+            let wind = weather.wind_now();
+            let speed = [wind.x, wind.z].map(|axis| f64::from(axis.float()));
+            WaterWeather {
+                wind: speed,
+                ice: f64::from(weather.ice_now().float()),
+                direct_sun,
+            }
+        },
+    )
 }
 
 impl Lakes {
@@ -110,9 +150,9 @@ impl Lakes {
             (None, None) => true,
             _ => false,
         };
-        let (wind, ice) = wind_and_ice(game);
+        let weather = water_weather(game);
         if same {
-            shown.blow(wind, ice);
+            shown.blow(weather);
             return;
         }
         let Some(land) = land else {
@@ -121,7 +161,7 @@ impl Lakes {
             return;
         };
         let water: Option<Box<dyn SceneContribution>> =
-            match shown.pour(land, wind, ice, game.look.water) {
+            match shown.pour(land, weather, game.look.water) {
                 Ok(water) => Some(Box::new(water)),
                 Err(why) => {
                     shown.notice = Some(format!("the level's water cannot be drawn: {why}"));
@@ -144,8 +184,7 @@ impl Shown {
     fn pour(
         &mut self,
         land: &Arc<Flooded>,
-        wind: [f64; 2],
-        ice: f64,
+        weather: WaterWeather,
         detail: WaterDetail,
     ) -> Result<thrum_water::Water, String> {
         // Whatever comes of it, this land is not tried again.
@@ -153,7 +192,7 @@ impl Shown {
             land: Some(Arc::clone(land)),
             ..Self::default()
         };
-        let [x, z] = wind;
+        let [x, z] = weather.wind;
         let speed = x.hypot(z);
         let breadth = f64::from(land.lattice().breadth).max(4.0);
         let forcing = Forcing {
@@ -165,7 +204,7 @@ impl Shown {
         let spectrum = storm_spectrum(&forcing)?;
         let waves = Waves::of(&forcing, breadth, &spectrum)?;
         let mut map = chart(land)?;
-        let gains = damped_gains(&waves, speed, ice);
+        let gains = damped_gains(&waves, speed, weather.ice);
         map.set_wave_gains(0, gains).map_err(|error| said(&error))?;
         let map = Arc::new(Mutex::new(map));
         let steepness =
@@ -186,17 +225,25 @@ impl Shown {
         let mut water = thrum_water::Water::mapped(Arc::clone(&map), spectrum, profile)
             .map_err(|error| error.to_string())?
             .with_quality(quality(detail));
-        water.enable_foam(foam_drift(wind))?;
+        water.enable_foam(foam_drift(weather.wind))?;
+        let caustics_sun = water.caustics_direct_sun();
+        caustics_sun.store(weather.direct_sun, Ordering::Relaxed);
         self.map = Some(map);
         self.waves = Some(waves);
+        self.caustics_sun = Some(caustics_sun);
         Ok(water)
     }
 
-    /// Raise or lower the waves with the wind and damp them smoothly toward glass-still as ice freezes.
-    fn blow(&self, [x, z]: [f64; 2], ice: f64) {
+    /// Raise or lower the waves with the wind, damp them smoothly toward glass-still as ice
+    /// freezes, and sleep underwater caustics when weather blocks direct sunbeams.
+    fn blow(&self, weather: WaterWeather) {
+        if let Some(sun) = &self.caustics_sun {
+            sun.store(weather.direct_sun, Ordering::Relaxed);
+        }
         if let (Some(map), Some(waves)) = (&self.map, &self.waves) {
+            let [x, z] = weather.wind;
             let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
-            let gains = damped_gains(waves, x.hypot(z), ice);
+            let gains = damped_gains(waves, x.hypot(z), weather.ice);
             // Gains between none and all are always taken, and the same ones write nothing.
             drop(map.set_wave_gains(0, gains));
         }
@@ -249,12 +296,17 @@ fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Combine wind-driven wave gains with smooth ice damping (`damp = 1.0 - ice`).
+/// Combine wind-driven wave gains with smooth ice damping. Long-wave and coarse-cascade
+/// displacement damp out faster once an ice shelf forms (`ice >= 0.35`) so the frozen shore
+/// shelf stays rigid while open deep water retains crisp wind ripples.
 fn damped_gains(waves: &Waves, speed: f64, ice: f64) -> [f64; 4] {
-    let damp = (1.0 - ice.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    waves
-        .in_wind(speed)
-        .map(|g| (g * damp * 64.0).round() / 64.0)
+    let ice = ice.clamp(0.0, 1.0);
+    let damp = (1.0 - ice).clamp(0.0, 1.0);
+    let long_damp = damp * (1.0 - 0.85 * smoothstep(0.20, 0.58, ice));
+    let coarse_damp = damp * (1.0 - 0.65 * smoothstep(0.25, 0.68, ice));
+    let factors = [long_damp, coarse_damp, damp, damp];
+    let raw = waves.in_wind(speed);
+    std::array::from_fn(|layer| (raw[layer] * factors[layer] * 64.0).round() / 64.0)
 }
 
 fn said(error: &thrum_water_model::WaterError) -> String {
@@ -338,6 +390,93 @@ impl Waves {
     }
 }
 
+/// Smooth abrupt river-to-lake mouth drops in visual current and whitewater dissipation along the
+/// flow direction across wet cells, preserving mid-river velocity and dry banks while replacing
+/// single-cell horizontal cutoffs at a mouth with an organic dissipating plume.
+fn feather_mouth_transition(
+    wet: &[bool],
+    width: usize,
+    depth: usize,
+    currents: &mut [[f64; 2]],
+    loss: &mut [f64],
+) {
+    const PASSES: usize = 6;
+    const OFFSETS: [(isize, isize, f64); 8] = [
+        (-1, 0, 1.0),
+        (1, 0, 1.0),
+        (0, -1, 1.0),
+        (0, 1, 1.0),
+        (-1, -1, std::f64::consts::SQRT_2),
+        (1, -1, std::f64::consts::SQRT_2),
+        (-1, 1, std::f64::consts::SQRT_2),
+        (1, 1, std::f64::consts::SQRT_2),
+    ];
+    let count = width * depth;
+    let mut next_currents = vec![[0.0; 2]; count];
+    let mut next_loss = vec![0.0; count];
+    for _ in 0..PASSES {
+        for row in 1..depth.saturating_sub(1) {
+            for col in 1..width.saturating_sub(1) {
+                let index = row * width + col;
+                if !wet[index] {
+                    continue;
+                }
+                let center_c = currents[index];
+                let center_l = loss[index];
+                let mut sum_c = [center_c[0] * 2.0, center_c[1] * 2.0];
+                let mut sum_l = center_l * 2.0;
+                let mut weight = 2.0;
+                let mut active = center_c[0] != 0.0 || center_c[1] != 0.0 || center_l > 0.0;
+                for (dx, dz, dist) in OFFSETS {
+                    let nb = row.wrapping_add_signed(dz) * width + col.wrapping_add_signed(dx);
+                    if !wet[nb] {
+                        continue;
+                    }
+                    let nb_c = currents[nb];
+                    let nb_l = loss[nb];
+                    if !active && nb_c[0] == 0.0 && nb_c[1] == 0.0 && nb_l == 0.0 {
+                        continue;
+                    }
+                    active = true;
+                    let fx = center_c[0] + nb_c[0];
+                    let fz = center_c[1] + nb_c[1];
+                    let fmag = fx.hypot(fz);
+                    let align = if fmag > 1e-6 {
+                        ((dx as f64 * fx + dz as f64 * fz) / (dist * fmag)).abs()
+                    } else {
+                        0.0
+                    };
+                    // Couple strongly along the flow axis to feather mouth cliffs while keeping
+                    // gentle lateral spreading so narrow channels retain their cross-section.
+                    let w = (0.18 + 0.82 * align * align) / dist;
+                    sum_c[0] += nb_c[0] * w;
+                    sum_c[1] += nb_c[1] * w;
+                    sum_l += nb_l * w;
+                    weight += w;
+                }
+                if active {
+                    next_currents[index] = [sum_c[0] / weight, sum_c[1] / weight];
+                    next_loss[index] = sum_l / weight;
+                } else {
+                    next_currents[index] = [0.0; 2];
+                    next_loss[index] = 0.0;
+                }
+            }
+        }
+        currents.copy_from_slice(&next_currents);
+        loss.copy_from_slice(&next_loss);
+    }
+    // Trim negligible numerical tails far out in still lake water back to exact zero.
+    for index in 0..count {
+        if currents[index][0].hypot(currents[index][1]) < 0.015 {
+            currents[index] = [0.0; 2];
+        }
+        if loss[index] < 0.5 {
+            loss[index] = 0.0;
+        }
+    }
+}
+
 /// The level's water as one chart on the lattice of its terrain.
 fn chart(land: &Flooded) -> Result<Map, String> {
     /// Cells of bank round the lattice: a chart may not lie on its bed's edge, and water that runs
@@ -363,6 +502,7 @@ fn chart(land: &Flooded) -> Result<Map, String> {
         band_rms: bands.variances().map(f64::sqrt),
         ..Chop::default()
     };
+    let mut wet = vec![false; count];
     let mut runs = false;
     for index in 0..count {
         let column = nearest(index % width, lattice.width - 1);
@@ -389,6 +529,7 @@ fn chart(land: &Flooded) -> Result<Map, String> {
         if !lattice.wet[here] {
             continue;
         }
+        wet[index] = true;
         let flow = lattice.flow[here].map(f64::from);
         let speed = flow[0].hypot(flow[1]);
         if speed == 0.0 {
@@ -397,10 +538,23 @@ fn chart(land: &Flooded) -> Result<Map, String> {
         runs = true;
         currents[index] = flow;
         let deep = level - bed[index];
-        gains[index] = ripples.gains(deep, speed, MANNING);
         let slope = f64::from(lattice.slope[here]);
         if slope > WHITE {
-            loss[index] = 0.4 * 9_810.0 * deep * speed * slope;
+            let excess = smoothstep(WHITE, WHITE * 1.45, slope);
+            loss[index] = 0.4 * 9_810.0 * deep * speed * slope * excess;
+        }
+    }
+    if runs {
+        feather_mouth_transition(&wet, width, depth, &mut currents, &mut loss);
+        for index in 0..count {
+            if !wet[index] {
+                continue;
+            }
+            let speed = currents[index][0].hypot(currents[index][1]);
+            if speed > 0.0 {
+                let deep = (levels[index] - bed[index]).max(0.0);
+                gains[index] = ripples.gains(deep, speed, MANNING);
+            }
         }
     }
     // Ground just past the shore may fall away again, as behind a narrow bank. The map asks that
@@ -634,5 +788,135 @@ mod tests {
         // Foam wind vector boosts strong winds into full whitecap regime while leaving calm untouched.
         assert!(super::foam_drift([15.0, 0.0])[0] >= 18.0);
         assert!((super::foam_drift([3.0, 0.0])[0] - 3.0).abs() < 1e-4);
+
+        // Partial freeze damps long-wave displacement more strongly than short open-water ripples.
+        let partial = super::damped_gains(&waves, 6.0, 0.52);
+        let open = super::damped_gains(&waves, 6.0, 0.0);
+        assert!(
+            partial[0] <= open[0] * 0.25 + 1.0 / 64.0,
+            "partial freeze should nearly zero long-wave ice-edge sway: open={open:?}, partial={partial:?}"
+        );
+    }
+
+    #[test]
+    fn caustics_sleep_under_occluding_weather_and_wake_in_sunlit_modes() {
+        use crate::{Weather, num};
+
+        assert!(super::direct_sun_visible(None));
+        assert!(super::direct_sun_visible(Some(&Weather::clear())));
+        assert!(super::direct_sun_visible(Some(&Weather::fair())));
+        assert!(super::direct_sun_visible(Some(&Weather::cloudy())));
+        assert!(super::direct_sun_visible(Some(&Weather::misty())));
+        assert!(super::direct_sun_visible(Some(&Weather::windy())));
+
+        // Sunlit partial freeze & warm thaw keep riverbed caustics active in open water.
+        let partial_freeze = Weather::clear().temperature(-6).ice(num(0.52));
+        let sunlit_thaw = Weather::fair()
+            .cover(num(0.25))
+            .temperature(14)
+            .ice(num(0.54));
+        assert!(super::direct_sun_visible(Some(&partial_freeze)));
+        assert!(super::direct_sun_visible(Some(&sunlit_thaw)));
+
+        // Overcast, rain, storms, snow, blizzard, sandstorm, thick fog, and deep ice sleep caustics.
+        assert!(!super::direct_sun_visible(Some(&Weather::overcast())));
+        assert!(!super::direct_sun_visible(Some(&Weather::rainy())));
+        assert!(!super::direct_sun_visible(Some(&Weather::storm())));
+        assert!(!super::direct_sun_visible(Some(&Weather::thunderstorm())));
+        assert!(!super::direct_sun_visible(Some(&Weather::snowy())));
+        assert!(!super::direct_sun_visible(Some(&Weather::blizzard())));
+        assert!(!super::direct_sun_visible(Some(&Weather::dust_storm())));
+        assert!(!super::direct_sun_visible(Some(&Weather::foggy())));
+        assert!(!super::direct_sun_visible(Some(&Weather::freezing())));
+        let deep_ice = Weather::clear().temperature(-12).ice(num(0.92));
+        assert!(!super::direct_sun_visible(Some(&deep_ice)));
+        let thick_fog = Weather::foggy().cover(num(0.35)).fog(num(0.88));
+        assert!(!super::direct_sun_visible(Some(&thick_fog)));
+    }
+
+    #[test]
+    fn river_to_lake_mouth_transitions_smoothly_without_cliff() -> Result {
+        use crate::{Angle, num};
+        let game = Game::new("Mouth")
+            .scene(|scene: &mut Scene| {
+                scene.on_enter(|mut level: LevelMut3d<'_>| {
+                    let ground = Layer::new("ground");
+                    level.load(
+                        &Terrain::shaped(256, 1, |x, z| {
+                            let valley_z = (num(22.0) - z).max(Num::ZERO);
+                            let fall = valley_z / 38;
+                            let dx_east = (x - 26).max(Num::ZERO);
+                            let east_rise = dx_east * dx_east / 110;
+                            let dx_west = (-x - 15).max(Num::ZERO);
+                            let west_rise = dx_west * dx_west / 68;
+                            let dz_south = (z - 54).max(Num::ZERO);
+                            let south_rise = dz_south * dz_south / 130;
+                            let wave = |at: Num, period: f32| Angle::turns(at / num(period)).sin();
+                            let hollows = wave(x + z / 3, 7.5) * wave(z - x / 4, 9.0) * num(0.045);
+                            fall + east_rise + west_rise + south_rise + hollows
+                        }),
+                        ground,
+                    );
+                    level.pour(Water::lake((6, 36)).dug(21, 2.5));
+                    let course = [(14, -84), (9, -48), (15, -18), (11, 2), (8, 22)];
+                    level.pour(Water::river(course).width(5).depth(0.65));
+                });
+            })
+            .test()?;
+        let land = game.authority.state.level3d.flooded().expect("water");
+        let map = super::chart(land).expect("chart");
+        let river = map.river(0).expect("river");
+        let sample = &river.charts[0].samples[0];
+        let (origin, cell, [width, _]) = map.bed().lattice();
+        let at = |x: f64, z: f64| -> usize {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "sampled points lie inside the water chart lattice"
+            )]
+            let col = ((x - origin[0]) / cell).round() as usize;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "sampled points lie inside the water chart lattice"
+            )]
+            let row = ((z - origin[1]) / cell).round() as usize;
+            row * width + col
+        };
+        let mut prev_speed: Option<f64> = None;
+        let mut prev_loss: Option<f64> = None;
+        let mut max_speed_step = 0.0_f64;
+        let mut max_loss_step = 0.0_f64;
+        for z in 12..=28 {
+            let idx = at(8.0, f64::from(z));
+            let spd = sample.currents[idx][0].hypot(sample.currents[idx][1]);
+            let ls = sample.loss[idx];
+            if let (Some(ps), Some(pl)) = (prev_speed, prev_loss) {
+                max_speed_step = max_speed_step.max((ps - spd).abs());
+                max_loss_step = max_loss_step.max((pl - ls).abs());
+            }
+            prev_speed = Some(spd);
+            prev_loss = Some(ls);
+        }
+        // Before feathering, z=19->20 dropped speed by 2.61 m/s and loss by 369 W/m² in one metre.
+        assert!(
+            max_speed_step < 0.75,
+            "mouth current should taper smoothly across cells, got max step {max_speed_step:.3} m/s"
+        );
+        assert!(
+            max_loss_step < 140.0,
+            "mouth whitewater loss should taper smoothly across cells, got max step {max_loss_step:.1} W/m²"
+        );
+        // Mid-river speed and foam upstream stay energetic while far lake water remains still.
+        let upstream = at(8.0, 16.0);
+        let far_lake = at(6.0, 44.0);
+        let up_speed = sample.currents[upstream][0].hypot(sample.currents[upstream][1]);
+        let far_speed = sample.currents[far_lake][0].hypot(sample.currents[far_lake][1]);
+        assert!(
+            up_speed > 2.2,
+            "upstream river should keep energetic current: {up_speed:.3} m/s"
+        );
+        assert_eq!(far_speed, 0.0, "far lake water must remain still");
+        Ok(())
     }
 }

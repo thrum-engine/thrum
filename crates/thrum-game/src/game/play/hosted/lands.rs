@@ -8,7 +8,7 @@ use thrum_render::extract::SourceTick;
 
 use super::solids::Solids;
 use crate::{
-    Entity, Model, Terrain, Transform3d,
+    Entity, Model, Terrain, Transform3d, WeatherDetail,
     game::TestGame,
     level3d::{Held, Recipe, Soil, SoilAsset},
 };
@@ -28,6 +28,17 @@ pub(super) struct Lands {
     trodden: Trodden,
     /// The level whose pieces the grass keeps clear of.
     clear_of: Option<Arc<Recipe>>,
+    /// Blade density percentage derived from `Look::weather`.
+    grass_percent: u32,
+}
+
+/// Blade density in hundredths of full coverage for a weather detail tier.
+const fn grass_percent_for(detail: WeatherDetail) -> u32 {
+    match detail {
+        WeatherDetail::Low => 35,
+        WeatherDetail::Medium => 65,
+        WeatherDetail::High | WeatherDetail::Ultra => 100,
+    }
 }
 
 /// The soils that Thrum makes, in the order `SoilAsset::MADE` has them.
@@ -50,6 +61,7 @@ impl Lands {
                 cooked: Cooked::new(cooked),
                 trodden: Trodden::default(),
                 clear_of: None,
+                grass_percent: grass_percent_for(game.look.weather),
             };
             lands.follow(&game.authority.state.level3d);
             lands
@@ -63,6 +75,7 @@ impl Lands {
             return Self::of(game, None);
         };
         let mut lands = last.clone();
+        lands.grass_percent = grass_percent_for(game.look.weather);
         lands.follow(&game.authority.state.level3d);
         Some(lands)
     }
@@ -83,7 +96,7 @@ impl Lands {
 
     /// What draws it, for the scene to take.
     pub(super) fn ground(&self) -> Ground {
-        Ground::new(self.feed.clone())
+        Ground::new(self.feed.clone()).with_grass_percent(self.grass_percent)
     }
 
     /// Show what the level stands on now, in the soils as they were last cooked.
@@ -190,4 +203,48 @@ pub(super) fn ground(solids: Option<&Solids>, still: bool) -> Option<Ground> {
     let hills = solids.and_then(Solids::hills)?;
     hills.feed().wait(still);
     Some(hills)
+}
+
+#[cfg(test)]
+mod tests {
+    use thrum_render::contribution::SceneContribution as _;
+
+    use super::*;
+    use crate::{Game, Layer, Look, Scene};
+
+    #[test]
+    fn weather_detail_maps_to_expected_grass_percent() {
+        assert_eq!(grass_percent_for(WeatherDetail::Low), 35);
+        assert_eq!(grass_percent_for(WeatherDetail::Medium), 65);
+        assert_eq!(grass_percent_for(WeatherDetail::High), 100);
+        assert_eq!(grass_percent_for(WeatherDetail::Ultra), 100);
+    }
+
+    #[test]
+    fn lands_ground_wires_grass_percent_from_look_weather() {
+        const LAYER: Layer = Layer::new("ground");
+        for (detail, expected) in [
+            (WeatherDetail::Low, 35),
+            (WeatherDetail::Medium, 65),
+            (WeatherDetail::High, 100),
+            (WeatherDetail::Ultra, 100),
+        ] {
+            let game = Game::new("Meadow")
+                .look(Look::standard().weather(detail))
+                .scene(|scene: &mut Scene| {
+                    scene.ground(Terrain::flat(64).on(LAYER));
+                })
+                .test()
+                .expect("a game");
+            let lands = Lands::of(&game, None).expect("lands");
+            let ground = lands.ground();
+            let knob = &ground.quality_knobs()[0];
+            assert_eq!(knob.value, expected, "{detail:?}");
+            let steps = knob.governor_steps.expect("governor steps");
+            assert!(
+                steps.iter().all(|&step| step <= expected),
+                "{detail:?}: {steps:?}"
+            );
+        }
+    }
 }

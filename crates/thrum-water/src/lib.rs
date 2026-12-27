@@ -42,7 +42,10 @@ pub use caustics::{CausticProjection, CausticTap, shafts::ShaftTap};
 pub use live_waves::{ForcingWitness, LiveForcing};
 pub use optics::{BodyBounds, Cavity, GatherTap, Optics, OpticsBodies, OpticsPaths};
 pub use overlay::{FieldOverlay, OverlaySelection};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 pub use surf::cache::{SurfTap, SurfWitness};
 use thrum_render::contribution::{
     ContributionFrame, ContributionPasses, EffectGraph, QualityError, QualityInvalidation,
@@ -322,6 +325,7 @@ pub struct Water {
     surf_tap: Option<SurfTap>,
     river_tap: Option<RiverWorkTap>,
     caustic_tap: Option<CausticTap>,
+    caustics_direct_sun: Arc<AtomicBool>,
     lens_tap: Option<LensTap>,
     shaft_tap: Option<ShaftTap>,
     gather_tap: Option<GatherTap>,
@@ -805,6 +809,7 @@ impl Water {
             surf_tap: None,
             river_tap: None,
             caustic_tap: None,
+            caustics_direct_sun: Arc::new(AtomicBool::new(true)),
             lens_tap: None,
             shaft_tap: None,
             gather_tap: None,
@@ -966,6 +971,17 @@ impl Water {
         self.caustic_tap
             .get_or_insert_with(Default::default)
             .clone()
+    }
+    /// Lock-free handle telling the caustic ladder whether direct sunbeams reach the water
+    /// (`true` by default). Clearing it under heavy overcast, storm, dust, or solid lake ice
+    /// lets the caustic passes sleep cleanly at zero GPU cost until direct sun returns.
+    #[must_use]
+    pub fn caustics_direct_sun(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.caustics_direct_sun)
+    }
+    /// Update whether direct sunbeams reach the water surface for caustic focusing.
+    pub fn set_caustics_direct_sun(&self, visible: bool) {
+        self.caustics_direct_sun.store(visible, Ordering::Relaxed);
     }
     /// Count owned surface fragments, chart lookups and actual refinement
     /// steps in a separate replay. The observed draw is unsuitable for timing.
@@ -1791,7 +1807,10 @@ impl SceneContribution for Water {
             .as_ref()
             .map(caustics::quality::Values::read);
         if let Some((caustics, quality)) = p.caustics.as_mut().zip(light_quality) {
-            self.sheets.record(displayed_map, frame.view_proj);
+            let direct_sun_visible = self.caustics_direct_sun.load(Ordering::Relaxed);
+            if direct_sun_visible {
+                self.sheets.record(displayed_map, frame.view_proj);
+            }
             caustics.record(
                 &p.queue,
                 frame,
@@ -1803,6 +1822,7 @@ impl SceneContribution for Water {
                         f64::from(sample.tail)
                     }),
                 quality,
+                direct_sun_visible,
             );
         }
         if let Some(rain) = &mut p.rain {
@@ -2432,8 +2452,7 @@ impl SceneContribution for Water {
                         );
                     }
                 }
-                p.recorded_indices
-                    .store(drawn, std::sync::atomic::Ordering::Relaxed);
+                p.recorded_indices.store(drawn, Ordering::Relaxed);
             }
             if let Some(tiles) = &p.hollow_tiles
                 && tiles.index_count() > 0
@@ -2643,9 +2662,7 @@ impl SceneContribution for Water {
                     .as_ref()
                     .map(|_| self.cache_cadence.evaluates() && self.raised.swell());
                 report.submitted_surface_history_valid = Some(!self.invalid);
-                let drawn = p
-                    .recorded_indices
-                    .load(std::sync::atomic::Ordering::Relaxed);
+                let drawn = p.recorded_indices.load(Ordering::Relaxed);
                 report.drawn_surface_indices = Some(drawn);
                 report.drawn_depth_indices = Some(if p.sea_depth.is_some() { drawn } else { 0 });
                 report.submitted_surface_indices =
@@ -2680,5 +2697,50 @@ impl SceneContribution for Water {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod caustics_sun_tests {
+    use super::{Profile, Water};
+    use std::sync::{Arc, Mutex, atomic::Ordering};
+    use thrum_sea_model::Spectrum;
+    use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
+
+    #[test]
+    fn caustics_direct_sun_handle_defaults_true_and_shares_lock_free_updates() {
+        let map = Map::prepare(
+            Bed::new([-4.0; 2], 4.0, [2, 2], vec![-2.0; 4]).expect("bed"),
+            vec![Body {
+                name: "lake".into(),
+                kind: BodyKind::Sea,
+                level: 0.0,
+                stage: Stage {
+                    min: 0.0,
+                    max: 0.0,
+                    value: 0.0,
+                },
+                fetch: 100.0,
+                gains: [1.0; 4],
+            }],
+            thrum_water_model::Profile {
+                margin_height: 0.1,
+                swash_ratio: 0.7,
+            },
+        )
+        .expect("map");
+        let water = Water::new(
+            Arc::new(Mutex::new(map)),
+            0,
+            Spectrum::still(),
+            Profile::default(),
+        )
+        .expect("water");
+        let handle = water.caustics_direct_sun();
+        assert!(handle.load(Ordering::Relaxed));
+        handle.store(false, Ordering::Relaxed);
+        assert!(!water.caustics_direct_sun().load(Ordering::Relaxed));
+        water.set_caustics_direct_sun(true);
+        assert!(handle.load(Ordering::Relaxed));
     }
 }

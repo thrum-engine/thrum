@@ -13,7 +13,7 @@ struct ViewRecord {
     view_proj: mat4x4<f32>, unjittered_view_proj: mat4x4<f32>, camera_xyz_time: vec4<f32>,
 }
 struct ViewAuxRecord { inverse_view_proj: mat4x4<f32>, viewport_inv_viewport: vec4<f32> }
-struct DirectionalLight { direction_to_light: vec4<f32> }
+struct DirectionalLight { direction_to_light: vec4<f32>, irradiance: vec4<f32> }
 struct ShadowCascades {
     eye: vec4<f32>,
     rain_view_proj: mat4x4<f32>,
@@ -78,6 +78,16 @@ fn the_shader_reads_the_record_as_it_is_written() {
         offset_of!(Lamp, toward_inner),
     ];
     assert_eq!(read("Lamp"), (lamp.to_vec(), size_of::<Lamp>()));
+    // Fragment shading must never re-evaluate probe-backed sky_light per pixel.
+    let veil_bolt = include_str!("veil_bolt.wgsl");
+    let frag = veil_bolt
+        .split_once("@fragment fn drop_fragment")
+        .expect("drop_fragment entry")
+        .1;
+    assert!(
+        !frag.contains("sky_light("),
+        "sky_light must stay hoisted in drop_vertex, not called in drop_fragment"
+    );
 }
 
 #[test]
@@ -512,10 +522,75 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
 
 #[test]
 fn quality_tier_budgets_scale_progressively_from_low_to_ultra() {
-    assert_eq!(tier_budget(WeatherDetail::Low), (30, 4));
+    assert_eq!(tier_budget(WeatherDetail::Low), (44, 6));
     assert_eq!(tier_budget(WeatherDetail::Medium), (55, 8));
-    assert_eq!(tier_budget(WeatherDetail::High), (82, 12));
-    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 16));
+    assert_eq!(tier_budget(WeatherDetail::High), (82, 10));
+    assert_eq!(tier_budget(WeatherDetail::Ultra), (100, 14));
+}
+
+#[test]
+fn autumn_leaves_are_suppressed_in_snow_and_freezing_winter() {
+    let view = look_view();
+    let tick = TICK0;
+    let windy_land = |weather: Weather| {
+        Game::new("Valley")
+            .scene(move |scene: &mut Scene| {
+                scene.sky(Sky::clear());
+                scene.weather(weather);
+                scene.ground(crate::Terrain::shaped(64, 1, |_, _| crate::Num::ZERO));
+            })
+            .test()
+            .expect("valley game")
+    };
+
+    // Warm windy autumn valley drives tumbling leaves.
+    let autumn = windy_land(
+        Weather::windy()
+            .temperature(14)
+            .wind(vec3(15, 0, 3))
+            .snow_cover(0.0),
+    );
+    let (rains, _) = prepare(&autumn);
+    rains.over(&autumn, tick, &view).expect("autumn view");
+    let falls = rains.shared.lock().expect("lock").expect("autumn uniform");
+    assert!(
+        falls.medium[3] > 0.3 && gpu::active_draws(&falls).has(gpu::FLAG_LEAVES),
+        "warm windy valley should emit leaves: {}",
+        falls.medium[3]
+    );
+
+    // Blizzard, light snow, and freezing snowpack emit zero autumn leaves.
+    for winter in [
+        Weather::blizzard()
+            .snow(36)
+            .temperature(-10)
+            .wind(vec3(18, 0, 5))
+            .snow_cover(0.92),
+        Weather::snowy()
+            .snow(10)
+            .temperature(-1)
+            .wind(vec3(14, 0, 2))
+            .snow_cover(0.05),
+        Weather::clear()
+            .temperature(-4)
+            .wind(vec3(16, 0, 0))
+            .snow_cover(0.40),
+    ] {
+        let game = windy_land(winter);
+        let (rains, _) = prepare(&game);
+        rains.over(&game, tick, &view).expect("winter view");
+        let falls = rains.shared.lock().expect("lock");
+        if let Some(falls) = falls.as_ref() {
+            assert_eq!(
+                falls.medium[3], 0.0,
+                "winter weather must suppress leaf_drive completely"
+            );
+            assert!(
+                !gpu::active_draws(falls).has(gpu::FLAG_LEAVES),
+                "winter weather must never draw autumn leaves"
+            );
+        }
+    }
 }
 
 #[test]
@@ -579,7 +654,7 @@ fn lightning_strike_pulses_through_three_return_strokes_on_one_channel() {
 
     let mut channel_seed = None;
     let mut flash = Vec::new();
-    for _ in 0..18 {
+    for _ in 0..14 {
         let seen = rains.over(&game, tick, &view).expect("strike view");
         let shown = seen.rain().expect("strike rain");
         let falls = rains.shared.lock().expect("lock").expect("strike uniform");
@@ -598,24 +673,25 @@ fn lightning_strike_pulses_through_three_return_strokes_on_one_channel() {
     }
 
     assert!(channel_seed.is_some(), "expected an active bolt channel");
-    // Primary peak -> trough -> 2nd return-stroke re-flash -> trough -> 3rd flutter -> crisp cutoff.
+    // Primary spike -> deep dark valley -> 2nd return-stroke re-flash -> valley -> 3rd flicker -> crisp cutoff.
     assert!(flash[0] >= 0.98, "primary stroke peak: {flash:?}");
-    assert!(flash[3] <= 0.25, "primary stroke trough: {flash:?}");
+    assert!(flash[3] <= 0.10, "primary dark valley: {flash:?}");
+    assert!(flash[4] <= 0.10, "primary dark valley: {flash:?}");
     assert!(
-        flash[4] >= 0.88 && flash[4] > flash[3] + 0.6,
+        flash[5] >= 0.88 && flash[5] > flash[4] + 0.75,
         "2nd return-stroke re-flash: {flash:?}"
     );
-    assert!(flash[8] <= 0.18, "2nd stroke trough: {flash:?}");
+    assert!(flash[7] <= 0.12, "2nd stroke valley: {flash:?}");
     assert!(
-        flash[9] >= 0.52 && flash[9] > flash[8] + 0.35,
+        flash[8] >= 0.50 && flash[8] > flash[7] + 0.35,
         "3rd flutter stroke peak: {flash:?}"
     );
     assert_eq!(
-        flash[16], 0.0,
-        "strike must cut cleanly to zero by 0.27 s: {flash:?}"
+        flash[11], 0.0,
+        "strike must cut cleanly to zero by 0.175 s: {flash:?}"
     );
     assert_eq!(
-        flash[17], 0.0,
-        "strike must remain off after 0.28 s: {flash:?}"
+        flash[12], 0.0,
+        "strike must remain off after 0.19 s: {flash:?}"
     );
 }

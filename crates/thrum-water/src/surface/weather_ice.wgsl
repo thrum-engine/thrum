@@ -1,20 +1,20 @@
-  // Layered lake/river ice: glacial slab, parallax cracks/bubbles, rim, thaw pools, powder snow, lightning.
+  // Layered ice: deep translucent glacial slab, organic fractures, fine bubbles, thaw pools, snow, lightning.
   if water_ice_mask > 0.004 || water_ice_edge > 0.004 {
     let ws = shadows.weather_surface;
     let md = smoothstep(0.05, 0.72, ws.z);
     let px = max(length(dx), length(dy));
     let mac = 1.0 - smoothstep(0.18, 0.85, px);
     let mic = 1.0 - smoothstep(0.04, 0.30, px);
-    let p0 = input.world.xz;
+    let p0 = input.rest;
     let hi = normalize(l + v);
     let ipi = incident * 0.31830989;
     let sd = smoothstep(0.15, 0.92, ws.x) * (1.0 - 0.88 * md);
-    // Soft wind-drifted powder coverage first so buried ice skips Voronoi & bubbles.
+    // Wind-drifted powder first so snow-buried ice skips fracture & bubble synthesis.
     var sm = -1.0; var sb = 0.0; var ss = 0.98;
     if sd > 0.02 && water_ice_mask > 0.35 {
       let wv = shadows.weather_wind.xy; let wl = length(wv);
-      let wd = select(vec2(1.0, 0.0), wv / max(wl, 1e-4), wl > 0.05);
-      let sa = dot(p0, wd); let sc = dot(p0, vec2(-wd.y, wd.x));
+      let wdir = select(vec2(1.0, 0.0), wv / max(wl, 1e-4), wl > 0.05);
+      let sa = dot(p0, wdir); let sc = dot(p0, vec2(-wdir.y, wdir.x));
       let ed = select(0.0, rain_noise(p0 * 0.22 + vec2(9.1, 3.4)) - 0.5, ws.w >= 0.5);
       let dm = rain_noise(vec2(sa * 0.08, sc * 0.17) + vec2(2.4 + ed * 0.9, 6.1));
       let th = mix(0.84, 0.26, sd);
@@ -27,7 +27,7 @@
         }
       }
     }
-    var ic = vec3(0.0); var cid = 0.5; var er = vec3(0.0); var ff = 0.02;
+    var ic = vec3(0.0); var tn = 0.5; var er = vec3(0.0); var ff = 0.02;
     if sb >= 0.96 && sd >= 0.85 && ws.z <= 0.05 && water_ice_edge < 0.004 {
       let ds = max(hi.y, 0.0) * max(hi.y, 0.0) * -0.62985 + 1.0;
       ic = vec3(0.79, 0.84, 0.90) * (ipi * ss) + sunlight * (0.004713 * max(l.y, 0.0) / (ds * ds));
@@ -37,95 +37,98 @@
       let ray = refract(-v, vec3(0.0, 1.0, 0.0), 1.0 / 1.31);
       let par = ray.xz / max(-ray.y, 0.24);
       let tk = clamp(water_ice_mask * (0.48 + 0.52 * ws.y), 0.0, 1.0);
-      // Domain-warped surface & parallax stress fractures (warp temps scoped here).
-      var ck = vec4(0.0); var mc = 0.0; var midc = 0.0; var tn = 0.5;
+      let wd = max(0.0, row.level - row.bed);
+      let deep_f = smoothstep(0.16, 1.95, wd);
+      // Anisotropically warped, stress-gated hairline fractures.
+      var ck = vec4(0.0); var mc = 0.0; var midc = 0.0; var wy = 0.5;
       if mac > 0.005 {
-        let aa = max(0.014, px * 0.22);
-        let wa = vec2(rain_noise(p0 * 0.28 + vec2(1.7, 9.2)), rain_noise(p0 * 0.28 + vec2(8.3, 2.8))) - 0.5;
-        tn = wa.y + 0.5;
+        let aa = max(0.006, px * 0.14);
+        let wa = vec2(rain_noise(p0 * 0.16 + vec2(1.7, 9.2)), rain_noise(p0 * 0.16 + vec2(8.3, 2.8))) - 0.5;
+        wy = wa.y + 0.5; tn = rain_noise(p0 * 0.14 + wa * 1.1 + vec2(4.2, 8.7));
         var wb = vec2(0.0);
         if ws.w >= 0.5 {
-          wb = vec2(rain_noise(p0 * 1.35 + wa * 2.1 + vec2(5.1, 3.4)),
-            rain_noise(p0 * 1.35 + wa * 2.1 + vec2(11.7, 6.9))) - 0.5;
+          wb = vec2(rain_noise(p0 * 0.82 + wa * 2.6 + vec2(5.1, 3.4)),
+            rain_noise(p0 * 0.82 + wa * 2.6 + vec2(11.7, 6.9))) - 0.5;
         }
-        let st = mat2x2(0.72, -0.28, 0.36, 1.18);
-        let w0 = st * p0 + wa * 1.85 + wb * 0.46;
-        let vm = weather_voronoi(w0 * 0.36);
-        cid = mix(0.5, vm.y, mac);
-        var gt = smoothstep(-0.32, 0.08, wa.x); var pn = 0.65 + 0.70 * vm.y;
-        if ws.w >= 0.5 {
-          gt = smoothstep(0.18, 0.58, rain_noise(w0 * 0.42 + vec2(3.1, 7.7)));
-          pn = 0.55 + 0.90 * rain_noise(p0 * 1.15 + vec2(vm.y * 7.3, 2.1));
-        }
-        ck.x = (1.0 - smoothstep(0.0, 0.022 * pn + aa, vm.x)) * mac * (0.28 + 0.72 * gt);
-        ck.y = (1.0 - smoothstep(0.0, 0.072 * pn + aa, vm.x)) * mac * (0.25 + 0.75 * gt);
-        if ws.w >= 1.5 && mic > 0.005 {
-          let mp = mat2x2(0.58, 0.81, -0.81, 0.58) * p0 + wa * 0.85 + wb * 0.52 + vec2(vm.y * 4.1, -vm.y * 3.3);
-          mc = (1.0 - smoothstep(0.0, 0.024 + max(0.016, px * 0.48), weather_voronoi(mp * 1.25).x))
-            * mic * smoothstep(0.32, 0.78, rain_noise(p0 * 0.78 + vec2(4.2, 7.8)));
-        }
-        if ws.w >= 0.5 {
-          let w1 = w0 + st * (par * 0.10);
-          let vd = weather_voronoi(w1 * 0.36).x;
-          let df = mac * (0.30 + 0.70 * gt);
-          ck.z = (1.0 - smoothstep(0.0, 0.048 + aa * 1.2, vd)) * df;
-          ck.w = (1.0 - smoothstep(0.0, 0.145 + aa * 1.8, vd)) * df;
-          if ws.w >= 2.5 && mic > 0.005 {
-            midc = (1.0 - smoothstep(0.0, 0.036 + aa * 1.1, weather_voronoi(mix(w0, w1, 0.48) * 0.36).x))
-              * mic * (0.30 + 0.70 * gt);
+        let st = mat2x2(0.64, -0.34, 0.42, 1.16);
+        let w0 = st * p0 + wa * 3.25 + wb * 0.88;
+        let sn = rain_noise(w0 * 0.15 + vec2(3.1, 7.7));
+        let bn = select(wa.x + 0.5, rain_noise(w0 * 0.48 + vec2(11.3, 4.9)), ws.w >= 0.5);
+        let gt = smoothstep(0.34, 0.72, sn * 0.64 + bn * 0.36);
+        if gt > 0.008 {
+          let vm = weather_voronoi(w0 * 0.21);
+          let pn = select(0.85, 0.65 + 0.65 * rain_noise(p0 * 1.35 + vec2(5.1, 2.3)), ws.w >= 0.5);
+          let fg = mac * gt;
+          ck.x = (1.0 - smoothstep(0.0, 0.012 * pn + aa, vm.x)) * fg;
+          ck.y = (1.0 - smoothstep(0.0, 0.032 * pn + aa * 1.3, vm.x)) * fg;
+          if ws.w >= 1.5 && mic > 0.005 && gt > 0.08 {
+            let mp = mat2x2(0.58, 0.81, -0.81, 0.58) * p0 + wa * 1.45 + wb * 0.68;
+            mc = (1.0 - smoothstep(0.0, 0.013 + max(0.008, px * 0.28), weather_voronoi(mp * 0.92).x))
+              * mic * gt * smoothstep(0.34, 0.76, rain_noise(p0 * 0.72 + vec2(4.2, 7.8)));
+          }
+          if ws.w >= 0.5 {
+            let w1 = w0 + st * (par * 0.15); let vd = weather_voronoi(w1 * 0.21).x;
+            ck.z = (1.0 - smoothstep(0.0, 0.025 + aa, vd)) * fg;
+            ck.w = (1.0 - smoothstep(0.0, 0.072 + aa * 1.5, vd)) * fg;
+            if ws.w >= 2.5 && mic > 0.005 {
+              midc = (1.0 - smoothstep(0.0, 0.018 + aa, weather_voronoi(mix(w0, w1, 0.50) * 0.21).x)) * mic * gt;
+            }
           }
         }
       }
-      // Pale-glacial slab albedo + parallax trapped air bubbles + translucent icy-blue fissures.
-      let p2a = p0 + par * 0.22;
-      let pk = select(0.0, smoothstep(0.36, 0.74, rain_noise(p2a * 0.78 + vec2(3.7, 9.1))), mac > 0.005);
-      let tone = clamp(0.35 * tk + 0.20 * (cid - 0.5) + 0.144 * pk * mac + 0.16 * tn, 0.0, 1.0);
-      var alb = mix(vec3(0.38, 0.58, 0.72), vec3(0.62, 0.80, 0.90), tone);
-      if mac > 0.005 && ws.w >= 0.5 && mic > 0.01 {
-        let g = p2a * 3.5; let h = rain_random(vec2<i32>(floor(g)), 61u);
-        let d = length((fract(g) - (0.28 + 0.44 * h.xy)) * vec2(1.0, 0.78 + 0.44 * h.z));
-        let r = 0.10 + 0.14 * h.z; let m = pk * step(0.22, h.z) * mic;
+      // Deep glacial teal-slate albedo modulated by water depth + fine multi-depth bubbles.
+      let p2a = p0 + par * 0.15;
+      let pk = select(0.0, smoothstep(0.30, 0.72, rain_noise(p2a * 0.62 + vec2(3.7, 9.1))), mac > 0.005);
+      let tone = clamp(0.26 * tk + 0.38 * tn + 0.20 * pk * mac + 0.16 * wy, 0.0, 1.0);
+      var alb = mix(mix(vec3(0.095, 0.215, 0.305), vec3(0.165, 0.305, 0.405), tone),
+        mix(vec3(0.045, 0.115, 0.195), vec3(0.095, 0.200, 0.295), tone), deep_f * (0.55 + 0.45 * tk));
+      var bg = 0.0;
+      if mac > 0.005 && ws.w >= 0.5 && mic > 0.01 && pk > 0.01 {
+        let g = p2a * 5.2; let h = rain_random(vec2<i32>(floor(g)), 61u);
+        let d = length((fract(g) - (0.24 + 0.52 * h.xy)) * vec2(1.0, 0.82 + 0.36 * h.z));
+        let r = 0.046 + 0.040 * h.z; let m = pk * step(0.28, h.z) * mic;
         let rim = m * smoothstep(r * 0.75, r * 1.15, d) * (1.0 - smoothstep(r * 1.15, r * 1.55, d));
-        var up = m * (1.0 - smoothstep(r * 0.35, r + px * 0.35, d)); var lo = 0.0;
+        var up = m * (1.0 - smoothstep(r * 0.28, r + px * 0.30, d)); var lo = 0.0;
         if ws.w >= 1.5 {
-          let g2 = p2a * 6.8 + vec2(4.3, 7.1); let h2 = rain_random(vec2<i32>(floor(g2)), 73u);
-          let r2 = 0.08 + 0.14 * h2.z;
-          up = max(up, pk * (1.0 - smoothstep(r2 * 0.30, r2 + px * 0.65, length(fract(g2) - (0.26 + 0.48 * h2.xy))))
-            * step(0.30, h2.z) * 0.88 * mic);
-          let gb = (p0 + par * 0.28) * 4.1 + vec2(2.7, 5.9); let hb = rain_random(vec2<i32>(floor(gb)), 89u);
-          let rb = 0.10 + 0.14 * hb.z;
-          lo = pk * (1.0 - smoothstep(rb * 0.30, rb + px * 0.45, length(fract(gb) - (0.28 + 0.44 * hb.xy))))
-            * step(0.20, hb.z) * mic;
+          let g2 = p2a * 9.4 + vec2(4.3, 7.1); let h2 = rain_random(vec2<i32>(floor(g2)), 73u);
+          let r2 = 0.046 + 0.038 * h2.z;
+          up = max(up, pk * (1.0 - smoothstep(r2 * 0.24, r2 + px * 0.52, length(fract(g2) - (0.24 + 0.52 * h2.xy))))
+            * step(0.34, h2.z) * 0.90 * mic);
+          let gb = (p0 + par * 0.26) * 6.0 + vec2(2.7, 5.9); let hb = rain_random(vec2<i32>(floor(gb)), 89u);
+          let rb = 0.048 + 0.038 * hb.z;
+          lo = pk * (1.0 - smoothstep(rb * 0.28, rb + px * 0.38, length(fract(gb) - (0.24 + 0.52 * hb.xy))))
+            * step(0.26, hb.z) * mic;
         }
-        alb = mix(alb, vec3(0.09, 0.29, 0.46), rim * 0.30 * tk);
-        alb = mix(alb, vec3(0.66, 0.86, 0.96), lo * 0.72 * tk);
-        alb = mix(alb, vec3(0.86, 0.94, 0.99), up * 0.86 * tk);
+        alb = mix(alb, vec3(0.02, 0.08, 0.15), rim * 0.38 * tk);
+        alb = mix(alb, vec3(0.32, 0.60, 0.78), lo * 0.66 * tk);
+        alb = mix(alb, vec3(0.82, 0.92, 0.98), up * 0.84 * tk);
+        bg = (up + 0.50 * lo) * tk;
       }
-      alb = mix(alb, vec3(0.09, 0.29, 0.46), ck.w * 0.52 * tk);
-      alb = mix(alb, vec3(0.16, 0.54, 0.76), ck.z * 0.74 * tk);
-      alb = mix(alb, vec3(0.28, 0.68, 0.88), midc * 0.64 * tk);
+      alb = mix(alb, vec3(0.018, 0.06, 0.12), ck.w * 0.62 * tk);
+      alb = mix(alb, vec3(0.16, 0.48, 0.68), ck.z * 0.74 * tk);
+      alb = mix(alb, vec3(0.24, 0.58, 0.76), midc * 0.56 * tk);
       let cs = 1.0 - 0.55 * md; let cf = clamp((ck.x + mc * 0.72) * cs, 0.0, 1.0);
-      alb = mix(alb, vec3(0.72, 0.86, 0.95), ck.y * 0.16 * cs);
-      alb = mix(alb, vec3(0.76, 0.89, 0.96), clamp(cf * (0.48 + 0.24 * tk), 0.0, 0.68));
+      alb = mix(alb, vec3(0.38, 0.60, 0.74), ck.y * 0.15 * cs);
+      alb = mix(alb, vec3(0.76, 0.88, 0.95), clamp(cf * (0.48 + 0.22 * tk), 0.0, 0.64));
       var ib = alb * ipi;
-      let wd = max(0.0, row.level - row.bed);
-      if OPTICS_ENABLED && wd < 0.70 {
-        let sc = (1.0 - smoothstep(0.05, 0.70, wd)) * (1.0 - tk * 0.65) * 0.28;
-        ib = mix(ib, paths.behind * exp(-vec3(0.85, 0.38, 0.24) * max(wd, 0.10)) + ib * 0.28, sc);
+      if OPTICS_ENABLED && wd < 1.95 {
+        let sc = (1.0 - smoothstep(0.08, 1.95, wd)) * mix(0.74, 0.38, tk) * (1.0 - 0.65 * cf);
+        ib = mix(ib, paths.behind * exp(-vec3(0.75, 0.32, 0.22) * max(wd, 0.12)) + ib * 0.30, sc);
       }
-      ib += sunlight * vec3(0.18, 0.48, 0.70) * (0.032 * (1.0 - 0.55 * md) * (0.4 + 0.6 * tk));
+      ib += sunlight * vec3(0.07, 0.25, 0.40) * (0.011 * (1.0 - 0.55 * md) * (0.35 + 0.65 * tk) * (1.0 - 0.35 * deep_f));
+      ib += sunlight * vec3(0.72, 0.90, 1.00) * (bg * 0.072 * (1.0 - 0.60 * md));
       var ni = vec3(0.0, 1.0, 0.0);
       if ws.w >= 0.5 && mic > 0.005 {
         let mn = (vec2(rain_noise(p0 * 4.2 + vec2(1.1, 6.4)), rain_noise(p0 * 4.2 + vec2(7.9, 2.3))) - 0.5)
-          * (0.045 * mic * (1.0 - 0.7 * md));
+          * (0.038 * mic * (1.0 - 0.7 * md));
         ni = normalize(vec3(mn.x, 1.0, mn.y));
       }
-      let ifres = 0.018 + 0.982 * pow(1.0 - max(dot(ni, v), 0.0), 5.0);
-      let ri = clamp(0.14 + 0.22 * cf + 0.20 * water_ice_edge, 0.12, 0.56);
+      let ifres = 0.020 + 0.980 * pow(1.0 - max(dot(ni, v), 0.0), 5.0);
+      let ri = clamp(0.10 + 0.26 * cf + 0.24 * water_ice_edge, 0.09, 0.54);
       let a2 = ri * ri * ri * ri; let nh = max(dot(ni, hi), 0.0); let dn = nh * nh * (a2 - 1.0) + 1.0;
-      let ispec = sunlight * min(14.0, a2 * 0.101859 / (dn * dn) * ifres);
-      ic = mix(ib, er, clamp(ifres * 0.54 * (1.0 - 0.50 * cf) * (1.0 - 0.48 * md), 0.04, 0.48)) + ispec;
-      // Active thaw: dark mirror-glossy domain-warped meltwater pools & capillary wet collar.
+      let ispec = sunlight * min(16.0, a2 * 0.101859 / (dn * dn) * ifres) * (1.0 + 0.35 * cf);
+      ic = mix(ib, er, clamp(ifres * 0.56 * (1.0 - 0.52 * cf) * (1.0 - 0.42 * md), 0.04, 0.50)) + ispec;
+      // Active thaw: dark mirror-glossy meltwater pools & capillary wet collar.
       var mp_w = 0.0;
       if ws.z > 0.05 {
         let on = smoothstep(0.05, 0.28, ws.z);
@@ -139,18 +142,18 @@
         let pt = mix(0.75, 0.515, md);
         mp_w = smoothstep(pt - 0.032, pt + 0.028, pf) * on * water_ice_mask;
         let col = smoothstep(pt - 0.095, pt + 0.010, pf) * on * water_ice_mask;
-        var wa = mix(vec3(0.09, 0.17, 0.24), vec3(0.15, 0.24, 0.32), tone);
-        wa = mix(wa, vec3(0.045, 0.145, 0.23), ck.w * 0.34 * tk);
-        wa = mix(wa, vec3(0.067, 0.227, 0.319), ck.z * 0.30 * tk);
-        wa = mix(wa, vec3(0.24, 0.36, 0.44), ck.x * 0.14);
+        var wa = mix(vec3(0.035, 0.085, 0.135), vec3(0.075, 0.145, 0.205), tone);
+        wa = mix(wa, vec3(0.02, 0.07, 0.12), ck.w * 0.34 * tk);
+        wa = mix(wa, vec3(0.05, 0.16, 0.24), ck.z * 0.30 * tk);
+        wa = mix(wa, vec3(0.18, 0.29, 0.37), ck.x * 0.14);
         let nhm = max(hi.y, 0.0); let dm = nhm * nhm * -0.9999985 + 1.0;
         let pfres = clamp(ff * mix(0.90, 1.06, paths.mirror_coverage), 0.035, 0.72);
         let mspec = sunlight * min(24.0, 2.29279e-7 / (dm * dm) * max(pfres, 0.04));
         ic = mix(ic, ic * vec3(0.78, 0.84, 0.89), md * 0.38);
-        ic = mix(ic, ic * vec3(0.56, 0.65, 0.72), col * (1.0 - mp_w) * 0.72);
+        ic = mix(ic, ic * vec3(0.50, 0.60, 0.68), col * (1.0 - mp_w) * 0.74);
         ic = mix(ic, mix(wa * ipi, er, pfres) + mspec, mp_w * 0.96);
       }
-      // Soft wind-drifted powder snow patches atop thick ice.
+      // Wind-drifted powder snow patches atop thick ice.
       if sd > 0.02 && water_ice_mask > 0.35 && sm + ck.x * 0.08 > -0.17 {
         let s = smoothstep(0.42, 0.82, water_ice_mask) * smoothstep(-0.17, 0.21, sm + ck.x * 0.08) * (1.0 - mp_w * 0.98);
         if s > 0.004 {
@@ -164,23 +167,26 @@
     light = mix(light, ic, water_ice_mask);
     // Frosted nucleation rim on freeze; dark reflective slushy margin on thaw.
     if water_ice_edge > 0.004 {
-      let rc = rain_noise(p0 * 4.8 + vec2(cid * 3.1, -cid * 2.3)); let mr = smoothstep(0.05, 0.55, ws.z);
-      light = mix(light, vec3(0.88, 0.94, 0.98) * ipi * 1.04, water_ice_edge * smoothstep(0.14, 0.70, rc) * (1.0 - mr) * 0.88);
+      let rc = rain_noise(p0 * 4.8 + vec2(tn * 3.1, -tn * 2.3)); let mr = smoothstep(0.05, 0.55, ws.z);
+      light = mix(light, vec3(0.84, 0.91, 0.96) * ipi * 1.02, water_ice_edge * smoothstep(0.14, 0.70, rc) * (1.0 - mr) * 0.86);
       let sr = clamp(ff * mix(0.75, 0.95, paths.mirror_coverage), 0.04, 0.55);
-      light = mix(light, mix(vec3(0.13, 0.21, 0.27) * ipi, er, sr), water_ice_edge * mr * (0.50 + 0.50 * rc) * 0.72);
+      light = mix(light, mix(vec3(0.09, 0.16, 0.22) * ipi, er, sr), water_ice_edge * mr * (0.50 + 0.50 * rc) * 0.74);
     }
   }
-  // Twilight-safe directional lightning flash reflection across dark storm waves and frozen lake ice.
+  // Vivid electric-blue lightning reflection column across dark storm waves and wet lake ice.
   let wf = shadows.weather_flash.w;
   if wf > 0.001 {
     let tb = shadows.weather_flash.xz - input.world.xz; let bd = max(length(tb), 1.0); let bdir = tb / bd;
-    let lf = normalize(vec3(bdir.x, clamp(shadows.weather_flash.y * 0.32 / bd, 0.16, 0.58), bdir.y));
+    let lf = normalize(vec3(bdir.x, clamp(shadows.weather_flash.y * 0.26 / bd, 0.12, 0.52), bdir.y));
     let nhf = max(dot(n, normalize(lf + v)), 0.0); let rf = reflect(-v, n);
     let az = max(dot(rf.xz / max(length(rf.xz), 1e-4), bdir), 0.0);
-    let top = clamp(shadows.weather_flash.y / bd, 0.28, 0.95);
-    let col = smoothstep(0.0, 0.07, rf.y) * (1.0 - smoothstep(top, top + 0.28, rf.y));
-    let liq = 1.0 - water_ice_mask; let att = 1.0 / (1.0 + bd * bd / 18000.0);
-    let spec = min((pow(az, mix(22.0, 68.0, liq)) * col * 0.95 + pow(az, mix(6.0, 14.0, liq)) * col * 0.24
-      + pow(nhf, mix(42.0, 150.0, liq)) * 0.62) * att, 1.35) + 0.016 * att;
-    light += vec3(0.68, 0.84, 1.08) * (wf * 732.1127 * spec * max(fresnel, 0.10));
+    let vz = max(dot(-v.xz / max(length(v.xz), 1e-4), bdir), 0.0);
+    let top = clamp(shadows.weather_flash.y / bd, 0.32, 0.98);
+    let col = smoothstep(-0.06, 0.05, rf.y) * (1.0 - smoothstep(top, top + 0.25, rf.y));
+    let liq = 1.0 - water_ice_mask; let att = 1.0 / (1.0 + bd * bd / 24000.0);
+    let rd = 0.28 + 0.92 * smoothstep(-0.12, 0.22, dot(n.xz, -bdir) + 0.08 * (1.0 - liq));
+    let cc = min((pow(vz, mix(48.0, 140.0, liq)) * rd * 1.35 + pow(az, mix(20.0, 46.0, liq)) * col * 1.45) * att, 1.85);
+    let hc = min((pow(vz, mix(14.0, 32.0, liq)) * rd * 0.52 + pow(az, mix(5.0, 11.0, liq)) * col * 0.48
+      + pow(nhf, mix(26.0, 88.0, liq)) * 1.10) * att, 2.20) + 0.028 * att;
+    light += (vec3(0.42, 0.74, 1.24) * (hc * 2800.0) + vec3(0.84, 0.94, 1.14) * (cc * 3600.0)) * (wf * mix(0.45, 1.0, fresnel));
   }

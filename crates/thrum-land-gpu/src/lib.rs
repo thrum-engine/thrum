@@ -55,6 +55,10 @@ use select::{Eye, RING, START};
 const PAINTED: usize = 4 * 272 * 272;
 /// The control over how many blades of grass a picture has, in hundredths of all there may be.
 const BLADES: &str = "grass";
+/// Inclusive supported percentage range for [`BLADES`].
+const GRASS_RANGE: std::ops::RangeInclusive<u32> = 10..=200;
+/// Default governor tier steps for [`BLADES`] at 100% initial density.
+const GRASS_STEPS: [u32; 3] = [100, 60, 35];
 /// Who the ground's memory and time belong to.
 pub const OWNER: &str = "ground";
 /// What a [pick](thrum_render::pick) calls the blades that stand on it.
@@ -116,17 +120,9 @@ impl Ground {
     /// Never: its one control is within its range.
     #[must_use]
     pub fn new(feed: Feed) -> Self {
-        let blades = QualityKnob {
-            name: BLADES.into(),
-            effect: "Blades of grass, in hundredths of those a full picture has",
-            value: 100,
-            range: 10..=200,
-            invalidation: QualityInvalidation::None,
-            governor_steps: Some([100, 60, 35]),
-        };
         Self {
             feed,
-            quality: QualitySettings::new(vec![blades]).expect("a value in its range"),
+            quality: grass_quality(100),
             kit: None,
             programs: None,
             live: None,
@@ -135,6 +131,14 @@ impl Ground {
             clock: None,
             tracer: None,
         }
+    }
+
+    /// Set the initial `"grass"` blade density percentage (clamped to `10..=200`) and scale its
+    /// governor steps proportionally so the governor never raises density above the initial value.
+    #[must_use]
+    pub fn with_grass_percent(mut self, percent: u32) -> Self {
+        self.quality = grass_quality(percent);
+        self
     }
 
     /// What it is told to draw by.
@@ -688,5 +692,64 @@ impl Ground {
         }
         self.programs = Some(programs);
         self.tracer = tracer;
+    }
+}
+
+/// Build the `"grass"` quality settings for an initial density percentage.
+fn grass_quality(percent: u32) -> QualitySettings {
+    let min = *GRASS_RANGE.start();
+    let max = *GRASS_RANGE.end();
+    let value = percent.clamp(min, max);
+    let steps = GRASS_STEPS.map(|step| ((step * value + 50) / 100).clamp(min, value));
+    let blades = QualityKnob {
+        name: BLADES.into(),
+        effect: "Blades of grass, in hundredths of those a full picture has",
+        value,
+        range: GRASS_RANGE,
+        invalidation: QualityInvalidation::None,
+        governor_steps: Some(steps),
+    };
+    QualitySettings::new(vec![blades]).expect("a value in its range")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_grass_percent_sets_knob_and_caps_governor_steps() {
+        let default = Ground::new(Feed::default());
+        let knob = &default.quality_knobs()[0];
+        assert_eq!(knob.name, BLADES);
+        assert_eq!(knob.value, 100);
+        assert_eq!(knob.governor_steps, Some([100, 60, 35]));
+
+        let low = Ground::new(Feed::default()).with_grass_percent(35);
+        let low_knob = &low.quality_knobs()[0];
+        assert_eq!(low_knob.value, 35);
+        let low_steps = low_knob.governor_steps.expect("governor steps");
+        assert_eq!(low_steps, [35, 21, 12]);
+        assert!(low_steps.iter().all(|&s| s <= low_knob.value && s >= 10));
+
+        let med = Ground::new(Feed::default()).with_grass_percent(65);
+        let med_knob = &med.quality_knobs()[0];
+        assert_eq!(med_knob.value, 65);
+        let med_steps = med_knob.governor_steps.expect("governor steps");
+        assert_eq!(med_steps, [65, 39, 23]);
+        assert!(med_steps.iter().all(|&s| s <= med_knob.value && s >= 10));
+
+        let clamped_lo = Ground::new(Feed::default()).with_grass_percent(0);
+        assert_eq!(clamped_lo.quality_knobs()[0].value, 10);
+        assert_eq!(
+            clamped_lo.quality_knobs()[0].governor_steps,
+            Some([10, 10, 10])
+        );
+
+        let clamped_hi = Ground::new(Feed::default()).with_grass_percent(500);
+        assert_eq!(clamped_hi.quality_knobs()[0].value, 200);
+        assert_eq!(
+            clamped_hi.quality_knobs()[0].governor_steps,
+            Some([200, 120, 70])
+        );
     }
 }

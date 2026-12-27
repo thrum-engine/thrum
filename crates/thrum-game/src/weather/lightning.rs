@@ -7,7 +7,7 @@ use super::{Air, Weather, in_rate};
 use crate::{Data, Num, Seconds, Vec3, num, vec3};
 
 /// How long one strike flashes through its three return strokes, in seconds.
-const STRIKE_SPAN_SECONDS: f32 = 0.27;
+const STRIKE_SPAN_SECONDS: f32 = 0.175;
 const STRIKE_SECONDS: f64 = STRIKE_SPAN_SECONDS as f64;
 
 /// An active lightning strike in the scene, read by rules, sound, and the renderer.
@@ -87,36 +87,34 @@ fn mix_u64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// Rapid 3-pulse return-stroke discharge envelope over [`STRIKE_SPAN_SECONDS`]:
-/// - `0.00..0.05 s`: primary stroke snaps to `1.0` and drops rapidly to `0.22`
-/// - `0.06..0.13 s`: 2nd return stroke re-flashes sharply to `0.92` and decays quickly to `0.15`
-/// - `0.14..0.21 s`: 3rd flutter stroke snaps briefly to `0.58` and cuts cleanly to `0.0` by `0.25 s`
+/// Snappy 3-pulse return-stroke discharge envelope over [`STRIKE_SPAN_SECONDS`]:
+/// - `0.000..0.042 s`: crisp initial spike peaks immediately at `1.0` and snaps down to `0.08`
+/// - `0.042..0.075 s`: deep dark valley (`0.08..0.06`) between first and second strokes
+/// - `0.075..0.115 s`: punchy 2nd return stroke snaps to `0.92` and drops sharply to `0.08`
+/// - `0.115..0.165 s`: quick 3rd flicker pops to `0.56` and cuts cleanly to `0.0` by `0.165 s`
 fn strike_envelope(elapsed_seconds: f32) -> f32 {
     let t = elapsed_seconds.max(0.0);
-    if t < 0.05 {
-        let u = t / 0.05;
+    if t < 0.042 {
+        let u = t / 0.042;
         let rem = 1.0 - u;
-        0.22 + 0.78 * rem * rem
-    } else if t < 0.06 {
-        0.22
-    } else if t < 0.068 {
+        0.08 + 0.92 * rem * rem
+    } else if t < 0.075 {
+        let u = (t - 0.042) / 0.033;
+        0.08 - 0.02 * u
+    } else if t < 0.083 {
         0.92
-    } else if t < 0.13 {
-        let u = (t - 0.068) / 0.062;
+    } else if t < 0.115 {
+        let u = (t - 0.083) / 0.032;
         let rem = 1.0 - u;
-        0.15 + 0.77 * rem * rem
-    } else if t < 0.14 {
-        0.15
-    } else if t < 0.152 {
-        0.58
-    } else if t < 0.21 {
-        let u = (t - 0.152) / 0.058;
+        0.08 + 0.84 * rem * rem
+    } else if t < 0.120 {
+        0.08
+    } else if t < 0.130 {
+        0.56
+    } else if t < 0.165 {
+        let u = (t - 0.130) / 0.035;
         let rem = 1.0 - u;
-        0.08 + 0.50 * rem * rem
-    } else if t < 0.25 {
-        let u = (t - 0.21) / 0.04;
-        let rem = 1.0 - u;
-        0.08 * rem * rem
+        0.56 * rem * rem
     } else {
         0.0
     }
@@ -259,11 +257,12 @@ mod tests {
     #[test]
     fn return_stroke_envelope_hits_three_distinct_peaks_and_cuts_cleanly() {
         assert!((strike_envelope(0.0) - 1.0).abs() < 1e-4);
-        assert!((strike_envelope(0.05) - 0.22).abs() < 1e-4);
-        assert!((strike_envelope(0.064) - 0.92).abs() < 1e-4);
-        assert!((strike_envelope(0.13) - 0.15).abs() < 1e-4);
-        assert!((strike_envelope(0.145) - 0.58).abs() < 1e-4);
-        assert!(strike_envelope(0.25) <= 1e-5);
+        assert!(strike_envelope(0.042) <= 0.081);
+        assert!(strike_envelope(0.060) <= 0.075);
+        assert!((strike_envelope(0.079) - 0.92).abs() < 1e-4);
+        assert!(strike_envelope(0.115) <= 0.081);
+        assert!((strike_envelope(0.125) - 0.56).abs() < 1e-4);
+        assert!(strike_envelope(0.165) <= 1e-5);
 
         // Verify tick-by-tick progression at 60 Hz keeps one channel seed and flashes 3 times.
         let mut weather = Weather::thunderstorm();
@@ -273,7 +272,7 @@ mod tests {
         assert!(first.intensity >= num(0.95));
 
         let mut samples = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..14 {
             if let Some(strike) = weather.lightning_now() {
                 assert_eq!(strike.seed, channel_seed, "channel seed must not change");
                 assert_eq!(strike.position, vec3(24, 0, -48));
@@ -283,23 +282,32 @@ mod tests {
             }
             weather.step();
         }
-        // Finishes crisply in ~0.27 s (<= 18 ticks at 60 Hz).
+        // Finishes crisply in ~0.175 s (11 ticks at 60 Hz).
         assert!(
             weather.lightning_now().is_none(),
-            "strike must finish cleanly within 0.30 s"
+            "strike must finish cleanly within 0.20 s"
         );
-        // Primary stroke (tick 0) -> dip (tick 3) -> 2nd return stroke (tick 4) -> dip (tick 8) -> 3rd flutter (tick 9).
+        // Primary spike (tick 0) -> deep dark valley (ticks 3..4) -> restrike #2 (tick 5)
+        // -> valley (tick 7) -> quick flicker #3 (tick 8) -> crisp cutoff (tick 11).
         assert!(samples[0] >= 0.98, "primary peak: {samples:?}");
-        assert!(samples[3] <= 0.25, "first trough: {samples:?}");
+        assert!(samples[3] <= 0.10, "first dark valley: {samples:?}");
+        assert!(samples[4] <= 0.10, "first dark valley: {samples:?}");
         assert!(
-            samples[4] >= 0.88 && samples[4] > samples[3] + 0.6,
+            samples[5] >= 0.88 && samples[5] > samples[4] + 0.75,
             "second return-stroke re-flash: {samples:?}"
         );
-        assert!(samples[8] <= 0.18, "second trough: {samples:?}");
+        assert!(samples[7] <= 0.12, "second valley: {samples:?}");
         assert!(
-            samples[9] >= 0.52 && samples[9] > samples[8] + 0.35,
+            samples[8] >= 0.50 && samples[8] > samples[7] + 0.35,
             "third flutter stroke: {samples:?}"
         );
-        assert!(samples[16] <= 0.01, "crisp cutoff by 0.27 s: {samples:?}");
+        assert_eq!(
+            samples[11], 0.0,
+            "strike must cut cleanly to zero by 0.175 s: {samples:?}"
+        );
+        assert_eq!(
+            samples[12], 0.0,
+            "strike must remain off after 0.19 s: {samples:?}"
+        );
     }
 }

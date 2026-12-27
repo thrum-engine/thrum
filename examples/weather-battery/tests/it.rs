@@ -23,13 +23,27 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
             .map(|(at, f)| (at.position.x, f.heat))
             .collect();
         out.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite x"));
-        out.into_iter().map(|(_, h)| h).collect::<Vec<_>>()
+        out
     })?;
-    assert_eq!(heats[0], Num::ONE, "sheltered shed fire must stay burning");
+    let sheltered: Vec<_> = heats
+        .iter()
+        .filter(|(x, _)| *x < Num::ZERO)
+        .map(|(_, h)| *h)
+        .collect();
+    let exposed: Vec<_> = heats
+        .iter()
+        .filter(|(x, _)| *x > Num::ZERO)
+        .map(|(_, h)| *h)
+        .collect();
     assert_eq!(
-        heats[1],
-        Num::ZERO,
-        "open-sky rain must rapidly quench yard fire within 1.5 s"
+        sheltered,
+        vec![Num::ONE, Num::ONE],
+        "sheltered shed ember bed and flame core must stay burning"
+    );
+    assert_eq!(
+        exposed,
+        vec![Num::ZERO, Num::ZERO],
+        "open-sky rain must rapidly quench both ember bed and flame core within 1.5 s"
     );
     let light_heats = rain.run(|lights: Query<'_, &FireLight>| {
         let mut out: Vec<_> = lights.iter().map(|l| (l.index, l.heat)).collect();
@@ -140,6 +154,33 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         w.surface_ice_at(lake_shore),
         w.surface_ice_at(lake_deep),
         w.surface_ice_at(river_mid),
+    );
+
+    // River-to-lake estuary continuity: water surface descends smoothly into the lake across
+    // z = 12..26 with no abrupt step or dry seam between the river channel and lake basin.
+    let mut prev_height: Option<Num> = None;
+    for step in 0..=14 {
+        let z = num(12.0) + Num::from(step);
+        let x = num(11.0) - num(0.15) * (z - 2);
+        let sample = level.water((x, z)).unwrap_or_else(|| {
+            panic!("expected continuous water along river mouth at ({x:?}, {z:?})")
+        });
+        if let Some(prev) = prev_height {
+            let drop = prev - sample.height;
+            assert!(
+                drop >= num(-0.02) && drop < num(0.05),
+                "river mouth height should grade gently without a step at z={z:?}: prev={prev:?} cur={:?}",
+                sample.height
+            );
+        }
+        prev_height = Some(sample.height);
+    }
+    let mouth_end = level.water((8, 22)).expect("river mouth water");
+    assert!(
+        (mouth_end.height - lake_deep.height).abs() < num(0.02),
+        "river mouth surface ({:?}) must match lake surface ({:?}) smoothly",
+        mouth_end.height,
+        lake_deep.height
     );
 
     // Mode 7 (Freeze/Melt) phase 2 (Warm Thaw): strong active melt with warm air & glossy wet thaw.

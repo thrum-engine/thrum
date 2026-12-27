@@ -90,10 +90,14 @@ pub const FIRES: [Vec3; 2] = [Vec3::lit(-7.4, 1.02, -5.0), Vec3::lit(0.8, 0.88, 
 /// Swivel pivot at the top of the windsock mast beside the shed.
 pub const WINDSOCK_PIVOT: Vec3 = Vec3::lit(-3.8, 4.02, -7.8);
 
-/// Sculpted valley height: gentle southward slope toward a lake amphitheatre, with flanking ridges,
-/// a natural downhill grade beneath the stone runoff ramp, and shallow micro-hollows for puddles
-/// and wind-drifted snow.
+/// Sculpted valley height: gentle southward slope toward a natural lake basin, flanking ridges,
+/// a natural downhill grade beneath the stone runoff ramp, a gently carved river estuary channel
+/// easing smoothly down to lake level, and shallow micro-hollows for puddles and wind-drifted snow.
 pub fn height(x: Num, z: Num) -> Num {
+    let smooth = |t: Num| {
+        let u = t.clamp(Num::ZERO, Num::ONE);
+        u * u * (Num::from(3) - u * 2)
+    };
     let valley_z = (num(22.0) - z).max(Num::ZERO);
     let fall = valley_z / 38;
     let dx_east = (x - 26).max(Num::ZERO);
@@ -105,12 +109,37 @@ pub fn height(x: Num, z: Num) -> Num {
     let wave = |at: Num, period: f32| Angle::turns(at / num(period)).sin();
     let hollows = wave(x + z / 3, 7.5) * wave(z - x / 4, 9.0) * num(0.045);
     // Gentle downhill drainage apron beneath the stone runoff ramp (x ~ -2.6, z > 0.2)
-    // so the sloped stone face extends cleanly toward the lake while staying above lake level (0 m).
+    // so the sloped stone face extends cleanly toward the lake while staying above lake level.
     let ramp_x = (Num::ONE - (x + num(2.6)).abs() / num(3.4)).clamp(Num::ZERO, Num::ONE);
     let ramp_in = ((z - num(0.2)) / num(1.6)).clamp(Num::ZERO, Num::ONE);
     let ramp_out = ((num(17.0) - z) / num(11.0)).clamp(Num::ZERO, Num::ONE);
     let ramp_grade = ramp_x * ramp_in * ramp_out * num(0.32);
-    fall - ramp_grade + east_rise + west_rise + south_rise + hollows
+    let ldx = x - 6;
+    let ldz = z - 36;
+    // Match the valley amphitheatre's 0.5 ridge slope so western/southern hills keep crisp sun
+    // clearance across Clear afternoon, Fog sun shafts, and sunlit Snow scenes.
+    let lake_far = vec2(ldx, ldz).length();
+    let ridge_cap = (lake_far - num(18.6)).max(Num::ZERO) * num(0.5) - num(0.044);
+    let base = (fall - ramp_grade + east_rise + west_rise + south_rise + hollows).min(ridge_cap);
+    // Smooth concave lake basin centered at (6, 36) with organic wandering shoreline and gentle
+    // sandy beach grade (~0.12-0.16 m/m) so the shoreline has no abrupt rim cliff at the pier or
+    // river mouth.
+    let shore_wobble = Angle::turns(ldx * num(0.065) + ldz * num(0.04)).sin() * num(1.3)
+        + Angle::turns(ldx * num(0.035) - ldz * num(0.075)).sin() * num(1.0);
+    let r_outer = num(21.5) + shore_wobble;
+    let lake_u = (Num::ONE - (ldx * ldx + ldz * ldz) / (r_outer * r_outer)).max(Num::ZERO);
+    let lake_bowl = lake_u * lake_u * num(2.55);
+    // Gently carved lower river valley and flared estuary channel from z = -24..20 so the visible
+    // river stays below the whitewater cliff threshold and reaches lake level (-0.34 m)
+    // tangentially well upstream of the shoreline with zero horizontal kink or turbulence cutoff.
+    let rx_center = num(11.0) - num(0.175) * (z - 2).clamp(num(-28.0), num(24.0));
+    let mouth_flare = smooth((z - 8) / 14);
+    let half_w = num(4.6) + num(2.2) * mouth_flare;
+    let cross = Num::ONE - smooth((x - rx_center).abs() / half_w);
+    let along_in = smooth((z + 24) / 38);
+    let along_out = Num::ONE - smooth((z - 20) / 9);
+    let river_inlet = cross * along_in * along_out * num(0.44);
+    base - lake_bowl - river_inlet
 }
 
 /// The valley's terrain with grass meadow, sandy beach shore, and steep rocky cliffs.
@@ -352,8 +381,8 @@ pub fn build(mut level: LevelMut3d<'_>) {
         );
     }
 
-    level.pour(Water::lake((6, 36)).dug(21, 2.5));
-    let course = [(14, -84), (9, -48), (15, -18), (11, 2), (8, 22)];
+    level.pour(Water::lake((6, 36)).height(-0.34));
+    let course = [(14, -84), (9, -48), (15, -18), (11, 2), (8, 22), (6, 32)];
     level.pour(Water::river(course).width(5).depth(0.65));
 
     let stone = Material::stone(Color::hex(0x7c_7971)).sized(0.7);
@@ -446,51 +475,7 @@ pub fn build(mut level: LevelMut3d<'_>) {
         GROUND,
     );
 
-    // Sculpted faceted alpine granite boulders along the western meadow and slope to catch
-    // pillowed snowdrifts and crisp shadows without smooth-sphere specular illusions.
-    let granite = Material::matte(Color::hex(0x64_625d)).roughness(0.95);
-    let granite_dark = Material::matte(Color::hex(0x55_534e)).roughness(0.96);
-    let granite_pale = Material::matte(Color::hex(0x70_6e68)).roughness(0.94);
-    for ([x, z], size, yaw) in [
-        ([-7.6, 7.2], [1.45, 0.92, 1.18], 24),
-        ([-11.0, 13.4], [1.75, 1.10, 1.38], 68),
-        ([-8.4, 16.0], [1.25, 0.82, 1.05], 112),
-    ] {
-        let [x, z] = [num(x), num(z)];
-        let [sx, sy, sz] = size.map(num);
-        let foot = height(x, z);
-        let core = Transform3d::at(x, foot + sy * num(0.32), z)
-            .turned_y(Angle::degrees(yaw))
-            .turned_x(Angle::degrees(12))
-            .turned_z(Angle::degrees(-9));
-        level.add(Model::cuboid(sx, sy, sz).material(granite), core, GROUND);
-        let shoulder = Transform3d::at(
-            x + sx * num(0.34),
-            foot + sy * num(0.24),
-            z + sz * num(0.18),
-        )
-        .turned_y(Angle::degrees(yaw + 38))
-        .turned_x(Angle::degrees(-16))
-        .turned_z(Angle::degrees(14));
-        level.add(
-            Model::cuboid(sx * num(0.72), sy * num(0.78), sz * num(0.82)).material(granite_dark),
-            shoulder,
-            GROUND,
-        );
-        let cap = Transform3d::at(
-            x - sx * num(0.26),
-            foot + sy * num(0.28),
-            z - sz * num(0.16),
-        )
-        .turned_y(Angle::degrees(yaw - 31))
-        .turned_x(Angle::degrees(18))
-        .turned_z(Angle::degrees(11));
-        level.add(
-            Model::cuboid(sx * num(0.68), sy * num(0.74), sz * num(0.76)).material(granite_pale),
-            cap,
-            GROUND,
-        );
-    }
+    place_boulders(&mut level);
 
     // Planted woods framing the valley while leaving clear sightlines over yard, river, and lake.
     level.plant(
@@ -526,6 +511,128 @@ pub fn build(mut level: LevelMut3d<'_>) {
     }
 }
 
+/// Place three craggy multi-faceted alpine granite outcrops along the western meadow and slope
+/// with composed 3D `Rot3` orientations across summit ridges, angled shoulders, and flared skirts.
+fn place_boulders(level: &mut LevelMut3d<'_>) {
+    let granite = Material::matte(Color::hex(0x64_625d)).roughness(0.95);
+    let granite_dark = Material::matte(Color::hex(0x55_534e)).roughness(0.96);
+    let granite_pale = Material::matte(Color::hex(0x70_6e68)).roughness(0.94);
+    let granite_mid = Material::matte(Color::hex(0x5d_5b56)).roughness(0.95);
+    let orient = |yaw: i32, pitch: i32, roll: i32| {
+        Rot3::about_y(Angle::degrees(yaw))
+            * Rot3::about(Vec3::X, Angle::degrees(pitch))
+            * Rot3::about(Vec3::Z, Angle::degrees(roll))
+    };
+    let slabs = [
+        (0.00, 0.00, 0.24, [0.84, 0.92, 0.78], 0, 26, -21, granite),
+        (
+            0.24,
+            0.14,
+            0.20,
+            [0.76, 0.78, 0.72],
+            42,
+            -24,
+            28,
+            granite_dark,
+        ),
+        (
+            -0.26,
+            -0.14,
+            0.22,
+            [0.72, 0.76, 0.68],
+            -38,
+            31,
+            18,
+            granite_pale,
+        ),
+        (
+            0.10,
+            -0.26,
+            0.16,
+            [0.70, 0.60, 0.66],
+            68,
+            -32,
+            -16,
+            granite_mid,
+        ),
+        (
+            -0.18,
+            0.28,
+            0.15,
+            [0.68, 0.56, 0.62],
+            -64,
+            22,
+            -31,
+            granite_dark,
+        ),
+        (
+            0.52,
+            -0.18,
+            0.10,
+            [0.58, 0.44, 0.50],
+            29,
+            -36,
+            24,
+            granite_mid,
+        ),
+        (-0.50, 0.22, 0.10, [0.54, 0.42, 0.48], -52, 34, -22, granite),
+        (
+            0.36,
+            0.46,
+            0.08,
+            [0.46, 0.34, 0.40],
+            77,
+            -28,
+            -26,
+            granite_pale,
+        ),
+        (
+            -0.74,
+            -0.34,
+            0.06,
+            [0.34, 0.24, 0.28],
+            51,
+            24,
+            -19,
+            granite_pale,
+        ),
+        (
+            0.72,
+            0.36,
+            0.06,
+            [0.30, 0.22, 0.26],
+            -33,
+            -22,
+            17,
+            granite_dark,
+        ),
+    ];
+    for ([x, z], size, yaw) in [
+        ([-7.6, 7.2], [1.45, 0.92, 1.18], 24),
+        ([-11.0, 13.4], [1.75, 1.10, 1.38], 68),
+        ([-8.4, 16.0], [1.25, 0.82, 1.05], 112),
+    ] {
+        let [x, z] = [num(x), num(z)];
+        let [sx, sy, sz] = size.map(num);
+        for (ox, oz, lift, scale, dyaw, pitch, roll, mat) in slabs {
+            let rx = x + sx * num(ox);
+            let rz = z + sz * num(oz);
+            let rfoot = height(rx, rz);
+            let piece = Transform3d::at(rx, rfoot + sy * num(lift), rz).rotated(orient(
+                yaw + dyaw,
+                pitch,
+                roll,
+            ));
+            level.add(
+                Model::cuboid(sx * num(scale[0]), sy * num(scale[1]), sz * num(scale[2]))
+                    .material(mat),
+                piece,
+                GROUND,
+            );
+        }
+    }
+}
+
 fn oak() -> Plants {
     let bark = Material::matte(Color::hex(0x4e_3d2e));
     let rounds = [
@@ -545,28 +652,77 @@ fn oak() -> Plants {
         })
 }
 
-/// Spawn campfires, rising steam wisps, warm porch lantern, and downward streetlamp cones.
+/// Spawn grounded stone-ring campfires, rising steam wisps, warm porch lantern, and streetlamps.
 pub fn light(mut entities: Entities<'_>) {
-    let ember = Color::hex(0xff_8a30);
+    let light_ember = Color::hex(0xff_8a30);
+    let ember_bed_mat = Material::glowing(Color::hex(0xe8_4a10)).glow(0.85);
+    let flame_core_mat = Material::glowing(Color::hex(0xff_6e18)).glow(0.95);
+    let basalt = Material::matte(Color::hex(0x3e_3c38)).roughness(0.94);
+    let basalt_dark = Material::matte(Color::hex(0x34_322f)).roughness(0.95);
+    let ash_bed = Material::matte(Color::hex(0x22_201e)).roughness(0.98);
+    let charred_log = Material::wood(Color::hex(0x2d_2118)).aged(0.65);
+
     for (index, at) in (0_u32..).zip(FIRES) {
+        // Dark ash & charcoal pit base seated flush on the hearth stone pad.
+        entities.spawn((
+            Transform3d::from(at + vec3(0, 0.014, 0)),
+            Model::ellipsoid(0.54, 0.032, 0.54).material(ash_bed),
+        ));
+        // Low hand-laid ring of 8 dark matte basalt hearth stones around the fire base.
+        for ring in 0..8_i32 {
+            let angle = Angle::degrees(ring * 45 + if index == 0 { 12 } else { 27 });
+            let reach = num(0.39)
+                + if ring % 2 == 0 {
+                    num(0.015)
+                } else {
+                    num(-0.01)
+                };
+            let offset = vec3(angle.cos() * reach, num(0.044), angle.sin() * reach);
+            let width = if ring % 3 == 0 { num(0.19) } else { num(0.16) };
+            let tall = if ring % 2 == 0 {
+                num(0.115)
+            } else {
+                num(0.098)
+            };
+            let depth = if ring % 3 == 1 { num(0.15) } else { num(0.13) };
+            let stone_mat = if ring % 2 == 0 { basalt } else { basalt_dark };
+            let tilt = if ring % 2 == 0 { 8 } else { -7 };
+            let stone = Transform3d::from(at + offset).rotated(
+                Rot3::about_y(angle + Angle::degrees(14))
+                    * Rot3::about(Vec3::X, Angle::degrees(tilt)),
+            );
+            entities.spawn((
+                stone,
+                Model::ellipsoid(width, tall, depth).material(stone_mat),
+            ));
+        }
+        // Crossed charred logs nestled low inside the basalt stone ring (compose Rot3 so the
+        // 82 deg horizontal lay is preserved across every yaw turn).
         for turn in 0..3 {
-            let log = Model::cylinder(0.06, 0.72).material(Material::wood(Color::hex(0x3a_2a1c)));
-            let lies = Transform3d::from(at)
-                .turned_z(Angle::degrees(82))
-                .turned_y(Angle::degrees(turn * 60));
+            let log = Model::cylinder(0.055, 0.64).material(charred_log);
+            let lies = Transform3d::from(at + vec3(0, 0.06, 0)).rotated(
+                Rot3::about_y(Angle::degrees(turn * 60 + 18))
+                    * Rot3::about(Vec3::Z, Angle::degrees(82)),
+            );
             entities.spawn((lies, log));
         }
+        // Low glowing ember bed + compact warm amber flame core (both extinguish cleanly in rain).
         entities.spawn((
-            Transform3d::from(at + vec3(0, 0.24, 0)),
-            Model::ellipsoid(0.28, 0.46, 0.28).material(Material::glowing(ember).glow(1.35)),
+            Transform3d::from(at + vec3(0, 0.05, 0)),
+            Model::ellipsoid(0.22, 0.08, 0.22).material(ember_bed_mat),
             Fire { heat: Num::ONE },
         ));
-        // Offset the point light cleanly above the flame ellipsoid and logs so lamp shadow maps
-        // never self-occlude the hearth or firepit illumination.
+        entities.spawn((
+            Transform3d::from(at + vec3(0, 0.13, 0)),
+            Model::ellipsoid(0.14, 0.24, 0.14).material(flame_core_mat),
+            Fire { heat: Num::ONE },
+        ));
+        // Offset the point light cleanly above the flames and logs so lamp shadow maps never
+        // self-occlude the hearth or firepit illumination.
         let reach = if index == 0 { num(6.2) } else { num(12.0) };
         entities.spawn((
             Transform3d::from(at + vec3(0, 0.72, 0)),
-            Light3d::point(ember, reach).lumens(2200),
+            Light3d::point(light_ember, reach).lumens(2200),
             FireLight {
                 index,
                 heat: Num::ONE,

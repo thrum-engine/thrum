@@ -150,10 +150,10 @@ fn snow_share(snow: f32) -> f32 {
 /// Quality tier scaling for particle density (%) and volumetric fog raymarch steps.
 const fn tier_budget(detail: WeatherDetail) -> (u32, u32) {
     match detail {
-        WeatherDetail::Low => (30, 4),
+        WeatherDetail::Low => (44, 6),
         WeatherDetail::Medium => (55, 8),
-        WeatherDetail::High => (82, 12),
-        WeatherDetail::Ultra => (100, 16),
+        WeatherDetail::High => (82, 10),
+        WeatherDetail::Ultra => (100, 14),
     }
 }
 
@@ -239,7 +239,10 @@ impl Rains {
             let wet_gale = ((wind_speed - 10.0) / 14.0).clamp(0.0, 1.0) * 0.45;
             let rain_damping = falling.clamp(0.0, 1.0);
             let base = dry_wind * (1.0 - rain_damping) + wet_gale * rain_damping;
-            base * (1.0 - 0.7 * snap.snow_cover)
+            let winter_stop = (1.0 - ((snap.snow_cover - 0.12) / 0.20).clamp(0.0, 1.0))
+                * (1.0 - (snow_falling * 4.0).clamp(0.0, 1.0))
+                * ((snap.temperature - 0.5) / 2.5).clamp(0.0, 1.0);
+            base * winter_stop
         } else {
             0.0
         };

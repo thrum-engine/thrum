@@ -21,7 +21,8 @@
         if delta > 0.29 {
             water_ice_mask = 1.0;
         } else if delta > -0.28 {
-            let p_ice = input.world.xz;
+            // Sample on stationary rest coordinates so Gerstner wave sway never drags the frozen shelf.
+            let p_ice = input.rest;
             // Organic multi-scale crystalline edge perturbation (non-blob, jagged angular crystal shelves).
             let shelf_lobe = rain_noise(p_ice * 0.18 + vec2(4.7, 1.3));
             let edge_warp = vec2(
@@ -56,7 +57,7 @@
 
         // Solid ice damps surface waves cleanly to a rigid crystalline sheet.
         if water_ice_mask > 0.0 {
-            let damp = 1.0 - 0.98 * water_ice_mask;
+            let damp = 1.0 - 0.99 * water_ice_mask;
             slope *= damp;
             covariance *= damp * damp;
         }

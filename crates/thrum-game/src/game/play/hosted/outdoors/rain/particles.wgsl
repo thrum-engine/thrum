@@ -46,8 +46,8 @@ struct Drop {
     @location(0) world: vec3<f32>,
     @location(1) local: vec2<f32>,
     // shows.x = opacity/intensity; shows.y = mode/age:
-    // >= 0: splash age; -1: rain streak; -2: fullscreen veil; -3: snow/spindrift;
-    // -4: sand/dust; -5: leaf; -6: HDR lightning bolt.
+    // >= 0: splash age; -0.5: eave drip teardrop; -1: rain streak; -2: fullscreen veil;
+    // -3: snow/spindrift; -4: sand/dust; -5: leaf; -6: HDR lightning bolt.
     @location(2) shows: vec2<f32>,
     @location(3) @interpolate(flat) light: vec3<f32>,
     @location(4) @interpolate(flat) seed: u32,
@@ -67,6 +67,18 @@ fn ahead(at: vec3<f32>) -> f32 {
 fn pixel_at(far: f32) -> f32 {
     let m = view.unjittered_view_proj;
     return 2.0 * max(far, 0.0) * falls.air.w / length(vec3(m[0].y, m[1].y, m[2].y));
+}
+
+// Conservative clip-space frustum cull so off-screen particles skip vertex probe & lamp lighting.
+fn off_screen(at: vec3<f32>, radius: f32) -> bool {
+    let c = view.view_proj * vec4(at, 1.0);
+    if c.w <= 0.0 { return true; }
+    let m = view.unjittered_view_proj;
+    let sx = length(vec3(m[0].x, m[1].x, m[2].x));
+    let sy = length(vec3(m[0].y, m[1].y, m[2].y));
+    let sw = length(vec3(m[0].w, m[1].w, m[2].w));
+    return abs(c.x) > c.w * 1.05 + (sx + sw) * radius
+        || abs(c.y) > c.w * 1.05 + (sy + sw) * radius;
 }
 
 fn hg_phase(cos_theta: f32, g: f32) -> f32 {
@@ -102,7 +114,8 @@ fn sky_light(at: vec3<f32>) -> vec3<f32> {
     let toned_scatter = scatter_phase * mix(1.0, 0.52, snow_drive);
     let sun_phase = mix(rain_phase, max(rain_phase, toned_scatter), diffuse_drive);
     let overcast_atten = (1.0 - 0.85 * falls.goes.w) * (1.0 - 0.42 * falls.snow_goes.w);
-    let sun_raw = sun_irradiance(at);
+    // Vertex-visible camera-height solar irradiance (matches sun_irradiance within the near particle boxes).
+    let sun_raw = light.irradiance.rgb;
     let sun_lum = dot(sun_raw, vec3(0.2126, 0.7152, 0.0722));
     // Neutralize low-angle warm solar scatter on snow while keeping dust warm sunlit ochre.
     let sun_colored = mix(sun_raw, vec3(sun_lum), 0.90 * snow_drive);
@@ -196,17 +209,17 @@ fn streak(corner: vec2<f32>, number: u32) -> Drop {
     var shows = dense * smoothstep(0.5 * side, 0.36 * side, off);
     if kind > 0u { shows *= smoothstep(0.32, 0.5, off / falls.boxes[kind - 1u].w); }
     shows *= smoothstep(0.25, 0.9, far);
-    let least = 0.55 * pixel_at(far);
+    let least = 0.72 * pixel_at(far);
     let half_wide = max(0.5 * wide, least);
     shows *= 0.5 * wide / half_wide;
-    if shows < 0.004 { return nothing(); }
+    if shows < 0.004 || off_screen(middle, 0.5 * long + half_wide) { return nothing(); }
     let across = normalize(cross(way, middle - eye));
     var drop: Drop;
     drop.world = middle + way * (0.5 * long * corner.y) + across * (half_wide * corner.x);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -1.0);
-    drop.light = lamp_light(middle);
+    drop.light = lamp_light(middle) + sky_light(middle);
     return drop;
 }
 
@@ -243,12 +256,12 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
                 if d_ny > raw_step { raw_step = d_ny; out_step = vec2(0, -1); }
                 let inv_z = 1.0 / max(metrics.z, 1e-4);
                 let step_eave = raw_step * inv_z;
-                if step_eave > 0.85 {
+                if step_eave > 1.45 {
                     let n1 = rain_depth(eti + out_step);
                     let n2 = rain_depth(eti + out_step * 2);
                     let d1 = select(0.0, (e_lands - n1) * inv_z, n1 > 0.0);
                     let d2 = select(0.0, (e_lands - n2) * inv_z, n2 > 0.0);
-                    let edge_texels = select(select(3.4, 2.4, d2 > 0.85), 1.4, d1 > 0.85);
+                    let edge_texels = select(select(3.4, 2.4, d2 > 1.45), 1.4, d1 > 1.45);
                     let rm = shadows.rain_view_proj;
                     let rx = vec3(rm[0].x, 0.0, rm[2].x);
                     let ry = vec3(-rm[0].y, 0.0, -rm[2].y);
@@ -264,14 +277,20 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
                     let far = ahead(at);
                     let eave_edge = smoothstep(0.5 * SPLASH_SIDE, 0.34 * SPLASH_SIDE, length(eave_away));
                     if far > 0.15 && eave_edge > 0.01 {
+                        let base_w = 0.0024;
+                        let half_w = max(base_w, 0.55 * pixel_at(far));
+                        let aa_atten = base_w / half_w;
+                        let shows = 0.52 * aa_atten * smoothstep(0.35, 0.95, far) * eave_edge;
+                        if shows < 0.004 || off_screen(at, 0.072 + half_w) { return nothing(); }
                         let across = normalize(cross(vec3(0.0, -1.0, 0.0), at - eye) + vec3(1e-5, 0.0, 0.0));
-                        let half_w = max(0.009, 0.85 * pixel_at(far));
                         var drop: Drop;
-                        drop.world = at + vec3(0.0, 0.13 * corner.y, 0.0) + across * (half_w * corner.x);
+                        drop.world = at + vec3(0.0, 0.072 * corner.y, 0.0) + across * (half_w * corner.x);
                         drop.clip = view.view_proj * vec4(drop.world, 1.0);
                         drop.local = corner;
-                        drop.shows = vec2(0.92 * smoothstep(0.35, 0.9, far) * eave_edge, -1.0);
-                        drop.light = lamp_light(at);
+                        drop.shows = vec2(shows, -0.5);
+                        let raw_lamp = lamp_light(at);
+                        let lamp_peak = max(raw_lamp.r, max(raw_lamp.g, raw_lamp.b));
+                        drop.light = raw_lamp / (1.0 + lamp_peak * 0.65) + sky_light(at);
                         return drop;
                     }
                 }
@@ -295,7 +314,7 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
     let off = distance(at, eye);
     let size = SPLASH_SIZE * (0.7 + 0.6 * place.z);
     let shows = 0.75 * smoothstep(0.5 * SPLASH_SIDE, 0.3 * SPLASH_SIDE, off) * smoothstep(0.4, 1.0, far);
-    if far <= 0.1 || shows < 0.004 { return nothing(); }
+    if far <= 0.1 || shows < 0.004 || off_screen(at, size) { return nothing(); }
     let m = view.unjittered_view_proj;
     let right = normalize(vec3(m[0].x, 0.0, m[2].x) + vec3(1e-5, 0.0, 0.0));
     var drop: Drop;
@@ -303,7 +322,8 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = vec2(corner.x, corner.y + 0.84);
     drop.shows = vec2(shows, life);
-    drop.light = lamp_light(at + vec3(0.0, 0.05, 0.0));
+    let lit_at = at + vec3(0.0, 0.05, 0.0);
+    drop.light = lamp_light(lit_at) + sky_light(lit_at);
     drop.seed = number + 977u * u32(clock);
     return drop;
 }
@@ -335,10 +355,10 @@ fn snowflake(corner: vec2<f32>, number: u32) -> Drop {
     if far <= 1.05 || kept_off(middle) { return nothing(); }
 
     let off = length(away);
-    let detail = f32(falls.snow_laps.w);
-    let tier_frac = clamp(detail / 3.0, 0.0, 1.0);
+    let detail_u = falls.snow_laps.w;
+    let tier_frac = clamp(f32(detail_u) / 3.0, 0.0, 1.0);
     let tier_boost = mix(1.18, 1.0, tier_frac);
-    let tier_size = mix(1.10, 1.0, tier_frac);
+    let tier_size = select(mix(1.08, 1.0, tier_frac), 1.18, detail_u == 0u);
     var shows = min(array(0.95, 0.88, 0.70)[kind] * tier_boost, 0.98)
         * smoothstep(0.5 * side, 0.32 * side, off);
     if kind > 0u { shows *= smoothstep(0.28, 0.46, off / falls.snow_boxes[kind - 1u].w); }
@@ -371,12 +391,13 @@ fn snowflake(corner: vec2<f32>, number: u32) -> Drop {
     let stretch = mix(1.0, max(1.0, raw_stretch * mix(0.65, 1.15, r0.y)), wind_gate);
     let stretch_amount = clamp((stretch - 1.0) / 1.5, 0.0, 1.0);
     let half_across = max(half_w * mix(1.0, 0.72, stretch_amount), 0.75 * min_px);
+    if off_screen(middle, half_w * stretch) { return nothing(); }
     var drop: Drop;
     drop.world = middle + right * (half_across * corner.x) + up * (half_w * stretch * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -3.0);
-    drop.light = lamp_light(middle);
+    drop.light = lamp_light(middle) + sky_light(middle) * 1.12;
     drop.seed = number;
     return drop;
 }
@@ -408,15 +429,17 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     // Over a dug frozen lake bed (below y=0), skim cleanly across the frozen lake surface.
     let surface_y = select(hit.y, 0.0, hit.y < 0.0 && hit.y > -4.0);
     let wave = 0.5 + 0.5 * sin(falls.air.z * (2.6 + 1.8 * r2.y) + r2.z * 18.0);
-    let lift = mix(0.07, 0.46, (0.12 + 0.88 * r2.z * (0.45 + 0.55 * drift_drive)) * (0.55 + 0.45 * wave));
+    let height_t = pow(r2.z, 1.45) * (0.40 + 0.60 * drift_drive) * (0.65 + 0.35 * wave);
+    let lift = mix(0.15, 1.80, height_t);
     let at = vec3(hit.x, surface_y + lift, hit.z);
     let far = ahead(at);
     let off = distance(at, eye);
-    let half_l = mix(0.85, 1.65, r2.y * (0.55 + 0.45 * drift_drive));
-    let half_h = mix(0.09, 0.16, r2.x);
+    let half_l = mix(1.15, 2.25, r2.y * (0.55 + 0.45 * drift_drive));
+    let half_h = mix(0.10, 0.20, r2.x);
     let w_step = vec3(w_dir.x, 0.0, w_dir.y) * (0.65 * half_l);
     // Keep open slopes free of self-shadowing while stopping spindrift cleanly outside sheltered eaves.
     if far <= 1.8
+        || off_screen(at, half_l + half_h)
         || kept_off(at + vec3(0.0, 0.16, 0.0))
         || kept_off(at - w_step + vec3(0.0, 0.40, 0.0))
         || kept_off(at + w_step + vec3(0.0, 0.40, 0.0))
@@ -428,12 +451,13 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     let tier_boost = mix(1.16, 1.0, clamp(detail / 3.0, 0.0, 1.0));
     let blizzard_boost = smoothstep(13.0, 18.0, wind_speed);
     let gust = 0.72 + 0.48 * rain_noise((at.xz - falls.air.xy * 0.82) / 10.0);
-    let peak = mix(mix(0.16, 0.25, drift_drive), mix(0.28, 0.36, drift_drive), blizzard_boost) * tier_boost;
-    let along_w = normalize(vec3(w_dir.x, 0.02 + 0.04 * sin(falls.air.z * 2.4 + r2.x * 11.0), w_dir.y));
+    let peak = mix(mix(0.24, 0.36, drift_drive), mix(0.38, 0.52, drift_drive), blizzard_boost) * tier_boost;
+    let pitch = mix(0.06, 0.16, blizzard_boost) + 0.05 * sin(falls.air.z * 2.4 + r2.x * 11.0);
+    let along_w = normalize(vec3(w_dir.x, pitch, w_dir.y));
     let to_eye = normalize(eye - at);
     let raw_across = cross(along_w, to_eye);
     let across_len = length(raw_across);
-    let shows = clamp(peak * gust, 0.0, mix(0.32, 0.36, blizzard_boost))
+    let shows = clamp(peak * gust, 0.0, mix(0.42, 0.54, blizzard_boost))
         * smoothstep(0.5 * side, 0.22 * side, off)
         * smoothstep(1.8, 4.5, far)
         * smoothstep(0.14, 0.38, across_len);
@@ -445,7 +469,7 @@ fn spindrift_plume(corner: vec2<f32>, number: u32) -> Drop {
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -3.0);
-    drop.light = lamp_light(at);
+    drop.light = lamp_light(at) + sky_light(at) * 1.12;
     drop.seed = number + 17u;
     return drop;
 }
@@ -474,12 +498,7 @@ fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     let over = vec3(eye.x + rel_xz.x, eye.y, eye.z + rel_xz.y);
     let hit = surface_under(over);
     // Keep both saltating sand and low drifting dust ribbons strictly clear of open water and riverbanks.
-    if hit.w < 0.5 || hit.y <= 0.48 { return nothing(); }
-    let hit_back = surface_under(over - w_dir3 * 1.2);
-    let hit_fwd = surface_under(over + w_dir3 * 1.2);
-    if hit_back.w < 0.5 || hit_back.y <= 0.48 || hit_fwd.w < 0.5 || hit_fwd.y <= 0.48 {
-        return nothing();
-    }
+    if hit.w < 0.5 || hit.y <= 0.28 { return nothing(); }
 
     var at: vec3<f32>;
     var half_l: f32;
@@ -488,16 +507,22 @@ fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     if is_saltating {
         let bounce = abs(sin(falls.air.z * (3.6 + 2.8 * r2.x) + r2.y * 15.0));
         at = hit.xyz + vec3(0.0, 0.08 + 0.57 * r2.z * bounce, 0.0);
-        half_l = mix(0.72, 1.25, r2.y);
-        half_h = clamp(half_l / mix(4.8, 6.4, r2.x), 0.11, 0.17);
-        shows = 0.16 * dust * smoothstep(0.48, 0.80, hit.y);
+        half_l = mix(0.90, 1.55, r2.y);
+        half_h = half_l / mix(6.8, 8.2, r2.x);
+        shows = mix(0.24, 0.34, r2.z) * dust * smoothstep(0.28, 0.65, hit.y);
     } else {
         let wave = 0.5 + 0.5 * sin(falls.air.z * (1.2 + 0.8 * r2.x) + r2.y * 11.0);
         let drift_h = 0.25 + 0.85 * r2.z + 0.25 * wave;
         at = hit.xyz + vec3(0.0, drift_h, 0.0);
-        half_l = mix(0.95, 1.55, r2.y);
-        half_h = clamp(half_l / mix(4.6, 6.4, r2.x), 0.16, 0.24);
-        shows = 0.11 * dust * smoothstep(0.48, 0.84, hit.y);
+        half_l = mix(1.15, 1.90, r2.y);
+        half_h = half_l / mix(6.5, 7.8, r2.x);
+        shows = mix(0.24, 0.38, r2.z) * dust * smoothstep(0.28, 0.72, hit.y);
+    }
+    if at.y <= 0.28 { return nothing(); }
+    let hit_back = surface_under(over - w_dir3 * half_l);
+    let hit_fwd = surface_under(over + w_dir3 * half_l);
+    if hit_back.w < 0.5 || hit_back.y <= 0.28 || hit_fwd.w < 0.5 || hit_fwd.y <= 0.28 {
+        return nothing();
     }
     let far = ahead(at);
     let off = distance(at, eye);
@@ -506,6 +531,7 @@ fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     let probe = vec3(at.x, max(at.y, hit.y + 0.45), at.z);
     // Strictly keep sand/dust ribbons out of sheltered interiors, overhanging eaves, and open shed doorways.
     if far <= 0.75
+        || off_screen(at, half_l + half_h)
         || kept_off(at)
         || kept_off(at + vec3(0.0, 0.5, 0.0))
         || kept_off(probe - w_step)
@@ -534,7 +560,7 @@ fn sand_particle(corner: vec2<f32>, number: u32) -> Drop {
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -4.0);
-    drop.light = lamp_light(at);
+    drop.light = lamp_light(at) + sky_light(at);
     drop.seed = number;
     return drop;
 }
@@ -592,12 +618,13 @@ fn wind_leaf(corner: vec2<f32>, number: u32) -> Drop {
     // Realistic full leaf length 0.045..0.095 m (half-length 0.0225..0.0475 m).
     let half_len = max(mix(0.0225, 0.0475, r1.y), 1.05 * pixel_at(far));
     let half_wid = half_len * (0.54 + 0.14 * r1.z);
+    if off_screen(at, half_len + half_wid) { return nothing(); }
     var drop: Drop;
     drop.world = at + axis_u * (half_len * corner.x) + axis_v * (half_wid * corner.y);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(shows, -5.0);
-    drop.light = lamp_light(at);
+    drop.light = lamp_light(at) + sky_light(at) * 1.15;
     drop.seed = number;
     return drop;
 }
