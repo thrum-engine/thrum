@@ -39,11 +39,14 @@
                 surface.rest = rest;
                 var final_height = height;
                 var final_shift = shift;
-                if !transformed && !below && sample.bed > -1e20 && sample.level > sample.bed {
+                // A coarse or grazing trial may sit under the bed. Help it
+                // towards the sheet, never past the physical column. A
+                // converged trough may legitimately uncover the bed.
+                if residual > settled && !transformed && !below && sample.bed > -1e20 && sample.level > sample.bed {
                     let sample_depth = sample.level - sample.bed;
                     if sample_depth < 1.6 {
                         let clearance = min(sample_depth * 0.48, 0.16);
-                        let min_y = sample.bed + clearance;
+                        let min_y = min(sheet, sample.bed + clearance);
                         let candidate_y = input.world.y + height;
                         if candidate_y < min_y {
                             let shallow_w = inland_weight(column, sample.body)

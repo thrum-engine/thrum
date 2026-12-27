@@ -1,6 +1,8 @@
     // Resolve the river column at each vertex crossing the lens. The
     // near plane clips this sheet before fragment refinement can run.
-    if RIVER_LENS && !sea && !use_surf && water.long_covariance[1].w >= 0.0 {
+    // A view without underwater compositing can approach the water too.
+    // Its lattice is unchanged, so only the vertical correction applies.
+    if !sea && !use_surf && water.long_covariance[1].w >= 0.0 {
         let delta = abs(world - view.camera_xyz_time.xyz);
         let distance = max(max(delta.x, delta.y), delta.z);
         let id = surface_body(body);
