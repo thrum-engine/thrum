@@ -269,6 +269,12 @@ and does not use the particle system.
 - Keep posting the propeller and the measured `Waterline` while the hub is briefly dry. The bow is usually still in the
   water, and clearing its samples for one tick makes the whole sheet blink.
 
+**A puddle** draws its surveyed tiles at the current fill plus the rain waves and the interaction height sampled at each
+corner. The last submitted interaction field gives the old height for motion. Small changes of slope move the reflected
+scene and shift the view of the paving along the refracted ray. Where the bed is close, the change in area of a narrow
+refracted sunbeam concentrates or spreads the direct light on the bed. The estimate uses the slope differences already
+available to the pixel. It leaves skylight and the shadowed bed alone.
+
 **A fall** follows the path the river file stores from each piece of the lip (`thrum-water-model/src/fall.rs`). Thickness is
 discharge per metre of lip divided by speed. Coverage breaks up locally below the profile's tear thickness. The patterns
 travel by time since departure, stretching as the water accelerates. The pool's current level sets the foot of the fall.

@@ -1973,7 +1973,7 @@ fn shader_source(
         ("", "")
     };
     let vertex_route = if has_hollows {
-        "    if vertex.z < 0.0 { return hollows_vertex(vertex, body); }\n"
+        "    if vertex.z < 0.0 { return hollows_vertex(vertex, body, track_history); }\n"
     } else {
         ""
     };
@@ -2122,10 +2122,11 @@ fn shader_source(
                     let motion = if rain {
                         include_str!("map_gpu/hollows_rain_motion.wgsl")
                     } else {
-                        include_str!("map_gpu/hollows_motion.wgsl")
+                        "    let rain = vec2f(0.0);\n"
                     };
                     source.push_str(include_str!("map_gpu/hollows_surface.wgsl"));
                     source.push_str(motion);
+                    source.push_str(include_str!("map_gpu/hollows_motion.wgsl"));
                     source.push_str(include_str!("map_gpu/hollows_surface_pixel.wgsl"));
                 }
                 if let Some(kind)=map.isolated_flow().filter(|_|flow && !has_hollows){

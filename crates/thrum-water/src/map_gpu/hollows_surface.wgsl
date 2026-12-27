@@ -1,5 +1,5 @@
 
-fn hollows_vertex(vertex: vec4<f32>, slot: u32) -> VertexOut {
+fn hollows_vertex(vertex: vec4<f32>, slot: u32, track_history: bool) -> VertexOut {
     let rectangle = hollows.rectangles[surface_body(slot)];
     let corner = vec2<f32>(CORNERS[u32(-vertex.z) - 1u]);
     let centre = vertex.xy + (vec2(0.5) - corner) * rectangle.origin_spacing.z;

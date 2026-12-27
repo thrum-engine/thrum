@@ -17,6 +17,55 @@ fn submitted_yard_depth_matches_the_hollows_map() {
 }
 }
 
+thrum_test_support::macos_gpu_test! {
+fn crossing_impulses_lift_and_light_both_sides_of_the_post() {
+    use support::{Fixture, island};
+    use water_scene::island::{Wind, build_rain_all};
+    let Some(gpu) = thrum_test_support::gpu("yard rings", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    island::with_cooked_island("puddles_gpu::crossing_impulses_lift_and_light_both_sides_of_the_post", || {
+        let (game, report, _, _) = build_rain_all(Wind::Calm, true).expect("rain yard");
+        let mut scene = Fixture::from_game(&gpu, [320,180], game, report);
+        scene.parameters(r#"{"camera.island":9,"rain.rate":95,"rain.time_scale":600,"sun.elevation":24,"sun.azimuth":62}"#);
+        scene.warm_cooked_with_clock(|_| 0.0);
+        let advance = |scene: &mut Fixture, tick: u32| {
+            scene.frame_without_timings(f64::from(tick)*0.016_666_667);
+        };
+        for tick in (6..=120).step_by(6) { advance(&mut scene,tick); }
+        scene.parameters(r#"{"rain.rate":0,"rain.time_scale":1}"#);
+        for tick in (126..=156).step_by(6) { advance(&mut scene,tick); }
+        let flat = scene.witness();
+        let still = scene.host.capture_pixels().expect("quiet tile");
+        scene.parameters(r#"{"rain.stone_left":1}"#);
+        for tick in (158..=172).step_by(2) { advance(&mut scene,tick); }
+        scene.parameters(r#"{"rain.stone_sill":1}"#);
+        for tick in (174..=218).step_by(2) { advance(&mut scene,tick); }
+        let waves = scene.witness();
+        let light = scene.host.capture_pixels().expect("crossing rings");
+        // Look outboard of each impact, clear of the post, marker and
+        // airborne spray. Both reflected light and the surface must move.
+        for span in [133..154, 230..249] {
+            let mut up = 0;
+            let mut down = 0;
+            let mut seen = 0;
+            for x in span {
+                for y in 73..100 {
+                    let i = y * 320 + x;
+                    let change = waves[i][1] - flat[i][1];
+                    up += usize::from(change > 1e-6);
+                    down += usize::from(change < -1e-6);
+                    let difference: u32 = (0..3).map(|c| u32::from(light[4*i+c].abs_diff(still[4*i+c]))).sum();
+                    seen += usize::from(difference >= 18);
+                }
+            }
+            assert!(up+down > 45 && seen > 25,
+                "ring lost its relief or its light, {up} up, {down} down, {seen} visible");
+        }
+    });
+}
+}
+
 #[cfg(target_os = "macos")]
 fn check_yard_transitions(gpu: &thrum_test_support::Gpu) {
     use std::{collections::BTreeMap, time::Duration};

@@ -609,7 +609,7 @@ impl Yard {
             HollowOptics {
                 extinction: 1.65,
                 scatter: [0.018, 0.024, 0.030],
-                bed_tint: [0.92, 0.94, 0.96],
+                bed_tint: [0.62, 0.65, 0.69],
             }
         } else {
             HollowOptics {
@@ -635,8 +635,8 @@ impl Yard {
                 })
                 .expect("paving has an authored pothole");
             optics[track_hollows + pothole as usize] = Some(HollowOptics {
-                extinction: 55.0,
-                scatter: [0.018, 0.024, 0.032],
+                extinction: 4.5,
+                scatter: [0.078, 0.086, 0.099],
                 bed_tint: [0.55, 0.59, 0.62],
             });
         }
@@ -876,7 +876,20 @@ impl Walk {
             if drop && !*was_down {
                 let place = STONES[i];
                 if depth(place) > 0.0 {
-                    impulse(place, 1.20, 0.075, 1 + i as u64);
+                    // A 160 g stone at 5 m/s. The load covers the
+                    // opening cavity, about twice the radius of the stone.
+                    let mass = 0.16;
+                    let speed = 5.0;
+                    mailbox.post_impact(
+                        Impulse {
+                            id: 1 + i as u64,
+                            place,
+                            vertical: mass * speed,
+                            radius: 0.048,
+                            tick,
+                        },
+                        0.5 * mass * speed * speed,
+                    );
                 }
             }
             *was_down = drop;

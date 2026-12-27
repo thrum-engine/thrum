@@ -173,7 +173,13 @@ fn water_optical_paths(
                 let bent_ray=refract(-v,bent_n,1.0/1.333);
                 let down=-bent_ray.y;
                 let bent=bent_ray.xz/max(0.1,down);
-                let delta=bent-flat.xz/max(0.1,-flat.y);
+                var straight_slope = flat.xz/max(0.1,-flat.y);
+                if hollow_surface {
+                    // In shallow water the submerged part of a post is
+                    // displaced even by an undisturbed free surface.
+                    straight_slope = mix(straight_slope,-v.xz/max(0.1,v.y),smoothstep(0.12,0.42,v.y));
+                }
+                let delta=bent-straight_slope;
                 let shift=d*delta*smoothstep(0.12,0.54,down);
                 let uv=optics_project(straight.point + vec3(shift.x,0.,shift.y)).xy;
                 let candidate=gather_at(uv);

@@ -959,6 +959,7 @@ water-scene::it	optics_once_gpu::gather_applies_exposure_and_aerial_transport_on
 water-scene::it	plunge_gpu::running_lip_feeds_the_pool_and_the_dry_sample_feeds_nothing	workspace
 water-scene::it	portable_ground_band_gpu::water_fits_the_portable_binding_budget_under_ground_weather	workspace
 water-scene::it	proof_gpu::proof_driver	workspace
+water-scene::it	puddles_gpu::crossing_impulses_lift_and_light_both_sides_of_the_post	workspace
 water-scene::it	puddles_gpu::submitted_yard_depth_matches_the_hollows_map	workspace
 water-scene::it	rain_bands_gpu::periodic_fields_match_committed_rate_history	workspace
 water-scene::it	rain_bands_gpu::query_is_identical_at_both_rain_cadences	workspace

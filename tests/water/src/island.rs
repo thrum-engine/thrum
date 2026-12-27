@@ -1023,6 +1023,9 @@ fn build_island(
         water = water.with_spatial_rain(field)?;
     }
     configure(&mut water);
+    if rain_mirrors {
+        water.enable_foam(wind.velocity())?;
+    }
     let probes = if foam {
         water.enable_foam(wind.velocity())?;
         Some(FoamProbes {
