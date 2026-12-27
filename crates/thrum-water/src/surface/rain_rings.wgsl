@@ -52,7 +52,8 @@
             let fringe_out = mix(0.020, 0.042, melt_edge);
             let rim_fringe = smoothstep(resist - fringe_in, resist - 0.002, reach)
                 * (1.0 - smoothstep(resist + 0.004, resist + fringe_out, reach));
-            water_ice_edge = max(rim_core * 0.85, rim_fringe * 0.75);
+            let bank_gate = smoothstep(0.06, 0.24, w_depth);
+            water_ice_edge = max(rim_core * 0.85, rim_fringe * 0.75) * bank_gate;
         }
 
         // Solid ice damps surface waves cleanly to a rigid crystalline sheet.

@@ -92,8 +92,9 @@ pub struct ShedInterior {
     pub is_brick: bool,
 }
 
-/// Sheltered fire inside the shed and exposed fire in the open yard.
-pub const FIRES: [Vec3; 2] = [Vec3::lit(-7.4, 1.02, -5.0), Vec3::lit(0.8, 0.88, -4.6)];
+/// Sheltered fire inside the shed (seated flush on the y = 1.02 stone hearth pad) and exposed
+/// fire in the open yard (seated flush on the y = 0.8604 dark slate terrace lane).
+pub const FIRES: [Vec3; 2] = [Vec3::lit(-7.4, 1.02, -5.0), Vec3::lit(0.8, 0.861, -4.6)];
 
 /// Swivel pivot at the top of the windsock mast beside the shed.
 pub const WINDSOCK_PIVOT: Vec3 = Vec3::lit(-3.8, 4.02, -7.8);
@@ -531,10 +532,12 @@ pub fn build(mut level: LevelMut3d<'_>) {
 /// Place three craggy multi-faceted alpine granite outcrops along the western meadow and slope
 /// with composed 3D `Rot3` orientations across summit ridges, angled shoulders, and flared skirts.
 fn place_boulders(level: &mut LevelMut3d<'_>) {
-    let granite = Material::matte(Color::hex(0x64_625d)).roughness(0.95);
-    let granite_dark = Material::matte(Color::hex(0x55_534e)).roughness(0.96);
-    let granite_pale = Material::matte(Color::hex(0x70_6e68)).roughness(0.94);
-    let granite_mid = Material::matte(Color::hex(0x5d_5b56)).roughness(0.95);
+    // Rich dark alpine basalt/granite so shadowed meadow boulders stay grounded across both
+    // `Standard High` (ray-traced sky occlusion + SSAO) and `Performance` (`Look::plain`).
+    let granite = Material::matte(Color::hex(0x4e_4c48)).roughness(0.96);
+    let granite_dark = Material::matte(Color::hex(0x40_3e3a)).roughness(0.97);
+    let granite_pale = Material::matte(Color::hex(0x5a_5853)).roughness(0.95);
+    let granite_mid = Material::matte(Color::hex(0x47_4541)).roughness(0.96);
     let orient = |yaw: i32, pitch: i32, roll: i32| {
         Rot3::about_y(Angle::degrees(yaw))
             * Rot3::about(Vec3::X, Angle::degrees(pitch))

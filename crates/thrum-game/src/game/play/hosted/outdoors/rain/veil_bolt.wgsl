@@ -19,23 +19,39 @@ fn bolt_trunk_point(k: u32, strike: vec3<f32>, seed: u32) -> vec3<f32> {
 }
 
 // Deterministic jagged point along a lightning fork branch (sub = 0..16, anchored at origin when sub == 0).
-fn bolt_fork_point(fork_idx: u32, sub: u32, origin: vec3<f32>, fork_dir: vec3<f32>, seed: u32) -> vec3<f32> {
+// Coarse and mid lateral drift stay strictly positive along `out_dir` so forks branch monotonically
+// outward away from the main trunk and never loop back to form a parallel double-trunk.
+fn bolt_fork_point(
+    fork_idx: u32,
+    sub: u32,
+    origin: vec3<f32>,
+    out_dir: vec3<f32>,
+    span: f32,
+    drop_h: f32,
+    seed: u32,
+) -> vec3<f32> {
     if sub == 0u {
         return origin;
     }
     let s = f32(sub) / 16.0;
-    let c_a = rain_random(vec2(i32(sub / 4u), i32(fork_idx) + 30), seed) - 0.5;
-    let c_b = rain_random(vec2(i32(sub / 4u) + 1, i32(fork_idx) + 30), seed) - 0.5;
-    let coarse = mix(c_a, c_b, f32(sub % 4u) * 0.25) * 4.8;
-    let m_a = rain_random(vec2(i32(sub / 2u), i32(fork_idx) + 40), seed) - 0.5;
-    let m_b = rain_random(vec2(i32(sub / 2u) + 1, i32(fork_idx) + 40), seed) - 0.5;
-    let mid = mix(m_a, m_b, f32(sub % 2u) * 0.5) * 3.2;
-    let fine = (rain_random(vec2(i32(sub), i32(fork_idx) + 50), seed) - 0.5) * 2.1;
-    let amp = pow(s, 0.55);
-    let j = (coarse + mid + fine) * amp;
-    // Peel steeply downward from the trunk before splaying outward so forks never read as horizontal wires.
-    let horiz_s = pow(s, 1.32);
-    return origin + vec3(fork_dir.x * horiz_s, fork_dir.y * s, fork_dir.z * horiz_s) + vec3(j.x, j.y * 0.28, j.z);
+    let depth_dir = vec3(-out_dir.z, 0.0, out_dir.x);
+    let c_a = rain_random(vec2(i32(sub / 4u), i32(fork_idx) + 30), seed);
+    let c_b = rain_random(vec2(i32(sub / 4u) + 1, i32(fork_idx) + 30), seed);
+    let coarse = mix(c_a, c_b, f32(sub % 4u) * 0.25);
+    let m_a = rain_random(vec2(i32(sub / 2u), i32(fork_idx) + 40), seed);
+    let m_b = rain_random(vec2(i32(sub / 2u) + 1, i32(fork_idx) + 40), seed);
+    let mid = mix(m_a, m_b, f32(sub % 2u) * 0.5);
+    let fine = rain_random(vec2(i32(sub), i32(fork_idx) + 50), seed);
+    let amp = pow(s, 0.52);
+    // Outward progression peels away immediately from the trunk with positive coarse/mid fractal kinks.
+    let base_out = span * pow(s, 0.86);
+    let out_kink = (coarse.x * 3.6 + mid.x * 2.5 + (fine.x - 0.32) * 1.85) * amp;
+    let out_dist = max(base_out + out_kink, base_out * 0.72 + 0.55);
+    // 3D depth zig-zags add crooked organic silhouette without crossing back over the trunk in screen space.
+    let depth_kink = ((coarse.y - 0.5) * 3.8 + (mid.y - 0.5) * 2.6 + (fine.y - 0.5) * 1.75) * amp;
+    // Multi-octave vertical kinks break up straight diagonal wire needles while keeping downward travel crisp.
+    let y_kink = ((mid.z - 0.5) * 2.6 + (fine.z - 0.5) * 1.65) * sin(s * HALF_TURN);
+    return origin + out_dir * out_dist + depth_dir * depth_kink + vec3(0.0, -drop_h * s + y_kink, 0.0);
 }
 
 // Branching HDR cloud-to-ground lightning bolt ribbons (48 trunk segments + 5 forks x 16 segments).
@@ -54,13 +70,15 @@ fn lightning_bolt(corner: vec2<f32>, number: u32) -> Drop {
     if seg < 48u {
         p0 = bolt_trunk_point(seg, strike, seed);
         p1 = bolt_trunk_point(seg + 1u, strike, seed);
-        width = mix(0.68, 0.42, f32(seg) / 48.0);
+        width = mix(0.66, 0.40, f32(seg) / 48.0);
         bright = 1.0;
     } else {
         let fork_idx = (seg - 48u) / 16u;
         let sub = (seg - 48u) % 16u;
-        // Five downward-tapering forks anchored at trunk vertices 8, 13, 18, 23, 28 (y ~ 96 m down to 48 m).
-        let root_k = 8u + fork_idx * 5u;
+        // Five downward-tapering forks spanning upper cloud-base down through mid-sky trunk vertices
+        // (y ~ 66 m down to 19.5 m) so every fork visibly branches off the trunk with compact fractal reach.
+        let root_ks = array(20u, 26u, 31u, 35u, 39u);
+        let root_k = root_ks[min(fork_idx, 4u)];
         let origin = bolt_trunk_point(root_k, strike, seed);
         let dir_h = rain_random(vec2(i32(fork_idx), 17), seed);
         let to_strike_xz = vec2(strike.x - eye.x, strike.z - eye.z);
@@ -69,33 +87,36 @@ fn lightning_bolt(corner: vec2<f32>, number: u32) -> Drop {
         let view_right = vec3(-view_fwd.z, 0.0, view_fwd.x);
         let flip = select(-1.0, 1.0, rain_random(vec2(0, 19), seed).x > 0.5);
         let side = flip * select(-1.0, 1.0, (fork_idx & 1u) == 0u);
-        // Every fork plunges steeply downward (> 45 deg below horizontal) and splays naturally outward.
-        let depth_bias = select((dir_h.x - 0.5) * 1.05, (dir_h.x - 0.5) * 0.55, fork_idx >= 2u);
-        let horiz_dir = normalize(view_right * side + view_fwd * depth_bias);
-        let max_drop = max(origin.y - 3.0, 38.0);
-        let drop_h = clamp(mix(38.0, 62.0, dir_h.z), 38.0, max_drop);
-        let span = min(mix(12.0, 26.0, dir_h.y), drop_h * 0.58);
-        let fork_dir = horiz_dir * span + vec3(0.0, -drop_h, 0.0);
+        // Modest depth bias keeps every fork peeling cleanly left or right away from the main trunk.
+        let depth_bias = (dir_h.x - 0.5) * 0.45;
+        let out_dir = normalize(view_right * side + view_fwd * depth_bias);
+        let max_drop = max(origin.y - 4.0, 14.0);
+        let drop_h = clamp(mix(18.0, 36.0, dir_h.z), 14.0, max_drop);
+        let span = min(mix(10.0, 22.0, dir_h.y), drop_h * 0.80);
         let s0 = f32(sub) / 16.0;
-        p0 = bolt_fork_point(fork_idx, sub, origin, fork_dir, seed);
-        p1 = bolt_fork_point(fork_idx, sub + 1u, origin, fork_dir, seed);
-        let trunk_w = mix(0.68, 0.42, f32(root_k) / 48.0);
+        p0 = bolt_fork_point(fork_idx, sub, origin, out_dir, span, drop_h, seed);
+        p1 = bolt_fork_point(fork_idx, sub + 1u, origin, out_dir, span, drop_h, seed);
+        let trunk_w = mix(0.66, 0.40, f32(root_k) / 48.0);
         let taper = select(0.0, pow(s0, 0.85), s0 > 1e-5);
-        width = mix(0.78 * trunk_w, 0.12, taper);
-        bright = mix(0.88, 0.14, taper);
+        width = mix(0.46 * trunk_w, 0.06, taper);
+        bright = mix(0.68, 0.14, taper);
     }
 
     let mid = 0.5 * (p0 + p1);
     let far = ahead(mid);
     if far <= 0.5 { return nothing(); }
     let along = p1 - p0;
+    let seg_len = length(along);
     let along_dir = normalize(along + vec3(0.0, -1e-4, 0.0));
     let across = normalize(cross(along, mid - eye) + vec3(1e-4, 0.0, 0.0));
-    let half_w = max(width, 2.8 * pixel_at(far));
+    let px = pixel_at(far);
+    // Wide ribbon quad accommodates the lush electric cyan-violet outer HDR plasma corona without clipping.
+    let half_w = max(width * 2.6, 5.5 * px);
+    // Compact longitudinal overlap seals V-notches in the bright core without double-brightening the outer halo.
+    let end_cap = min(0.24 * width + 0.5 * px, 0.18 * max(seg_len, 0.1));
     let end_p = select(p0, p1, corner.y > 0.0);
     var drop: Drop;
-    // Longitudinal overlap closes V-notches at sharp zig-zag elbows and tucks fork roots cleanly into the trunk.
-    drop.world = end_p + along_dir * (0.22 * half_w * corner.y) + across * (half_w * corner.x);
+    drop.world = end_p + along_dir * (end_cap * corner.y) + across * (half_w * corner.x);
     drop.clip = view.view_proj * vec4(drop.world, 1.0);
     drop.local = corner;
     drop.shows = vec2(power * bright, -6.0);
@@ -169,12 +190,12 @@ fn lamp_sample(
     let reach = lamp.at_reach.w;
     let pos = eye + way * t;
     // Downward spotlight cones never illuminate above their fixture hood.
-    if is_down_cone && pos.y > lamp_pos.y + 0.08 { return 0.0; }
+    if is_down_cone && pos.y > lamp_pos.y + 0.02 { return 0.0; }
     let pos_sheltered = kept_off(pos);
     // Outdoor streetlamp cones never bleed inside sheltered shed walls/roofs.
     if !lamp_sheltered && pos_sheltered { return 0.0; }
-    // Sheltered lanterns/hearths never bleed upward through solid roofs above the eaves.
-    if lamp_sheltered && pos.y > lamp_pos.y + 0.20 { return 0.0; }
+    // Sheltered porch lanterns/hearths stay strictly inside/under the roof shelter and below the eaves.
+    if lamp_sheltered && (!pos_sheltered || pos.y > lamp_pos.y + 0.30) { return 0.0; }
     let from_lamp = pos - lamp_pos;
     let r = length(from_lamp);
     if r >= reach { return 0.0; }
@@ -183,24 +204,24 @@ fn lamp_sample(
     let outer = lamp.light_outer.w;
     var beam = 1.0;
     if outer > -1.0 {
-        // Lush atmospheric Gaussian-like radial falloff dissolves cone edges organically into mist.
+        // Softly feathered Gaussian-like radial falloff reaches cleanly down to the yard without hard cone walls.
         let radial = clamp((cos_a - outer) / max(1.0 - outer, 1e-4), 0.0, 1.0);
         let smooth_r = radial * radial * (3.0 - 2.0 * radial);
-        beam = select(0.0, pow(smooth_r, 2.35), smooth_r > 1e-5);
+        beam = select(0.0, pow(smooth_r, 1.85), smooth_r > 1e-5);
     }
-    let hood_fade = select(1.0, 1.0 - smoothstep(lamp_pos.y - 0.04, lamp_pos.y + 0.08, pos.y), is_down_cone);
-    let near_fade = smoothstep(0.16, 0.85, r);
-    // Physical exponential falloff keeps point lanterns rich near the fixture without flooding distant night mist.
-    let dist_decay = select(exp(-r * select(0.14, 0.30, outer <= 0.01)), 1.0, lamp_sheltered);
+    let hood_fade = select(1.0, 1.0 - smoothstep(lamp_pos.y - 0.14, lamp_pos.y + 0.02, pos.y), is_down_cone);
+    // Outdoor cones start immediately below the hood (zero dead-gap); sheltered lanterns use `sheltered_atten` directly.
+    let near_fade = select(smoothstep(0.03, 0.22, r), 1.0, lamp_sheltered);
+    // Gentle cone distance decay reaches down to grass/terrace while keeping outdoor point lanterns localized.
+    let dist_decay = select(exp(-r * select(0.075, 0.28, outer <= 0.01)), 1.0, lamp_sheltered);
     let ends = 1.0 - r / reach;
     let cos_lamp = dot(-dir_from_lamp, way);
     let phase_g = select(0.52, 0.30, lamp_sheltered);
     let phase_iso = select(0.22, 0.48, lamp_sheltered);
     let phase = phase_iso / (4.0 * HALF_TURN) + (1.0 - phase_iso) * hg_phase(cos_lamp, phase_g);
-    // Sheltered lanterns/hearths fade smoothly vertically & radially without a binary doorway seam.
-    let roof_fade = 1.0 - smoothstep(lamp_pos.y - 0.18, lamp_pos.y + 0.18, pos.y);
-    let horiz_r = length(from_lamp.xz);
-    let sheltered_atten = exp(-r * 1.15) * exp(-horiz_r * 0.95) * roof_fade;
+    // Sheltered porch lanterns/hearths cast a cozy, unmistakable warm golden mist halo clipped under the eaves.
+    let roof_fade = 1.0 - smoothstep(lamp_pos.y - 0.12, lamp_pos.y + 0.30, pos.y);
+    let sheltered_atten = smoothstep(0.04, 0.22, r) * exp(-r * 0.52) * roof_fade;
     let shelter_w = select(1.0, sheltered_atten, lamp_sheltered);
     let pos_h = max(pos.y - fog_base, 0.0) / eff_scale_h;
     let fog_shelter = select(select(1.0, 0.70, pos_sheltered), 0.80, lamp_sheltered);
@@ -248,11 +269,10 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
     var scatter_sum = vec3(0.0);
     var trans = 1.0;
 
-    // Smooth R2 spatial + frame-rate Golden-Ratio temporal low-discrepancy jitter (~0.618/frame
-    // at 60 Hz) eliminates ordered checkerboards and crawling halftone grids under TAA.
-    let dither = fract(
-        dot(pixel.xy, vec2(0.75487766, 0.56984029)) + fract(falls.air.z * 37.082039),
-    );
+    // Isotropic per-pixel spatial hash + Golden-Ratio temporal stratification: zero diagonal R2 bands
+    // and rapid 1/N convergence under TAA so sunlit fog shafts & lamp halos stay velvety smooth.
+    let frame_idx = u32(falls.air.z * 60.0) & 63u;
+    let dither = fract(rain_random(vec2<i32>(pixel.xy), 91u).x + f32(frame_idx) * 0.61803399);
     let detail = falls.snow_laps.w;
 
     let fog_density = falls.medium.x;
@@ -294,16 +314,12 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
         let roll_t = falls.air.z * 0.28;
         if shafts_possible {
             var steps = 8u;
-            var sun_smooth = 0.28;
             if detail == 1u {
                 steps = 10u;
-                sun_smooth = 0.22;
             } else if detail == 2u {
                 steps = 12u;
-                sun_smooth = 0.16;
             } else if detail >= 3u {
                 steps = 16u;
-                sun_smooth = 0.10;
             }
 
             let cos_sun = dot(way, sun_dir);
@@ -319,12 +335,18 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
 
             // Fixed camera-space quadratic-clustered slice planes decouple slice depths from scene
             // geometry so curved pine cones never show contour banding, pack half the slices within
-            // 0.4..29 m, and early-terminate cleanly at `march_max`. Full-width R2 jitter dissolves
-            // interior slice seams while midpoint sampling on clipped surface slices keeps silhouettes clean.
-            let jitter = mix(0.08, 0.92, dither);
+            // 0.4..29 m, and early-terminate cleanly at `march_max`. Every slice — including the
+            // clipped surface-boundary slice — uses uniform isotropic Golden-Ratio jitter staying
+            // clear of exact surface depth `seg_end`, paired with a C0-continuous lagged 3-slice
+            // tent filter (0.22, 0.56, 0.22 = zero extra shadow fetches) so backlit pine cones show
+            // zero polygonal wedges or curved slice arches on any quality tier.
+            let jitter = mix(0.02, 0.96, dither);
             let inv_steps = 1.0 / f32(steps);
+            var has_cur = false;
             var prev_vis = 0.0;
-            var has_prev_vis = false;
+            var cur_vis = 0.0;
+            var cur_step_t = 1.0;
+            var cur_base_in = vec3(0.0);
             for (var i = 0u; i < steps; i++) {
                 let s0 = f32(i) * inv_steps;
                 let s1 = f32(i + 1u) * inv_steps;
@@ -333,9 +355,8 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
                 let t1 = 0.4 + 115.0 * s1 * s1;
                 let seg_end = min(t1, march_max);
                 let dt = seg_end - t0;
-                if dt <= 1e-4 { break; }
-                let is_boundary = !is_sky && t1 > march_max;
-                let t = select(mix(t0, seg_end, jitter), 0.5 * (t0 + seg_end), is_boundary);
+                if dt <= 0.02 { break; }
+                let t = mix(t0, seg_end, jitter);
                 let pos = eye + way * t;
                 let height_above = max(pos.y - fog_base, 0.0);
                 let h_norm = height_above / eff_scale_h;
@@ -349,23 +370,43 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
                 let step_t = exp(-d_tau);
                 // Single shadow-cascade visibility tap per fixed slice (hoisted irradiance + cloud).
                 let shaft_range = mix(1.0, 0.42, smoothstep(45.0, 100.0, t));
-                let vis_raw = late_point_seen(pos) * shaft_range;
-                var vis = vis_raw;
-                if has_prev_vis {
-                    vis = mix(vis_raw, prev_vis, sun_smooth);
-                }
-                prev_vis = vis;
-                has_prev_vis = true;
+                let next_vis = late_point_seen(pos) * shaft_range;
                 var flash_in = vec3(0.0);
                 if has_bolt {
                     let d_strike = length(pos.xz - falls.bolt.xz);
                     let flash_prox = 1.0 / (1.0 + d_strike * d_strike / 900.0);
                     flash_in = flash_base * (0.25 + 0.75 * flash_prox);
                 }
-                let in_scatter = amb_in + sun_base * vis + flash_in;
-                scatter_sum += trans * in_scatter * (1.0 - step_t);
-                trans *= step_t;
-                if trans < 0.02 { break; }
+                let next_base_in = amb_in + flash_in;
+                if has_cur {
+                    // Scale forward tent weight by clipped slice fraction so crossing a fixed slice
+                    // sphere transitions C0-continuously without stamping a 22% step onto surfaces.
+                    let w_next = 0.22 * clamp(dt / max(t1 - t0, 1e-4), 0.0, 1.0);
+                    let vis_filt = 0.22 * prev_vis + (0.78 - w_next) * cur_vis + w_next * next_vis;
+                    let in_scatter = cur_base_in + sun_base * vis_filt;
+                    scatter_sum += trans * in_scatter * (1.0 - cur_step_t);
+                    trans *= cur_step_t;
+                    prev_vis = cur_vis;
+                    cur_vis = next_vis;
+                    cur_step_t = step_t;
+                    cur_base_in = next_base_in;
+                    if trans < 0.02 {
+                        has_cur = false;
+                        break;
+                    }
+                } else {
+                    prev_vis = next_vis;
+                    cur_vis = next_vis;
+                    cur_step_t = step_t;
+                    cur_base_in = next_base_in;
+                    has_cur = true;
+                }
+            }
+            if has_cur {
+                let vis_filt = 0.22 * prev_vis + 0.78 * cur_vis;
+                let in_scatter = cur_base_in + sun_base * vis_filt;
+                scatter_sum += trans * in_scatter * (1.0 - cur_step_t);
+                trans *= cur_step_t;
             }
         } else {
             // Fast 2-step height-stratified analytic mist integral with zero shadow-cascade fetches.
@@ -470,9 +511,16 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
         let view_sigma = sigma_base * 0.65 + hides + 0.012 * dust;
         var lamp_glow = vec3(0.0);
         for (var index = 0u; index < falls.laps.w; index++) {
-            let lamp = falls.lamps[index];
-            let lamp_pos = lamp.at_reach.xyz;
+            var lamp = falls.lamps[index];
+            let raw_pos = lamp.at_reach.xyz;
             let reach = lamp.at_reach.w;
+            let cos_o = lamp.light_outer.w;
+            let is_down_cone = cos_o > 0.01 && lamp.toward_inner.y < -0.3;
+            // Downward streetlamp cone lights sit ~0.24 m below their glowing globe for shadow maps;
+            // anchoring the volumetric cone apex 0.22 m higher along -lamp_dir lets the golden beam
+            // emerge seamlessly right from the bottom of the glowing bulb with zero dark dead-gap.
+            let lamp_pos = select(raw_pos, raw_pos - lamp.toward_inner.xyz * 0.22, is_down_cone);
+            lamp.at_reach = vec4(lamp_pos, reach);
             let oc = eye - lamp_pos;
             let b = dot(oc, way);
             let oc2 = dot(oc, oc);
@@ -484,7 +532,6 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
             if t_exit <= t_enter { continue; }
 
             // Analytically clip [t_enter, t_exit] to the spotlight cone when outer angle < 180 deg.
-            let cos_o = lamp.light_outer.w;
             if cos_o > 0.01 {
                 let lamp_dir = lamp.toward_inner.xyz;
                 let d_w = dot(way, lamp_dir);
@@ -531,9 +578,13 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
                 if t_exit <= t_enter { continue; }
             }
 
-            let is_down_cone = cos_o > 0.01 && lamp.toward_inner.y < -0.3;
-            if is_down_cone {
-                let max_y = lamp_pos.y + 0.08;
+            // Detect true roof/eave shelter (spans >= 0.35 m along both X and Z) so thin streetlamp
+            // fixture arms and gate crossbars never misclassify outdoor lamps as sheltered porch lanterns.
+            let roof_x = kept_off(raw_pos + vec3(0.35, 0.0, 0.0)) || kept_off(raw_pos - vec3(0.35, 0.0, 0.0));
+            let roof_z = kept_off(raw_pos + vec3(0.0, 0.0, 0.35)) || kept_off(raw_pos - vec3(0.0, 0.0, 0.35));
+            let lamp_sheltered = !is_down_cone && kept_off(raw_pos) && roof_x && roof_z;
+            if is_down_cone || lamp_sheltered {
+                let max_y = lamp_pos.y + select(0.30, 0.02, is_down_cone);
                 if abs(way.y) < 1e-5 {
                     if eye.y > max_y { continue; }
                 } else {
@@ -548,39 +599,38 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
             }
 
             // Equi-angular sampling over [t_enter, t_exit] cancels 1/(r^2 + r0^2) singularity cleanly.
+            // A softer core on downward cones keeps the lower beam lush down to the yard, while a tighter
+            // fixture core on sheltered lanterns concentrates a cozy golden halo right around the bulb
+            // without creating a horizontal cutoff band across back walls.
             let t_mid = -b;
-            let d_perp = sqrt(max(oc2 - b * b, 0.0) + 0.16);
+            let core_r2 = select(select(0.16, 0.50, is_down_cone), 0.06, lamp_sheltered);
+            let d_perp = sqrt(max(oc2 - b * b, 0.0) + core_r2);
             let theta_a = atan((t_enter - t_mid) / d_perp);
             let theta_b = atan((t_exit - t_mid) / d_perp);
             let theta_span = theta_b - theta_a;
             if theta_span <= 1e-5 { continue; }
 
-            let lamp_sheltered = kept_off(lamp_pos);
+            var lamp_steps = 2u;
+            if detail == 1u {
+                lamp_steps = 5u;
+            } else if detail == 2u {
+                lamp_steps = 7u;
+            } else if detail >= 3u {
+                lamp_steps = 9u;
+            }
+            let d_theta = theta_span / f32(lamp_steps);
+            let soft_jitter = mix(0.32, 0.68, dither);
             var sum = 0.0;
-            var d_theta = theta_span;
-            if detail == 0u {
-                // Low tier: analytic midpoint sample (zero loop).
-                let theta = 0.5 * (theta_a + theta_b);
+            for (var s = 0u; s < lamp_steps; s++) {
+                let theta = theta_a + (f32(s) + soft_jitter) * d_theta;
                 let t = clamp(t_mid + d_perp * tan(theta), t_enter, t_exit);
-                sum = lamp_sample(
+                sum += lamp_sample(
                     eye, way, t, lamp, lamp_sheltered, is_down_cone,
                     fog_density, fog_base, eff_scale_h, rain_w, snow_w, dust, view_sigma,
                 );
-            } else {
-                let lamp_steps = min(detail + 1u, 4u);
-                d_theta = theta_span / f32(lamp_steps);
-                // Smooth R2 jitter eliminates ordered dot-grid stippling in night & dusk lamp cones.
-                let soft_jitter = mix(0.28, 0.72, dither);
-                for (var s = 0u; s < lamp_steps; s++) {
-                    let theta = theta_a + (f32(s) + soft_jitter) * d_theta;
-                    let t = clamp(t_mid + d_perp * tan(theta), t_enter, t_exit);
-                    sum += lamp_sample(
-                        eye, way, t, lamp, lamp_sheltered, is_down_cone,
-                        fog_density, fog_base, eff_scale_h, rain_w, snow_w, dust, view_sigma,
-                    );
-                }
             }
-            lamp_glow += lamp.light_outer.rgb * (sum * (d_theta / d_perp) * 0.45);
+            let lamp_gain = select(select(0.45, 0.65, is_down_cone), 1.15, lamp_sheltered);
+            lamp_glow += lamp.light_outer.rgb * (sum * (d_theta / d_perp) * lamp_gain);
         }
         // Color-preserving HDR shoulder keeps intense fog cones luminous & translucent, never solid white.
         let peak = max(lamp_glow.r, max(lamp_glow.g, lamp_glow.b));
@@ -632,6 +682,27 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
     return vec4(scatter_sum, clamp(1.0 - trans, 0.0, 1.0));
 }
 
+// Wind-sheared organic wisp mask for ground-skimming sand streamers and blizzard spindrift plumes.
+fn wind_wisp(local: vec2<f32>, world: vec3<f32>, seed: u32, lo: f32, hi: f32) -> f32 {
+    let lx = local.x;
+    let ly = local.y;
+    let seed_a = f32(seed & 63u) * 0.37;
+    let seed_b = f32((seed >> 6u) & 63u) * 0.53;
+    let wisp_n = rain_noise(
+        vec2(lx * 1.45 - falls.air.z * 0.45 + seed_a, ly * 2.6 + seed_b) + world.xz * 0.65,
+    );
+    let wisp_detail = rain_noise(
+        vec2(lx * 3.4 - falls.air.z * 0.95 + wisp_n * 1.6 + seed_b, ly * 5.2 - wisp_n * 0.9 + seed_a)
+            + world.xz * 1.35,
+    );
+    let curl = (wisp_n - 0.5) * 0.52 + 0.16 * sin(lx * 3.4 + seed_a);
+    let ly_torn = ly + curl;
+    let trail_taper = smoothstep(-1.0, -0.35, lx) * (1.0 - smoothstep(0.15, 1.0, lx));
+    let edge_y = (1.0 - smoothstep(0.28, 0.96, abs(ly_torn))) * (1.0 - smoothstep(0.65, 1.0, abs(ly)));
+    let soft = exp(-(lx * lx * 1.45 + ly_torn * ly_torn * 2.8)) * trail_taper * edge_y;
+    return soft * smoothstep(lo, hi, 0.52 * wisp_n + 0.48 * wisp_detail);
+}
+
 @fragment fn drop_fragment(drop: Drop) -> Output {
     let reach = max(length(dpdx(drop.local)), length(dpdy(drop.local)));
     let mode = drop.shows.y;
@@ -643,22 +714,21 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
     let deep = textureLoad(scene_depth, vec2<i32>(drop.clip.xy), 0);
     if deep > drop.clip.z { discard; }
 
-    // Branching HDR lightning bolt: continuous pixel-aware plasma core + smooth cyan-violet halo.
+    // Branching HDR lightning bolt: razor-crisp hot white core + lush electric cyan-violet plasma corona.
     if mode < -5.5 {
         let across = abs(drop.local.x);
         let edge_zero = 1.0 - smoothstep(0.62, 1.0, across);
-        let core_aa = max(0.08, 0.65 * reach);
-        let core_outer = 0.05 + core_aa;
-        let core_atten = clamp(0.12 / max(core_outer, 0.12), 0.38, 1.0);
-        let core = (1.0 - smoothstep(0.05, core_outer, across)) * core_atten;
-        let inner_halo = exp(-across * 6.4) * edge_zero;
-        let outer_bloom = exp(-across * 3.0) * (1.0 - smoothstep(0.45, 1.0, across)) * max(1.0 - across, 0.0);
+        let core_outer = max(0.085, 0.03 + 0.65 * reach);
+        let core_atten = clamp(0.085 / core_outer, 0.35, 1.0);
+        let core = (1.0 - smoothstep(0.03, core_outer, across)) * core_atten;
+        let inner_halo = exp(-across * 5.2) * edge_zero;
+        let outer_bloom = exp(-across * 2.4) * edge_zero;
         let intensity = drop.shows.x;
-        let cover = clamp(core + inner_halo * 0.30 + outer_bloom * 0.08, 0.0, 1.0) * intensity;
-        if cover < 0.003 && outer_bloom * intensity < 0.003 { discard; }
+        let cover = clamp(core + inner_halo * 0.28 + outer_bloom * 0.06, 0.0, 1.0) * intensity;
+        if cover < 0.002 && outer_bloom * intensity < 0.002 { discard; }
         let hdr = (vec3(1.0, 0.99, 1.0) * (core * 28000.0)
-            + vec3(0.46, 0.76, 1.0) * (inner_halo * 4200.0)
-            + vec3(0.30, 0.44, 1.0) * (outer_bloom * 950.0)) * intensity;
+            + vec3(0.40, 0.78, 1.0) * (inner_halo * 8500.0)
+            + vec3(0.38, 0.42, 1.0) * (outer_bloom * 2800.0)) * intensity;
         let react = clamp(core + inner_halo * 0.55 + outer_bloom * 0.35, 0.0, 1.0) * intensity;
         return Output(vec4(hdr * scene_storage_scale(), cover), vec4(0.0), vec4(react, 0.0, 0.0, react));
     }
@@ -683,23 +753,9 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
         return Output(vec4(colour * cover, cover), vec4(0.0), vec4(cover, 0.0, 0.0, cover));
     }
 
-    // Saltating sand & dust wisps with domain-warped scrolling turbulence & soft depth feathering.
+    // Saltating sand & dust wisps with wind-torn filament silhouette & soft depth feathering.
     if mode < -3.5 {
-        let lx = drop.local.x;
-        let ly = drop.local.y;
-        let end_taper = max(1.0 - lx * lx, 0.0);
-        let soft = exp(-(lx * lx * 1.75 + ly * ly * 2.4))
-            * end_taper
-            * (1.0 - smoothstep(0.45, 1.0, abs(ly)));
-        let wisp_n = rain_noise(
-            drop.world.xz * 1.15 - falls.air.xy * 0.22
-                + vec2(drop.world.y * 1.4, f32(drop.seed & 63u) * 0.37),
-        );
-        let wisp_detail = rain_noise(
-            drop.world.xz * 2.9 - falls.air.xy * 0.38
-                + vec2(wisp_n * 1.35 + f32((drop.seed >> 6u) & 63u) * 0.29, -drop.world.y * 1.8),
-        );
-        var cover = soft * smoothstep(0.20, 0.86, 0.56 * wisp_n + 0.44 * wisp_detail) * drop.shows.x;
+        var cover = wind_wisp(drop.local, drop.world, drop.seed, 0.24, 0.84) * drop.shows.x;
         if cover < 0.004 { discard; }
         cover *= soft_particle_fade(drop.clip, drop.world, deep, 0.45);
         if cover < 0.004 { discard; }
@@ -713,20 +769,7 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>) -> vec4<f32> {
     if mode < -2.5 {
         var cover: f32;
         if mode < -3.15 {
-            let lx = drop.local.x;
-            let ly = drop.local.y;
-            let soft = exp(-(lx * lx * 1.75 + ly * ly * 2.4))
-                * max(1.0 - lx * lx, 0.0)
-                * (1.0 - smoothstep(0.45, 1.0, abs(ly)));
-            let wisp_n = rain_noise(
-                drop.world.xz * 1.15 - falls.air.xy * 0.22
-                    + vec2(drop.world.y * 1.4, f32(drop.seed & 63u) * 0.37),
-            );
-            let wisp_detail = rain_noise(
-                drop.world.xz * 2.9 - falls.air.xy * 0.38
-                    + vec2(wisp_n * 1.35 + f32((drop.seed >> 6u) & 63u) * 0.29, -drop.world.y * 1.8),
-            );
-            cover = soft * smoothstep(0.18, 0.84, 0.56 * wisp_n + 0.44 * wisp_detail) * drop.shows.x;
+            cover = wind_wisp(drop.local, drop.world, drop.seed, 0.22, 0.82) * drop.shows.x;
         } else {
             let r2 = dot(drop.local, drop.local);
             let flake = exp(-r2 * 2.6) * (1.0 - smoothstep(0.55, 1.0, r2));

@@ -157,11 +157,11 @@ impl OpenSky {
         let mut config = self.config();
         match detail {
             0 => {
-                config.weather = WeatherProfile {
-                    size: 64,
-                    texels: vec![320.0, 960.0, 2400.0, 6400.0],
-                    maximum_age: 8.0,
-                };
+                // Keep `weather.size = 128` because `WeatherMap` sizes `puff_sources` from
+                // `size^2 * 128`: shrinking `size` while keeping the 409.6 km level-3 span
+                // overflows `puff_sources` on heaped/banked weather (e.g. mist and dust storms).
+                // Relax `maximum_age` instead so steady-state updates stay cheap.
+                config.weather.maximum_age = 12.0;
                 config.volume = WeatherVolumeProfile {
                     size: 128,
                     coarse: [
@@ -177,25 +177,23 @@ impl OpenSky {
                     ..WeatherVolumeProfile::default()
                 };
                 config.sun = SunProfile {
-                    size: 48,
-                    levels: [(200.0, 48, 3.5), (600.0, 56, 7.0), (2400.0, 56, 12.0)].map(
+                    size: 32,
+                    levels: [(300.0, 24, 6.0), (900.0, 28, 12.0), (3600.0, 28, 20.0)].map(
                         |(texel, slices, maximum_age)| SunLevel {
                             texel,
                             slices,
                             maximum_age,
                         },
                     ),
-                    ground_size: 512,
+                    ground_size: 256,
                     lowest_elevation: 2.0_f64.to_radians(),
                     border_fraction: 0.1,
                 };
             }
             1 => {
-                config.weather = WeatherProfile {
-                    size: 96,
-                    texels: vec![216.0, 640.0, 1600.0, 4280.0],
-                    maximum_age: 6.0,
-                };
+                // Keep `weather.size = 128` for the full 409.6 km heaped-plume buffer budget;
+                // relax `maximum_age` to lower steady-state update cadence on Medium.
+                config.weather.maximum_age = 6.0;
                 config.volume = WeatherVolumeProfile {
                     size: 160,
                     coarse: [
@@ -248,14 +246,15 @@ impl OpenSky {
     }
 
     /// The clouds of this sky tuned for a quality tier: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra.
-    /// Lower tiers scale cloud volume, weather map, Sun-path, and ground-field resolutions alongside
-    /// march steps and local-light cache fill while keeping `refresh_stride = 2` for first-frame parity.
+    /// Lower tiers scale cloud volume, Sun-path, and ground-field resolutions alongside march
+    /// steps, step doubling, refresh stride, and weather-map cadence while preserving the full
+    /// `weather.size = 128` puff-source budget for heaped/banked weather.
     /// # Errors
     /// Refuses a seed or a height that the cloud model does not take.
     pub fn shade_with_detail(self, detail: u8) -> Result<Shade, Error> {
         // `LOCAL_LIGHT_FILL` enforces a minimum fill of 32 per frame (`32..=1024`), so Low uses 32.
         let (step, refresh_stride, steps_to_double, light_fill) = match detail {
-            0 => (84.0, 2, 4, 32),
+            0 => (116.0, 2, 2, 32),
             1 => (60.0, 2, 6, 36),
             2 => (44.0, 2, STEPS_TO_DOUBLE, LIGHT_FILL),
             _ => (34.0, 2, 12, 96),
@@ -409,6 +408,82 @@ mod tests {
                 assert!(cfg.sun.size < baseline.sun.size);
                 assert!(cfg.volume.size < baseline.volume.size);
                 assert!(cfg.sun.ground_size < baseline.sun.ground_size);
+            }
+        }
+    }
+
+    #[test]
+    fn every_weather_detail_tier_fits_heaped_plume_sources_on_full_reset() {
+        use crate::{
+            RowStamp,
+            weather_volume::{CellShapes, geometry},
+        };
+        use thrum_cloud_model::{Field, HeapedForm, Parameters};
+
+        let sky = OpenSky::default();
+        // Representative heaped/banked weather regimes including dust storm (0.72, 0.38),
+        // mist (0.18, 0.52), fair heaps (0.42, 1.0), and dense banks (0.95, 0.667).
+        let regimes = [
+            ("dust_storm", 0.72, 0.38),
+            ("misty", 0.18, 0.52),
+            ("fair_heaps", 0.42, 1.0),
+            ("dense_banks", 0.95, 0.667),
+            ("full_heaps", 1.0, 1.0),
+        ];
+
+        for detail in 0..=3 {
+            let cfg = sky.config_for_detail(detail);
+            let field = Field::new(cfg.seed, cfg.model, cfg.types.clone())
+                .expect("valid cloud field")
+                .with_heaped_form(HeapedForm::Plumes);
+            // Match `WeatherMap::new_with_heaped_form`'s puff-source buffer sizing formula.
+            let source_bytes =
+                (u64::from(cfg.weather.size).pow(2) * 128).clamp(512 * 1024, 8 * 1024 * 1024);
+            let capacity = usize::try_from(source_bytes / size_of::<geometry::Word>() as u64)
+                .expect("bounded word capacity");
+            let texel = *cfg.weather.texels.last().expect("level 3 texel");
+            let span = texel * f64::from(cfg.weather.size);
+            let bin_width = texel * (cfg.model.pitch / (12.0 * texel)).ceil().max(1.0);
+            let mut shapes = CellShapes::default();
+            let mut words = Vec::new();
+
+            for (label, coverage, kind) in regimes {
+                words.clear();
+                let stamp = RowStamp {
+                    tick: 0,
+                    time: 0.0,
+                    parameters: Parameters {
+                        coverage,
+                        kind,
+                        wind: [18.0, 4.0],
+                        time_scale: 1.0,
+                        tower: None,
+                    },
+                    procedural_share: 1.0,
+                };
+                geometry::append(
+                    &mut words,
+                    capacity,
+                    &field,
+                    &mut shapes,
+                    &geometry::Region {
+                        pitch: cfg.model.pitch,
+                        spacing: texel,
+                        size: [cfg.weather.size, cfg.weather.size],
+                        origin: [-0.5 * span, -0.5 * span],
+                        bin_width,
+                        sampled_centres: false,
+                        height_origin: 0.0,
+                        apron: 0.0,
+                    },
+                    stamp,
+                )
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "tier {detail} {label} overflowed level-3 puff_sources (size={}, capacity={capacity}): {err}",
+                        cfg.weather.size
+                    )
+                });
             }
         }
     }

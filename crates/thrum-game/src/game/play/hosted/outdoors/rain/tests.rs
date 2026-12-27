@@ -106,6 +106,22 @@ fn the_shader_reads_the_record_as_it_is_written() {
         !veil_fn.contains("late_sunlight("),
         "fog shafts should hoist sun_irradiance/late_cloud outside the slice loop and call late_point_seen per slice"
     );
+    assert!(
+        !veil_fn.contains("0.75487766"),
+        "veil() must use isotropic rain_random dithering rather than diagonal linear R2"
+    );
+    let shafts_loop = veil_fn
+        .split_once("if shafts_possible")
+        .expect("sunlit shafts branch")
+        .1
+        .split_once("// B. Wind-driven dust")
+        .expect("dust section after shafts")
+        .0;
+    assert_eq!(
+        shafts_loop.matches("late_point_seen(").count(),
+        1,
+        "3-slice tent filter must stay lagged by one slice with exactly one shadow fetch per slice"
+    );
 }
 
 #[test]
