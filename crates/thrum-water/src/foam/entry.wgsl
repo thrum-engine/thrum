@@ -1,6 +1,6 @@
 // The same pressure path feeds both contact renderers. Emit two sides
 // along the path and parameterize the ejected film by its flight time.
-fn swept_impact(parcel:SprayParcel,path:vec4f,lane:u32,vertex:u32,age:f32,life:f32,empty:SprayVertex)->SprayVertex{
+fn swept_impact(parcel:SprayParcel,path:vec4f,lane:u32,vertex:u32,age:f32,empty:SprayVertex)->SprayVertex{
     let r=parcel.drift_cover_seed.x;
     let run=length(path.xy);
     let tangent=path.xy/run;
@@ -12,52 +12,53 @@ fn swept_impact(parcel:SprayParcel,path:vec4f,lane:u32,vertex:u32,age:f32,life:f
     let scale=inverseSqrt(1.+0.38*run/r);
     let speed=scale*velocity.y;
     let key=fract(parcel.drift_cover_seed.w)+0.29*side;
-    let seed=fract(vec3(0.413,0.784,0.617)*f32(lane)+(key+f32(vertex/6u))*vec3(3.21,6.17,0.46));
-    let corner=array(vec2(0.,0.),vec2(1.,0.),vec2(0.,1.),
-                     vec2(0.,1.),vec2(1.,0.),vec2(1.,1.))[vertex%6u];
-    let bead=vertex>=24u;
-    let within=select(f32(vertex/12u)+corner.x,f32(vertex/6u)-4.+seed.x,bead);
-    let sample=(2.*f32(index)+within)/f32(FAN_COUNT);
+    let quad=vertex/6u;
+    let corner=impact_corner(vertex);
+    let bead=quad<2u;
+    let unit=sqrt(r/9.81);
+    if !bead && age>=path.z+2.17*unit {return empty;}
+    var seed=vec3f(0.);
+    if bead {seed=impact_seed(lane,quad,key);}
+    let sample=(f32(index)+select(corner.x,seed.x,bead))/f32(FAN_COUNT/2u);
     let s=sample*select(min(1.,age/path.z),1.,bead);
     let elapsed=max(0.,age-s*path.z);
     let along=s*run/r;
-    let turn=along+key*41.;
-    let peaks=sin(3.7*turn)+0.63*cos(7.5*turn)+0.36*sin(13.71*turn);
+    let turn=along*inverseSqrt(1.+0.018*run*run/(r*r))+key*29.;
+    let peaks=sin(3.1*turn)+0.63*cos(4.5*turn)+0.36*sin(6.41*turn);
     let peak=clamp(path.w,0.18,0.82);
     let shape=smoothstep(0.,peak,s)*(1.-smoothstep(peak,1.,s));
-    let strength=0.36+0.64*sqrt(shape);
-    let lift=speed*strength*(0.89+0.116*peaks);
+    let strength=0.46+0.54*sqrt(shape);
+    let lift=speed*strength*(0.88+0.087*peaks);
     let origin=parcel.origin_time.xz+s*path.xy;
-    let lateral=speed*(0.48+0.049*peaks);
+    let lateral=speed*(0.56+0.075*peaks+0.132*sin(3.21*turn+side));
     // The thin front, which is expelled last, still carries the
     // motion of the body. The broad region behind it comes up later.
-    let lead=smoothstep(0.65,1.,s);
-    let forward=scale*velocity.xz + tangent*(lead*min(0.44*run/path.z,0.62*velocity.y));
+    let lead=smoothstep(0.59,1.,s);
+    let forward=scale*velocity.xz+tangent*(lead*min(0.32*run/path.z,0.434*velocity.y)+0.057*speed*peaks);
+    let h=impact_station(quad,corner.y);
+    let start=select(elapsed,unit*(0.16+0.59*seed.y)*min(1.,lift/sqrt(9.81*r)),bead);
+    if bead && elapsed<=start {return empty;}
+    let t=h*start;
+    let time=start/unit;
+    let root=r*(0.38+0.47*(1.-exp(-start*speed/r)));
+    let curve=0.42+0.58*h+0.38*sin(3.141593*h)*cos(1.7*time+0.4*peaks);
+    let curl=min(0.29*r,0.26*lift*t)*smoothstep(0.61,1.,h)*(0.93+0.27*peaks);
+    let offset=origin+across*(root*(1.-0.18*h)+lateral*t*curve+curl)+forward*t;
+    let height=t*(lift*(1.+0.13*(1.-h))-4.905*t)-r*0.17*(1.-h)-0.63*curl;
+    let world=impact_anchor(vec3(offset.x,parcel.origin_time.y+height,offset.y),h,r);
     if bead {
-        if elapsed<=0. {return empty;}
-        let start=origin+across*r*(0.51+0.21*seed.z);
-        let flight=lift*(1.12+0.53*seed.y);
-        let tag=128.+clamp(round(flight*4.),1.,40.)+seed.x;
-        let density=0.86*strength*smoothstep(0.38,1.35,speed);
-        let drift=forward+across*lateral*(0.8+0.53*seed.z);
-        let fan=SprayParcel(vec4(start.x,parcel.origin_time.y,start.y,0.),vec4(drift,density,tag));
-        // Two drops per sector, sharing 0.8% of the displaced volume.
-        let radius=min(0.006,r*pow(0.008/(4.*f32(FAN_COUNT)),1./3.));
-        return spray_fan(fan,vertex,elapsed,min(life-s*path.z,2.*flight/9.81),empty,radius);
+        let flight=elapsed-start;
+        if height<=0. {return empty;}
+        let up=lift*(1.09+0.32*seed.x)-9.81*start;
+        let drift=forward+across*lateral*(0.68+0.65*seed.z);
+        let density=strength*smoothstep(0.38,1.35,speed)*smoothstep(0.,0.007,flight);
+        // Two drops per sector, sharing at most 0.8% of the displaced volume.
+        let radius=min(0.006,r*pow(0.008/(4.*f32(FAN_COUNT)),1./3.))*(0.43+0.57*seed.z);
+        return impact_bead(world,vec3f(drift.x,up,drift.y),parcel.origin_time.y,flight,radius,density,seed.y,vertex,empty);
     }
-    let h=(f32((vertex/6u)%2u)+corner.y)*0.5;
-    let t=h*elapsed;
-    let time=elapsed*sqrt(9.81/r);
-    // The thin leading lip turns out as the thicker root follows
-    // the expanding contact. It returns under gravity and tears away.
-    let root=r*(0.38+0.47*(1.-exp(-elapsed*speed/r)));
-    let curve=0.56+0.44*h+0.44*sin(3.141593*h)*cos(1.7*time+0.4*peaks);
-    let offset=origin+across*(root*(1.-0.18*h)+lateral*t*curve)+forward*t;
-    let height=t*(lift*(1.+0.10*h)-4.905*t)-r*0.17*(1.-h);
-    let world=vec3(offset.x,parcel.origin_time.y+height,offset.y);
     let clip=view.view_proj*vec4(world,1.);
     let exposed=smoothstep(0.,0.17*r,elapsed*(lift-4.905*elapsed));
     let strength0=exposed*smoothstep(0.28,1.8,speed)*smoothstep(0.0027,0.0136,r);
-    let strength1=strength0*(1.-smoothstep(0.49,1.96,time))*sqrt(strength);
+    let strength1=strength0*(1.-smoothstep(0.62,2.17,time))*(0.41+0.59*sqrt(strength));
     return SprayVertex(clip,vec2(along,h),strength1,world,10.+fract(key));
 }

@@ -3,6 +3,7 @@
 mod crossing;
 mod entry;
 mod gpu;
+mod outline;
 mod regions;
 mod returning;
 mod static_dent;
@@ -118,7 +119,8 @@ pub enum Collision {
 pub(crate) struct SprayPath {
     pub place: [f64; 2],
     pub remaining: Option<f32>,
-    // Travel XZ, elapsed seconds, normalized time of the centre of pressure.
+    // Positive z: travel XZ, elapsed seconds, normalized pressure time.
+    // Negative z: horizontal half-axis, minus half-width, corner support.
     pub travel: [f32; 4],
 }
 

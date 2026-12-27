@@ -272,6 +272,14 @@ free-heave approximation below acts through the mass centre. The changing pose c
 every face and the lever arm of each force. Large hulls spanning different waves need several local
 samples and `WaterLoad::add_face`.
 
+On first contact, `load_with_waterline` can also return the segments where that same plane cuts
+the shell. Give them and the load at the start of the step to `Mailbox::post_hull_entry`. The impulse
+stays at the centre of pressure. The splash starts at the wet outline. To fit the existing travel
+data, bound the cut in axes along its longest segment and trim its corners at the furthest diagonal
+in those coordinates. This represents a rectangular section exactly. It can span gaps in a concave
+or divided section. An empty cut uses the radial estimate. Half the lost work feeds the splash.
+Use `post_displacement` for subsequent wet steps.
+
 For a small free object with fixed attitude, `TranslatingSolid` joins those steps. Supply a closed shell in
 world axes relative to its centre or use `ellipsoid` with three half-axes. Advance it against a local `Surface`
 at the tick endpoint and an optional horizontal bed. The bed cuts the pressure history short on a shallow
@@ -424,6 +432,12 @@ keeps only the latest 16 wet strikes. One uniform records their positions, ages,
 `foam/impact_launch.wgsl` derives the crown radius and speed from the energy and momentum delivered to the water.
 Enabling transported foam selects the full path and leaves the small bank unallocated.
 
+- Each impact has 64 sectors with six quads each. Four rows follow the foot, curved wall and
+  overturned lip (`foam/crown.wgsl`). The foot follows the local wave. With an air pocket the wall
+  narrows under the rim, then folds into the cavity. Three rows become available to the returning
+  jet. These curves approximate the sheet shape and breakup. They do not solve the flow of air.
+  Two drops per sector leave from the moving lip. Estimate drag at launch and integrate it with
+  gravity and wind. Spread the projected area over the exposure to resolve small fast drops.
 - When the centre of pressure travels more than 1.3 radii during a resolved entry, `foam/entry.wgsl`
   raises a sheet on either side of the track. Fit a straight path between the first and last upward
   loads before grouping them into ticks. Their time centroid sets the position of strongest lift.

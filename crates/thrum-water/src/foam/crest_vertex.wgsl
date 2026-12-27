@@ -77,7 +77,7 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
     if parcel.drift_cover_seed.z == 0.0 { return blank; }
     if impact {
         let travel=foam_stocks.spray[instance-instance%FAN_COUNT].origin_time;
-        return impact_vertex(parcel, travel, instance, vertex, age, life, blank);
+        return impact_vertex(parcel, travel, instance, vertex, age, blank);
     }
-    return spray_fan(parcel, vertex, age, life, blank, 0.);
+    return spray_fan(parcel, vertex, age, life, blank);
 }

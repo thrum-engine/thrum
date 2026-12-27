@@ -136,8 +136,18 @@ impl WaterLoad {
         at: [f64; 2],
         surface: &Surface,
     ) {
+        self.load_face(motion, points, at, surface);
+    }
+
+    fn load_face(
+        &mut self,
+        motion: BodyMotion,
+        points: [Vector; 3],
+        at: [f64; 2],
+        surface: &Surface,
+    ) -> Option<[Corner; 2]> {
         if !surface.wet {
-            return;
+            return None;
         }
         let water = surface.sample;
         let [a, b, c] = points.map(|p| Corner {
@@ -147,12 +157,12 @@ impl WaterLoad {
                 + (p[2] - at[1]) * water.slope[1],
         });
         if a.head <= 0. && b.head <= 0. && c.head <= 0. {
-            return;
+            return None;
         }
         let area = cross(offset(b.arm, a.arm), offset(c.arm, a.arm));
         let twice = dot(area, area).sqrt();
         if !twice.is_normal() {
-            return;
+            return None;
         }
         let normal = area.map(|x| x / twice);
         let relative = offset(motion.velocity, water.velocity);
@@ -161,7 +171,7 @@ impl WaterLoad {
         let wet = [a.head > 0., b.head > 0., c.head > 0.];
         if wet == [true; 3] {
             integrate([a, b, c]);
-            return;
+            return None;
         }
         let [tip, p, q] = if wet[0] == wet[1] {
             [c, a, b]
@@ -178,6 +188,7 @@ impl WaterLoad {
             integrate([l, p, q]);
             integrate([l, q, r]);
         }
+        Some([l, r])
     }
 
     fn triangle(

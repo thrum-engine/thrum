@@ -7,8 +7,8 @@ use thrum_dynamics3d::{
     Body, BodyEntry, BodyShape, BodyStep, ContactEvent, Contacts, FixedLevel, Heightfield,
     LevelInput, Mass, PieceBuilder, Settings, Turn, Vector3,
 };
-use thrum_water::interaction::{Collision, Mailbox};
-use thrum_water_model::{Bed, BodyMotion, Impulse, WaterHull, WaterLoad};
+use thrum_water::interaction::Mailbox;
+use thrum_water_model::{Bed, BodyMotion, WaterHull, WaterLoad};
 
 #[cfg(test)]
 mod tests;
@@ -117,6 +117,7 @@ struct Hull {
     mark: [f64; 2],
     load: WaterLoad,
     entering: bool,
+    waterline: Vec<[[f64; 2]; 2]>,
 }
 
 pub(in crate::floating) struct Group {
@@ -176,6 +177,7 @@ impl Group {
                 mark: [-1.; 2],
                 load: WaterLoad::default(),
                 entering: false,
+                waterline: Vec::new(),
             });
             self.bodies.push(entry);
         }
@@ -235,7 +237,13 @@ impl Group {
                 angular: world(b.angular).to_array(),
             };
             let axes = glam::DMat3::from_quat(pose.rotation).to_cols_array_2d();
-            let load = h.shell.load(motion, axes, at, &surface);
+            h.waterline.clear();
+            let load = if h.load.wet_area == 0. {
+                h.shell
+                    .load_with_waterline(motion, axes, at, &surface, |line| h.waterline.push(line))
+            } else {
+                h.shell.load(motion, axes, at, &surface)
+            };
             h.entering = h.load.wet_area == 0. && load.dynamic[1] > 0.;
             h.load = load;
             h.mark[0] = h.mark[1];
@@ -275,21 +283,8 @@ impl Group {
             let radius = h.shell.radius();
             let load = &h.load;
             let id = (1u64 << 63) | (u64::from(h.id) << 1);
-            if h.entering
-                && let Some([x, _, z]) = load.pressure_centre()
-            {
-                water.post_collision(
-                    Impulse {
-                        id,
-                        tick,
-                        place: [x, z],
-                        radius,
-                        vertical: load.dynamic[1] * dt,
-                    },
-                    0.5 * load.dissipation * dt,
-                    0.,
-                    Collision::Oblique([-load.dynamic[0] * dt, -load.dynamic[2] * dt]),
-                );
+            if h.entering {
+                water.post_hull_entry(id, tick, dt, radius, load, &h.waterline);
             } else {
                 for v in load.displacements(dt) {
                     water.post_displacement(id | u64::from(v.volume < 0.), tick, radius, v);

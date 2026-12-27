@@ -23,5 +23,5 @@ fn spray_parameters() -> vec4f { return impact_group.clock_wind; }
     if age < 0.0 || age >= life || launch.z <= 0.01 {return blank;}
     let radius = select(launch.x, load.w, load.w < 0.);
     let burst = SprayParcel(contact.origin_time, vec4f(radius, launch.yz, 192. + max(0.,load.w)));
-    return impact_vertex(burst, strike.travel, instance, vertex, age, life, blank);
+    return impact_vertex(burst, strike.travel, instance, vertex, age, blank);
 }

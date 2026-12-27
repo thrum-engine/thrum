@@ -56,6 +56,7 @@ pub(super) fn source(under: bool, transported: bool) -> String {
     medium.to_owned()
         + &launch
         + include_str!("../foam/cavity.wgsl")
+        + include_str!("../foam/crown.wgsl")
         + include_str!("../foam/entry.wgsl")
         + include_str!("../crest_spray.wgsl")
 }

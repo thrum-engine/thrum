@@ -30,6 +30,45 @@ fn pool() -> Surface {
     }
 }
 
+#[test]
+fn the_waterline_follows_a_rolled_box_cut_by_an_inclined_surface() {
+    let hull = WaterHull::new(shell([0.2, 0.3, 0.12], 0.), 12.).unwrap();
+    let mut surface = pool();
+    let body = BodyMotion {
+        centre: [4.23e5, 0., -210.],
+        velocity: [0.7, -2., 0.],
+        angular: [0., 1.4, -0.25],
+    };
+    let [x, _, z] = body.centre;
+    for angle in [-0.38_f64, 0., 0.21] {
+        let (s, c) = angle.sin_cos();
+        let axes = [[c, s, 0.], [-s, c, 0.], [0., 0., 1.]];
+        for slope in [-0.19, 0., 0.18] {
+            surface.sample.slope[0] = slope;
+            // Substitute y = slope * dx into the equation of the wall.
+            let half = 0.2 / (c + s * slope);
+            let mut perimeter = 0.;
+            let traced = hull.load_with_waterline(body, axes, [x, z], &surface, |[a, b]| {
+                for [u, v] in [a, b] {
+                    let edge = ((u - x).abs() / half).max((v - z).abs() / 0.12);
+                    assert!((edge - 1.).abs() < 1e-8);
+                }
+                perimeter += (b[0] - a[0]).hypot(b[1] - a[1]);
+            });
+            assert!((perimeter - 4. * (half + 0.12)).abs() < 1e-8);
+            let plain = hull.load(body, axes, [x, z], &surface);
+            assert_eq!(traced.force, plain.force);
+            assert_eq!(traced.torque, plain.torque);
+        }
+        for height in [-2., 2., 0.] {
+            let mut water = pool();
+            water.wet = height != 0.;
+            water.sample.height = height;
+            let _ = hull.load_with_waterline(body, axes, [x, z], &water, |_| panic!("no crossing"));
+        }
+    }
+}
+
 // Dimensions and mass from SPHERIC Test 12 (free floating box),
 // https://www.spheric-sph.org/tests/test-12 . This checks the analytic
 // hydrostatic limit, not the measured response to the flap wavemaker.

@@ -73,13 +73,34 @@ impl WaterHull {
         at: [f64; 2],
         surface: &Surface,
     ) -> WaterLoad {
+        self.load_with_waterline(motion, axes, at, surface, |_| {})
+    }
+
+    /// Also visit the wet boundary, one segment per cut triangle. Supply
+    /// the same inputs as [`Self::load`]. Segment endpoints are world x/z
+    /// in metres, in face order. Fully wet and dry faces have no crossing.
+    #[must_use]
+    pub fn load_with_waterline(
+        &self,
+        motion: BodyMotion,
+        axes: [[f64; 3]; 3],
+        at: [f64; 2],
+        surface: &Surface,
+        mut segment: impl FnMut([[f64; 2]; 2]),
+    ) -> WaterLoad {
         let mut load = WaterLoad::default();
         if surface.wet {
             let [u, v, w] = axes;
             for &face in &self.faces {
                 let triangle =
                     face.map(|[x, y, z]| along(along(along(motion.centre, u, x), v, y), w, z));
-                load.add_face(motion, triangle, at, surface);
+                if let Some(line) = load.load_face(motion, triangle, at, surface) {
+                    let [x, _, z] = motion.centre;
+                    let [a, b] = line.map(|p| [x + p.arm[0], z + p.arm[2]]);
+                    if (a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 0. {
+                        segment([a, b]);
+                    }
+                }
             }
             self.heave.react(
                 &mut load,
