@@ -199,10 +199,9 @@ fn jobs_offset() -> u32 {
     return owners_offset() + settings.coarse_jobs.y;
 }
 
-fn fine_record(point: QueryPoint, index: u32) -> u32 {
+fn fine_record(selected: u32) -> u32 {
     let width = u32(surf.coarse.x) + 1u;
-    return jobs_offset() + settings.coarse_jobs.y +
-        (bitcast<u32>(point.surf_stage.w) - 1u) + index * width * width;
+    return jobs_offset() + settings.coarse_jobs.y + selected * width * width;
 }
 
 @compute @workgroup_size(QUERY_WIDTH)
@@ -231,11 +230,14 @@ fn select_fine(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocatio
             break;
         }
     }
-    coarse_lattice[owners_offset() + job.z + index] = vec4(owner, 0u, 0u, 0u);
+    // One dense tile per selected job. Each station still visits its
+    // own cells in cut order, independent of the order of selection.
+    var selected = 0u;
     if owner != 0xffffffffu {
-        let selected = atomicAdd(&selected_count, 1u);
+        selected = atomicAdd(&selected_count, 1u);
         coarse_lattice[jobs_offset() + selected] = vec4(job.x, index, 0u, 0u);
     }
+    coarse_lattice[owners_offset() + job.z + index] = vec4(owner, selected, 0u, 0u);
 }
 
 @compute @workgroup_size(QUERY_WIDTH)
@@ -250,7 +252,7 @@ fn sample_fine(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups)
         let width = u32(sheet.coarse_grid.z);
         let index = job.y;
         let coarse = sheet.coarse_grid.xy + vec2(i32(index % width), i32(index / width));
-        let offset = fine_record(sheet, index);
+        let offset = fine_record(selected);
         for (var i = lane; i < side * side; i += QUERY_WIDTH) {
             let coord = coarse * i32(step) + vec2(i32(i % side), i32(i / side));
             let rest = vec2<f32>(coord) * surf.controls.z;
@@ -280,7 +282,7 @@ fn sample_fine_wide(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgr
         let rest = vec2<f32>(coord) * surf.controls.z;
         let displacement = parallel_displacement(sheet, rest, lane, i < side * side, false);
         if i < side * side && lane % WAVE_LANES == 0u {
-            coarse_lattice[fine_record(sheet, index) + i] = vec4(bitcast<vec3<u32>>(displacement.xyz), 0u);
+            coarse_lattice[fine_record(selected) + i] = vec4(bitcast<vec3<u32>>(displacement.xyz), 0u);
         }
     }
 }
@@ -339,9 +341,9 @@ fn shared_fine_tile(
     var offset = 0u;
     if cached {
         let index = coarse_index(point, coarse);
-        offset = fine_record(point, index);
-        let owner = coarse_lattice[owners_offset() + u32(point.coarse_grid.w) + index].x;
-        if lane == 0u && owner == station {
+        let tile = coarse_lattice[owners_offset() + u32(point.coarse_grid.w) + index];
+        offset = fine_record(tile.y);
+        if lane == 0u && tile.x == station {
             nodes += side * side;
         }
     }

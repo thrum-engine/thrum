@@ -45,6 +45,7 @@ fn float_queries_match_the_breaker_and_swash() {
     let station = float.station(0);
     for (tick, position, wet) in [
         (1_u32, LIP, true),
+        (2, LIP, true),
         (20, [2.5, 0.0], true),
         (98, [2.5, 0.0], false),
         (248, [2.5, 0.0], true),
@@ -52,18 +53,32 @@ fn float_queries_match_the_breaker_and_swash() {
     ] {
         float.position.x = position[0] - station.x;
         float.position.z = position[1] - station.z;
-        let request = float.request(u64::from(tick), STEP);
+        let mut request = float.request(u64::from(tick), STEP);
+        // Repeat the same forecast one tick closer to contact, with
+        // just one station. Both cuts must return the highest of three
+        // surfaces at tick 3, not the trough below the overhang.
+        let use_tick = if tick == 2 {
+            request.points.truncate(1);
+            request.points[0].use_tick = 3;
+            3
+        } else {
+            tick + 2
+        };
         mailbox.post(fixture.endpoint(u64::from(tick)), vec![request]);
         let frame = fixture.frame_without_timings((STEP * tick + STEP / 4).as_secs_f64());
         assert_eq!(frame.tick, u64::from(tick));
-        let use_tick = tick + 2;
         let replies = mailbox.drain(fixture.endpoint(u64::from(use_tick)), STEP);
         assert_eq!(
             replies.len(),
             1,
             "float needs a GPU reply at use tick {use_tick}"
         );
-        assert_eq!(replies[0].points.len(), 6);
+        assert_eq!(replies[0].points.len(), if tick == 2 { 1 } else { 6 });
+        assert_eq!(replies[0].posted, u64::from(tick));
+        assert!(!replies[0].held);
+        if tick == 2 {
+            assert!(replies[0].cut_nodes[1] > 0, "the solo query must evaluate fine cells");
+        }
         for (index, point) in replies[0].points.iter().enumerate() {
             assert_eq!(point.point.use_tick, u64::from(use_tick));
             let column = point.point.position.map(f64::from);
@@ -80,7 +95,7 @@ fn float_queries_match_the_breaker_and_swash() {
             largest_error = largest_error.max(error);
             if index == 0 {
                 assert_eq!(actual.wet, wet, "lip and swash station at tick {use_tick}");
-                if tick == 1 {
+                if tick <= 2 {
                     check_lip(&surf, &plain, &field, column, time, expected.sample.height);
                 }
                 eprintln!(

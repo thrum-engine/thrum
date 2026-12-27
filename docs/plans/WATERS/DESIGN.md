@@ -214,6 +214,9 @@ Floating things ask the GPU, because only the GPU holds the whole surface. The g
 - **It finds the highest sheet over a point.** In surf there can be several. The query cuts the sheet from coarse cells to
   fine ones (`thrum-water-model/src/cut.rs`). Following the crest direction, or iterating to a fixed point, picked the wrong
   sheet. The search margin grows with how much the sheet bends, because a fixed 0.5 m missed overhanging lips.
+  Even one foot can need many fine cells. The GPU evaluates the selected tiles in parallel and shares them among
+  stations on the same sheet. Bed and throw bounds limit the space reserved for tiles. A cut too large for that
+  space evaluates the same nodes locally (`query/gpu/coarse.rs`, `surf/cut.wgsl`).
 - **Forces may ignore short waves.** `smallest_force_wavelength_m` leaves whole short bands for display only.
 - **A body does not sink into its own dent.** The query adds back the dent of the body that asks, and only for it
   (`interaction/static_dent.rs`).

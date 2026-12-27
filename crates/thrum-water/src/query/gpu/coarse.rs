@@ -187,10 +187,14 @@ impl CoarsePlan {
                 point.surf_stage[2] = f32::from_bits(evaluated);
             }
             plan.records += nodes + groups;
-            if cut.coarse_cells <= 8 && grid.members.len() >= 2 {
+            // Even a single foot can retain many cells of an overturning
+            // wave. Give their nodes independent workgroups. Only cells
+            // admitted by the bed and throw bounds can become fine jobs.
+            if cut.coarse_cells <= 8 {
+                let candidates = masks.iter().filter(|record| record[3] & 1 != 0).count();
                 fine.push((
                     grid.members,
-                    nodes,
+                    candidates as u64,
                     plan.jobs.len() as u64 * u64::from(GROUP_WIDTH),
                 ));
             }
@@ -203,19 +207,24 @@ impl CoarsePlan {
         }
         let mut fine_offset = 0_u64;
         let per_cell = u64::from((cut.coarse_cells + 1).pow(2));
-        // Reserve at most 16 MiB of dense fine storage per ring slot.
-        // Small station groups and grids beyond that limit cut locally.
+        // Reserve at most 16 MiB for selected tiles per ring slot.
+        // Larger cuts keep the local path.
         let fine_limit = (16 * 1024 * 1024) / 16;
-        for (members, nodes, groups) in fine {
-            let storage = nodes * per_cell;
+        for (members, candidates, groups) in fine {
+            if candidates == 0 {
+                continue;
+            }
+            let storage = candidates * per_cell;
             if plan.records + fine_records + storage > max_records
                 || fine_offset + storage > fine_limit
             {
                 continue;
             }
+            // One nonzero key per sheet. Selection assigns the actual
+            // tile addresses on the device, across all admitted sheets.
+            let key = f32::from_bits(u32::try_from(members[0] + 1).expect("bounded station count"));
             for index in members {
-                points[index].surf_stage[3] =
-                    f32::from_bits(u32::try_from(fine_offset + 1).expect("fine storage offset"));
+                points[index].surf_stage[3] = key;
             }
             plan.fine_groups = u32::try_from(groups / u64::from(GROUP_WIDTH))
                 .expect("bounded fine selection group count");
