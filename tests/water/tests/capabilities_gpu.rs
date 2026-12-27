@@ -207,8 +207,8 @@ fn a_breaking_sea_draws_the_same_shore_with_a_depth_draw_first() {
     use water_scene::clouds::passage::Passage;
 
     let Some(gpu) = thrum_test_support::gpu("breaking sea recipes", Some(wgpu::Backend::Metal)) else { return };
-    // Hold reconstruction fixed. Only the Apple tile recipe should
-    // submit the extra depth draw for each range on this shore.
+    // A small target keeps the portable single draw as a reference.
+    // Hold reconstruction fixed and compare with depth replay.
     let take = "squall.at500.walk"
         .parse::<Passage>()
         .expect("coastal walk");
@@ -254,5 +254,20 @@ fn a_breaking_sea_draws_the_same_shore_with_a_depth_draw_first() {
             "shore changed by {sum} levels across channels, {large} by at least 16"
         );
     }
+    // With a larger view, the stored-target recipe on integrated
+    // Metal can also spare the shading of occluded waves.
+    let scene = take.build(true).expect("coast");
+    let integrated = caps.adapter().device_type == wgpu::DeviceType::IntegratedGpu;
+    let mut large = Fixture::prepare(
+        (device, queue, caps.with_recipe_override("portable").expect("stored targets")),
+        [960, 540],
+        scene.game.with_temporal_sampling(false),
+        scene.report,
+    );
+    large.frame_without_timings(0.);
+    let report = large.report.lock().expect("submitted sea");
+    let colour = report.drawn_surface_indices.expect("shaded indices");
+    assert!(colour > 0);
+    assert_eq!(report.drawn_depth_indices, Some(if integrated { colour } else { 0 }));
 }
 }

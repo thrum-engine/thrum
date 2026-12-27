@@ -1582,9 +1582,16 @@ fn surface_pipelines(
         .iter()
         .any(|entry| entry.binding == optics::mirror::FIRST_BINDING);
     let pattern = entries.iter().any(|e| e.binding == 12);
-    // The sea measurements cover a mapped, cached, breaking surface
-    // with an optical gather. Other topologies keep one draw.
-    let depth_first = surface.recipe == thrum_render::capabilities::Recipe::AppleTile
+    // The depth replay also pays for its second geometry draw with
+    // stored targets on integrated Metal. The measured range starts
+    // at 960 x 540. Decide once at preparation, never on a scale change.
+    let large_metal = surface.adapter.backend == wgpu::Backend::Metal
+        && surface.adapter.device_type == wgpu::DeviceType::IntegratedGpu
+        && surface
+            .render_capacity
+            .is_some_and(|[w, h]| w.saturating_mul(h) >= 960 * 540);
+    let depth_first = (surface.recipe == thrum_render::capabilities::Recipe::AppleTile
+        || large_metal)
         && map.is_some_and(|m| m.sea_only() && !m.has_rivers())
         && cache.is_some()
         && surface_gather.is_some()

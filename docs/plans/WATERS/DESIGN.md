@@ -170,6 +170,12 @@ pixel's footprint, because fading by its long side leaves a smooth belt across t
 
 **Water writes depth, motion and reactive coverage.** Crossing the lens rejects history only for the pixels that changed.
 
+**A breaking sea can hide much of its own surface.** On the Apple tile recipe and on integrated Metal with
+stored targets prepared for at least 960 × 540 pixels, replay each index range for opaque depth before shading it.
+Both draws use invariant vertex positions. The depth draw skips uncertain coverage near a hull or a shallow bed.
+Keep range order for translucent edges. This applies to a cached, mapped sea with a breaker and optical gather.
+Mixed shore grids, rivers and falls keep a single draw. `drawn_depth_indices` reports the extra work.
+
 **Waves must not fold.** Total horizontal squeeze stays below 0.9 (`LONG_WAVE_CONTRACTION_LIMIT` in `thrum-sea`), and
 preparation refuses more. Overturning is the breaker section's job.
 
