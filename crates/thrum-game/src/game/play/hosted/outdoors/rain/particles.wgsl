@@ -88,6 +88,46 @@ fn hg_phase(cos_theta: f32, g: f32) -> f32 {
     return (1.0 - g2) / (4.0 * HALF_TURN * pow(denom, 1.5));
 }
 
+// Open-sky ambient day-vs-night key (`0.0` at deep night, `1.0` at twilight/day).
+// Sampling `late_ambient` well above all probe cascades returns the unoccluded horizontal sky
+// irradiance in physical RGB lux even when the camera is indoors, with zero probe atlas fetches.
+fn sky_day_share() -> f32 {
+    let sky_up = late_ambient(
+        view.camera_xyz_time.xyz + vec3(0.0, 10000.0, 0.0),
+        vec3(0.0, 1.0, 0.0),
+        1.0,
+    );
+    let sky_lux = dot(sky_up, vec3(0.2126, 0.7152, 0.0722));
+    return smoothstep(2.0, 600.0, sky_lux);
+}
+
+// Warm Mie forward-scattering golden rim highlight for rain streaks, drips, and splashes caught in
+// direct sunlight breaking through storm clouds (fragment-stage safe: reads `late_cloud` and
+// `late_point_seen`).
+fn sunshower_rain_rim(at: vec3<f32>) -> vec3<f32> {
+    let rain_w = falls.goes.w;
+    if rain_w <= 0.002 || rain_w >= 0.85 || light.direction_to_light.y <= 0.04 {
+        return vec3(0.0);
+    }
+    let cloud_sun = late_cloud(at);
+    if cloud_sun <= 0.15 {
+        return vec3(0.0);
+    }
+    let sun_open = smoothstep(0.15, 0.45, cloud_sun)
+        * smoothstep(0.04, 0.10, light.direction_to_light.y)
+        * (1.0 - smoothstep(0.55, 0.85, rain_w));
+    let from_eye = normalize(at - view.camera_xyz_time.xyz);
+    let cos_sun = dot(from_eye, light.direction_to_light.xyz);
+    let rain_atten = 1.0 - 0.65 * smoothstep(0.35, 0.95, rain_w);
+    let direct_lift = max(rain_atten - (1.0 - 0.85 * rain_w), 0.0)
+        * (0.06 + 0.5 * pow(max(cos_sun, 0.0), 6.0));
+    let mie = min(4.0 * HALF_TURN * hg_phase(cos_sun, 0.65), 4.5);
+    let rim = (0.08 + 0.36 * mie) * rain_atten;
+    let seen = late_point_seen(at);
+    return light.irradiance.rgb * (seen * cloud_sun * sun_open)
+        * (vec3(direct_lift) + vec3(1.16, 0.95, 0.70) * rim) / HALF_TURN;
+}
+
 fn sky_light(at: vec3<f32>) -> vec3<f32> {
     let from_eye = normalize(at - view.camera_xyz_time.xyz);
     let sky = 0.62 * late_ambient(at, vec3(0.0, 1.0, 0.0), 1.0)
@@ -134,8 +174,12 @@ fn sky_light(at: vec3<f32>) -> vec3<f32> {
     // Warm sunlit ochre lift during dust storms; crisp cool winter-white tint for snow/spindrift.
     let dust_warm = mix(vec3(1.0), vec3(1.02, 1.12, 1.22), dust_drive);
     let snow_cool = mix(vec3(1.0), vec3(0.90, 0.94, 1.0), snow_drive);
-    // Lightning flashes illuminate falling raindrops, snowflakes, and curtains immediately.
-    let flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 2200.0);
+    // Lightning flashes illuminate falling raindrops, snowflakes, and curtains immediately,
+    // scaled by the open-sky key so nocturnal rain sparkles electric cyan-blue instead of white.
+    var flash = vec3(0.0);
+    if falls.bolt.w > 0.001 {
+        flash = vec3(0.75, 0.88, 1.08) * (falls.bolt.w * 2200.0 * mix(0.012, 1.0, sky_day_share()));
+    }
     return ((sky_base + through) * dust_warm * snow_cool + flash) / HALF_TURN;
 }
 
