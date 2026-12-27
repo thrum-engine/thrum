@@ -23,7 +23,3 @@
         }
     }
     if row.owned { river_visit(vec2<u32>(input.clip.xy),work,transformed); }
-    // The refined hit has moved off the original raster triangle.
-    let shaded = shade_water(surface, row, true, false);
-    return RiverOutput(shaded.colour, shaded.motion, shaded.reactive, depth);
-}

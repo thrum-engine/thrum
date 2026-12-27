@@ -136,7 +136,7 @@ pub(crate) fn declare(buffer: &wgpu::Buffer, graph: &mut EffectGraph) -> EffectA
     }
 }
 
-pub(crate) fn source(suffix: &mut String, flow: bool, measure: bool) {
+pub(crate) fn source(suffix: &mut String, flow: bool, falls: bool, measure: bool) {
     use std::fmt::Write;
     suffix.push_str("struct RiverTrial { steps:u32, probes:u32, reused:u32, reason:u32, play:bool, chop:bool, crossing:bool, }\n");
     if measure {
@@ -149,6 +149,14 @@ pub(crate) fn source(suffix: &mut String, flow: bool, measure: bool) {
         suffix.push_str(include_str!("map_gpu/flow_depth_guard.wgsl"));
     }
     suffix.push_str(include_str!("map_gpu/river_depth_refine.wgsl"));
+    // Keep the specialization out of the other river shaders. Even a
+    // dead branch changed pixels along distant banks on Metal.
+    suffix.push_str(if falls {
+        include_str!("map_gpu/river_depth_fall.wgsl")
+    } else {
+        "    if river_hidden(input.world, gather_depth(vec2<u32>(input.clip.xy)), wave_limit) { discard; }\n"
+    });
+    suffix.push_str(include_str!("map_gpu/river_depth_project.wgsl"));
     suffix.push_str(if flow {
         include_str!("map_gpu/flow_depth_steps.wgsl")
     } else {
@@ -161,6 +169,13 @@ pub(crate) fn source(suffix: &mut String, flow: bool, measure: bool) {
         include_str!("map_gpu/river_depth_exit.wgsl")
     });
     suffix.push_str(include_str!("map_gpu/river_depth_bracket.wgsl"));
+    if falls {
+        // Keep a tolerance for rounding at a rock or the solid waterfall.
+        suffix.push_str(
+            "    if opaque > 0.0 && distance(surface.world, view.camera_xyz_time.xyz) > opaque * 1.0005 + 0.01 { discard; }\n",
+        );
+    }
+    suffix.push_str(include_str!("map_gpu/river_depth_finish.wgsl"));
 }
 
 #[cfg(test)]

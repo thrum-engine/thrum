@@ -17,13 +17,15 @@ fn validate(source: &str) {
 fn registered_and_plain_intersections_validate_with_and_without_observation() {
     for flow in [false, true] {
         for measure in [false, true] {
-            let mut source = concat!(
-                include_str!("inputs.wgsl"),
-                include_str!("../map_gpu/river_surface_depth.wgsl")
-            )
-            .to_owned();
-            super::source(&mut source, flow, measure);
-            validate(&source);
+            for falls in [false, true] {
+                let mut source = concat!(
+                    include_str!("inputs.wgsl"),
+                    include_str!("../map_gpu/river_surface_depth.wgsl")
+                )
+                .to_owned();
+                super::source(&mut source, flow, falls, measure);
+                validate(&source);
+            }
         }
     }
 }

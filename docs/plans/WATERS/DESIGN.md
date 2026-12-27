@@ -179,7 +179,8 @@ stops a tenth of a pixel from the place, whatever the lens, because nobody sees 
 Near the camera both views correct vertex heights before clipping. Shallow triangles keep enough clearance
 to cover the bed, but a refined trough uses the same limited wind and flow gains as the query.
 A pass that writes its own depth is tested against the scene only after it is shaded, so the shader leaves out water behind
-the ground itself.
+the ground itself. In a waterfall view the opaque ledge can hide water above the camera too. The river tests the
+height difference along the ray before refinement and the distance to the chosen hit before lighting.
 
 **The wet film looks for the shore first.** It is a pass over the whole picture for a band a few steps wide. `film_reaches`
 in `foam/film.wgsl` answers most pixels from the texels of the bed, with the same level and swash as the lookup it saves. A
@@ -326,14 +327,17 @@ available to the pixel. It leaves skylight and the shadowed bed alone.
 **A fall** follows the path the river file stores from each piece of the lip (`thrum-water-model/src/fall.rs`). Thickness is
 discharge per metre of lip divided by speed. Coverage breaks up locally below the profile's tear thickness. The patterns
 travel by time since departure, stretching as the water accelerates. The pool's current level sets the foot of the fall.
-Only the unsteady part of the push makes waves. Plunge power is spread over the receiving cells before the air and film
+Only the unsteady part of the push makes waves. The sheet and the pool use the same eight travelling waves, evaluated
+at the time that water left the lip. Plunge power is spread over the receiving cells before the air and film
 shares are converted to their separate stocks. The surface groups the film and submerged bubbles into moving patches.
 The bubbles change the light transmitted by the water. Reflection still follows the local wave normal.
 
 A game can give `Water::set_fall_obstacles` the triangles of static ledges in world metres. A tree built once answers
 sweeps of the stored flight at 13 stations across each segment. At a hit the stream loses normal momentum, runs along the
 surface and falls under gravity to the next contact. The impact on the pool uses the remaining head and downward momentum
-averaged across the lip. A stream still trapped after 128 steps adds nothing to the pool. This approximation does not store a
+integrated over up to three parts of each segment. The width of each part and the normal momentum flux set its footprint.
+When player impacts and returning jets need room, one integral covers each segment. A stream still trapped after 128
+steps adds nothing to the pool. This approximation does not store a
 pool on the shelf or erode the rock. Use `FallContacts::wet_points` with the same map to wet the rock, then let the game's
 surface film dry on fixed ticks.
 
@@ -341,10 +345,12 @@ The mesh changes when the gauge, receiving level or path spacing changes. A shee
 35 along it. Two sweeps across each free vertex limit the folds near rock, even when the centre of the stream clears it.
 Separate paths open a gap. As the sheet thins it transfers coverage to falling drops. The first flight ends at
 the swept contact or pool. The four longest flights after contact on each path also shed parcels, sized by the flight's
-discharge and duration. At the rock, overlapping footprints shade the visible solid at its actual depth. Each strike has
+discharge per release. The release clock stays fixed as the river rises. Longer flights transfer volume to alternate
+releases before doubling the interval. Five local planes limit sideways spray near rock. At the rock, overlapping
+footprints shade the visible solid at its actual depth. Each strike has
 its own normal speed for spray and its own time for the bubbles draining from the film. The contact step count bounds the
 footprints. Including spray, the capacity per segment is 3,108 records of 80 bytes in free fall and 7,212 with obstacles.
-A steady fall uploads 32 bytes for time, wind and solar radius each frame. Depth and colour use the same departures.
+A steady fall uploads 128 bytes for time, wind, solar radius and wave bands each frame. Depth and colour use the same departures.
 All the spray is drawn without particle readback.
 
 ### Optics

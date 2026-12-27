@@ -1652,6 +1652,7 @@ fn surface_pipelines(
         river_work::source(
             &mut suffix,
             flow.is_some(),
+            falls.is_some() && surface_gather.is_some(),
             entries
                 .iter()
                 .any(|entry| entry.binding == river_work::BINDING),
