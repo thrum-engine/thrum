@@ -161,13 +161,14 @@ boat, a barrel, a cup and rain puddles. At the waterfall keep the original view,
 and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
 retreats. Rise above the edge to see what feeds it. Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
 advances 90 seconds of spill for each second on screen. Two SDK journeys follow ice forming on the lake and the change of
-season. The rain yard speeds up storage only, and the valley accelerates the weather. Watch every journey
+season. The rain yard speeds up storage only. Watch the two impacts from above and beside the surface, then
+follow the walk from the side. The valley accelerates the weather. Watch every journey
 before ranking the five most disruptive defects. Keep the same camera tracks, quality and resolution for
 the next comparison.
 
 #### Water frame budget
 
-Time the same 25 journeys without film or pixel readback. The first path keeps release programs for paired
+Time all the same journeys without film or pixel readback. The first path keeps release programs for paired
 comparisons, the second keeps timings. Use a fresh first path when the code changes. Build before asking
 for the device.
 

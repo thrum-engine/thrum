@@ -133,6 +133,19 @@ def rings(t):
             'rain.stone_sill': int(2.85 <= t < 3.25), 'sun.elevation': 24, 'sun.azimuth': 62}
 
 
+def tread(t):
+    # The yard walk crosses the full pair in 4.4 seconds. Follow from
+    # one side so the heels and the reflections stay in the picture.
+    x, z, eye, pan, tilt = path(t,
+        (0, 3.04, 7.07, 0.94, 78, -8), (2.1, 3.17, 6.54, 0.48, 86, 0),
+        (3.4, 3.76, 6.48, 0.44, 90, 2), (5.9, 5.26, 6.54, 0.52, 94, -4),
+        (6.7, 5.56, 6.65, 0.68, 99, -7), (9, 5.90, 7.15, 1.28, 121, -10))
+    return {'camera.island': 27, 'rain.east': x, 'rain.south': z, 'rain.eye': eye,
+            'camera.pan': pan, 'camera.tilt': tilt, 'sun.elevation': 24, 'sun.azimuth': 62,
+            'rain.rate': 95 if t < 2 else 0, 'rain.time_scale': 600 if t < 2 else 1,
+            'rain.walk': int(2.2 <= t < 6.7)}
+
+
 def run_down(t):
     speed, heading = path(t, (0, 3, 0), (2.5, 12, 0), (5, 12, 42), (6.5, 0, 54))
     return {'craft.speed': speed, 'craft.turn': heading}
@@ -216,6 +229,8 @@ ROUTES = {
     'player.skip': ('water', 'wake=calm&location=lake&stone=1&view=shore',
                     lambda t: {'stone.skip': 2.4 <= t < 2.7}),
     'player.rings': ('water', 'rain=calm', rings),
+    'player.ripples': ('water', 'rain=calm', lambda t: {**rings(t), 'camera.island': 19}),
+    'player.tread': ('water', 'rain=calm', tread),
     'player.hold': ('water', 'dock=boat', lambda _: {}),
     'player.barrel': ('water', 'dock=barrel', lambda _: {}),
     'player.cup': ('water', 'dock=barrel', lambda _: {'dock.cup': True}),

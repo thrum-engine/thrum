@@ -178,6 +178,12 @@ class Review(unittest.TestCase):
                 self.assertEqual(track['edits'][0]['camera.river'], 8)
                 levels = [edit['spring.stage'] for edit in track['edits'] if 'spring.stage' in edit]
                 self.assertEqual((levels[0], max(levels), levels[-1]), (0.25, 1.0, 0.5))
+            if shot['id'] == 'tread':
+                steps = [e['rain.walk'] for e in track['edits'] if 'rain.walk' in e]
+                self.assertEqual(steps, [0, 1, 0])
+            if shot['id'] == 'ripples':
+                self.assertEqual(track['edits'][0]['camera.island'], 19)
+                self.assertTrue(any(e.get('rain.stone_sill') for e in track['edits']))
             if shot['id'] == 'brink':
                 self.assertEqual(track['edits'][0]['camera.river'], 2)
                 walk = [edit['camera.river_walk'] for edit in track['edits'] if 'camera.river_walk' in edit]
