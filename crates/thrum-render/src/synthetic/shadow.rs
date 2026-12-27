@@ -703,6 +703,9 @@ impl ShadowPrepared {
             sample_buffer,
             filter_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("Sun depth gather"),
+                // caster_cell_gaps gathers across the rim and repeats the last texel.
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
                 ..Default::default()
             }),
             maps,

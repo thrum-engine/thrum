@@ -337,6 +337,47 @@ fn distant_sun_penumbra_spans_the_disk_on_the_last_cascade() {
     );
 }
 
+// A gather outside the map must repeat the same texel, and the same receiver plane
+// coordinate, as four individually clamped reads. Include shifted outlines and all four rims.
+fn check_gather_edges(device: &wgpu::Device, queue: &wgpu::Queue) {
+    const PROBE: &str = r"
+@group(2) @binding(6) var<storage,read_write> result: array<f32>;
+@compute @workgroup_size(64)
+fn observe(@builtin(global_invocation_id) id:vec3<u32>) {
+    let edge = array(-7.0,-1.0,0.0,127.0,128.0,254.0,255.0,263.0);
+    let at = vec2(edge[id.x%8u],edge[id.x/8u]);
+    let size = f32(textureDimensions(shadow_maps).x);
+    let receiver = CascadeReceiver((at+1.0)/size, shadows.profile.x, light.direction_to_light.xy,
+        0.0001, 0.00001, 0.1, 0.1, 0.02, 0.1);
+    let phase = vec2(0.25,-0.25);
+    let gaps = caster_cell_gaps(1u,receiver,at,size,phase);
+    var error = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let p = at + vec2(f32(i & 1u),f32(i >> 1u));
+        let texel = vec2<i32>(clamp(p,vec2(0.0),vec2(size-1.0)));
+        let gap = caster_gap(1u,receiver,texel,size,phase);
+        error = max(error,abs(gaps[i]-gap));
+    }
+    result[id.x] = error;
+}
+";
+    let maps = super::observer::constant_depth_maps(device, queue, SIDE, &[0.0, 0.0]);
+    render_planes(device, queue, &maps, 0.12, 0);
+    let mut samples = [0.0; SAMPLE_FLOATS];
+    samples[std::mem::offset_of!(super::ShadowCascades, profile) / 4] = 0.2;
+    let errors = read_visibility(
+        device,
+        queue,
+        &pipeline(device, PROBE),
+        &samples,
+        &maps.create_view(&wgpu::TextureViewDescriptor::default()),
+        [0.31, -0.57, 0.0, 0.0],
+        64,
+        true,
+    );
+    assert!(errors.iter().all(|&error| error < 1e-5), "{errors:?}");
+}
+
 #[test]
 fn finite_sun_shadow_width_tracks_blocker_distance_and_tilted_receivers() {
     let Some((device, queue)) = device(
@@ -345,6 +386,7 @@ fn finite_sun_shadow_width_tracks_blocker_distance_and_tilted_receivers() {
     ) else {
         return;
     };
+    check_gather_edges(&device, &queue);
     pollster::block_on(async {
         let clear_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         assert!(

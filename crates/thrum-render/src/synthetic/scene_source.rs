@@ -576,19 +576,13 @@ pub(super) fn select_mapped_sun(mut source: String, filter: MappedSunFilter) -> 
             | MappedSunFilter::TerrainGather
             | MappedSunFilter::TerrainScalar
     ) {
-        let contact = source
-            .find("// For the minimum footprint")
-            .expect("mapped Sun contact filter");
         if scalar {
+            let contact = source
+                .find("// For the minimum footprint")
+                .expect("mapped Sun contact filter");
             source.insert_str(
                 contact,
                 wgsl!(@bytes "synthetic/forward/wide_mapped_sun_scalar.wgsl"),
-            );
-        } else {
-            let start = source.find("// Depth gather reads").expect("gather filter");
-            source.replace_range(
-                start..contact,
-                wgsl!(@bytes "synthetic/forward/wide_mapped_sun_gather.wgsl"),
             );
         }
         let (helpers, tail) = wgsl!(@bytes "synthetic/forward/wide_mapped_sun.wgsl")
