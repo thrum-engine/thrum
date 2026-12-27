@@ -13,6 +13,8 @@ struct Step {
     depth: f32,
     seconds: f32,
     ticks: f32,
+    // Source mode: 0 direct, 1/2 write/read waterplanes and a single
+    // impulse sum, 3/4 write/read impulse sums by age (no waterplanes).
     forcing: vec4<u32>, // source mode, age mask, trailing window direction (two f32 bits)
 }
 struct Cell { region: u32, low: u32, high: u32, blend: f32, shore_loss: f32 }

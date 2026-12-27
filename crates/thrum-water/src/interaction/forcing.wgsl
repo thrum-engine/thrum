@@ -28,6 +28,18 @@ fn aged_half(projected: vec2f, ticks: f32, travel: f32, omega: f32, dispersion: 
     return 0.5 * vec4f((dispersion / max(omega, 1e-6) * sin(angle)) * p, cos(angle)*p);
 }
 
+// The time response depends on the age of a strike, local depth
+// and local current. It is linear in all impulses at that age.
+fn timed_kick(sum: vec2f, age: f32, travel: f32, omega: f32, dispersion: f32) -> vec4f {
+    return aged_half(sum, age, travel, omega, dispersion)
+        + aged_half(sum, age + 1.0, travel, omega, dispersion);
+}
+
+fn project_kick(index: u32, sum: vec2f, age: f32, travel: f32, omega: f32, dispersion: f32) -> vec4f {
+    if step.forcing.x == 3u { work.projected[u32(age) * AREA + index] = sum; }
+    return timed_kick(sum, age, travel, omega, dispersion);
+}
+
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let index = invocation.x;

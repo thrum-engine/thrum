@@ -455,7 +455,8 @@ impl Interaction {
         );
         // A shared workspace is overwritten on each region load. One
         // complex plane holds the summed impulse, one per age the actual
-        // pressure of a moving waterplane. No per-level multiplication.
+        // pressure of a moving waterplane. With no pressure the same
+        // planes can hold impulses by age, for all depths and currents.
         let forcing_bytes = if mailbox.limits.solves == 1 {
             // The shader's runtime tail must bind at least one complex
             // value and round up to Workspace's vec4 alignment. This
@@ -1062,7 +1063,7 @@ impl Interaction {
                     }
                     let source_first = self.patch_rows.len() as u32;
                     let mut plane_ages = 0u32;
-                    let mut has_impulse = false;
+                    let mut impulse_ages = 0u32;
                     for source in self
                         .candidates
                         .iter()
@@ -1072,7 +1073,7 @@ impl Interaction {
                         if source.patch.spread > 0.0 {
                             plane_ages |= 1 << (last - source.tick);
                         } else {
-                            has_impulse = true;
+                            impulse_ages |= 1 << (last - source.tick);
                         }
                         next.live[level] |= depths != 0 && source.patch.impulse != 0.0;
                         match source.cause {
@@ -1094,10 +1095,13 @@ impl Interaction {
                         }
                     }
                     let mut load = true;
-                    // Aged impulses depend on this depth's dispersion
-                    // and carriage. Only a single tick has a common sum.
-                    let reuse =
-                        (currents > 1 || depths.count_ones() > 1) && !(has_impulse && span > 1);
+                    // With no hull pressure we can use its existing age
+                    // planes for kicks instead. The spatial sums are shared,
+                    // but each solve applies its own depth and current.
+                    let timed = span > 1 && impulse_ages != 0;
+                    let reuse = (currents > 1 || depths.count_ones() > 1)
+                        && (!timed || (plane_ages == 0 && mailbox.limits.bodies > 0));
+                    let ages = if timed { impulse_ages } else { plane_ages };
                     let source_count = self.patch_rows.len() as u32 - source_first;
                     for (index, depth) in DEPTHS[level].iter().copied().enumerate() {
                         if depths & (1 << index) == 0 {
@@ -1127,9 +1131,9 @@ impl Interaction {
                             source_first,
                             source_count,
                             forcing: if level == NEAR {
-                                [0, plane_ages, trail[0], trail[1]]
+                                [0, ages, trail[0], trail[1]]
                             } else {
-                                [0, plane_ages, 0, 0]
+                                [0, ages, 0, 0]
                             },
                             depth_index: index as u32,
                             level: level as u32 | if mailbox.fine { FINE_SPLIT } else { 0 },
@@ -1154,18 +1158,18 @@ impl Interaction {
                                 step.level |= ((currents - 1) as u32) << 8 | (current as u32) << 16;
                             }
                             if source_count > 0 {
-                                if load {
+                                if load || !reuse {
                                     report.source_sums[level] += 1;
                                 } else {
                                     report.source_reuses[level] += 1;
                                 }
                             }
-                            step.forcing[0] = if !reuse {
-                                0
-                            } else if load {
-                                1
-                            } else {
-                                2
+                            step.forcing[0] = match (reuse, timed, load) {
+                                (false, _, _) => 0,
+                                (true, false, true) => 1,
+                                (true, false, false) => 2,
+                                (true, true, true) => 3,
+                                (true, true, false) => 4,
                             };
                             let offset = self.step_bytes.len();
                             self.step_bytes.resize(offset + self.stride, 0);

@@ -58,6 +58,56 @@ fn shoal() -> Map {
     map
 }
 
+#[test]
+fn a_hitch_reuses_only_spatial_sums_across_the_shoal() {
+    // With no hull capacity the small workspace has no spare age
+    // planes. Use that direct draw as the reference for the same kicks.
+    let draw = |bodies| {
+        let mut f = Fixture::new_base(
+            shoal(),
+            Limits {
+                bodies,
+                ..Limits::default()
+            },
+        )?;
+        f.draw(0);
+        for tick in [1, 3, 5, 6, 8] {
+            for id in 0..5_u32 {
+                let x = f64::from(id) * 0.6 - 1.2;
+                let strength = f64::from(id + 1) * if tick == 6 { -35.0 } else { 45.0 };
+                f.mailbox()
+                    .post_impulse(impact(tick, u64::from(id), x, strength));
+            }
+        }
+        f.draw(8);
+        let report = f
+            .report
+            .lock()
+            .expect("water report")
+            .interaction
+            .expect("interaction");
+        let solves = report.solves[0];
+        assert!(solves >= 12, "{report:?}");
+        let reused = if bodies == 0 { 0 } else { solves - 1 };
+        assert_eq!(report.source_reuses[0], reused);
+        assert_eq!(report.source_sums[0], solves - reused);
+        Some(f.read())
+    };
+    let Some(direct) = draw(0) else { return };
+    let cached = draw(16).expect("same device");
+    for channel in 0..2 {
+        let mut scale = 0.0_f32;
+        let mut error = 0.0_f32;
+        for (a, b) in direct.level(0).iter().zip(cached.level(0)) {
+            assert!(a[channel].is_finite() && b[channel].is_finite());
+            scale = scale.max(a[channel].abs());
+            error = error.max((a[channel] - b[channel]).abs());
+        }
+        eprintln!("channel {channel}, peak {scale}, max error {error}");
+        assert!(scale > 0.0001 && error <= 1e-5 * scale);
+    }
+}
+
 pub(super) fn crossing() {
     let Some(mut fixture) = Fixture::new_base(
         shoal(),

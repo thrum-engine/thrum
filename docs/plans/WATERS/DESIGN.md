@@ -254,7 +254,10 @@ pattern forgets what the boat did, and a decal lifts nothing.
 - **The source is the force the water put on the body.** The game posts it after its own force step, so a wake cannot
   disagree with the boat.
 
-An impulse has a stable ID and acts once, at its named tick. Sources over the limits are refused and counted.
+An impulse has a stable ID and acts once, at its named tick. When a frame spans several ticks, strikes on a tick share
+one spatial sum. The solver can reuse that sum across depths and currents, applying the travel and dispersion at each
+depth for that tick's age. Hull pressure takes priority for the same scratch space. Sources over the limits are
+refused and counted.
 
 ### Whitewater
 

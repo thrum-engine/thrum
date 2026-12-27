@@ -25,7 +25,15 @@
     var radiation=vec4(0.0);
     var impulse=vec2(0.0);
     if share > 0.0 && magnitude > 0.0 && step.source_count > 0u {
-        if step.forcing.x == 2u {
+        if step.forcing.x == 4u {
+            var remaining = step.forcing.y;
+            while remaining != 0u {
+                let age = firstLeadingBit(remaining);
+                remaining &= ~(1u << age);
+                let sum = work.projected[age * AREA + index];
+                radiation += timed_kick(sum, f32(age), travel, omega, dispersion);
+            }
+        } else if step.forcing.x == 2u {
             // The producer and these consumers have the same frequency
             // split. No reader can visit a bin skipped by the producer.
             impulse=work.projected[index];
@@ -41,6 +49,7 @@
             // pressure in registers, even after an eight-tick hitch.
             var last=-1.0;
             var plane=vec2(0.0);
+            var age = -1.0;
             for (var i = 0u; i < step.source_count; i++) {
                 let source = patches[step.source_first + i];
                 let across = vec2(-source.axis.y, source.axis.x);
@@ -70,19 +79,26 @@
                         // Their phase difference is -2i sin(k_parallel sigma).
                         projected = (2.0 * strength * sin(q.x)) * vec2(rotation.y, -rotation.x);
                     }
-                    if step.ticks > 1.0 {
-                        radiation += aged_half(projected,source.age,travel,omega,dispersion)
-                            + aged_half(projected,source.age+1.0,travel,omega,dispersion);
-                    } else {
-                        impulse += projected;
+                    if step.ticks > 1.0 && source.age != age {
+                        if age >= 0.0 {
+                            radiation += project_kick(index, impulse, age, travel, omega, dispersion);
+                        }
+                        age = source.age;
+                        impulse = vec2f(0.0);
                     }
+                    impulse += projected;
                 }
             }
             if last >= 0.0 {
                 if step.forcing.x==1u { work.projected[(u32(last)+1u)*AREA+index]=plane; }
                 radiation += response(last,plane,travel,omega,restoring,angle);
             }
-            if step.forcing.x==1u { work.projected[index]=impulse; }
+            if age >= 0.0 {
+                radiation += project_kick(index, impulse, age, travel, omega, dispersion);
+                impulse = vec2f(0.0);
+            } else if step.forcing.x == 1u {
+                work.projected[index] = impulse;
+            }
         }
         radiation *= share * nyquist / (WATER_DENSITY * step.metres * step.metres);
         impulse *= 0.5 * share * nyquist / (WATER_DENSITY * step.metres * step.metres);
