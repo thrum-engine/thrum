@@ -362,7 +362,8 @@ impl Sheet {
             }
             self.strikes = film::partition(&mut self.film);
             // Short hops between rock contacts fill a much smaller volume.
-            // Each parcel accounts for its share of rate * flight time.
+            // At PARCELS releases per second the first quarter of
+            // the slots can cover any flight under a quarter second.
             let hop = |v: &Vertex| v.discharge[1] < 0.175;
             self.flights.sort_by_key(|v| !hop(v));
             self.hops = u32::try_from(self.flights.partition_point(hop)).expect("bounded flights");

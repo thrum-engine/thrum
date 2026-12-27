@@ -212,18 +212,18 @@ fn splash_shade(input: SheetVertex) -> FallOutput {
     var alpha = input.discharge.z * support * alive * foam_gain
         * density * receiving_fade(input, 0.064);
     if input.across_fraction.y < -1.5 {
-        // Keep a dense moving core and a rough, diffuse outer spray.
-        // Fine drops share the cloud without acquiring a hard rim.
-        let d = dot(corner, corner) + 0.43 * (mist - 0.5);
-        let rim = 1.0 - smoothstep(0.08, 0.91, d);
-        let mass = mix(0.035 + 0.32 * rim * cloud + 0.15 * scatter * scatter, 0.135 * cloud, input.discharge.w);
-        alpha = min(1.0, input.discharge.z * rim * mass) * receiving_fade(input, 0.018);
+        let local = corner + vec2f(0.39 * (mist - 0.5), 0.22 * (scatter - 0.5));
+        let r2 = dot(local, local);
+        let rim = max(0.0, 1.0 - r2) * support;
+        let concentration = smoothstep(0.34, 0.71, cloud);
+        let grain = mix(0.06 + 0.76 * concentration, 0.22 * cloud, input.discharge.w);
+        alpha = min(1.0, input.discharge.z * rim * grain) * receiving_fade(input, 0.028);
     }
     if alpha < 0.012 { discard; }
     let up = vec3(0.0, 1.0, 0.0);
     let point = input.world_time.xyz;
     let direct = fall_beam(point) * max(0.0, environment_sun_direction().y);
-    let shade = select(1.0, 0.29 + 0.72 * mist + 0.15 * input.discharge.x, input.across_fraction.y < -1.5);
+    let shade = select(1.0, 0.22 + 0.68 * mist + 0.29 * input.discharge.x, input.across_fraction.y < -1.5);
     let foam = shade * (environment_diffuse(up) + direct) * vec3(0.78, 0.89, 0.93) / 3.14159265;
     let air = environment_aerial(point, input.clip.xy * view_aux.viewport_inv_viewport.zw);
     let colour = (foam * air.transmission + air.scatter) * environment_storage_scale();

@@ -27,18 +27,30 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
 ) -> SheetVertex {
     if support.w < 0.0 { return film_vertex(ix, source, initial, flux, support.xyz); }
     let slot = f32(ix / 6u % PARCELS);
-    let count = f32(select(PARCELS, PARCELS / 4u, ix >= 6u * PARCELS));
-    let cycles = max(1.0, round(FALL_LOOP / max(flux.y, 0.001)));
-    let duration = FALL_LOOP / cycles;
-    let seed = vec2f(initial.w * 28.1, slot);
-    let offset = (slot + noise_hash(seed)) / count;
-    let clock = (fall_frame.clock.x - source.w) / duration + offset;
-    let phase = fract(clock);
-    let cycle = floor(clock) - floor(clock / cycles) * cycles;
-    let id = vec2f(seed.x + cycle * 7.3, slot);
+    // Emit on the same timeline on both sides of the short-hop
+    // threshold. The travel time clips the living parcels. It must
+    // not retime every past release when the water level changes.
+    let period = exp2(ceil(log2(max(1.0, flux.y))));
+    let interval = period / f32(PARCELS);
+    let clock = (fall_frame.clock.x - source.w) / interval;
+    let label = floor(clock) - slot;
+    // Longer falls share the same even launches. Transfer the volume
+    // of alternate releases before doubling the spacing.
+    let odd = fract(0.5 * label) * 2.0;
+    let transfer = smoothstep(0.82, 1.0, flux.y / period);
+    let volume = flux.x * interval * (1.0 + transfer * (1.0 - 2.0 * odd));
+    let released = period * (label - floor(label * (interval / FALL_LOOP)) * (FALL_LOOP / interval));
+    let row = floor(released / f32(PARCELS));
+    let id = vec2f(initial.w * 28.1 + row * 7.3, released - row * f32(PARCELS));
+    let t = (fract(clock) + slot) * interval - noise_hash(id + 12.59) / f32(PARCELS);
+    if t <= 0.0 || t >= flux.y {
+        var gone: SheetVertex;
+        gone.clip = vec4f(0.0, 0.0, -1.0, 1.0);
+        return gone;
+    }
+    let phase = t / flux.y;
     let kick = vec2f(noise_hash(id), noise_hash(id + 16.8));
     let spin = vec2f(noise_hash(id + 53.8), noise_hash(id + 5.7));
-    let t = phase * flux.y;
     let chord = end.xyz - source.xyz;
     let first = support.w > 0.0;
     // A stored path may have slid down the surveyed face. Its travel
@@ -57,14 +69,14 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
         normal = vec3f(-across.z, 0.0, across.x);
         if dot(normal, chord) < 0.0 { normal = -normal; }
     }
-    let birth = sheet_age(fall_frame.clock.x - source.w - duration * phase);
+    let birth = sheet_age(fall_frame.clock.x - source.w - t);
     let undulation = sheet_noise(vec2(initial.w, birth), FALL_LOOP, vec2(3.0, 11.7), vec2(11.1)) - 0.5;
     let run = length(centre - source.xyz);
     let spread = min(0.42, 0.35 * run) * (0.17 + 1.43 * kick.y);
     let pulse = sheet_noise(vec2(initial.w, birth), FALL_LOOP, vec2(5.2, 22.4), vec2(7.5)) - 0.5;
     let lateral = 0.94 * flux.z * (kick.x - 0.5) + spread * (spin.x - 0.5) + min(0.21, 0.18 * run) * (undulation + pulse * 0.64);
     let lift = 0.012 + spread * (0.76 * (spin.y - 0.38) + 0.23 * undulation) - min(0.16, run * 0.11) * pulse;
-    let radius = pow(max(1e-14, flux.x * duration * (0.2387324 / count)), 1.0 / 3.0);
+    let radius = pow(max(1e-14, volume * 0.2387324), 1.0 / 3.0);
     let cloud = smoothstep(0.65, 1.0, kick.y);
     // The projected area per unit mass varies inversely with radius.
     // Linearise quadratic drag at the slip speed of the falling clump.
@@ -98,22 +110,26 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let b = rock_push(envelope[min(4u,i+1u)], delta, 0.9 * radius);
     place += mix(a, b, smoothstep(0.0, 1.0, fract(band)));
     let eye = normalize(view.camera_xyz_time.xyz - place);
-    let right = normalize(cross(eye, velocity) + vec3(1e-6, 0.0, 0.0));
+    let direction = velocity + (place - centre) / max(0.16, t);
+    let right = normalize(cross(eye, direction) + vec3(1e-6, 0.0, 0.0));
     let up = cross(right, eye);
     let vertex = array(0u,1u,2u,2u,1u,3u)[ix%6u];
     let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-    // Fine spray covers a larger area at lower optical density.
+    // Each parcel contains many smaller drops. Integrate their area
+    // over a spreading footprint and a short exposure along the flight.
     let group = smoothstep(-0.38, 0.37, undulation + 0.74 * pulse);
-    let loose = 0.26 + 0.85 * spin.x * spin.x;
-    let size = min(0.047, radius * (loose + (0.14 + 0.77 * group) * (1.0 - kick.y) + cloud * 1.33));
-    let extent = max(0.0026, size);
-    let shutter = mix(0.0026, 0.009, spin.y);
-    let trail = min(0.073, (0.32 * extent + shutter * abs(dot(velocity, up))) * (1.0 - 0.87 * cloud));
-    let p = place + extent * right * corner.x + (extent + trail) * up * corner.y;
-    let pulse_gain = mix(0.67, 1.45, group) * select(1.0, 1.64, first);
-    let alpha = pulse_gain * separated * smoothstep(0.006, 0.098, run) * min(1.0, size / extent) * (1.0 - 0.74 * cloud)
+    let fan = mix(0.016, 0.15, kick.y) * min(0.36, t);
+    let width = min(0.066, 1.43 * radius + fan) * mix(0.56, 1.17, spin.x);
+    let shutter = mix(0.0015, 0.016, spin.y * spin.y);
+    let lengthwise = width + min(0.084, shutter * abs(dot(direction, up))) * (1.0 - 0.79 * cloud);
+    let p = place + width * right * corner.x + lengthwise * up * corner.y;
+    let grain_area = 0.75 * volume / max(0.0015, 0.52 * grain);
+    let optical_depth = grain_area / max(0.00001, 1.47 * width * lengthwise);
+    let pulse_gain = mix(0.56, 1.43, group) * select(1.1, 1.63, first);
+    let alpha = pulse_gain * separated * smoothstep(0.006, 0.098, run)
+        * (1.0 - exp(-optical_depth)) * (1.0 - 0.74 * cloud)
         * (1.0 - smoothstep(0.959, 1.0, phase));
     return SheetVertex(view.view_proj * vec4f(p, 1.0), vec4f(p, phase), vec4f(velocity, initial.w),
         vec4f(kick, alpha, cloud), vec4f(corner.x, -2.0, corner.y, phase),
-        0.0, vec3f(0.0), vec2f(0.0), velocity * fall_frame.clock.y, 0.0);
+        0.0, vec3f(0.0), vec2f(0.0), direction * fall_frame.clock.y, 0.0);
 }
