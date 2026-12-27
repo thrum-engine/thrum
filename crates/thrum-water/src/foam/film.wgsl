@@ -190,7 +190,7 @@ fn film_reaches(cell: Cell, point: vec2<f32>) -> bool {
     // Only the plain surface uses the iteration to mask the film in advance.
     if !SURF_CACHE_ENABLED && shore_is_wet(ground.xz, row.gains, -above) { discard; }
     // Pattern stranded foam separately from the smooth film beneath it.
-    let stocks = foam_at(ground.xz, vec4(0.0), vec2(0.0)).stocks;
+    let stocks = foam_at(ground.xz, vec2(0.0));
     // Bubbles require wet support. Between them the last wave that
     // covered this spot feeds the residual sheen as it drains.
     let fraction=select(0.,min(1.,stocks.y+stocks.z),residual);

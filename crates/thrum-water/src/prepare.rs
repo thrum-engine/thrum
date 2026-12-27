@@ -1913,7 +1913,7 @@ fn overlay_source(
     let stocks = if foam {
         "fn overlay_stocks(point: vec2<f32>, current: vec2<f32>) -> vec4<f32> {
             let drift = current + 0.027 * foam_settings.time_wind.zw;
-            return foam_at(point, vec4(0.0), drift).stocks;
+            return foam_at(point, drift);
         }"
     } else {
         "fn overlay_stocks(_point: vec2<f32>, _current: vec2<f32>) -> vec4<f32> { return vec4(0.0); }"

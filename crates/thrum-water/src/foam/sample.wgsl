@@ -63,13 +63,13 @@ struct FoamSample {
     stocks: vec4<f32>,
     distant_weight: f32,
 }
-fn foam_endpoint(point: vec2<f32>, endpoint: u32, far: vec4<f32>) -> FoamSample {
+fn foam_endpoint(point: vec2<f32>, endpoint: u32) -> FoamSample {
     let fine_weight = foam_edge_at(point, endpoint, 0u);
     if fine_weight >= 1.0 { return FoamSample(foam_level(point, endpoint, 0u), 0.0); }
     let coarse_weight = coarse_support(point, endpoint);
-    var coarse = far;
+    var coarse = vec4(0.);
     if coarse_weight > 0.0 {
-        coarse = mix(far, foam_level(point, endpoint, 1u), coarse_weight);
+        coarse = foam_level(point, endpoint, 1u) * coarse_weight;
     }
     let distant_weight = (1.0 - coarse_weight) * (1.0 - fine_weight);
     if fine_weight <= 0.0 { return FoamSample(coarse, distant_weight); }
@@ -87,15 +87,22 @@ fn age_stocks(stocks: vec4<f32>, dt: f32) -> vec4<f32> {
     return vec4(stocks.x * air, stocks.y * fresh + 0.60 * stocks.x * ab,
         stocks.z * aged + stocks.y * bc + 0.60 * stocks.x * ac, stocks.w * exp(-dt / 8.0));
 }
-fn foam_at(point: vec2<f32>, far: vec4<f32>, drift: vec2<f32>) -> FoamSample {
-    let age = foam_settings.hold.x;
-    let origin = point - drift * age;
-    let a = foam_endpoint(origin, 0u, far);
-    let b = foam_endpoint(origin, 1u, far);
+// Interpolate the transported part first. Both endpoints blend
+// with the same distant estimate, so only its net weight is needed.
+fn foam_pair(point: vec2<f32>, drift: vec2<f32>) -> FoamSample {
+    let origin = point - drift * foam_settings.hold.x;
     let alpha = foam_settings.time_wind.y;
-    var stocks = mix(a.stocks, b.stocks, alpha);
-    if age > 0.0 {
-        stocks = age_stocks(stocks, age);
-    }
-    return FoamSample(stocks, mix(a.distant_weight, b.distant_weight, alpha));
+    if alpha == 1. { return foam_endpoint(origin, 1u); }
+    let a = foam_endpoint(origin, 0u);
+    if alpha == 0. { return a; }
+    let b = foam_endpoint(origin, 1u);
+    return FoamSample(mix(a.stocks, b.stocks, alpha), mix(a.distant_weight, b.distant_weight, alpha));
+}
+fn presented_foam(stocks: vec4f) -> vec4f {
+    let age = foam_settings.hold.x;
+    if age > 0. {return age_stocks(stocks, age);}
+    return stocks;
+}
+fn foam_at(point:vec2f, drift:vec2f)->vec4f {
+    return presented_foam(foam_pair(point,drift).stocks);
 }

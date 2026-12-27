@@ -82,16 +82,17 @@ fn fresh_share(s:vec4<f32>)->f32 {
 fn opposing_foam(p:vec3<f32>,level:f32)->vec3<f32> {
     let support=1.-smoothstep(0.07,0.87,p.y-level);
     if support<=0. {return vec3(0.);}
-    let sample=foam_at(p.xz,vec4(0.),0.027*foam_settings.time_wind.zw);
-    let s=sample.stocks;
+    let s=foam_at(p.xz,0.027*foam_settings.time_wind.zw);
     return vec3(support*clamp(vec2(s.x,s.y+s.z),vec2(0.),vec2(1.)),fresh_share(s));
 }
 
-fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: SurfaceRow, dx: vec2<f32>, dy: vec2<f32>, jacobian: f32,
-    face: f32, incline: f32, folded: bool, distant: f32, grain:ptr<function,vec4<f32>>, plume:ptr<function,vec2<f32>>) -> vec4<f32> {
-    let footprint = max(length(dx), length(dy));
+// Outside the transported windows the open-sea estimate also
+// includes equilibrium shore stocks. The last lane locates their
+// fresh front. Avoid evaluating the distant bed at a nearby pixel.
+fn distant_foam(point:vec3f, row:SurfaceRow, dx:vec2f, dy:vec2f, jacobian:f32,
+        offshore:f32, footprint:f32, support:f32)->vec4f {
     let shape = water.crest_now;
-    let support = select(crest_weight(rest, row.level - row.bed, row.gains.x, shape), 0.0, SURF_CACHE_ENABLED);
+    var front = 0.;
     let variance = max(0.001, dot(row.gains * row.gains, foam_settings.jacobian_variance)
         + support * (support * shape.crown.z + row.gains.x * shape.crown.w));
     let wind_velocity = foam_settings.time_wind.zw;
@@ -106,7 +107,6 @@ fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: Surf
     let crest_filter = smoothstep(6.0, 44.0, cross_crest);
     let phase = mix(jacobian, 1.0, max(crest_filter, smoothstep(32.0, 96.0, footprint)));
     var caps = wind * gaussian_lower_tail((0.82 - phase) / sqrt(variance));
-    let offshore = length(point.xz - view.camera_xyz_time.xz);
     let resolved_groups = smoothstep(240.0, 480.0, offshore) *
         (1.0 - smoothstep(28.0, 120.0, footprint));
     if resolved_groups > 0.0 && wind > 0.0 {
@@ -129,8 +129,7 @@ fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: Surf
     let held = foam_held();
     let placed = min(vec3(1.0), held.xyz * (caps / max(expected, 0.0001)));
     let sea = mix(vec3(0.04, 0.08, 0.10) * caps, placed, held.w);
-    var far = vec4(sea.xy, sea.z + 0.34 * shore, 0.0);
-    var distant_front = 0.0;
+    var far = vec3(sea.xy, sea.z + 0.34 * shore);
     if SURF_CACHE_ENABLED && row.loss > 0.0 {
         // Continue the distributed shore source beyond the moving windows.
         // At equilibrium the film spends 6 s fresh and 13 s aged.
@@ -151,13 +150,29 @@ fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: Surf
         let aged = film * (13.0 / 19.0);
         let diffuse_cover = 0.07;
         let shore_stocks = shore_support * vec3(0.35 * air, diffuse_cover * vec2(fresh, aged));
-        distant_front = shore_support * (1.0 - sea.y) * fresh * (0.42 - diffuse_cover);
-        far = vec4(sea + (vec3(1.0) - sea) * shore_stocks, 0.0);
+        front = shore_support * (1.0 - sea.y) * fresh * (0.42 - diffuse_cover);
+        far = sea + (vec3(1.0) - sea) * shore_stocks;
     }
+    return vec4(far,front);
+}
+
+fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: SurfaceRow, dx: vec2<f32>, dy: vec2<f32>, jacobian: f32,
+    face: f32, incline: f32, folded: bool, distant: f32, grain:ptr<function,vec4<f32>>, plume:ptr<function,vec2<f32>>) -> vec4<f32> {
+    let footprint = max(length(dx), length(dy));
+    let shape = water.crest_now;
+    let support = select(crest_weight(rest, row.level - row.bed, row.gains.x, shape), 0.0, SURF_CACHE_ENABLED);
+    let offshore = length(point.xz - view.camera_xyz_time.xz);
     let drift = row.current + 0.027 * foam_settings.time_wind.zw;
     let registered = shape.anchor_gain.w * support * (1.0 - smoothstep(30.0, 100.0, offshore))
         * (1.0 - smoothstep(0.33, 0.83, jacobian));
-    let sample = foam_at(mix(point.xz, rest, registered), far, drift);
+    var sample = foam_pair(mix(point.xz, rest, registered), drift);
+    var distant_front = 0.;
+    if sample.distant_weight > 0. {
+        let far = distant_foam(point,row,dx,dy,jacobian,offshore,footprint,support);
+        sample.stocks += sample.distant_weight * vec4(far.xyz,0.);
+        distant_front = far.w;
+    }
+    sample.stocks = presented_foam(sample.stocks);
     var stocks = sample.stocks;
     let open_gale = shape.anchor_gain.w * support * (1.0 - sample.distant_weight)
         * (1.0 - smoothstep(0.0, 0.002, stocks.w));

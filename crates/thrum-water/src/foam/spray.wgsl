@@ -31,7 +31,7 @@ fn emit_crest_spray(@builtin(global_invocation_id) id: vec3<u32>) {
     let gains = limit_gains(row.row.gains, depth, water.heights, map.swash.x, map.origin_spacing_margin.w);
     let offshore = crest_weight(point, depth, gains.x, shape);
     if offshore < 0.22 { return; }
-    let fresh = foam_endpoint(point, 1u, vec4(0.0)).stocks.y;
+    let fresh = foam_endpoint(point, 1u).stocks.y;
     if fresh < 0.035 { return; }
     let wave = foam_wave(point, gains, 0.5);
     let displaced = point + wave.horizontal;
