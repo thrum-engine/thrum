@@ -565,7 +565,8 @@ pub fn declarations() -> String {
     declarations_at(3)
 }
 
-/// Map shader declarations with the specified resource group.
+/// Ordinary map shader declarations with the specified resource group.
+/// Use [MapGpu::source] for maps with a spillway, hollows or sampled rivers.
 pub fn declarations_at(group: u32) -> String {
     map_source(
         group,
@@ -573,7 +574,7 @@ pub fn declarations_at(group: u32) -> String {
         ChartSource::Steady,
         false,
         BankSource::Ordinary,
-        true,
+        false,
     )
 }
 
@@ -626,7 +627,11 @@ fn map_source(
     bank: BankSource,
     spillway: bool,
 ) -> String {
-    let spill_row = include_str!("map_gpu/spillway.wgsl");
+    let spill_row = if spillway {
+        include_str!("map_gpu/spillway.wgsl")
+    } else {
+        "fn spill_row(_cell: Cell, _body: BodyRecord, row: MapRow) -> MapRow { return row; }"
+    };
     let level_joins = matches!(charts, ChartSource::LevelJoins);
     let rivers = level_joins || matches!(charts, ChartSource::River);
     let sample_hollows = if hollows {
