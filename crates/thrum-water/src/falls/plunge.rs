@@ -48,8 +48,8 @@ impl Plunges {
         };
         let previous = std::mem::take(&mut self.impacts);
         self.births.clear();
-        for source in active(&falls.records, map, falls.profile.sheet).flatten() {
-            let Some(plunge) = source.plunge else {
+        for source in active(falls, map).flatten() {
+            let Some(plunge) = source.arrival() else {
                 continue;
             };
             if plunge.drop <= 0.0 {
@@ -59,14 +59,16 @@ impl Plunges {
             let birth = segment.births(&self.profile, &plunge);
             let [a, b] = segment.lip.map(glam::DVec2::from_array);
             let axis = (b - a).normalize_or_zero().as_vec2();
-            let gain = 0.0011 / (birth.width * birth.length).max(1e-9);
+            // Preserve the split in W/m². The foam pass converts each
+            // share into its own units after spreading it over the grid.
+            let gain = 1.0 / (birth.width * birth.length).max(1e-9);
             self.births.push(Source {
                 place_axis: [birth.place[0] as f32, birth.place[1] as f32, axis.x, axis.y],
                 footprint_rate: [
                     birth.width as f32,
                     birth.length as f32,
-                    (birth.air * gain).min(35.0) as f32,
-                    (birth.foam * gain).min(35.0) as f32,
+                    (birth.air * gain) as f32,
+                    (birth.foam * gain) as f32,
                 ],
             });
             let pattern = if waves && self.profile.wave_share > 0.0 {

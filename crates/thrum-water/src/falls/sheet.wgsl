@@ -1,4 +1,8 @@
-@group(3) @binding(0) var<uniform> sheet_clock: vec4<f32>;
+struct FallFrame {
+    clock: vec4f,
+    wind: vec4f,
+}
+@group(3) @binding(0) var<uniform> fall_frame: FallFrame;
 
 struct SheetVertex {
     @builtin(position) @invariant clip: vec4<f32>,
@@ -9,104 +13,100 @@ struct SheetVertex {
     @location(4) edge: f32,
     @location(5) receiving: vec3<f32>,
     @location(6) foam: vec2<f32>,
-    @location(7) strand_motion: vec3<f32>,
-    @location(8) @interpolate(flat) wet_tongue: u32,
-    @location(9) strand_normal: vec3<f32>,
-    @location(10) @interpolate(flat) front_plane: f32,
+    @location(7) motion: vec3f,
+    @location(8) on_rock: f32,
 }
 
 fn sheet_age(age: f32) -> f32 { return age - floor(age / FALL_LOOP) * FALL_LOOP; }
 
-fn aeration_packet(lip: f32, birth: f32) -> f32 {
-    // Emit irregular packets of fixed duration at each strand's departure
-    // point. The stored flight time stretches their image on faster water.
-    let cells = max(1.0, floor(FALL_LOOP * 3.8));
-    let seed = lip * 59.3;
-    let emitted = birth * (cells / FALL_LOOP) + noise_hash(vec2(seed, 37.0));
-    let cell = floor(emitted);
-    let slot = cell - floor(cell / cells) * cells;
-    let centre = mix(0.28, 0.72, noise_hash(vec2(seed, slot)));
-    let radius = mix(0.17, 0.26, noise_hash(vec2(seed + 51.0, slot)));
-    return 1.0 - smoothstep(0.0, radius, abs(fract(emitted) - centre));
-}
-
 fn fold_weight(fraction: f32) -> f32 {
-    let departure = smoothstep(0.12, 0.47, fraction);
+    let departure = smoothstep(0.025, 0.38, fraction);
     let contact = 1.0 - smoothstep(0.77, 1.0, fraction);
     return departure * contact;
 }
 
 fn sheet_fold(lip: f32, birth: f32, across: vec2<f32>) -> vec3<f32> {
     let parcel = sheet_noise(vec2(lip, birth), FALL_LOOP, vec2(1.15, 1.75), vec2(8.4, 0.0));
-    let fold = 0.24 * (parcel * 2.0 - 1.0);
+    let fold = 0.22 * (parcel * 2.0 - 1.0);
     return fold * vec3(-across.y, 0.0, across.x);
 }
 
-// Thinner sheets separate below the tongue before breaking into filaments.
-fn strand_breakup(thickness: f32) -> f32 {
-    return 1.0 - smoothstep(1.75, 2.48, thickness / FALL_TEAR);
+// In the shelter of the sheet only a share of the free wind reaches
+// the impact zone. Fine spray follows it sooner than heavy droplets.
+fn spray_offset(t: f32, lifetime: f32, initial: vec3f, drag: f32) -> vec3f {
+    let wind = fall_frame.wind.xyz * 0.32;
+    let travel = (1.0 - exp(-drag * t)) / drag;
+    return wind * t + (initial - wind) * travel + vec3(0.0, 4.905 * t * (lifetime - t), 0.0);
 }
 
 fn splash_vertex(world_time: vec4<f32>, velocity_along: vec4<f32>, discharge: vec4<f32>,
-    across_fraction: vec4<f32>) -> SheetVertex {
+    across_fraction: vec4<f32>, contact: vec4f) -> SheetVertex {
     let seed = vec2(velocity_along.w * 23.71, discharge.z);
-    let cycles = floor(FALL_LOOP * mix(2.1, 4.4, noise_hash(seed + vec2(7.0))));
+    let mist = discharge.z < FALL_CONTACT_DROPS;
+    let rock = across_fraction.y < -1.1;
+    let normal = select(vec3(0.0, 1.0, 0.0), contact.xyz, rock);
+    let speed = max(0.01, -dot(velocity_along.xyz, normal));
+    let thickness = 1.0 - exp(-64.0 * discharge.w);
+    let entrained = smoothstep(0.50, 5.2, speed) * sqrt(thickness);
+    let fraction = mix(0.14, 0.61, noise_hash(seed + vec2(7.0))) * (0.50 + 0.50 * entrained);
+    // A parcel launched at v lands after 2v/g. Quantise the return
+    // period to close the loop without resetting the particle field.
+    let airtime = clamp(2.0 * speed * fraction / 9.81, 0.10, 0.98);
+    let cycles = round(FALL_LOOP / airtime);
     let frequency = cycles / FALL_LOOP;
-    let clock = (sheet_clock.x - world_time.w) * frequency + noise_hash(seed + vec2(3.0));
+    let lifetime = 1.0 / frequency;
+    let clock = (fall_frame.clock.x - world_time.w) * frequency + noise_hash(seed + vec2(3.0));
     let cycle = floor(clock) - floor(clock / cycles) * cycles;
     let phase = fract(clock);
     let random = noise_hash(seed + vec2(17.0, cycle));
     let kick = noise_hash(seed + vec2(cycle, 32.0));
-    let impact = discharge.z < FALL_CONTACT_DROPS;
     let axis = across_fraction.xz;
     let across = vec3(axis.x, 0.0, axis.y);
     let face = vec3(-axis.y, 0.0, axis.x);
-    let flow = velocity_along.xyz * vec3(1.0, 0.0, 1.0);
-    let outward = select(-face, face, dot(face, flow) >= 0.0);
-    let source = world_time.xyz + outward * select(0.0, 0.14, impact);
+    let outward = select(-face, face, dot(face, velocity_along.xyz) >= 0.0);
+    let source = world_time.xyz + select(outward * mix(0.04, 0.17, kick), 0.018 * normal, rock);
     let foam = fall_foam(source.xz);
-    let strength = max(smoothstep(0.005, 0.047, discharge.w),
-        select(0.0, 0.72 * smoothstep(0.08, 0.48, foam.x + foam.y), impact));
-    let drift = outward * mix(0.13, 0.59, kick) * select(1.0, 0.56, impact)
-        + across * (random - 0.5) * 0.54;
-    let spray = smoothstep(0.009, 0.018, discharge.w) * strand_breakup(discharge.w);
-    let loft = (select(mix(0.034, 0.39, kick * kick), mix(0.037, 0.13, kick), impact)
-        + select(0.0, spray * mix(0.07, 0.24, kick), impact))
-        * mix(0.30, 1.0, strength);
-    let pool_height = clamp(wake_at(source.xz, 0.0).x, -0.42, 0.42);
-    let centre = source + drift * phase + vec3(0.0, pool_height, 0.0)
-        + vec3(0.0, 4.0 * loft * phase * (1.0 - phase), 0.0);
+    let drag = select(0.55, 2.7, mist);
+    let jet = velocity_along.xyz + speed * normal;
+    var ejection = (outward * mix(0.07, 0.27, kick) + across * (random - 0.5) * 0.31)
+        * min(10.0, speed);
+    if rock {
+        ejection = 0.52 * jet + speed * (0.32 * normal + 0.23 * outward + (random - 0.5) * across);
+        ejection.y = 0.0;
+    }
+    let t = phase * lifetime;
+    let offset = spray_offset(t, lifetime, ejection, drag);
+    let pool_height = select(clamp(wake_at(source.xz, 0.0).x, -0.42, 0.42), 0.0, rock);
+    let centre = source + offset + vec3(0.0, pool_height, 0.0);
     let eye = normalize(view.camera_xyz_time.xyz - centre);
-    let climb = drift + vec3(0.0, 4.0 * loft * (1.0 - 2.0 * phase), 0.0);
+    let climb = ejection + vec3(0.0, 4.905 * (lifetime - 2.0 * t), 0.0);
     let right = normalize(cross(eye, climb) + vec3(1e-6, 0.0, 0.0));
     let up = cross(right, eye);
     let index = u32(across_fraction.w);
     let corner = vec2(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
-    let radius = (select(mix(0.018, 0.089, random * random), mix(0.11, 0.23, random), impact)
-        + select(0.0, spray * mix(0.08, 0.19, kick), impact))
-        * mix(0.45, 1.0, strength);
-    let point = centre + radius * (right * corner.x + up * corner.y * (1.0 + 1.3 * kick));
+    let radius = select(mix(0.022, 0.074, random), mix(0.17, 0.40, random) * (0.65 + phase), mist)
+        * mix(0.34, 1.0, entrained) * select(1.0, 0.57, rock);
+    let point = centre + radius * (right * corner.x + up * corner.y * select(1.7, 1.05, mist));
     let world = vec4(point, phase);
-    let last_phase = max(0.0, phase - sheet_clock.y * frequency);
-    let last_height = clamp(wake_at(source.xz, -sheet_clock.y).x, -0.42, 0.42);
-    let last_centre = source + drift * last_phase + vec3(0.0,
-        last_height + 4.0 * loft * last_phase * (1.0 - last_phase), 0.0);
+    let last = spray_offset(max(0.0, t - fall_frame.clock.y), lifetime, ejection, drag);
+    let last_height = select(clamp(wake_at(source.xz, -fall_frame.clock.y).x, -0.42, 0.42), 0.0, rock);
+    let motion = offset - last + vec3(0.0, pool_height - last_height, 0.0);
     return SheetVertex(view.view_proj * vec4(point, 1.0), world, velocity_along,
-        vec4(random, kick, strength, select(0.0, 1.0, impact)),
-        vec4(corner.x, -1.0, corner.y, phase), 0.0, vec3(0.0), foam, centre - last_centre, 0u, vec3(0.0), 0.0);
+        vec4(random, kick, entrained, select(0.0, 1.0, mist)),
+        vec4(corner.x, -1.0, corner.y, phase), 0.0, vec3(0.0), foam, motion, 0.0);
 }
 
-fn strand_swelling(birth: f32, velocity_along: vec4<f32>, across_fraction: vec4<f32>,
-    side: f32) -> vec3<f32> {
-    let across = vec3(across_fraction.x, 0.0, across_fraction.z);
-    let outward = normalize(cross(across, velocity_along.xyz) + vec3(1e-6, 0.0, 0.0));
-    let angle = side * 1.5707963;
-    let radial = across * cos(angle) + outward * sin(angle);
-    let pulse = sheet_noise(vec2(velocity_along.w, birth), FALL_LOOP,
-        vec2(4.2, 7.3), vec2(47.1, 0.0));
-    let fraction = across_fraction.w;
-    let fall = smoothstep(0.03, 0.28, fraction) * (1.0 - smoothstep(0.88, 1.0, fraction));
-    return radial * fall * (pulse - 0.44) * 0.049;
+// The depth sets the scale of the standing roll above the lip. The
+// advected part rides over it, then stretches away along the fall.
+fn lip_roll(along: f32, departure: f32, station: f32, depth: f32, axis: vec2f) -> vec3f {
+    let crest = smoothstep(-1.0, -0.24, station) * (1.0 - smoothstep(0.0, 0.39, station));
+    let boil = sheet_noise(vec2(along, departure), FALL_LOOP, vec2(1.34, 3.19), vec2(3.1, 21.3));
+    let eddy = sheet_noise(vec2(along, departure), FALL_LOOP, vec2(2.42, 4.77), vec2(11.9, 8.3));
+    let ridge = foam_noise(vec2(along * 0.63, 23.7));
+    let lift = 0.23 + 0.69 * ridge + 0.57 * (boil - 0.5) + 0.41 * (eddy - 0.5);
+    let sweep = 0.61 * (ridge - 0.5) + 0.56 * (eddy - 0.5);
+    let amplitude = min(0.25, depth) * crest;
+    return amplitude * vec3(-axis.y * sweep, lift, axis.x * sweep);
 }
 
 @vertex fn sheet_vertex(
@@ -117,31 +117,17 @@ fn strand_swelling(birth: f32, velocity_along: vec4<f32>, across_fraction: vec4<
     @location(4) edge_receiver: vec4<f32>,
 ) -> SheetVertex {
     let is_splash = across_fraction.y < 0.0 && across_fraction.y > -1.5;
-    if is_splash { return splash_vertex(world_time, velocity_along, discharge, across_fraction); }
-    let birth = sheet_age(sheet_clock.x - world_time.w);
-    let is_filament = across_fraction.y <= -2.0;
-    let wet_tongue = edge_receiver.x >= FALL_TONGUE_EDGE;
-    let axis = vec3(across_fraction.x, 0.0, across_fraction.z);
-    let edge = select(edge_receiver.x, 4.0 * (edge_receiver.x - FALL_TONGUE_EDGE), wet_tongue);
-    var strand_normal = vec3(0.0);
-    if is_filament {
-        let tangent = normalize(velocity_along.xyz);
-        let outward = normalize(cross(axis, tangent));
-        let turn = edge_receiver.x * (6.2831853 / 4.0);
-        strand_normal = axis * cos(turn) + outward * sin(turn);
-    }
-    let fold_scale = select(1.0, 0.18, is_filament);
-    let weight = fold_weight(across_fraction.w) * fold_scale;
-    let fold = sheet_fold(velocity_along.w, birth, across_fraction.xz) * weight;
-    var position = world_time.xyz + fold;
-    var strand_motion = vec3(0.0);
-    if is_filament {
-        let current = strand_swelling(birth, velocity_along, across_fraction, edge);
-        var last_station = across_fraction;
-        last_station.w -= length(velocity_along.xyz) * sheet_clock.y / max(0.001, -across_fraction.y - 2.0);
-        let previous = strand_swelling(birth, velocity_along, last_station, edge);
-        position += current;
-        strand_motion = current - previous;
+    if is_splash { return splash_vertex(world_time, velocity_along, discharge, across_fraction, edge_receiver); }
+    let birth = sheet_age(fall_frame.clock.x - world_time.w);
+    let station = across_fraction.w;
+    let last = station - length(velocity_along.xyz) * fall_frame.clock.y / max(0.001, across_fraction.y);
+    let wave = sheet_fold(velocity_along.w, birth, across_fraction.xz) * (1.0 - edge_receiver.w);
+    var position = world_time.xyz + fold_weight(station) * wave;
+    var motion = (fold_weight(station) - fold_weight(last)) * wave;
+    if last < 0.39 {
+        let roll = lip_roll(velocity_along.w, birth, station, discharge.w, across_fraction.xz);
+        position += roll * (1.0 - edge_receiver.w);
+        motion += (roll - lip_roll(velocity_along.w, birth, last, discharge.w, across_fraction.xz)) * (1.0 - edge_receiver.w);
     }
     var receiving_motion = 0.0;
     var receiving_level = edge_receiver.y;
@@ -151,7 +137,7 @@ fn strand_swelling(birth: f32, velocity_along: vec4<f32>, across_fraction: vec4<
         // the optical contact moves; source locations stay on the fall record.
         let contact = select(0.0, smoothstep(0.63, 1.0, across_fraction.w), edge_receiver.z > 1.5);
         let height = clamp(wake_at(position.xz, 0.0).x, -0.42, 0.42);
-        let previous = clamp(wake_at(position.xz, -sheet_clock.y).x, -0.42, 0.42);
+        let previous = clamp(wake_at(position.xz, -fall_frame.clock.y).x, -0.42, 0.42);
         position.y += contact * height;
         receiving_level += height;
         receiving_motion = contact * (height - previous);
@@ -159,8 +145,8 @@ fn strand_swelling(birth: f32, velocity_along: vec4<f32>, across_fraction: vec4<
     }
     let world = vec4(position, world_time.w);
     return SheetVertex(view.view_proj * vec4(world.xyz, 1.0), world, velocity_along, discharge,
-        across_fraction, edge, vec3(receiving_motion, position.y - receiving_level, edge_receiver.z),
-        foam, strand_motion, u32(wet_tongue), strand_normal, edge_receiver.w);
+        across_fraction, edge_receiver.x, vec3(receiving_motion, position.y - receiving_level, edge_receiver.z),
+        foam, motion, edge_receiver.w);
 }
 
 struct FallOutput {
@@ -174,92 +160,156 @@ fn fall_motion(point: vec3<f32>, displacement: vec3<f32>) -> vec2<f32> {
     let previous = view.previous_view_proj * vec4(point - displacement, 1.0);
     let motion = (previous.xy / previous.w - now.xy / now.w)
         * vec2(0.5, -0.5) * view_aux.viewport_inv_viewport.xy;
-    return select(motion, vec2(65504.0), sheet_clock.z > 0.5);
+    return select(motion, vec2(65504.0), fall_frame.clock.z > 0.5);
 }
 
 fn splash_shade(input: SheetVertex) -> FallOutput {
     let phase = input.across_fraction.w;
     let corner = input.across_fraction.xz;
-    let lobes = 0.82 + 0.18 * noise_hash(floor(corner * 4.0 + input.discharge.xx * 29.0));
+    let q = corner + input.discharge.xx * 29.0;
+    let mist = foam_noise(q * 4.5 + phase * 1.5);
+    let scatter = foam_noise(q * 16.3 + mist * 1.9);
+    let lobes = 0.64 + 0.53 * mist;
     let support = 1.0 - smoothstep(0.06, lobes, dot(corner, corner));
     let alive = smoothstep(0.0, 0.15, phase) * (1.0 - smoothstep(0.69, 1.0, phase));
-    let foam_gain = 0.57 + 0.43 * smoothstep(0.04, 0.50, input.foam.x + input.foam.y);
-    let alpha = input.discharge.z * support * alive * foam_gain
-        * mix(0.32, 0.92, input.discharge.x) * mix(1.0, 0.78, input.discharge.w)
-        * receiving_fade(input, 0.18);
+    let foam_gain = 0.80 + 0.20 * smoothstep(0.04, 0.50, input.foam.x + input.foam.y);
+    let cloud = 0.56 * mist + 0.44 * scatter;
+    let beads = smoothstep(0.55, 0.79, cloud) * 0.96;
+    let spray = 0.33 * smoothstep(0.09, 0.76, cloud);
+    var alpha = input.discharge.z * support * alive * foam_gain
+        * mix(beads, spray, input.discharge.w) * receiving_fade(input, 0.12);
+    if input.across_fraction.y < -1.5 {
+        let d = dot(corner,corner) + 0.75 * (cloud - 0.5);
+        let rim = 1.0 - smoothstep(0.0, 0.94, d);
+        alpha = input.discharge.z * rim * (0.018 + 0.45 * cloud * cloud) * receiving_fade(input,0.018);
+    }
     if alpha < 0.012 { discard; }
     let up = vec3(0.0, 1.0, 0.0);
     let point = input.world_time.xyz;
     let direct = sun_irradiance(point) * fall_cloud(point) * max(0.0, environment_sun_direction().y);
-    let foam = (environment_diffuse(up) + direct) * vec3(0.82, 0.89, 0.88) / 3.14159265;
+    let shade = select(1.0, 0.29 + 0.72 * mist + 0.15 * input.discharge.x, input.across_fraction.y < -1.5);
+    let foam = shade * (environment_diffuse(up) + direct) * vec3(0.78, 0.89, 0.93) / 3.14159265;
     let air = environment_aerial(point, input.clip.xy * view_aux.viewport_inv_viewport.zw);
     let colour = (foam * air.transmission + air.scatter) * environment_storage_scale();
-    return FallOutput(vec4(colour, alpha), fall_motion(point, input.strand_motion), alpha);
+    return FallOutput(vec4(colour, alpha), fall_motion(point, input.motion), alpha);
 }
 
-fn tongue_shade(input: SheetVertex, look: vec3<f32>) -> FallOutput {
+// The independent variables of a falling film are distance along the
+// ledge and departure time. The solver already integrates the flight
+// time. A knot therefore stretches as the flow accelerates, without
+// sliding across its neighbours when the launch speed changes.
+fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel: vec2f, rank: f32) -> FallOutput {
+    let point = input.world_time.xyz;
+    let u = input.velocity_along.w;
     let fraction = input.across_fraction.w;
-    let trickle = input.receiving.z < 0.0;
-    let outlet = abs(input.receiving.z);
-    let flow = normalize(input.velocity_along.xyz * vec3(1.0, 0.0, 1.0) + vec3(1e-7, 0.0, 0.0));
-    let bend_end = select(0.24, mix(0.10, 0.26, outlet), trickle);
-    let bend = 1.5707963 * smoothstep(-0.18, bend_end, fraction);
-    // The reconstructed normal follows the same bend across the whole
-    // wetted lip. Facet normals would put creases on the transparent roll.
-    let normal = vec3(0.0, 1.0, 0.0) * cos(bend) + flow * sin(bend);
-    let up = select(-normal, normal, dot(normal, look) >= 0.0);
-    let facing = max(0.0, dot(up, look));
-    let grazing = pow(1.0 - facing, 3.0);
-    let reflection = environment_reflection(reflect(-look, up), 0.12, facing).radiance;
-    let diffuse = environment_diffuse(vec3(0.0, 1.0, 0.0));
-    let near = 1.0 - smoothstep(14.0, 46.0, distance(input.world_time.xyz, view.camera_xyz_time.xyz));
-    let opening_weight = mix(0.22, smoothstep(0.02, 0.86, outlet), near);
-    let roll = smoothstep(-0.15, 0.02, fraction)
-        * (1.0 - smoothstep(0.07 + 0.077 * opening_weight, 0.23, fraction));
-    let turn = abs(normal.y);
-    let crest_curve = mix(0.52,
-        smoothstep(0.10, 0.52, turn) * (1.0 - smoothstep(0.68, 0.98, turn)), near);
-    let reflected = mix(reflection, vec3(dot(reflection, vec3(0.2126, 0.7152, 0.0722))), 0.43);
-    let glass = mix(diffuse * 0.19, reflected, 0.38 + 0.31 * grazing)
-        + roll * (0.19 + 0.81 * crest_curve) * diffuse * vec3(0.41, 0.46, 0.46);
-    let root = smoothstep(0.16, 0.87, outlet);
-    let rim_light = vec3(dot(reflected, vec3(0.2126, 0.7152, 0.0722)));
-    let trickle_glass = mix(diffuse * vec3(0.42, 0.46, 0.44), rim_light, 0.12 + 0.18 * grazing)
-        + 0.38 * root * roll * crest_curve * diffuse;
-    var clear = select(glass, trickle_glass, trickle);
-    if trickle && near > 0.0 {
-        let sun = environment_sun_direction();
-        let glint = pow(max(dot(reflect(-sun, up), look), 0.0), 36.0);
-        let direct = sun_irradiance(input.world_time.xyz) * fall_cloud(input.world_time.xyz);
-        clear += 0.055 * near * roll * glint * max(0.0, dot(up, sun)) * direct;
+    let phase = vec2(u, birth);
+    let sweep = sheet_noise(phase, FALL_LOOP, vec2(0.94, 3.8), vec2(3.1, 21.3)) - 0.5;
+    let drift = sheet_noise(phase, FALL_LOOP, vec2(1.86, 6.7), vec2(13.71, 7.5)) - 0.5;
+    let warped = phase + vec2(0.31 * sweep + 0.17 * drift, 0.08 * drift - 0.11 * sweep);
+    let parcel = sheet_noise(warped, FALL_LOOP, vec2(3.7, 9.5), vec2(8.6, 3.7)) - 0.5;
+    let fold = warped + vec2(0.078 * parcel, 0.014 * parcel);
+    let wave = sheet_noise(fold, FALL_LOOP, vec2(8.9, 15.7), vec2(21.3, 5.2)) - 0.5;
+    let grain = sheet_noise(fold + 0.034 * wave, FALL_LOOP, vec2(19.2, 27.1), vec2(7.5, 15.7)) - 0.5;
+    let grit = sheet_noise(fold + vec2(0.024 * grain, 0.006 * wave), FALL_LOOP,
+        vec2(47.2, 56.0), vec2(13.7, 1.4)) - 0.5;
+    let aa = max(pixel.x, pixel.y * 1.5);
+    let fine = grain * (1.0 - smoothstep(0.025, 0.08, aa))
+        + 0.63 * grit * (1.0 - smoothstep(0.009, 0.03, aa));
+    // The same low-frequency parcels drive the plunge impulses on the CPU.
+    let turbulence = (0.5 - rank) * 0.57 + sweep * 0.33 + drift * 0.21
+        + parcel * 0.63 + wave * 0.52 + fine * 0.55;
+    let air = input.discharge.y;
+    let local = clamp(air + 0.28 * turbulence, 0.0, 1.0);
+    let taper = smoothstep(-1.0, -0.81, fraction);
+    let thickness = input.discharge.w;
+    let ratio = thickness / FALL_TEAR;
+    let turn = smoothstep(0.05, 0.55, ratio);
+    var wet = 1.0;
+    var chord = thickness;
+    var bevel = 0.0;
+    if ratio < 2.2 {
+        // The rough ledge concentrates thin films where neighbouring
+        // parcels leave together. Breakup sheds successively smaller
+        // droplets, still moving on their own time of flight.
+        let ledge = foam_noise(vec2(1.7 * u + 0.32 * sweep, 34.0)) - 0.5;
+        let load = 0.69 * ledge + 0.81 * turbulence + 0.23 * fine;
+        let torn = smoothstep(-0.02, 0.83, ratio + load);
+        let film = mix(torn, 1.0, smoothstep(0.75, 1.72, ratio));
+        let gather = smoothstep(-0.62, 0.10, fraction);
+        let spray = sheet_noise(phase, FALL_LOOP, vec2(37.1, 92.4), vec2(7.7, 45.8)) - 0.5;
+        let breakup = max(input.on_rock, smoothstep(0.01, 0.67, air));
+        let cluster = 0.48 * ledge + 0.39 * drift + 0.64 * parcel + 0.65 * wave + 0.87 * fine;
+        let jet = smoothstep(0.28, 0.66, cluster + 0.53 * sqrt(ratio));
+        let separated = smoothstep(0.29, 0.67, cluster * 0.46 + spray + 0.64 * fine + 0.48 * sqrt(ratio));
+        let unresolved = smoothstep(0.0025, 0.013, pixel.y);
+        let drops = mix(jet, mix(separated, jet * 0.57, unresolved), breakup);
+        let amount = smoothstep(0.0, 0.011, ratio);
+        wet = mix(amount, mix(drops * amount, film, turn), gather);
+        let radius = sqrt(0.13 * thickness / 3.14159265);
+        chord = mix(thickness, radius * (1.2 + 0.8 * drops), gather * (1.0 - turn));
+        bevel = (1.45 * grain + spray * 0.71) * gather * (1.0 - turn);
     }
-    let rim = input.edge * input.edge;
-    let lip = input.velocity_along.w;
-    let opening = 0.91 + 0.15 * sin(3.41 * lip) + 0.11 * cos(7.91 * lip);
-    let wet_start = smoothstep(-1.0 + 0.34 * rim, select(-0.26, -0.52, trickle) + 0.24 * rim, fraction);
-    let end = select((0.17 + 0.065 * opening_weight - 0.08 * rim) * opening,
-        mix(0.10, 0.40, outlet) * opening, trickle);
-    let wet = wet_start * (1.0 - smoothstep(-0.05 + 0.13 * opening_weight, end, fraction));
-    let edge = 1.0 - smoothstep(0.22, 1.0, input.edge);
-    let coat = 0.040 + 0.055 * grazing
-        + 0.42 * roll * (0.28 + 0.72 * crest_curve) * (0.35 + 0.65 * opening_weight);
-    let trickle_coat = 0.015 + (0.25 + 0.12 * grazing + 0.21 * roll * crest_curve) * root;
-    let from_bank = smoothstep(0.02, 0.45, dot(look, flow));
-    let grounding = select(0.006, mix(0.055, 0.012, from_bank), trickle);
-    let alpha = select(coat, trickle_coat, trickle) * wet * edge * mix(0.48, 1.0, near)
-        * receiving_fade(input, grounding);
-    if alpha < 0.004 { discard; }
-    let air = environment_aerial(input.world_time.xyz, input.clip.xy * view_aux.viewport_inv_viewport.zw);
-    let colour = (clear * air.transmission + air.scatter) * environment_storage_scale();
-    let motion = fall_motion(input.world_time.xyz, input.velocity_along.xyz * sheet_clock.y);
-    return FallOutput(vec4(colour, alpha), motion, 0.0);
+    let rivulet = max(0.0, -turbulence + wave * 0.5);
+    let gaps = 1.0 - smoothstep(0.55, 1.02, rivulet);
+    let edge = 1.0 - smoothstep(0.22, 1.0, input.edge + turbulence * 0.27);
+    let foot = select(1.0 - smoothstep(0.92, 1.0, fraction),
+        smoothstep(-0.09, 0.18 + 0.16 * wave, input.receiving.y), input.receiving.z > 0.5);
+    let cover = taper * wet * edge * foot * mix(1.0, gaps, smoothstep(0.12, 0.55, air));
+    let entrained = smoothstep(-0.05, 0.30, fraction + 0.093 * sweep)
+        * (1.0 - exp(-max(0.0, 1.5 * air + (0.56 + air) * turbulence + 0.11)));
+    let aeration = mix(0.36, 1.0, smoothstep(0.003, 0.020, thickness)) * clamp(entrained * (0.91 + 0.27 * drift + 0.18 * wave)
+        * (1.0 - 0.36 * (1.0 - smoothstep(0.27, 1.0, ratio)) * turn), 0.0, 1.0);
+    let optical_depth = chord * 12.0;
+    let density = 1.0 - exp(-optical_depth - 2.7 * aeration);
+    // Hand off to volume parcels as the film leaves its support.
+    let attached = 1.0 - smoothstep(0.018, 0.22 + 0.19 * parcel + 0.068 * wave, input.discharge.z);
+    let opacity = cover * density * attached;
+    let core = opacity > 0.52 && fraction > -0.71;
+    if opacity < 0.008 || (solid && !core) { discard; }
+    let alpha = opacity * strand_clearance(input, mix(0.035, 0.008, input.on_rock), core);
+    if alpha < 0.008 { discard; }
+    if solid { return FallOutput(vec4(0.0, 0.0, 0.0, alpha), vec2(0.0), 0.0); }
+
+    let across = vec3(input.across_fraction.x, 0.0, input.across_fraction.z);
+    let velocity = input.velocity_along.xyz;
+    let tangent = normalize(velocity + vec3(0.0, -1e-6, 0.0));
+    let normal = normalize(cross(across, tangent) + vec3(0.0, 0.0, 1e-6));
+    // Resolve capillary ripples along the path as well as across it.
+    // The shortest waves disappear when the pixel covers a whole crest.
+    let distance = input.across_fraction.y * fraction;
+    let surface = vec2(u + 0.035 * wave, birth + 0.135 * distance + 0.003 * fine);
+    let ripple = (sheet_noise(surface, FALL_LOOP, vec2(42.4, 97.8), vec2(6.7, 24.9)) - 0.5)
+        * (1.0 - smoothstep(0.009, 0.029, aa));
+    let capillary = (sheet_noise(surface, FALL_LOOP, vec2(112.6, 223.1), vec2(15.7, 11.4)) - 0.5)
+        * (1.0 - smoothstep(0.003, 0.011, aa));
+    let slope = across * (0.31 * ripple + 0.39 * capillary + 0.34 * parcel + 0.32 * wave - 0.18 * drift + 0.54 * fine + 1.2 * bevel)
+        + tangent * (0.21 * sweep - 0.16 * wave + 0.31 * fine + 0.38 * ripple - 0.41 * capillary);
+    let face = normalize(select(-normal, normal, dot(normal, look) >= 0.0) + slope);
+    let nv = clamp(dot(face, look), 0.0, 1.0);
+    let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+    let reflected = environment_reflection(reflect(-look, face), 0.156 + 0.29 * local, nv).radiance;
+    let sun = environment_sun_direction();
+    let direct = sun_irradiance(point) * fall_cloud(point);
+    let diffuse = environment_diffuse(vec3(0.0, 1.0, 0.0));
+    let lit = (diffuse + direct * max(0.0, sun.y)) / 3.14159265;
+    let curtain = lit * vec3(0.008, 0.088, 0.105) * (0.65 + 0.62 * turbulence);
+    let polish = 1.0 - 0.78 * local;
+    let glint = pow(max(dot(reflect(-sun, face), look), 0.0), 272.0) * 0.32 * direct * polish;
+    let clear = mix(curtain, reflected, fresnel) + glint;
+    let bubbles = lit * vec3(0.74, 0.91, 0.93)
+        * (0.75 + 0.28 * max(0.0, dot(face, sun)) + 0.38 * turbulence + 0.36 * fine + 0.26 * ripple + 0.26 * capillary);
+    let radiance = mix(clear, bubbles, aeration);
+    let fog = environment_aerial(point, input.clip.xy * view_aux.viewport_inv_viewport.zw);
+    let colour = (radiance * fog.transmission + fog.scatter) * environment_storage_scale();
+    let motion = velocity * fall_frame.clock.y + input.motion + vec3(0.0, input.receiving.x, 0.0);
+    return FallOutput(vec4(colour, alpha), fall_motion(point, motion), aeration * alpha);
 }
 
 fn sheet_shade(input: SheetVertex, solid: bool) -> FallOutput {
     let point = input.world_time.xyz;
     let look = normalize(view.camera_xyz_time.xyz - point);
     let lip = input.velocity_along.w;
-    let birth = sheet_age(sheet_clock.x - input.world_time.w);
+    let birth = sheet_age(fall_frame.clock.x - input.world_time.w);
     let down = birth * input.discharge.x;
     let xy = vec2(lip, down) * vec2(2.4, 0.68);
     let span = FALL_LOOP * input.discharge.x * 0.68;
@@ -269,186 +319,12 @@ fn sheet_shade(input: SheetVertex, solid: bool) -> FallOutput {
     let coarse = sheet_noise(xy, span, vec2(2.4), vec2(0.0));
     let fine = sheet_noise(xy, span, vec2(8.7), vec2(0.0));
     let rank = 0.28 * coarse + 0.10 * fine + 0.62 * grouped;
-    let pixel = max(length(dpdx(xy)), length(dpdy(xy)));
-    let geometry_normal = normalize(cross(dpdx(point), dpdy(point)));
-    if input.across_fraction.y < 0.0 && input.across_fraction.y > -1.5 {
+    let footprint = fwidth(vec2(lip, input.world_time.w));
+    if input.across_fraction.y < 0.0 {
         if solid { discard; }
         return splash_shade(input);
     }
-    if input.wet_tongue != 0u {
-        if solid { discard; }
-        return tongue_shade(input, look);
-    }
-    let width = max(0.025, min(0.27, 0.10 * pixel));
-    let tangent = normalize(input.velocity_along.xyz + vec3(1e-8, -1e-8, 0.0));
-    let across = input.across_fraction.xz;
-    let is_filament = input.across_fraction.y <= -2.0;
-    let normal = normalize(cross(vec3(across.x, 0.0, across.y), tangent));
-    let geometric = select(-geometry_normal, geometry_normal, dot(geometry_normal, normal) > 0.0);
-    let fraction = input.across_fraction.w;
-    let feather_width = select(0.018, 0.14, is_filament && fraction > 0.23);
-    let geometry_weight = 0.38 * smoothstep(0.34, 0.76, fraction);
-    let sheet_normal = mix(normal, geometric, geometry_weight);
-    let contour = normalize(select(sheet_normal, input.strand_normal, is_filament));
-    var face = select(-contour, contour, dot(contour, look) >= 0.0);
-    let breakout = input.discharge.y;
-    let breakup = select(strand_breakup(input.discharge.w), 0.0, is_filament);
-    let below_tongue = smoothstep(0.02, 0.23, fraction);
-    let broken = smoothstep(rank - 0.24 - width, rank + 0.09 + width, breakout);
-    let parcel = sheet_noise(vec2(lip, birth), FALL_LOOP, vec2(2.1, 5.25), vec2(117.0, 0.0));
-    let pulse = smoothstep(0.40, 0.72, 0.86 * parcel + 0.14 * fine);
-    let packet_birth = birth + (fine - 0.5) * 0.018;
-    let packet = aeration_packet(lip, packet_birth);
-    let radial = normalize(input.strand_normal - tangent * dot(input.strand_normal, tangent)
-        + vec3(1e-7, 0.0, 0.0));
-    let view_across = normalize(look - tangent * dot(look, tangent) + vec3(1e-7, 0.0, 0.0));
-    let filament_chord = dot(radial, view_across);
-    if is_filament && filament_chord <= 0.0 { discard; }
-    let flute = dot(radial, cross(tangent, view_across));
-    let fibre = sheet_noise(vec2(2.3 * flute + 1.7 * lip, birth),
-        FALL_LOOP, vec2(4.1, 5.4), vec2(14.0, 0.0));
-    let filament_cover = mix(0.52, 0.98, smoothstep(0.05, 0.59, packet + 0.13 * pulse))
-        * smoothstep(0.04, mix(0.62, 0.96, fibre * below_tongue), filament_chord);
-    let passing_cover = select(1.0, filament_cover, is_filament);
-    let filament_white = smoothstep(0.06, 0.58, fraction)
-        * mix(0.85, 1.0, 0.78 * packet + 0.22 * pulse);
-    let streak_white = smoothstep(0.42, 0.89, input.across_fraction.w)
-        * smoothstep(0.23, 0.78, 0.65 * coarse + 0.35 * fine);
-    let parcel_foam = breakup * below_tongue * (0.12 + 0.53 * pulse);
-    let base_white = max(mix(pow(breakout, 1.18), broken, 0.74), 0.63 * streak_white);
-    let sheet_white = max(base_white, parcel_foam);
-    let white = select(sheet_white * below_tongue, filament_white, is_filament);
-    let clear = 1.0 - white;
-    // Preserve the long strands of a small discharge when the trail widens
-    // in time. The lower-frequency mask follows each parcel from the lip.
-    let rivulet = sheet_noise(vec2(lip, birth), FALL_LOOP, vec2(3.2, 0.28), vec2(18.0, 0.0));
-    let tear = pow(0.84 * rivulet + 0.16 * coarse, 2.7);
-    let threshold = mix(tear, 0.32, smoothstep(1.5, 4.0, pixel));
-    let thinness = 1.0 - smoothstep(0.12, 0.45, input.discharge.z);
-    let tip = 0.73 + 0.24 * fine;
-    let taper = smoothstep(tip - 0.25, tip, input.across_fraction.w);
-    let sheet_presence = smoothstep(threshold - width, threshold + width,
-        input.discharge.z * (1.0 - 0.88 * thinness * taper));
-    let pulses = mix(0.42, 1.0, smoothstep(0.26, 0.70, 0.7 * coarse + 0.3 * fine));
-    let strand_presence = smoothstep(-0.70, -0.13, fraction)
-        * mix(1.0, pulses, smoothstep(0.16, 0.77, fraction));
-    let ruptures = 1.0 - 0.62 * smoothstep(0.55, 1.0, input.discharge.z);
-    let breaks_apart = ruptures * smoothstep(0.45, 0.92, input.across_fraction.w);
-    let feather = 1.0 - breaks_apart * smoothstep(0.50 + 0.19 * fine, 1.0, input.edge);
-    let strand_cover = select(sheet_presence * feather, strand_presence, is_filament);
-    let spread = mix(0.63 * coarse + 0.37 * grouped, 0.5, smoothstep(0.9, 3.0, pixel));
-    let contact = 0.85 + 0.055 * spread;
-    let path_foot = 1.0 - smoothstep(contact, 0.98 + 0.02 * spread, input.across_fraction.w);
-    let side = input.edge * input.edge;
-    let rounding = select((0.018 + 0.13 * side) * (0.72 + 0.56 * fine), 0.0, is_filament);
-    let contact_foam = smoothstep(0.10, 0.68, input.foam.x + 0.64 * input.foam.y);
-    let ribbon_foot = smoothstep(rounding - 0.065 * contact_foam,
-        rounding + select(0.17 + 0.21 * contact_foam, 0.24 + 0.12 * fine, is_filament),
-        input.receiving.y);
-    let strand_foot = smoothstep(0.03 + 0.16 * coarse, 0.36 + 0.19 * fine, input.receiving.y);
-    let plunge_foot = mix(ribbon_foot, strand_foot, breakup);
-    let meets_pool = input.receiving.z > 0.5;
-    let spent = smoothstep(0.025, select(0.15, 0.42, is_filament), input.receiving.y);
-    let foot = select(path_foot, min(path_foot, spent * plunge_foot), meets_pool);
-    let reach = 0.79 + 0.10 * noise_hash(vec2(36.0, lip * 8.41));
-    let feathered_foot = 1.0 - smoothstep(reach - 0.07, reach + 0.10, fraction);
-    let contact_cover = foot * select(1.0, feathered_foot, is_filament)
-        * mix(1.0, smoothstep(0.18, 0.71, tear + 0.54 * fine),
-        smoothstep(0.51, 0.90, input.across_fraction.w));
-    let wet_cover = strand_cover * contact_cover * passing_cover;
-    // The dense sheet reaches the body on its path; light scatters before
-    // the geometric edge. The clear film at the root has partial coverage
-    // so the receiving surface can show through it from behind.
-    let boundary = select(select(0.0, 1.0, foot > 0.35), contact_cover, is_filament);
-    let root_coverage = select(1.0, mix(0.38, 1.0, smoothstep(0.12, 0.39, fraction)), is_filament);
-    // A strand viewed along its axis occupies less of the projected film.
-    // Its remaining optical coverage is drawn over the water behind it.
-    let projected_width = length(cross(look, tangent));
-    let downstream = normalize(vec3(across.y, 0.0, -across.x));
-    // Keep this classification fixed along the strand. A local tangent
-    // crosses the eye as the water curves and would cut the depth between rows.
-    let front_distance = dot(view.camera_xyz_time.xyz, downstream) - input.front_plane;
-    let upstream_overlap = 1.0 - smoothstep(0.66, 1.55, front_distance);
-    let overhead_overlap = smoothstep(0.52, 0.73, look.y);
-    let overlap = max(upstream_overlap, overhead_overlap);
-    let horizontal_look = look.xz / max(0.001, length(look.xz));
-    let facing_support = smoothstep(0.30, 0.78, abs(dot(horizontal_look, downstream.xz)));
-    let centre_coverage = smoothstep(0.49, 0.99, filament_chord);
-    let projected_cover = select(1.0,
-        smoothstep(0.52, 0.89, projected_width) * centre_coverage
-            * mix(0.34, 1.0, facing_support) * (1.0 - 0.63 * overlap),
-        is_filament);
-    let presence = strand_cover * boundary * passing_cover * root_coverage * projected_cover;
-    let writes_depth = presence > 0.5;
-    if solid && !writes_depth { discard; }
-    // The colour draw sees the depth written by its own covered core.
-    // It uses the same opacity on either side of the depth threshold.
-    let clearance = strand_clearance(input, feather_width, writes_depth);
-    if clearance <= 0.0 { discard; }
-    if wet_cover < 0.015 {
-        discard;
-    }
-    let seam = smoothstep(0.0, 0.05, input.world_time.w);
-    let streak = sheet_noise(xy + vec2(0.11 * (coarse - fine), 0.0), span,
-        vec2(4.0, 0.82), vec2(0.0)) - 0.5;
-    let spray = sheet_noise(xy, span, vec2(13.1, 1.65), vec2(23.9)) - 0.5;
-    let grain = mix(0.68 * streak + 0.32 * spray, 0.0, smoothstep(0.65, 2.8, pixel));
-    let ripples = (0.92 * grain + 0.38 * (coarse - fine)) * cross(tangent, face)
-        + 0.26 * spray * tangent;
-    face = normalize(face + ripples * below_tongue);
-    let nv = max(0.0, dot(face, look));
-    let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
-    let streak_cover = mix(1.0, mix(0.48, 1.0, pulse),
-        breakup * smoothstep(0.20, 0.72, input.across_fraction.w));
-    let clear_outlet = is_filament && input.discharge.z < 0.53;
-    let outlet_film = select(0.0, 0.34 * (1.0 - smoothstep(0.03, 0.33, fraction)), clear_outlet);
-    let glass_alpha = min(mix(select(0.46, 0.58, clear_outlet), 0.88, below_tongue),
-        fresnel + 0.07 + 1.7 * input.discharge.w + 0.35 * breakout + outlet_film);
-    let trickle_film = select(1.0, mix(0.70, 1.0, smoothstep(-0.09, 0.19, fraction)), is_filament);
-    let film_opacity = (clear * glass_alpha + white * (0.90 + 0.18 * grain)) * streak_cover;
-    let glass_cover = film_opacity * strand_cover * mix(0.62, 1.0, seam) * contact_cover * trickle_film;
-    let optical_chord = select(1.0, mix(0.29, 1.0, pow(max(0.0, filament_chord), 1.8)),
-        is_filament);
-    let opacity = glass_cover * passing_cover * optical_chord * clearance;
-    if opacity < 0.012 { discard; }
-    if solid { return FallOutput(vec4(0.0, 0.0, 0.0, opacity), vec2(0.0), 0.0); }
-    let roughness = mix(0.12, mix(0.055, 0.39, white), below_tongue);
-    let mirror = environment_reflection(reflect(-look, face), roughness, nv).radiance;
-    let light = environment_sun_direction();
-    let direct = sun_irradiance(point) * fall_cloud(point);
-    let diffuse = mix(environment_diffuse(face), environment_diffuse(vec3(0.0, 1.0, 0.0)), 0.35);
-    let foam = (diffuse + direct * (0.24 + 0.76 * max(dot(face, light), 0.0)))
-        * (select(0.22, 0.34, is_filament) + 0.36 * grain);
-    let translucence = mix(vec3(0.97, 1.0, 1.04), vec3(0.71, 0.94, 1.0), breakout * (0.36 - grain));
-    let churn = foam * translucence * (0.60 + 0.72 * smoothstep(-0.44, 0.32, grain));
-    let glint = pow(max(dot(reflect(-light, face), look), 0.0), 160.0) * 0.055 * direct;
-    let glass = mirror * (0.18 + 0.82 * fresnel) + glint * below_tongue;
-    let trickle_tongue = select(0.0, 0.32 * (1.0 - below_tongue), is_filament);
-    let clear_light = mix(mix(glass, diffuse * 0.22, trickle_tongue),
-        diffuse * vec3(0.53, 0.57, 0.55), outlet_film);
-    let uv = input.clip.xy * view_aux.viewport_inv_viewport.zw;
-    let aerial = environment_aerial(point, uv);
-    let mixing = select(smoothstep(0.72, 0.99, input.across_fraction.w),
-        1.0 - smoothstep(0.05, 0.58, input.receiving.y), meets_pool);
-    let aerated = (environment_diffuse(vec3(0.0, 1.0, 0.0)) + direct * max(0.0, light.y))
-        * vec3(0.84, 0.90, 0.89) / 3.14159265;
-    let parcel_light = mix(0.16, 1.38, pulse);
-    let broken_light = mix(churn, aerated * parcel_light, breakup * below_tongue);
-    let filament_light = mix(clear_light,
-        aerated * (0.42 + 0.26 * fibre + 0.18 * pulse + 0.45 * packet), white);
-    let sheet_colour = select(mix(clear_light, broken_light, white), filament_light, is_filament);
-    let spray_light = mix(sheet_colour, aerated,
-        mixing * (1.0 - thinness) * mix(0.32 + 0.58 * contact_foam + 0.10 * fine, 0.93, breakup));
-    let colour = (spray_light * aerial.transmission + aerial.scatter) * environment_storage_scale();
-    let path_distance = select(input.across_fraction.y, -input.across_fraction.y - 2.0, is_filament);
-    let last_fraction = input.across_fraction.w - length(input.velocity_along.xyz) * sheet_clock.y
-        / max(0.001, path_distance);
-    let fold_delta = (fold_weight(input.across_fraction.w) - fold_weight(last_fraction))
-        * select(1.0, 0.18, is_filament);
-    let displacement = input.velocity_along.xyz * sheet_clock.y
-        + fold_delta * sheet_fold(lip, birth, across) + input.strand_motion + vec3(0.0, input.receiving.x, 0.0);
-    return FallOutput(vec4(colour, opacity), fall_motion(point, displacement),
-        white * wet_cover * streak_cover * clearance);
+    return curtain_shade(input, solid, look, birth, footprint, rank);
 }
 
 @fragment fn sheet_thin(input: SheetVertex) -> FallOutput {

@@ -4,7 +4,7 @@ mod canopy;
 mod column;
 mod crest;
 mod falls;
-pub use falls::FallsProfile;
+pub use falls::{FallContacts, FallsProfile};
 mod flow;
 mod river_work;
 pub use river_work::RiverWorkTap;
@@ -1820,8 +1820,17 @@ impl SceneContribution for Water {
                 &p.queue,
                 config,
                 displayed_map,
-                now,
-                previous,
+                (now, previous),
+                live.as_ref().map_or_else(
+                    || {
+                        self.foam
+                            .as_ref()
+                            .map(|foam| foam.wind)
+                            .or(self.crest_wind)
+                            .unwrap_or_default()
+                    },
+                    |forcing| forcing.wind,
+                ),
                 self.invalid || frame.time.capture,
             );
         }

@@ -7,39 +7,46 @@ fn source_matches(hit: GatherHit, body: OpticsBody) -> bool {
     return body.low.w == 0.0 || fall_coverage(hit) > 0.018;
 }
 
-// A narrow fall can fit between two screen-space march samples. A small
-// cone around the reflection ray can see water on the unresolved facets.
-// Accept only tagged, on-screen radiance whose reconstructed point agrees
-// with that cone. The box supplies a search interval, never a colour hit.
-fn nearby_fall(origin: vec3<f32>, ray: vec3<f32>, interval: vec2<f32>, body: OpticsBody) -> GatherHit {
-    if interval.x >= interval.y || ray.y <= 0.0 { return empty_hit(); }
-    let viewport = view_aux.viewport_inv_viewport.xy;
-    let segment = (optics_project(origin + ray * interval.y).xy
-        - optics_project(origin + ray * interval.x).xy) * viewport;
-    let across = normalize(vec2(segment.y, -segment.x) + vec2(1e-5, 0.0));
-    let footprint = 2.1 * across * view_aux.viewport_inv_viewport.zw;
-    let offsets = array(0.0, -1.0, 1.0);
+// A fall occupies a thin sheet in its box. Project its gathered depth
+// back onto the water ray. Start near the bottom of the sheet and try
+// further samples when a hole in the film or a foreground object intervenes.
+// A box entry is never itself a colour. Only visible tagged depth inside
+// the box and the reflection footprint can supply light.
+fn reflected_fall(origin: vec3f, ray: vec3f, interval: vec2f, body: OpticsBody) -> GatherHit {
+    let lo = max(interval.x, 0.045 / ray.y);
+    if lo >= interval.y { return empty_hit(); }
+    let camera = view.camera_xyz_time.xyz;
+    let seeds = array(0.10, 0.36, 0.64, 0.89);
     var best = empty_hit();
-    for (var i = 0u; i <= 10u; i++) {
-        let along = mix(interval.x, interval.y, f32(i) / 10.0);
-        let sample_uv = optics_project(origin + ray * along);
-        if sample_uv.z < 0.0 { continue; }
-        for (var offset = 0u; offset < 3u; offset++) {
-            var candidate = gather_at(sample_uv.xy + footprint * offsets[offset]);
-            if candidate.distance <= 0.0 || !trace_source(candidate, origin, body, true, 0.0) { continue; }
-            let relative = candidate.point - origin;
+    for (var i = 0u; i < 4u; i++) {
+        var t = mix(lo, interval.y, seeds[i]);
+        for (var j = 0u; j < 3u; j++) {
+            let at = origin + t * ray;
+            let uv = optics_project(at);
+            if uv.z < 0.0 { break; }
+            var sample = gather_at(uv.xy);
+            if sample.distance <= 0.0 || sample.point.y <= origin.y + 0.045
+                || !in_box(sample.point, body) { break; }
+            let coverage = fall_coverage(sample);
+            if coverage <= 0.018 { break; }
+            let relative = sample.point - origin;
             let travel = dot(relative, ray);
-            if travel < interval.x || travel > interval.y { continue; }
-            let deviation = length(relative - travel * ray);
+            if travel < interval.x || travel > interval.y { break; }
+            let error = length(relative - travel * ray);
             let radius = 0.10 + 0.032 * travel;
-            let support = 1.0 - smoothstep(0.12 * radius, radius, deviation);
-            candidate.edge *= support * smoothstep(0.018, 0.21, fall_coverage(candidate));
-            if candidate.edge > best.edge {
-                best = candidate;
-            }
+            let support = 1.0 - smoothstep(0.12 * radius, radius, error);
+            sample.edge *= support * smoothstep(0.018, 0.21, coverage);
+            if sample.edge > best.edge { best = sample; }
+            if support >= 0.995 { return best; }
+            // One Newton step on distance to the camera. A grazing ray
+            // has no well-conditioned step. Let the next seed take it.
+            let line = at - camera;
+            let rate = dot(ray, line);
+            if abs(rate) < 0.05 * length(line) { break; }
+            t += (sample.distance * sample.distance - dot(line, line)) / (2.0 * rate);
+            if t < lo || t > interval.y { break; }
         }
     }
-    best.edge *= 0.76;
     return best;
 }
 
