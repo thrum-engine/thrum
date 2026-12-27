@@ -27,6 +27,7 @@ use crate::runtime::{DeviceSite, PipelineInput};
 
 mod drawn;
 mod faces;
+mod kept;
 pub(crate) use drawn::CASTER_BITS;
 pub(super) use drawn::Caster;
 use faces::Faces;
@@ -51,10 +52,37 @@ struct Held {
 }
 
 /// Which lamp has which map, and which maps to trace for this picture.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Plan {
     held: [Option<Held>; MAPS],
     frame: u64,
+}
+
+/// Each attempt starts from the maps last submitted. A discarded first picture
+/// never filled its new maps, even if the next picture asks for the same lamps.
+#[derive(Default)]
+struct Schedule {
+    submitted: Plan,
+    pending: Option<Plan>,
+}
+
+impl Schedule {
+    fn update(
+        &mut self,
+        lights: &[SyntheticPointLight],
+        eye: Vec3,
+        most: usize,
+    ) -> (LampMaps, LampMapRefresh) {
+        self.pending
+            .insert(self.submitted.clone())
+            .update(lights, eye, most)
+    }
+
+    fn submit(&mut self) {
+        if let Some(plan) = self.pending.take() {
+            self.submitted = plan;
+        }
+    }
 }
 
 impl Plan {
@@ -158,7 +186,7 @@ impl Plan {
 /// The maps, the passes that fill them and what the forward pass reads.
 pub(super) struct LampShadows {
     pub(super) settings: QualitySettings,
-    plan: Plan,
+    plan: Schedule,
     /// The maps to fill for this picture.
     due: LampMapRefresh,
     refresh: wgpu::Buffer,
@@ -174,6 +202,7 @@ enum Source {
 }
 
 struct Traced {
+    kept: std::sync::Mutex<kept::Kept>,
     faces: Faces,
     queue: wgpu::Queue,
     lamps: wgpu::Buffer,
@@ -251,6 +280,7 @@ impl Traced {
                 ..Default::default()
             });
         Self {
+            kept: std::sync::Mutex::default(),
             faces: Faces::new(device),
             queue: queue.clone(),
             lamps: uniform::<LampMaps>(device, "lamp map places"),
@@ -292,7 +322,7 @@ impl LampShadows {
         };
         Self {
             settings,
-            plan: Plan::default(),
+            plan: Schedule::default(),
             due: LampMapRefresh::zeroed(),
             refresh,
             carried: Vec::new(),
@@ -339,14 +369,22 @@ impl LampShadows {
         self.carried.binary_search(&slot).is_ok()
     }
 
-    /// Say which of the things that rays meet are `carried`, by their numbers there and their places.
-    /// Each lamp shines through those of its own carrier.
-    pub(super) fn shine_through(&self, carried: &[(u32, [f32; 3])]) {
-        if let Source::Traced(traced) = &self.source {
-            let carriers = shone_through(&self.due, carried);
-            traced
-                .queue
-                .write_buffer(&traced.carriers, 0, bytemuck::bytes_of(&carriers));
+    pub(super) fn kept(&self) -> Option<std::sync::MutexGuard<'_, kept::Kept>> {
+        match &self.source {
+            Source::Traced(traced) => Some(
+                traced
+                    .kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
+            Source::Drawn(_) => None,
+        }
+    }
+
+    pub(super) fn submitted(&mut self) {
+        self.plan.submit();
+        if let Some(mut kept) = self.kept() {
+            kept.submitted();
         }
     }
 
@@ -460,6 +498,7 @@ fn map_of(lamp: &[[f32; 4]; 5]) -> usize {
 fn shone_through(due: &LampMapRefresh, carried: &[(u32, [f32; 3])]) -> LampCarriers {
     let mut carriers = LampCarriers {
         things: [[[u32::MAX; 4]; 16]; MAPS],
+        cones: [kept::ALL; MAPS],
     };
     for lamp in &due.maps[..due.count[0] as usize] {
         let Some((at, carrier)) = faces::carrier(lamp) else {
@@ -558,6 +597,11 @@ impl super::SceneContext<'_> {
             contribution.filter(|some| !beyond.is_empty() || some.shadow_bounds().is_some());
         let (refresh, faced) = match &lamps.source {
             Source::Traced(traced) => {
+                traced
+                    .kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .faces(!beyond.is_empty());
                 let (refresh, faced) = faces::reached_first(&lamps.due, &beyond);
                 traced
                     .queue
@@ -635,6 +679,15 @@ impl super::SceneContext<'_> {
             .ok_or(RenderError::GraphPassMismatch)?;
         match &lamps.source {
             Source::Traced(traced) => {
+                let mut kept = traced
+                    .kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut carriers = shone_through(&lamps.due, &kept.carried);
+                kept.cones(&lamps.due, &mut carriers);
+                traced
+                    .queue
+                    .write_buffer(&traced.carriers, 0, bytemuck::bytes_of(&carriers));
                 let count = lamps.due.count[0];
                 pass.set_pipeline(&traced.trace);
                 pass.set_bind_group(0, group.as_ref(), &[]);
@@ -659,6 +712,19 @@ mod tests {
             candela: [10.0; 3],
             ..SyntheticPointLight::DARK
         }
+    }
+
+    #[test]
+    fn a_discarded_picture_does_not_claim_to_have_filled_new_maps() {
+        let lights: Vec<_> = (0..6_u8).map(|x| lamp(f32::from(x) * 3.0)).collect();
+        let mut schedule = Schedule::default();
+        for _ in 0..2 {
+            assert_eq!(schedule.update(&lights, Vec3::ZERO, 4).1.count[0], 6);
+        }
+        schedule.submit();
+        // Even a discarded picture without lights must not evict the six maps.
+        schedule.update(&[], Vec3::ZERO, 4);
+        assert_eq!(schedule.update(&lights, Vec3::ZERO, 4).1.count[0], 4);
     }
 
     #[test]

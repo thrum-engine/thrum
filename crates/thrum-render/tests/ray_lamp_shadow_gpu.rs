@@ -38,11 +38,97 @@ mod metal {
             println!("lamps {method:?}");
             let (device, queue, caps) = support::device(&gpu, hardware, 1);
             walls_stop_lamps(&device, &queue, &caps, method);
+            moving_a_wall_clears_its_old_shadow(&device, &queue, &caps);
+            first_picture_with_six_lamps_is_discarded(&device, &queue, &caps);
             wall_outside_camera_and_sun_volumes_still_casts(&device, &queue, &caps);
             mirrored_receiver_keeps_its_exposed_lamp_light(&device, &queue, &caps);
             a_long_lamp_beside_a_wall_lights_its_own_side_only(&device, &queue, &caps);
         }
     }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn first_picture_with_six_lamps_is_discarded(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        caps: &thrum_render::capabilities::DeviceCapabilities,
+    ) {
+        let wall = fixture::box_at(1, Vec3::new(0.0, 0.6, 1.0), Vec3::new(0.8, 0.6, 0.1));
+        let mut scene = fixture::scene(Vec3::ZERO, &[wall]);
+        scene.lamp_shadows = true;
+        scene.local_lights = (0..6_u8)
+            .map(|i| {
+                lamp(
+                    Vec3::new(0.2 * f32::from(i) - 0.5, 1.0, 2.0),
+                    4.0,
+                    [1000.0; 3],
+                )
+            })
+            .collect();
+        let lighting = fixture::sun(Vec3::Y, 0.0);
+        let (mut prepared, mut target) = fixture::prepare(device, caps, queue, &scene, lighting);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        prepared
+            .encode(&mut encoder, caps.generation(), &target, None)
+            .expect("encode");
+        drop(encoder);
+        // All six maps still need their first trace, even though only four are due per picture.
+        prepared
+            .update_frame(queue, &mut target, &scene, lighting, 1.0)
+            .expect("retry");
+        let pixels = support::submit_bytes(device, queue, &prepared, &target);
+        let colour = fixture::sample(&scene.view, &pixels, Vec3::ZERO);
+        assert!(colour[0] <= 2, "light through an unfilled map: {colour:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn moving_a_wall_clears_its_old_shadow(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        caps: &thrum_render::capabilities::DeviceCapabilities,
+    ) {
+        let wall = |x| fixture::box_at(1, Vec3::new(x, 0.55, 1.0), Vec3::new(0.23, 0.4, 0.1));
+        let mut scene = fixture::scene(Vec3::ZERO, &[wall(0.0)]);
+        scene.lamp_shadows = true;
+        scene.local_lights = vec![lamp(Vec3::new(0.0, 1.0, 2.0), 4.0, [1000.0; 3])];
+        let lighting = fixture::sun(Vec3::Y, 0.0);
+        let (mut prepared, mut target) = fixture::prepare(device, caps, queue, &scene, lighting);
+        for (x, submit) in [
+            (0.0, true),
+            (0.0, true),
+            (0.8, true),
+            (0.0, true),
+            (-0.8, false),
+            (-0.8, true),
+            (0.0, true),
+        ] {
+            scene.instances[1] = wall(x);
+            prepared
+                .upload_instances(queue, &scene.instances, &[1])
+                .expect("moved wall");
+            prepared
+                .update_frame(queue, &mut target, &scene, lighting, 1.0)
+                .expect("frame");
+            if !submit {
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                prepared
+                    .encode(&mut encoder, caps.generation(), &target, None)
+                    .expect("encode");
+                continue;
+            }
+            let pixels = support::submit_bytes(device, queue, &prepared, &target);
+            prepared.commit_frame();
+            let colour = fixture::sample(&scene.view, &pixels, Vec3::ZERO);
+            if x.abs() < 0.1 {
+                assert!(colour[0] <= 2, "wall at {x}, light leaked: {colour:?}");
+            } else {
+                assert!(
+                    colour[0] > 20,
+                    "wall at {x}, old shadow remains: {colour:?}"
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]

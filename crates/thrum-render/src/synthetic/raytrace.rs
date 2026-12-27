@@ -396,18 +396,7 @@ impl SceneStructure {
         let alpha = scene.history.presentation_alpha();
         recorded.synchronize(scene.history.key(), self.slots as usize);
         let meshes = arena.mesh_structures();
-        let cube = if matches!(
-            scene
-                .pending_view
-                .as_ref()
-                .unwrap_or(&scene.view_sample)
-                .projection(),
-            super::Projection::OrthographicFixture
-        ) {
-            MeshId::CUBE_REVERSED
-        } else {
-            MeshId::CUBE
-        };
+        let cube = scene.ray_cube();
         let entity_mask = if hit_table.is_some() {
             RAY_MASK_OPAQUE
         } else {
@@ -419,6 +408,10 @@ impl SceneStructure {
         let device = scene.capabilities.device();
         let queue = &scene.queue;
         let lamps = scene.lamp_shadows.as_ref();
+        let mut kept = lamps.and_then(super::lamp_shadows::LampShadows::kept);
+        if let Some(maps) = &mut kept {
+            maps.begin(!contributed.is_empty());
+        }
         let (entities, placements) = active.split_at_mut(entity_count);
         for (entry, (slot, row)) in entities.iter_mut().zip(scene.instance_upload.active_rows()) {
             let mesh = scene
@@ -453,6 +446,12 @@ impl SceneStructure {
             } else {
                 0
             };
+            if mask != 0
+                && let Some(maps) = &mut kept
+                && let Some(shape) = arena.row(mesh)
+            {
+                maps.caster(&mesh_structure.blas, placed, shape.bounds);
+            }
             *entry = Some(wgpu::TlasInstance::new(
                 &mesh_structure.blas,
                 placed,
@@ -466,8 +465,8 @@ impl SceneStructure {
             mesh_rows.push(u32::MAX);
         }
         retired.fill(None);
-        if let Some(lamps) = lamps {
-            lamps.shine_through(&carried);
+        if let Some(mut maps) = kept {
+            maps.carried = carried;
         }
         if let Some(table) = hit_table.as_mut() {
             for hit in contributed_hits.drain(..) {
@@ -852,6 +851,20 @@ impl super::SyntheticTargetInputs {
 }
 
 impl PreparedSynthetic {
+    fn ray_cube(&self) -> MeshId {
+        if matches!(
+            self.pending_view
+                .as_ref()
+                .unwrap_or(&self.view_sample)
+                .projection(),
+            super::Projection::OrthographicFixture
+        ) {
+            MeshId::CUBE_REVERSED
+        } else {
+            MeshId::CUBE
+        }
+    }
+
     pub(super) fn record_ray_structure(
         &self,
         encoder: &mut wgpu::CommandEncoder,

@@ -181,6 +181,14 @@ A new lamp's map is traced before its first picture. After that the `lamp maps` 
 are traced again for each picture: the two that matter most, then lamps that moved, then those that have
 waited longest for how near they are, because a shadow that waits moves in steps. A map is read from where
 it was traced, so a lamp that waits its turn keeps the shadow it had. A lamp past the 32 lights the surface unshadowed.
+Only submission gives a lamp its map. If a picture is discarded, the next one chooses again from the last submitted maps.
+
+**A stationary lamp keeps rays that cannot have changed** (`lamp_shadows/kept.rs`). For every caster that moves, the
+old and new presented boxes together bound the directions that may see it appear or disappear. Each map remembers
+changes in reach until its turn, in up to four boxes so that two people on opposite sides need not cost the whole map.
+The trace tests each ray against the cones enclosing those boxes. An unchanged coordinate keeps its exact value at
+every presentation time, or rounding alone moves a wall. A new mesh, a change to the lamp or its carrier, an unsubmitted
+recording, or casters whose previous shapes are unknown make the next trace cover the whole map.
 
 **Without rays the same maps are drawn** (`lamp_shadows/drawn.rs`), so both devices draw one edge. The casters round a lamp
 that is due are drawn on the six faces of a cube, all in one depth image, and compute folds the faces into the map.

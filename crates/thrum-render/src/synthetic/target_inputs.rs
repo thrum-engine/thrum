@@ -279,6 +279,9 @@ impl PreparedSynthetic {
         if let Some(shadow) = &self.shadow {
             shadow.kept().submitted();
         }
+        if let Some(lamps) = &mut self.lamp_shadows {
+            lamps.submitted();
+        }
         if let Some(view) = self.pending_view.take() {
             self.view_sample = view;
             self.jitter_phase = (self.phase_of(&view) + 1) % super::view::JITTER_FRAMES;

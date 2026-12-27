@@ -14,6 +14,8 @@ struct LampMapRefresh {
 // wear and hold. The rest of a row is the last `u32`.
 struct LampCarriers {
     things: array<array<vec4<u32>,16>,32>,
+    // Directions that can meet a moved caster, by physical layer.
+    cones: array<array<vec4<f32>,4>,32>,
 }
 
 // The maps of a device that draws them, in one buffer with the lamps they belong to: a portable

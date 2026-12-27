@@ -416,7 +416,12 @@ impl InstanceRecord {
         let mut model = self.current;
         let [_, _, _, translation] = &mut model;
         for (axis, value) in translation[..3].iter_mut().enumerate() {
-            *value = self.previous[3][axis] * (1.0 - alpha) + *value * alpha;
+            // Interpolating a stationary axis can move it by one ulp as alpha
+            // changes. Even that motion needlessly invalidates its shadow.
+            let previous = self.previous[3][axis];
+            if previous.to_bits() != value.to_bits() {
+                *value = previous * (1.0 - alpha) + *value * alpha;
+            }
         }
         if self.basis_blends() {
             let back = 1.0 - alpha;

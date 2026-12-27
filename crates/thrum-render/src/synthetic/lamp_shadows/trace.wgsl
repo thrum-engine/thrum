@@ -31,6 +31,11 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.z >= refresh.count.x { return; }
     let row = refresh.maps[id.z];
     let direction = lamp_map_direction((vec2<f32>(id.xy)+0.5-LAMP_MAP_GUTTER)/LAMP_MAP_SIDE);
+    // A ray outside all four cones cannot meet a caster that changed since the last trace.
+    let cones = carriers.cones[u32(row[1].w)];
+    let towards = vec4(dot(direction,cones[0].xyz),dot(direction,cones[1].xyz),
+                       dot(direction,cones[2].xyz),dot(direction,cones[3].xyz));
+    if all(towards < vec4(cones[0].w,cones[1].w,cones[2].w,cones[3].w)) { return; }
     var start = lamp_body_exit(mat3x3<f32>(row[1].xyz,row[2].xyz,row[3].xyz),direction);
     var away = LAMP_CLEAR;
     for (var piece = 0u; piece < PIECES; piece++) {

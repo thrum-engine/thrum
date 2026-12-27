@@ -287,7 +287,8 @@ records! {
     LampMapRefresh { count: [u32; 4], maps: [[[f32; 4]; 5]; 32] }
     // For each map the things of the ray scene that its lamp shines through, by their number there. The
     // rest of a row, or all of it, is `u32::MAX`.
-    LampCarriers { things: [[[u32; 4]; 16]; 32] }
+    // Each cone holds the direction and minimum cosine that needs tracing in one map.
+    LampCarriers { things: [[[u32; 4]; 16]; 32], cones: [[[f32; 4]; 4]; 32] }
     RayHitRecord { color: [f32; 3], normal_offset: u32, emission: [f32; 3], flags: u32 }
     // `flags.y` counts the lamps, each the three lanes of a `LocalSource` and the three axes of its
     // body. `weather_surface` holds `[snow_cover, wet, melt, 0.0]` for outdoor bounced hits.

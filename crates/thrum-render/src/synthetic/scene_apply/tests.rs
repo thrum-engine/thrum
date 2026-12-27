@@ -27,6 +27,20 @@ fn presented(row: &InstanceRecord, alpha: f32) -> Mat3 {
 }
 
 #[test]
+fn a_stationary_axis_has_the_same_bits_at_every_presentation_time() {
+    let mut row = InstanceRecord::identity(0, 0);
+    row.previous[3] = [-4.4, 1.4, -3.5, 1.0];
+    row.current[3] = [-4.4, 1.4, 3.5, 1.0];
+    for step in 0..=100_u16 {
+        let alpha = f32::from(step) / 100.0;
+        let [x, y, z, _] = row.presented(alpha)[3];
+        assert_eq!(x.to_bits(), row.current[3][0].to_bits());
+        assert_eq!(y.to_bits(), row.current[3][1].to_bits());
+        assert!((z - (7.0 * alpha - 3.5)).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn a_row_takes_a_rotation_and_a_scale() {
     let scale = [2.0, 0.5, 3.0];
     let rotation = Quat::from_rotation_y(0.7) * 4.0;

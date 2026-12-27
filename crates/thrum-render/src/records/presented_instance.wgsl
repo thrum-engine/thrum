@@ -8,7 +8,10 @@
 // the current orientation and half the turn back to the earlier orientation, as
 // axis times angle, in the three spare lanes.
 fn presented_translation(slot: u32) -> vec3<f32> {
-    return mix(instances[slot].previous[3].xyz, instances[slot].current[3].xyz, serials.presentation_alpha);
+    let was = instances[slot].previous[3].xyz;
+    let now = instances[slot].current[3].xyz;
+    // Keep a stationary axis at its exact position at every presentation alpha.
+    return select(mix(was, now, serials.presentation_alpha), now, was == now);
 }
 
 fn presented_basis(slot: u32) -> mat3x3<f32> {
