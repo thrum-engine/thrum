@@ -71,6 +71,15 @@ fn surface_vertex(point: vec2<f32>, slot: u32) -> SurfaceRow {
     var row = MapRow(vec3(body.level.x + body.level.y, 0.0, 0.0), body.gains);
     if SPILLWAY && body.layers.x == 1u {
         row = spill_row(cell, body, row);
+        // Keep the dry neighbour of a moving front against the bed.
+        // Dropping straight to the pool level would pull the last
+        // triangle of the shallow sheet underground.
+        if body.layers.z != 0u && cell.inside && row.water.x <= cell.bed {
+            let at = (point - map.origin_spacing_margin.xy) / map.origin_spacing_margin.z - body.ends[0].xy;
+            if all(at >= vec2(-1.0)) && all(at <= body.ends[0].zw) {
+                row.water.x = max(row.water.x, min(cell.bed, body.ends[1].x));
+            }
+        }
     }
     if body.layers.x == 2u {
         var rows: array<MapRow, BODY_LIMIT>;

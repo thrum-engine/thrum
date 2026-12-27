@@ -97,8 +97,19 @@ over each open strip, limited by downstream back pressure and the volume to equi
 supplied by the gauge. The bowl's level comes from integrating its wetted area over elevation. When the gauge drops
 below the sill, the water below the crest stays in the bowl.
 
-The shallow reach on the receiving side follows the downhill bed. The model and renderer use the same local depths and
-discharges, sampled at the displayed levels. The reach is quasi-steady, with no separate transit time or inventory.
+Each strip follows a surveyed downhill path on either side of the divide. A travelling section carries its
+volume, launch head and occupied length. A long step intersects travel intervals directly. Coalescing intervals
+in one station conserves their volume and mean head. The wide sheet accelerates under gravity with a smooth-bed
+Darcy–Weisbach drag estimate. Water joins the bowl when the receiving depth reaches the incoming critical depth
+or the path reaches the bottom. This routes a flood front and its reversal without resolving a hydraulic jump.
+The gauge's signed volume includes the water still on the way. A return flow leaves the balance on reaching the lake.
+
+Queries and presentation read the same moving inventory. The two sides can carry water simultaneously.
+Compact rectangles project their discharge and depth onto bed samples. Where streams converge, their currents
+mix over the combined cross section and stay within the available specific energy. Interpolated pool levels
+can change the submergence of the displayed sheet without releasing another pulse. Survey at the scale of the
+ridge, since a narrower crest can hide a shallow stream below the rendered terrain.
+
 An interior hollow behind another sill needs its own water balance and is refused. Unlinked basins keep the direct
 level comparison and allocate no channel layer.
 

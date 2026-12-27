@@ -223,7 +223,15 @@ pub(super) struct Shallows {
 }
 
 #[derive(PartialEq)]
+struct Reach {
+    origin: [usize; 2],
+    size: [usize; 2],
+    upper: u64,
+}
+
+#[derive(PartialEq)]
 struct Revision {
+    reaches: [Option<Reach>; 2],
     map: u64,
     stages: [u64; BODY_LIMIT],
     gauges: [u64; BODY_LIMIT],
@@ -241,7 +249,15 @@ impl Shallows {
         roughness: MirrorRoughness,
     ) {
         let [horizontal, amplitude] = displacement.map(f64::from);
+        let mut reaches = map.spill_patches();
         let revision = Revision {
+            reaches: std::array::from_fn(|_| {
+                reaches.next().map(|p| Reach {
+                    origin: p.origin,
+                    size: p.size,
+                    upper: p.upper.to_bits(),
+                })
+            }),
             map: map.spatial_revision(),
             // Distinct presentation samples of the same tick share a map
             // revision but can have different levels and backwater reach.
@@ -269,6 +285,30 @@ impl Shallows {
         self.surface_mirrors.clear();
         let bed = map.bed();
         let (_, spacing, [width, length]) = bed.lattice();
+        // A front can be well outside the wet support of either lake.
+        // Include its full path to the transmitting ground even while
+        // the receiving basin still has no standing water.
+        for patch in map.spill_patches() {
+            let [x, z] = patch.origin;
+            let [w, h] = patch.size;
+            let mut bottom = patch.upper;
+            for j in z.saturating_sub(1)..(z + h + 1).min(length) {
+                let start = j * width;
+                for &y in
+                    &bed.heights()[start + x.saturating_sub(1)..start + (x + w + 1).min(width)]
+                {
+                    bottom = bottom.min(y);
+                }
+            }
+            let pad = spacing + horizontal;
+            let lo = bed.point(z * width + x).map(|p| p - pad);
+            let hi = bed.point((z + h - 1) * width + x + w - 1).map(|p| p + pad);
+            let reach = bounds(lo, hi, bottom - amplitude, patch.upper + amplitude);
+            self.shallow_tiles.push((reach, false));
+            if profile.paths.scene_reflection {
+                self.surface_mirrors.push(reach);
+            }
+        }
         let mut body_index = 0;
         while let Some(body) = map.body(body_index) {
             if let BodyKind::Hollows(hollows) = &body.kind {
@@ -289,33 +329,32 @@ impl Shallows {
             let support = map.support_origins(body_index);
             let chart = matches!(body.kind, BodyKind::Chart(_));
             let surface_mirror = chart || matches!(body.kind, BodyKind::Basin { .. });
-            for z in (0..length - 1).step_by(TILE_CELLS) {
-                for x in (0..width - 1).step_by(TILE_CELLS) {
+            let Some([first, end]) = map.support_bounds(body_index) else {
+                body_index += 1;
+                continue;
+            };
+            // Tiles share their edge row and column. Include the tile
+            // just before the first centre when it lies on that edge.
+            let [sx, sz] = first.map(|n| n.saturating_sub(1) / TILE_CELLS * TILE_CELLS);
+            for z in (sz..end[1].min(length - 1)).step_by(TILE_CELLS) {
+                for x in (sx..end[0].min(width - 1)).step_by(TILE_CELLS) {
                     let last_x = (x + TILE_CELLS).min(width - 1);
                     let last_z = (z + TILE_CELLS).min(length - 1);
-                    let mut level_min = f64::INFINITY;
-                    let mut level_max = f64::NEG_INFINITY;
+                    let rows = || (z..=last_z).map(|j| j * width + x..=j * width + last_x);
+                    if !rows().any(|r| support[r].iter().any(Option::is_some)) {
+                        continue;
+                    }
+                    // A standing lake and the sea each have one level.
+                    // The travelling reach was bounded separately above.
+                    let mut level_min = body.level + body.stage.value;
+                    let mut level_max = level_min;
                     let mut bed_min = f64::INFINITY;
                     let mut bed_max = f64::NEG_INFINITY;
-                    let mut has_support = false;
-                    for j in z..=last_z {
-                        for i in x..=last_x {
-                            let index = j * width + i;
-                            let height = bed.heights()[index];
+                    for row in rows() {
+                        for &height in &bed.heights()[row] {
                             bed_min = bed_min.min(height);
                             bed_max = bed_max.max(height);
-                            if support.get(index).is_some_and(Option::is_some) {
-                                has_support = true;
-                                if !chart {
-                                    let level = map.row(body_index, bed.point(index)).level;
-                                    level_min = level_min.min(level);
-                                    level_max = level_max.max(level);
-                                }
-                            }
                         }
-                    }
-                    if !has_support || (!chart && !level_min.is_finite()) {
-                        continue;
                     }
                     // The shader limits the shortest-band gain at the rest
                     // point. Bilinear bed interpolation cannot exceed bed_max.

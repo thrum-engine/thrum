@@ -1,121 +1,141 @@
-//! Route each strip over the receiving slope until it reaches standing
-//! water. The short reach is quasi-steady at the current pair of levels.
-use super::{Bed, GRAVITY, Map, discharge};
-use crate::Row;
+//! Survey each downhill path once. Project the travelling inventory
+//! onto a compact rectangle for both surface queries and rendering.
+use super::{Bed, transit::Column};
+use crate::{GRAVITY, Row};
 
-struct Step {
-    cell: usize,
-    direction: [f64; 2],
+// Resolve the available specific energy into depth and speed together.
+// A subcell convergence can otherwise spend the same head on both.
+fn limit(current: &mut [f64; 2], head: f64) {
+    let v2 = current[0].powi(2) + current[1].powi(2);
+    let allowed = (2. * GRAVITY * head).max(0.);
+    if v2 > allowed {
+        *current = current.map(|v| v * (allowed / v2).sqrt());
+    }
+}
+
+pub(super) struct Step {
+    pub cell: usize,
+    pub neighbour: usize,
+    pub share: f64,
+    pub direction: [f64; 2],
+    pub bed: f64,
+    pub fall: f64,
+    pub length: f64,
+    pub distance: f64,
 }
 
 pub(super) struct Strip {
     pub(super) crest: f64,
-    paths: [Vec<Step>; 2],
+    pub paths: [Vec<Step>; 2],
 }
 
-impl Strip {
-    pub(super) fn survey(bed: &Bed, sill: f64, faces: [usize; 2], sides: &[bool]) -> Self {
-        let paths = std::array::from_fn(|side| {
-            let mut here = faces[side];
-            let mut from = faces[1 - side];
-            let mut run = Vec::new();
-            loop {
-                let [x, z] = bed.point(here);
-                let [prev_x, prev_z] = bed.point(from);
-                let length = (x - prev_x).hypot(z - prev_z);
-                run.push(Step {
-                    cell: here,
-                    direction: [(x - prev_x) / length, (z - prev_z) / length],
-                });
-                let slope = |&i: &usize| {
-                    let [u, v] = bed.point(i);
-                    (bed.heights[here] - bed.heights[i]) / (x - u).hypot(z - v)
-                };
-                let Some(next) = bed
-                    .adjacent(here)
-                    .filter(|&i| sides[i] == sides[here] && bed.heights[i] < bed.heights[here])
-                    .max_by(|a, b| slope(a).total_cmp(&slope(b)))
-                else {
-                    break;
-                };
-                from = here;
-                here = next;
-            }
-            run
-        });
-        Self { crest: sill, paths }
-    }
-}
-
-/// A compact rectangle of flow over the sill. Dry cells have zero depth.
+/// A compact rectangle of flow over the sill. At arrival, standing
+/// water supplies the depth and the channel contributes only discharge.
 pub struct SpillPatch {
-    /// Basin receiving the discharge in this sample.
+    /// Basin containing these samples.
     pub body: usize,
-    /// Upstream surface at the shared edge, in metres.
+    /// Basin on the opposite side of the divide.
+    pub upstream: usize,
+    /// Highest upstream surface feeding this reach, in metres.
     pub upper: f64,
     /// First bed centre in x/z order.
     pub origin: [usize; 2],
     /// Local row width and height in bed samples.
     pub size: [usize; 2],
     /// Flow depth (m) and discharge per unit width in x/z (m²/s), row major.
+    /// Negative depth denotes a drop relative to the upstream pool surface.
     pub columns: Vec<[f64; 3]>,
 }
 
 impl SpillPatch {
-    pub(super) fn sample(map: &Map, ids: [usize; 2], strips: &[Strip]) -> Self {
-        let [a, b] = ids.map(|id| map.bodies[id].level + map.bodies[id].stage.value);
-        let side = usize::from(a > b);
-        let (high, low) = (a.max(b), a.min(b));
-        let bed = &map.bed;
+    pub(super) fn sample(
+        bed: &Bed,
+        body: usize,
+        upstream: usize,
+        level: f64,
+        columns: &[Column],
+    ) -> Option<Self> {
+        if columns.is_empty() {
+            return None;
+        }
         let width = bed.size[0];
-        let open = &strips[..strips.partition_point(|strip| strip.crest < high && high > low)];
         let mut origin = bed.size;
         let mut end = [0; 2];
-        for strip in open {
-            for step in &strip.paths[side] {
-                let [x, z] = [step.cell % width, step.cell / width];
-                origin = [origin[0].min(x), origin[1].min(z)];
-                end = [end[0].max(x + 1), end[1].max(z + 1)];
+        let mut upper = f64::NEG_INFINITY;
+        for col in columns {
+            let at = [col.cell % width, col.cell / width];
+            for axis in 0..2 {
+                origin[axis] = origin[axis].min(at[axis]);
+                end[axis] = end[axis].max(at[axis] + 1);
             }
+            upper = upper.max(col.upper);
         }
-        let size = std::array::from_fn(|axis| end[axis].saturating_sub(origin[axis]));
+        let size = std::array::from_fn(|axis| end[axis] - origin[axis]);
         let mut patch = Self {
-            body: ids[side],
-            upper: high,
+            body,
+            upstream,
+            upper,
             origin,
             size,
             columns: vec![[0.0; 3]; size[0] * size[1]],
         };
-        for strip in open {
-            let head = high - strip.crest;
-            let flux = discharge(head, low - strip.crest);
-            for (index, step) in strip.paths[side].iter().enumerate() {
-                let base = bed.heights[step.cell];
-                if high <= base {
-                    break;
+        let area = bed.spacing * bed.spacing;
+        let mut incident = vec![0.; patch.columns.len()];
+        for col in columns {
+            let slot = patch.index(col.cell, width).expect("surveyed spill reach");
+            let deposited = &mut patch.columns[slot];
+            let h = col.volume / area;
+            let rate = h * col.speed + col.arrival.abs();
+            deposited[0] += h;
+            deposited[1] += rate * col.direction[0];
+            deposited[2] += rate * col.direction[1];
+            if col.arrival != 0. {
+                incident[slot] += col.arrival / col.speed;
+            }
+        }
+        // Several streams can plunge into one shallow cell. Mix their
+        // momenta over their combined thickness or the standing depth,
+        // whichever is greater. The pool already owns this water.
+        for (i, (sample, height)) in patch.columns.iter_mut().zip(incident).enumerate() {
+            let x = origin[0] + i % size[0];
+            let z = origin[1] + i / size[0];
+            let ground = bed.heights[z * width + x];
+            if height < 0. && sample[0] == 0. {
+                // In the feeding pool use the deep branch of specific
+                // energy. The drawdown reaches one third of the head
+                // at critical flow. Storage stays with the pool.
+                let h = (level - ground).max(0.);
+                let q2 = sample[1].powi(2) + sample[2].powi(2);
+                let (mut low, mut high) = (0., h / 3.);
+                for _ in 0..24 {
+                    let mid = f64::midpoint(low, high);
+                    if 2. * GRAVITY * mid * (h - mid).powi(2) < q2 {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
                 }
-                let fall = (strip.crest - base).max(0.0);
-                let critical = head * (2.0 / 3.0);
-                // The first shared edge meets the full upper surface.
-                // Downstream, gravity trades potential for speed and
-                // continuity gives the corresponding thinning sheet.
-                let speed = (GRAVITY * (critical + 2.0 * fall)).sqrt();
-                let depth = if index == 0 {
-                    high - base
-                } else {
-                    flux / speed
-                };
-                let slot = patch.index(step.cell, width).expect("surveyed spill reach");
-                let col = &mut patch.columns[slot];
-                col[0] = (col[0] + depth).min(high - base);
-                col[1] += flux * step.direction[0];
-                col[2] += flux * step.direction[1];
-                if base + depth <= low {
-                    break;
+                sample[0] = -low;
+            } else if height > 0. {
+                let available = (level - ground).max(0.);
+                let scale = (available / height).min(1.);
+                sample[1] *= scale;
+                sample[2] *= scale;
+            }
+            if sample[0] > 0. {
+                let v2 = (sample[1].powi(2) + sample[2].powi(2)) / sample[0].powi(2);
+                let required = sample[0] + v2 / (2. * GRAVITY);
+                if required > upper - ground {
+                    // Preserve Froude number when the converging columns
+                    // fill more than the available head at a grid point.
+                    let share = ((upper - ground) / required).max(0.);
+                    sample[0] *= share;
+                    sample[1] *= share * share.sqrt();
+                    sample[2] *= share * share.sqrt();
                 }
             }
         }
-        patch
+        Some(patch)
     }
 
     fn index(&self, cell: usize, width: usize) -> Option<usize> {
@@ -124,25 +144,77 @@ impl SpillPatch {
         (x < self.size[0] && z < self.size[1]).then(|| z * self.size[0] + x)
     }
 
-    pub(in crate::map) fn row(&self, bed: &Bed, point: [f64; 2], row: &mut Row) {
-        let Some(weights) = bed.weights(point) else {
-            return;
-        };
-        let mut depth = 0.0;
-        let mut ground = 0.0;
-        let mut flux = [0.0; 2];
-        for (i, w) in weights {
-            ground += bed.heights[i] * w;
-            if let Some(slot) = self.index(i, bed.size[0]) {
-                let col = self.columns[slot];
-                depth += col[0] * w;
-                flux[0] += col[1] * w;
-                flux[1] += col[2] * w;
+    fn column(&self, cell: usize, width: usize) -> [f64; 3] {
+        self.index(cell, width).map_or([0.; 3], |i| self.columns[i])
+    }
+}
+
+/// A mixed cell straddles the watershed. Carry the upper surface down
+/// to the moving stream in the adjoining cell. Otherwise a level pool
+/// would stand a cell-wide wall on the slope.
+pub(in crate::map) fn surface(map: &super::Map, body: usize, point: [f64; 2], row: &mut Row) {
+    let own = map.spill_patches().find(|p| p.body == body);
+    let far = map.spill_patches().find(|p| p.upstream == body);
+    if own.is_none() && far.is_none() {
+        return;
+    }
+    let bed = &map.bed;
+    let Some(weights) = bed.weights(point) else {
+        return;
+    };
+    let other = far.map_or(row.level, |p| {
+        let b = &map.bodies[p.body];
+        b.level + b.stage.value
+    });
+    let upper = own.map_or(row.level, |p| p.upper);
+    let mut ground = 0.;
+    let mut depth = 0.;
+    let mut toe = 0.;
+    let mut flux = [0.; 2];
+    let mut drop = 0.;
+    let mut approach = [0.; 2];
+    let mut moving = 0.;
+    for (i, w) in weights {
+        let y = bed.heights[i];
+        ground += w * y;
+        let [d, u, v] = own.map_or([0.; 3], |p| p.column(i, bed.size[0]));
+        if d < 0. {
+            drop -= w * d;
+            moving += w * (row.level - y + d).max(0.);
+            approach[0] += w * u;
+            approach[1] += w * v;
+        } else if d > 0. || u != 0. || v != 0. {
+            depth += w * d;
+            // Keep the depth of the standing column at the arrival.
+            if d == 0. {
+                toe += w * (row.level - y).max(0.);
+            }
+            flux[0] += w * u;
+            flux[1] += w * v;
+        } else if let Some(p) = far {
+            let [h, x, z] = p.column(i, bed.size[0]);
+            if h > 0. {
+                drop += w * (row.level - other.max(y + h)).max(0.);
+                moving += w * h;
+                approach[0] += w * x;
+                approach[1] += w * z;
             }
         }
-        if depth > 0.0 {
-            row.level = row.level.max(ground + depth).min(self.upper);
-            row.current = flux.map(|q| q / (row.level - ground).max(1e-6));
+    }
+    let head = if drop > 0. {
+        row.level -= drop;
+        flux = approach;
+        depth = moving;
+        drop
+    } else {
+        if depth > 0. {
+            row.level = row.level.max((ground + depth + toe).min(upper));
         }
+        depth += toe;
+        upper - row.level
+    };
+    if row.level > ground {
+        row.current = flux.map(|q| q / (row.level - ground).max(depth).max(1e-6));
+        limit(&mut row.current, head);
     }
 }

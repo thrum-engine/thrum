@@ -120,6 +120,17 @@ fn spillway_follows_the_stream_and_preserves_a_pool_below_the_crest() {
             let dry = scene.witness();
             scene.parameters(r#"{"lake.stage":1}"#);
             scene.frame((step * 12 + step / 2).as_secs_f64());
+            {
+                let map = pools.lock().expect("map");
+                assert!(map.spill_in_transit(3) > 0.);
+                assert!(map.wet_sample([225.0,5.0]).is_none());
+                assert!(map.wet_sample([235.0,5.0]).is_none());
+            }
+            let waiting = height(&scene.witness(),235.0,10.7);
+            assert!((waiting.y - height(&dry,235.0,10.7).y).abs() < 0.001,
+                    "pool appeared before the front {waiting:?}");
+            scene.parameters(r#"{"lake.clock":12}"#);
+            scene.frame((step * 36 + step / 2).as_secs_f64());
             let running = scene.witness();
             {
                 let map = pools.lock().expect("map");

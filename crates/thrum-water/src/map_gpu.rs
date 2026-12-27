@@ -13,6 +13,7 @@ mod current_track;
 mod hollows;
 mod rivers;
 mod sills;
+mod spillway;
 use bounded_track::{BoundedTrack, uniform_current};
 use current_track::CurrentTrack;
 use hollows::HollowsGpu;
@@ -1238,7 +1239,16 @@ impl MapGpu {
                 dirty |= 1 << id;
             }
         }
+        // Two branches of a saved tick can have the same pool levels
+        // and revision but different fronts. Both rectangles are owned
+        // by one shared channel, so identity of the first is sufficient.
+        let moved = self.spill_layer.is_some()
+            && self.uploaded_support.as_ref().is_none_or(|old| {
+                old.spill_patch().map(std::ptr::from_ref)
+                    != map.spill_patch().map(std::ptr::from_ref)
+            });
         let changed = dirty != 0
+            || moved
             || gains_changed
             || self.revision != Some(revision)
             || !self.uploaded_stages.same(displayed);
@@ -1271,41 +1281,43 @@ impl MapGpu {
                 }
             }
             if spatial {
-                layers |= 1 << id;
-                let origins = map.support_origins(id);
-                let sills = map.basin_sills(id);
-                for (index, (pixel, origin)) in self.support.iter_mut().zip(origins).enumerate() {
-                    if let (Some(sills), Some(order)) = (sills, &self.sills[id]) {
-                        // A strict comparison of ranks keeps connectivity at a
-                        // distant sill even when two heights round to one f32.
-                        *pixel = [
-                            order.cut(sills[index]),
-                            1.0,
-                            0.0,
-                            f32::from(u8::from(origin.is_some())),
-                        ];
-                        continue;
+                if let Some(order) = &self.sills[id] {
+                    if order.write(
+                        queue,
+                        &self.texture,
+                        record.layers[1],
+                        map,
+                        id,
+                        self.uploaded_support.as_deref(),
+                        &mut self.support,
+                    ) {
+                        layers |= 1 << id;
                     }
-                    *pixel = origin.map_or([0.0; 4], |i| {
-                        if chart {
-                            let row = map.origin_row(id, i);
-                            [
-                                row.level as f32,
-                                row.current[0] as f32,
-                                row.current[1] as f32,
-                                1.0,
-                            ]
-                        } else {
-                            [0.0, 0.0, 0.0, 1.0]
-                        }
-                    });
+                } else {
+                    layers |= 1 << id;
+                    let origins = map.support_origins(id);
+                    for (pixel, origin) in self.support.iter_mut().zip(origins) {
+                        *pixel = origin.map_or([0.0; 4], |i| {
+                            if chart {
+                                let row = map.origin_row(id, i);
+                                [
+                                    row.level as f32,
+                                    row.current[0] as f32,
+                                    row.current[1] as f32,
+                                    1.0,
+                                ]
+                            } else {
+                                [0.0, 0.0, 0.0, 1.0]
+                            }
+                        });
+                    }
+                    write_layer(queue, &self.texture, record.layers[1], &self.support);
                 }
-                write_layer(queue, &self.texture, record.layers[1], &self.support);
                 if chart {
                     // Body gains vary along joined ends only. In an
                     // isolated reach, do not mix the whole chart twice.
                     let uniform = matches!(&body.kind,BodyKind::Chart(c) if c.ends.iter().all(thrum_water_model::End::is_brink));
-                    for (pixel, origin) in self.support.iter_mut().zip(origins) {
+                    for (pixel, origin) in self.support.iter_mut().zip(map.support_origins(id)) {
                         *pixel = origin.map_or([0.0; 4], |i| {
                             if uniform {
                                 record.gains
@@ -1324,34 +1336,7 @@ impl MapGpu {
             record.level[2] = old;
         }
         if changed && let Some(layer) = self.spill_layer {
-            for body in &mut self.record.bodies {
-                if body.layers[0] == 1 {
-                    body.layers[2] = 0;
-                }
-            }
-            if let Some(patch) = map.spill_patch() {
-                let body = &mut self.record.bodies[patch.body];
-                body.layers[2] = layer;
-                body.ends[1][0] = patch.upper as f32;
-                let [x, z] = patch.origin;
-                let [width, height] = patch.size;
-                body.ends[0] = [x as f32, z as f32, width as f32, height as f32];
-                for (pixel, &[depth, u, v]) in self.support.iter_mut().zip(&patch.columns) {
-                    *pixel = [depth as f32, u as f32, v as f32, 0.0];
-                }
-                let size = wgpu::Extent3d {
-                    width: width as u32,
-                    height: height as u32,
-                    depth_or_array_layers: 1,
-                };
-                write_rectangle(
-                    queue,
-                    &self.texture,
-                    layer,
-                    &self.support[..patch.columns.len()],
-                    size,
-                );
-            }
+            self.upload_spill(queue, map, layer);
         }
         if dirty != 0
             && let Some(candidates) = &mut self.candidates
@@ -1380,7 +1365,7 @@ impl MapGpu {
         }
         self.revision = Some(revision);
         self.uploaded_stages = *displayed;
-        if dirty != 0 || gains_changed {
+        if dirty != 0 || gains_changed || moved {
             self.uploaded_support = Some(Arc::new(map.clone()));
         }
         layers
@@ -1407,7 +1392,7 @@ fn lattice_texture(device: &wgpu::Device, width: u32, height: u32, layers: u32) 
 fn write_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, data: &[[f32; 4]]) {
     let mut size = texture.size();
     size.depth_or_array_layers = 1;
-    write_rectangle(queue, texture, layer, data, size);
+    write_rectangle(queue, texture, layer, data, [0; 2], size);
 }
 
 fn write_rectangle(
@@ -1415,17 +1400,14 @@ fn write_rectangle(
     texture: &wgpu::Texture,
     layer: u32,
     data: &[[f32; 4]],
+    [x, y]: [u32; 2],
     size: wgpu::Extent3d,
 ) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
             mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: 0,
-                z: layer,
-            },
+            origin: wgpu::Origin3d { x, y, z: layer },
             aspect: wgpu::TextureAspect::All,
         },
         bytemuck::cast_slice(data),

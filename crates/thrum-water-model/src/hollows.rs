@@ -353,7 +353,9 @@ impl Map {
         corners.iter().any(|d| {
             let p = [centre[0] + d[0], centre[1] + d[1]];
             match self.bed.weights(p) {
-                Some(w) => w.iter().any(|&(i, _)| self.support[body][i].is_some()),
+                Some(w) => w
+                    .iter()
+                    .any(|&(i, _)| self.support_origins(body)[i].is_some()),
                 None => matches!(self.bodies[body].kind, BodyKind::Sea),
             }
         })

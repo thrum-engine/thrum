@@ -2116,6 +2116,9 @@ fn shader_source(
                 ""
             }
             + include_str!("surface_atmosphere.wgsl")
+            + if spill && gather {
+                include_str!("surface/spill_contact.wgsl")
+            } else { "" }
             + if has_rivers && gather {
                 "    let river_edge_weight = river_bed_weight(input.world.xz, row);\n    if river_edge_weight > 0.0 { opacity = mix(opacity, smoothstep(0.0, river_edge, paths.edge_depth), river_edge_weight); }\n"
             } else { "" }

@@ -1,12 +1,17 @@
 //! A prescribed lake feeds a lower, closed bowl through a broad sill.
-//! The fixed tick owns its stage. Both presentation and queries still
-//! sample the usual per-basin levels and connectivity tables.
+//! The fixed tick owns its stage and the water travelling between the
+//! basins. Presentation and queries share that inventory.
 use super::{Arc, Bed, Body, BodyKind, HollowsProfile, Map, Profile, WaterError, sills};
 use crate::GRAVITY;
 use std::time::Duration;
 mod channel;
+mod survey;
+mod tick;
+mod transit;
 pub use channel::SpillPatch;
 use channel::Strip;
+pub(super) use channel::surface;
+pub(super) use tick::Channel;
 
 /// Prepared cross-section and storage curve between two basin seeds.
 /// Only the receiving basin stores water. The source is an imposed boundary.
@@ -43,20 +48,35 @@ impl Map {
                 Spillway::prepare(map, source, receiver)
             })?;
         let flow = Arc::new(flow);
-        let patch = flow.patch(&map);
-        map.spill = Some((Arc::clone(&flow), patch));
+        map.spill = Some((Arc::clone(&flow), Arc::new(Channel::default())));
         Ok((map, flow))
     }
 
-    /// The area currently receiving overland discharge. Absent for still basins.
+    /// The first active spill reach, if any. Use [Self::spill_patches]
+    /// to include water still in flight after a reversal.
     pub fn spill_patch(&self) -> Option<&SpillPatch> {
-        let (_, patch) = self.spill.as_ref()?;
-        (!patch.columns.is_empty()).then_some(patch)
+        self.spill_patches().next()
     }
 
-    pub(super) fn refresh_spill(&mut self) {
-        if let Some((flow, _)) = &self.spill {
-            self.spill = Some((Arc::clone(flow), flow.patch(self)));
+    /// The active downhill reaches. A pulse from an earlier tick can
+    /// be finishing as water starts to return over a lower strip.
+    pub fn spill_patches(&self) -> impl Iterator<Item = &SpillPatch> {
+        self.spill
+            .iter()
+            .flat_map(|(_, channel)| channel.patches.iter().flatten())
+    }
+
+    /// Cubic metres still travelling towards the specified basin.
+    pub fn spill_in_transit(&self, body: usize) -> f64 {
+        let Some((flow, channel)) = &self.spill else {
+            return 0.;
+        };
+        if body == flow.receiver {
+            channel.held[1]
+        } else if body == flow.source {
+            channel.held[0]
+        } else {
+            0.
         }
     }
 
@@ -137,21 +157,15 @@ impl Spillway {
         })
     }
 
-    fn patch(&self, map: &Map) -> Arc<SpillPatch> {
-        Arc::new(SpillPatch::sample(
-            map,
-            [self.source, self.receiver],
-            &self.strips,
-        ))
-    }
-
     /// Lowest elevation that the higher surface must exceed, in metres.
     pub fn crest(&self) -> f64 {
         self.strips[0].crest
     }
 
-    /// Signed volume received in m³, negative during return flow. At most
-    /// the water above the sill can leave. The source keeps its imposed level.
+    /// Signed volume supplied by the imposed lake in m³. Water travelling
+    /// downhill is part of this account until it arrives. Only water above
+    /// the sill can return. Advance once per fixed tick, including after
+    /// the source falls below the sill.
     /// # Errors
     /// Refuses a map other than the one prepared with this spillway or its clones.
     pub fn advance(&self, map: &mut Map, step: Duration) -> Result<f64, WaterError> {
@@ -162,38 +176,7 @@ impl Spillway {
         {
             return Err(WaterError::new("spillway", "unrelated map"));
         }
-        let level = |id: usize| map.bodies[id].level + map.bodies[id].stage.value;
-        let lake = level(self.source);
-        let pond = level(self.receiver);
-        let high = lake.max(pond);
-        let low = lake.min(pond);
-        if high <= self.crest() || high <= low || step.is_zero() {
-            return Ok(0.0);
-        }
-        let volume = self.volume(pond);
-        let equilibrium = self.volume(lake.max(self.crest()));
-        let bound = (equilibrium - volume).abs();
-        let flux: f64 = self
-            .strips
-            .iter()
-            .take_while(|strip| strip.crest < high)
-            .map(|strip| discharge(high - strip.crest, low - strip.crest))
-            .sum();
-        let change = (map.bed.spacing * flux * step.as_secs_f64())
-            .min(bound)
-            .copysign(lake - pond);
-        let target = if change.abs() >= bound {
-            lake.max(self.crest())
-        } else {
-            self.level(volume + change)
-        };
-        let body = &map.bodies[self.receiver];
-        map.set_stage(
-            self.receiver,
-            (target - body.level).clamp(body.stage.min, body.stage.max),
-        )?;
-        let body = &map.bodies[self.receiver];
-        Ok(self.volume(body.level + body.stage.value) - volume)
+        self.tick(map, step.as_secs_f64())
     }
 
     fn volume(&self, level: f64) -> f64 {
@@ -272,18 +255,22 @@ mod tests {
         assert!(flow.advance(&mut map, second).expect("closed").abs() < 1e-12);
         map.set_stage(0, 3.0).expect("one metre head");
         assert!(map.bodies[1].stage.value.abs() < 1e-12);
-        // The channel can already run over the bed before the first
-        // fixed step adds volume to the still pool.
-        let run = map.wet_sample([8.0, 4.0]).expect("shallow stream");
-        assert!(run.row.current[0] > 0.0 && run.depth < 2.01);
+        assert!(map.wet_sample([8.0, 4.0]).is_none());
         let came = flow.advance(&mut map, second).expect("free flow");
         let expected = 2.0 * (2.0 / 3.0) * (GRAVITY * 2.0 / 3.0).sqrt();
         assert!((came - expected).abs() < 1e-12);
-        let sample = map.wet_sample([10.0, 4.0]).expect("now wet");
-        assert!((sample.depth - expected / 4.0).abs() < 1e-12);
+        let run = map.wet_sample([8.0, 4.0]).expect("shallow stream");
+        assert!(run.row.current[0] > 0.0 && run.depth < 2.01);
+        // The crest and the next step are still taking up water.
+        assert!((map.spill_in_transit(1) - came).abs() < 1e-12);
+        assert!(map.wet_sample([10.0, 4.0]).is_none());
         let rest = flow.advance(&mut map, second * 100).expect("fill");
         assert!((map.bodies[1].stage.value - 3.0).abs() < 1e-12);
         map.set_stage(0, 0.0).expect("recede");
+        let start = flow
+            .advance(&mut map, Duration::from_millis(100))
+            .expect("reversal");
+        assert!(start.abs() < 1e-12 && map.spill_in_transit(0) > 0.0);
         let reverse = map.wet_sample([4.0, 4.0]).expect("return flow");
         assert!(reverse.row.current[0] < 0.0);
         let drained = flow.advance(&mut map, second * 100).expect("backflow");
@@ -292,6 +279,122 @@ mod tests {
         assert!((came + rest + drained - 12.0).abs() < 1e-12);
         assert!(flow.advance(&mut map, second).expect("retained").abs() < 1e-12);
         assert!((map.bodies[1].stage.value - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn short_release_keeps_its_volume_and_travel_time_after_the_gate_closes() {
+        let (mut map, flow) = two_pools();
+        let dt = Duration::from_millis(100);
+        map.set_stage(0, 3.0).expect("head");
+        let admitted = flow.advance(&mut map, dt).expect("one pulse");
+        assert!(admitted > 0. && map.spill_in_transit(1) > 0.);
+        map.set_stage(0, 0.0).expect("shut off");
+        let mut single = map.clone();
+        let speed = (GRAVITY * 2. / 3.).sqrt();
+        // Two 2 m sections, free fall of 0 m and 1 m respectively.
+        let exit = flow.strips[0].paths[1][1].speed(1.);
+        assert!(exit > speed && exit < (speed * speed + 2. * GRAVITY).sqrt());
+        let delay = 2. / speed + 2. / exit;
+        for n in 2..=14 {
+            let received = flow.advance(&mut map, dt).expect("coast");
+            let fraction = (f64::from(n) - delay / dt.as_secs_f64()).clamp(0., 1.);
+            let stored = flow.volume(map.bodies[1].stage.value);
+            assert!(received.abs() < 1e-12);
+            assert!(
+                (stored - fraction * admitted).abs() < 1e-12,
+                "tick {n}: {stored}"
+            );
+            assert!((stored + map.spill_in_transit(1) - admitted).abs() < 1e-12);
+            if n == 12 {
+                flow.advance(&mut single, dt * 11).expect("one long step");
+                assert!((single.spill_in_transit(1) - map.spill_in_transit(1)).abs() < 1e-12);
+            }
+        }
+        assert!(map.spill_patch().is_none());
+    }
+
+    #[test]
+    fn converging_streams_spend_their_head_only_once_as_the_flow_reverses() {
+        let mut ground = Vec::new();
+        for j in -18..=18 {
+            for i in -17..=41 {
+                let x = f64::from(i);
+                let z = f64::from(j) * 1.16;
+                ground.push(0.12 * x.hypot(z).min((x - 24.).hypot(z)));
+            }
+        }
+        let bed = Bed::new([-17., -18.], 1., [59, 37], ground).expect("two conical hollows");
+        let bodies = [0., 24.].map(|x| Body {
+            name: format!("lake {x}"),
+            kind: BodyKind::Basin { seed: [x, 0.] },
+            level: 0.,
+            stage: Stage {
+                min: 0.,
+                max: 1.9,
+                value: 0.,
+            },
+            fetch: 1.,
+            gains: [0.; 4],
+        });
+        let (mut map, flow) = Map::prepare_with_spillway(
+            bed,
+            bodies.into(),
+            Profile {
+                margin_height: 0.,
+                swash_ratio: 0.,
+            },
+            0,
+            1,
+        )
+        .expect("spillway");
+        let mut budget = 0.;
+        let mut peak = [0_f64; 2];
+        let mut joined = 0;
+        for i in 0..180 {
+            let lake = 1.35 + 0.55 * (1. - (1. - f64::from(i) / 55.).abs()).clamp(0., 1.);
+            map.set_stage(0, lake).expect("lake");
+            budget += flow
+                .advance(&mut map, Duration::from_secs(2))
+                .expect("route");
+            let pond = map.bodies[1].stage.value;
+            let stored = flow.volume(pond) + map.spill_in_transit(0) + map.spill_in_transit(1);
+            assert!(
+                (stored - budget).abs() < 1e-8,
+                "tick {i}: {stored} vs {budget}"
+            );
+            let ceiling = map
+                .spill_patches()
+                .map(|p| p.upper)
+                .fold(lake.max(pond), f64::max);
+            for j in -12..=12 {
+                for k in 0..=32 {
+                    let p = [8. + 0.5 * f64::from(k), 0.5 * f64::from(j)];
+                    if let Some(wet) = map.wet_sample(p) {
+                        let [u, v] = wet.row.current;
+                        let energy = wet.row.level + (u * u + v * v) / (2. * GRAVITY);
+                        assert!(
+                            energy <= ceiling + 1e-10,
+                            "tick {i}: {p:?} {wet:?} {energy} > {ceiling}"
+                        );
+                        peak[0] = peak[0].max(u);
+                        peak[1] = peak[1].max(-u);
+                    } else if j == 0 && pond > 0.35 && lake > 1.65 {
+                        panic!("dry gap through the flow at tick {i}, {p:?}");
+                    }
+                }
+            }
+            if pond > 0.35 && lake > 1.65 {
+                joined += 1;
+            }
+        }
+        assert!(
+            joined > 10 && peak[0] > 2.0 && peak[1] > 0.3,
+            "{joined} {peak:?}"
+        );
+        assert!(
+            map.bodies[1].stage.value >= flow.crest(),
+            "the receding lake emptied the bowl"
+        );
     }
 
     #[test]

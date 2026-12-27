@@ -143,6 +143,13 @@ pub struct MapSample {
     pub depth: f64,
 }
 
+// The rectangle travels with the exact support that produced it.
+// A lowered lake can expose yesterday's entire wet margin.
+struct Support {
+    origins: Box<[Option<usize>]>,
+    bounds: Option<[[usize; 2]; 2]>,
+}
+
 /// Prepared water and its current stage connectivity. No graphics device is used.
 #[derive(Clone)]
 pub struct Map {
@@ -151,12 +158,12 @@ pub struct Map {
     pub(crate) profile: Profile,
     pub(crate) surf: Option<Arc<crate::surf::Surf>>,
     // Each margin centre remembers the water centre whose row it carries.
-    pub(crate) support: Vec<Arc<[Option<usize>]>>,
+    support: Vec<Arc<Support>>,
     // The sea and a basin read the displayed level directly. Only chart
     // bank continuations need the endpoint that supplied their origins.
     bank_tick: Option<Arc<Self>>,
     sills: Vec<Option<Arc<[f64]>>>,
-    spill: Option<(Arc<Spillway>, Arc<SpillPatch>)>,
+    spill: Option<(Arc<Spillway>, Arc<spillway::Channel>)>,
     // Upper brink centres that bound each receiving chart on its uphill side.
     brink_banks: Vec<Arc<[usize]>>,
     brink_lips: Arc<[usize]>,
@@ -200,7 +207,13 @@ impl Map {
 
     /// Prepared support at each bed centre, as the index of its water origin.
     pub fn support_origins(&self, body: usize) -> &[Option<usize>] {
-        &self.support[body]
+        &self.support[body].origins
+    }
+
+    /// Smallest half-open bed rectangle containing all the current
+    /// wet and margin origins. An empty body has no rectangle.
+    pub fn support_bounds(&self, body: usize) -> Option<[[usize; 2]; 2]> {
+        self.support[body].bounds
     }
 
     /// Lowest connecting water level for each centre of a moving basin.
@@ -329,12 +342,9 @@ impl Map {
             .support
             .iter()
             .map(|support| {
-                map.surface_bounds_for(
-                    support
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, origin)| origin.is_some().then_some(i)),
-                )
+                let [[x, z], [end, bottom]] = support.bounds?;
+                let width = map.bed.size[0];
+                map.surface_bounds_for([z * width + x, (bottom - 1) * width + end - 1].into_iter())
             })
             .collect();
         for (b, s) in map.bodies.iter_mut().zip(stages) {
@@ -466,9 +476,6 @@ impl Map {
             }
         }
         if display {
-            if changed {
-                sample.refresh_spill();
-            }
             if changed && sample.bank_tick.is_none() {
                 sample.bank_tick = Some(Arc::new(self.clone()));
             }
@@ -613,7 +620,7 @@ impl Map {
                     if a <= 0.0 {
                         return false;
                     }
-                    let mut origin = self.support[id][i];
+                    let mut origin = self.support[id].origins[i];
                     if self.bed.heights[i] < row.level {
                         if let Some(sills) = self.basin_sills(id) {
                             origin = (sills[i] < row.level).then_some(i);
@@ -622,7 +629,12 @@ impl Map {
                         }
                     }
                     origin.is_some_and(|origin| {
-                        let level = self.origin_row(id, origin).level;
+                        let level =
+                            if self.has_spillway() && matches!(b.kind, BodyKind::Basin { .. }) {
+                                row.level
+                            } else {
+                                self.origin_row(id, origin).level
+                            };
                         if matches!(b.kind, BodyKind::Basin { .. })
                             && bed.is_some_and(|height| height < row.level)
                         {
@@ -689,7 +701,7 @@ impl Map {
             // and its slope, without nearest-centre steps.
             let mut total = 0.0;
             for (i, w) in weights {
-                if let Some(origin) = self.support[id][i]
+                if let Some(origin) = self.support[id].origins[i]
                     && w > 0.0
                 {
                     total += w;
@@ -710,7 +722,10 @@ impl Map {
                     return self.level_slope(end.body, point);
                 }
             }
-        } else if self.spill_patch().is_none_or(|patch| patch.body != body) {
+        } else if self
+            .spill_patches()
+            .all(|patch| patch.body != body && patch.upstream != body)
+        {
             return [0.0; 2];
         }
         // The CPU oracle differentiates the complete joined/continued level.
@@ -743,8 +758,8 @@ impl Map {
             current: [0.0; 2],
             gains: b.gains,
         };
-        if let Some(patch) = self.spill_patch().filter(|p| p.body == body) {
-            patch.row(&self.bed, point, &mut row);
+        if self.has_spillway() && matches!(b.kind, BodyKind::Basin { .. }) {
+            spillway::surface(self, body, point, &mut row);
         }
         if let BodyKind::Chart(c) = &b.kind {
             if let Some(m) = self.own_mixed(body, point) {
@@ -978,7 +993,6 @@ impl Map {
     /// and all joined ends. A basin's chart exclusion uses the immutable
     /// footprint, so its support cannot change when a chart's level moves.
     pub(crate) fn refresh_levels(&mut self, changed: impl Fn(usize) -> bool) {
-        self.refresh_spill();
         if self.bank_tick.is_some() {
             self.rebuild();
             return;
@@ -1031,7 +1045,6 @@ impl Map {
     }
 
     pub(crate) fn rebuild(&mut self) {
-        self.refresh_spill();
         self.bank_tick = None;
         self.spatial_revision = self.spatial_revision.wrapping_add(1);
         self.support = (0..self.bodies.len())
@@ -1039,7 +1052,7 @@ impl Map {
             .collect();
     }
 
-    fn build_support(&self, id: usize) -> Arc<[Option<usize>]> {
+    fn build_support(&self, id: usize) -> Arc<Support> {
         let mut origins = vec![None; self.bed.heights.len()];
         let body = &self.bodies[id];
         // The level belongs to the wet origin, even across a long dry
@@ -1067,6 +1080,14 @@ impl Map {
                     q.push_back((i, level));
                 }
             }
+        } else if let Some(sills) = self.basin_sills(id) {
+            let level = body.level + body.stage.value;
+            for (i, &sill) in sills.iter().enumerate() {
+                if sill < level {
+                    origins[i] = Some(i);
+                    q.push_back((i, level));
+                }
+            }
         } else if !matches!(body.kind, BodyKind::Hollows(_)) {
             let level = body.level + body.stage.value;
             let wet = self.still_fill(id, body.stage.value);
@@ -1077,7 +1098,13 @@ impl Map {
                 }
             }
         }
+        let [width, height] = self.bed.size;
+        let (mut x, mut z, mut end, mut bottom) = (width, height, 0, 0);
         while let Some((i, level)) = q.pop_front() {
+            x = x.min(i % width);
+            z = z.min(i / width);
+            end = end.max(i % width + 1);
+            bottom = bottom.max(i / width + 1);
             for j in self.bed.adjacent(i) {
                 if origins[j].is_some() {
                     continue;
@@ -1095,7 +1122,10 @@ impl Map {
                 }
             }
         }
-        origins.into()
+        Arc::new(Support {
+            origins: origins.into_boxed_slice(),
+            bounds: (end > x).then_some([[x, z], [end, bottom]]),
+        })
     }
 
     /// Every chart's banks hold its water over the stage ranges, as preparation checks them.

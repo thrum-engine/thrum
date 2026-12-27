@@ -500,7 +500,17 @@ pub fn build_spillway(draw_water: bool) -> Result<FoamScene, Box<dyn Error>> {
 }
 
 fn spillway_map(forcing: &Forcing) -> Result<(Map, Arc<Spillway>), Box<dyn Error>> {
-    let bed = terrain_bed(include_bytes!("../assets/meshes/island.bin"))?;
+    // Match the ridge triangles. The wider island survey misses the
+    // high point by more than the depth of the first moving sheet.
+    let mesh = include_bytes!("../assets/meshes/island.bin");
+    let bed = Bed::from_triangles(
+        [-320.0, -225.0],
+        1.0,
+        [721, 451],
+        -12.0,
+        &mesh_triangles(mesh, POSITIONS_BYTES, INDEX_BYTES),
+    )
+    .map_err(|e| format!("{e:?}"))?;
     let mut lakes = bodies(forcing, 0.0);
     let lake = &lakes[1];
     let seed = [235.0, 5.0];

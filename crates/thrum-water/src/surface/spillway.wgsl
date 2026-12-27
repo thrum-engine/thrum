@@ -6,7 +6,7 @@
         let speed2 = dot(row.current, row.current);
         let froude2 = speed2 / (9.81 * max(0.01, depth));
         let wet = smoothstep(0.0, 0.025, depth);
-        let run = smoothstep(0.0, 0.035, row.level - (pool.level.x + pool.level.y));
+        let run = smoothstep(0.0, 0.035, abs(row.level - (pool.level.x + pool.level.y)));
         // At the approach to the crest the upstream surface is level.
         // Fade in the bed grade across the acceleration to critical flow.
         let acceleration = smoothstep(0.20, 1.65, froude2);
