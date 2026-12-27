@@ -826,10 +826,20 @@ fn foam_contact(body: &Body) -> thrum_water::foam::Contact {
     }
 }
 
+// The same transom arm and mean immersed half beam feed both the
+// rectangular launch model and the round pressure used by the fleet.
+const LAUNCH_WATERPLANE: [f64; 2] = [2.43, 0.82];
+
 fn pressure(body: &Body) -> BodyPressure {
     let axis = body.rotation * DVec3::X;
     let footprint = match body.hull {
-        Hull::Craft => [1.45, 0.58],
+        Hull::Craft => {
+            // A uniform strip of half width a has variance a²/3.
+            // Spread the pressure by one mean displaced depth
+            // (immersed volume / waterplane area) along both axes.
+            let depth = body.hull.head();
+            LAUNCH_WATERPLANE.map(|half| (half * half / 3. + depth * depth).sqrt())
+        }
         Hull::Float => [0.26, 0.26],
     };
     BodyPressure {

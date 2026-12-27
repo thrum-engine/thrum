@@ -24,7 +24,7 @@ pub(super) fn plane(body: &Body) -> Waterplane {
         place: load.place,
         heading: load.heading,
         force: load.force,
-        half_extent: [2.43, 0.82],
+        half_extent: super::super::LAUNCH_WATERPLANE,
         spread: 6_f64.sqrt() * (body.draft() + body.hull.keel_depth()),
     }
 }
