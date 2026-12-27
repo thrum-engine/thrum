@@ -79,7 +79,7 @@ fn interaction_records_match_the_shader_layout() {
                 forcing,
             ),
             record!(Cell, region, low, high, blend, shore_loss),
-            record!(Patch, place, axis, footprint, impulse, spread, age, couple),
+            record!(Patch, place, axis, footprint, impulse, spread, age, detail),
         ],
     );
     records::named(

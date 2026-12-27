@@ -63,7 +63,8 @@ struct Patch {
     impulse: f32,
     spread: f32,
     age: f32,
-    couple: u32,
+    // Plane excess force in f32 bits, or the dipole flag for impulses.
+    detail: u32,
 }
 
 #[repr(C)]
@@ -146,6 +147,7 @@ struct Pressure {
     tick: u64,
     body: BodyPressure,
     spread: f64,
+    excess: f64,
     levels: u32,
 }
 
@@ -825,11 +827,16 @@ impl Interaction {
             self.patch_rows.clear();
             for (&tick, page) in pages.bodies.range((first - 1)..=time.tick) {
                 self.recorded_pressures
-                    .extend(page.bodies.iter().map(|&body| Pressure {
-                        tick,
-                        body,
-                        spread: page.planes.get(&body.id).copied().unwrap_or(0.0),
-                        levels: 0,
+                    .extend(page.bodies.iter().map(|&body| {
+                        let (spread, excess) =
+                            page.planes.get(&body.id).copied().unwrap_or_default();
+                        Pressure {
+                            tick,
+                            body,
+                            spread,
+                            excess,
+                            levels: 0,
+                        }
                     }));
             }
             let fine_ticks = if let Some(fine) = &mut fine_report {
@@ -927,7 +934,7 @@ impl Interaction {
                         if tick < first && pressure.spread == 0.0 {
                             continue;
                         }
-                        if track_activity && body.force == 0.0 {
+                        if track_activity && body.force == 0.0 && pressure.excess == 0.0 {
                             continue;
                         }
                         let place = local(body.place);
@@ -944,7 +951,7 @@ impl Interaction {
                                 },
                                 spread: pressure.spread as f32,
                                 age: (last - tick) as f32,
-                                couple: 0,
+                                detail: (pressure.excess as f32).to_bits(),
                             },
                             region: window.source_region(place, body.place, &self.wet_hollows),
                             tick,
@@ -1013,7 +1020,7 @@ impl Interaction {
                                     0.
                                 },
                                 age,
-                                couple: u32::from(couple.is_some()),
+                                detail: u32::from(couple.is_some()),
                             },
                             region: window.source_region(place, impulse.place, &self.wet_hollows),
                             tick,
@@ -1090,6 +1097,7 @@ impl Interaction {
                     }
                     let source_first = self.patch_rows.len() as u32;
                     let mut plane_ages = 0u32;
+                    let mut offsets = false;
                     let mut impulse_ages = 0u32;
                     let mut resolved = false;
                     for source in self
@@ -1100,11 +1108,13 @@ impl Interaction {
                         self.patch_rows.push(source.patch);
                         if source.patch.spread > 0.0 {
                             plane_ages |= 1 << (last - source.tick);
+                            offsets |= source.patch.detail != 0
+                                && (source.tick == last || last - source.tick == span);
                         } else {
                             resolved |= source.patch.spread < 0.;
                             impulse_ages |= 1 << (last - source.tick);
                         }
-                        next.live[level] |= depths != 0 && source.patch.impulse != 0.0;
+                        next.live[level] |= depths != 0 && (source.patch.impulse != 0.0 || offsets);
                         match source.cause {
                             Cause::Pressure(body) => {
                                 self.recorded_pressures[body].levels |= 1 << level;
@@ -1128,10 +1138,15 @@ impl Interaction {
                     // planes for kicks instead. The spatial sums are shared,
                     // but each solve applies its own depth and current.
                     let timed = span > 1 && impulse_ages != 0;
+                    // When a span leaves two spare pressure-age planes, use
+                    // them for the start and end offsets. Longer hitches
+                    // recompute the spatial sums without allocating storage.
                     let reuse = !resolved
+                        && (!offsets || span + 2 <= MAX_TICKS)
                         && (currents > 1 || depths.count_ones() > 1)
                         && (!timed || (plane_ages == 0 && mailbox.limits.bodies > 0));
-                    let ages = if timed { impulse_ages } else { plane_ages };
+                    let ages =
+                        if timed { impulse_ages } else { plane_ages } | (u32::from(offsets) << 31);
                     let source_count = self.patch_rows.len() as u32 - source_first;
                     for (index, depth) in DEPTHS[level].iter().copied().enumerate() {
                         if depths & (1 << index) == 0 {
@@ -1277,7 +1292,7 @@ impl Interaction {
         })
     }
 
-    pub(crate) fn dent(&self, tick: u64, body: u32, point: [f32; 2]) -> [f32; 4] {
+    pub(crate) fn dent(&self, tick: u64, body: u32, point: [f32; 2], radius: f32) -> [f32; 4] {
         let Some(frame) = self.committed else {
             return [0.0; 4];
         };
@@ -1313,15 +1328,18 @@ impl Interaction {
             let old = &pressures[at];
             (old.spread == 0.0).then_some((old.body, frame.time.tick_duration.as_secs_f64()))
         });
-        static_dent::at(
-            pressure.body,
-            pressure.levels,
-            point.map(f64::from),
-            endpoint.origins,
-            self.mailbox.fine,
-            self.mailbox.spacing(),
-            prior,
-        )
+        let sample = |p: [f32; 2]| {
+            static_dent::at(
+                pressure.body,
+                pressure.levels,
+                p.map(f64::from),
+                endpoint.origins,
+                self.mailbox.fine,
+                self.mailbox.spacing(),
+                prior,
+            )
+        };
+        static_dent::filtered(point, radius, sample)
     }
 
     pub(crate) fn encode(&self, pass: &mut wgpu::ComputePass<'_>) {

@@ -324,7 +324,15 @@ pattern forgets what the boat did, and a decal lifts nothing.
 - **Regions are labelled ahead, in small slices** (`regions/schedule.rs`). A changed hollow or a jump relabels at once.
   After any other change of level, newly wetted cells hold no waves until the next set of labels.
 - **The source is the force the water put on the body.** The game posts it after its own force step, so a wake cannot
-  disagree with the boat.
+  disagree with the boat. For a submerged rectangular footprint, `Mailbox::post_hulls` also takes the hydrostatic
+  reaction at rest. The wave coordinate excludes that reference volume. A change in the actual force accelerates
+  the water without an instantaneous change of measured height. The solver converts coordinates at the two ends of
+  a step and integrates every intervening pressure. `post_loads` uses each instantaneous load as its own reference
+  for a prescribed waterplane.
+
+For a query radius above 0.25 m, the wake uses a disk after subtracting the base footprint in quadrature.
+One centre and six equally spaced samples on a ring integrate the second and fourth moments. The same
+average applies to orbital velocity and to the asking body's own pressure correction.
 
 An impulse has a stable ID and acts once, at its named tick. When a frame spans several ticks, strikes on a tick share
 one spatial sum. The solver can reuse that sum across depths and currents, applying the travel and dispersion at each

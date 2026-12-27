@@ -133,6 +133,32 @@ fn split_dent(
     dent
 }
 
+// Match the seven-point disk rule of query/wake.wgsl. The cell already
+// covers the innermost footprint. Subtract its second moment first, so
+// crossing the filter threshold cannot cause a jump in the answer.
+pub(super) fn filtered(
+    point: [f32; 2],
+    radius: f32,
+    sample: impl Fn([f32; 2]) -> [f32; 4],
+) -> [f32; 4] {
+    let centre = sample(point);
+    let cell = CELL_METRES[NEAR];
+    if radius <= cell {
+        return centre;
+    }
+    let ring = 0.816_496_6 * (radius * radius - cell * cell).max(0.).sqrt();
+    let mut sum = centre.map(|v| 2. * v);
+    for sign in [ring, -ring] {
+        for [x, z] in [[1., 0.], [0.5, 0.866_025_4], [-0.5, 0.866_025_4]] {
+            let at = sample([point[0] + x * sign, point[1] + z * sign]);
+            for (s, v) in sum.iter_mut().zip(at) {
+                *s += v;
+            }
+        }
+    }
+    sum.map(|v| 0.125 * v)
+}
+
 fn gaussian(source: BodyPressure, point: [f64; 2]) -> [f64; 3] {
     let [x, z] = std::array::from_fn(|i| point[i] - source.place[i]);
     let (sin, cos) = source.heading.sin_cos();

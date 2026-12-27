@@ -15,6 +15,62 @@ use water_scene::floating::{Body, Hull, WakeDemo, build_wake};
 use water_scene::island::Wind;
 
 thrum_test_support::macos_gpu_test! {
+fn a_launch_takes_up_trim_without_dropping_its_stern() {
+    let name = "wake_scene_gpu::a_launch_takes_up_trim_without_dropping_its_stern";
+    support::island::with_cooked_island(name, || {
+        let Some(test_gpu) = thrum_test_support::gpu(
+            "a_launch_takes_up_trim_without_dropping_its_stern",
+            Some(wgpu::Backend::Metal),
+        ) else {
+            return;
+        };
+        // Same underway start as the pass seen from the bank. Always advance
+        // dynamics at 60 Hz. Change how many ticks the renderer collects.
+        let mut at_one = Vec::new();
+        for stride in [1, 2, 3] {
+            let scene = build_wake(
+                Wind::Calm,
+                true,
+                3.0,
+                0.0,
+                WakeDemo {
+                    view: water_scene::floating::WakeView::Mirror,
+                    ..WakeDemo::default()
+                },
+            )
+            .expect("lake passage");
+            let bodies = scene.observer();
+            let mut host = support::Fixture::from_game(&test_gpu, [80, 48], scene.game, scene.report);
+            let mut peak = 0.0_f64;
+            let mut speed = 0.0_f64;
+            let mut lowest = 0.0_f64;
+            for tick in (0..=150).step_by(stride) {
+                host.frame_without_timings(f64::from(tick) * 0.016_666_667);
+                let boat = bodies()[0];
+                let angle = (boat.rotation * glam::DVec3::X).y.asin();
+                let stern = boat.position.y + boat.draft() - 12. - 2.6 * angle.sin();
+                assert!(angle.is_finite() && stern.is_finite());
+                peak = peak.max(angle.to_degrees());
+                speed = speed.max(boat.angular.z.abs().to_degrees());
+                lowest = lowest.min(stern);
+                if tick == 60 {
+                    assert!((1.0..4.5).contains(&angle.to_degrees()));
+                    assert!((-0.18..-0.04).contains(&stern));
+                    at_one.push(stern);
+                }
+            }
+            eprintln!("Metal stride {stride} peak {peak:.3} degrees, {speed:.3} degrees/s, lowest {lowest:.4} m");
+            // Resolve real trim without the old 37 cm dive at one second.
+            assert!(peak < 5.0 && speed < 10.0 && lowest > -0.27);
+        }
+        eprintln!("Metal stern at one second {at_one:?}");
+        assert_eq!(at_one.len(), 3);
+        assert!(at_one.iter().all(|v| (v - at_one[0]).abs() < 0.02));
+    });
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn a_launch_rides_the_crossing_wake() {
     let Some(test_gpu) = thrum_test_support::gpu(
         "a_launch_rides_the_crossing_wake",

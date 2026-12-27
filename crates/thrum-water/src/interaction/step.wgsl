@@ -25,7 +25,7 @@ struct Patch {
     impulse: f32,
     spread: f32,
     age:f32,
-    couple:u32,
+    detail: u32, // plane excess force in f32 bits or impulse dipole flag
 }
 @group(0) @binding(0) var<uniform> step: Step;
 @group(0) @binding(1) var<storage, read_write> endpoints: array<vec2<f32>>;

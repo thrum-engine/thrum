@@ -361,10 +361,10 @@ impl Settings {
                     .and_then(|value| value.parse::<f32>().ok())
                     .unwrap_or(0.0)
                     .clamp(0.0, 15.0),
-                heading: if get(HEADING).as_deref() == Some("beam") {
-                    std::f32::consts::FRAC_PI_2
-                } else {
-                    std::f32::consts::PI
+                heading: match get(HEADING).as_deref() {
+                    Some("east") => 0.,
+                    Some("beam") => std::f32::consts::FRAC_PI_2,
+                    _ => std::f32::consts::PI,
                 },
                 chase: view.as_deref() == Some("chase"),
                 wake: wake.map(|_| Wake {

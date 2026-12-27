@@ -106,7 +106,9 @@ pub struct QueryLimits {
 pub struct QueryPoint {
     /// World x and z.
     pub position: [f32; 2],
-    /// Filter radius. Zero uses the base level of every cascade.
+    /// Filter radius. Zero uses the base level of every cascade. For
+    /// interaction waves a footprint larger than the ordinary near cell
+    /// averages the surface, slope and orbital velocity over a disk.
     pub radius: f32,
     /// Tick at which the game expects to use the answer. The oldest supported
     /// tick is three before posting and the newest is two after posting.

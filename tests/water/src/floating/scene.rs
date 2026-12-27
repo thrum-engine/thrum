@@ -14,7 +14,7 @@ use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGa
 use thrum_sea_model::Spectrum;
 use thrum_water::{
     Water,
-    interaction::{BodyPressure, Limits},
+    interaction::{BodyPressure, Limits, Waterplane},
     query::{QueryLimits, QueryMailbox},
 };
 use thrum_water_model::{Bed, BodyKind, Map, Stage};
@@ -77,6 +77,10 @@ pub enum WakeView {
     Crossing,
     /// Watch the lake from two metres above the still level.
     Shore,
+    /// Drive past the shore camera used by the still reflection reference.
+    Mirror,
+    /// Orbit the waterline from the beam to the stern.
+    Quarter,
     /// Look out across the sea from two metres.
     Waterline,
     /// Look out across the sea from forty metres.
@@ -92,6 +96,8 @@ impl WakeView {
             "overhead" => Self::Overhead,
             "crossing" => Self::Crossing,
             "shore" => Self::Shore,
+            "mirror" => Self::Mirror,
+            "quarter" => Self::Quarter,
             "waterline" => Self::Waterline,
             "vista" => Self::Vista,
             _ => Self::Chase,
@@ -273,20 +279,32 @@ fn build_scene(
 ) -> Result<FloatingScene, Box<dyn Error>> {
     let demo = demo.map(|mut demo| {
         demo.stone = demo.stone.filter(|_| lake);
-        if lake && demo.view == WakeView::Crossing {
+        if lake && demo.view == WakeView::Crossing
+            || !lake && matches!(demo.view, WakeView::Mirror | WakeView::Quarter)
+        {
             demo.view = WakeView::Chase;
         }
         demo
     });
-    let map = Arc::new(Mutex::new(if lake {
+    let mirror_pass = demo.is_some_and(|d| {
+        matches!(d.view, WakeView::Mirror | WakeView::Quarter) && d.stone.is_none()
+    });
+    let map = Arc::new(Mutex::new(if mirror_pass {
+        crate::island::mirror_map(&wind.forcing())?
+    } else if lake {
         crate::island::map(wind)?
     } else {
         sea(wind)?
     }));
+    let shore = mirror_pass.then(|| crate::island::mirror_placements(&map));
     let spectrum = Spectrum::build(&wind.forcing())?;
     let mut profile = crate::wind_inspection_profile(&spectrum);
     profile.optics = match optics_arm {
         Some((false, _)) => None,
+        None if mirror_pass => Some(thrum_water::Optics {
+            reflection_reach: 96.,
+            ..thrum_water::Optics::default()
+        }),
         None if lake => Some(crate::island::lake_optics(&mut profile)),
         _ => Some(thrum_water::Optics::default()),
     };
@@ -299,7 +317,7 @@ fn build_scene(
     // refracted beam and its moving focus all the way to contact.
     let stone_course = draw_water && demo.is_some_and(|demo| demo.stone.is_some());
     profile.caustics = stone_course;
-    profile.scene_mirror = stone_course;
+    profile.scene_mirror = stone_course || mirror_pass;
     profile.query = Some(QueryLimits {
         points: 2048,
         max_age: 3,
@@ -334,7 +352,9 @@ fn build_scene(
     let report = water.report();
     let status_report = Arc::clone(&report);
     let interaction = water.interaction_mailbox();
-    let (start, level) = if lake && demo.is_some() {
+    let (start, level) = if mirror_pass {
+        ([179., 6.], 12.)
+    } else if lake && demo.is_some() {
         ([204.0, 0.0], 12.0)
     } else if lake {
         ([182.0, 10.0], 12.0)
@@ -347,7 +367,7 @@ fn build_scene(
     bodies[0].velocity = bodies[0].propulsion;
     if demo.is_some_and(|d| d.view == WakeView::Crossing) {
         bodies.extend(crossing::fleet(bodies[0], level, f64::from(heading)));
-    } else {
+    } else if !mirror_pass {
         // The example's prevailing wind runs along X. Leave more clearance
         // when its drift carries the floats across the course.
         let moving_clearance = if forward.z.abs() > forward.x.abs() {
@@ -472,6 +492,7 @@ fn build_scene(
             (49.0, 76.0)
         }
         Some(WakeView::Overhead) => (79.0, 269.0),
+        Some(WakeView::Mirror | WakeView::Quarter) => (12., 228.),
         Some(WakeView::Crossing) => (34.0, 76.0),
         Some(WakeView::Shore) if demo.is_some_and(|demo| demo.stone.is_some()) => (15.0, 23.0),
         Some(WakeView::Shore) => (14.0, 43.0),
@@ -584,6 +605,17 @@ fn build_scene(
             .slerp(body.rotation, f64::from(alpha));
         let mut camera = camera(&body, view_choice.load(Ordering::Relaxed), level, demo);
         let [height, pan, vista, stone] = *presented_angles.lock().expect("optics angles");
+        if demo.is_some_and(|d| d.view == WakeView::Quarter && d.stone.is_none()) {
+            let axis = (body.rotation * DVec3::X).with_y(0.).normalize_or_zero();
+            let (aft, side) = f64::from(pan).to_radians().sin_cos();
+            let centre = body.position.with_y(level);
+            let range = 9.5 + f64::from((height - 3.).max(0.));
+            let eye = centre
+                + range * (axis.cross(DVec3::Y) * side - axis * aft)
+                + DVec3::Y * f64::from(height.max(0.6));
+            let focus = centre + 0.48 * DVec3::Y - axis * (1.15 * aft);
+            return Camera::look_at(eye.as_vec3().to_array(), focus.as_vec3().to_array(), 30.);
+        }
         if stone > 5.5 {
             camera = Camera::look_at([184.82, 12.79, 31.70], [184.5, 12.05, 28.5], 38.);
         } else if stone > 4.5 {
@@ -710,10 +742,18 @@ fn build_scene(
             if let Some(group) = fleet.stones.as_ref().and_then(|s| s.cargo.as_deref()) {
                 group.displace(interaction, number, step.as_secs_f64());
             }
-            let reactions = active.iter().map(pressure).collect();
+            let reactions = active
+                .iter()
+                .filter(|b| matches!(b.hull, Hull::Float))
+                .map(float_pressure)
+                .collect();
+            let planes = active
+                .iter()
+                .filter(|b| matches!(b.hull, Hull::Craft))
+                .map(|b| (plane(b), reference(b)));
             let follow =
                 (fleet.craft_present && demo.is_none_or(|demo| demo.stone.is_none())).then_some(0);
-            interaction.post_bodies(number, follow, reactions);
+            interaction.post_hulls(number, follow, reactions, planes);
         }
         if interaction.is_none() {
             world_mailbox.post_floating(endpoint, requests);
@@ -752,7 +792,9 @@ fn build_scene(
         }
     });
     let game = if lake || demo.is_some_and(|demo| demo.whitewater == WhitewaterDemo::Cooked) {
-        let meshes = if lake {
+        let meshes = if let Some(shore) = shore {
+            shore
+        } else if lake {
             vec![MeshPlacement::new("meshes/island", "textures/white")]
         } else {
             Vec::new()
@@ -821,7 +863,11 @@ fn build_scene(
                     water.optics_bodies(),
                     optics_arm.map_or(9, |(_, count)| count),
                 );
-                if stone_course { draw.reflected() } else { draw }
+                if stone_course || mirror_pass {
+                    draw.reflected()
+                } else {
+                    draw
+                }
             }),
             || ContentStatus::Drawn(1),
         );
@@ -896,22 +942,30 @@ fn foam_contact(body: &Body) -> thrum_water::foam::Contact {
     }
 }
 
-// The same transom arm and mean immersed half beam feed both the
-// rectangular launch model and the round pressure used by the fleet.
-const LAUNCH_WATERPLANE: [f64; 2] = [2.43, 0.82];
+// The rectangle has the measured waterline length, area and midpoint.
+// The depth is the displaced volume per unit area. A tent with radius
+// sqrt(6) times that depth spreads the load by one mean depth RMS.
+fn plane(body: &Body) -> Waterplane {
+    let load = &super::CRAFT;
+    let axis = (body.rotation * DVec3::X).with_y(0.).normalize_or_zero();
+    let centre = body.position + axis * load.midpoint;
+    Waterplane {
+        id: body.id,
+        place: [centre.x, centre.z],
+        heading: axis.z.atan2(axis.x),
+        half_extent: load.half_extent,
+        spread: 6_f64.sqrt() * load.head,
+        force: body.hull.mass() * body.water_reaction,
+    }
+}
 
-fn pressure(body: &Body) -> BodyPressure {
+fn reference(body: &Body) -> f64 {
+    body.hull.mass() * super::GRAVITY * body.wet_support
+}
+
+fn float_pressure(body: &Body) -> BodyPressure {
     let axis = body.rotation * DVec3::X;
-    let footprint = match body.hull {
-        Hull::Craft => {
-            // A uniform strip of half width a has variance a²/3.
-            // Spread the pressure by one mean displaced depth
-            // (immersed volume / waterplane area) along both axes.
-            let depth = body.hull.head();
-            LAUNCH_WATERPLANE.map(|half| (half * half / 3. + depth * depth).sqrt())
-        }
-        Hull::Float => [0.26, 0.26],
-    };
+    let footprint = [0.26, 0.26];
     BodyPressure {
         id: body.id,
         place: [body.position.x, body.position.z],
@@ -935,6 +989,8 @@ fn camera(body: &Body, chase: bool, level: f64, demo: Option<WakeDemo>) -> Camer
             }
             WakeView::Chase
             | WakeView::Crossing
+            | WakeView::Mirror
+            | WakeView::Quarter
             | WakeView::Waterline
             | WakeView::Vista
             | WakeView::LensCost => {}
@@ -948,7 +1004,7 @@ fn camera(body: &Body, chase: bool, level: f64, demo: Option<WakeDemo>) -> Camer
         let target = centre + 9.0 * heading;
         return Camera::look_at(eye.as_vec3().to_array(), target.as_vec3().to_array(), 65.0);
     }
-    if demo.is_some_and(|demo| demo.view == WakeView::Shore) {
+    if demo.is_some_and(|demo| matches!(demo.view, WakeView::Shore | WakeView::Mirror)) {
         return crate::island::CAMERAS[1];
     }
     if demo.is_some_and(|demo| demo.view == WakeView::Overhead) {

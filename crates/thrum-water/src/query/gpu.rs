@@ -838,9 +838,12 @@ impl Readback {
                         let wake_dt =
                             seconds_between(point.use_tick, wake_tick, time.tick_duration);
                         input.carry[1] = wake_dt.clamp(-bound, bound) as f32;
-                        input.dent =
-                            wake.expect("wake settings")
-                                .dent(wake_tick, id, point.position);
+                        input.dent = wake.expect("wake settings").dent(
+                            wake_tick,
+                            id,
+                            point.position,
+                            point.radius,
+                        );
                     }
                     if let Some((receivers, gpu)) = receivers.as_mut().zip(river_map) {
                         receivers.push(RiverReceiver::new(&mut input, domain, gpu));

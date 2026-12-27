@@ -175,15 +175,13 @@ impl Launch {
             *sweep = Some(self.front.sweep(&previous, launch));
         }
         let bodies = &fleet.current;
-        let planes = [
-            radiation::plane(&bodies[0]),
-            radiation::plane(bodies.last().expect("launch")),
-        ];
-        self.waves.post_loads(
+        self.waves.post_hulls(
             tick,
             bodies.last().map(|b| b.id),
             Vec::new(),
-            &planes[..bodies.len()],
+            bodies
+                .iter()
+                .map(|b| (super::plane(b), super::reference(b))),
         );
         self.foam
             .post_contacts(tick, contacts.into_iter().flatten());

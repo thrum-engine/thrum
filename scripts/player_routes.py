@@ -230,6 +230,13 @@ ROUTES = {
         'walk.tilt': path(t, (0, -8), (3, -19), (6, -6), (11, -16))[0]}),
     'player.mirror': ('water', 'mirror=calm', lambda t: {
         'camera.island': 1, 'camera.pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),
+    'player.passage': ('water', 'foam=calm&view=mirror&location=lake&speed=3&heading=east',
+                       lambda t: {'camera.optics_pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),
+    'player.departure': ('water', 'foam=calm&view=quarter&location=lake&speed=0&heading=east', lambda t: {
+        'craft.speed': path(t, (0, 0), (0.75, 0), (3.75, 3), (6.6, 3), (9.5, 0))[0],
+        'camera.optics_pan': path(t, (0, -6), (3.6, 4), (6.6, 61), (10, 78))[0],
+        'camera.optics_height': path(t, (0, 0.94), (3.6, 1.15), (6.6, 2.2), (10, 5))[0],
+        'sun.elevation': 12}),
     'player.sill': ('water', 'island=spill', lambda t: spillway(t, 5)),
     'player.spill': ('water', 'island=spill', lambda t: {**spillway(t, 6), 'sun.elevation': 19}),
     'player.ballast': ('water', 'wake=calm&location=lake&stone=ballast&view=shore',

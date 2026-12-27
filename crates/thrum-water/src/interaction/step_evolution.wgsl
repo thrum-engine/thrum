@@ -24,6 +24,8 @@
     let travel = -dot(k, step.current) * step.seconds;
     var radiation=vec4(0.0);
     var impulse=vec2(0.0);
+    var offsets = vec4f(0.);
+    let displaced = (step.forcing.y & 0x80000000u) != 0u;
     if share > 0.0 && magnitude > 0.0 && step.source_count > 0u {
         if step.forcing.x == 4u {
             var remaining = step.forcing.y;
@@ -37,7 +39,11 @@
             // The producer and these consumers have the same frequency
             // split. No reader can visit a bin skipped by the producer.
             impulse=work.projected[index];
-            var remaining=step.forcing.y;
+            if displaced {
+                let base = (u32(step.ticks) + 2u) * AREA + index;
+                offsets = vec4f(work.projected[base], work.projected[base + AREA]);
+            }
+            var remaining=step.forcing.y & 0x7fffffffu;
             while remaining != 0u {
                 let age=firstLeadingBit(remaining);
                 remaining &= ~(1u << age);
@@ -71,6 +77,11 @@
                     let f = select(sin(a) / max(a, vec4(1e-5)), vec4(1.0), a < vec4(1e-5));
                     let shape = f.x * f.y * f.z * f.z * f.w * f.w;
                     plane += (source.impulse*shape)*rotation;
+                    if source.detail != 0u {
+                        let change = (bitcast<f32>(source.detail) * shape) * rotation;
+                        if source.age == step.ticks { offsets += vec4f(change, 0., 0.); }
+                        if source.age == 0.0 { offsets += vec4f(0., 0., change); }
+                    }
                 } else {
                     if source.spread < -1.5 {
                         // A swept volume adds height, with no change of
@@ -83,7 +94,7 @@
                     }
                     let strength = -source.impulse * exp(-0.5 * dot(q, q));
                     var projected = strength * rotation;
-                    if source.couple != 0u {
+                    if source.detail != 0u {
                         // One Gaussian at +sigma minus the one at -sigma.
                         // Their phase difference is -2i sin(k_parallel sigma).
                         projected = (2.0 * strength * sin(q.x)) * vec2(rotation.y, -rotation.x);
@@ -114,6 +125,18 @@
             } else if step.forcing.x == 1u {
                 work.projected[index] = impulse;
             }
+        }
+        // Store eta + P_ref/(rho*g), but integrate the actual P. Convert
+        // the start to eta + P/(rho*g) and propagate that offset through
+        // the span. Undo only the final offset. Interior conversions cancel.
+        if displaced {
+            if step.forcing.x == 1u {
+                let base = (u32(step.ticks) + 2u) * AREA + index;
+                work.projected[base] = offsets.xy;
+                work.projected[base + AREA] = offsets.zw;
+            }
+            let old = cos(travel)*offsets.xy + sin(travel)*vec2f(-offsets.y, offsets.x);
+            radiation += vec4f((cosine*old-offsets.zw)/restoring, -sinc*old);
         }
         radiation *= share * nyquist / (WATER_DENSITY * step.metres * step.metres);
         impulse *= 0.5 * share * nyquist / (WATER_DENSITY * step.metres * step.metres);

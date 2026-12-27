@@ -95,7 +95,8 @@ pub struct Waterplane {
 struct Page {
     follow: Option<u32>,
     bodies: Vec<BodyPressure>,
-    planes: BTreeMap<u32, f64>,
+    // Edge spread in metres and reaction beyond the reference load in newtons.
+    planes: BTreeMap<u32, (f64, f64)>,
     refused_bodies: u64,
 }
 
@@ -258,8 +259,31 @@ impl Mailbox {
         &self,
         tick: u64,
         follow: Option<u32>,
-        mut bodies: Vec<BodyPressure>,
+        bodies: Vec<BodyPressure>,
         planes: &[Waterplane],
+    ) {
+        self.post_hulls(
+            tick,
+            follow,
+            bodies,
+            planes.iter().map(|&plane| (plane, plane.force)),
+        );
+    }
+
+    /// Like [Self::post_loads], with a separate hydrostatic reference in
+    /// newtons for each waterplane. A freely floating hull can use its weight
+    /// as the reference while reporting the actual vertical reaction in
+    /// [Waterplane::force]. This keeps its own displaced volume out of the
+    /// queried wave height without feeding changes in damping straight back
+    /// into buoyancy. A zero reference returns the entire surface depression.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    pub fn post_hulls(
+        &self,
+        tick: u64,
+        follow: Option<u32>,
+        mut bodies: Vec<BodyPressure>,
+        planes: impl IntoIterator<Item = (Waterplane, f64)>,
     ) {
         let mut edges = BTreeMap::new();
         let valid = |body: &BodyPressure| {
@@ -269,7 +293,7 @@ impl Mailbox {
                 && body.footprint.iter().all(|v| v.is_finite() && *v > 0.0)
         };
         bodies.retain(valid);
-        for &plane in planes {
+        for (plane, reference) in planes {
             let body = BodyPressure {
                 id: plane.id,
                 place: plane.place,
@@ -279,10 +303,11 @@ impl Mailbox {
             };
             if plane.spread.is_finite()
                 && plane.spread > 0.0
+                && (plane.force - reference).is_finite()
                 && valid(&body)
                 && !bodies.iter().any(|b| b.id == body.id)
             {
-                edges.insert(body.id, plane.spread);
+                edges.insert(body.id, (plane.spread, plane.force - reference));
                 bodies.push(body);
             }
         }

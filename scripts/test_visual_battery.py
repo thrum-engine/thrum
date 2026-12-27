@@ -168,6 +168,15 @@ class Review(unittest.TestCase):
                 self.assertFalse(any(track['edits']))
             elif shot['id'] not in ('buoys', 'strand', 'hold', 'barrel'):
                 self.assertTrue(track['edits'][0])
+            if shot['id'] == 'passage':
+                self.assertEqual(track['route'], '?foam=calm&view=mirror&location=lake&speed=3&heading=east&quality=high')
+                pan = [e['camera.optics_pan'] for e in track['edits'] if 'camera.optics_pan' in e]
+                self.assertEqual((pan[0], pan[-1]), (-17, 24))
+            if shot['id'] == 'departure':
+                self.assertEqual(track['route'], '?foam=calm&view=quarter&location=lake&speed=0&heading=east&quality=high')
+                speed = [e['craft.speed'] for e in track['edits'] if 'craft.speed' in e]
+                self.assertEqual((speed[0], max(speed), speed[-1]), (0, 3, 0))
+                self.assertLess(max(abs(a-b) for a, b in zip(speed, speed[1:])), 0.06)
             if shot['id'] == 'crossing':
                 self.assertEqual(track['route'], '?foam=calm&view=crossing&speed=6&quality=high')
                 self.assertLess(track['edits'][144]['camera.optics_height'], 3)

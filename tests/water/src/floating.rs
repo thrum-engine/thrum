@@ -116,6 +116,8 @@ pub struct Body {
     pub water_reaction: f64,
     /// Latest horizontal drag dissipation in watts per kilogram.
     pub drag_power: f64,
+    // Fraction of the six keel sections that still excludes water.
+    wet_support: f64,
     // The governor supplies the force. The aft waterline supplies hub depth.
     propeller: Option<thrum_water::foam::Propeller>,
     // Pair means of the same readings that produced this tick's thrust.
@@ -167,6 +169,7 @@ impl Body {
             angular: DVec3::ZERO,
             propulsion: DVec3::ZERO,
             water_reaction: GRAVITY,
+            wet_support: 1.,
             drag_power: 0.0,
             propeller: None,
             contact_heads: [draft; 3],
@@ -186,7 +189,10 @@ impl Body {
     )]
     pub fn request(&self, tick: u64, step: Duration) -> BodyQuery {
         let dt = 2.0 * step.as_secs_f64();
-        let (_, width, _) = self.hull.dimensions();
+        let radius = match self.hull {
+            Hull::Craft => CRAFT.station_radius,
+            Hull::Float => self.hull.dimensions().1 * 0.32,
+        };
         BodyQuery {
             id: self.id,
             generation: 0,
@@ -197,7 +203,7 @@ impl Body {
                         self.position + offset + (self.velocity + self.angular.cross(offset)) * dt;
                     QueryPoint {
                         position: [p.x as f32, p.z as f32],
-                        radius: (width * 0.32) as f32,
+                        radius: radius as f32,
                         use_tick: tick.saturating_add(2),
                     }
                 })
@@ -271,6 +277,8 @@ impl Body {
         let keel = self.hull.keel_depth();
         let forward = self.rotation * DVec3::X;
         let lateral = self.rotation * DVec3::Z;
+        let course = forward.with_y(0.).normalize_or_zero();
+        let mut support = 0.;
         let mut force = -GRAVITY * DVec3::Y;
         let mut torque = DVec3::ZERO;
         let mut buoyancy = 0.0;
@@ -315,6 +323,7 @@ impl Body {
                     // The wetted keel can drag down on a rising hull as long
                     // as the waterline still crosses some of it.
                     let wetted = (1.0 + immersion / keel).clamp(0.0, 1.0);
+                    support += wetted;
                     let displacement = fraction.min(1.5);
                     let relative = (flow - v).with_y(0.0);
                     // Water passing under a hull replaces one displaced mass
@@ -332,16 +341,29 @@ impl Body {
                     };
                     let resistance = damping * wetted + exchange;
                     let vertical_drag = resistance * (waterline_rate - v.y);
-                    let along = relative.dot(forward.with_y(0.0)) * forward.with_y(0.0);
+                    let along = relative.dot(course) * course;
                     let drag = match self.hull {
-                        Hull::Craft => 0.55 * along + 1.8 * (relative - along),
+                        Hull::Craft => {
+                            let speed = -relative.dot(course);
+                            section::load::resistance(speed) * along + 1.8 * (relative - along)
+                        }
                         Hull::Float => 1.4 * relative,
                     };
                     reaction +=
                         (lift + vertical_drag) * DVec3::Y + drag * (displacement * STATION_WEIGHT);
                     self.drag_power += drag.dot(relative) * displacement * STATION_WEIGHT;
+                    // Reaction to a pressure on a tilted surface also acts
+                    // horizontally. Its work cancels the slope part of the
+                    // waterline encounter. Only external changes in height
+                    // feed the hydrostatic energy. Wave work is not foam.
+                    let incident_rate = if matches!(self.hull, Hull::Craft) {
+                        reaction -= lift * slope;
+                        surface.sample.height_dt
+                    } else {
+                        encounter_rate
+                    };
                     work.water += dt
-                        * ((lift * encounter_rate).max(0.0)
+                        * ((lift * incident_rate).max(0.0)
                             + (resistance * waterline_rate * v.y).max(0.0)
                             + (drag.dot(flow.with_y(0.0)) * displacement * STATION_WEIGHT)
                                 .max(0.0));
@@ -355,6 +377,7 @@ impl Body {
             force += reaction;
             torque += lever.cross(reaction);
         }
+        self.wet_support = support * STATION_WEIGHT;
         let inertia = self.inertia();
         if matches!(self.hull, Hull::Craft) {
             // The ballasted hull's centre of buoyancy sits above its centre

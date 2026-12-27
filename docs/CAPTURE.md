@@ -160,6 +160,9 @@ travels from ocean swells into the surf, below the waterline, through rivers and
 boat, a barrel, a cup and rain puddles. Cross a launch's wake on calm water and in driving rain. At the waterfall keep the original view, vary the spring discharge
 and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
 retreats. Rise above the edge to see what feeds it, then follow the rougher river through the gorge.
+Repeat the lake pan with the driven launch (`passage`). Compare the waterline at the start and a second in.
+Orbit the same boat from rest through acceleration and braking (`departure`). Watch the reflected hull bend,
+the bow wave form and the longer crests pass the stern as the boat slows.
 Watch the lake spill into the neighbouring bowl from above and from the bank. The lake clock
 advances 90 seconds of spill for each second on screen. Two SDK journeys follow ice forming on the lake and the change of
 season. Keep the six-second bank shot for comparison. Follow the heavy stone up close through the delayed

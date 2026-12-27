@@ -621,6 +621,7 @@ thrum-water::it	hollows_gpu::mapped_surface_submits_hollows_through_the_frame_ho
 thrum-water::it	hollows_gpu::ordinary_map_keeps_its_shader_and_binding_set	workspace
 thrum-water::it	interaction_gpu::a_cavity_returns_water_after_its_own_splash	workspace
 thrum-water::it	interaction_gpu::a_collision_changes_velocity_at_contact_and_entrains_air_afterwards	workspace
+thrum-water::it	interaction_gpu::a_floating_hull_radiates_its_changing_reaction_without_a_height_jump	workspace
 thrum-water::it	interaction_gpu::a_half_dry_window_absorbs_an_incoming_packet	workspace
 thrum-water::it	interaction_gpu::a_hitch_keeps_each_strikes_age_in_the_lake	workspace
 thrum-water::it	interaction_gpu::a_hitch_puts_pressure_along_the_path	workspace
@@ -634,6 +635,7 @@ thrum-water::it	interaction_gpu::endpoint_clock_keeps_discarded_and_capture_fram
 thrum-water::it	interaction_gpu::impact_is_applied_once_at_the_named_tick_and_scales_with_impulse	workspace
 thrum-water::it	interaction_gpu::moving_pressure_answers_from_its_submitted_endpoints	workspace
 thrum-water::it	interaction_gpu::source_sum::a_hitch_reuses_only_spatial_sums_across_the_shoal	workspace
+thrum-water::it	interaction_gpu::source_sum::a_hull_reuses_force_and_reference_across_depths_and_currents	workspace
 thrum-water::it	map_gpu::continuous_map_matches_the_cpu_at_scattered_points_and_shores_and_stage_ramp	workspace
 thrum-water::it	prepared_in_place_gpu::effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light	workspace
 thrum-water::it	query_gpu::chart_queries_keep_both_tick_pages_and_sample_their_own_stage	workspace
@@ -1038,6 +1040,7 @@ water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_at_the_window_ce
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_in_the_window_fade	workspace
 water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_outside_the_window	workspace
 water-scene::it	wake_scene_gpu::a_launch_rides_the_crossing_wake	workspace
+water-scene::it	wake_scene_gpu::a_launch_takes_up_trim_without_dropping_its_stern	workspace
 water-scene::it	wake_scene_gpu::a_sinking_sphere_raises_a_delayed_column_then_clears_the_air	workspace
 water-scene::it	wake_scene_gpu::float_twenty_metres_off_track_responds_to_the_public_query	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity	ignored:workspace, long:water-scene:it::wake_scene_gpu:release

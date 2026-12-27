@@ -13,11 +13,16 @@ const N: usize = OFFSETS.len();
 // bar that carried the load, then interpolate longitudinally to the ribs.
 fn cut(head: [f64; 3], up: f64) -> [DVec3; N] {
     let arm = Hull::Craft.lever(4).x;
+    waterline(|x| {
+        let end = if x >= 0. { head[2] } else { head[0] };
+        (head[1] + (end - head[1]) * (x.abs() / arm).min(1.)) / up
+    })
+}
+
+fn waterline(level: impl Fn(f64) -> f64) -> [DVec3; N] {
     std::array::from_fn(|i| {
         let at = |r: &shell::Ring| r[N - 1 - i].as_dvec3();
-        let x = f64::from(OFFSETS[i].0);
-        let end = if x >= 0. { head[2] } else { head[0] };
-        let y = (head[1] + (end - head[1]) * (x.abs() / arm).min(1.)) / up;
+        let y = level(f64::from(OFFSETS[i].0));
         let mut a = at(&RINGS[0]);
         for row in &RINGS[1..] {
             let b = at(row);
@@ -28,6 +33,13 @@ fn cut(head: [f64; 3], up: f64) -> [DVec3; N] {
         }
         a
     })
+}
+
+pub(super) fn span(level: f64) -> (f64, f64) {
+    let points = waterline(|_| level);
+    let aft = points[0].x;
+    let bow = points[N - 1].x;
+    (aft.midpoint(bow), bow - aft)
 }
 
 // Integrate the piecewise-linear waterline by exact trapezoids. Split

@@ -1,6 +1,7 @@
 //! Fixed-step pressure response at the launch's buoyancy stations.
 //! Only the force law reads this projection. The interaction solver owns
 //! the rendered and queried wake. Both take the same waterplane endpoints.
+use super::super::{plane, reference};
 use super::Body;
 use glam::DVec2;
 use std::f64::consts::TAU;
@@ -13,21 +14,6 @@ const BINS: usize = ORDER as usize;
 const SPAN: f64 = 64.;
 const STEP: f64 = TAU / SPAN;
 const GRAVITY: f64 = 9.81;
-
-pub(super) fn plane(body: &Body) -> Waterplane {
-    let load = super::super::pressure(body);
-    // Equivalent rectangular waterplane at the transom arm and mean
-    // working half beam. Like the dock, spread the pressure at depth
-    // over one immersion RMS. A tent of radius r has variance r²/6.
-    Waterplane {
-        id: body.id,
-        place: load.place,
-        heading: load.heading,
-        force: load.force,
-        half_extent: super::super::LAUNCH_WATERPLANE,
-        spread: 6_f64.sqrt() * (body.draft() + body.hull.keel_depth()),
-    }
-}
 
 // Separate the phase along each axis once per station. All modes then
 // use the product instead of taking a sine and cosine per station.
@@ -63,6 +49,7 @@ impl Phase {
 
 struct Projection {
     plane: Waterplane,
+    excess: f64,
     axis: DVec2,
     origin: Phase,
     stations: [Phase; 6],
@@ -73,6 +60,7 @@ impl Projection {
         let plane = plane(body);
         Self {
             plane,
+            excess: plane.force - reference(body),
             axis: DVec2::from_angle(plane.heading),
             origin: Phase::new(plane.place),
             stations: std::array::from_fn(|j| {
@@ -82,7 +70,7 @@ impl Projection {
         }
     }
 
-    fn pressure(&self, k: DVec2, i: usize, j: usize) -> DVec2 {
+    fn patch(&self, k: DVec2, i: usize, j: usize) -> DVec2 {
         let x = self.axis.dot(k);
         let z = self.axis.perp_dot(k);
         let load = self.plane;
@@ -90,8 +78,7 @@ impl Projection {
         let area = sinc(x * load.half_extent[0]) * sinc(z * load.half_extent[1]);
         // Pair conjugates. Omit DC so a load cannot change the lake level.
         self.origin.at(i, j)
-            * (2. * load.force
-                / (f64::from(thrum_water::interaction::DENSITY) * GRAVITY * SPAN * SPAN)
+            * (2. / (f64::from(thrum_water::interaction::DENSITY) * GRAVITY * SPAN * SPAN)
                 * area
                 * edge
                 * edge)
@@ -103,6 +90,7 @@ struct Mode {
     height: DVec2,
     rate: DVec2,
     last: DVec2,
+    offset: DVec2,
 }
 
 fn sinc(x: f64) -> f64 {
@@ -110,15 +98,16 @@ fn sinc(x: f64) -> f64 {
 }
 
 impl Mode {
-    fn advance(&mut self, pressure: DVec2, omega: f64, dt: f64, decay: f64) {
-        // H = eta + P/(rho g) already excludes the static depression.
-        // Integrate the linear pressure ramp over this whole tick, as
-        // in interaction/forcing.wgsl. The rate is the free-wave rate.
+    fn advance(&mut self, pressure: DVec2, offset: DVec2, omega: f64, dt: f64, decay: f64) {
+        // Match the GPU endpoint conversion. Evolve the actual force
+        // through the tick. Exclude only the reference displacement
+        // from the height seen by the stations.
         let angle = omega * dt;
         let (s, c) = angle.sin_cos();
         let impulse = pressure - self.last;
-        let h = self.height;
-        self.height = decay * (c * h + s / omega * self.rate + (s / angle) * impulse);
+        let h = self.height + self.offset;
+        self.height = decay * (c * h + s / omega * self.rate + (s / angle) * impulse - offset);
+        self.offset = offset;
         self.rate = decay * (-omega * s * h + c * self.rate + ((c - 1.) / dt) * impulse);
         self.last = pressure;
     }
@@ -126,11 +115,26 @@ impl Mode {
 
 pub(super) struct Response {
     modes: Vec<Mode>,
+    weights: Vec<f64>,
 }
 
 impl Response {
     pub(super) fn new() -> Self {
+        // Fourier transform of the seven-point station disk in
+        // query/wake.wgsl, shared by both launches for the entire ride.
+        let cell = f64::from(thrum_water::interaction::Witness::CELL_METRES[0]);
+        let r = super::super::super::CRAFT.station_radius;
+        let ring = (2. * (r * r - cell * cell) / 3.).sqrt();
+        let mut weights = Vec::new();
+        for x in 0..=ORDER {
+            for z in (if x == 0 { 1 } else { -ORDER })..=ORDER {
+                let a = ring * f64::from(x) * STEP;
+                let b = ring * f64::from(z) * STEP * 0.5 * 3_f64.sqrt();
+                weights.push(0.25 * (1. + a.cos() + 2. * (0.5 * a).cos() * b.cos()));
+            }
+        }
         Self {
+            weights,
             modes: (0..(2 * BINS * (BINS + 1)))
                 .map(|_| Mode::default())
                 .collect(),
@@ -143,25 +147,32 @@ impl Response {
             Some(Projection::new(&bodies[0])),
             bodies.get(1).map(Projection::new),
         ];
-        let mut modes = self.modes.iter_mut();
+        let mut modes = self.modes.iter_mut().zip(&self.weights);
         let decay = 0.997_f64.powf(dt * 60.);
         for (i, x) in (0..=BINS).zip(0_u32..) {
             let start = if i == 0 { BINS + 1 } else { 0 };
             for (j, z) in (0..=2 * BINS).zip(-ORDER..).skip(start) {
-                let mode = modes.next().expect("conjugate pairs");
+                let (mode, &weight) = modes.next().expect("conjugate pairs");
                 let k = DVec2::new(f64::from(x), f64::from(z)) * STEP;
-                let pressure = hulls.iter().flatten().map(|h| h.pressure(k, i, j)).sum();
+                let mut pressure = DVec2::ZERO;
+                let mut offset = DVec2::ZERO;
+                for hull in hulls.iter().flatten() {
+                    let patch = hull.patch(k, i, j);
+                    pressure += patch * hull.plane.force;
+                    offset += patch * hull.excess;
+                }
                 if reset {
                     *mode = Mode {
                         last: pressure,
+                        offset,
                         ..Default::default()
                     };
                     continue;
                 }
-                mode.advance(pressure, (GRAVITY * k.length()).sqrt(), dt, decay);
+                mode.advance(pressure, offset, (GRAVITY * k.length()).sqrt(), dt, decay);
                 for (out, hull) in result.iter_mut().zip(hulls.iter().flatten()) {
                     for (height, point) in out.iter_mut().zip(&hull.stations) {
-                        *height += mode.height.dot(point.at(i, j));
+                        *height += weight * mode.height.dot(point.at(i, j));
                     }
                 }
             }

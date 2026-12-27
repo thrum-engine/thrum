@@ -95,6 +95,77 @@ fn a_hitch_reuses_only_spatial_sums_across_the_shoal() {
     };
     let Some(direct) = draw(0) else { return };
     let cached = draw(16).expect("same device");
+    same_field(&direct, &cached);
+}
+
+#[test]
+fn a_hull_reuses_force_and_reference_across_depths_and_currents() {
+    use thrum_water::interaction::Waterplane;
+    use thrum_water_model::SweptVolume;
+
+    let draw = |shared: bool| {
+        let mut f = Fixture::new_base(shoal(), Limits::default())?;
+        f.draw(0);
+        let mut fields = Vec::new();
+        // Both interval ends carry nonzero, different pressure offsets.
+        // Six ticks fill the available space exactly, seven spill over.
+        for tick in 1..=16_u32 {
+            let time = f64::from(tick);
+            let hull = Waterplane {
+                id: 8,
+                place: [0.06 * time, 0.015 * time],
+                heading: 0.06 * time,
+                half_extent: [1.5, 0.65],
+                spread: 0.5,
+                force: 17_000. + 2000. * (0.7 * time).cos(),
+            };
+            f.mailbox()
+                .post_hulls(u64::from(tick), Some(8), Vec::new(), [(hull, 16_000.)]);
+            if !matches!(tick, 1 | 3 | 9 | 16) {
+                continue;
+            }
+            if !shared {
+                // Two coincident, equal and opposing volume changes have
+                // zero net effect, but require the direct source path.
+                for (id, volume) in [(0, 0.003), (1, -0.003)] {
+                    f.mailbox().post_displacement(
+                        id,
+                        u64::from(tick),
+                        0.25,
+                        SweptVolume {
+                            place: [0.; 2],
+                            volume,
+                            depth: 0.,
+                            fraction: 1.,
+                        },
+                    );
+                }
+            }
+            f.draw(u64::from(tick));
+            let report = f
+                .report
+                .lock()
+                .expect("water report")
+                .interaction
+                .expect("interaction");
+            let solves = report.solves[0];
+            assert!(solves >= 12);
+            let reused = if shared && tick < 16 { solves - 1 } else { 0 };
+            assert_eq!(report.source_reuses[0], reused, "{tick}");
+            fields.push(f.read());
+        }
+        Some(fields)
+    };
+    let Some(cached) = draw(true) else {
+        return;
+    };
+    let direct = draw(false).expect("same device");
+    for (a, b) in direct.into_iter().zip(cached) {
+        same_field(&a, &b);
+    }
+}
+
+fn same_field(direct: &interaction_fixture::Field, cached: &interaction_fixture::Field) {
     for channel in 0..2 {
         let mut scale = 0.0_f32;
         let mut error = 0.0_f32;
@@ -103,8 +174,10 @@ fn a_hitch_reuses_only_spatial_sums_across_the_shoal() {
             scale = scale.max(a[channel].abs());
             error = error.max((a[channel] - b[channel]).abs());
         }
-        eprintln!("channel {channel}, peak {scale}, max error {error}");
-        assert!(scale > 0.0001 && error <= 1e-5 * scale);
+        assert!(
+            scale > 0.0001 && error <= 1e-5 * scale,
+            "channel {channel}, peak {scale}, max error {error}"
+        );
     }
 }
 

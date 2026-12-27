@@ -889,6 +889,15 @@ enum IslandView {
     MirrorReference,
 }
 
+pub(crate) fn mirror_map(forcing: &Forcing) -> Result<Map, Box<dyn Error>> {
+    let mut map = crate::channel::map(forcing, true)?;
+    for body in [1, 2, 3] {
+        map.set_wave_gains(body, [1.; 4])
+            .map_err(|error| format!("{error:?}"))?;
+    }
+    Ok(map)
+}
+
 /// Build the island with both scenery mirrors and the screen-space fallback.
 /// # Errors
 /// Returns invalid controls, content or water declarations.
@@ -953,12 +962,7 @@ fn build_island(
         spillway = Some((flow, Arc::new(Mutex::new(1.0_f64))));
         map
     } else if mirror {
-        let mut map = crate::channel::map(&forcing, true)?;
-        for body in [1, 2, 3] {
-            map.set_wave_gains(body, [1.0; 4])
-                .map_err(|error| format!("{error:?}"))?;
-        }
-        map
+        mirror_map(&forcing)?
     } else {
         prepare_island_map(
             &forcing,
@@ -1352,11 +1356,12 @@ fn build_island(
     } else {
         game
     };
-    let mut meshes = placements(&map, !surf_route, 0.0);
-    if mirror {
-        meshes[0] = MeshPlacement::new("meshes/channel-island", "textures/white");
-    }
-    if mirror || rain_mirrors {
+    let mut meshes = if mirror {
+        mirror_placements(&map)
+    } else {
+        placements(&map, !surf_route, 0.0)
+    };
+    if rain_mirrors {
         place_mirror_bank_pine(&map, &mut meshes[1..3]);
     }
     if yard {
@@ -1442,6 +1447,13 @@ fn build_island(
         game
     };
     Ok((game, report, map, probes))
+}
+
+pub(crate) fn mirror_placements(map: &SharedMap) -> Vec<MeshPlacement> {
+    let mut meshes = placements(map, true, 0.);
+    meshes[0] = MeshPlacement::new("meshes/channel-island", "textures/white");
+    place_mirror_bank_pine(map, &mut meshes[1..3]);
+    meshes
 }
 
 #[expect(

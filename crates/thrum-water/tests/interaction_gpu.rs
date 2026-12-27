@@ -77,6 +77,73 @@ fn a_hitch_keeps_each_strikes_age_in_the_lake() {
 }
 
 #[test]
+fn a_floating_hull_radiates_its_changing_reaction_without_a_height_jump() {
+    use thrum_water::interaction::Waterplane;
+
+    let Some(mut f) = Fixture::new(terrain(|_| -3.), Limits::default()) else {
+        return;
+    };
+    let points = [[0., 0.], [1.35, 0.2], [1.75, 0.7], [-0.5, -1.]];
+    let mut run = |timeline, weight, split: bool| {
+        f.timeline(timeline);
+        let mut start = 0.;
+        let mut end = [0.; 4];
+        for tick in 0..=8 {
+            let force = weight + if (1..=4).contains(&tick) { 12_000. } else { 0. };
+            let plane = Waterplane {
+                id: 8,
+                place: [0.; 2],
+                heading: 0.31,
+                half_extent: [1.5, 0.7],
+                spread: 0.4,
+                force,
+            };
+            if timeline <= 2 {
+                f.mailbox().post_loads(tick, Some(8), Vec::new(), &[plane]);
+            } else {
+                f.mailbox()
+                    .post_hulls(tick, Some(8), Vec::new(), [(plane, weight)]);
+            }
+            if split || tick == 0 || tick == 8 {
+                f.draw(tick);
+            }
+            if split && tick == 1 {
+                start = f.read().height(points[0]);
+            }
+            if tick == 8 {
+                let field = f.read();
+                end = points.map(|p| field.height(p));
+            }
+        }
+        (start, end)
+    };
+    // Pressure and volume agree at the ends of the pulse. Only the
+    // coordinates during it differ. With a fixed reference the extra
+    // pressure accelerates water down instead of lifting the body.
+    let (shift, _) = run(1, 18_000., true);
+    let (_, waves) = run(2, 18_000., false);
+    let (_, loaded) = run(3, 18_000., false);
+    let (motion, stepped) = run(4, 18_000., true);
+    let (bare, residual) = run(5, 0., true);
+    eprintln!(
+        "first step {shift} / {motion} / {bare}, after pulse {waves:?} / {loaded:?} / {stepped:?} / {residual:?}"
+    );
+    assert!(shift > 0.1 && motion.abs() < 0.002 && (motion - bare).abs() < 2e-5);
+    assert!(loaded.iter().any(|h| h.abs() > 0.001));
+    for ((a, b), (c, d)) in waves
+        .into_iter()
+        .zip(loaded)
+        .zip(stepped.into_iter().zip(residual))
+    {
+        // With no draw inside the pulse, changing coordinates cancels
+        // exactly. Separate steps also damp the intervening wave crests.
+        assert!((a - b).abs() < 2e-5);
+        assert!((c - d).abs() < 2e-5);
+        assert!((b - c).abs() < 0.00015);
+    }
+}
+
+#[test]
 fn a_swept_volume_launches_height_before_potential_on_both_sides() {
     use thrum_water_model::SweptVolume;
     let Some(mut f) = Fixture::with_focus(

@@ -289,6 +289,20 @@ THRUM_WATER_WAKE=calm THRUM_WATER_SPEED=3 THRUM_WATER_VIEW=overhead ./dev scene 
 
 Use `THRUM_WATER_LOCATION=lake`, `THRUM_WATER_STONE=1`, and `THRUM_WATER_VIEW=shore` for the lake impact. The craft speed and course can be changed while the scene runs. In the web scene the same options are `?wake=calm&speed=3&view=overhead` and `?wake=calm&location=lake&stone=1&view=shore`.
 
+Compare the still bank view with `?foam=calm&view=mirror&location=lake&speed=3&heading=east`.
+The camera in `?foam=calm&view=quarter&location=lake&speed=0&heading=east` travels with the boat.
+Use **Optics pan** to orbit toward the stern. The battery's `departure` changes the requested speed
+from rest to 3 m/s and back. The game integrates the hull's pose throughout.
+
+The six launch stations each read a disk representing their share of the waterplane and depth spread.
+The outgoing rectangular load uses the measured waterline length, area and midpoint. Its reference
+is the weight carried by wet keel sections. The water still receives the full vertical reaction.
+The example tabulates longitudinal drag from the wet faces at the design waterline, with a smooth
+plate estimate for skin friction ([ITTC resistance test, p. 10](https://www.ittc.info/media/11780/75-02-02-01.pdf#page=10)).
+It assumes temperate water and omits appendages. Work against wave slope is separate from the drag
+that feeds foam. The weather pair uses the same pressure and a reduced deep-water projection at the
+stations, so its motion remains independent of render timing.
+
 ## Whitewater
 
 `THRUM_WATER_FOAM=gale THRUM_WATER_VIEW=vista ./dev scene tests/water` opens the sea from
