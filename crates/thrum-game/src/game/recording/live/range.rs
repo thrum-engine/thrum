@@ -22,21 +22,6 @@ fn charge(value: &Value, remaining: &mut usize) -> Result {
 }
 
 impl TestGame {
-    pub(in crate::game) fn inspect_loaded<T>(
-        &self,
-        inspect: impl FnOnce(crate::Game) -> Result<T>,
-    ) -> Result<T> {
-        let entry = self.dev_entry.ok_or_else(unavailable)?;
-        crate::library::with_set(self.authority.program.library_set, || {
-            // The on-disk files or web input can contain an unaccepted edit.
-            // Reuse immutable records from the loaded revision, never its world.
-            let mut replay = entry();
-            replay.description.active_content =
-                Some(std::sync::Arc::clone(&self.authority.program.content));
-            inspect(replay)
-        })
-    }
-
     pub(in crate::game) fn inspect_range(&self, tick: u64, ticks: u64) -> Result<Value> {
         let last = tick
             .checked_add(ticks.saturating_sub(1))

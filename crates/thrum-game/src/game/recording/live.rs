@@ -56,6 +56,23 @@ fn unavailable() -> Error {
 }
 
 impl TestGame {
+    // Both the hosted timeline and the optional interface traces need this.
+    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    pub(in crate::game) fn inspect_loaded<T>(
+        &self,
+        inspect: impl FnOnce(crate::Game) -> Result<T>,
+    ) -> Result<T> {
+        let entry = self.dev_entry.ok_or_else(unavailable)?;
+        crate::library::with_set(self.authority.program.library_set, || {
+            // The on-disk files or web input can contain an unaccepted edit.
+            // Reuse immutable records from the loaded revision, never its world.
+            let mut replay = entry();
+            replay.description.active_content =
+                Some(std::sync::Arc::clone(&self.authority.program.content));
+            inspect(replay)
+        })
+    }
+
     // Marks are cursors in the existing undo window. No copy of the world,
     // new recording format or host replacement is involved. A reload starts
     // another recording and therefore retires its predecessor's mark.
