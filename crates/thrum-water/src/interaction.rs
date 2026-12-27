@@ -333,9 +333,9 @@ pub struct FineReport {
     pub solves: u32,
     /// Carriage reductions across both substeps.
     pub carriage: CarriageReport,
-    /// Number of ticks advanced on the latest submitted tick frame.
+    /// Number of spectral steps on the latest submitted tick frame, at most two.
     pub steps: u32,
-    /// Cumulative ticks omitted by the fine level's two-step bound.
+    /// Cumulative ticks omitted beyond the shared eight-tick history.
     pub dropped_ticks: u64,
     /// Cumulative fine sources whose region exceeded the solve budget.
     pub refused_regions: u64,

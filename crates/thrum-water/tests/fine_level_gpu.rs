@@ -105,11 +105,9 @@ fn fine_catch_up_advances_two_separate_ticks() {
         let mut fixture = Fixture::new_fine(terrain(|_| -0.03))?;
         step(&mut fixture, 0);
         if hitch {
-            // A dropped source must not appear on the fine level.
-            impact(&fixture, 3, -0.45, 1.0);
-            impact(&fixture, 5, 0.0, 0.6);
-            impact(&fixture, 6, 0.1, 0.2);
-            step(&mut fixture, 6);
+            impact(&fixture, 1, 0.0, 0.6);
+            impact(&fixture, 2, 0.1, 0.2);
+            step(&mut fixture, 2);
             let report = fixture
                 .report
                 .lock()
@@ -119,7 +117,7 @@ fn fine_catch_up_advances_two_separate_ticks() {
                 .fine
                 .unwrap();
             assert_eq!(report.steps, 2);
-            assert_eq!(report.dropped_ticks, 4);
+            assert_eq!(report.dropped_ticks, 0);
         } else {
             impact(&fixture, 1, 0.0, 0.6);
             step(&mut fixture, 1);
@@ -147,6 +145,58 @@ fn fine_catch_up_advances_two_separate_ticks() {
         earlier, intermediate,
         "the intermediate endpoint must hold the first substep"
     );
+}
+
+#[test]
+fn a_hitch_keeps_the_age_of_recent_ripples_in_two_solves() {
+    // At twelve frames per second the fifth tick can be the first
+    // contact after a quiet frame. Catch up without five transforms.
+    let run = |hitch: bool| {
+        let mut fixture = Fixture::new_fine(terrain(|_| -0.08))?;
+        step(&mut fixture, 0);
+        if hitch {
+            // A shock from before the eight-tick history must be gone.
+            impact(&fixture, 3, -0.68, 2.0);
+        }
+        for tick in 1..=12 {
+            match tick {
+                5 => impact(&fixture, tick, -0.25, 0.6),
+                8 => impact(&fixture, tick, 0.12, 0.4),
+                11 => impact(&fixture, tick, 0.52, 0.13),
+                _ => {}
+            }
+            if !hitch || tick == 12 {
+                step(&mut fixture, tick);
+            }
+        }
+        let report = fixture
+            .report
+            .lock()
+            .expect("report")
+            .interaction
+            .unwrap()
+            .fine
+            .unwrap();
+        Some((fixture.read().fine().to_vec(), report))
+    };
+    let (Some((reference, _)), Some((caught_up, report))) = (run(false), run(true)) else {
+        return;
+    };
+    for channel in 0..2 {
+        let mut power = 0.0;
+        let mut error = 0.0;
+        for (a, b) in reference.iter().zip(&caught_up) {
+            power += f64::from(a[channel]).powi(2);
+            error += f64::from(a[channel] - b[channel]).powi(2);
+        }
+        assert!(
+            power > 0.0 && error < 0.05_f64.powi(2) * power,
+            "channel {channel}, relative error {}",
+            (error / power).sqrt()
+        );
+    }
+    assert_eq!(report.steps, 2);
+    assert_eq!(report.dropped_ticks, 4);
 }
 
 #[test]

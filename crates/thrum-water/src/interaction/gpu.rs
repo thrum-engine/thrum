@@ -492,7 +492,7 @@ impl Interaction {
             device,
             "interaction pressure patches",
             (u64::from(mailbox.limits.bodies + mailbox.limits.impulses)
-                * (MAX_TICKS * u64::from(BASE_LEVELS) + if mailbox.fine { FINE_TICKS } else { 0 })
+                * MAX_TICKS * u64::from(levels)
                 // A waterplane integral also needs its left endpoint.
                 +u64::from(mailbox.limits.bodies)*(u64::from(BASE_LEVELS)+if mailbox.fine{FINE_TICKS}else{0}))
             .max(1)
@@ -808,13 +808,14 @@ impl Interaction {
             let fine_ticks = if let Some(fine) = &mut fine_report {
                 let steps = elapsed.min(FINE_TICKS);
                 fine.steps = steps as u32;
-                fine.dropped_ticks += elapsed - steps;
+                fine.dropped_ticks += elapsed - ticks;
                 steps
             } else {
                 0
             };
             // Both fine substeps use this frame's published wet support and window.
-            // At a hitch, the most recent two source ticks survive, as on the other levels.
+            // The first step catches up to the penultimate tick. Keep
+            // the final interval separate for display interpolation.
             let start = Instant::now();
             WetHollows::refresh(&mut self.wet_hollows, map);
             // On the fine profile, a yard window overlaps the ambient bodies
@@ -826,10 +827,11 @@ impl Interaction {
                 .into_iter()
                 .chain((0..fine_ticks).map(|step| {
                     let tick = time.tick - (fine_ticks - 1 - step);
-                    (FINE, tick, tick)
+                    (FINE, if step == 0 { first } else { tick }, tick)
                 }))
             {
                 let fine = level == FINE;
+                let span = last - first + 1;
                 let track_activity = fine || track_hollows || self.carriage.is_some();
                 let activity = &mut self.recorded_activity[level];
                 let second = fine && fine_ticks == 2 && last == time.tick;
@@ -951,7 +953,7 @@ impl Interaction {
                                 footprint: [impulse.radius as f32; 2],
                                 impulse: impulse.vertical as f32,
                                 spread: 0.0,
-                                age: 0.0,
+                                age: (last - tick) as f32,
                                 couple: u32::from(couple.is_some()),
                             },
                             region: window.source_region(place, impulse.place, &self.wet_hollows),
@@ -1058,7 +1060,9 @@ impl Interaction {
                         }
                     }
                     let mut load = true;
-                    let reuse = currents > 1 || depths.count_ones() > 1;
+                    // Aged impulses depend on this depth's dispersion
+                    // and carriage. Only a single tick has a common sum.
+                    let reuse = (currents > 1 || depths.count_ones() > 1) && !(fine && span > 1);
                     let source_count = self.patch_rows.len() as u32 - source_first;
                     for (index, depth) in DEPTHS[level].iter().copied().enumerate() {
                         if depths & (1 << index) == 0 {
@@ -1096,8 +1100,8 @@ impl Interaction {
                             } else {
                                 depth
                             },
-                            seconds: if fine { dt } else { dt * ticks as f32 },
-                            ticks: if fine { 1.0 } else { ticks as f32 },
+                            seconds: dt * span as f32,
+                            ticks: span as f32,
                         };
                         let ladder = window
                             .carriage

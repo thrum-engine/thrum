@@ -17,6 +17,17 @@ fn response(age: f32, projected: vec2<f32>, travel: f32,
     return vec4(factor.x*p,factor.y*p);
 }
 
+// A centred strike gives half a velocity kick on either side of
+// its tick. Propagate both halves by their real ages when a slow
+// frame collects several source ticks in one spectral step.
+fn aged_half(projected: vec2f, ticks: f32, travel: f32, omega: f32, dispersion: f32) -> vec4f {
+    let fraction = ticks / step.ticks;
+    let angle = omega * step.seconds * fraction;
+    let phase = travel * fraction;
+    let p = cos(phase)*projected + sin(phase)*vec2f(-projected.y, projected.x);
+    return 0.5 * vec4f((dispersion / max(omega, 1e-6) * sin(angle)) * p, cos(angle)*p);
+}
+
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let index = invocation.x;
