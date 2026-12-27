@@ -1,6 +1,6 @@
 use super::{Falls, active};
 use bytemuck::{Pod, Zeroable};
-use thrum_water_model::{FallSegment, Impulse, Map, PatternLoop, Plunge, PlungeProfile};
+use thrum_water_model::{Impulse, Map, PlungeProfile};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -10,14 +10,19 @@ pub(crate) struct Source {
 }
 
 struct Impact {
-    segment: FallSegment,
-    plunge: Plunge,
+    id: u64,
+    place: [f64; 2],
+    delay: f64,
+    along: f64,
+    radius: f64,
+    rms: f64,
 }
 
 #[derive(Default)]
 pub(crate) struct Plunges {
     key: Option<([u64; 2], std::time::Duration)>,
     impacts: Vec<Impact>,
+    coarse: Vec<Impact>,
     pub births: Vec<Source>,
     profile: PlungeProfile,
 }
@@ -25,7 +30,8 @@ pub(crate) struct Plunges {
 impl Plunges {
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "world coordinates and birth rates are sent to the foam shader"
+        clippy::cast_precision_loss,
+        reason = "bounded stations, world coordinates and rates for the foam shader"
     )]
     pub(crate) fn record(
         &mut self,
@@ -45,19 +51,21 @@ impl Plunges {
             ..falls.profile.plunge
         };
         self.impacts.clear();
+        self.coarse.clear();
         self.births.clear();
         let paths = rebuilt.unwrap_or_else(|| active(falls, map).collect());
         for source in paths.into_iter().flatten() {
-            let Some(plunge) = source.arrival() else {
+            let Some(plunge) = source.arrival(0, 1) else {
                 continue;
             };
             if plunge.drop <= 0.0 {
                 continue;
             }
-            let segment = source.data;
+            let segment = &source.data;
             let birth = segment.births(&self.profile, &plunge);
             let [a, b] = segment.lip.map(glam::DVec2::from_array);
-            let axis = (b - a).normalize_or_zero().as_vec2();
+            let along = (b - a).normalize_or_zero();
+            let axis = along.as_vec2();
             // Preserve the split in W/m². The foam pass converts each
             // share into its own units after spreading it over the grid.
             let gain = 1.0 / (birth.width * birth.length).max(1e-9);
@@ -71,31 +79,59 @@ impl Plunges {
                 ],
             });
             if waves && self.profile.wave_share > 0.0 {
-                self.impacts.push(Impact { segment, plunge });
+                let impact = |p: thrum_water_model::Plunge, part: f64, fraction: f64| Impact {
+                    id: segment.id,
+                    place: p.place,
+                    delay: p.time,
+                    along: a.lerp(b, part).dot(along),
+                    // The turning flow spreads as the river rises. Matching
+                    // rho*q*v per metre to hydrostatic force sets the
+                    // cross-stream length scale sqrt(q*v/g).
+                    radius: (0.5 * (fraction * birth.width).max(self.profile.foam_cell)).hypot(
+                        0.5 * (segment.discharge * p.normal_speed / thrum_water_model::GRAVITY)
+                            .sqrt(),
+                    ),
+                    rms: segment.impulse_rms(&self.profile, &p) * fraction,
+                };
+                self.coarse.push(impact(plunge, 0.5, 1.0));
+                let pieces = if birth.width > 1.8 {
+                    3
+                } else if birth.width > 1.12 {
+                    2
+                } else {
+                    1
+                };
+                let fraction = 1.0 / pieces as f64;
+                for i in 0..pieces {
+                    if let Some(p) = source.arrival(i, pieces) {
+                        self.impacts
+                            .push(impact(p, (i as f64 + 0.5) * fraction, fraction));
+                    }
+                }
             }
         }
         true
     }
 
-    pub(crate) fn impulses(&self, tick: u64) -> impl Iterator<Item = Impulse> + '_ {
-        self.impacts.iter().map(move |impact| {
-            let launch = impact.segment.launch_speed;
-            impact.segment.impulse(
-                &self.profile,
-                &|along, down| {
-                    let birth = if launch > 0.0 {
-                        down / launch
-                    } else {
-                        // A drop straight down still has a departure time.
-                        (tick as f64 * self.profile.tick - impact.plunge.time)
-                            .rem_euclid(thrum_sea_model::LOOP_SECONDS)
-                    };
-                    packet(along, birth)
-                },
-                &moments(),
-                &impact.plunge,
+    pub(crate) fn impulses(&self, tick: u64, slots: usize) -> impl Iterator<Item = Impulse> + '_ {
+        // Fall back to the full-width integrals rather than discarding
+        // the far end of every waterfall when player impacts need room.
+        let impacts = if self.impacts.len() <= slots {
+            &self.impacts
+        } else {
+            &self.coarse
+        };
+        let now = tick as f64 * self.profile.tick;
+        impacts.iter().map(move |impact| {
+            let birth = (now - impact.delay).rem_euclid(thrum_sea_model::LOOP_SECONDS);
+            let pressure = packet(impact.along, birth) / packet_rms();
+            Impulse {
+                id: impact.id,
+                place: impact.place,
+                vertical: impact.rms * pressure,
+                radius: impact.radius,
                 tick,
-            )
+            }
         })
     }
 }
@@ -127,15 +163,12 @@ pub(super) const BANDS: [Band; 2] = [
 // Distinct non-zero whole harmonics close on the loop. Each sine has
 // mean zero and variance 1/2. Cross terms vanish for any spatial phase,
 // so changing river level never requires sampling the whole loop again.
-fn moments() -> PatternLoop {
+fn packet_rms() -> f64 {
     let squares = BANDS
         .iter()
         .flat_map(|band| band.weight)
         .map(|w| f64::from(w).powi(2));
-    PatternLoop {
-        mean: 0.0,
-        deviation: (0.5 * squares.sum::<f64>()).sqrt(),
-    }
+    (0.5 * squares.sum::<f64>()).sqrt()
 }
 
 #[expect(
@@ -171,7 +204,7 @@ mod tests {
             let count = thrum_water_model::loop_ticks(1.0 / f64::from(rate));
             for tick in 0..count {
                 let t = (tick as f64 / f64::from(rate) - delay).rem_euclid(LOOP_SECONDS);
-                let pressure = packet(along, t) / moments().deviation;
+                let pressure = packet(along, t) / packet_rms();
                 sum += pressure;
                 power += pressure * pressure;
             }

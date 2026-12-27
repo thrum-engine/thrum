@@ -147,7 +147,7 @@ impl Returns {
         hit.impulse.vertical
     }
 
-    pub(super) fn arrivals(&self, tick: u64, dt: f64) -> impl Iterator<Item = Kick> {
+    pub(super) fn arrivals(&self, tick: u64, dt: f64) -> impl Iterator<Item = Kick> + Clone {
         self.flying
             .iter()
             .filter_map(move |jet| jet.landing(tick, dt))

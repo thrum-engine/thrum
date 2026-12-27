@@ -153,13 +153,20 @@ impl Segment {
         row
     }
 
-    // The interaction grid keeps one finite footprint per surveyed
-    // segment. Integrate the surviving vertical momentum and head over
-    // its width. A trapped column delivers neither to the pool.
+    // Integrate momentum and head over part of the measured lip. End
+    // columns have half weight so adjacent pieces share a column exactly.
+    // A trapped column delivers neither momentum nor work to the pool.
     #[expect(clippy::cast_precision_loss, reason = "bounded column count")]
-    pub(in crate::falls) fn arrival(&self) -> Option<Plunge> {
+    pub(in crate::falls) fn arrival(&self, piece: usize, pieces: usize) -> Option<Plunge> {
         let mut result = self.plunge?;
+        let span = COLUMNS / pieces;
+        let start = span * piece;
+        let end = start + span;
+        let [a, b] = self.data.lip.map(glam::DVec2::from_array);
+        let straight =
+            |part: f64| (glam::DVec2::from_array(result.place) + (b - a) * (part - 0.5)).to_array();
         let Some(paths) = self.bends.as_deref() else {
+            result.place = straight((piece as f64 + 0.5) / pieces as f64);
             return Some(result);
         };
         let mut flow = 0.0;
@@ -167,10 +174,9 @@ impl Segment {
         let mut time = 0.0;
         let mut vertical = 0.0;
         let mut head = 0.0;
-        let [a, b] = self.data.lip.map(glam::DVec2::from_array);
-        for (i, path) in paths.iter().enumerate() {
-            let f = i as f64 / COLUMNS as f64;
-            let weight = if i == 0 || i == COLUMNS { 0.5 } else { 1.0 };
+        for (i, path) in paths[start..=end].iter().enumerate() {
+            let f = (start + i) as f64 / COLUMNS as f64;
+            let weight = if i == 0 || i == span { 0.5 } else { 1.0 };
             let mut foot = result;
             if let Some(path) = path {
                 let Some(hit) = path.arrival(foot) else {
@@ -178,7 +184,7 @@ impl Segment {
                 };
                 foot = hit;
             } else {
-                foot.place = (glam::DVec2::from_array(foot.place) + (b - a) * (f - 0.5)).to_array();
+                foot.place = straight(f);
             }
             centre += glam::DVec2::from_array(foot.place) * weight;
             time += foot.time * weight;
@@ -191,8 +197,8 @@ impl Segment {
         }
         result.place = (centre / flow).to_array();
         result.time = time / flow;
-        result.normal_speed = vertical / COLUMNS as f64;
-        result.drop = head / COLUMNS as f64;
+        result.normal_speed = vertical / span as f64;
+        result.drop = head / span as f64;
         Some(result)
     }
 }

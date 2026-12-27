@@ -960,15 +960,18 @@ impl Interaction {
                         .impulses
                         .get(&tick)
                         .map_or(0, |page| page.impulses.len());
+                    let returns = self.returns.arrivals(tick, tick_seconds);
+                    let space = (mailbox.limits.impulses as usize).saturating_sub(game_count);
+                    let slots = if plunges.is_some() {
+                        space.saturating_sub(returns.clone().count())
+                    } else {
+                        0
+                    };
                     let fall = plunges
                         .into_iter()
-                        .flat_map(|impacts| impacts.impulses(tick))
+                        .flat_map(|impacts| impacts.impulses(tick, slots))
                         .map(|impulse| Kick::impact(impulse, 0.0));
-                    let water = self
-                        .returns
-                        .arrivals(tick, tick_seconds)
-                        .chain(fall)
-                        .take((mailbox.limits.impulses as usize).saturating_sub(game_count));
+                    let water = returns.chain(fall).take(space);
                     for (i, kick) in game.copied().chain(water).enumerate() {
                         let Kick {
                             impulse, couple, ..

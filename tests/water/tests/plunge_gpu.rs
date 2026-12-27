@@ -61,3 +61,63 @@ fn running_lip_feeds_the_pool_and_the_dry_sample_feeds_nothing() {
     assert_eq!(dry_rings, 0);
 }
 }
+
+thrum_test_support::macos_gpu_test! {
+fn a_rising_stream_digs_and_returns_a_wave_across_the_pool() {
+    use support::{Fixture, island};
+    use thrum_water::interaction::Witness;
+    use water_scene::{island::Wind, river};
+
+    let Some(gpu) = thrum_test_support::gpu("spring rebound", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    island::with_cooked_island("plunge_gpu::a_rising_stream_digs_and_returns_a_wave_across_the_pool", || {
+        let scratch = thrum_test_support::Scratch::new("spring-rebound");
+        let run = river::build_fall(Wind::Trade, true, Some(scratch.path())).expect("spring");
+        let wake = run.wake.expect("waves");
+        let mut scene = Fixture::from_game(&gpu, [48, 27], run.game, run.report);
+        scene.parameters(r#"{"camera.river":7,"spring.stage":0}"#);
+        scene.warm_cooked_with_clock(|_| 0.0);
+
+        // Drive the same pool through the dry, 3 m³/s and 10 m³/s gauges.
+        // Read signed heights before shading. Count only water below the lip.
+        let mut response = [[0.0_f32; 3]; 3];
+        for tick in (0..=208).step_by(4) {
+            match tick {
+                16 => scene.parameters(r#"{"spring.stage":0.5}"#),
+                80 => scene.parameters(r#"{"spring.stage":1}"#),
+                _ => {}
+            }
+            scene.frame_without_timings(f64::from(tick) / 60.0);
+            if tick == 0 || tick % 12 != 0 { continue; }
+            let w = wake.latest().expect("interaction endpoint");
+            let s = w.endpoints[1];
+            let states: Vec<[f32; 2]> = support::foam_buffer(&scene, &w.buffer);
+            let plane = &states[s.offsets[0]..][..Witness::SIDE * Witness::SIDE];
+            let [x0, z0] = s.origins[0];
+            let step = w.cell_metres[0];
+            let [up, down, travel] = &mut response[usize::from(tick >= 16) + usize::from(tick >= 80)];
+            for (i, &[h, _]) in plane.iter().enumerate() {
+                let x = f32::from(u16::try_from(i % Witness::SIDE).expect("column")) * step + x0;
+                let z = f32::from(u16::try_from(i / Witness::SIDE).expect("row")) * step + z0;
+                if !(174.0..186.0).contains(&x) { continue; }
+                assert!(h.is_finite());
+                if (-25.0..-22.0).contains(&z) {
+                    *up = up.max(h);
+                    *down = down.max(-h);
+                } else if (-21.0..-18.0).contains(&z) {
+                    *travel = travel.max(h.abs());
+                }
+            }
+        }
+        let [dry, medium, full] = response;
+        eprintln!("Spring crests, troughs, downstream heights in metres {response:?}");
+        assert_eq!(dry.map(f32::to_bits), [0; 3]);
+        for i in [0, 1] {
+            assert!(medium[i] > 0.065 && full[i] > 1.3 * medium[i], "{response:?}");
+            assert!(full[i] < 0.85, "{response:?}");
+        }
+        assert!(full[2] > 0.055 && full[2] < full[0].max(full[1]), "{response:?}");
+    });
+}
+}
