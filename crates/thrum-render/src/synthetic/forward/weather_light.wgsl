@@ -145,7 +145,7 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
 
         let dist2 = horiz_dist * horiz_dist + 900.0;
         let atten = 1.0 / (1.0 + dist2 / 14000.0);
-        let flash_lux = flash_power * (2400.0 + 7200.0 * atten) * mix(0.00072, 1.0, day_share);
+        let flash_lux = flash_power * (2400.0 + 7200.0 * atten) * mix(0.00050, 1.0, day_share);
 
         // Soft cool electric-blue storm-sky / window bounce fill (zero inside windowless rooms).
         let sky_fill = weather_flash_sky_fill(at, facing, l_flash);
@@ -170,13 +170,13 @@ fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metaln
         let ggx_weight = mix(0.55 * damp_sheen, 1.35, gloss_gate) * sheen_allow;
         let want_spec = co > 0.0 && ggx_weight > 0.001;
         if ci > 0.0 || want_spec {
-            let direct_vis = weather_flash_vis(at, facing, l_flash, bolt_dist);
+            let direct_vis = weather_flash_vis(at, facing, l_flash, bolt_dist, sky_fill);
             if direct_vis > 0.001 {
                 // Window-framed indoor shafts stand out dramatically against dark lamplit rooms
                 // while open-sky outdoor ground and wet sandbanks stay moody dark midnight blue.
                 let indoor_shaft_boost = mix(
                     1.0,
-                    3.4,
+                    4.6,
                     (1.0 - day_share) * (1.0 - smoothstep(0.18, 0.55, sky_fill)),
                 );
                 let direct_lux = flash_lux * direct_vis * indoor_shaft_boost;

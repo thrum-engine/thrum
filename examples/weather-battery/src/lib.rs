@@ -153,7 +153,7 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
         9 => (32.0, 215.0, 0.14), // Crisp broken-cumulus cloud-shadow transit
         10 => (26.0, 210.0, 0.14), // Sun angled directly into cabin south/west picture windows
         11 => (-18.0, 215.0, 0.28), // True pitch-dark nocturnal thunderstorm
-        12 => (23.5, 245.0, 0.14), // Low golden-hour Sun breaking over western ridge under dark storm clouds
+        12 => (17.5, 165.0, 0.14), // Low golden-hour SSE Sun slicing unobstructed under dark NW storm clouds
         13 => match place.phase {
             0 => (24.0, 212.0, 0.10), // Crisp winter Sun clearing southwest ridge for sunlit snow crests, blue shadows & cabin ceiling bounce
             _ => (22.0, 210.0, 0.24), // Diffuse overcast winter flat-light
@@ -237,7 +237,7 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
         (10, _) => ([-1.55, 2.55, -22.25], [2.4, 2.35, -19.8], 56.0),
 
         // --- Mode 12 (Golden-Hour Sunbreak After Rain) ---
-        (12, 0) => ([7.5 + sway * 1.8, 3.6, -14.0], [-1.5, 1.6, 12.0], 60.0), // Valley golden sunbreak under storm deck
+        (12, 0) => ([11.5 + sway * 1.4, 4.2, 16.5], [-5.0, 2.2, -5.0], 62.0), // SE valley overlook framing sunlit wet yard/shed against dark NW thunderhead
         (12, 1) => ([3.6, 1.75, -0.4], [-3.8, 1.15, -5.0], 56.0), // Wet puddles, steel, stone & golden backlit rain
 
         // --- Modes 6 & 13 (Sunlit Snow Drifts, Blue Shadows & Micro-Sparkle) ---

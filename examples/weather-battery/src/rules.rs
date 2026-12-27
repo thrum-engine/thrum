@@ -269,16 +269,17 @@ pub fn setup_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>) 
             .wetness(0.96),
         // Mode 12: Golden-hour low-sun sunbreak cutting under dark storm clouds onto rain-soaked materials.
         12 => {
-            let mut w = Weather::cloudy()
-                .cover(0.56)
+            let mut w = Weather::fair()
+                .cover(0.46)
                 .rain(6)
                 .fog(0.0)
                 .wind(vec3(7, 0, 2))
                 .wetness(0.94);
-            // Place a departing cumulonimbus storm cell off to the southeast behind the lake so
-            // dark brooding storm clouds frame the upper-left/center valley sky while the western
-            // golden-hour sunbreak at 245 deg stays completely open with crisp washed-air clarity.
-            w.call_thunderhead(vec3(1100, 0, 3800), Seconds::ZERO);
+            // Place a departing cumulonimbus storm cell off to the northwest behind the shed and
+            // western valley hills so brooding dark slate storm clouds tower across the backdrop
+            // while broken fair-sky gaps let the low 17.5 deg golden-hour sunbreak at 165 deg (SSE)
+            // shine unobstructed across the wet stone terrace, puddles, shed front, river, and cabin.
+            w.call_thunderhead(vec3(-2200, 0, -1800), Seconds::ZERO);
             w
         }
         // Mode 13: Snow albedo bounce & winter light (`phase 0` low-sun blue shadows + snow ceiling bounce;
@@ -344,15 +345,18 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
         return;
     }
     if (place.mode == 9 || (place.mode == 10 && place.phase == 0)) && place.animate {
-        // Drive a realistic passing cumulus bank across the Sun over 6 seconds: bright sunbreak
-        // (0.0-1.6 s) -> dense passing cloud shadow (1.6-4.2 s) -> bright sunbreak recovery (4.2-6.5 s).
+        // Drive a realistic passing cumulus bank across the Sun over 6.5 seconds:
+        //   0.0-1.3 s : open sunlit break (direct window/valley sunbeams & warm bounce)
+        //   1.3-2.3 s : cloud deck rolls over the Sun (`overcast 0.95` in 1.0 s)
+        //   2.3-4.4 s : full 2.1 s overcast shadow hold (indoor bounce cools completely to overcast)
+        //   4.4-6.5 s : sunbreak recovery back into warm broken-cumulus light
         let t = gone.num();
-        if t < num(1.6) {
+        if t < num(1.3) {
             // Hold open sunlit break at start so direct beam & warm shadows establish cleanly.
-        } else if t < num(4.2) {
+        } else if t < num(4.4) {
             weather.turn_to(
                 Weather::overcast()
-                    .cover(0.92)
+                    .cover(0.95)
                     .wind(vec3(11, 0, 5))
                     .wetness(if place.mode == 9 && place.phase >= 1 {
                         0.78
@@ -361,7 +365,7 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
                     } else {
                         0.0
                     }),
-                seconds(2.2),
+                seconds(1.0),
             );
         } else {
             weather.turn_to(
@@ -374,7 +378,7 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
                         0.0
                     },
                 ),
-                seconds(2.0),
+                seconds(1.2),
             );
         }
         return;
@@ -506,8 +510,12 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
 }
 
 /// Pour the lake and swift river, build the shelter shed, material yard, stone ramp, wooden pier,
-/// and plant flanking forest woods.
-pub fn build(mut level: LevelMut3d<'_>) {
+/// and plant flanking forest woods (plus the windowed weather observatory cabin for Modes 9-13).
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "rule parameters are lent by value"
+)]
+pub fn build(place: Res<'_, Battery>, mut level: LevelMut3d<'_>) {
     fn put(level: &mut LevelMut3d<'_>, size: [f32; 3], at: [f32; 3], material: Material) {
         let [x, y, z] = size.map(num);
         level.add(
@@ -611,19 +619,23 @@ pub fn build(mut level: LevelMut3d<'_>) {
     );
 
     place_boulders(&mut level);
-    build_windowed_cabin(&mut level, stone, beam, roof_slate, steel);
+    let has_cabin = place.mode >= 9;
+    if has_cabin {
+        build_windowed_cabin(&mut level, stone, beam, roof_slate, steel);
+    }
 
-    // Planted woods framing the valley while leaving clear sightlines over yard, river, lake,
-    // and the windowed observatory cabin's south/west views.
-    level.plant(
-        oak()
-            .apart(11)
-            .keep_clear((-2, 4), 16)
-            .keep_clear((6, 34), 24)
-            .keep_clear((12, -20), 10)
-            .keep_clear((0, -21), 12)
-            .solid(0.35, TREES),
-    );
+    // Planted woods framing the valley while leaving clear sightlines over yard, river, and lake
+    // (preserving full background forest behind the yard streetlamp for Modes 0-8, and clearing
+    // the windowed observatory cabin footprint only for Modes 9-13).
+    let mut woods = oak()
+        .apart(11)
+        .keep_clear((-2, 4), 16)
+        .keep_clear((6, 34), 24)
+        .keep_clear((12, -20), 10);
+    if has_cabin {
+        woods = woods.keep_clear((0, -21), 12);
+    }
+    level.plant(woods.solid(0.35, TREES));
     // Strategic foreground trees along the western hill for dramatic fog sun-shaft silhouettes.
     let pine_trunk = Material::wood(Color::hex(0x47_3323));
     let pine_needles = Material::matte(Color::hex(0x28_4424));
@@ -909,7 +921,11 @@ fn oak() -> Plants {
 }
 
 /// Spawn grounded stone-ring campfires, rising steam wisps, warm porch lantern, and streetlamps.
-pub fn light(mut entities: Entities<'_>) {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "rule parameters are lent by value"
+)]
+pub fn light(place: Res<'_, Battery>, mut entities: Entities<'_>) {
     let light_ember = Color::hex(0xff_8a30);
     let ember_bed_mat = Material::glowing(Color::hex(0xe8_4a10)).glow(0.85);
     let flame_core_mat = Material::glowing(Color::hex(0xff_6e18)).glow(0.95);
@@ -1024,19 +1040,22 @@ pub fn light(mut entities: Entities<'_>) {
             Lamp { is_porch: false },
         ));
     }
-    // Cozy warm bedside/kerosene table lamp inside the windowed cabin (off in daytime Modes 10/13
-    // so pure natural window daylight & bounce read uncontaminated; softly lit during Mode 11 night).
-    let tungsten = Color::hex(0xff_c276);
-    entities.spawn((
-        Transform3d::at(num(2.86), num(2.58), num(-21.55)),
-        Model::cylinder(0.14, 0.22).material(Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)),
-        CabinLampBulb,
-    ));
-    entities.spawn((
-        Transform3d::at(num(2.42), num(2.68), num(-21.55)),
-        Light3d::point(tungsten, num(5.5)).lumens(400),
-        CabinLamp,
-    ));
+    if place.mode >= 9 {
+        // Cozy warm bedside/kerosene table lamp inside the windowed cabin (off in daytime Modes 10/13
+        // so pure natural window daylight & bounce read uncontaminated; softly lit during Mode 11 night).
+        let tungsten = Color::hex(0xff_c276);
+        entities.spawn((
+            Transform3d::at(num(2.86), num(2.58), num(-21.55)),
+            Model::cylinder(0.14, 0.22)
+                .material(Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)),
+            CabinLampBulb,
+        ));
+        entities.spawn((
+            Transform3d::at(num(2.42), num(2.68), num(-21.55)),
+            Light3d::point(tungsten, num(5.5)).lumens(400),
+            CabinLamp,
+        ));
+    }
 }
 
 /// Populate standing figures (sheltered vs exposed), articulated windsock, and river leaves.

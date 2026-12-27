@@ -238,11 +238,15 @@ fn rained_light(source: &str) -> String {
     let b = fract(sin(dot(at, vec3(269.5, 183.3, 246.1))) * 43758.5453);
     return vec2(a, b);
 }
-fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32) -> f32 {
+fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32, sky_fill: f32) -> f32 {
     let origin = shadow_ray_origin(at, facing);
     let max_d = clamp(dist, 0.1, 220.0);
-    // 4 jittered taps across the vertical lightning plasma column (~3.5 deg angular span) give
-    // realistic soft penumbra across indoor window mullions and outdoor tree/building shadows.
+    // Wide-open outdoor terrain/water needs only 1 crisp ray toward the bolt (cutting outdoor
+    // flash-frame RT rays in half), while sheltered/indoor surfaces trace 4 jittered taps across
+    // the vertical plasma column (~3.5 deg span) for soft penumbra across window mullions.
+    if sky_fill > 0.70 {
+        return select(1.0, 0.0, shadow_ray_blocked(origin, l_flash, max_d));
+    }
     let h = weather_flash_hash(at);
     let side = normalize(cross(l_flash, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
     let up_c = cross(side, l_flash);
@@ -267,12 +271,12 @@ fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) 
     let sky_bias = normalize(vec3(0.0, 0.72, 0.0) + bolt_az * 0.48);
     let phi_off = h.x * 6.2831853;
     if facing.y < -0.25 {
-        // 4 rotated downward-then-sky rays wash the ceiling softly from lit floor & windows
+        // 3 rotated downward-then-sky rays wash the ceiling softly from lit floor & windows
         // with zero fixed-angle stencil stripes and zero persistent probe ghosting.
         var bounce_open = 0.0;
-        for (var i = 0u; i < 4u; i++) {
-            let u = (f32(i) + h.y) * 0.25;
-            let phi = f32(i) * 2.3999632 + phi_off;
+        for (var i = 0u; i < 3u; i++) {
+            let u = (f32(i) + h.y) / 3.0;
+            let phi = f32(i) * 2.0943951 + phi_off;
             let cos_t = mix(0.24, 0.68, u);
             let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
             let dir = normalize((cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t);
@@ -287,14 +291,14 @@ fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) 
                 bounce_open += select(0.65, 0.0, shadow_ray_blocked(bounce_at, jitter_sky, 28.0));
             }
         }
-        return bounce_open * 0.25;
+        return bounce_open / 3.0;
     }
-    // 6 per-pixel rotated Fibonacci hemisphere rays: silky-smooth window-aperture storm fill
-    // on walls and floors with zero geometric stencil stripes and zero cost on non-flash frames.
+    // 4 per-pixel rotated Fibonacci hemisphere rays: silky-smooth window-aperture storm fill
+    // on walls and floors with low flash-frame RT cost and zero cost on non-flash frames.
     var open = 0.0;
     let bias_w = clamp(dot(facing, sky_bias), 0.0, 1.0) * 0.24;
-    for (var i = 0u; i < 6u; i++) {
-        let u = (f32(i) + h.y) / 6.0;
+    for (var i = 0u; i < 4u; i++) {
+        let u = (f32(i) + h.y) * 0.25;
         let phi = f32(i) * 2.3999632 + phi_off;
         let cos_t = mix(0.24, 0.88, u);
         let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
@@ -305,11 +309,11 @@ fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) 
         }
         open += select(1.0, 0.0, shadow_ray_blocked(origin, dir, 24.0));
     }
-    return open / 6.0;
+    return open * 0.25;
 }
 "
     } else {
-        "fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32) -> f32 {
+        "fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32, sky_fill: f32) -> f32 {
     return mix(0.08, 1.0, rain_reach_ex(at, facing, false).open);
 }
 fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) -> f32 {

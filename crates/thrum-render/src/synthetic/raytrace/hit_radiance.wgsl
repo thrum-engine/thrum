@@ -174,7 +174,7 @@ fn ray_hit_radiance_raw(origin: vec3<f32>, direction: vec3<f32>, reach: f32, gat
                     0.0,
                     1.0,
                 );
-                surface_color = mix(surface_color, vec3<f32>(0.84, 0.88, 0.94), snow_w);
+                surface_color = mix(surface_color, vec3<f32>(0.88, 0.92, 0.98), snow_w);
             }
             if wet > 0.02 {
                 surface_color *= mix(1.0, 0.60, wet * (1.0 - snow_cover));

@@ -38,7 +38,16 @@ fn adapt_world_light_ev(raw_ev: f32, caught: f32) -> vec2<f32> {
         eye.ground_lux = open;
         eye.covered = cover;
         let broad_diffuse = clamp(log2((direct + diffuse) / clear), 0.0, 0.18);
-        desired_ev = camera_ev(seen_light(eye), limits.y, low_light).y + darker + broad_diffuse;
+        // `darker` makes an open overcast landscape feel moodier, but inside a dark windowed room
+        // (`apart < -2` stops below open ground) it fights indoor eye adaptation and leaves
+        // overcast/snow-lit plaster walls far darker than real interior daylight photography.
+        var indoor_darker = darker;
+        if eye.settled != 0.0 {
+            let apart = clamp(eye.seen - log2(max(open, 1e-6)), -6.0, 12.0);
+            let deep_indoor = smoothstep(-2.0, -4.0, apart);
+            indoor_darker *= 1.0 - 0.80 * deep_indoor;
+        }
+        desired_ev = camera_ev(seen_light(eye), limits.y, low_light).y + indoor_darker + broad_diffuse;
     }
     desired_ev = clamp(desired_ev, limits.z, limits.w);
     // What a game asks for shows at once. Only the light is eased.
@@ -62,6 +71,6 @@ fn adapt_world_light_ev(raw_ev: f32, caught: f32) -> vec2<f32> {
     // The current incident meter follows daylight. Keep only a bounded
     // residual for the cloud handover so a solar edit cannot retain night gain.
     let residual = clamp(-change, -0.5, 0.5);
-    let delta = clamp(-residual * 0.10, -0.025, 0.025);
+    let delta = clamp(-residual * 0.18, -0.06, 0.06);
     return vec2(desired_ev + residual + delta, 1.0);
 }

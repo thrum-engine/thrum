@@ -528,6 +528,22 @@ fn windowed_cabin_interior_is_sheltered_and_spawns_table_lamp() -> Result {
         !level.open_sky(lamps[0]) && !level.open_sky(bulbs[0]),
         "cabin lamp and shade must both sit sheltered indoors"
     );
+
+    // Base Modes 0-8 must stay isolated from the Phase 2 cabin (open sky at cabin site, no CabinLamp).
+    let mut fog = game().test_in(Battery {
+        mode: 3,
+        view: 2,
+        phase: 1,
+        animate: false,
+        ..Battery::default()
+    })?;
+    fog.step_for(seconds(0.25))?;
+    let base_cabin_lamps =
+        fog.run(|lamps: Query<'_, Entity, With<CabinLamp>>| lamps.iter().count())?;
+    assert_eq!(
+        base_cabin_lamps, 0,
+        "Modes 0-8 must not spawn the Phase 2 cabin lamp"
+    );
     Ok(())
 }
 
@@ -718,9 +734,9 @@ fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Res
         storm_cell.position
     );
 
-    // Regression guard: Mode 12's golden sunbreak ray (23.5 deg elev, 245 deg bearing) must
-    // clear the western valley ridge for both the rain-soaked yard terrace and the cabin floor.
-    let bearing = 245.0_f32.to_radians();
+    // Regression guard: Mode 12's low golden sunbreak ray (16.5 deg elev, 165 deg bearing SSE)
+    // must clear the south-southeast valley ridge for both the wet yard terrace and the cabin floor.
+    let bearing = 165.0_f32.to_radians();
     let (ux, uz) = (bearing.sin(), -bearing.cos());
     for (label, ox, oy, oz) in [
         ("yard terrace", -1.5_f32, 0.9_f32, -4.5_f32),
@@ -738,8 +754,8 @@ fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Res
             max_elev_deg = max_elev_deg.max((h - oy).atan2(d).to_degrees());
         }
         assert!(
-            max_elev_deg < 23.0,
-            "{label} ridge along 245 deg must stay below Mode 12's 23.5 deg sunbreak, got {max_elev_deg:.2} deg"
+            max_elev_deg < 16.0,
+            "{label} ridge along 165 deg must stay below Mode 12's 16.5 deg sunbreak, got {max_elev_deg:.2} deg"
         );
     }
     Ok(())

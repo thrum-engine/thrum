@@ -575,9 +575,20 @@ fn veil(pixel: vec4<f32>, amb_base: vec3<f32>, day_share: f32) -> VeilSample {
         );
         let curtain_phase = 0.04 + 0.35 * sun_a2 * sun_a2 * sun_a2;
         let mie_rim = vec3(1.16, 0.95, 0.72)
-            * ((0.06 + 0.24 * min(4.0 * HALF_TURN * hg_phase(cos_sun, 0.65), 4.5)) * sunshower);
+            * ((0.025 + 0.08 * min(4.0 * HALF_TURN * hg_phase(cos_sun, 0.62), 2.0)) * sunshower);
+        // Integrate solar visibility along four depth taps across the rain curtain instead of one
+        // fixed shell so foreground tree crowns never project giant hard-edged dark silhouettes
+        // onto sunlit rain mist behind them.
+        let sun_span = min(far, 42.0);
+        let j = (lamp_dither - 0.5) * 0.10;
+        let seen_curtain = 0.25 * (
+            late_point_seen(eye + way * (sun_span * clamp(0.15 + j, 0.05, 0.98)))
+            + late_point_seen(eye + way * (sun_span * clamp(0.38 + j, 0.05, 0.98)))
+            + late_point_seen(eye + way * (sun_span * clamp(0.65 + j, 0.05, 0.98)))
+            + late_point_seen(eye + way * (sun_span * clamp(0.92 + j, 0.05, 0.98)))
+        );
         let curtain_sun = sun_irradiance(eye + vec3(0.0, 3.0, 0.0))
-            * (late_point_seen(at) * cloud_sun)
+            * (seen_curtain * cloud_sun)
             * (vec3(curtain_phase) + mie_rim)
             * rain_sun_atten / HALF_TURN;
         let curtain_flash_key = mix(0.00025, 1.0, day_share);

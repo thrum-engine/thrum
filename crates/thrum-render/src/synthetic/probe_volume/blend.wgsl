@@ -30,14 +30,15 @@ const OWN_EVIDENCE: f32 = 1.0;
 const FOLLOWING: f32 = 96.0;
 const FOLLOWING_GROWS: f32 = 64.0;
 const FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.05, 0.14);
-const DIM_FOLLOWING_GROWS: f32 = 20.0;
-const DIM_FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.20, 0.32);
+const DIM_FOLLOWING_GROWS: f32 = 16.0;
+const DIM_FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.34, 0.52);
+const CLOUD_FOLLOWING_SHARE: vec2<f32> = vec2<f32>(0.32, 0.50);
 const FOLLOWING_EVENS: f32 = 0.5;
 // Where too many follow at once a probe has only its own turns, takes more from each and has fewer samples
-// in its mean at the end. More than this of one sample shows as a flicker. Dimming has no rare bright-ray
-// spikes, so it may shed stale sunlit bounce faster without flickering.
+// in its mean at the end. More than this of one sample shows as a flicker. Dimming and sky-cover turns have
+// no rare bright-ray spikes, so they may shed stale multi-bounce sunlit glow faster without flickering.
 const FOLLOWING_MOST: f32 = 0.3;
-const DIM_FOLLOWING_MOST: f32 = 0.40;
+const DIM_FOLLOWING_MOST: f32 = 0.62;
 const FOLLOWING_AGE: u32 = 3u;
 const HURRIED_AGE: u32 = 16u;
 // How much of the difference between a probe and those beside it, that see it and that it sees, goes
@@ -439,8 +440,10 @@ fn main(
         // Once that mean is full a sample counts for the pictures that it had to wait for.
         let waited = clamp(f32(probe_config.schedule.x - st.last), 1.0, f32(probe_config.schedule.y));
         st.last = probe_config.schedule.x;
+        // Strictly match sky-overlay turns (`OVERLAY_HYSTERESIS = 0.35`), never Sun jumps (`0.45`).
+        let cloud_turning = probe_config.hysteresis <= 0.40;
         var keeps = min(f32(age) / f32(age + 1u), probe_config.hysteresis);
-        if age == FULL_AGE {
+        if age == FULL_AGE && !cloud_turning {
             keeps = 1.0 - (1.0 - keeps) * waited / f32(probe_config.schedule.y);
         }
 
@@ -455,8 +458,13 @@ fn main(
         let turned = clamp((sky + 1e-6) / (st.sky + 1e-6), 0.25, 4.0);
         let gain = select(mix(turned, 1.0, st.lamplit), 1.0, prev_age == 0u);
         st.sky = sky;
-        st.seen.x *= pow(gain, 0.2);
-        st.seen.y *= pow(gain, 0.4);
+        // During active cloud-cover transitions, keep `st.seen.x` un-scaled so losing or regaining a
+        // direct floor sunbeam is seen in full by `away`, triggering hurried updates promptly instead
+        // of leaving stale warm sunlit bounce scaled down in brightness with the wrong color.
+        if !cloud_turning {
+            st.seen.x *= pow(gain, 0.2);
+            st.seen.y *= pow(gain, 0.4);
+        }
         shared_gain = sqrt(gain);
 
         share_with(probe_idx, req0.origin, prev_age > 0u, rays);
@@ -503,12 +511,20 @@ fn main(
             if following > 0.0 {
                 let since = FOLLOWING - following;
                 let dimming = away < 0.0;
-                let grows = select(FOLLOWING_GROWS, DIM_FOLLOWING_GROWS, dimming);
-                let share = select(FOLLOWING_SHARE, DIM_FOLLOWING_SHARE, dimming);
+                let fast = dimming || cloud_turning;
+                let grows = select(FOLLOWING_GROWS, DIM_FOLLOWING_GROWS, fast);
+                let share = select(
+                    select(FOLLOWING_SHARE, CLOUD_FOLLOWING_SHARE, cloud_turning),
+                    DIM_FOLLOWING_SHARE,
+                    dimming,
+                );
                 let grown = min(since / grows, 1.0);
                 let each = mix(share.x, share.y, grown);
-                let most = select(FOLLOWING_MOST, DIM_FOLLOWING_MOST, dimming);
+                let most = select(FOLLOWING_MOST, DIM_FOLLOWING_MOST, fast);
                 keeps = max(pow(1.0 - each, waited), 1.0 - most);
+                if cloud_turning {
+                    keeps = min(keeps, probe_config.hysteresis);
+                }
                 evens = FOLLOWING_EVENS / (1.0 - keeps);
                 following = max(following - waited, 0.0);
                 averaged = select(min(age, FOLLOWING_AGE), min(age + 1u, HURRIED_AGE), waited < 0.5 * f32(probe_config.schedule.y));

@@ -147,8 +147,8 @@ pub(crate) const NORMAL_BIAS: f32 = 0.08;
 /// keeps, and for how many of its updates. It keeps what one that found a change by itself does in
 /// the end, so that the two agree.
 const OVERLAY_CHANGE: f32 = 0.0015;
-const OVERLAY_HYSTERESIS: f32 = 0.7;
-const OVERLAY_UPDATES: u32 = 4;
+const OVERLAY_HYSTERESIS: f32 = 0.35;
+const OVERLAY_UPDATES: u32 = 6;
 
 /// GPU-shared cascade descriptor (32 bytes, 16-byte aligned).
 #[repr(C)]
