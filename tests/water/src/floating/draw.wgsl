@@ -45,6 +45,11 @@ struct FloatingFragment {
     let y = input.model1.xyz;
     let z = input.model2.xyz;
     let scale2 = vec3(dot(x, x), dot(y, y), dot(z, z));
+    if input.colour.g < 0. {
+        // Signed distance to the horizontal high-water mark in the
+        // sphere mesh's units, even for a tilted non-uniform scale.
+        out.wet_line = dot(normalize(vec3(x.y, y.y, z.y)),local.xyz)-input.hold_level;
+    }
     out.normal = normalize(mat3x3(x, y, z) * (input.normal / max(scale2, vec3(1.e-12))));
     out.clip_delta = view.previous_view_proj * (previous * local) - out.current_clip;
     out.valid = input.valid;

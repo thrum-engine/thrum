@@ -246,8 +246,8 @@ buoyancy twice.
 its lowest support first reaches the incident plane. The prescribed orientation must hold through the crossing.
 The midpoint steps follow the surface's motion and slope, bound the momentum change on light bodies and find the
 time the shell clears the surface or submerges. `EntryEnd::Wet` hands an unresolved contact back for continuing
-force integration. The entry does not test the bed, rotate the body, resolve impacts with other solids or follow
-changing currents across a long hull. Use `WaterLoad` directly for those steps.
+force integration. This standalone solve uses an unobstructed crossing. The host owns the bed, attitude,
+solid collisions and changes in incident water along a large hull.
 
 `WaterEntry::loads` reports intervals of the reaction, their centres and horizontal pressure covariance. The
 impulse includes buoyancy. The loss is the dynamic impulse's work against relative motion. The optional cavity
@@ -264,6 +264,24 @@ uses the net momentum direction and receives half the relative loss once. A Gaus
 estimate from the other half, even with constructive interference. These are isolated deep-water estimates.
 This model does not resolve the submerged flow or carry horizontal momentum away as a bulk current.
 
+For a small free object with fixed attitude, `TranslatingSolid` joins those steps. Supply a closed shell in
+world axes relative to its centre or use `ellipsoid` with three half-axes. Advance it against a local `Surface`
+at the tick endpoint and an optional horizontal bed. The bed cuts the pressure history short on a shallow
+entry. Each crossing uses the incident water until its endpoint. The caller posts each new path from
+`entries()` once and includes `BodyPressure::from_solid` alongside the other continuing loads. Those loads
+exclude both the path already posted and fully submerged motion. A fully submerged shell still feels
+buoyancy and drag. Draw at the presentation fraction with `at` and `wet_height`. The latter is a horizontal
+high-water mark. The lake fixture supplies launch, shape, orientation, mass and wetting and uses this path
+for both releases.
+
+A floating shell estimates free heave near its natural frequency. Solve for displaced weight at rest, then
+estimate added mass from an equivalent disk weighted by the underside's vertical normals. Outgoing waves
+damp the relative vertical motion. For a small oscillating volume source in deep water the estimate is
+½ ρ ω k A² with waterplane area A and wavenumber k = ω²/g. Attenuating the source power at the keel and
+filtering by a disk's second moment approximate finite depth of immersion and size. This single-frequency
+model omits the full radiation history. The [OES Task 10.1 comparison](https://tethys-engineering.pnnl.gov/sites/default/files/publications/Nielsenetal2018.pdf)
+gives an independent period and decay rate for small oscillations of a half-submerged sphere.
+
 `Compartment` and the slosh types hold water inside a vessel and pass it through openings. `liquid.rs` draws the skin the
 game gives it for jets, drops and tanks, and keeps no water of its own.
 
@@ -278,7 +296,9 @@ pattern forgets what the boat did, and a decal lifts nothing.
   12 m and 1 m. Windows that shared wavelengths were badly wrong. For a small, fixed play area set
   `Profile::ripple_focus` to a world point. This pins the windows and spends the same near cells on a 16 m square
   at 6.25 cm. The far spacing stays at 2 m. All entries use the same height and potential, so successive strikes
-  reinforce and cancel as their rings cross. `Witness::cell_metres` gives the actual spacing.
+  reinforce and cancel as their rings cross. `Witness::cell_metres` gives the actual spacing. On a
+  half-metre basin mesh the focus also refines the geometry near the source. Three nested grids match at
+  the edges, including the spacing used to filter displacement. The lens visits the same triangles.
 - **Each stretch of connected water is solved apart** (`interaction/regions.rs`). One transform over the whole window sent
   waves through a sand bar.
 - **Depth is a ladder of solves blended cell by cell**: 0.25–8 m near, 1–128 m far, 5–320 mm fine. The deepest rung stands

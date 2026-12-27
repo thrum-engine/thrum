@@ -514,11 +514,14 @@ impl SceneContribution for Draw {
         for stone in fleet.stones.iter().flat_map(|s| &s.items) {
             let centre = stone.centre(alpha).as_vec3();
             let radius = stone.radii().as_vec3();
-            let model = Mat4::from_translation(centre) * Mat4::from_scale(radius / stone_radius());
+            let model = Mat4::from_translation(centre)
+                * Mat4::from_rotation_z(stone.tilt() as f32)
+                * Mat4::from_scale(radius / stone_radius());
+            let bounds = stone.extents().as_vec3();
             let motion = previous(self.recorded.len())
                 .map(|before| Mat4::from_cols_array_2d(before) * model.inverse());
             placements.push((
-                ((centre - radius).to_array(), (centre + radius).to_array()),
+                ((centre - bounds).to_array(), (centre + bounds).to_array()),
                 motion,
             ));
             self.recorded.push(model.to_cols_array_2d());

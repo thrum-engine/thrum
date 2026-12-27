@@ -61,7 +61,7 @@ fn floating_colour(input: FloatingFragment) -> vec3<f32> {
             + 0.39 * (1. - smoothstep(0.001, 0.018, abs(layer + 0.49)));
         base *= 1. + 0.57 * weave + 0.27 * grain + 0.51 * pock;
         base += vec3(0.162, 0.153, 0.117) * vein * (1. - smoothstep(.008, .034, width));
-        let wet = select(1. - smoothstep(-0.006, 0.009, q.y - input.wet_line + .004 * weave),
+        let wet = select(1. - smoothstep(-0.006, 0.009, input.wet_line + .004 * weave),
             1., path.depth > 0.);
         base *= 1. - 0.36 * wet;
         roughness = mix(0.63, 0.24, wet) + 0.05 * pock;

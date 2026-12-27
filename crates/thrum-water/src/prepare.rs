@@ -722,6 +722,7 @@ pub(super) fn new(
         tidal_grid,
         surf.is_some(),
         profile.underwater,
+        profile.ripple_focus,
         chart_reach.filter(|_| surf.is_none() && !live_waves && !static_crests),
     );
     geometry.prepare_spans();
@@ -2476,6 +2477,7 @@ fn surface_mesh(
     tidal_grid: bool,
     surf: bool,
     retain_rest_mesh: bool,
+    ripple_focus: Option<[f64; 2]>,
     chart_reach: Option<f32>,
 ) -> Geometry {
     let mut geometry = Geometry {
@@ -2573,7 +2575,6 @@ fn surface_mesh(
         } else if let Some([min, max]) = map.surface_bounds(body) {
             // Tile fine enough for geometry in the near view; shading filters
             // the unresolved part of each layer separately.
-            let (start, end, spacing) = inland_grid([min, max]);
             let first_index = geometry.indices.len() as u32;
             let sampled = map_gpu::sampled_river(map, body);
             let extra = if sampled && retain_rest_mesh && !surf {
@@ -2581,19 +2582,10 @@ fn surface_mesh(
             } else {
                 0
             };
-            let lens_reach = extra as f32 * spacing;
-            let grid = [
-                start.map(|n| n.saturating_sub(extra)),
-                end.map(|n| n.saturating_add(extra)),
-            ];
-            geometry.grid(
-                grid,
-                spacing,
-                (body + 1) as f32,
-                RingHole::default(),
-                surf,
-                lens_reach,
-            );
+            let focus = ripple_focus.filter(|_| {
+                !surf && matches!(declaration.kind, thrum_water_model::BodyKind::Basin { .. })
+            });
+            let lens_reach = geometry.inland([min, max], (body + 1) as f32, extra, surf, focus);
             if let Some(reach) = chart_reach {
                 geometry.compact_chart(map, body, first_index as usize, reach + lens_reach);
             }

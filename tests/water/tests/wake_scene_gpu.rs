@@ -107,30 +107,44 @@ fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
         // well clear of the surface. The rim alone only leaves sparse
         // drops this high at pinch-off. All must fall away again.
         let rim = picture(72);
-        // The 0.212 m pocket closes after about 0.27 s. At 4.65 m/s
-        // the jet then takes another 0.47 s to reach its apex. At 60 Hz
-        // the display reaches that peak around tick 106, after tick 98.
+        // The integrated reaction gives a 0.215 m pocket. Its launch at
+        // 4.19 m/s predicts a 0.90 m high column around tick 105, with
+        // a smaller, detached drop above it. At this camera the tip
+        // projects to y=114 and the undisturbed surface to y=187.
         let jet = [88, 98, 102, 106, 110, 118].map(&mut picture);
         let draining = picture(181);
         let clear = picture(205);
+        // Count consecutive rows above 0.27 m, ignoring isolated
+        // droplets. The reflection crosses both dark hill and sky,
+        // so allow contrast in any channel.
         let column = |frame: &[u8]| {
-            (68_usize..148)
-                .filter(|&y| {
-                    (218..262)
-                        .filter(|x| {
-                            let i = 4 * (480 * y + x);
-                            frame[i + 1].abs_diff(clear[i + 1]) > 18
-                        })
-                        .count() >= 3
-                })
-                .count()
+            let mut best = (0, 0);
+            let mut run = 0;
+            for y in 72_usize..165 {
+                let pixels = (218..262)
+                    .filter(|x| {
+                        let i = 4 * (480 * y + x);
+                        (0..3).any(|c| frame[i + c].abs_diff(clear[i + c]) > 18)
+                    })
+                    .count();
+                if pixels >= 3 {
+                    run += 1;
+                    if run > best.1 {
+                        best = (y + 1 - run, run);
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            best
         };
-        let [early, late] = [rim, draining].each_ref().map(|pixels| column(pixels));
+        let [early, late] = [rim, draining].each_ref().map(|pixels| column(pixels).1);
         let samples = jet.each_ref().map(|x| column(x));
-        eprintln!("occupied rows before, during and after the jet {early} {samples:?} {late}");
-        let [pinch, rising, left, peak, right, falling] = samples;
+        eprintln!("column before, during and after the jet {early} {samples:?} {late}");
+        let [pinch, rising, left, peak, right, falling] = samples.map(|(_, n)| n);
         assert!(pinch < rising && rising < peak && falling < peak);
         assert!(left.min(peak).min(right) > 40);
+        assert!((108..=122).contains(&samples[3].0));
         assert!(early * 2 < peak && late * 4 < peak);
     });
 }

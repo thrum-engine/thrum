@@ -205,6 +205,97 @@ impl Geometry {
         ))
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a bounded number of extra cells"
+    )]
+    pub(super) fn inland(
+        &mut self,
+        [min, max]: [[f64; 2]; 2],
+        body: f32,
+        extra: i32,
+        surf: bool,
+        focus: Option<[f64; 2]>,
+    ) -> f32 {
+        let (start, end, spacing) = super::inland_grid([min, max]);
+        let lens_reach = extra as f32 * spacing;
+        let grid = [
+            start.map(|n| n.saturating_sub(extra)),
+            end.map(|n| n.saturating_add(extra)),
+        ];
+        if let Some(target) = focus
+            && spacing <= 0.5
+            && (0..2)
+                .all(|i| target[i].abs() < 524_270. && target[i] >= min[i] && target[i] <= max[i])
+        {
+            self.focused_basin(grid, spacing, body, target);
+        } else {
+            self.grid(grid, spacing, body, RingHole::default(), surf, lens_reach);
+        }
+        lens_reach
+    }
+
+    // The displaced surface should occlude steep ripples in the same patch
+    // that resolves them. Use a short stack of 2:1 rings with a common edge.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "bounded local patch on the half-metre lattice"
+    )]
+    fn focused_basin(
+        &mut self,
+        [start, end]: [[i32; 2]; 2],
+        spacing: f32,
+        body: f32,
+        target: [f64; 2],
+    ) {
+        // Keep the fine steps representable, and shrink the patch at
+        // small bodies without extending the surveyed bounds.
+        let room = ((end[0] - start[0]).min(end[1] - start[1]) / 2).min(12);
+        let centre: [i32; 2] = std::array::from_fn(|i| {
+            let at = (target[i] / f64::from(spacing)).round() as i32;
+            at.clamp(start[i] + room, end[i] - room)
+        });
+        let mut hole = RingHole::default();
+        for (scale, inset) in [(8, 4), (4, 2), (2, 0)] {
+            let outer = (room - inset).max(0) * scale;
+            if outer == 0 {
+                continue;
+            }
+            let step = spacing / scale as f32;
+            let c = centre.map(|v| v * scale);
+            let lo = c.map(|v| v - outer);
+            let hi = c.map(|v| v + outer);
+            let base = self.vertices.len();
+            self.grid([lo, hi], step, body, hole, false, step);
+            // Collapse alternate perimeter vertices onto the coarser grid.
+            // Use its spacing for the wave filter, including prior positions.
+            let stride = usize::try_from(2 * outer + 1).expect("bounded patch");
+            for k in 0..stride {
+                let v = stride - 1;
+                // Round around the perimeter in one direction. Exactly
+                // one edge collapses at every corner. Rounding both
+                // axes down would leave an interior T-junction.
+                for (at, axis, toward) in [
+                    (k, 0, -1.),
+                    (v * stride + k, 0, 1.),
+                    (k * stride, 1, 1.),
+                    (k * stride + v, 1, -1.),
+                ] {
+                    let p = &mut self.vertices[base + at];
+                    if k % 2 != 0 {
+                        p[axis] += step * toward;
+                    }
+                    p[2] = step * 2.;
+                }
+            }
+            hole = RingHole {
+                centre: c.map(|v| v / 2),
+                radius: outer / 2,
+            };
+        }
+        self.grid([start, end], spacing, body, hole, false, 0.);
+    }
+
     pub(super) fn grid(
         &mut self,
         [start, end]: [[i32; 2]; 2],
@@ -295,6 +386,71 @@ mod tests {
         PLUNGE_RING_HALF_WIDTH, REDUCED_SURF_HALF_WIDTH, SURF_FINE_RING_HALF_WIDTH,
         SURF_HALF_METRE_RING_HALF_WIDTH, SURF_METRE_RING_HALF_WIDTH,
     };
+
+    #[test]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "small grids are exact integral sixteenths"
+    )]
+    fn all_focus_seams_pair_opposite_edges_and_match_the_lens() {
+        use std::collections::BTreeSet;
+        for (start, end, target) in [
+            ([-15, -15], [15, 15], [0., 0.]),
+            ([-79, 9], [-52, 31], [-38.8, 15.2]),
+            ([0, 0], [4, 7], [1., 2.]),
+            ([5, 0], [18, 10], [3., 5.]),
+            ([5, 0], [6, 1], [2.5, 0.]),
+        ] {
+            let mut geometry = Geometry {
+                rest_mesh: Some(crate::underwater::RestMesh::default()),
+                ..Geometry::default()
+            };
+            geometry.focused_basin([start, end], 0.5, 1., target);
+            let mut edges = BTreeSet::new();
+            let mut area = 0_i64;
+            for &triangle in geometry.indices.as_chunks::<3>().0 {
+                let [a, b, c] = triangle.map(|i| {
+                    let [x, z, spacing, _] = geometry.vertices[i as usize];
+                    [x, z, spacing].map(|v| (v * 16.) as i64)
+                });
+                let cross = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+                if cross == 0 {
+                    assert!(a == b || b == c || c == a);
+                    continue;
+                }
+                assert!(cross > 0);
+                area += cross;
+                for (p, q) in [(a, b), (b, c), (c, a)] {
+                    if !edges.remove(&(q, p)) {
+                        assert!(edges.insert((p, q)));
+                    }
+                }
+            }
+            assert_eq!(
+                area,
+                128 * i64::from(end[0] - start[0]) * i64::from(end[1] - start[1])
+            );
+            for &(a, b) in &edges {
+                assert!((0..2).any(|axis| a[axis] == b[axis]
+                    && [i64::from(start[axis]) * 8, i64::from(end[axis]) * 8].contains(&a[axis])));
+            }
+            let mut actual: Vec<_> = geometry
+                .rest_mesh
+                .unwrap()
+                .cells([[-128.; 2], [128.; 2]], [0.; 2], None)
+                .collect();
+            let mut expected: Vec<_> = geometry
+                .indices
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|&[a, c, b, _, _, d]| [a, b, c, d])
+                .collect();
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn lens_and_draw_share_the_shifted_plunge_cells() {

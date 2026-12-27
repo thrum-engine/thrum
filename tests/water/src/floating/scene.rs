@@ -14,7 +14,7 @@ use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGa
 use thrum_sea_model::Spectrum;
 use thrum_water::{
     Water,
-    interaction::{BodyPressure, Collision, Limits},
+    interaction::{BodyPressure, Limits},
     query::{QueryLimits, QueryMailbox},
 };
 use thrum_water_model::{Bed, BodyKind, Map, Stage};
@@ -656,12 +656,6 @@ fn build_scene(
         if let Some(foam) = &foam_input {
             foam.post_contacts(number, active.iter().map(foam_contact));
         }
-        if let Some(interaction) = &interaction {
-            let reactions = active.iter().map(pressure).collect();
-            let follow =
-                (fleet.craft_present && demo.is_none_or(|demo| demo.stone.is_none())).then_some(0);
-            interaction.post_bodies(number, follow, reactions);
-        }
         let mut requests = active
             .iter()
             .map(|body| body.request(number, step))
@@ -691,13 +685,29 @@ fn build_scene(
             );
             if let Some(input) = &interaction {
                 for hit in impacts {
-                    let kind = hit
-                        .cavity
-                        .map_or(Collision::Oblique([hit.along, 0.]), Collision::Sphere);
-                    input.post_collision(hit.impulse, hit.work, hit.fraction, kind);
+                    // Both releases use the same wetting mineral surface.
+                    input.post_entry(
+                        hit.id,
+                        hit.tick,
+                        hit.fraction,
+                        dt,
+                        &hit.entry,
+                        55_f64.to_radians(),
+                    );
                 }
             }
             requests.extend(stones.requests(number, dt));
+        }
+        if let Some(interaction) = &interaction {
+            let loads = fleet
+                .stones
+                .iter()
+                .flat_map(|s| &s.items)
+                .filter_map(super::stone::Stone::pressure);
+            let reactions = active.iter().map(pressure).chain(loads).collect();
+            let follow =
+                (fleet.craft_present && demo.is_none_or(|demo| demo.stone.is_none())).then_some(0);
+            interaction.post_bodies(number, follow, reactions);
         }
         if interaction.is_none() {
             world_mailbox.post_floating(endpoint, requests);

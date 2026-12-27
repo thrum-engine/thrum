@@ -1,8 +1,9 @@
 //! A vertical drop and a shallow throw. Each entry transfers its change
 //! in vertical momentum to the same water the stone samples.
 use glam::DVec3;
+use std::sync::Arc;
 use thrum_water::query::{BodyAnswers, BodyQuery, QueryPoint};
-use thrum_water_model::{GRAVITY, Impulse, Surface, WATER_DENSITY};
+use thrum_water_model::{GRAVITY, Surface, TranslatingSolid, WaterEntry};
 const COLUMN: [f64; 2] = [184.0, 28.0];
 pub(super) const FOCUS: [f64; 2] = [COLUMN[0] + 0.5, COLUMN[1] + 0.5];
 const ID: u32 = 9;
@@ -17,11 +18,10 @@ const LANES: [f64; 7] = [0.0, 0.56, -0.56, 1.12, -1.12, 1.68, -1.68];
 pub(super) const CAPACITY: usize = LANES.len();
 
 pub(super) struct Strike {
-    pub(super) impulse: Impulse,
+    pub(super) id: u64,
+    pub(super) tick: u64,
     pub(super) fraction: f64,
-    pub(super) work: f64,
-    pub(super) along: f64,
-    pub(super) cavity: Option<f64>,
+    pub(super) entry: Arc<WaterEntry>,
 }
 
 /// First action on the lake stone course.
@@ -103,19 +103,19 @@ impl Stones {
         self.held = buttons;
         let mut hits = Vec::new();
         for stone in &mut self.items {
-            stone.previous = stone.bottom;
-            stone.previous_x = stone.x;
-            stone.previous_wet = stone.wetted;
-            stone.contact = None;
-            stone.flight = 0.;
+            stone.frozen = stone.settled;
             if stone.settled || stone.born == tick {
                 continue;
             }
-            if !stone.under {
-                stone.flight = dt;
-            }
-            if let Some(hit) = stone.advance(tick, dt, answers, &mut fallback) {
-                hits.push(hit);
+            stone.advance(dt, answers, &mut fallback);
+            for (fraction, entry) in stone.motion.entries() {
+                stone.generation = stone.generation.wrapping_add(1);
+                hits.push(Strike {
+                    id: (u64::from(stone.id) << 32) | u64::from(stone.generation),
+                    tick,
+                    fraction,
+                    entry,
+                });
             }
         }
         hits
@@ -129,114 +129,106 @@ impl Stones {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Touch {
-    fraction: f64,
-    bottom: DVec3,
-}
-
 pub(super) struct Stone {
     id: u32,
     pub(super) born: u64,
-    z: f64,
-    x: f64,
-    previous_x: f64,
-    speed: f64,
     flat: bool,
-    previous: f64,
-    bottom: f64,
-    downward: f64,
-    under: bool,
-    /// Highest wet mark in sphere radii relative to its centre.
-    wetted: f64,
-    previous_wet: f64,
-    flight: f64,
-    contact: Option<Touch>,
+    motion: TranslatingSolid,
     settled: bool,
+    frozen: bool,
     generation: u32,
 }
 
 impl Stone {
     fn launch(slot: usize, born: u64, level: f64, flat: bool, generation: u32) -> Self {
         let id = ID + u32::try_from(slot).expect("stone capacity");
-        // Adjacent throws have separate tracks along the bank.
-        let z = COLUMN[1] + LANES[slot];
-        let (x, bottom, speed, downward) = if flat {
-            // Release from the near bank, climbing slightly before the first strike.
-            (COLUMN[0] - 8.0, level + 0.48, 10.1, -1.65)
+        let (x, bottom, velocity) = if flat {
+            (COLUMN[0] - 8., level + 0.48, [10.1, 1.65, 0.])
         } else {
             (
                 COLUMN[0],
                 level + 0.5 * GRAVITY * ENTRY_TIME * ENTRY_TIME,
-                0.0,
-                0.0,
+                [0.; 3],
             )
         };
+        let z = COLUMN[1] + LANES[slot];
+        let r = Self::axes(flat);
+        let mass = 4. * std::f64::consts::PI / 3. * r.element_product() * DENSITY;
+        // A fast spin holds the tilt over the short passage. The geometry
+        // is the only distinction the water sees between the two releases.
+        let (s, c) = Self::angle(flat).sin_cos();
+        let axes = [
+            [c * r.x, s * r.x, 0.],
+            [-s * r.y, c * r.y, 0.],
+            [0., 0., r.z],
+        ];
+        let height = (s * r.x).hypot(c * r.y);
+        let motion = TranslatingSolid::ellipsoid(axes, 6, mass, [x, bottom + height, z], velocity)
+            .expect("positive finite axes and mass");
         Self {
             id,
             born,
-            x,
-            z,
-            previous_x: x,
-            speed,
             flat,
-            previous: bottom,
-            bottom,
-            downward,
-            under: false,
-            wetted: -1.,
-            previous_wet: -1.,
-            flight: 0.,
-            contact: None,
+            motion,
             settled: false,
+            frozen: false,
             generation,
         }
     }
 
     pub(super) fn radius() -> f64 {
-        (3.0 * MASS / (4.0 * std::f64::consts::PI * DENSITY)).cbrt()
+        (3. * MASS / (4. * std::f64::consts::PI * DENSITY)).cbrt()
     }
 
-    pub(super) fn radii(&self) -> DVec3 {
-        if self.flat {
+    fn axes(flat: bool) -> DVec3 {
+        if flat {
             PEBBLE
         } else {
             DVec3::splat(Self::radius())
         }
     }
 
+    pub(super) fn radii(&self) -> DVec3 {
+        Self::axes(self.flat)
+    }
+
+    fn angle(flat: bool) -> f64 {
+        if flat { 20_f64.to_radians() } else { 0. }
+    }
+
+    pub(super) fn tilt(&self) -> f64 {
+        Self::angle(self.flat)
+    }
+
+    pub(super) fn extents(&self) -> DVec3 {
+        let (s, c) = self.tilt().sin_cos();
+        let r = self.radii();
+        DVec3::new((c * r.x).hypot(s * r.y), (s * r.x).hypot(c * r.y), r.z)
+    }
+
     pub(super) fn centre(&self, alpha: f64) -> DVec3 {
-        let mut a = DVec3::new(self.previous_x, self.previous, self.z);
-        let mut b = DVec3::new(self.x, self.bottom, self.z);
-        let mut fraction = alpha;
-        let mut duration = self.flight;
-        // A chord between two airborne endpoints misses the actual
-        // bounce. Reconstruct the two arcs meeting at the contact.
-        if let Some(touch) = self.contact {
-            if alpha < touch.fraction {
-                b = touch.bottom;
-                fraction = alpha / touch.fraction;
-                duration *= touch.fraction;
-            } else if touch.fraction < 1. {
-                a = touch.bottom;
-                fraction = (alpha - touch.fraction) / (1. - touch.fraction);
-                duration *= if self.under { 0. } else { 1. - touch.fraction };
-            }
-        }
-        let mut point = a.lerp(b, fraction);
-        point.y += self.radii().y + 0.5 * GRAVITY * duration.powi(2) * fraction * (1. - fraction);
-        point
+        DVec3::from_array(self.motion.at(if self.frozen { 1. } else { alpha }).centre)
     }
 
     pub(super) fn wet_mark(&self, alpha: f64) -> f64 {
-        if let Some(touch) = self.contact {
-            if alpha < touch.fraction {
-                return self.previous_wet;
-            }
-            return self.wetted;
-        }
-        (self.wetted - self.previous_wet).mul_add(alpha, self.previous_wet)
+        self.motion.wet_height(if self.frozen { 1. } else { alpha }) / self.extents().y
     }
+
+    pub(super) fn pressure(&self) -> Option<thrum_water::interaction::BodyPressure> {
+        if self.frozen {
+            return None;
+        }
+        thrum_water::interaction::BodyPressure::from_solid(self.id, &self.motion)
+    }
+
+    fn predicted(&self, dt: f64) -> [f64; 2] {
+        let p = self.motion.at(1.);
+        [
+            p.centre[0] + dt * p.velocity[0],
+            p.centre[2] + dt * p.velocity[2],
+        ]
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
         reason = "lake coordinates in the GPU query"
@@ -246,137 +238,51 @@ impl Stone {
             id: self.id,
             generation: self.generation,
             points: vec![QueryPoint {
-                position: [(self.x + 2. * dt * self.speed) as f32, self.z as f32],
-                radius: if self.flat { PEBBLE.x as f32 } else { 0.22 },
+                position: self.predicted(2. * dt).map(|p| p as f32),
+                radius: self.radii().x as f32,
                 use_tick: tick + 2,
             }],
         }
     }
+
     fn advance(
         &mut self,
-        tick: u64,
         dt: f64,
         answers: &[BodyAnswers],
         fallback: impl FnOnce([f64; 2]) -> (Surface, Option<f64>),
-    ) -> Option<Strike> {
-        self.x += dt * self.speed;
+    ) {
+        let at = self.predicted(dt);
         let answer = answers
             .iter()
             .find(|r| r.id == self.id && r.generation == self.generation);
-        let (surface, bed) = super::sample_answer(answer, 0, self.centre(1.0))
-            .unwrap_or_else(|| fallback([self.x, self.z]));
-        let mass = if self.flat {
-            4.0 * std::f64::consts::PI / 3.0 * PEBBLE.element_product() * DENSITY
-        } else {
-            MASS
-        };
-        // Approximate normal added mass in deep water. A sphere
-        // accelerates half its displaced mass. A thin disc moving
-        // broadside entrains water on the scale of its full radius.
-        let added = if self.flat {
-            (8.0 / 3.0) * WATER_DENSITY * PEBBLE.x.powi(3)
-        } else {
-            0.5 * WATER_DENSITY * mass / DENSITY
-        };
-        if self.under {
-            // Sink under weight minus displacement and quadratic drag.
-            let relative = self.downward + surface.sample.velocity[1];
-            let area = std::f64::consts::PI * self.radii().x.powi(2);
-            let drag = 0.5 * WATER_DENSITY * area * 0.47 * relative * relative.abs();
-            self.downward +=
-                dt * (mass * GRAVITY * (1.0 - WATER_DENSITY / DENSITY) - drag) / (mass + added);
-            self.bottom -= self.downward * dt;
-            if surface.wet {
-                let mark = (surface.sample.height - self.bottom) / self.radii().y - 1.;
-                self.wetted = self.wetted.max(mark.min(1.));
-            }
-        } else {
-            self.bottom -= dt * (self.downward + 0.5 * GRAVITY * dt);
-            self.downward += GRAVITY * dt;
-            let surface_y = surface.sample.height;
-            if surface.wet && self.bottom <= surface_y + 1e-10 {
-                // Find the contact within the tick against the moving tangent
-                // plane. At throwing speed a whole tick can span two radii.
-                let approach = surface.sample.velocity[1]
-                    + surface.sample.slope[0] * (self.speed - surface.sample.velocity[0])
-                    - surface.sample.slope[1] * surface.sample.velocity[2];
-                let end = (self.downward + approach).max(0.);
-                let depth = (surface_y - self.bottom).max(0.);
-                let root = (end * end - 2. * GRAVITY * depth).max(0.).sqrt();
-                let remaining = ((end - root) / GRAVITY).clamp(0., dt);
-                let speed = end - remaining * GRAVITY;
-                let entry = self.x - remaining * self.speed;
-                // A flat, spinning stone can plane on the surface only while
-                // the incidence is shallow and dynamic lift exceeds weight.
-                let lift = 0.5
-                    * WATER_DENSITY
-                    * self.speed.powi(2)
-                    * std::f64::consts::PI
-                    * PEBBLE.x.powi(2)
-                    * 0.18;
-                let bounce = speed < self.speed * 0.42 && lift > mass * GRAVITY && speed > 0.35;
-                self.under = !bounce;
-                // The splash runs up the underside. A skip retains the
-                // wet band on the way to its next contact.
-                let head = speed * speed / (2. * GRAVITY);
-                self.wetted = self.wetted.max((head / self.radii().y).min(1.) - 1.);
-                self.bottom = surface_y - remaining * approach;
-                let fraction = 1. - remaining / dt;
-                self.contact = Some(Touch {
-                    fraction,
-                    bottom: DVec3::new(entry, self.bottom, self.z),
-                });
-                // A sinking stone keeps moving. Apply one impulse for
-                // entraining water, then carry that inertia underwater.
-                // The kinetic energy still in the joint motion cannot
-                // also feed a burst of surface foam.
-                let (normal, effective) = if bounce {
-                    (-0.69 * speed, mass)
-                } else {
-                    (mass * speed / (mass + added), mass + added)
-                };
-                let outgoing = if bounce { 0.74 * self.speed } else { 0.0 };
-                let work = 0.5
-                    * (mass * (speed * speed + self.speed * self.speed - outgoing * outgoing)
-                        - effective * normal * normal);
-                let along = mass * (self.speed - outgoing);
-                self.speed = outgoing;
-                self.x = entry + remaining * outgoing;
-                self.downward = normal - approach;
-                let gravity = if bounce { GRAVITY } else { 0. };
-                self.bottom -= remaining * (self.downward + 0.5 * gravity * remaining);
-                self.downward += remaining * gravity;
-                self.generation = self.generation.wrapping_add(1);
-                return Some(Strike {
-                    fraction,
-                    impulse: Impulse {
-                        id: (u64::from(self.id) << 32) | u64::from(self.generation),
-                        place: [entry, self.z],
-                        tick,
-                        vertical: mass * (speed - normal),
-                        radius: self.radii().x,
-                    },
-                    work,
-                    along,
-                    cavity: (!self.flat
-                        && bed.is_none_or(|floor| surface_y - floor > 2. * Self::radius()))
-                    .then(Self::radius),
-                });
-            }
-        }
-        if let Some(bed) = bed.filter(|h| self.bottom <= *h) {
-            self.bottom = bed;
-            self.downward = 0.0;
-            self.speed = 0.0;
-            self.settled = true;
-        }
-        None
+        let (surface, bed) = super::sample_answer(answer, 0, DVec3::new(at[0], 0., at[1]))
+            .unwrap_or_else(|| fallback(at));
+        self.motion
+            .advance(dt, at, &surface, bed)
+            .expect("finite water and analytic lake bed");
+        self.settled = self.motion.stopped();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    impl Strike {
+        fn place(&self) -> [f64; 2] {
+            let [x, _, z] = self.entry.at(0.).centre;
+            [x, z]
+        }
+        fn impulse(&self) -> DVec3 {
+            self.entry
+                .loads()
+                .map(|p| DVec3::from_array(p.impulse))
+                .sum()
+        }
+        fn loss(&self) -> f64 {
+            self.entry.loads().map(|p| p.loss).sum()
+        }
+    }
+
     fn still(_: [f64; 2]) -> (Surface, Option<f64>) {
         (
             Surface {
@@ -405,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn both_arcs_touch_at_the_same_instant_that_the_stone_gets_wet() {
+    fn the_tilted_stone_touches_then_cuts_into_the_water_and_emerges() {
         for hz in [30_u32, 60, 90, 120] {
             let dt = 1. / f64::from(hz);
             let mut cast = Stones::new(0., StoneStart::Ready);
@@ -422,13 +328,17 @@ mod tests {
             let time = (f64::from(tick) - 1. + at) * dt;
             assert!((time - flight).abs() < 1e-10);
             let point = stone.centre(at);
-            assert!((point.x - hit.impulse.place[0]).abs() < 1e-10);
-            assert!((point.y - PEBBLE.y).abs() < 1e-10);
+            assert!((point.x - hit.place()[0]).abs() < 1e-10);
+            assert!((point.y - stone.extents().y).abs() < 1e-10);
             let incoming = 0.5 * at;
             let outgoing = f64::midpoint(1., at);
             assert!(stone.centre(incoming).y > point.y);
-            assert!(stone.centre(outgoing).y > point.y);
-            assert_eq!(stone.wet_mark(incoming), -1.);
+            assert!(stone.centre(outgoing).y < point.y);
+            let finish = hit.entry.last();
+            assert!(finish.centre[0] > point.x + 0.20);
+            assert!(finish.velocity[1] > 0.);
+            assert_eq!(hit.entry.end(), thrum_water_model::EntryEnd::Clear);
+            assert!((stone.wet_mark(incoming) + 1.).abs() < 1e-12);
             assert!(stone.wet_mark(outgoing) > -1.);
         }
     }
@@ -457,12 +367,14 @@ mod tests {
             assert_eq!(hits.len(), reference.len(), "{hz} Hz");
             let mut momentum = mass * 10.1;
             for (hit, expected) in hits.iter().zip(&reference) {
-                momentum -= hit.along;
-                assert!((hit.impulse.place[0] - expected.impulse.place[0]).abs() < 1e-8);
-                assert!((hit.impulse.vertical - expected.impulse.vertical).abs() < 1e-8);
-                assert!((hit.work - expected.work).abs() < 1e-8);
+                momentum += hit.impulse().x;
+                assert!((hit.place()[0] - expected.place()[0]).abs() < 1e-8);
+                assert!((hit.impulse() - expected.impulse()).length() < 1e-8);
+                assert!((hit.loss() - expected.loss()).abs() < 1e-8);
+                // A sinking body now carries residual momentum into its
+                // submerged motion. Include that in the balance.
+                assert!((momentum - mass * hit.entry.last().velocity[0]).abs() < 1e-8);
             }
-            assert!(momentum.abs() < 1e-8);
         }
     }
 
@@ -471,7 +383,7 @@ mod tests {
         let mut stones = Stones::new(0., StoneStart::Drop);
         let dt = 1. / 60.;
         let mut impacts = Vec::new();
-        for tick in 0..300 {
+        for tick in 0..420 {
             impacts.extend(stones.step(tick, dt, [false, tick >= 20], &[], still));
             if tick == 30 {
                 let requests: Vec<_> = stones.requests(tick, dt).collect();
@@ -479,25 +391,23 @@ mod tests {
                 assert_ne!(requests[0].id, requests[1].id);
                 let first = &stones.items[0];
                 assert_eq!(first.born, 0);
-                assert!((first.bottom - 0.375 * GRAVITY).abs() < 1e-8);
-                assert!(stones.items[1].x < first.x);
+                assert!((first.centre(1.).y - first.extents().y - 0.375 * GRAVITY).abs() < 1e-8);
+                assert!(stones.items[1].centre(1.).x < first.centre(1.).x);
             }
         }
-        let heavy: Vec<_> = impacts
-            .iter()
-            .filter(|hit| hit.impulse.place == COLUMN)
-            .collect();
+        let heavy: Vec<_> = impacts.iter().filter(|hit| hit.place() == COLUMN).collect();
         assert_eq!(heavy.len(), 1);
-        assert_eq!(heavy[0].impulse.tick, 60);
+        assert_eq!(heavy[0].tick, 60);
         let ids = impacts
             .iter()
-            .map(|hit| hit.impulse.id)
+            .map(|hit| hit.id)
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(ids.len(), impacts.len());
         assert!(impacts.len() >= 4);
         assert_eq!(stones.items.len(), 2);
+        assert!(stones.requests(420, dt).next().is_none());
         assert!(stones.items.iter().all(|s| s.settled));
-        assert_eq!(stones.items[0].bottom, -2.);
+        assert!((stones.items[0].centre(1.).y - Stone::radius() + 2.).abs() < 1e-9);
     }
 
     #[test]
@@ -539,41 +449,81 @@ mod tests {
                 &[],
                 surface,
             ) {
-                let stone = stones.items.last().expect("thrown");
-                let Strike {
-                    impulse: impact,
-                    work,
-                    along,
-                    cavity,
-                    fraction,
-                } = hit;
-                assert!((fraction - 1.).abs() < 1e-8);
-                assert_eq!(cavity, Some(Stone::radius()));
-                assert_eq!(along, 0.);
-                let entrained =
-                    2. * std::f64::consts::PI * Stone::radius().powi(3) * WATER_DENSITY / 3.;
-                let moving = 0.5 * stone.downward.powi(2) * (MASS + entrained);
-                assert!(stone.downward > 0. && stone.downward < GRAVITY);
-                assert!((work + moving - 0.5 * MASS * GRAVITY.powi(2)).abs() < 1e-8);
-                assert!((impact.vertical - entrained * stone.downward).abs() < 1e-8);
-                assert!((impact.vertical + MASS * stone.downward - 1250.).abs() < 1e-8);
-                hits.push(impact);
+                assert!((hit.fraction - 1.).abs() < 1e-8);
+                let initial = hit.entry.at(0.);
+                let end = hit.entry.last();
+                let j = hit.impulse();
+                let wet = hit.entry.cavity_radius(55_f64.to_radians());
+                assert!(wet > 0.95 * Stone::radius());
+                assert!(j.x.abs() < 1e-10 && j.z.abs() < 1e-10);
+                assert!(end.velocity[1] < 0. && end.velocity[1] > initial.velocity[1]);
+                assert!(
+                    (j.y - MASS * (end.velocity[1] - initial.velocity[1] + GRAVITY * end.time))
+                        .abs()
+                        < 1e-8
+                );
+                let work_gravity = MASS * GRAVITY * (initial.centre[1] - end.centre[1]);
+                let surrendered =
+                    0.5 * MASS * (initial.velocity[1].powi(2) - end.velocity[1].powi(2))
+                        + work_gravity;
+                // Hydrostatic pressure stores part of the work in displaced water.
+                assert!(hit.loss() > 0. && hit.loss() < surrendered);
+                hits.push(hit);
             }
-            assert!(stones.items.iter().all(|s| s.bottom >= -2.0));
+            assert!(
+                stones
+                    .items
+                    .iter()
+                    .all(|s| s.centre(1.).y - s.extents().y >= -2.0 - 1e-9)
+            );
         }
         assert_eq!(hits.len(), 2);
         for (hit, expected) in hits.iter().zip([60, 220]) {
             assert_eq!(hit.tick, expected);
-            assert!(hit.vertical > 0.0);
+            assert!(hit.impulse().y > 0.);
         }
         assert_eq!(stones.items.len(), 2);
         assert!(
             stones
                 .items
                 .iter()
-                .all(|s| (s.bottom + 2.0).abs() < 1e-8 && s.settled)
+                .all(|s| (s.centre(1.).y - s.extents().y + 2.0).abs() < 1e-8 && s.settled)
         );
         assert_eq!(stones.requests(400, 1. / 60.).count(), 0);
+    }
+
+    #[test]
+    fn support_after_entry_covers_the_remaining_motion_exactly_once() {
+        let mut stones = Stones::new(0., StoneStart::Ready);
+        let mut until = 0.;
+        let mut supported = 0;
+        let dt = 1. / 60.;
+        let mass = 4. * std::f64::consts::PI / 3. * PEBBLE.element_product() * DENSITY;
+        for tick in 0_u32..420 {
+            let time = f64::from(tick) * dt;
+            let hits = stones.step(u64::from(tick), dt, [false, true], &[], still);
+            for hit in hits {
+                until = time + (hit.fraction - 1.) * dt + hit.entry.last().time;
+            }
+            let stone = &stones.items[0];
+            if let Some(load) = stone.pressure() {
+                let body = &stone.motion;
+                assert!(time > until);
+                for reaction in body.surface_loads() {
+                    assert!(time - dt + reaction.time >= until);
+                }
+                if time - dt >= until && body.at(1.).centre[1] > -stone.extents().y {
+                    let change = body.at(1.).velocity[1] - body.at(0.).velocity[1];
+                    assert!((load.force - mass * (change / dt + GRAVITY)).abs() < 1e-8);
+                    supported += 1;
+                }
+            }
+            if stone.centre(0.).y < -stone.extents().y && stone.centre(1.).y < -stone.extents().y {
+                assert!(stone.pressure().is_none());
+            }
+        }
+        assert!(supported > 15);
+        assert!(stones.items[0].settled);
     }
 
     #[test]
@@ -591,33 +541,26 @@ mod tests {
                     Some(-1.),
                 )
             }) {
-                let Strike {
-                    impulse: impact,
-                    work,
-                    along,
-                    cavity,
-                    ..
-                } = hit;
-                assert_eq!(cavity, None);
-                assert!(along > 0.);
-                assert!(work.is_finite() && work > 0.0);
-                hits.push(impact);
+                assert_eq!(hit.entry.cavity_radius(55_f64.to_radians()), 0.);
+                assert!(hit.impulse().x < 0.);
+                assert!(hit.loss().is_finite() && hit.loss() > 0.);
+                hits.push(hit);
             }
-            let mark = stones.items[0].wetted;
+            let mark = stones.items[0].wet_mark(1.);
             if hits.is_empty() {
-                assert_eq!(mark, -1.);
+                assert!((mark + 1.).abs() < 1e-12);
             } else {
                 assert!(mark > -1. && mark >= wet);
             }
             wet = mark;
         }
-        assert_eq!(wet, 1.);
+        assert!((wet - 1.).abs() < 1e-9);
         assert!(hits.len() >= 3);
         for pair in hits.windows(2) {
-            assert!(pair[0].place[0] < pair[1].place[0]);
-            assert!(pair[0].vertical > pair[1].vertical && pair[1].vertical > 0.);
+            assert!(pair[0].place()[0] < pair[1].place()[0]);
+            assert!(pair[0].impulse().y > pair[1].impulse().y && pair[1].impulse().y > 0.);
             assert!(pair[0].tick + 1 < pair[1].tick);
         }
-        assert_eq!(stones.items[0].bottom, -1.);
+        assert!((stones.items[0].centre(1.).y - stones.items[0].extents().y + 1.).abs() < 1e-9);
     }
 }
