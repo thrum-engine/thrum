@@ -105,3 +105,51 @@ fn hold_floods_behind_the_sea(gpu: &thrum_test_support::Gpu) {
         "white impact on the hold floor: {before} intact, {after} across four flooded frames"
     );
 }
+
+thrum_test_support::macos_gpu_test! {
+fn a_drop_disturbs_the_liquid_without_refracting_the_foreground_rim() {
+    let Some(gpu) = thrum_test_support::gpu("near rim", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    let (game, report) = water_scene::floating::dock::build(false).expect("tank");
+    let mut scene = support::Fixture::from_game(&gpu, [480, 270], game, report);
+    scene.parameters(r#"{"dock.cup":true}"#);
+    // The camera circles at a fixed distance and elevation. The near
+    // white lip stays put even when the drop steers light towards it.
+    let edge = |image: &[u8], x: usize| {
+        (145_usize..190)
+            .find(|&y| {
+                let p = (480 * y + x) * 4;
+                image[p..p + 3].iter().all(|&value| value > 181)
+            })
+            .unwrap_or(190)
+    };
+    let mut still = Vec::new();
+    let mut moved = 0;
+    let mut changed = 0;
+    for frame in 0..=26 {
+        scene.frame_without_timings(f64::from(frame) * 0.033_333_334);
+        if frame == 10 {
+            still = scene.image();
+        }
+        if frame >= 18 {
+            let wet = scene.image();
+            moved = moved.max((181..235)
+                .filter(|&x| edge(&wet, x).abs_diff(edge(&still, x)) > 2)
+                .count());
+            let mut ripples = 0;
+            for y in 110..142 {
+                for x in 190..257 {
+                    let p = (480 * y + x) * 4 + 1;
+                    ripples += usize::from(wet[p].abs_diff(still[p]) > 12);
+                }
+            }
+            changed = changed.max(ripples);
+        }
+    }
+    let lip = (181..235).filter(|&x| edge(&still, x) < 188).count();
+    eprintln!("rim {lip} columns, {moved} moved, {changed} rippled pixels");
+    assert!(lip >= 50 && changed > 50, "missing rim or drop wave");
+    assert!(moved <= 4, "liquid borrowed the front of the container");
+}
+}

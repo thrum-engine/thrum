@@ -129,25 +129,33 @@ fn local_radiance(xy:vec2<f32>,extent:vec2<f32>) -> vec3<f32> {
         let hit=local_trace(exit,next,mix(1.3*column,3.,jet),extent);
         let path=mix(mix(column,hit.distance,hit.confidence),transit,jet);
         let absorption=exp(-path*vec3(.62,.27,.20));
-        let displacement=view.view_proj*vec4(p+(incoming+v)*min(0.38,path),1.0);
-        let projected=(displacement.xy/displacement.w * vec2(0.5,-0.5)+0.5)*extent;
-        let offset=clamp(projected-input.clip.xy,vec2(-16.0),vec2(16.0));
-        let screen=local_radiance(input.clip.xy+offset,extent);
-        let far=environment_reflection(next,0.04,1.).radiance;
-        let secondary=view.view_proj*vec4(exit,1.);
-        let at=(secondary.xy/secondary.w*vec2(.5,-.5)+.5)*extent;
-        let rim=min(at,extent-at);
-        let resolve=smoothstep(0.,2.,min(rim.x,rim.y))*smoothstep(0.,.1,-next.y);
         var behind=hit.colour;
         if hit.confidence<1. {
-            var miss=screen;
-            if LIVE_BACKGROUND && jet>0. {
-                var observed=far*scale;
-                if resolve>0. {
-                    let source=clear_background(p,secondary,input.clip.xy,extent);
-                    observed=mix(observed,local_radiance(source,extent),resolve);
+            var miss=vec3(0.);
+            if jet==0. {
+                // A missed ray may have left the screen entirely. With
+                // no usable depth only the entry pixel passed depth.
+                let at=select(vec2i(input.clip.xy),hit.visible,hit.distance>0.);
+                miss=textureLoad(local_background,at,0).rgb;
+            } else {
+                if !LIVE_BACKGROUND || jet<1. {
+                    let displacement=view.view_proj*vec4(p+(incoming+v)*min(0.38,path),1.0);
+                    let projected=(displacement.xy/displacement.w * vec2(0.5,-0.5)+0.5)*extent;
+                    let offset=clamp(projected-input.clip.xy,vec2(-16.0),vec2(16.0));
+                    miss=local_radiance(input.clip.xy+offset,extent);
                 }
-                miss=mix(screen,observed,jet);
+                if LIVE_BACKGROUND {
+                    let secondary=view.view_proj*vec4(exit,1.);
+                    let at=(secondary.xy/secondary.w*vec2(.5,-.5)+.5)*extent;
+                    let rim=min(at,extent-at);
+                    let resolve=smoothstep(0.,2.,min(rim.x,rim.y))*smoothstep(0.,.1,-next.y);
+                    var observed=environment_reflection(next,0.04,1.).radiance*scale;
+                    if resolve>0. {
+                        let source=clear_background(p,secondary,input.clip.xy,extent);
+                        observed=mix(observed,local_radiance(source,extent),resolve);
+                    }
+                    miss=mix(miss,observed,jet);
+                }
             }
             behind=mix(miss,hit.colour,hit.confidence);
         }

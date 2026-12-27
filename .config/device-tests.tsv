@@ -1019,6 +1019,7 @@ water-scene::it	river_gpu::submitted_trade_depth_from_the_tidal_bank_matches_the
 water-scene::it	river_gpu::submitted_trade_depth_matches_the_live_river_query	workspace
 water-scene::it	river_gpu::unrelated_sampled_river_preserves_one_sample_surface_and_basin_shoreline	workspace
 water-scene::it	river_shade_gpu::wall_shadow_cuts_direct_sun_on_river_and_foam_while_keeping_sky_light	workspace
+water-scene::it	scene_gpu::a_drop_disturbs_the_liquid_without_refracting_the_foreground_rim	workspace
 water-scene::it	scene_gpu::optics_sun_edits_keep_the_submitted_camera_independent	workspace
 water-scene::it	scene_gpu::scene_ticks_and_declares_one_water_contribution	workspace
 water-scene::it	shafts_gpu::calm_water_stores_the_same_light_with_or_without_the_march	workspace

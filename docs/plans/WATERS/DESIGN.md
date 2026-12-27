@@ -300,7 +300,10 @@ model omits the full radiation history. The [OES Task 10.1 comparison](https://t
 gives an independent period and decay rate for small oscillations of a half-submerged sphere.
 
 `Compartment` and the slosh types hold water inside a vessel and pass it through openings. `liquid.rs` draws the skin the
-game gives it for jets, drops and tanks, and keeps no water of its own.
+game gives it for jets, drops and tanks, and keeps no water of its own. With scene paths enabled, a refracted ray
+through the free surface can disappear behind the vessel wall. At this edge it takes the last visible texel before
+the obstruction. This can stretch a hidden detail at the bottom. Without a depth copy the free surface samples
+the opaque scene at the entry pixel. Both routes use the moving normal for reflection.
 
 ### Interaction waves
 

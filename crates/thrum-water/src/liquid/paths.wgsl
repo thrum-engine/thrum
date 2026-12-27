@@ -1,6 +1,6 @@
 // Reverse-Z intersection with the first surface in the current camera.
 // Native and portable receivers use the same jittered projection and extent.
-struct LocalHit { colour: vec3f, distance: f32, confidence: f32 }
+struct LocalHit { colour: vec3f, distance: f32, confidence: f32, visible:vec2i }
 
 fn local_trace(p:vec3f, dir:vec3f, limit:f32, extent:vec2f) -> LocalHit {
     if !LIVE_BACKGROUND || limit<=0. {return LocalHit();}
@@ -48,7 +48,12 @@ fn local_trace(p:vec3f, dir:vec3f, limit:f32, extent:vec2f) -> LocalHit {
     let uv=at.xy/at.w*vec2(0.5,-0.5)+0.5;
     let edge=min(uv,vec2(1.)-uv)*extent;
     confidence=(1.-smoothstep(error,4.*error,behind))*smoothstep(0.,3.,min(edge.x,edge.y));
-    return LocalHit(value.rgb,b,confidence);
+    // The sample at a is still in front of the captured scene. At a
+    // silhouette b may belong to a dry wall on the near side of the
+    // water. One texel at a keeps the rim out of the refraction.
+    let clear=start+step*a;
+    let visible=(clear.xy/clear.w*vec2(.5,-.5)+.5)*extent;
+    return LocalHit(value.rgb,b,confidence,vec2i(clamp(visible,vec2(0.),extent-1.)));
 }
 
 // An object in front of the second interface (such as the nozzle)
