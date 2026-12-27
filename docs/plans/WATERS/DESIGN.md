@@ -60,8 +60,8 @@ its own tick stage (`encode_tick` in `lib.rs`), so it runs whether or not a view
 
 **Who owns each kind of state:**
 
-- The game owns bodies, forces, stages, gauges and the clock. Buoyancy, drag and boats are game code
-  (`tests/water/src/floating.rs`).
+- The game owns bodies, their integration, stages, gauges and the clock. Water supplies the pressure on moving faces
+  or a displacement curve for an upright hull. The game applies the load and returns the reaction to the water.
 - `Map` owns levels, currents and which water is connected.
 - `Water` owns the interaction waves and foam, each as two committed endpoints on the GPU.
 - Ambient waves, flow bands and falls are worked out from the time and the map. They keep no simulation state.
@@ -228,6 +228,19 @@ Floating things ask the GPU, because only the GPU holds the whole surface. The g
 water level. Buoyancy and stored energy come from the same curve, so a body does not gain energy by bobbing. The example's
 launch uses one shell for drawing and displacement (`tests/water/src/floating/section/shell.rs`), so its draught follows
 from its shape and load.
+
+For a moving or tilted shape, sum `WaterLoad::add_face` over outward triangles of a coarse shell. Each triangle takes
+a nearby `Surface` answer. Split large faces across changes in flow or wet support. Give all faces the same
+`BodyMotion` about one world centre. The water plane clips each triangle. Three pressure samples on each wet triangle
+integrate buoyancy and its moment exactly for that plane. Relative velocity includes rotation and the water's motion.
+The dynamic pressure approaches the [planing estimate](https://physicstoday.aip.org/quick-study/water-skipping-stones-and-spheres)
+near the surface and the normal momentum flux at depth. The blend by pressure head is approximate. It omits skin
+friction, added mass and the history of trapped air.
+
+Integrate the force and torque once. Pass the vertical reaction to `BodyPressure` and only the power lost to relative
+motion to foam. The wader (`tests/water/src/shore/stride/body.rs`) prescribes the motion and returns both loads.
+A flat hull with an existing displacement curve can keep the cheaper curve. Adding both estimates would count
+buoyancy twice.
 
 `Compartment` and the slosh types hold water inside a vessel and pass it through openings. `liquid.rs` draws the skin the
 game gives it for jets, drops and tanks, and keeps no water of its own.

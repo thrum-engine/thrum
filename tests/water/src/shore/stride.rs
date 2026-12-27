@@ -1,5 +1,6 @@
 //! Step spacing follows the path swept over the bed. The optical eye,
 //! including its pan, bob and height, never drives the contact calculation.
+mod body;
 use thrum_render::extract::SourceTick;
 use thrum_water::{
     foam::{Hull, Input},
@@ -116,6 +117,7 @@ pub(super) struct Wader {
 }
 
 struct Column {
+    slope: [f64; 2],
     depth: f64,
     velocity: [f64; 3],
 }
@@ -221,33 +223,25 @@ fn reaction(place: [f64; 2], velocity: DVec2, water: &Column) -> Option<(BodyPre
     if h <= 0.0 {
         return None;
     }
-    // Two limbs, trunk, neck and head. Total displacement at complete
-    // immersion is 76 litres. Drag uses frontal area and relative speed.
-    let leg = h.min(0.90);
-    let trunk = (h - 0.90).clamp(0.0, 0.61);
-    let head = (h - 1.51).clamp(0.0, 0.24);
-    let volume = 0.028 * leg + 0.073 * trunk + 0.026 * head;
-    let frontal = 0.24 * leg + 0.39 * trunk + 0.18 * head;
-    let relative = velocity - DVec2::new(water.velocity[0], water.velocity[2]);
     let heading = if velocity.length_squared() > 0.0 {
         velocity.normalize()
     } else {
         DVec2::X
     };
+    let load = body::load(heading, velocity, water);
     let body = BodyPressure {
         id: 2,
         place,
         heading: heading.to_angle(),
         footprint: [0.18, 0.22],
-        force: WATER_DENSITY * GRAVITY * volume,
+        force: load.force[1],
     };
-    let drag = 0.5 * WATER_DENSITY * frontal * relative.length().powi(3);
     let wake = Hull {
         place: place.map(|x| x as f32),
         forward: heading.as_vec2().to_array(),
         extent: [0.15, 0.21],
         velocity: velocity.as_vec2().to_array(),
-        drag_power: drag as f32,
+        drag_power: load.dissipation as f32,
     };
     Some((body, wake))
 }
@@ -279,6 +273,7 @@ fn water_at(
             0.0
         };
         return s.wet.then_some(Column {
+            slope: s.sample.slope,
             depth: s.sample.height - pressure - bed?,
             velocity: s.sample.velocity,
         });
@@ -289,6 +284,7 @@ fn water_at(
     let bed = row.bed?;
     let s = map.surface_on_row(field, p, seconds, row).ok()?;
     s.wet.then_some(Column {
+        slope: s.sample.slope,
         depth: s.sample.height - bed,
         velocity: s.sample.velocity,
     })
@@ -341,6 +337,7 @@ mod tests {
                 DVec2::X * speed,
                 &Column {
                     depth,
+                    slope: [0.; 2],
                     velocity: [current, 0.0, 0.0],
                 },
             )
@@ -353,7 +350,34 @@ mod tests {
         assert!(crossing.drag_power > 0.0 && against.drag_power > 8.0 * crossing.drag_power);
         assert!((waist.force - 2.0 * knee.force).abs() < 1e-8);
         assert!((deep.force / GRAVITY - 76.0).abs() < 2.0);
-        assert_eq!(deep.force, contact(3.0, 0.0, 0.0).unwrap().0.force);
+        // Summing opposing face pressures at different depths changes the
+        // last few bits. Check the net load against the displaced volume.
+        let full = GRAVITY * WATER_DENSITY * (0.90 * 0.028 + 0.61 * 0.073 + 0.24 * 0.026);
+        for h in [1.75, 1.8, 3.0, 8.0] {
+            let force = contact(h, 0., 0.).unwrap().0.force;
+            assert!((force - full).abs() < 1e-10);
+            assert!((force - deep.force).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn a_walker_feels_crossflow_and_the_vertical_water_speed() {
+        let moving = |velocity, slope| {
+            let column = Column {
+                depth: 0.66,
+                velocity,
+                slope,
+            };
+            reaction([3.5, 0.], DVec2::ZERO, &column).unwrap()
+        };
+        let (still, calm) = moving([0.; 3], [0.; 2]);
+        let (rising, up) = moving([0., 1.5, 0.], [0.; 2]);
+        let (cross, side) = moving([0., 0., 1.5], [0.; 2]);
+        let (sloped, _) = moving([0., 0., 1.5], [0., 0.9]);
+        assert_eq!(calm.drag_power, 0.);
+        assert!(rising.force > still.force && up.drag_power > 0.);
+        assert!(side.drag_power > 0. && (cross.force - still.force).abs() < 1e-9);
+        assert!(sloped.force.is_finite() && (sloped.force - still.force).abs() < 1e-9);
     }
 
     #[test]

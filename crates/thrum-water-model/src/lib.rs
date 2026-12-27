@@ -10,6 +10,7 @@ mod fall;
 mod fall_bank;
 mod flow;
 mod hollows;
+mod immersion;
 mod map;
 mod meter;
 mod pyramid;
@@ -36,6 +37,7 @@ pub use fall::{
 };
 pub use flow::{FlowBands, FlowBandsProfile, flow_frequency};
 pub use hollows::{HollowOptics, Hollows, HollowsProfile, NO_HOLLOW};
+pub use immersion::{BodyMotion, WaterLoad};
 pub use map::{
     BRINK, Body, BodyKind, Chart, End, Map, MapSample, Profile, Row, SpillPatch, Spillway, Stage,
 };
