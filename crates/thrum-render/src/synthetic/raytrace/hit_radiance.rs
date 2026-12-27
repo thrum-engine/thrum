@@ -135,6 +135,8 @@ pub(in crate::synthetic) struct HitRadianceState {
     pub(super) config: wgpu::Buffer,
     /// The lamps that light a hit, packed, and how many there are.
     pub(in crate::synthetic) lamps: ([[f32; 4]; HIT_LAMP_LANES], u32),
+    /// Surface weather for outdoor bounced hits: `[snow_cover, wet, melt, 0.0]`.
+    pub(in crate::synthetic) weather_surface: [f32; 4],
     sun_optical_depth: bool,
     provider: RayProvider,
     pub(super) group_handle: std::sync::Arc<std::sync::Mutex<Option<wgpu::BindGroup>>>,
@@ -192,6 +194,7 @@ impl HitRadianceState {
         let initial = RayHitConfig {
             view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
             flags: [1, 0, 0, 0],
+            weather_surface: [0.0; 4],
             lamps: [[0.0; 4]; HIT_LAMP_LANES],
         };
         queue.write_buffer(&config, 0, bytemuck::bytes_of(&initial));
@@ -201,6 +204,7 @@ impl HitRadianceState {
             entries,
             config,
             lamps: ([[0.0; 4]; HIT_LAMP_LANES], 0),
+            weather_surface: [0.0; 4],
             sun_optical_depth,
             provider,
             group_handle: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -232,6 +236,7 @@ pub(super) fn write_config(
     let config = RayHitConfig {
         view_proj,
         flags: [u32::from(state.trace_sun_shadow()), state.lamps.1, root, 0],
+        weather_surface: state.weather_surface,
         lamps: state.lamps.0,
     };
     queue.write_buffer(&state.config, 0, bytemuck::bytes_of(&config));
@@ -561,6 +566,7 @@ mod layout_tests {
             &[
                 ("view_proj", offset_of!(RayHitConfig, view_proj)),
                 ("flags", offset_of!(RayHitConfig, flags)),
+                ("weather_surface", offset_of!(RayHitConfig, weather_surface)),
                 ("lamps", offset_of!(RayHitConfig, lamps)),
             ],
         );
@@ -583,5 +589,24 @@ mod layout_tests {
         validator
             .validate(&parsed)
             .expect("validate traced reflection view WGSL");
+
+        // Also validate the compute-RT composition with weather_surface snow/wet bounce.
+        let compute_src = format!(
+            "{}\n{}\n{}",
+            env_lib,
+            HitRadianceProducts::shader_source_with_indirect(
+                RayProvider::Compute,
+                1,
+                false,
+                OPEN_SKY,
+            ),
+            "@compute @workgroup_size(1) fn main() { _ = ray_hit_radiance_raw(vec3(0.0), vec3(0.0, -1.0, 0.0), 10.0, true); }\n",
+        );
+        let parsed_compute = wgpu::naga::front::wgsl::parse_str(&compute_src)
+            .expect("parse compute hit_radiance WGSL");
+        validator.reset();
+        validator
+            .validate(&parsed_compute)
+            .expect("validate compute hit_radiance WGSL");
     }
 }

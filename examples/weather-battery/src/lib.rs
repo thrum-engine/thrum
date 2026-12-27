@@ -11,6 +11,11 @@
 //! - `6`: Snow (snowfall, pillowed accumulation, wind-aligned drifts, spindrift, shelter cutoff, sparkle)
 //! - `7`: Freeze & melt (lake shore-first parallax ice, rapids resisting, frozen puddles, warm thaw)
 //! - `8`: Continuous transitions across Clear -> Overcast -> Rain -> Thunderstorm -> Snow/Freeze -> Thaw/Mist -> Clear
+//! - `9`: Sun through moving clouds (cloud shadow transit across valley, lake & wet/dry materials)
+//! - `10`: Indoors under moving clouds (windowed cabin daylight, mullion patches & bounce modulation)
+//! - `11`: Nocturnal thunderstorm & lightning (pitch-dark night storm outdoors & flashing through cabin windows)
+//! - `12`: Golden-hour sunbreak after rain (low amber Sun under dark storm clouds onto wet surfaces & cabin)
+//! - `13`: Snow albedo bounce & winter light (low-sun cerulean shadows, ceiling bounce, and overcast flat-light)
 //!
 //! Views (`Battery::view`):
 //! - `0`: Holistic valley view (with subtle orbital drift when `animate` is true)
@@ -19,7 +24,9 @@
 
 pub mod rules;
 
-use rules::{Battery, Fire, FireLight, Lamp, LampBulb, ShedInterior, SteamWisp};
+use rules::{
+    Battery, CabinLamp, CabinLampBulb, Fire, FireLight, Lamp, LampBulb, ShedInterior, SteamWisp,
+};
 use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 
 /// Describe the weather battery with `WeatherDetail::High`.
@@ -95,7 +102,14 @@ fn valley(scene: &mut Scene<Battery>) {
         rules::drift_river_leaves,
         rules::blow_windsock,
     ));
-    scene.each_frame((sky, watch, glow_fires, glow_lamps, shade_shed_interior));
+    scene.each_frame((
+        sky,
+        watch,
+        glow_fires,
+        glow_lamps,
+        glow_cabin_lamp,
+        shade_shed_interior,
+    ));
 }
 
 /// Smoothly interpolate between `a` and `b` using a C1 smoothstep ramp over `[t0, t1]`.
@@ -135,6 +149,14 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
             0 => (22.0, 205.0, 0.14), // Partial freeze (shore frozen, deep & rapids open)
             1 => (25.0, 200.0, 0.12), // Deep freeze (thick parallax ice + light snow)
             _ => (32.0, 225.0, 0.16), // Warm spring thaw (glossy meltwater pools)
+        },
+        9 => (32.0, 215.0, 0.14), // Crisp broken-cumulus cloud-shadow transit
+        10 => (26.0, 210.0, 0.14), // Sun angled directly into cabin south/west picture windows
+        11 => (-18.0, 215.0, 0.28), // True pitch-dark nocturnal thunderstorm
+        12 => (17.5, 165.0, 0.14), // Low golden-hour SSE Sun slicing unobstructed under dark NW storm clouds
+        13 => match place.phase {
+            0 => (24.0, 212.0, 0.10), // Crisp winter Sun clearing southwest ridge for sunlit snow crests, blue shadows & cabin ceiling bounce
+            _ => (22.0, 210.0, 0.24), // Diffuse overcast winter flat-light
         },
         // Mode 8: Smooth 20-second transition cycle with C1-continuous Sun & haze ramps.
         _ => {
@@ -193,8 +215,8 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
     };
     match (place.mode, place.view) {
         // Holistic valley overview framing shed, yard, ramp, pier, lake, river mouth, cliffs, and woods.
-        (5, 0) => (
-            // Thunderstorm holistic: lower dramatic angle showing sky, valley, wet yard, and bolts over lake.
+        (5 | 11, 0) => (
+            // Thunderstorm (twilight & nocturnal) holistic: dramatic angle showing sky, valley, wet yard, and bolts over lake.
             [5.0 + sway * 1.4, 2.5, -13.5],
             [-1.5, 3.6, 22.0],
             64.0,
@@ -205,6 +227,24 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
             [6.5, -0.2, 27.0],
             60.0,
         ),
+        // --- Mode 9 (Sun Through Moving Clouds) ---
+        (9, 0) => ([8.5 + sway * 1.6, 5.4, -14.5], [-1.5, 1.1, 14.0], 62.0), // Valley & lake cloud-shadow sweep
+        (9, _) => ([4.2, 1.85, 0.6], [-4.2, 1.25, -5.0], 56.0), // Yard materials under sweeping cloud shadow
+
+        // --- Shared Windowed Cabin Wide Interior (Modes 10, 11, 12, 13) ---
+        (10, 0) | (11 | 12, 2..) | (13, 1) => ([2.45, 2.75, -22.75], [-0.8, 2.35, -18.5], 66.0),
+        // --- Mode 10 (Indoors Under Moving Clouds) Close-Up Material Probes & Bounce ---
+        (10, _) => ([-1.55, 2.55, -22.25], [2.4, 2.35, -19.8], 56.0),
+
+        // --- Mode 12 (Golden-Hour Sunbreak After Rain) ---
+        (12, 0) => ([11.5 + sway * 1.4, 4.2, 16.5], [-5.0, 2.2, -5.0], 62.0), // SE valley overlook framing sunlit wet yard/shed against dark NW thunderhead
+        (12, 1) => ([3.6, 1.75, -0.4], [-3.8, 1.15, -5.0], 56.0), // Wet puddles, steel, stone & golden backlit rain
+
+        // --- Modes 6 & 13 (Sunlit Snow Drifts, Blue Shadows & Micro-Sparkle) ---
+        (6, 2..) | (13, 0) => ([-1.5, 2.15, 2.5], [-12.5, 2.4, 13.0], 56.0),
+        // --- Mode 13 (Snow Albedo Bounce & Winter Light) ---
+        (13, 2..) => ([7.5, 3.8, -14.0], [-1.2, 0.8, 10.0], 58.0), // Overcast winter flat-light valley
+
         (_, 0) => ([7.5 + sway * 2.2, 3.8, -14.0], [-1.2, 0.8, 10.0], 58.0),
 
         // --- Mode 0 (Clear) POIs ---
@@ -226,11 +266,8 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
         // --- Mode 4 (Rain) POIs ---
         (4, 2..) => ([0.4, 2.85, -1.8], [-2.4, 0.25, 2.4], 60.0), // Elevated down across wet terrace puddles & entire 19 deg stone runoff ramp
 
-        // --- Mode 5 (Thunderstorm) POIs ---
-        (5, 1) => ([-0.8, 1.75, -2.0], [2.0, 9.0, 36.0], 66.0), // Wet reflective terrace/puddles & tall forked bolt clear of pole
-
-        // --- Mode 6 (Snow) POIs ---
-        (6, 2..) => ([-1.5, 2.15, 2.5], [-12.5, 2.4, 13.0], 56.0), // Sunlit snowdrifts on meadow, boulders & cliff face (clear of lamp)
+        // --- Modes 5 & 11 (Thunderstorm / Nocturnal Storm) Wet Yard & Bolt Close-Up ---
+        (5 | 11, 1) => ([-0.8, 1.75, -2.0], [2.0, 9.0, 36.0], 66.0),
 
         // --- Mode 7 (Freeze/Melt) POIs ---
         (7, 1) => ([0.8, 2.45, 15.2], [6.5, -0.35, 22.8], 56.0), // Oblique pier look-down onto cove ice sheet, fractures & open river mouth
@@ -264,8 +301,8 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
         return 1.0;
     }
     match place.mode {
-        0..=3 | 7 => 0.0,
-        4 | 5 => 1.0,
+        0..=3 | 7 | 9 | 10 | 12 | 13 => 0.0,
+        4 | 5 | 11 => 1.0,
         6 => {
             if place.phase != 2 && !(place.view == 2 && place.phase == 0) {
                 1.0
@@ -287,6 +324,17 @@ fn lamp_on_for(place: &Battery, elapsed: f32) -> f32 {
                 0.0
             }
         }
+    }
+}
+
+/// Deep-night photometric attenuation for outdoor streetlamps, porch lantern, and hearth fire
+/// when `sun < -10 deg`, keeping dusk (`Mode 3` at `-4 deg`) and twilight (`Mode 5` at `+6 deg`)
+/// 100% unchanged while preventing `-18 deg` night auto-exposure from blowing out the yard and shed.
+fn deep_night_scale(sun: f32, floor: f32) -> f32 {
+    if sun >= -10.0 {
+        1.0
+    } else {
+        smooth_lerp(1.0, floor, -sun, 10.0, 14.0)
     }
 }
 
@@ -365,7 +413,8 @@ fn glow_fires(
     mut models: Shown<'_, Model>,
 ) {
     let (sun, _, _) = lighting_for(&place, frame.seconds());
-    let hearth_boost = hearth_day_boost(sun, interior.0);
+    let night_fire = deep_night_scale(sun, 0.07);
+    let hearth_boost = hearth_day_boost(sun, interior.0) * night_fire;
     for (entity, fire) in &fires {
         let heat = fire.heat.f32();
         if heat <= 0.02 {
@@ -379,7 +428,7 @@ fn glow_fires(
         let boost = if fire_light.index == 0 {
             hearth_boost
         } else {
-            1.0
+            night_fire
         };
         lights.of(entity).strength(heat * boost);
         if heat > 0.02 {
@@ -413,20 +462,59 @@ fn glow_lamps(
     let elapsed = frame.seconds();
     let (sun, _, _) = lighting_for(&place, elapsed);
     let lamp_on = lamp_on_for(&place, elapsed);
+    let night_street = deep_night_scale(sun, 0.014);
+    let night_porch = deep_night_scale(sun, 0.05);
     let porch_boost = porch_day_boost(sun, interior.0);
     for (entity, lamp) in &lamps {
-        let boost = if lamp.is_porch { porch_boost } else { 1.0 };
-        lights.of(entity).strength(lamp_on * boost);
+        let (boost, night) = if lamp.is_porch {
+            (porch_boost, night_porch)
+        } else {
+            (1.0, night_street)
+        };
+        lights.of(entity).strength(lamp_on * boost * night);
         if lamp_on > 0.0 {
             lights.of(entity).flicker(0.025 * lamp_on);
         }
     }
+    let bulb_scale = 0.40 + 0.60 * night_street;
     let bulb_mat = if lamp_on <= 0.001 {
         Material::matte(Color::hex(0xd8_d2c6)).roughness(0.35)
     } else {
-        Material::glowing(Color::hex(0xff_c878)).glow(1.25 * lamp_on)
+        Material::glowing(Color::hex(0xff_c878)).glow(1.25 * lamp_on * bulb_scale)
     };
     for bulb in &bulbs {
         models.of(bulb).material(bulb_mat);
+    }
+}
+
+/// Toggle the windowed cabin's warm tungsten table lamp: off by day so pure natural window
+/// daylight & snow bounce read cleanly, and glowing warmly during Mode 11's nocturnal storm.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "frame parameters are lent by value"
+)]
+fn glow_cabin_lamp(
+    place: Res<'_, Battery>,
+    cabin_lamps: Query<'_, Entity, With<CabinLamp>>,
+    cabin_bulbs: Query<'_, Entity, With<CabinLampBulb>>,
+    mut lights: Shown<'_, Light3d>,
+    mut models: Shown<'_, Model>,
+) {
+    // Keep effective flux (~4 lm) below the dark-sky eye-adaptation cliff so exposure stays
+    // anchored at night darkness, giving a soft amber sideboard glow without drowning out lightning.
+    let cabin_on = if place.mode == 11 { 0.010 } else { 0.0 };
+    for entity in &cabin_lamps {
+        lights.of(entity).strength(cabin_on);
+        if cabin_on > 0.0 {
+            lights.of(entity).flicker(0.015);
+        }
+    }
+    let cabin_bulb_mat = if cabin_on <= 0.001 {
+        Material::matte(Color::hex(0xdf_d6c4)).roughness(0.7)
+    } else {
+        Material::glowing(Color::hex(0xff_c276)).glow(0.55)
+    };
+    for bulb in &cabin_bulbs {
+        models.of(bulb).material(cabin_bulb_mat);
     }
 }

@@ -269,6 +269,9 @@ if im > 0.004 || ie > 0.004 {
 }
 let wf = shadows.weather_flash.w;
 if wf > 0.001 {
+ let sky_lux = dot(environment_light.horizontal_irradiance.rgb, vec3(0.2126, 0.7152, 0.0722));
+ let day_share = smoothstep(2.0, 600.0, sky_lux);
+ let flash_key = mix(0.00042, 1.0, day_share);
  let tb = shadows.weather_flash.xz - input.world.xz; let bd = max(length(tb), 1.0); let bdir = tb / bd;
  let lf = normalize(vec3(bdir.x, clamp(shadows.weather_flash.y * 0.26 / bd, 0.12, 0.52), bdir.y));
  let nhf = max(dot(n, normalize(lf + v)), 0.0); let rf = reflect(-v, n);
@@ -283,7 +286,7 @@ if wf > 0.001 {
  let hc = min((pow(vz, mix(12.0, 26.0, liq)) * rd * 0.48 + pow(az, mix(5.0, 10.0, liq)) * col * 0.46
   + pow(nhf, mix(22.0, 62.0, liq)) * 0.85 * vs) * att, 1.85) + 0.025 * att;
  var fl = (vec3(0.36, 0.72, 1.28) * (hc * 2400.0) + vec3(0.68, 0.88, 1.22) * (cc * 2600.0))
-  * (wf * mix(0.45, 1.0, fresnel) * mix(0.22, 1.0, smoothstep(0.08, 0.42, wd)));
- fl *= 1.0 / (1.0 + dot(fl, vec3(0.2126, 0.7152, 0.0722)) / 1800.0);
+  * (wf * flash_key * mix(0.45, 1.0, fresnel) * mix(0.22, 1.0, smoothstep(0.08, 0.42, wd)));
+ fl *= 1.0 / (1.0 + dot(fl, vec3(0.2126, 0.7152, 0.0722)) / (1800.0 * flash_key));
  light += fl;
 }

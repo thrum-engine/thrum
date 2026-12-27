@@ -5,7 +5,8 @@ struct EyeStep {
     snap: f32,
     // Stops by which a sky drawn brighter than it is raises the reading.
     lifted: f32,
-    padding: f32,
+    // Non-zero while a transient flash (such as lightning) holds dark adaptation steady.
+    hold: f32,
 }
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> exposure: ExposureSample;
@@ -46,6 +47,9 @@ fn meter(@builtin(local_invocation_index) x: u32) {
 }
 
 fn settle() {
+    if eye.settled != 0.0 && step_.snap == 0.0 && step_.hold > 0.5 {
+        return;
+    }
     let total = f32(COLUMNS * ROWS);
     var before = 0.0;
     var sum = 0.0;

@@ -3,7 +3,10 @@
 use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 use weather_battery::{
     game, game_with_detail, game_with_look, look_for_preset,
-    rules::{Battery, FIRES, Fire, FireLight, ShedInterior, SteamWisp, WindSock, height},
+    rules::{
+        Battery, CabinLamp, CabinLampBulb, FIRES, Fire, FireLight, ShedInterior, SteamWisp,
+        WindSock, height,
+    },
 };
 
 #[test]
@@ -471,5 +474,369 @@ fn shed_interior_linings_stay_sheltered_under_roof_across_presets() -> Result {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn windowed_cabin_interior_is_sheltered_and_spawns_table_lamp() -> Result {
+    let mut indoor = game().test_in(Battery {
+        mode: 10,
+        view: 0,
+        phase: 0,
+        animate: false,
+        ..Battery::default()
+    })?;
+    indoor.step_for(seconds(0.25))?;
+    let (lamps, bulbs) = indoor.run(
+        |lamps: Query<'_, &Transform3d, With<CabinLamp>>,
+         bulbs: Query<'_, &Transform3d, With<CabinLampBulb>>| {
+            (
+                lamps.iter().map(|t| t.position).collect::<Vec<_>>(),
+                bulbs.iter().map(|t| t.position).collect::<Vec<_>>(),
+            )
+        },
+    )?;
+    let level = indoor.level3d();
+
+    // Key points inside the enclosed windowed weather cabin must stay sheltered from open sky.
+    for (label, pos) in [
+        ("cabin center floor", vec3(num(0.2), num(1.6), num(-20.75))),
+        ("oak worktable", vec3(num(0.15), num(2.35), num(-19.65))),
+        ("cabin camera eye", vec3(num(2.45), num(2.75), num(-22.75))),
+        ("sideboard lamp", vec3(num(2.42), num(2.68), num(-21.55))),
+    ] {
+        assert!(
+            !level.open_sky(pos),
+            "{label} at {pos:?} must be sheltered beneath the cabin roof"
+        );
+    }
+
+    // Points just outside the south and west windows remain open to the sky.
+    for (label, pos) in [
+        ("outside south window", vec3(num(0.2), num(2.5), num(-15.0))),
+        ("outside west window", vec3(num(-5.5), num(2.5), num(-20.6))),
+    ] {
+        assert!(
+            level.open_sky(pos),
+            "{label} at {pos:?} must remain open to sky"
+        );
+    }
+
+    assert_eq!(lamps.len(), 1, "cabin should spawn one warm table lamp");
+    assert_eq!(bulbs.len(), 1, "cabin should spawn one lamp shade mesh");
+    assert!(
+        !level.open_sky(lamps[0]) && !level.open_sky(bulbs[0]),
+        "cabin lamp and shade must both sit sheltered indoors"
+    );
+
+    // Base Modes 0-8 must stay isolated from the Phase 2 cabin (open sky at cabin site, no CabinLamp).
+    let mut fog = game().test_in(Battery {
+        mode: 3,
+        view: 2,
+        phase: 1,
+        animate: false,
+        ..Battery::default()
+    })?;
+    fog.step_for(seconds(0.25))?;
+    let base_cabin_lamps =
+        fog.run(|lamps: Query<'_, Entity, With<CabinLamp>>| lamps.iter().count())?;
+    assert_eq!(
+        base_cabin_lamps, 0,
+        "Modes 0-8 must not spawn the Phase 2 cabin lamp"
+    );
+    Ok(())
+}
+
+#[test]
+fn modes_9_and_10_modulate_cloud_cover_across_transit_and_overcast() -> Result {
+    for (mode, phase, expected_wet) in [(9, 0, num(0.35)), (9, 1, num(0.78)), (10, 0, Num::ZERO)] {
+        let mut transit = game().test_in(Battery {
+            mode,
+            view: 0,
+            phase,
+            animate: true,
+            ..Battery::default()
+        })?;
+        transit.step_for(seconds(0.5))?;
+        let start = transit.resource::<Weather>()?;
+        assert!(
+            start.cover_now() >= num(0.35) && start.cover_now() <= num(0.55),
+            "mode {mode} phase {phase} should open in broken sunbreak clouds, got {:?}",
+            start.cover_now()
+        );
+        assert!(
+            (start.wetness_now() - expected_wet).abs() < num(0.06),
+            "mode {mode} phase {phase} wetness should match preset ({expected_wet:?}), got {:?}",
+            start.wetness_now()
+        );
+
+        transit.step_for(seconds(3.3))?; // 3.8 s: peak passing cloud shadow bank
+        let shadowed = transit.resource::<Weather>()?;
+        assert!(
+            shadowed.cover_now() > num(0.75),
+            "mode {mode} phase {phase} should deepen into dense passing cloud shadow, got {:?}",
+            shadowed.cover_now()
+        );
+
+        transit.step_for(seconds(2.4))?; // 6.2 s: sunbreak recovery
+        let recovered = transit.resource::<Weather>()?;
+        assert!(
+            recovered.cover_now() < num(0.55),
+            "mode {mode} phase {phase} should recover back into broken sunbreak, got {:?}",
+            recovered.cover_now()
+        );
+    }
+
+    // Mode 10 phase 1 holds steady overcast indoors for direct comparison against moving clouds.
+    let mut overcast = game().test_in(Battery {
+        mode: 10,
+        view: 0,
+        phase: 1,
+        animate: false,
+        ..Battery::default()
+    })?;
+    overcast.step_for(seconds(0.5))?;
+    assert!(
+        overcast.resource::<Weather>()?.cover_now() >= num(0.90),
+        "mode 10 phase 1 should hold closed overcast cover"
+    );
+    Ok(())
+}
+
+#[test]
+fn mode_11_nocturnal_thunderstorm_fires_outdoor_and_window_framed_bolts() -> Result {
+    // Outdoor view 0: pitch-dark pre-strike baseline followed by deterministic bolts over lake.
+    let mut outdoor = game().test_in(Battery {
+        mode: 11,
+        view: 0,
+        phase: 0,
+        animate: false,
+        ..Battery::default()
+    })?;
+    outdoor.step_for(seconds(0.40))?;
+    let pre = outdoor.resource::<Weather>()?;
+    assert!(
+        pre.rain_now() >= 30 && pre.wetness_now() >= num(0.90) && pre.fog_now() > num(0.10),
+        "mode 11 should run heavy rain, soaked surfaces, and mist: rain={:?} wet={:?} fog={:?}",
+        pre.rain_now(),
+        pre.wetness_now(),
+        pre.fog_now()
+    );
+    assert!(
+        pre.lightning_now().is_none(),
+        "mode 11 must stay dark at 0.40 s before the first scripted strike"
+    );
+
+    outdoor.step_for(seconds(0.38))?; // 0.78 s (just after 0.75 s strike)
+    let first = outdoor
+        .resource::<Weather>()?
+        .lightning_now()
+        .expect("outdoor bolt 1 should fire at 0.75 s");
+    assert!(first.is_ground, "nocturnal bolt 1 must be cloud-to-ground");
+
+    outdoor.step_for(seconds(1.15))?; // 1.93 s (just after 1.90 s strike)
+    assert!(
+        outdoor.resource::<Weather>()?.lightning_now().is_some(),
+        "outdoor bolt 2 should fire at 1.90 s"
+    );
+
+    outdoor.step_for(seconds(0.95))?; // 2.88 s (just after 2.85 s strike)
+    assert!(
+        outdoor.resource::<Weather>()?.lightning_now().is_some(),
+        "outdoor bolt 3 should fire at 2.85 s"
+    );
+
+    // Indoor view 2: bolts must project through the left pane of the south picture window
+    // (`x in [0.80, 2.00]` at `z = -18.0`) from cabin eye `[2.45, 2.75, -22.75]`.
+    let mut indoor = game().test_in(Battery {
+        mode: 11,
+        view: 2,
+        phase: 0,
+        animate: false,
+        ..Battery::default()
+    })?;
+    indoor.step_for(seconds(0.60))?;
+    assert!(
+        indoor.resource::<Weather>()?.lightning_now().is_none(),
+        "mode 11 indoor view must stay dark before the 0.85 s bolt"
+    );
+
+    let window_x = |strike: Vec3| -> f32 {
+        let eye_x = 2.45_f32;
+        let eye_z = -22.75_f32;
+        let t = (-18.0 - eye_z) / (strike.z.f32() - eye_z);
+        eye_x + t * (strike.x.f32() - eye_x)
+    };
+
+    indoor.step_for(seconds(0.28))?; // 0.88 s (just after 0.85 s strike)
+    let indoor_1 = indoor
+        .resource::<Weather>()?
+        .lightning_now()
+        .expect("indoor bolt 1 should fire at 0.85 s");
+    let wx1 = window_x(indoor_1.position);
+    assert!(
+        indoor_1.is_ground && (0.95..=1.85).contains(&wx1),
+        "indoor bolt 1 at {:?} must frame inside south window left pane [0.95, 1.85], got x={wx1:.2}",
+        indoor_1.position
+    );
+
+    indoor.step_for(seconds(1.20))?; // 2.08 s (just after 2.05 s strike)
+    let indoor_2 = indoor
+        .resource::<Weather>()?
+        .lightning_now()
+        .expect("indoor bolt 2 should fire at 2.05 s");
+    let wx2 = window_x(indoor_2.position);
+    assert!(
+        indoor_2.is_ground && (0.95..=1.85).contains(&wx2),
+        "indoor bolt 2 at {:?} must frame inside south window left pane [0.95, 1.85], got x={wx2:.2}",
+        indoor_2.position
+    );
+    Ok(())
+}
+
+#[test]
+fn mode_12_golden_sunbreak_sets_rain_wetness_and_clears_southwest_ridge() -> Result {
+    let mut sunbreak = game().test_in(Battery {
+        mode: 12,
+        view: 0,
+        phase: 0,
+        animate: false,
+        ..Battery::default()
+    })?;
+    sunbreak.step_for(seconds(0.5))?;
+    let w = sunbreak.resource::<Weather>()?;
+    assert!(
+        w.rain_now() >= 4 && w.rain_now() <= 10,
+        "mode 12 should have active light-to-moderate sunshower rain, got {:?}",
+        w.rain_now()
+    );
+    assert!(
+        w.wetness_now() >= num(0.90),
+        "mode 12 must keep rain-drenched wet surfaces, got {:?}",
+        w.wetness_now()
+    );
+    assert!(
+        w.cover_now() >= num(0.42) && w.cover_now() <= num(0.75),
+        "mode 12 should keep broken storm cloud cover for a sunbreak, got {:?}",
+        w.cover_now()
+    );
+    assert!(
+        w.fog_now() == 0,
+        "mode 12 should keep rain-washed clear air without bleached volumetric fog glare, got {:?}",
+        w.fog_now()
+    );
+    let storm_cell = w
+        .thunderhead()
+        .expect("mode 12 should place a departing thunderhead in the upper sky");
+    assert!(
+        storm_cell.position.length() > num(2600.0),
+        "departing storm cell at {:?} must stay outside its local rain radius from the valley",
+        storm_cell.position
+    );
+
+    // Regression guard: Mode 12's low golden sunbreak ray (16.5 deg elev, 165 deg bearing SSE)
+    // must clear the south-southeast valley ridge for both the wet yard terrace and the cabin floor.
+    let bearing = 165.0_f32.to_radians();
+    let (ux, uz) = (bearing.sin(), -bearing.cos());
+    for (label, ox, oy, oz) in [
+        ("yard terrace", -1.5_f32, 0.9_f32, -4.5_f32),
+        ("windowed cabin", 0.2_f32, 2.2_f32, -19.6_f32),
+    ] {
+        let mut max_elev_deg = -90.0_f32;
+        for step in 3..=200 {
+            let d = step as f32;
+            let x = ox + ux * d;
+            let z = oz + uz * d;
+            if x.abs() > 127.0 || z.abs() > 127.0 {
+                break;
+            }
+            let h = height(num(x), num(z)).f32();
+            max_elev_deg = max_elev_deg.max((h - oy).atan2(d).to_degrees());
+        }
+        assert!(
+            max_elev_deg < 16.0,
+            "{label} ridge along 165 deg must stay below Mode 12's 16.5 deg sunbreak, got {max_elev_deg:.2} deg"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mode_13_snow_albedo_sets_snow_cover_and_sub_zero_temperature() -> Result {
+    // Phase 0: sunlit winter snowpack (open sky, deep snow, sub-zero temperature, frozen lake).
+    let mut sunlit = game().test_in(Battery {
+        mode: 13,
+        view: 0,
+        phase: 0,
+        animate: false,
+        ..Battery::default()
+    })?;
+    sunlit.step_for(seconds(0.5))?;
+    let w0 = sunlit.resource::<Weather>()?;
+    assert!(
+        w0.temperature_now() < Num::ZERO
+            && w0.snow_cover_now() >= num(0.90)
+            && w0.ice_now() >= num(0.60)
+            && w0.cover_now() < num(0.25)
+            && w0.snow_now() == 0,
+        "mode 13 phase 0 should be clear sub-zero snowpack: temp={:?} snow_cover={:?} ice={:?} cover={:?} snow={:?}",
+        w0.temperature_now(),
+        w0.snow_cover_now(),
+        w0.ice_now(),
+        w0.cover_now(),
+        w0.snow_now()
+    );
+
+    // Regression guard: Mode 13 phase 0's winter Sun (24.0 deg elev, 212 deg bearing) must clear
+    // the southwest valley ridge so direct winter sunlight illuminates the snowy ground outside
+    // both cabin windows (driving ceiling bounce) and the outdoor snowdrift hillside.
+    let bearing = 212.0_f32.to_radians();
+    let (ux, uz) = (bearing.sin(), -bearing.cos());
+    for (label, ox, oz) in [
+        ("outside cabin south window snow", -1.0_f32, -12.0_f32),
+        ("outside cabin west window snow", -8.0_f32, -19.5_f32),
+        ("outdoor snowdrift hillside", -10.0_f32, 10.0_f32),
+    ] {
+        let oy = height(num(ox), num(oz)).f32() + 0.1;
+        let mut max_elev_deg = -90.0_f32;
+        for step in 3..=200 {
+            let d = step as f32;
+            let x = ox + ux * d;
+            let z = oz + uz * d;
+            if x.abs() > 127.0 || z.abs() > 127.0 {
+                break;
+            }
+            let h = height(num(x), num(z)).f32();
+            max_elev_deg = max_elev_deg.max((h - oy).atan2(d).to_degrees());
+        }
+        assert!(
+            max_elev_deg < 23.0,
+            "{label} ridge along 212 deg must stay below Mode 13's 24.0 deg winter sun, got {max_elev_deg:.2} deg"
+        );
+    }
+
+    // Phase 1: overcast winter flat-light whiteout (closed sky, light snowfall, sub-zero snowpack).
+    let mut flat = game().test_in(Battery {
+        mode: 13,
+        view: 2,
+        phase: 1,
+        animate: false,
+        ..Battery::default()
+    })?;
+    flat.step_for(seconds(0.5))?;
+    let w1 = flat.resource::<Weather>()?;
+    assert!(
+        w1.temperature_now() < Num::ZERO
+            && w1.snow_cover_now() >= num(0.90)
+            && w1.ice_now() >= num(0.65)
+            && w1.cover_now() >= num(0.90)
+            && w1.snow_now() > Num::ZERO,
+        "mode 13 phase 1 should be overcast sub-zero snow whiteout: temp={:?} snow_cover={:?} ice={:?} cover={:?} snow={:?}",
+        w1.temperature_now(),
+        w1.snow_cover_now(),
+        w1.ice_now(),
+        w1.cover_now(),
+        w1.snow_now()
+    );
     Ok(())
 }

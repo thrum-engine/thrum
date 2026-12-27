@@ -37,7 +37,11 @@ fn seen_light(eye: Eye) -> f32 {
     if eye.settled == 0.0 { return eye.ground_lux; }
     let brighter = clamp(eye.seen - log2(max(eye.ground_lux, 1e-6)), -6.0, 12.0);
     let apart = select(brighter, max(brighter - eye.lifted * (1.0 - eye.covered), 0.0), brighter > 0.0);
-    return eye.ground_lux * exp2(mix(followed(apart), followed_under_deck(apart), eye.covered)
+    // An overcast cloud deck outshines the ground only in daylight; at night the clouds are dark,
+    // so bright night lanterns (`apart > 0`) should follow `followed(apart)` cleanly rather than
+    // being ignored by the daytime deck's +4..+7-stop deadzone.
+    let deck = eye.covered * select(1.0, smoothstep(0.5, 8.0, eye.ground_lux), apart > 0.0);
+    return eye.ground_lux * exp2(mix(followed(apart), followed_under_deck(apart), deck)
         - night_sight(eye.ground_lux, apart));
 }
 // An eye that is used to the night sees more by one lamp than by that light at dusk, so it goes this many
@@ -46,19 +50,26 @@ fn night_sight(ground_lux: f32, apart: f32) -> f32 {
     return 1.5 * smoothstep(1.0, 4.0, apart) * (1.0 - smoothstep(2.0, 32.0, ground_lux));
 }
 fn followed(apart: f32) -> f32 {
-    return apart * smoothstep(1.0, 3.0, abs(apart));
+    if apart < 0.0 {
+        // Keep dark-room adaptation slope strictly below 1 so losing a floor sunbeam to a
+        // passing cloud lets indoor walls breathe subtly dimmer instead of over-lifting brighter,
+        // while lifting naturally lit plaster interiors closer to real daylight photography.
+        let excess = max(-apart - 0.70, 0.0);
+        return -0.90 * excess * excess / (excess + 0.30);
+    }
+    return apart * smoothstep(1.0, 3.0, apart);
 }
 // A deck outshines the ground it lights by 2.5 stops in every view of it. A picture of such a day shows
 // the ground as softly lit as it is and the deck nearly white, so the eye goes only far enough to keep
 // the deck's shape. What outshines the deck itself is a lamp, and the eye follows that whole.
 // Looking out from under a roof reverses the imbalance: chasing a dark interior several stops down
-// clips the overcast deck and wet exterior puddles to solid white, so negative adaptation compresses
-// smoothly toward a bounded indoor lift.
+// clips the overcast deck and wet exterior puddles to solid white, so negative adaptation follows the
+// C1 indoor curve unclipped up to the knee and then compresses smoothly toward a bounded lift.
 fn followed_under_deck(apart: f32) -> f32 {
     if apart <= 0.0 {
         let lift = -followed(apart);
-        let knee = 0.80;
-        let cap = 1.80;
+        let knee = 1.65;
+        let cap = 2.25;
         if lift <= knee { return -lift; }
         let headroom = cap - knee;
         let excess = lift - knee;

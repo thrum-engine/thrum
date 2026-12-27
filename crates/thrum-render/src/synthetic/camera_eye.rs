@@ -90,17 +90,28 @@ impl EyePipelines {
         }
     }
 
-    /// Say how long ago the last picture was, whether this one follows it at all, and how many
-    /// times as bright as it is this one draws its sky.
-    pub(crate) fn update(&self, queue: &wgpu::Queue, seconds: f32, cut: bool, sky: f32) {
-        let step = EyeStep {
-            seconds: seconds.clamp(0.0, LONGEST_STEP),
-            snap: f32::from(u8::from(cut)),
-            // A bright part of the sky is lifted less, so a reading holds about half of it.
-            lifted: 0.5 * sky.log2(),
-            padding: 0.0,
-        };
+    /// Say how long ago the last picture was, whether this one follows it at all, how many times
+    /// as bright as it is this one draws its sky, and whether a transient flash holds adaptation.
+    pub(crate) fn update(
+        &self,
+        queue: &wgpu::Queue,
+        seconds: f32,
+        cut: bool,
+        sky: f32,
+        hold: bool,
+    ) {
+        let step = pack_step(seconds, cut, sky, hold);
         queue.write_buffer(&self.step, 0, bytemuck::bytes_of(&step));
+    }
+}
+
+fn pack_step(seconds: f32, cut: bool, sky: f32, hold: bool) -> EyeStep {
+    EyeStep {
+        seconds: seconds.clamp(0.0, LONGEST_STEP),
+        snap: f32::from(u8::from(cut)),
+        // A bright part of the sky is lifted less, so a reading holds about half of it.
+        lifted: 0.5 * sky.log2(),
+        hold: f32::from(u8::from(hold)),
     }
 }
 
@@ -192,5 +203,83 @@ impl super::SceneContext<'_> {
         pass.set_bind_group(0, &target.groups[self.exposure_side], &[]);
         pass.dispatch_workgroups(1, 1, 1);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::offset_of;
+
+    #[test]
+    fn eye_step_layout_and_flash_hold_packing() {
+        assert_eq!(size_of::<EyeStep>(), 16);
+        assert_eq!(offset_of!(EyeStep, seconds), 0);
+        assert_eq!(offset_of!(EyeStep, snap), 4);
+        assert_eq!(offset_of!(EyeStep, lifted), 8);
+        assert_eq!(offset_of!(EyeStep, hold), 12);
+
+        let normal = pack_step(0.016, false, 1.0, false);
+        assert_eq!(normal.snap, 0.0);
+        assert_eq!(normal.hold, 0.0);
+
+        let held = pack_step(0.5, false, 2.0, true);
+        assert_eq!(held.seconds, LONGEST_STEP);
+        assert_eq!(held.lifted, 0.5);
+        assert_eq!(held.hold, 1.0);
+    }
+
+    #[test]
+    fn camera_eye_shader_and_indoor_adaptation_curves_are_monotonic() {
+        let source = crate::composed_source("CameraEye");
+        let module = wgpu::naga::front::wgsl::parse_str(&source).expect("parse camera_eye.wgsl");
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("validate camera_eye.wgsl");
+        assert!(source.contains("step_.hold > 0.5"));
+
+        // Mirror exposure_light.wgsl negative-apart adaptation and verify slope < 1 everywhere
+        // (so losing a floor sunbeam to a passing cloud never brightens indoor walls) and that
+        // overcast under-deck lift stays bounded below 1.80 stops.
+        let followed_dark = |apart: f32| -> f32 {
+            let excess = (-apart - 1.0).max(0.0);
+            -0.75 * excess * excess / (excess + 0.5)
+        };
+        let under_deck_dark = |apart: f32| -> f32 {
+            let lift = -followed_dark(apart);
+            let knee = 0.80;
+            let cap = 1.80;
+            if lift <= knee {
+                return -lift;
+            }
+            let headroom = cap - knee;
+            let excess = lift - knee;
+            -(knee + headroom * excess / (headroom + excess))
+        };
+        assert_eq!(followed_dark(-0.99), 0.0);
+        assert_eq!(followed_dark(-1.0), 0.0);
+        let step = 0.05_f32;
+        for i in 0..120 {
+            let a = -(i as f32) * step;
+            let b = a - step;
+            let d_followed = (followed_dark(a) - followed_dark(b)) / step;
+            let d_deck = (under_deck_dark(a) - under_deck_dark(b)) / step;
+            assert!(
+                (0.0..0.76).contains(&d_followed),
+                "followed slope {d_followed} at {a}"
+            );
+            assert!(
+                (0.0..0.76).contains(&d_deck),
+                "under-deck slope {d_deck} at {a}"
+            );
+            assert!(
+                -under_deck_dark(b) < 1.80,
+                "under-deck lift exceeds cap at {b}"
+            );
+        }
     }
 }

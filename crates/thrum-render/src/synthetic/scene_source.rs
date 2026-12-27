@@ -196,14 +196,13 @@ fn rained(source: &str) -> String {
     }
     wetted.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
     wetted.push_str(wgsl!("synthetic/forward/rain.wgsl"));
-    wetted.push_str(wgsl!("synthetic/forward/weather_light.wgsl"));
     wetted
 }
 
 /// Add weather lighting (snow subsurface wrap, snow sparkles, HDR lightning flash) onto `sun`
-/// after `compose_translucent` so both opaque and thin-translucent forward shaders match cleanly,
-/// caching `sun_irradiance(input.world_position)` once so snow shading reuses it with zero extra
-/// atmosphere LUT reads.
+/// after `traced` and `compose_translucent` so opaque, thin-translucent, and terrain shaders share
+/// identical cloud-shadow gating and hardware ray-traced lightning visibility (with portable
+/// fallback), while caching `sun_irradiance(input.world_position)` once.
 fn rained_light(source: &str) -> String {
     let mut out = source.to_owned();
     for (from, to) in [
@@ -228,6 +227,104 @@ fn rained_light(source: &str) -> String {
         );
         out = parts.join(to);
     }
+    let local_cloud = if out.contains("fn cloud_factor(") {
+        "fn weather_local_cloud(at: vec3<f32>) -> f32 { return cloud_factor(at); }\n"
+    } else {
+        "fn weather_local_cloud(at: vec3<f32>) -> f32 { return 1.0; }\n"
+    };
+    let flash_rays = if out.contains("fn shadow_ray_blocked(") {
+        "fn weather_flash_hash(at: vec3<f32>) -> vec2<f32> {
+    let a = fract(sin(dot(at, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+    let b = fract(sin(dot(at, vec3(269.5, 183.3, 246.1))) * 43758.5453);
+    return vec2(a, b);
+}
+fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32, sky_fill: f32) -> f32 {
+    let origin = shadow_ray_origin(at, facing);
+    let max_d = clamp(dist, 0.1, 220.0);
+    // Wide-open outdoor terrain/water needs only 1 crisp ray toward the bolt (cutting outdoor
+    // flash-frame RT rays in half), while sheltered/indoor surfaces trace 4 jittered taps across
+    // the vertical plasma column (~3.5 deg span) for soft penumbra across window mullions.
+    if sky_fill > 0.70 {
+        return select(1.0, 0.0, shadow_ray_blocked(origin, l_flash, max_d));
+    }
+    let h = weather_flash_hash(at);
+    let side = normalize(cross(l_flash, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+    let up_c = cross(side, l_flash);
+    var lit = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+        let u = (f32(k) + h.x) * 0.25 - 0.5;
+        let v = (fract(h.y + f32(k) * 0.61803399) - 0.5);
+        let tap_dir = normalize(l_flash + up_c * (u * 0.068) + side * (v * 0.044));
+        lit += select(1.0, 0.0, shadow_ray_blocked(origin, tap_dir, max_d));
+    }
+    return lit * 0.25;
+}
+fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) -> f32 {
+    let origin = shadow_ray_origin(at, facing);
+    let h = weather_flash_hash(at);
+    let up_ref = select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(facing.y) > 0.9);
+    let tangent = normalize(cross(facing, up_ref));
+    let bitangent = cross(facing, tangent);
+    let bolt_horiz = vec3(l_flash.x, 0.0, l_flash.z);
+    let bolt_len = length(bolt_horiz);
+    let bolt_az = select(vec3(0.0, 0.0, 1.0), bolt_horiz / max(bolt_len, 1e-4), bolt_len > 1e-4);
+    let sky_bias = normalize(vec3(0.0, 0.72, 0.0) + bolt_az * 0.48);
+    let phi_off = h.x * 6.2831853;
+    if facing.y < -0.25 {
+        // 3 rotated downward-then-sky rays wash the ceiling softly from lit floor & windows
+        // with zero fixed-angle stencil stripes and zero persistent probe ghosting.
+        var bounce_open = 0.0;
+        for (var i = 0u; i < 3u; i++) {
+            let u = (f32(i) + h.y) / 3.0;
+            let phi = f32(i) * 2.0943951 + phi_off;
+            let cos_t = mix(0.24, 0.68, u);
+            let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+            let dir = normalize((cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t);
+            let hit = closest_shadow_hit(origin, dir, 24.0);
+            if hit.kind == RAY_QUERY_INTERSECTION_NONE {
+                bounce_open += 1.0;
+            } else {
+                let bounce_at = origin + dir * max(hit.t - 0.06, hit.t * 0.5);
+                let jitter_sky = normalize(
+                    sky_bias + vec3((fract(h.x + f32(i) * 0.37) - 0.5) * 0.55, 0.15, (fract(h.y + f32(i) * 0.53) - 0.5) * 0.55)
+                );
+                bounce_open += select(0.65, 0.0, shadow_ray_blocked(bounce_at, jitter_sky, 28.0));
+            }
+        }
+        return bounce_open / 3.0;
+    }
+    // 4 per-pixel rotated Fibonacci hemisphere rays: silky-smooth window-aperture storm fill
+    // on walls and floors with low flash-frame RT cost and zero cost on non-flash frames.
+    var open = 0.0;
+    let bias_w = clamp(dot(facing, sky_bias), 0.0, 1.0) * 0.24;
+    for (var i = 0u; i < 4u; i++) {
+        let u = (f32(i) + h.y) * 0.25;
+        let phi = f32(i) * 2.3999632 + phi_off;
+        let cos_t = mix(0.24, 0.88, u);
+        let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+        var dir = (cos(phi) * tangent + sin(phi) * bitangent) * sin_t + facing * cos_t;
+        dir = normalize(mix(dir, sky_bias, bias_w) + vec3(0.0, 0.20 * (1.0 - abs(facing.y)), 0.0));
+        if dot(dir, facing) < 0.16 {
+            dir = normalize(dir + facing * (0.20 - dot(dir, facing)));
+        }
+        open += select(1.0, 0.0, shadow_ray_blocked(origin, dir, 24.0));
+    }
+    return open * 0.25;
+}
+"
+    } else {
+        "fn weather_flash_vis(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>, dist: f32, sky_fill: f32) -> f32 {
+    return mix(0.08, 1.0, rain_reach_ex(at, facing, false).open);
+}
+fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) -> f32 {
+    return rain_reach_ex(at, facing, false).open;
+}
+"
+    };
+    out.push('\n');
+    out.push_str(local_cloud);
+    out.push_str(flash_rays);
+    out.push_str(wgsl!("synthetic/forward/weather_light.wgsl"));
     out
 }
 
@@ -828,6 +925,25 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
         source
     };
     let source = if variant.rain {
+        // When hardware traced lamp shadows already bind `scene_structure` at group 1 binding 15
+        // (the default `Look::standard()` path on RT hardware even when Sun shadows use maps or
+        // the Sun is below the horizon), expose `shadows.wgsl` so lightning shafts and storm-sky
+        // aperture fill use hardware ray queries instead of falling back to the rain heightmap.
+        let source = if variant.lamps == Some(LampShadowMethod::Traced)
+            && !source.contains("fn shadow_ray_blocked(")
+        {
+            let enable = if source.starts_with("enable wgpu_ray_query;") {
+                ""
+            } else {
+                "enable wgpu_ray_query;\n"
+            };
+            format!(
+                "{enable}{source}\n{}",
+                wgsl!("synthetic/raytrace/shadows.wgsl")
+            )
+        } else {
+            source
+        };
         rained_light(&source)
     } else {
         source
@@ -1338,6 +1454,126 @@ mod ambient_occlusion_selection {
                 )
                 .validate(&late_module)
                 .unwrap_or_else(|err| panic!("late validation failed for {label}: {err:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn rained_light_composes_cloud_gate_and_traced_or_fallback_flash_helpers() {
+        for (cloud_label, cloud) in [
+            ("absent", CloudVariant::Absent),
+            ("gpu", CloudVariant::Gpu),
+            ("gpu_ground", CloudVariant::GpuGround),
+        ] {
+            for (shadows, sun, lamps, soft_sun) in [
+                (SunShadows::Disabled, SunShadowMethod::Maps, None, false),
+                (SunShadows::Enabled, SunShadowMethod::Maps, None, false),
+                (
+                    SunShadows::Enabled,
+                    SunShadowMethod::Maps,
+                    Some(LampShadowMethod::Traced),
+                    false,
+                ),
+                (SunShadows::Enabled, SunShadowMethod::Traced, None, false),
+                (SunShadows::Enabled, SunShadowMethod::Traced, None, true),
+            ] {
+                for (probes, translucent, laid) in [
+                    (false, false, false),
+                    (true, true, false),
+                    (true, false, true),
+                ] {
+                    let has_cloud = cloud.present();
+                    let has_traced = (shadows == SunShadows::Enabled
+                        && sun == SunShadowMethod::Traced)
+                        || lamps == Some(LampShadowMethod::Traced);
+                    let source = main_source(SceneVariant {
+                        lighting: Lighting::OverlayAndHaze,
+                        atmosphere: AtmosphereVariant::Shadowed,
+                        cloud,
+                        charts: overlay::ChartBindings::Uniform,
+                        wetness: None,
+                        sun_path: None,
+                        shadows,
+                        mapped_sun: MappedSunFilter::WideGather,
+                        sun,
+                        lamps,
+                        soft_sun,
+                        occlusion: Some(AmbientOcclusionMethod::ScreenSpace),
+                        bounce: probes,
+                        probes,
+                        translucent,
+                        reflections: false,
+                        laid,
+                        rain: true,
+                    });
+                    if has_cloud {
+                        assert!(
+                            source.contains(
+                                "fn weather_local_cloud(at: vec3<f32>) -> f32 { return cloud_factor(at); }"
+                            ),
+                            "cloud={cloud_label} must gate weather snow on cloud_factor(at)"
+                        );
+                    } else {
+                        assert!(
+                            source.contains(
+                                "fn weather_local_cloud(at: vec3<f32>) -> f32 { return 1.0; }"
+                            ),
+                            "no-cloud variant must stub weather_local_cloud to 1.0"
+                        );
+                    }
+                    if has_traced {
+                        assert!(
+                            source.contains("shadow_ray_blocked(origin, tap_dir, max_d)"),
+                            "traced rain variant must trace direct lightning shadows"
+                        );
+                        assert!(
+                            source.contains("closest_shadow_hit(origin, dir, 24.0)"),
+                            "traced rain variant must trace sky/window bounce fill"
+                        );
+                    } else {
+                        assert!(
+                            source.contains(
+                                "return mix(0.08, 1.0, rain_reach_ex(at, facing, false).open);"
+                            ),
+                            "non-traced rain variant must keep portable rain_reach_ex fallback"
+                        );
+                    }
+                    let module =
+                        wgpu::naga::front::wgsl::parse_str(&source).unwrap_or_else(|err| {
+                            panic!("parse failed: {}", err.emit_to_string(&source))
+                        });
+                    if !soft_sun {
+                        assert!(
+                            crate::shaders::counted_loops::all_end(&module),
+                            "weather lighting loops must remain counted: cloud={cloud_label} sun={sun:?}"
+                        );
+                    }
+                    wgpu::naga::valid::Validator::new(
+                        wgpu::naga::valid::ValidationFlags::all(),
+                        wgpu::naga::valid::Capabilities::all(),
+                    )
+                    .validate(&module)
+                    .unwrap_or_else(|err| {
+                        panic!("validation failed for cloud={cloud_label} sun={sun:?}: {err:?}")
+                    });
+                    if !laid {
+                        let late_src = late(&source, shadows == SunShadows::Enabled, has_cloud);
+                        let late_module = wgpu::naga::front::wgsl::parse_str(&late_src)
+                            .unwrap_or_else(|err| {
+                                panic!("late parse failed: {}", err.emit_to_string(&late_src))
+                            });
+                        wgpu::naga::valid::Validator::new(
+                            wgpu::naga::valid::ValidationFlags::all(),
+                            wgpu::naga::valid::Capabilities::all(),
+                        )
+                        .validate(&late_module)
+                        .unwrap_or_else(|err| {
+                            panic!(
+                                "late validation failed for cloud={cloud_label} sun={sun:?}: {err:?}"
+                            )
+                        });
+                    }
+                }
             }
         }
     }
