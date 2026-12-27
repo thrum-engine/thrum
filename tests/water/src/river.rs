@@ -395,6 +395,7 @@ fn build_selection(
     profile.scene_mirror = flow && !falls;
     profile.caustics = flow;
     profile.underwater = flow;
+    profile.wet_lens = profile.underwater;
     profile.query = Some(thrum_water::query::QueryLimits {
         points: 24,
         max_age: 8,

@@ -5,6 +5,7 @@ use thrum_water_model::{BodyKind, Map};
 
 mod charts;
 pub(crate) mod cut_gpu;
+pub(crate) mod glass;
 pub(crate) mod history;
 #[cfg(test)]
 mod lens_admission;

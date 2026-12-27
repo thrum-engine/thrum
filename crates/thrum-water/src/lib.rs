@@ -103,6 +103,9 @@ pub struct Profile {
     pub omit_standing_film: bool,
     /// Compose the view through water when some of the lens is submerged. Requires optics.
     pub underwater: bool,
+    /// Refract the view as water reaches or drains off the camera glass.
+    /// Requires underwater composition. Leave off for a bare eye or a probe.
+    pub wet_lens: bool,
     /// Draw underwater Sun focusing when the scene prepares this capability.
     pub caustics: bool,
     /// March the modulated Sun beam through submerged camera paths. Requires the Sun-path provider.
@@ -620,6 +623,7 @@ impl Water {
             && !profile
                 .optics
                 .is_some_and(|optics| optics.paths.scene_reflection))
+            || (profile.wet_lens && !profile.underwater)
             || (profile.underwater
                 && !profile
                     .optics
@@ -1095,6 +1099,9 @@ impl Water {
             }
             if let Some(history) = &p.lens_history {
                 resources.push(("water lens coverage history".into(), history.bytes()));
+            }
+            if let Some(glass) = &p.glass {
+                resources.extend(glass.sizes());
             }
             if let Some(surf) = &p.surf {
                 resources.extend(surf.bytes());
@@ -2165,13 +2172,11 @@ impl SceneContribution for Water {
             }
         }
         if let Some(history) = &mut p.lens_history {
-            history.record(
-                &p.queue,
-                frame,
-                p.gather.as_ref().is_some_and(|gather| gather.under),
-                self.invalid,
-                &self.opaque,
-            );
+            let admitted = p.gather.as_ref().is_some_and(|gather| gather.under);
+            history.record(&p.queue, frame, admitted, self.invalid, &self.opaque);
+            if let Some(glass) = &mut p.glass {
+                glass.record(&p.queue, frame, admitted, history);
+            }
         }
         if let Some((history, ambient)) = p.wave_history.as_mut().zip(p.ambient.as_ref()) {
             history.record(encoder, &p.queue, ambient, &parameters, frame.camera);
@@ -2354,6 +2359,10 @@ impl SceneContribution for Water {
         frame: &ContributionFrame,
     ) {
         if let Some(p) = &self.prepared {
+            if let Some(glass) = p.glass_at(index, true) {
+                glass.draw(pass);
+                return;
+            }
             if p.lens_compare_index() == Some(index) {
                 let under = p.underwater.as_ref().expect("lens medium pipeline");
                 pass.set_pipeline(&under.lens_medium);
@@ -2516,7 +2525,9 @@ impl SceneContribution for Water {
     }
     fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
         self.prepared.as_ref().is_some_and(|p| {
-            if p.overlay_index() == Some(index) {
+            if let Some(glass) = p.glass_at(index, true).or_else(|| p.glass_at(index, false)) {
+                glass.runs()
+            } else if p.overlay_index() == Some(index) {
                 self.recorded_overlay != 0
             } else if p.overlay_depth_index() == Some(index) {
                 self.recorded_overlay != 0 && self.recorded_overlay != FieldOverlay::Queries as u32
@@ -2555,7 +2566,9 @@ impl SceneContribution for Water {
         frame: &ContributionFrame,
     ) {
         if let Some(p) = &self.prepared {
-            if p.mirror_visibility_index() == Some(index) {
+            if let Some(glass) = p.glass_at(index, false) {
+                glass.encode(pass);
+            } else if p.mirror_visibility_index() == Some(index) {
                 p.mirror_visibility
                     .as_ref()
                     .expect("prepared mirror visibility")
@@ -2632,6 +2645,9 @@ impl SceneContribution for Water {
             }
             if let Some(history) = &mut p.lens_history {
                 history.submitted(history_advanced);
+            }
+            if let Some(glass) = &mut p.glass {
+                glass.submitted(history_advanced);
             }
         }
         if self.live_waves.is_some() {

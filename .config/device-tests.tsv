@@ -945,6 +945,7 @@ water-scene::it	lens_gpu::metal_sea_lens_reads_the_near_plane_and_skips_the_dry_
 water-scene::it	lens_gpu::metal_skips_a_dry_short_wave_trough_and_admits_the_crest	workspace
 water-scene::it	lens_gpu::metal_skips_dry_trade_water_as_the_footprint_moves	workspace
 water-scene::it	lens_gpu::metal_swash_lens_reads_the_near_plane	workspace
+water-scene::it	lens_gpu::metal_wet_glass_refracts_on_emergence_then_releases_the_clear_view	workspace
 water-scene::it	lens_gpu::metal_uses_the_short_wave_gain_and_weight_at_the_reachable_rest_place	workspace
 water-scene::it	level_gpu::stage_raises_the_surface_by_two_metres	workspace
 water-scene::it	mirror_capability_gpu::omitted_capability_and_live_knob_endpoints	workspace

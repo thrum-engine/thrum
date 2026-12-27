@@ -485,6 +485,7 @@ fn water_profile(site: Site, spectrum: &thrum_sea_model::Spectrum) -> thrum_wate
         });
     }
     profile.underwater = true;
+    profile.wet_lens = profile.underwater;
     profile.interaction = Some(thrum_water::interaction::Limits::default());
     profile
 }

@@ -261,6 +261,88 @@ mod metal {
             "meniscus ignored the jittered raster position: {jittered:?}"
         );
     }
+
+    pub(super) fn check_wet_glass(gpu: &Gpu) {
+        use crate::support::optics::water_configured;
+        use thrum_water::{Optics, Profile};
+        let view = |y| camera([0., y, 0.], [0., y, 1.], 0.85, 1. / 32768.);
+        // The bright bars have sharp vertical edges. Check their interiors,
+        // away from the single pixel the projection jitter can change.
+        let bars = [-3., -2., -1., 0., 1., 2., 3.].map(|x| Panel {
+            centre: [x * 0.024, 0., 0.12],
+            half_size: [0.005, 0.23, 0.01],
+            radiant: true,
+        });
+        let mut scene = Rig::with_extent(gpu, &view(0.08), sun(3., 0.), &bars, None, [192, 108]);
+        let water = water_configured(
+            None,
+            Profile {
+                optics: Some(Optics::default()),
+                underwater: true,
+                wet_lens: true,
+                ..Profile::default()
+            },
+        );
+        let step = std::time::Duration::from_secs_f64(1. / 60.);
+        *scene.host.world_mut() =
+            thrum_app::sky::StillWorld::with_tick_duration(step).expect("camera clock");
+        attach(&mut scene, water);
+        let read = |scene: &mut Rig| {
+            let (scale, rgb) = scene.scene_colour();
+            rgb.into_iter()
+                .map(|pixel| pixel[0] / scale)
+                .collect::<Vec<_>>()
+        };
+        let dry = read(&mut scene);
+        scene.host.continuous_source_mut().view = view(-0.08);
+        for _ in 0..8 {
+            scene.frame();
+        }
+        scene.host.continuous_source_mut().view = view(0.08);
+        let emerging = read(&mut scene);
+        scene.host.world_mut().pause();
+        for _ in 0..9 {
+            scene.frame();
+        }
+        let paused = read(&mut scene);
+        scene.host.world_mut().resume(step * 20);
+        for _ in 0..40 {
+            scene.frame();
+        }
+        let clear = read(&mut scene);
+        let deformed = |image: &[f32]| {
+            let peak = dry.iter().copied().fold(0., f32::max);
+            (2..dry.len() - 2)
+                .filter(|&i| {
+                    i % 192 > 2
+                        && i % 192 < 189
+                        && dry[i - 2..=i + 2].iter().all(|v| *v > 0.9 * peak)
+                        && image[i] < 0.84 * dry[i]
+                })
+                .count()
+        };
+        let wet = deformed(&emerging);
+        let drained = deformed(&clear);
+        assert!(
+            wet > 20,
+            "the glass was already clear on emergence: {wet} bent pixels"
+        );
+        assert!(
+            deformed(&paused) > 20,
+            "repainting while paused drained the lens"
+        );
+        assert_eq!(
+            drained, 0,
+            "glass still distorts the scene after the film drained"
+        );
+    }
+}
+
+thrum_test_support::macos_gpu_test! {
+fn metal_wet_glass_refracts_on_emergence_then_releases_the_clear_view() {
+    let Some((_serial, gpu)) = metal::gpu("camera glass") else { return };
+    metal::check_wet_glass(&gpu);
+}
 }
 
 thrum_test_support::macos_gpu_test! {

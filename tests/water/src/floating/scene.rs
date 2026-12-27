@@ -292,6 +292,7 @@ fn build_scene(
     // below a crest. Prepare the lens for the scene and let it admit work
     // using the actual eye. The fixed optics comparison keeps its own profile.
     profile.underwater = optics_arm.is_none();
+    profile.wet_lens = profile.underwater;
     profile.query = Some(QueryLimits {
         points: 2048,
         max_age: 3,

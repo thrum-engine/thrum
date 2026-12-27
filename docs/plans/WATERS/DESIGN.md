@@ -364,6 +364,13 @@ refined column or an overflowing list marks the current page. Two clear pages sk
 optical paths. On surfacing, the previous page still requests it. Recording clears just the side being written,
 so a cancelled frame leaves the accepted page and its flag together.
 
+For a camera behind glass, `Profile::wet_lens` keeps a separate contact history at 64 × 36 points. Each point
+reads the same signed depth as the lens. Time since crossing controls a thin refracting film and beads that
+drain in the projected direction of gravity. They bend the completed image and leave motion, depth and the
+waterline untouched. A pause holds the film, a cut clears it and only a submitted view takes the next page.
+A 256 × 144 image holds the defocused light. A dry camera outside the admission bound drops both passes
+after the last possible bead drains. Within the bound the GPU skips refraction when the glass has settled.
+
 Automatic exposure reads light at the lens through `meter_light_factor` (`thrum-water-model/src/meter.rs`), which spreads
 the crossing over 10 cm so exposure does not jump.
 

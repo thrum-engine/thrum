@@ -137,6 +137,10 @@ impl History {
         }
     }
 
+    pub(super) fn next_side(&self) -> u32 {
+        1 - self.side
+    }
+
     pub(crate) fn history_valid(&self) -> bool {
         self.valid
     }

@@ -6,7 +6,7 @@ mod mesh;
 mod pipeline;
 mod portable;
 mod spray;
-use super::river_work;
+use super::{river_work, underwater::glass::Glass};
 use pipeline::{SurfaceDraw, create_pipeline};
 pub(super) mod support;
 pub(super) use carried::Carried;
@@ -106,6 +106,7 @@ pub(super) struct Prepared {
     pub(super) rest_mesh: Option<super::underwater::RestMesh>,
     pub(super) lens_cut: Option<Cut>,
     pub(super) lens_history: Option<History>,
+    pub(super) glass: Option<Glass>,
     pub(super) queue: wgpu::Queue,
     pub(super) map: Option<MapGpu>,
     pub(super) surf: Option<SurfGpu>,
@@ -255,7 +256,17 @@ impl Prepared {
             .map(|_| self.diagnostics_index() + usize::from(self.overlay_depth.is_some()))
     }
 
+    pub(super) fn glass_at(&self, index: usize, draw: bool) -> Option<&Glass> {
+        self.glass
+            .as_ref()
+            .filter(|_| index == self.glass_index() + usize::from(draw))
+    }
+
     fn diagnostics_index(&self) -> usize {
+        self.glass_index() + 2 * usize::from(self.glass.is_some())
+    }
+
+    fn glass_index(&self) -> usize {
         self.surface_index()
             + usize::from(self.spray.is_some())
             + usize::from(self.rain_streaks.is_some())
@@ -558,6 +569,7 @@ impl Prepared {
             graph.after_opaque.push(film);
         }
         surface.accesses.extend(surf_cache);
+        let mut cut_input = None;
         if let Some(cut) = &self.lens_cut {
             use thrum_render::{
                 contribution::EffectAccess,
@@ -593,6 +605,7 @@ impl Prepared {
             graph
                 .after_opaque
                 .insert(gather_index + usize::from(self.gather.is_some()), pass);
+            cut_input = Some(read.clone());
             surface.accesses.push(read);
         }
         let lens_coverage = self
@@ -603,7 +616,7 @@ impl Prepared {
             let read = shafts.declare(&mut graph, field, &surface.accesses, gather_index);
             surface.accesses.push(read);
         }
-        if let Some(read) = lens_coverage {
+        if let Some(read) = lens_coverage.clone() {
             let mut reject = History::compare_pass();
             reject.accesses.push(read.clone());
             graph.after_opaque.push(reject);
@@ -623,6 +636,13 @@ impl Prepared {
             let mut streaks = rain_streaks_declaration();
             streaks.accesses.clone_from(&surface_accesses);
             graph.after_opaque.push(streaks);
+        }
+        if let Some(glass) = &self.glass {
+            glass.declare(
+                &mut graph,
+                cut_input.expect("lens cut"),
+                lens_coverage.expect("lens coverage"),
+            );
         }
         if self.overlay.is_some() {
             let mut overlay = overlay_declaration();
@@ -991,6 +1011,10 @@ pub(super) fn new(
     let lens_history = lens_buffers
         .as_ref()
         .map(|cut| History::new(surface, lens_tap, cut));
+    let glass = lens_history
+        .as_ref()
+        .filter(|_| profile.wet_lens)
+        .map(|h| Glass::new(surface, h));
     if let Some(history) = &lens_history {
         entries.extend(History::layout());
         bindings.extend(history.entries());
@@ -1329,6 +1353,7 @@ pub(super) fn new(
         rest_mesh: geometry.rest_mesh,
         lens_cut,
         lens_history,
+        glass,
         queue: surface.queue.clone(),
         map: map_gpu,
         surf,

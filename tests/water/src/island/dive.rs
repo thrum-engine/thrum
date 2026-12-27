@@ -351,6 +351,7 @@ fn build(
     }
     profile.optics = terrain.then_some(optics);
     profile.underwater = terrain;
+    profile.wet_lens = profile.underwater;
     profile.caustics = under_light;
     profile.shafts = under_light;
     if station.is_some() {

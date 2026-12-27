@@ -131,6 +131,7 @@ impl Prepared {
                     self.lens_resolve_index().expect("resolve"),
                     h.resize(e),
                     self.lens_cut.as_ref().expect("cut").resize_writer(),
+                    self.glass.as_ref().map(super::Glass::resize_reader),
                 )
             });
         let overlay = self
@@ -177,13 +178,14 @@ impl Prepared {
             } else {
                 None
             };
-            let lens = lens.map(|(index, prepare, bind)| {
+            let lens = lens.map(|(index, prepare, bind, glass)| {
                 let fields = surface.as_mut().expect("lens fields");
                 let history = prepare(&fields.device);
                 target(&mut graph, index, history.descriptor());
                 fields.replace(history.entries());
                 let writer = bind(&fields.device, &history);
-                (history, writer)
+                let reader = glass.map(|read| read(&fields.device, &history));
+                (history, writer, reader)
             });
             let overlay = overlay.map(|(index, prepare)| {
                 let fields = layer.as_mut().expect("overlay fields");
@@ -214,7 +216,10 @@ impl Prepared {
                         p.film_group = film_group;
                         p.film_mirror_bindings = film;
                     }
-                    if let Some((history, writer)) = lens {
+                    if let Some((history, writer, reader)) = lens {
+                        if let Some(group) = reader {
+                            p.glass.as_mut().expect("glass").install_reader(group);
+                        }
                         p.lens_history = Some(history);
                         p.lens_cut.as_mut().expect("cut").install_writer(writer);
                     }
