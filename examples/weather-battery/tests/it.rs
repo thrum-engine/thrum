@@ -3,7 +3,7 @@
 use thrum::{Edges, WaterDetail, WeatherDetail, prelude::*};
 use weather_battery::{
     game, game_with_detail, game_with_look, look_for_preset,
-    rules::{Battery, FIRES, Fire, WindSock},
+    rules::{Battery, FIRES, Fire, FireLight, SteamWisp, WindSock},
 };
 
 #[test]
@@ -31,6 +31,42 @@ fn all_nine_weather_battery_modes_run_and_satisfy_physical_invariants() -> Resul
         Num::ZERO,
         "open-sky rain must rapidly quench yard fire within 1.5 s"
     );
+    let light_heats = rain.run(|lights: Query<'_, &FireLight>| {
+        let mut out: Vec<_> = lights.iter().map(|l| (l.index, l.heat)).collect();
+        out.sort_by_key(|(idx, _)| *idx);
+        out.into_iter().map(|(_, h)| h).collect::<Vec<_>>()
+    })?;
+    assert_eq!(
+        light_heats,
+        vec![Num::ONE, Num::ZERO],
+        "offset fire lights must track paired campfire heat"
+    );
+    let quenched_wisps = rain.run(|wisps: Query<'_, &SteamWisp>| {
+        wisps.iter().map(|w| w.active).fold(Num::ZERO, Num::max)
+    })?;
+    assert_eq!(
+        quenched_wisps,
+        Num::ZERO,
+        "steam wisps must vanish once the outdoor firepit is cold"
+    );
+
+    // Snow and Freeze/Thaw modes must never show rain-quench steam wisps.
+    for (mode, phase) in [(6, 1), (7, 2)] {
+        let mut dry_or_snow = game().test_in(Battery {
+            mode,
+            phase,
+            ..Battery::default()
+        })?;
+        dry_or_snow.step_for(seconds(0.5))?;
+        let max_wisp = dry_or_snow.run(|wisps: Query<'_, &SteamWisp>| {
+            wisps.iter().map(|w| w.active).fold(Num::ZERO, Num::max)
+        })?;
+        assert_eq!(
+            max_wisp,
+            Num::ZERO,
+            "mode {mode} phase {phase} must hide rain-only steam wisps"
+        );
+    }
 
     // Mode 2 (Wind/Sand): windsock extends strongly horizontally downwind in gale.
     let mut wind = game().test_in(Battery {
@@ -165,7 +201,15 @@ fn mode_8_transitions_sweep_all_states_smoothly_and_recover_clear() -> Result {
         storm_mid.wetness_now()
     );
 
-    trans.step_for(seconds(3.3))?; // 10.5 s: sub-zero snow & shoreline ice
+    trans.step_for(seconds(1.3))?; // 8.5 s: smooth wind lull across rain-to-snow handoff
+    let handoff = trans.resource::<Weather>()?;
+    assert!(
+        handoff.wind_now().length() < num(10.0),
+        "mode 8 wind should ease across rain-to-snow handoff to avoid a leaf burst, got {:?}",
+        handoff.wind_now().length()
+    );
+
+    trans.step_for(seconds(2.0))?; // 10.5 s: sub-zero snow & shoreline ice
     let snow_mid = trans.resource::<Weather>()?;
     assert!(
         snow_mid.snow_now() > 20,
@@ -250,7 +294,7 @@ fn quality_presets_configure_expected_looks_and_step_cleanly() -> Result {
             "performance",
             Look::plain()
                 .edges(Edges::Smooth)
-                .bloom(0.6)
+                .bloom(0.0)
                 .weather(WeatherDetail::Low),
         ),
         (

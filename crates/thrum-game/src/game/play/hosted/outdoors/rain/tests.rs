@@ -567,3 +567,55 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
         "calm snow below 7.5 m/s must keep spindrift off"
     );
 }
+
+#[test]
+fn lightning_strike_pulses_through_three_return_strokes_on_one_channel() {
+    let view = look_view();
+    let tick = TICK0;
+    let mut storm = Weather::thunderstorm().rain(30).wetness(0.9);
+    storm.strike_lightning(vec3(10, 0, 36));
+    let mut game = yard(storm);
+    let (rains, _) = prepare(&game);
+
+    let mut channel_seed = None;
+    let mut flash = Vec::new();
+    for _ in 0..18 {
+        let seen = rains.over(&game, tick, &view).expect("strike view");
+        let shown = seen.rain().expect("strike rain");
+        let falls = rains.shared.lock().expect("lock").expect("strike uniform");
+        assert_eq!(falls.bolt, shown.flash);
+        if falls.bolt[3] > BOLT_MIN_INTENSITY {
+            let expected = *channel_seed.get_or_insert(falls.bolt_meta[0]);
+            assert_eq!(
+                falls.bolt_meta[0], expected,
+                "return strokes must reuse the exact same bolt channel seed"
+            );
+            assert_eq!(falls.bolt_meta[1], 1);
+            assert!(gpu::active_draws(&falls).has(gpu::FLAG_BOLT));
+        }
+        flash.push(falls.bolt[3]);
+        game.step_ticks(1).expect("step one tick");
+    }
+
+    assert!(channel_seed.is_some(), "expected an active bolt channel");
+    // Primary peak -> trough -> 2nd return-stroke re-flash -> trough -> 3rd flutter -> crisp cutoff.
+    assert!(flash[0] >= 0.98, "primary stroke peak: {flash:?}");
+    assert!(flash[3] <= 0.25, "primary stroke trough: {flash:?}");
+    assert!(
+        flash[4] >= 0.88 && flash[4] > flash[3] + 0.6,
+        "2nd return-stroke re-flash: {flash:?}"
+    );
+    assert!(flash[8] <= 0.18, "2nd stroke trough: {flash:?}");
+    assert!(
+        flash[9] >= 0.52 && flash[9] > flash[8] + 0.35,
+        "3rd flutter stroke peak: {flash:?}"
+    );
+    assert_eq!(
+        flash[16], 0.0,
+        "strike must cut cleanly to zero by 0.27 s: {flash:?}"
+    );
+    assert_eq!(
+        flash[17], 0.0,
+        "strike must remain off after 0.28 s: {flash:?}"
+    );
+}

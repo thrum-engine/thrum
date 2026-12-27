@@ -42,6 +42,15 @@ pub struct Fire {
     pub heat: Num,
 }
 
+/// Shadow-free offset point light paired with a campfire (`0` = shed hearth, `1` = yard firepit).
+#[derive(Component)]
+pub struct FireLight {
+    /// Fire slot index matching [`FIRES`].
+    pub index: u32,
+    /// Remaining heat mirrored from the paired [`Fire`] (`0` = out, `1` = blazing).
+    pub heat: Num,
+}
+
 /// A pale rising wisp of steam or smoke drifting off a rain-quenched campfire.
 #[derive(Component)]
 pub struct SteamWisp {
@@ -51,9 +60,16 @@ pub struct SteamWisp {
     pub active: Num,
 }
 
-/// A street or porch lamp.
+/// A street or porch lamp light source (placed clear of its bulb housing for clean shadows).
 #[derive(Component)]
-pub struct Lamp;
+pub struct Lamp {
+    /// Whether this lamp hangs under the shed porch eave (versus a tall outdoor streetlamp).
+    pub is_porch: bool,
+}
+
+/// The glowing glass bulb mesh paired with a street or porch [`Lamp`].
+#[derive(Component)]
+pub struct LampBulb;
 
 /// A leaf or wooden marker drifting on the river that freezes solid in lake/river ice.
 #[derive(Component)]
@@ -234,19 +250,19 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
         weather.turn_to(
             Weather::overcast()
                 .cover(0.78)
-                .wind(vec3(8, 0, 2))
+                .wind(vec3(7, 0, 2))
                 .temperature(13),
             seconds(1.8),
         );
-    } else if t < num(7.6) {
+    } else if t < num(7.2) {
         weather.turn_to(
             Weather::thunderstorm()
                 .lightning(0)
                 .rain(32)
                 .fog(0.12)
-                .wind(vec3(15, 0, 4))
+                .wind(vec3(11, 0, 3))
                 .temperature(7),
-            seconds(2.5),
+            seconds(2.2),
         );
         let rain_share = (weather.rain_now() / 32).clamp(Num::ZERO, Num::ONE);
         let wet = (weather.wetness_now() + rain_share * tick.dt() * num(0.95)).min(num(0.92));
@@ -256,14 +272,35 @@ pub fn drive_weather(place: Res<'_, Battery>, mut weather: ResMut<'_, Weather>, 
         } else if gone == seconds(6.95) {
             weather.strike_lightning(vec3(-5, 0, 28));
         }
+    } else if t < num(8.6) {
+        // Ease gale wind across the rain-to-snow handoff so airborne autumn leaves do not burst
+        // as rain damping drops before the ground snowpack settles.
+        weather.turn_to(
+            Weather::snowy()
+                .snow(18)
+                .fog(0.18)
+                .wind(vec3(6, 0, 2))
+                .temperature(-3),
+            seconds(1.5),
+        );
+        if weather.snow_now() > Num::ZERO || weather.temperature_now() < Num::ZERO {
+            let snow_rate = (weather.snow_now() / 28).clamp(num(0.25), Num::ONE);
+            let snow =
+                (weather.snow_cover_now() + snow_rate * tick.dt() * num(0.36)).min(num(0.90));
+            weather.set_snow_cover(snow);
+        }
+        if weather.temperature_now() < Num::ZERO {
+            let ice = (weather.ice_now() + tick.dt() * num(0.32)).min(num(0.84));
+            weather.set_ice(ice);
+        }
     } else if t < num(11.8) {
         weather.turn_to(
             Weather::blizzard()
                 .snow(28)
                 .fog(0.22)
-                .wind(vec3(13, 0, 4))
+                .wind(vec3(9, 0, 3))
                 .temperature(-10),
-            seconds(3.0),
+            seconds(2.2),
         );
         if weather.snow_now() > Num::ZERO || weather.temperature_now() < Num::ZERO {
             let snow_rate = (weather.snow_now() / 28).clamp(num(0.25), Num::ONE);
@@ -338,9 +375,10 @@ pub fn build(mut level: LevelMut3d<'_>) {
     // Dark slate/asphalt test strip beside the yard (top y = 0.862, 2 mm proud to avoid z-fighting
     // while keeping terrace puddles & meltwater flush across the joint).
     put(&mut level, [3.4, 0.34, 4.6], [1.0, 0.692, -3.2], slate);
-    // Stone hearth pad under the sheltered fire and firepit pad under the outdoor fire.
+    // Stone hearth pad under the sheltered fire and flush firepit pad (top y = 0.862, 2 mm proud
+    // of the 0.86 stone yard) under the outdoor fire so snow shows no dark step border.
     put(&mut level, [1.5, 0.08, 1.5], [-7.4, 0.98, -5.0], stone);
-    put(&mut level, [1.3, 0.04, 1.3], [0.8, 0.86, -4.6], stone);
+    put(&mut level, [1.3, 0.04, 1.3], [0.8, 0.842, -4.6], stone);
     // Downward-sloping stone runoff ramp (19 deg) joining flush with the stone terrace edge
     // (z = 0.0, y_top = 0.86) and descending cleanly toward the lake/pier for overland rivulets.
     let ramp = Transform3d::at(num(-2.6), num(0.23), num(1.43)).turned_x(Angle::degrees(19));
@@ -509,8 +547,8 @@ fn oak() -> Plants {
 
 /// Spawn campfires, rising steam wisps, warm porch lantern, and downward streetlamp cones.
 pub fn light(mut entities: Entities<'_>) {
-    let ember = Color::hex(0xff_7624);
-    for at in FIRES {
+    let ember = Color::hex(0xff_8a30);
+    for (index, at) in (0_u32..).zip(FIRES) {
         for turn in 0..3 {
             let log = Model::cylinder(0.06, 0.72).material(Material::wood(Color::hex(0x3a_2a1c)));
             let lies = Transform3d::from(at)
@@ -520,38 +558,58 @@ pub fn light(mut entities: Entities<'_>) {
         }
         entities.spawn((
             Transform3d::from(at + vec3(0, 0.24, 0)),
-            Model::ellipsoid(0.28, 0.46, 0.28).material(Material::glowing(ember).glow(2.4)),
-            Light3d::glow(12).lumens(2200),
+            Model::ellipsoid(0.28, 0.46, 0.28).material(Material::glowing(ember).glow(1.35)),
             Fire { heat: Num::ONE },
         ));
+        // Offset the point light cleanly above the flame ellipsoid and logs so lamp shadow maps
+        // never self-occlude the hearth or firepit illumination.
+        let reach = if index == 0 { num(6.2) } else { num(12.0) };
+        entities.spawn((
+            Transform3d::from(at + vec3(0, 0.72, 0)),
+            Light3d::point(ember, reach).lumens(2200),
+            FireLight {
+                index,
+                heat: Num::ONE,
+            },
+        ));
     }
-    // Thin vertical wisps of steam hissing off the exposed yard firepit while rain quenches it.
-    let wisp_mat = Material::matte(Color::hex(0x9a_a4ae)).roughness(0.96);
+    // Tiny soft wisps of steam hissing off the exposed yard firepit while active rain quenches it.
+    let wisp_mat = Material::matte(Color::hex(0xb8_c0c8)).roughness(0.98);
     for slot in 0..3_u32 {
         entities.spawn((
             Transform3d::from(FIRES[1] + vec3(0, 0.20, 0)),
-            Model::ellipsoid(0.05, 0.14, 0.05).material(wisp_mat),
+            Model::ellipsoid(0.032, 0.085, 0.032).material(wisp_mat),
             SteamWisp {
                 slot,
                 active: Num::ZERO,
             },
         ));
     }
-    // Warm porch lantern under the shed eave.
+    // Warm porch lantern under the shed eave: bulb housing plus shadow-free light 0.30 m below so
+    // neither the ceiling eave nor the bulb cylinder blocks the shadow cubemap.
+    let warm = Color::hex(0xff_c878);
     entities.spawn((
         Transform3d::at(num(-4.9), num(3.35), num(-4.2)),
-        Model::cylinder(0.09, 0.24).material(Material::glowing(Color::hex(0xff_cc7a)).glow(2.0)),
-        Light3d::glow(16).lumens(1400),
-        Lamp,
+        Model::cylinder(0.09, 0.24).material(Material::glowing(warm).glow(1.25)),
+        LampBulb,
     ));
-    // Two downward cone streetlamps for dramatic volumetric fog, rain, and snow cones.
-    let warm = Color::hex(0xff_c470);
+    entities.spawn((
+        Transform3d::at(num(-4.9), num(3.05), num(-4.2)),
+        Light3d::point(warm, 8).lumens(1400),
+        Lamp { is_porch: true },
+    ));
+    // Two downward cone streetlamps for dramatic volumetric fog, rain, and snow cones, with each
+    // cone light offset 0.24 m below its globe sphere so the globe never occludes its own shadow map.
     for [x, y, z] in [[2.1, 4.85, -6.8], [-0.3, 4.25, 11.4]] {
         entities.spawn((
-            Transform3d::at(num(x), num(y), num(z)).facing(vec3(0, -1, 0)),
-            Model::sphere(0.14).material(Material::glowing(warm).glow(2.0)),
+            Transform3d::at(num(x), num(y), num(z)),
+            Model::sphere(0.14).material(Material::glowing(warm).glow(1.25)),
+            LampBulb,
+        ));
+        entities.spawn((
+            Transform3d::at(num(x), num(y) - num(0.24), num(z)).facing(vec3(0, -1, 0)),
             Light3d::cone(warm, 20, Angle::degrees(100)).lumens(4500),
-            Lamp,
+            Lamp { is_porch: false },
         ));
     }
 }
@@ -622,7 +680,7 @@ pub fn populate(mut entities: Entities<'_>) {
         let x = num(11.2) - (z + num(10.0)) * num(0.08) + across;
         entities.spawn((
             Transform3d::at(x, num(0.5), z).turned_y(Angle::degrees(index * 37)),
-            Model::cuboid(0.22, 0.02, 0.12).material(Color::hex(colour)),
+            Model::ellipsoid(0.11, 0.012, 0.055).material(Color::hex(colour)),
             RiverLeaf,
         ));
     }
@@ -638,9 +696,11 @@ pub fn drown_fires(
     level: Level3d<'_>,
     weather: Res<'_, Weather>,
     mut fires: Query<'_, (&Transform3d, &mut Fire)>,
+    mut fire_lights: Query<'_, &mut FireLight>,
     mut wisps: Query<'_, (&mut Transform3d, &mut SteamWisp)>,
     tick: Tick,
 ) {
+    let mut sheltered_heat = Num::ONE;
     let mut outdoor_heat = Num::ONE;
     for (at, fire) in &mut fires {
         if level.open_sky(at.position) {
@@ -653,14 +713,22 @@ pub fn drown_fires(
                 }
             }
             outdoor_heat = fire.heat;
+        } else {
+            sheltered_heat = fire.heat;
         }
     }
+    for light in &mut fire_lights {
+        light.heat = if light.index == 0 {
+            sheltered_heat
+        } else {
+            outdoor_heat
+        };
+    }
 
-    let wet_or_raining = weather.rain_at(FIRES[1]) > num(1.0)
-        || weather.wetness_now() > num(0.25)
-        || weather.snow_now() > num(2.0);
-    // Emit thin steam wisps while the logs are actively quenching, fading away once cold.
-    let steaming = outdoor_heat > num(0.02) && outdoor_heat < num(0.92) && wet_or_raining;
+    // Emit tiny steam wisps ONLY while active rain is quenching the exposed outdoor firepit.
+    let steaming = weather.rain_at(FIRES[1]) > num(2.0)
+        && outdoor_heat > num(0.05)
+        && outdoor_heat < num(0.98);
     let wind = weather.wind_at(FIRES[1]);
     let t = tick.in_scene().num();
     for (at, wisp) in &mut wisps {

@@ -151,6 +151,84 @@ impl OpenSky {
         }
     }
 
+    /// Cloud settings scaled for a weather detail tier while preserving full world coverage.
+    /// High (`2`) and Ultra (`3`) use [`Self::config`] directly so existing tests stay bit-exact.
+    fn config_for_detail(self, detail: u8) -> ShadeConfig {
+        let mut config = self.config();
+        match detail {
+            0 => {
+                config.weather = WeatherProfile {
+                    size: 64,
+                    texels: vec![320.0, 960.0, 2400.0, 6400.0],
+                    maximum_age: 8.0,
+                };
+                config.volume = WeatherVolumeProfile {
+                    size: 128,
+                    coarse: [
+                        ([100.0, 50.0], 52),
+                        ([200.0, 100.0], 52),
+                        ([400.0, 200.0], 52),
+                        ([800.0, 400.0], 52),
+                        ([1600.0, 800.0], 36),
+                    ]
+                    .map(|(voxel, side)| CoarseLevel { voxel, side })
+                    .to_vec(),
+                    coarse_slots: 24_300,
+                    ..WeatherVolumeProfile::default()
+                };
+                config.sun = SunProfile {
+                    size: 48,
+                    levels: [(200.0, 48, 3.5), (600.0, 56, 7.0), (2400.0, 56, 12.0)].map(
+                        |(texel, slices, maximum_age)| SunLevel {
+                            texel,
+                            slices,
+                            maximum_age,
+                        },
+                    ),
+                    ground_size: 512,
+                    lowest_elevation: 2.0_f64.to_radians(),
+                    border_fraction: 0.1,
+                };
+            }
+            1 => {
+                config.weather = WeatherProfile {
+                    size: 96,
+                    texels: vec![216.0, 640.0, 1600.0, 4280.0],
+                    maximum_age: 6.0,
+                };
+                config.volume = WeatherVolumeProfile {
+                    size: 160,
+                    coarse: [
+                        ([100.0, 50.0], 56),
+                        ([200.0, 100.0], 56),
+                        ([400.0, 200.0], 56),
+                        ([800.0, 400.0], 56),
+                        ([1600.0, 800.0], 36),
+                    ]
+                    .map(|(voxel, side)| CoarseLevel { voxel, side })
+                    .to_vec(),
+                    coarse_slots: 28_512,
+                    ..WeatherVolumeProfile::default()
+                };
+                config.sun = SunProfile {
+                    size: 64,
+                    levels: [(150.0, 64, 2.5), (450.0, 72, 5.0), (1800.0, 72, 9.0)].map(
+                        |(texel, slices, maximum_age)| SunLevel {
+                            texel,
+                            slices,
+                            maximum_age,
+                        },
+                    ),
+                    ground_size: 512,
+                    lowest_elevation: 2.0_f64.to_radians(),
+                    border_fraction: 0.1,
+                };
+            }
+            _ => {}
+        }
+        config
+    }
+
     /// How finely the clouds are drawn. The layer takes the size of the picture it is prepared for.
     #[must_use]
     pub fn sky() -> SkyProfile {
@@ -170,8 +248,8 @@ impl OpenSky {
     }
 
     /// The clouds of this sky tuned for a quality tier: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra.
-    /// Lower tiers lengthen march steps and reduce local-light cache fill so weaker devices trade
-    /// visual fidelity for frame rate while keeping `refresh_stride = 2` for first-frame parity.
+    /// Lower tiers scale cloud volume, weather map, Sun-path, and ground-field resolutions alongside
+    /// march steps and local-light cache fill while keeping `refresh_stride = 2` for first-frame parity.
     /// # Errors
     /// Refuses a seed or a height that the cloud model does not take.
     pub fn shade_with_detail(self, detail: u8) -> Result<Shade, Error> {
@@ -188,7 +266,8 @@ impl OpenSky {
             light_samples: 0,
             refresh_stride,
         };
-        let shade = Shade::new(self.config())?.with_heaped_form(HeapedForm::Plumes);
+        let shade =
+            Shade::new(self.config_for_detail(detail))?.with_heaped_form(HeapedForm::Plumes);
         Ok(shade
             .with_sky_following_extent(sky)?
             .with_local_light_refresh(light_fill, LIGHT_SECONDS)?
@@ -242,10 +321,95 @@ mod tests {
 
     #[test]
     fn every_weather_detail_tier_builds_valid_cloud_shade() {
+        let sky = OpenSky::default();
+        let baseline = sky.config();
+        let bottom = baseline
+            .types
+            .iter()
+            .map(|kind| kind.base)
+            .fold(f64::INFINITY, f64::min);
+        let depth = baseline
+            .types
+            .iter()
+            .map(|kind| kind.base)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + baseline.types[baseline.types.len() - 1].depth[1]
+            - bottom;
+
         for detail in 0..=3 {
-            OpenSky::default()
+            let shade = sky
                 .shade_with_detail(detail)
                 .unwrap_or_else(|error| panic!("tier {detail} failed: {error}"));
+            shade
+                .provider()
+                .unwrap_or_else(|error| panic!("tier {detail} provider failed: {error}"));
+
+            let cfg = sky.config_for_detail(detail);
+            assert_eq!(cfg.weather.texels.len(), 4);
+            assert!(cfg.weather.size > 0 && cfg.weather.maximum_age > 0.0);
+            assert!(cfg.sun.size > 0);
+            assert!(cfg.sun.ground_size >= 4 && cfg.sun.ground_size.is_multiple_of(2));
+            for (level_idx, level) in cfg.sun.levels.iter().enumerate() {
+                assert!(level.slices >= 8 && level.slices.is_multiple_of(4));
+                assert!(level.texel > 0.0 && level.maximum_age > 0.0);
+                // Every tier keeps the exact same Sun-path world coverage as High.
+                let expected_span =
+                    baseline.sun.levels[level_idx].texel * f64::from(baseline.sun.size);
+                let actual_span = level.texel * f64::from(cfg.sun.size);
+                assert!(
+                    (actual_span - expected_span).abs() < 1e-6,
+                    "tier {detail} sun level {level_idx} span mismatch: {actual_span} vs {expected_span}"
+                );
+            }
+            assert!(cfg.sun.levels.windows(2).all(|w| w[0].texel < w[1].texel));
+
+            // Check weather volume + sparse brick pool invariants against portable 128 MiB / 2048 3D limits.
+            let [across, down] = cfg.volume.parts;
+            assert!(across > 0 && down > 0 && across <= cfg.volume.size && down <= cfg.volume.size);
+            let extent = [cfg.volume.size + 2 * across, cfg.volume.size + 2 * down];
+            let fine_layers: u32 = cfg
+                .volume
+                .voxels
+                .iter()
+                .map(|vertical| {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "bounded positive vertical cloud blocks"
+                    )]
+                    let blocks = (depth / (vertical * 4.0)).ceil().max(1.0) as u32;
+                    blocks * 3
+                })
+                .sum();
+            for coarse in &cfg.volume.coarse {
+                assert!(coarse.side > 0 && coarse.side.is_multiple_of(2));
+            }
+            let columns = extent[0].min(extent[1]) / 9;
+            assert!(columns > 0 && cfg.volume.coarse_slots > 0);
+            let pool_layers = cfg.volume.coarse_slots.div_ceil(columns * columns) * 9;
+            let total_layers = fine_layers + pool_layers;
+            assert!(
+                total_layers <= 2048,
+                "tier {detail} packed layers {total_layers} exceed 2048"
+            );
+            let packed_bytes =
+                u64::from(extent[0]) * u64::from(extent[1]) * u64::from(total_layers) * 4;
+            assert!(
+                packed_bytes <= 128 * 1024 * 1024,
+                "tier {detail} packed volume {packed_bytes} bytes exceeds 128 MiB"
+            );
+
+            if detail >= 2 {
+                assert_eq!(cfg.weather.size, baseline.weather.size);
+                assert_eq!(cfg.volume.size, baseline.volume.size);
+                assert_eq!(cfg.volume.coarse_slots, baseline.volume.coarse_slots);
+                assert_eq!(cfg.sun.size, baseline.sun.size);
+                assert_eq!(cfg.sun.ground_size, baseline.sun.ground_size);
+            } else {
+                assert!(cfg.sun.size < baseline.sun.size);
+                assert!(cfg.volume.size < baseline.volume.size);
+                assert!(cfg.sun.ground_size < baseline.sun.ground_size);
+            }
         }
     }
 }
