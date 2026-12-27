@@ -5,11 +5,13 @@ if OPTICS_ENABLED && ws.x > 0.01 && im < 0.995 {
  let sub = smoothstep(0.003, 0.04, wd) * smoothstep(0.01, 0.10, ws.x) * (1.0 - im);
  let il = max(dot(incident, vec3(0.2126, 0.7152, 0.0722)) * 0.31830989, 1e-3);
  let ba = paths.behind / il;
- let sbed = max(smoothstep(0.11, 0.20, ba.b) * smoothstep(0.70, 0.86, ba.b / max(ba.r, 1e-3)),
-  smoothstep(0.32, 0.55, ba.b)) * sub;
+ let desat = min(ba.r, ba.g) / max(ba.b, 1e-3);
+ let sbed = max(smoothstep(0.24, 0.36, ba.b) * smoothstep(0.72, 0.88, desat),
+  smoothstep(0.42, 0.62, ba.b)) * sub;
  if sbed > 0.002 {
-  let wbed = vec3(0.19, 0.16, 0.11) * il * exp(-optics.downwelling_mirror.xyz * wd);
-  light += (1.0 - fresnel) * paths.transmission * (wbed - paths.behind) * sbed;
+  let wbed = vec3(0.11, 0.15, 0.18) * il * exp(-optics.downwelling_mirror.xyz * wd);
+  let cold_tint = mix(vec3(1.0), vec3(0.84, 1.02, 1.12), smoothstep(0.05, 0.45, ws.y));
+  light += (1.0 - fresnel) * paths.transmission * (wbed * cold_tint - paths.behind) * sbed;
  }
 }
 if im > 0.004 || ie > 0.004 {
@@ -113,11 +115,24 @@ if im > 0.004 || ie > 0.004 {
   var ib = alb * ipi;
   if OPTICS_ENABLED && wd < 1.95 {
    let sc = (1.0 - smoothstep(0.08, 1.95, wd)) * mix(0.74, 0.38, tk) * (1.0 - 0.65 * cf);
-   ib = mix(ib, paths.behind * exp(-vec3(0.75, 0.32, 0.22) * max(wd, 0.12)) + ib * 0.30, sc);
+   var ice_behind = paths.behind;
+   if ws.x > 0.01 {
+    let il_i = max(dot(incident, vec3(0.2126, 0.7152, 0.0722)) * 0.31830989, 1e-3);
+    let ba_i = ice_behind / il_i;
+    let desat_i = min(ba_i.r, ba_i.g) / max(ba_i.b, 1e-3);
+    let sbed_i = max(smoothstep(0.24, 0.36, ba_i.b) * smoothstep(0.72, 0.88, desat_i),
+     smoothstep(0.42, 0.62, ba_i.b)) * smoothstep(0.01, 0.10, ws.x);
+    if sbed_i > 0.002 {
+     let wbed_i = vec3(0.11, 0.15, 0.18) * il_i * exp(-optics.downwelling_mirror.xyz * wd);
+     ice_behind = mix(ice_behind, wbed_i, sbed_i);
+    }
+   }
+   ib = mix(ib, ice_behind * exp(-vec3(0.75, 0.32, 0.22) * max(wd, 0.12)) + ib * 0.30, sc);
   }
   let sf = sky_light * 0.31830989; let sky_r = reflected.rgb / max(fresnel, 0.02);
+  let shade_gate = mix(1.0, 0.52, paths.mirror_coverage * (1.0 - smoothstep(0.10, 0.45, v.y)));
   ib += er * vec3(0.24, 0.36, 0.46) * (0.18 * (1.0 - 0.40 * md))
-   + sf * vec3(0.24, 0.42, 0.58) * (0.38 * (1.0 - 0.48 * md));
+   + sf * vec3(0.24, 0.42, 0.58) * (0.38 * (1.0 - 0.48 * md) * shade_gate);
   ib += sunlight * vec3(0.07, 0.25, 0.40) * (0.011 * (1.0 - 0.55 * md) * (0.35 + 0.65 * tk) * (1.0 - 0.35 * deep_f));
   ib += sunlight * vec3(0.72, 0.90, 1.00) * (bg * 0.072 * (1.0 - 0.60 * md));
   var ni = vec3(0.0, 1.0, 0.0);
@@ -130,8 +145,8 @@ if im > 0.004 || ie > 0.004 {
   let ri = clamp(0.10 + 0.26 * cf + 0.24 * ie, 0.09, 0.54);
   let a2 = ri * ri * ri * ri; let nh = max(dot(ni, hi), 0.0); let dn = nh * nh * (a2 - 1.0) + 1.0;
   let ispec = sunlight * min(16.0, a2 * 0.101859 / (dn * dn) * ifres) * (1.0 + 0.35 * cf);
-  let er_i = mix(er, max(er, sky_r * 0.65), 0.35 * (1.0 - md));
-  ic = mix(ib, er_i, clamp(ifres * 0.62 * (1.0 - 0.48 * cf) * (1.0 - 0.40 * md), 0.14, 0.56)) + ispec;
+  let er_i = mix(er, max(er, sky_r * 0.45), 0.24 * (1.0 - md) * (1.0 - 0.65 * paths.mirror_coverage));
+  ic = mix(ib, er_i, clamp(ifres * 0.58 * (1.0 - 0.48 * cf) * (1.0 - 0.40 * md), 0.14, 0.50)) + ispec;
   var mp_w = 0.0;
   if ws.z > 0.05 {
    let on = smoothstep(0.05, 0.28, ws.z);
@@ -168,11 +183,13 @@ if im > 0.004 || ie > 0.004 {
  light = mix(light, ic, im);
  if ie > 0.004 && wdg > 0.004 {
   let ew = ie * wdg;
-  let gr = mix(0.55, 0.58 * rain_noise(p0 * 14.0 + vec2(tn * 2.7, -tn * 1.9))
-   + 0.42 * rain_noise(p0 * 28.0 + vec2(4.1, 7.3)), 1.0 - smoothstep(0.05, 0.30, px));
+  let near_rim = 1.0 - smoothstep(0.05, 0.30, px);
+  let gr = mix(0.46, 0.58 * rain_noise(p0 * 14.0 + vec2(tn * 2.7, -tn * 1.9))
+   + 0.42 * rain_noise(p0 * 28.0 + vec2(4.1, 7.3)), near_rim);
   let mr = smoothstep(0.05, 0.55, ws.z);
-  light = mix(light, mix(vec3(0.56, 0.72, 0.84) * ipi, er, 0.25),
-   ew * mix(0.35, 1.0, smoothstep(0.24, 0.78, gr)) * (1.0 - mr) * 0.45);
+  let rim_dist = mix(0.62, 1.0, near_rim);
+  light = mix(light, mix(vec3(0.28, 0.48, 0.62) * ipi, er, 0.38),
+   ew * mix(0.30, 1.0, smoothstep(0.24, 0.78, gr)) * (1.0 - mr) * 0.24 * rim_dist);
   let sr = clamp(ff * mix(0.75, 0.95, paths.mirror_coverage), 0.04, 0.55);
   light = mix(light, mix(vec3(0.09, 0.16, 0.22) * ipi, er, sr), ew * mr * (0.50 + 0.50 * gr) * 0.74);
  }

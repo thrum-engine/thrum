@@ -11,9 +11,8 @@ fn cloud_path_supported() -> bool {
     return cloud_field.plane_drift.w != 0.0;
 }
 
-fn atlas_tau(point:vec2<f32>,region:vec4<f32>,tile:vec2<f32>)->f32 {
-    let size=vec2<f32>(textureDimensions(cloud_optical_depth));
-    let uv=clamp((point-region.xy)/region.z,1.0/size,vec2<f32>(1.0)-1.0/size);
+fn atlas_tau_sized(point:vec2<f32>,region:vec4<f32>,tile:vec2<f32>,inv_size:vec2<f32>)->f32 {
+    let uv=clamp((point-region.xy)/region.z,inv_size,vec2<f32>(1.0)-inv_size);
     return max(0.0,textureSampleLevel(cloud_optical_depth,aerial_sampler,(tile+uv)*0.5,0.0).r);
 }
 fn atlas_weight(point:vec2<f32>,region:vec4<f32>)->f32 {
@@ -73,10 +72,11 @@ fn cloud_plane_factor(world_point:vec3<f32>)->f32 {
     let w=smoothstep(0.0,width,min(edge.x,edge.y));
     var tau=0.0;
     if cloud_field.far.y==1.0 {
+        let inv_size=1.0/vec2<f32>(textureDimensions(cloud_optical_depth));
         let outer=vec4<f32>(cloud_field.region.xy,cloud_field.region.z-cloud_field.region.x,0.0);
-        tau=atlas_tau(point,outer,vec2<f32>(0.0,1.0));
-        tau=mix(tau,atlas_tau(point,cloud_field.middle,vec2<f32>(1.0,0.0)),atlas_weight(point,cloud_field.middle));
-        tau=mix(tau,atlas_tau(point,cloud_field.near,vec2<f32>(0.0)),atlas_weight(point,cloud_field.near));
+        tau=atlas_tau_sized(point,outer,vec2<f32>(0.0,1.0),inv_size);
+        tau=mix(tau,atlas_tau_sized(point,cloud_field.middle,vec2<f32>(1.0,0.0),inv_size),atlas_weight(point,cloud_field.middle));
+        tau=mix(tau,atlas_tau_sized(point,cloud_field.near,vec2<f32>(0.0),inv_size),atlas_weight(point,cloud_field.near));
     }else{
         let depths=textureSampleLevel(cloud_optical_depth,aerial_sampler,saturate(uv),0.0);
         tau=max(0.0,depths.r);
@@ -89,4 +89,73 @@ fn cloud_plane_factor(world_point:vec3<f32>)->f32 {
         }
     }
     return mix(exp(-max(0.0,cloud_field.far.x)),exp(-tau),w);
+}
+
+// Segment-level evaluation for view-volume integration outside the ground band:
+// hoists ceiling rejection, linear cloud-plane projection, and single-tile atlas
+// selection once per segment while staying exact at tile and border transitions.
+fn cloud_plane_segment(eye:vec3<f32>,direction:vec3<f32>,start:f32,end:f32,count:u32)->f32 {
+    let profile=cloud_field.far.z!=0.0;
+    let ceiling=select(cloud_field.plane_drift.x,cloud_field.near.w,profile);
+    let y0=eye.y+direction.y*start;
+    let y1=eye.y+direction.y*end;
+    if !cloud_path_supported() || min(y0,y1)>=ceiling { return 1.0; }
+    if !profile && cloud_field.far.y==1.0 && max(y0,y1)<ceiling {
+        let dir=cloud_field.path_border.xyz;
+        let slope=dir.xz/dir.y;
+        let p0=eye.xz+direction.xz*start-(y0-ceiling)*slope-cloud_field.plane_drift.yz;
+        let p1=eye.xz+direction.xz*end-(y1-ceiling)*slope-cloud_field.plane_drift.yz;
+        let seg_min=min(p0,p1);
+        let seg_max=max(p0,p1);
+        if any(seg_max<=cloud_field.region.xy) || any(seg_min>=cloud_field.region.zw) {
+            return exp(-max(0.0,cloud_field.far.x));
+        }
+        let width=max(0.001,cloud_field.path_border.w);
+        let e0=min(p0-cloud_field.region.xy,cloud_field.region.zw-p0);
+        let e1=min(p1-cloud_field.region.xy,cloud_field.region.zw-p1);
+        if min(min(e0.x,e0.y),min(e1.x,e1.y))>=width {
+            let near=cloud_field.near;
+            let mid=cloud_field.middle;
+            var use_single=false;
+            var tile_region=vec4<f32>(0.0);
+            var tile_offset=vec2<f32>(0.0);
+            if min(atlas_weight(p0,near),atlas_weight(p1,near))>=1.0 {
+                use_single=true;
+                tile_region=near;
+                tile_offset=vec2<f32>(0.0,0.0);
+            } else if any(seg_max<=near.xy) || any(seg_min>=near.xy+near.z) {
+                if min(atlas_weight(p0,mid),atlas_weight(p1,mid))>=1.0 {
+                    use_single=true;
+                    tile_region=mid;
+                    tile_offset=vec2<f32>(1.0,0.0);
+                } else if any(seg_max<=mid.xy) || any(seg_min>=mid.xy+mid.z) {
+                    use_single=true;
+                    tile_region=vec4<f32>(cloud_field.region.xy,cloud_field.region.z-cloud_field.region.x,0.0);
+                    tile_offset=vec2<f32>(0.0,1.0);
+                }
+            }
+            if use_single {
+                let inv_size=1.0/vec2<f32>(textureDimensions(cloud_optical_depth));
+                let hi_uv=vec2<f32>(1.0)-inv_size;
+                let uv0=(p0-tile_region.xy)/tile_region.z;
+                let uv1=(p1-tile_region.xy)/tile_region.z;
+                let inv_count=1.0/f32(count);
+                var visible=0.0;
+                for (var sample=0u;sample<count;sample++) {
+                    let t=(f32(sample)+0.5)*inv_count;
+                    let uv=clamp(mix(uv0,uv1,t),inv_size,hi_uv);
+                    let tau=max(0.0,textureSampleLevel(cloud_optical_depth,aerial_sampler,(tile_offset+uv)*0.5,0.0).r);
+                    visible+=exp(-tau);
+                }
+                return visible*inv_count;
+            }
+        }
+    }
+    var visible=0.0;
+    let inv_count=1.0/f32(count);
+    for (var sample=0u;sample<count;sample++) {
+        let t=(f32(sample)+0.5)*inv_count;
+        visible+=cloud_plane_factor(eye+direction*mix(start,end,t));
+    }
+    return visible*inv_count;
 }

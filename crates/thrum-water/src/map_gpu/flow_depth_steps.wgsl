@@ -8,5 +8,7 @@
         // where the raster already has the chart's standing relief.
         work.play=play;
         work.chop=has_chop;
-        let limit = select(12u, 5u, has_chop);
+        let far_view = length(input.world.xz - view.camera_xyz_time.xz) > 4.0;
+        let base_limit = select(select(12u, 5u, far_view), 5u, has_chop);
+        let limit = select(base_limit, 2u, water.overlay.w <= 2u && !below);
         for (var i = 0u; i < limit; i++) {

@@ -160,16 +160,53 @@ impl OpenSky {
                 // Keep `weather.size = 128` because `WeatherMap` sizes `puff_sources` from
                 // `size^2 * 128`: shrinking `size` while keeping the 409.6 km level-3 span
                 // overflows `puff_sources` on heaped/banked weather (e.g. mist and dust storms).
-                // Relax `maximum_age` instead so steady-state updates stay cheap.
-                config.weather.maximum_age = 12.0;
+                // Relax `maximum_age` and `key_interval` instead, and keep `sun.size = 32` to
+                // fill all 32 lanes of a single Sun-path compute workgroup without waste.
+                config.weather.maximum_age = 16.0;
                 config.volume = WeatherVolumeProfile {
-                    size: 128,
+                    size: 112,
+                    key_interval: 90,
+                    coarse: [
+                        ([100.0, 50.0], 44),
+                        ([200.0, 100.0], 44),
+                        ([400.0, 200.0], 44),
+                        ([800.0, 400.0], 44),
+                        ([1600.0, 800.0], 30),
+                    ]
+                    .map(|(voxel, side)| CoarseLevel { voxel, side })
+                    .to_vec(),
+                    coarse_slots: 16_384,
+                    ..WeatherVolumeProfile::default()
+                };
+                config.sun = SunProfile {
+                    size: 32,
+                    levels: [(300.0, 12, 8.0), (900.0, 16, 16.0), (3600.0, 16, 24.0)].map(
+                        |(texel, slices, maximum_age)| SunLevel {
+                            texel,
+                            slices,
+                            maximum_age,
+                        },
+                    ),
+                    ground_size: 192,
+                    lowest_elevation: 2.0_f64.to_radians(),
+                    border_fraction: 0.1,
+                };
+            }
+            1 => {
+                // Keep `weather.size = 128` for the full 409.6 km heaped-plume buffer budget;
+                // align `sun.size = 32` to a single 32-lane Sun-path workgroup (halving Sun-path
+                // dispatches vs 64/48) while keeping 24/28/28 vertical height slices and 384 ground
+                // field resolution for smooth 60+ FPS.
+                config.weather.maximum_age = 10.0;
+                config.volume = WeatherVolumeProfile {
+                    size: 144,
+                    key_interval: 60,
                     coarse: [
                         ([100.0, 50.0], 52),
                         ([200.0, 100.0], 52),
                         ([400.0, 200.0], 52),
                         ([800.0, 400.0], 52),
-                        ([1600.0, 800.0], 36),
+                        ([1600.0, 800.0], 34),
                     ]
                     .map(|(voxel, side)| CoarseLevel { voxel, side })
                     .to_vec(),
@@ -178,46 +215,14 @@ impl OpenSky {
                 };
                 config.sun = SunProfile {
                     size: 32,
-                    levels: [(300.0, 24, 6.0), (900.0, 28, 12.0), (3600.0, 28, 20.0)].map(
+                    levels: [(300.0, 24, 4.0), (900.0, 28, 8.0), (3600.0, 28, 14.0)].map(
                         |(texel, slices, maximum_age)| SunLevel {
                             texel,
                             slices,
                             maximum_age,
                         },
                     ),
-                    ground_size: 256,
-                    lowest_elevation: 2.0_f64.to_radians(),
-                    border_fraction: 0.1,
-                };
-            }
-            1 => {
-                // Keep `weather.size = 128` for the full 409.6 km heaped-plume buffer budget;
-                // relax `maximum_age` to lower steady-state update cadence on Medium.
-                config.weather.maximum_age = 6.0;
-                config.volume = WeatherVolumeProfile {
-                    size: 160,
-                    coarse: [
-                        ([100.0, 50.0], 56),
-                        ([200.0, 100.0], 56),
-                        ([400.0, 200.0], 56),
-                        ([800.0, 400.0], 56),
-                        ([1600.0, 800.0], 36),
-                    ]
-                    .map(|(voxel, side)| CoarseLevel { voxel, side })
-                    .to_vec(),
-                    coarse_slots: 28_512,
-                    ..WeatherVolumeProfile::default()
-                };
-                config.sun = SunProfile {
-                    size: 64,
-                    levels: [(150.0, 64, 2.5), (450.0, 72, 5.0), (1800.0, 72, 9.0)].map(
-                        |(texel, slices, maximum_age)| SunLevel {
-                            texel,
-                            slices,
-                            maximum_age,
-                        },
-                    ),
-                    ground_size: 512,
+                    ground_size: 384,
                     lowest_elevation: 2.0_f64.to_radians(),
                     border_fraction: 0.1,
                 };
@@ -252,10 +257,12 @@ impl OpenSky {
     /// # Errors
     /// Refuses a seed or a height that the cloud model does not take.
     pub fn shade_with_detail(self, detail: u8) -> Result<Shade, Error> {
-        // `LOCAL_LIGHT_FILL` enforces a minimum fill of 32 per frame (`32..=1024`), so Low uses 32.
+        // `LOCAL_LIGHT_FILL` enforces a minimum fill of 32 per frame (`32..=1024`), so Low/Medium use 32.
+        // In sparse-volume marches, `steps_to_double` governs step lengthening past the near-cloud
+        // clamping floor (`max(30 m, 0.004 * d)`), directly scaling ray-march iterations.
         let (step, refresh_stride, steps_to_double, light_fill) = match detail {
-            0 => (116.0, 2, 2, 32),
-            1 => (60.0, 2, 6, 36),
+            0 => (116.0, 2, 1, 32),
+            1 => (88.0, 2, 3, 32),
             2 => (44.0, 2, STEPS_TO_DOUBLE, LIGHT_FILL),
             _ => (34.0, 2, 12, 96),
         };

@@ -286,13 +286,21 @@ pub(crate) fn source(
         } else {
             "aerial_frame.sun_lux.xyz"
         };
+        let hits_band = if ground {
+            "fn volume_cloud_hits_band(p0: vec2<f32>, p1: vec2<f32>) -> bool {\n\
+                 return all(max(p0, p1) > ground_band_mapping.region.xy)\n\
+                     && all(min(p0, p1) < ground_band_mapping.region.zw);\n\
+             }"
+        } else {
+            "fn volume_cloud_hits_band(p0: vec2<f32>, p1: vec2<f32>) -> bool { return false; }"
+        };
         format!(
             "@group(1) @binding(3) var<uniform> aerial_frame: Atmosphere;\n\
              @group(1) @binding(4) var aerial_sampler: sampler;\n{source}\n\
              fn volume_cloud_path() -> vec3<f32> {{\n\
                  if !cloud_path_supported() {{ return vec3(0.0); }}\n\
                  return {direction};\n\
-             }}\n{}",
+             }}\n{hits_band}\n{}",
             wgsl!("atmosphere/volume_cloud_segment.wgsl")
         )
     } else {
@@ -304,7 +312,7 @@ pub(crate) fn source(
     let medium_code = if medium {
         wgsl!("atmosphere/volume_medium.wgsl")
     } else {
-        "fn medium_cell(xy: vec2<i32>, layer: u32, point: vec3<f32>) -> vec4<f32> { return vec4(0.0); }"
+        "fn medium_cell(xy: vec2<i32>, layer: u32, reproj: VolumeReproj) -> vec4<f32> { return vec4(0.0); }"
     };
     let surface = if ground {
         "fn volume_ground_visibility(point: vec3<f32>, depth: f32) -> f32 {

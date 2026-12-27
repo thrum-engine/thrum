@@ -28,6 +28,21 @@ fn river_swell_level(point: vec2<f32>, level: u32) -> f32 {
     return height;
 }
 
+// Hardware-filtered long-wave displacement for pixels beyond lens-cut precision
+// (and Preset::Low). A >20 m swell sampled on a 1 m grid has sub-millimetre bilinear
+// error, replacing 8 manual texel loads per Newton step plus a 4x4 Lagrange cubic.
+fn river_swell_fast_disp(point: vec2<f32>, level: u32) -> vec3<f32> {
+    let uv = (point - water.cache[level].xy) / (128.0 * water.cache[level].z);
+    let layer = i32(level * 5u);
+    var d = textureSampleLevel(long_field, bounded, uv, layer, 0.0).xyz
+        + textureSampleLevel(long_field, bounded, uv, layer + 4, 0.0).yzw;
+    let age = water.long_covariance[0].w;
+    if age != 0.0 {
+        d += age * textureSampleLevel(long_field, bounded, uv, layer + 2, 0.0).xyz;
+    }
+    return d * long_fade(point);
+}
+
 fn river_swell(point: vec2<f32>, spacing: f32, row: SurfaceRow) -> f32 {
     if row.gains.x * water.heights.x == 0.0 { return 0.0; }
     // The column's map row fixes its gain for the whole inverse, as in the
@@ -37,6 +52,26 @@ fn river_swell(point: vec2<f32>, spacing: f32, row: SurfaceRow) -> f32 {
     let low = u32(lod);
     let blend = fract(lod);
     let gain = row.gains.x;
+    let cam_dist = length(point - view.camera_xyz_time.xz);
+    if water.overlay.w <= 2u || cam_dist > 2.5 {
+        var offset = vec2(0.0);
+        var height = 0.0;
+        let max_iters = select(3u, 1u, water.overlay.w <= 2u);
+        for (var i = 0u; i <= max_iters; i++) {
+            let rest = point + offset;
+            var d = river_swell_fast_disp(rest, low);
+            if blend > 0.0 {
+                d = mix(d, river_swell_fast_disp(rest, min(low + 1u, long_max_level())), blend);
+            }
+            height = d.y;
+            let next = -gain * d.xz;
+            if i == max_iters || dot(next - offset, next - offset) < 4e-6 {
+                break;
+            }
+            offset = next;
+        }
+        return height * gain;
+    }
     var offset = vec2(0.0);
     for (var i = 0u; i < 12u; i++) {
         let rest = point + offset;

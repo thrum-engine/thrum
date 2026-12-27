@@ -20,3 +20,17 @@ fn cloud_plane_factor(world_point: vec3<f32>) -> f32 {
     let tau=max(0.0,textureSampleLevel(cloud_optical_depth,aerial_sampler,uv,0.0).r);
     return exp(-tau);
 }
+
+fn cloud_plane_segment(eye: vec3<f32>, direction: vec3<f32>, start: f32, end: f32, count: u32) -> f32 {
+    if !cloud_path_supported()
+        || min(eye.y + direction.y * start, eye.y + direction.y * end) >= cloud_field.plane_drift.x {
+        return 1.0;
+    }
+    var visible = 0.0;
+    let inv_count = 1.0 / f32(count);
+    for (var sample = 0u; sample < count; sample++) {
+        let t = (f32(sample) + 0.5) * inv_count;
+        visible += cloud_plane_factor(eye + direction * mix(start, end, t));
+    }
+    return visible * inv_count;
+}

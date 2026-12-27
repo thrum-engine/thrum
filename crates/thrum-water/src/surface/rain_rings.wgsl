@@ -15,12 +15,14 @@
         let base_resist = depth_resist + flow_resist;
         let reach = weather_ice_cover * 1.02 - 0.02;
         let delta = reach - base_resist;
+        let flow_shear = smoothstep(0.15, 0.55, flow_resist);
+        let guard = 0.27 + 0.26 * flow_shear;
 
-        // `edge_noise` is bounded in [-0.15, +0.16] and the transition/fringe band is <= 0.09.
+        // `edge_noise` is bounded within `[-guard, +guard]` and the transition/fringe band is <= 0.09.
         // Skip multi-octave edge synthesis in solid ice interior and deep open water.
-        if delta > 0.27 {
+        if delta > guard {
             water_ice_mask = 1.0;
-        } else if delta > -0.26 {
+        } else if delta > -guard {
             // Sample on stationary rest coordinates so Gerstner wave sway never drags the frozen shelf.
             let p_ice = input.rest;
             // Organic multi-scale crystalline edge perturbation (non-blob, jagged angular crystal shelves).
@@ -36,9 +38,21 @@
             ) * 0.78;
             let fine_jagged = rain_noise(p_ice * 2.6 + edge_warp * 1.6);
 
-            let edge_noise = (shelf_lobe - 0.5) * 0.16
+            var edge_noise = (shelf_lobe - 0.5) * 0.16
                 + (fine_jagged - 0.5) * 0.075
                 + (clamp(crystal_edge, 0.0, 0.8) - 0.32) * 0.09;
+            // Current-sheared organic ice breakup at river mouths so jagged translucent
+            // ice tongues and broken plates form along the banks instead of a blunt cutoff.
+            if flow_shear > 0.001 {
+                let fdir = row.current / max(w_speed, 1e-4);
+                let fperp = vec2(-fdir.y, fdir.x);
+                let p_flow = vec2(dot(p_ice, fdir) * 0.34, dot(p_ice, fperp) * 1.12);
+                let tongue = rain_noise(p_flow * 0.52 + edge_warp * 0.9 + vec2(3.1, 7.4)) - 0.5;
+                let floe = abs(
+                    rain_noise(p_flow * 1.32 + edge_warp * 1.3 + vec2(8.7, 2.5)) * 2.0 - 1.0,
+                ) - 0.42;
+                edge_noise += flow_shear * (tongue * 0.28 + floe * 0.18);
+            }
             let resist = base_resist + edge_noise;
 
             // Crisp thin crystal freeze edge when freezing; softer wet slushy margin during active thaw.

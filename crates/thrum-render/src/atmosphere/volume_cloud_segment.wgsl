@@ -11,10 +11,14 @@ fn volume_cloud_visibility(eye: vec3<f32>, direction: vec3<f32>, projection: f32
                            start: f32, end: f32) -> f32 {
     if projection < 0.0 { return 1.0; }
     let count = u32(clamp(ceil((end - start) * projection / 64.0), 1.0, 16.0));
+    if !volume_cloud_hits_band(eye.xz + direction.xz * start, eye.xz + direction.xz * end) {
+        return cloud_plane_segment(eye, direction, start, end, count);
+    }
     var visible = 0.0;
+    let inv_count = 1.0 / f32(count);
     for (var sample = 0u; sample < count; sample++) {
-        let t = (f32(sample) + 0.5) / f32(count);
+        let t = (f32(sample) + 0.5) * inv_count;
         visible += cloud_factor(eye + direction * mix(start, end, t));
     }
-    return visible / f32(count);
+    return visible * inv_count;
 }

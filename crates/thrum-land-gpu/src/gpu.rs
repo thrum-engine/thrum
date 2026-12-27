@@ -296,7 +296,7 @@ fn forward_source(scene: &str, entries: &str) -> String {
         ""
     };
     let grass_weather = if scene.contains("fn rain_wetted(") {
-        "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32 }
+        "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32, melt: f32 }
         fn grass_weather_open(root: vec3<f32>) -> f32 {
             let wet = shadows.rain_state.x;
             let snow = shadows.weather_surface.x;
@@ -311,14 +311,28 @@ fn forward_source(scene: &str, entries: &str) -> String {
             if metrics.x <= 0.0 || range >= metrics.x { return 1.0; }
             let p = (shadows.rain_view_proj * vec4(root + vec3(0.0, 2.0 * metrics.y, 0.0), 1.0)).xyz;
             let texel = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
-            let open = f32(rain_depth(vec2<i32>(floor(texel))) <= p.z + metrics.w);
+            let base = vec2<i32>(floor(texel));
+            let bias = p.z + metrics.w;
+            var open = f32(rain_depth(base) <= bias);
+            if open < 0.5 && snow > 0.45 {
+                // Under heavy snow, softly feather drifting snow around outdoor pine tree-wells
+                // and thin poles with 4 diagonal taps while keeping wide roof interiors sheltered.
+                let s = smoothstep(0.45, 0.90, snow);
+                let r = i32(round(mix(5.0, 12.0, s)));
+                let ring = f32(rain_depth(base + vec2(r, r)) <= bias)
+                    + f32(rain_depth(base + vec2(-r, r)) <= bias)
+                    + f32(rain_depth(base + vec2(r, -r)) <= bias)
+                    + f32(rain_depth(base + vec2(-r, -r)) <= bias);
+                open = ring * (0.88 / 4.0);
+            }
             let far = smoothstep(0.75 * metrics.x, metrics.x, range);
             return mix(open, 1.0, far);
         }
         fn grass_snow_weight(open: f32) -> f32 {
             let snow = shadows.weather_surface.x;
+            let melt = shadows.weather_surface.z;
             if snow <= 0.25 { return 0.0; }
-            return smoothstep(0.25, 0.92, snow) * open;
+            return smoothstep(0.25, 0.92, snow) * (1.0 - smoothstep(0.08, 0.65, melt)) * open;
         }
         fn grass_weather_factors(at: vec3<f32>, slope: vec3<f32>, open: f32) -> GrassWeather {
             let wet = shadows.rain_state.x;
@@ -327,10 +341,11 @@ fn forward_source(scene: &str, entries: &str) -> String {
             let melt = shadows.weather_surface.z;
             let dust = shadows.rain_from.w;
             let flash = shadows.weather_flash.w;
-            if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && dust <= 0.0 && flash <= 0.0 {
-                return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0);
+            if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && dust <= 0.0 && flash <= 0.0 && melt <= 0.0 {
+                return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
             }
             let ice_eff = ice * (1.0 - smoothstep(0.05, 0.55, melt));
+            let ice_open = mix(0.55, 1.0, open);
             var flash_lux = 0.0;
             if flash > 0.001 {
                 let to_bolt = shadows.weather_flash.xyz - at;
@@ -341,14 +356,14 @@ fn forward_source(scene: &str, entries: &str) -> String {
                 let atten = 1.0 / (1.0 + dist2 / 14000.0);
                 flash_lux = flash * (1200.0 + 3800.0 * atten) * mix(0.14, 1.0, open) * (0.45 * ci);
             }
-            return GrassWeather(wet * open, snow * open, ice_eff * open, dust * open, flash_lux);
+            return GrassWeather(wet * open, snow * open, ice_eff * ice_open, dust * open, flash_lux, melt);
         }"
     } else {
-        "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32 }
+        "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32, melt: f32 }
         fn grass_weather_open(_root: vec3<f32>) -> f32 { return 1.0; }
         fn grass_snow_weight(_open: f32) -> f32 { return 0.0; }
         fn grass_weather_factors(_at: vec3<f32>, _slope: vec3<f32>, _open: f32) -> GrassWeather {
-            return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0);
+            return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         }"
     };
     [

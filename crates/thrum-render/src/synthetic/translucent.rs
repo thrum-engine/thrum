@@ -371,13 +371,19 @@ pub fn compose_translucent(mut source: String) -> String {
     }
 
     // 6. Update `material_lighting.wgsl`'s Sun evaluation and call `opaque_radiance_translucent`.
-    let sun_irradiance_expr = if has_cloud {
-        "sun_irradiance(input.world_position)*sun_factor*cloud_factor(input.world_position)"
+    let has_rain = source.contains("weather_extra_light(input.world_position");
+    let sun_irr = if has_rain {
+        "cached_sun_irradiance"
     } else {
-        "sun_irradiance(input.world_position)*sun_factor"
+        "sun_irradiance(input.world_position)"
     };
-    let sun_arg = if source.contains("weather_extra_light(input.world_position") {
-        "sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor)"
+    let sun_irradiance_expr = if has_cloud {
+        format!("{sun_irr}*sun_factor*cloud_factor(input.world_position)")
+    } else {
+        format!("{sun_irr}*sun_factor")
+    };
+    let sun_arg = if has_rain {
+        "sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor, cached_sun_irradiance)"
     } else {
         "sun"
     };
@@ -390,9 +396,9 @@ pub fn compose_translucent(mut source: String) -> String {
         ""
     };
     let effective_irr = if has_cloud {
-        "sun_irradiance(input.world_position)*effective_sun_factor*cloud_factor(input.world_position)"
+        format!("{sun_irr}*effective_sun_factor*cloud_factor(input.world_position)")
     } else {
-        "sun_irradiance(input.world_position)*effective_sun_factor"
+        format!("{sun_irr}*effective_sun_factor")
     };
     let new_sun_block = format!(
         "    let surface_transmission = material.transmission;\n    var effective_sun_factor = sun_factor;\n    if surface_transmission.w > 0.0 && dot(-n, light.direction_to_light.xyz) > 0.0 {{\n{far_vis}    }}\n    let sun = direct_brdf_translucent(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{effective_irr},h,fresnel_power,surface_transmission);\n    return opaque_radiance_translucent(input, surface_base, metalness, roughness, n, v, surface_ao,\n        {sun_arg}, material.emissive_cutoff.rgb*emissive.rgb, submerged, surface_transmission);"
@@ -756,6 +762,67 @@ mod tests {
             )
             .validate(&module)
             .unwrap_or_else(|err| panic!("validation failed: {err:?}"));
+        }
+    }
+
+    #[test]
+    fn rain_and_translucent_share_cached_sun_irradiance() {
+        use crate::atmosphere::overlay::Lighting;
+        use crate::capabilities::{AmbientOcclusionMethod, SunShadowMethod};
+        use crate::shaders::{AtmosphereVariant, CloudVariant, SceneVariant};
+        use crate::synthetic::scene_source::{MappedSunFilter, SunShadows, main_source};
+
+        for cloud in [CloudVariant::Absent, CloudVariant::Gpu] {
+            let base = SceneVariant {
+                lighting: Lighting::Clear,
+                atmosphere: AtmosphereVariant::Clear,
+                cloud,
+                charts: crate::atmosphere::overlay::ChartBindings::Uniform,
+                wetness: None,
+                sun_path: None,
+                shadows: SunShadows::Enabled,
+                mapped_sun: MappedSunFilter::WideGather,
+                sun: SunShadowMethod::Maps,
+                lamps: None,
+                soft_sun: false,
+                occlusion: Some(AmbientOcclusionMethod::ScreenSpace),
+                bounce: false,
+                probes: false,
+                translucent: false,
+                reflections: false,
+                laid: false,
+                rain: true,
+            };
+            let opaque_rain = main_source(base);
+            let post_translucent = compose_translucent(opaque_rain.clone());
+            let built_translucent = main_source(SceneVariant {
+                translucent: true,
+                ..base
+            });
+            for source in [&opaque_rain, &post_translucent, &built_translucent] {
+                assert_eq!(
+                    source
+                        .matches(
+                            "let cached_sun_irradiance = sun_irradiance(input.world_position);"
+                        )
+                        .count(),
+                    1,
+                    "rain forward shaders must cache sun_irradiance once"
+                );
+                assert_eq!(
+                    source.matches("sun_irradiance(at)").count(),
+                    0,
+                    "weather_extra_light must reuse cached sun_irradiance rather than re-reading the LUT"
+                );
+                let module = wgpu::naga::front::wgsl::parse_str(source)
+                    .unwrap_or_else(|err| panic!("parse failed: {}", err.emit_to_string(source)));
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::all(),
+                )
+                .validate(&module)
+                .unwrap_or_else(|err| panic!("validation failed: {err:?}"));
+            }
         }
     }
 }
