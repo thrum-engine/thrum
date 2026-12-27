@@ -1,0 +1,176 @@
+use super::super::{
+    rocks::Rocks,
+    runoff::{Knot, Runoff},
+};
+use super::{COLUMNS, ROWS, Segment, Vertex, curtain, strip};
+use glam::Vec3;
+use thrum_water_model::{Plunge, SheetProfile};
+
+pub(in crate::falls) type Bends = [Option<Runoff>; COLUMNS + 1];
+
+impl Vertex {
+    fn knot(self, fraction: f32) -> Knot {
+        Knot {
+            place: Vec3::from_slice(&self.world_time),
+            velocity: Vec3::from_slice(&self.velocity_along),
+            time: self.world_time[3],
+            distance: self.across_fraction[1] * fraction,
+        }
+    }
+
+    fn deflect(&mut self, path: &Runoff) {
+        let f = self.across_fraction[3];
+        // Unresolved folding would push the skin through the support.
+        // Settle onto the rock before the contact and preserve that
+        // attachment downstream of the strike.
+        self.edge_receiver[3] =
+            1.0 - ((path.first - f) * self.across_fraction[1] / 0.32).clamp(0.0, 1.0);
+        let Some((p, normal, air)) = path.sample(f) else {
+            return;
+        };
+        let speed = p.velocity.length().max(0.1);
+        let flux = self.discharge[3] * Vec3::from_slice(&self.velocity_along).length();
+        let thickness = (flux / speed).min(0.21);
+        let leave = (p.time - path.spray.time).max(0.0);
+        let lift = (0.009 + 0.53 * thickness) * (-air * 4.0).exp();
+        let place = p.place + normal * lift;
+        self.discharge[2] = air;
+        self.world_time = place.extend(p.time).to_array();
+        self.velocity_along[..3].copy_from_slice(&p.velocity.to_array());
+        self.discharge[3] = thickness;
+        self.discharge[1] = self.discharge[1].max(0.82 * (-leave * 2.7).exp());
+    }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "bounded row count")]
+pub(in crate::falls) fn route(segments: &mut [Segment], rocks: &Rocks, profile: SheetProfile) {
+    for index in 0..segments.len() {
+        // Use the same physical chords at every presentation density.
+        let section = |t| curtain(strip(segments, index, profile, t));
+        let mut columns = std::array::from_fn::<_, { COLUMNS + 1 }, _>(|_| None);
+        let mut a = section(0.0);
+        let mut any = false;
+        for row in 1..=ROWS {
+            let t = row as f32 / ROWS as f32;
+            let b = section(f64::from(t));
+            for (i, path) in columns.iter_mut().enumerate() {
+                if path.is_some() {
+                    continue;
+                }
+                let from = a[i].knot(t - 1.0 / ROWS as f32);
+                let to = b[i].knot(t);
+                let Some(hit) = rocks.sweep(from.place, to.place) else {
+                    continue;
+                };
+                let level = b[i].edge_receiver[1];
+                if from.place.lerp(to.place, hit.fraction).y <= level + 0.004 {
+                    continue;
+                }
+                let forward = (from.velocity * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero();
+                *path = Some(Runoff::turn(
+                    rocks,
+                    from,
+                    to,
+                    hit,
+                    b[i].across_fraction[1],
+                    level,
+                    forward,
+                ));
+                any = true;
+            }
+            a = b;
+        }
+        if any {
+            segments[index].bends = Some(Box::new(columns));
+        }
+    }
+}
+
+// A stream tube cannot stretch a sheet across two different sides
+// of a boulder. Continue each half independently where the cross
+// section opens, with a soft edge and its own time in flight.
+pub(super) fn split(a: Vertex, b: Vertex) -> Option<[Vertex; 2]> {
+    if a.edge_receiver[3] + b.edge_receiver[3] == 0.0 {
+        return None;
+    }
+    let place = |v: Vertex| Vec3::from_slice(&v.world_time);
+    let delta = place(b) - place(a);
+    let step = (b.velocity_along[3] - a.velocity_along[3]).abs().max(0.001);
+    let across = Vec3::new(a.across_fraction[0], 0.0, a.across_fraction[2]);
+    let shear = (delta - step * across).length() / step;
+    let stretch = delta.length() / step;
+    let strain = (stretch - 1.15).max(shear - 0.62);
+    if strain <= 0.0 {
+        return None;
+    }
+    let separate = (strain * 1.57).min(1.0);
+    let middle = super::section_vertex([a, a, b], 0.75);
+    let bank = |mut v: Vertex, sign: f32| {
+        let velocity = Vec3::from_slice(&v.velocity_along).normalize_or_zero();
+        let lateral = (across - velocity * across.dot(velocity)).normalize_or(across);
+        let limit = 0.48 * step;
+        let width = limit * (0.63 + 0.37 * (v.discharge[3] / 0.04).min(1.0));
+        let p = place(v) + sign * width * lateral;
+        v.world_time[..3].copy_from_slice(&p.to_array());
+        v.velocity_along[3] += sign * 0.5 * step;
+        v.edge_receiver[0] = 1.0;
+        super::section_vertex([middle, middle, v], 0.5 + 0.5 * separate)
+    };
+    Some([bank(a, 1.0), bank(b, -1.0)])
+}
+
+impl Segment {
+    pub(super) fn turn(&self, mut row: [Vertex; COLUMNS + 1]) -> [Vertex; COLUMNS + 1] {
+        if let Some(paths) = self.bends.as_deref() {
+            for (vertex, path) in row.iter_mut().zip(paths) {
+                if let Some(bend) = path {
+                    vertex.deflect(bend);
+                }
+            }
+        }
+        row
+    }
+
+    // The interaction grid keeps one finite footprint per surveyed
+    // segment. Integrate the surviving vertical momentum and head over
+    // its width. A trapped column delivers neither to the pool.
+    #[expect(clippy::cast_precision_loss, reason = "bounded column count")]
+    pub(in crate::falls) fn arrival(&self) -> Option<Plunge> {
+        let mut result = self.plunge?;
+        let Some(paths) = self.bends.as_deref() else {
+            return Some(result);
+        };
+        let mut flow = 0.0;
+        let mut centre = glam::DVec2::ZERO;
+        let mut time = 0.0;
+        let mut vertical = 0.0;
+        let mut head = 0.0;
+        let [a, b] = self.data.lip.map(glam::DVec2::from_array);
+        for (i, path) in paths.iter().enumerate() {
+            let f = i as f64 / COLUMNS as f64;
+            let weight = if i == 0 || i == COLUMNS { 0.5 } else { 1.0 };
+            let mut foot = result;
+            if let Some(path) = path {
+                let Some(hit) = path.arrival(foot) else {
+                    continue;
+                };
+                foot = hit;
+            } else {
+                foot.place = (glam::DVec2::from_array(foot.place) + (b - a) * (f - 0.5)).to_array();
+            }
+            centre += glam::DVec2::from_array(foot.place) * weight;
+            time += foot.time * weight;
+            vertical += foot.normal_speed * weight;
+            head += foot.drop * weight;
+            flow += weight;
+        }
+        if flow == 0.0 {
+            return None;
+        }
+        result.place = (centre / flow).to_array();
+        result.time = time / flow;
+        result.normal_speed = vertical / COLUMNS as f64;
+        result.drop = head / COLUMNS as f64;
+        Some(result)
+    }
+}

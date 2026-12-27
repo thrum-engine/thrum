@@ -73,7 +73,39 @@ impl BankFilm {
             reach.level(-115. + 230. * f64::from(u32::try_from(i).expect("station")) / 63.)
         }))
     }
-    pub(super) fn wet(&mut self, line: Self, dt: f64) {
+    // At the spring, spend four readings on the levels above and
+    // below the lip, then six by five on each shoulder. The two
+    // sides can dry separately, even at the same river station.
+    pub(crate) fn spring(map: &Map, contacts: &thrum_water::FallContacts) -> Self {
+        let surface = |z| {
+            let at = [crate::river::SPRING[0], z];
+            map.sample(at).filter(|s| s.depth > 0.0).map_or_else(
+                || map.bed().height(at).unwrap_or_default() - 0.4,
+                |s| s.row.level,
+            )
+        };
+        let pool = surface(-24.0);
+        let mut line = [pool; STATIONS];
+        line[..4].copy_from_slice(&[surface(-41.0), surface(-27.5), pool, surface(-12.0)]);
+        contacts.wet_points(map, |[x, y, z], r| {
+            let side = usize::from(x > 180.0);
+            let x = f64::from(x) - [173.5, 183.5][side];
+            let z = f64::from(z) + 26.9;
+            for k in 0_u8..30 {
+                let dx = x - 0.5 * f64::from(k % 6);
+                let dz = z - 0.78 * f64::from(k / 6);
+                let gap = dx.hypot(dz) - f64::from(r);
+                if gap < 0.62 {
+                    let i = 4 + 30 * side + usize::from(k);
+                    let stain = f64::from(y) + 0.12 - 2.8 * (gap - 0.18).max(0.0);
+                    line[i] = line[i].max(stain);
+                }
+            }
+        });
+        Self(line)
+    }
+
+    pub(crate) fn wet(&mut self, line: Self, dt: f64) {
         let dry = (-dt / 24.0).exp();
         for (height, level) in self.0.iter_mut().zip(line.0) {
             *height = level + (*height - level).max(0.0) * dry;

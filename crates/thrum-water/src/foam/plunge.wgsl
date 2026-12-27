@@ -19,8 +19,10 @@ fn plunge_births(point: vec2<f32>, spacing: f32) -> vec4<f32> {
         let churn = 1.0 + 0.44 * sin(phase + 6.3 * clock) * cos(2.4 * standard.y - 3.1 * clock);
         let spread = exp(-1.15 * dot(standard, standard));
         let dilution = source.footprint_rate.x * source.footprint_rate.y / (4.0 * extent.x * extent.y);
-        let swap = min(source.footprint_rate.z, source.footprint_rate.w) * (churn - 1.0);
-        rates += spread * dilution * (source.footprint_rate.zw + vec2(-swap, swap));
+        rates += spread * churn * dilution * source.footprint_rate.zw;
     }
-    return vec4(rates, 0.0, 0.0);
+    // Keep the receiver's limit on local work. Entraining an air
+    // column costs more than covering a square metre with film.
+    let power = min(rates, vec2(3.3 / CHART_LOSS_BIRTH_RATE));
+    return vec4(power * vec2(AIR_PER_WORK, CHART_LOSS_BIRTH_RATE), 0.0, 0.0);
 }

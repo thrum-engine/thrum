@@ -58,9 +58,11 @@ fn water_optical_paths(
     let needs_local = mirror_weight < 1.0 || mouth > 0.0;
     var reflected = empty_hit();
     var through = empty_hit();
-    if BODY_OPTICS && (mask & GATHER_BODY_MASK) != 0u && slope_weight > 0.0 {
+    let falls = select(0u, mask & optics.shaft_extent.z, FALL_OPTICS);
+    if BODY_OPTICS && (mask & GATHER_BODY_MASK) != 0u && (slope_weight > 0.0 || falls != 0u) {
         if needs_local { reflected = trace_bodies(world, reflected_ray, reach, mask, 0.0); }
-        through = trace_bodies(world, refracted_ray, optics.extinction_sight.w, mask, 0.0);
+        // The falling film lives in air. Only reflected rays can see it.
+        through = trace_bodies(world, refracted_ray, optics.extinction_sight.w, mask & ~falls, 0.0);
     }
     if PLUNGING_SURF && !hollow_surface { still *= smoothstep(0.25,0.91,n.y); }
     if hollow_surface {
@@ -72,7 +74,11 @@ fn water_optical_paths(
     var body = no_reflection(reach);
     if reflected.distance > 0.0 {
         let along = dot(reflected.point - world, reflected_ray);
-        let weight = reflected.edge * slope_weight * reach_weight(along, reach);
+        var slope = slope_weight;
+        if falls != 0u && fall_coverage(reflected) > 0.018 {
+            slope = max(slope, smoothstep(0.70, 0.98, n.y));
+        }
+        let weight = reflected.edge * slope * reach_weight(along, reach);
         body = ReflectionLayer(reflected, along, weight);
     }
     var scene = no_reflection(reach);
@@ -86,6 +92,9 @@ fn water_optical_paths(
         outgoing = reflect_layer(scene, reflect_layer(body, sky, fresnel), fresnel);
     }
 
+    if FALL_OPTICS && falls != 0u && mirror < 0 {
+        outgoing = resolve_level_fall(outgoing, world, v, n, reach, falls, fresnel, reflected);
+    }
     var mirror_coverage = 0.0;
     if mirror >= 0 {
         let light = mirror_light(mirror, world, n, covariance, depth, 0.25);

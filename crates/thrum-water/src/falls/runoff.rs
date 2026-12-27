@@ -1,0 +1,306 @@
+//! Resolve a free stream once where it first hits a rock. From there
+//! follow gravity between successive contacts. Store time as well as
+//! distance so that texture, spray and the plunge all see the delay.
+use super::rocks::{Hit, Rocks};
+use glam::Vec3;
+use thrum_water_model::Plunge;
+
+const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+const SKIN: f32 = 0.0007;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Knot {
+    pub place: Vec3,
+    pub velocity: Vec3,
+    pub time: f32,
+    pub distance: f32,
+}
+
+impl Knot {
+    fn between(self, to: Self, t: f32) -> Self {
+        Self {
+            place: self.place.lerp(to.place, t),
+            velocity: self.velocity.lerp(to.velocity, t),
+            time: self.time + (to.time - self.time) * t,
+            distance: self.distance + (to.distance - self.distance) * t,
+        }
+    }
+
+    fn step(self, dt: f32) -> Self {
+        let travel = (self.velocity + 0.5 * dt * GRAVITY) * dt;
+        Self {
+            place: self.place + travel,
+            velocity: self.velocity + dt * GRAVITY,
+            time: self.time + dt,
+            distance: self.distance + travel.length(),
+        }
+    }
+}
+
+// Macroscopic free flights between contacts. Travel on the surface
+// (including tiny hops over faceted rock) stays a continuous wet film.
+pub(super) const FLIGHTS: usize = 4;
+pub(super) struct Flight {
+    pub start: Knot,
+    pub end: Knot,
+    pub normal: Vec3,
+}
+
+pub(super) struct Runoff {
+    pub flights: Vec<Flight>,
+    supports: Vec<Vec3>,
+    path: Vec<Knot>,
+    pub first: f32,
+    pub spray: Knot,
+    pub normal: Vec3,
+    lost_head: f32,
+    arrived: bool,
+}
+
+// A rough wet surface redirects some of the incident head into a fan.
+// Project the rest down the face, preserving speed on a grazing contact.
+// No pressure can send a parcel up a slope with more head than it brought.
+fn slide(velocity: Vec3, normal: Vec3, forward: Vec3) -> Vec3 {
+    let incoming = (-velocity.dot(normal)).max(0.0);
+    let tangent = velocity + normal * incoming;
+    let down = forward - normal * normal.dot(forward);
+    let side = tangent.normalize_or(down.normalize_or_zero());
+    let speed = (tangent.length_squared() + (0.41 * incoming).powi(2)).sqrt();
+    side * speed
+}
+
+impl Runoff {
+    pub(super) fn turn(
+        rocks: &Rocks,
+        a: Knot,
+        b: Knot,
+        hit: Hit,
+        length: f32,
+        level: f32,
+        forward: Vec3,
+    ) -> Self {
+        let impact = a.between(b, hit.fraction);
+        let mut path = Vec::with_capacity(48);
+        let mut supports = Vec::with_capacity(48);
+        let mut flights = Vec::new();
+        let mut start = impact;
+        let mut support = hit.normal;
+        let mut place = impact;
+        let mut normal = Some(hit.normal);
+        let mut lost_head = 0.0;
+        // Bound time on a closed shelf. A trapped stream cannot seed
+        // waves or a submerged plume in the pool behind the rock.
+        for _ in 0..128 {
+            if let Some(n) = normal {
+                Self::flight(&mut flights, start, place, support);
+                support = n;
+                let v = slide(place.velocity, n, forward);
+                lost_head +=
+                    (place.velocity.length_squared() - v.length_squared()).max(0.0) / 19.62;
+                place.velocity = v;
+                place.place += SKIN * n;
+                start = place;
+            }
+            path.push(place);
+            supports.push(normal.unwrap_or(Vec3::ZERO));
+            let dt = (0.065 / place.velocity.length().max(0.01)).min(1.0 / 30.0);
+            let next = place.step(dt);
+            let solid = rocks.sweep(place.place, next.place);
+            if next.place.y <= level && place.place.y > level {
+                let t = (place.place.y - level) / (place.place.y - next.place.y);
+                if solid.is_none_or(|hit| hit.fraction >= t) {
+                    place = place.between(next, t);
+                    place.place.y = level;
+                    break;
+                }
+            }
+            normal = solid.map(|s| s.normal);
+            place = solid.map_or(next, |s| place.between(next, s.fraction));
+            if place.place.y <= level {
+                break;
+            }
+        }
+        let arrived = place.place.y <= level;
+        Self::flight(&mut flights, start, place, support);
+        supports.push(Vec3::ZERO);
+        path.push(place);
+        Self {
+            flights,
+            supports,
+            path,
+            first: (impact.distance / length).clamp(0.0, 1.0),
+            spray: impact,
+            normal: hit.normal,
+            lost_head,
+            arrived,
+        }
+    }
+
+    fn flight(flights: &mut Vec<Flight>, start: Knot, end: Knot, normal: Vec3) {
+        let length = end.distance - start.distance;
+        if length < 0.095 {
+            return;
+        }
+        let leg = Flight { start, end, normal };
+        if flights.len() < FLIGHTS {
+            flights.push(leg);
+            return;
+        }
+        // A scatter of tiny hops across the top of a ledge must not
+        // crowd the last, much longer fall to the pool out of the draw.
+        let span = |f: &Flight| f.end.distance - f.start.distance;
+        if let Some(short) = flights
+            .iter_mut()
+            .min_by(|a, b| span(a).total_cmp(&span(b)))
+            && span(short) < length
+        {
+            *short = leg;
+        }
+    }
+
+    pub(super) fn sample(&self, fraction: f32) -> Option<(Knot, Vec3, f32)> {
+        if fraction < self.first {
+            return None;
+        }
+        let end = self.path.last()?;
+        let t = ((fraction - self.first) / (1.0 - self.first).max(1e-6)).clamp(0.0, 1.0);
+        let distance = self.spray.distance + (end.distance - self.spray.distance) * t;
+        let index = self
+            .path
+            .partition_point(|p| p.distance < distance)
+            .clamp(1, self.path.len() - 1);
+        let a = self.path[index - 1];
+        let b = self.path[index];
+        let t = ((distance - a.distance) / (b.distance - a.distance).max(1e-6)).clamp(0.0, 1.0);
+        let flight = self
+            .flights
+            .iter()
+            .find(|f| f.start.distance <= distance && distance <= f.end.distance + 1e-5);
+        let n = self.supports[index - 1]
+            .lerp(self.supports[index], t)
+            .normalize_or(flight.map_or(self.normal, |leg| leg.normal));
+        let air = flight.map_or(0.0, |f| distance - f.start.distance);
+        Some((a.between(b, t), n, air))
+    }
+
+    pub(super) fn support(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.path
+            .iter()
+            .zip(&self.supports)
+            .filter(|(_, n)| n.length_squared() > 0.0)
+            .map(|(p, _)| p.place)
+    }
+
+    pub(super) fn arrival(&self, mut free: Plunge) -> Option<Plunge> {
+        if !self.arrived {
+            return None;
+        }
+        let end = self.path.last()?;
+        free.place = [f64::from(end.place.x), f64::from(end.place.z)];
+        free.time = f64::from(end.time);
+        free.distance = f64::from(end.distance);
+        free.normal_speed = f64::from((-end.velocity.y).max(0.0));
+        free.drop = (free.drop - f64::from(self.lost_head)).max(0.0);
+        Some(free)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use thrum_water_model::SheetProfile;
+
+    fn shelf(y: f32, edge: f32) -> [[[f32; 3]; 3]; 2] {
+        let a = [-1.0, y, -0.5];
+        let b = [-1.0, y, edge];
+        let c = [1.0, y, -0.5];
+        let d = [1.0, y, edge];
+        [[a, b, c], [d, b, c]]
+    }
+
+    fn strike(rocks: &Rocks) -> Runoff {
+        let a = Knot {
+            place: Vec3::new(0.0, 1.1, -0.02),
+            velocity: Vec3::new(0.0, -4.3, 0.9),
+            time: 0.42,
+            distance: 1.0,
+        };
+        let b = a.step(0.05);
+        let hit = rocks
+            .sweep(a.place, b.place)
+            .expect("intercepted on the ledge");
+        Runoff::turn(rocks, a, b, hit, 2.2, 0.0, Vec3::Z)
+    }
+
+    fn free() -> Plunge {
+        Plunge {
+            segment: 7,
+            place: [0.0, 0.16],
+            level: 0.0,
+            time: 0.65,
+            drop: 2.0,
+            distance: 2.2,
+            sheet: SheetProfile::default().sample(0.028, 0.9, 2.0, 2.2),
+            normal_speed: 6.26,
+        }
+    }
+
+    #[test]
+    fn first_solid_wins_on_either_winding_and_through_a_shared_edge() {
+        let triangles = (0_u16..10).flat_map(|i| shelf(f32::from(i) / 10.0, 0.5));
+        let rocks = Rocks::new(triangles).unwrap();
+        for x in [-0.5, 0.0, 0.5] {
+            let at = Vec3::new(x, 0.0, 0.0);
+            let above = rocks.sweep(at + Vec3::Y, at - Vec3::Y).expect("falling");
+            let below = rocks.sweep(at - Vec3::Y, at + Vec3::Y).expect("rising");
+            assert!(above.normal.y > 0.99 && (above.fraction - 0.05).abs() < 1e-5);
+            assert!(below.normal.y < -0.99 && (below.fraction - 0.5).abs() < 1e-5);
+        }
+        assert!(rocks.sweep(Vec3::Y + Vec3::Z, Vec3::Z).is_none());
+        assert!(Rocks::new([[[f32::NAN; 3]; 3]]).is_err());
+    }
+
+    #[test]
+    fn ledge_redirects_the_stream_and_costs_head_before_the_pool() {
+        let bent = strike(&Rocks::new(shelf(1.0, 0.42)).unwrap());
+        let pool = bent.arrival(free()).expect("leaves the shelf");
+        assert!(pool.place[1] > 0.42 && pool.time > free().time);
+        assert!(pool.normal_speed > 3.9 && pool.normal_speed < free().normal_speed);
+        assert!(pool.drop > 0.7 && pool.drop < 1.5);
+        assert!(bent.sample(0.25).is_none());
+        assert!((bent.sample(1.0).unwrap().0.place.y).abs() < 1e-6);
+        let jet = bent.flights.last().expect("free fall to the pool");
+        assert!(jet.start.place.z > 0.35 && jet.end.place.y == 0.0);
+        assert!(bent.sample(1.0).unwrap().2 > 0.8);
+        assert!(bent.support().count() > 2);
+        assert!(bent.support().all(|p| p.y > 0.99));
+        for pair in bent.path.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            assert!(b.time >= a.time && b.distance >= a.distance);
+            assert!(b.place.z > 0.42 || b.place.y >= 1.0 - 1e-5);
+        }
+    }
+
+    #[test]
+    fn short_hops_do_not_crowd_out_the_long_drop() {
+        let start = Knot {
+            place: Vec3::Y,
+            velocity: Vec3::Z,
+            time: 0.0,
+            distance: 0.0,
+        };
+        let mut legs = Vec::new();
+        for t in [0.11, 0.12, 0.13, 0.14, 0.48, 0.105] {
+            Runoff::flight(&mut legs, start, start.step(t), Vec3::Y);
+        }
+        assert_eq!(legs.len(), FLIGHTS);
+        assert!(legs.iter().any(|leg| leg.end.place.y < 0.0));
+    }
+
+    #[test]
+    fn a_shelf_with_no_reachable_edge_does_not_feed_a_hidden_pool() {
+        let bent = strike(&Rocks::new(shelf(1.0, 80.0)).unwrap());
+        assert!(bent.arrival(free()).is_none());
+        assert!(bent.flights.is_empty());
+    }
+}

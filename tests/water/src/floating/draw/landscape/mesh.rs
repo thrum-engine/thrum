@@ -10,6 +10,7 @@ use glam::Vec3;
 mod forest;
 mod hills;
 mod pass;
+mod spring;
 mod stand;
 mod stones;
 
@@ -126,7 +127,7 @@ impl Mesh {
         mesh.finish(pose)
     }
 
-    fn finish(mut self, pose: super::ShorePose) -> Baked {
+    pub(super) fn finish(mut self, pose: super::ShorePose) -> Baked {
         let mut groups = super::groups::groups(&self.vertices, &mut self.indices);
         let mut records = vec![pose];
         self.append_stand(&mut records, &mut groups);

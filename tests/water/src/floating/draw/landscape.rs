@@ -48,7 +48,7 @@ pub(super) struct ShorePose {
     // The first instance holds bank elevations. Plant instances use
     // three lanes for placement, tint and current/previous curvature.
     words: [u32; 32],
-    valid: u32, // bit 0 history, 1 long valley, 2 plant, 3 moving, 4 pine
+    valid: u32, // bit 0 history, 1 long valley, 2 plant, 3 moving, 4 pine, 5 spring
 }
 
 /// The bit of [`ShorePose::valid`] that every plant has.
@@ -72,8 +72,8 @@ struct Prepared {
 }
 
 struct Shore {
-    site: Site,
-    bed: Bed,
+    // The spring already has a cooked ground mesh.
+    survey: Option<(Site, Bed)>,
     film: Arc<Mutex<BankFilm>>,
     stones: mesh::Mesh,
 }
@@ -83,7 +83,9 @@ impl Shore {
         ShorePose {
             words: this.map_or([0; 32], |s| s.film.lock().expect("bank film").words()),
             valid: u32::from(valid)
-                | (u32::from(this.is_some_and(|s| matches!(s.site, Site::Valley(_)))) << 1),
+                | (u32::from(this.is_some_and(|s| matches!(s.survey, Some((Site::Valley(_), _)))))
+                    << 1)
+                | (u32::from(this.is_some_and(|s| s.survey.is_none())) << 5),
         }
     }
 }
@@ -100,8 +102,7 @@ impl Landscape {
         (
             Self {
                 shore: Some(Shore {
-                    site,
-                    bed,
+                    survey: Some((site, bed)),
                     film,
                     stones,
                 }),
@@ -110,6 +111,27 @@ impl Landscape {
             },
             clearance,
         )
+    }
+
+    pub(crate) fn spring(
+        bed: &Bed,
+        film: Arc<Mutex<BankFilm>>,
+        water: &mut thrum_water::Water,
+    ) -> Result<(Self, thrum_water::FallContacts), thrum_water::WaterError> {
+        let stones = mesh::Mesh::spring(bed);
+        let contacts = water.set_fall_obstacles(stones.fall_triangles())?;
+        Ok((
+            Self {
+                shore: Some(Shore {
+                    survey: None,
+                    film,
+                    stones,
+                }),
+                prepared: None,
+                flow: None,
+            },
+            contacts,
+        ))
     }
 
     pub(crate) fn plant_motion(
@@ -299,7 +321,12 @@ impl SceneContribution for Landscape {
             groups,
             records,
         } = if let Some(shore) = &self.shore {
-            shore.stones.clone().build(shore.site, &shore.bed, pose)
+            let mesh = shore.stones.clone();
+            if let Some((site, bed)) = &shore.survey {
+                mesh.build(*site, bed, pose)
+            } else {
+                mesh.finish(pose)
+            }
         } else {
             mesh::Mesh::high_pass(pose)
         };

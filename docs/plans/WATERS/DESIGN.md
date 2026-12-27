@@ -255,9 +255,23 @@ and does not use the particle system.
   water, and clearing its samples for one tick makes the whole sheet blink.
 
 **A fall** follows the path the river file stores from each piece of the lip (`thrum-water-model/src/fall.rs`). Thickness is
-discharge over speed. The sheet breaks into strands as it thins to about 9 mm. It lands on the pool's current level, so a
-rising pool shortens it. Only the unsteady part of a plunge's push makes waves, because a steady fall on a still pool rings
-nothing.
+discharge per metre of lip divided by speed. Coverage breaks up locally below the profile's tear thickness. The patterns
+travel by time since departure, stretching as the water accelerates. The pool's current level sets the foot of the fall.
+Only the unsteady part of the push makes waves. Plunge power is spread over the receiving cells before the air and film
+shares are converted to their separate stocks.
+
+A game can give `Water::set_fall_obstacles` the triangles of static ledges in world metres. A tree built once answers
+sweeps of the stored flight at 13 stations across each segment. At a hit the stream loses normal momentum, runs along the
+surface and falls under gravity to the next contact. The impact on the pool uses the remaining head and downward momentum
+averaged across the lip. A stream still trapped after 128 steps adds nothing to the pool. This approximation does not store a
+pool on the shelf or erode the rock. Use `FallContacts::wet_points` with the same map to wet the rock, then let the game's
+surface film dry on fixed ticks.
+
+The mesh changes when the gauge, receiving level or path spacing changes. A sheet has 12 cells across a segment and at most
+35 along it. Separate paths open a gap. The four longest flights after contact on each path shed parcels drawn from the
+flight's discharge and duration. Shorter hops stay in the film. Including spray, the capacity per segment is 2,664 records
+of 80 bytes in free fall and 5,880 with obstacles. A steady fall uploads just 32 bytes of time and wind each frame. Depth and
+colour use the same departures. All the spray is drawn without particle readback.
 
 ### Optics
 

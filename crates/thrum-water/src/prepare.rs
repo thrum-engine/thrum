@@ -1989,8 +1989,9 @@ fn shader_source(
             "    var row=surface_pixel(input.rest,input.body);\n",
         )
     };
+    let fall_optics = falls.is_some() && matches!(optics, ShaderOptics::Surface);
     format!(
-        "{}\n{sun}\n{sun_visibility}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{sun}\n{sun_visibility}\nconst FALL_OPTICS = {fall_optics};\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         library,
         super::VIEW_RECORDS,
         include_str!("fresnel.wgsl").to_owned() + ring,
@@ -2096,7 +2097,6 @@ fn shader_source(
             }
             + include_str!("surface_composite.wgsl"),
         match optics {
-            ShaderOptics::Surface if falls.is_some() => FALL_OPTICAL_PATHS,
             ShaderOptics::Surface | ShaderOptics::Film => OPTICAL_PATHS,
             ShaderOptics::Disabled => &optics::DEEP_COLUMN,
         },
@@ -2186,8 +2186,8 @@ fn sampled_textures(source: &str, entry: &str) -> usize {
         .count()
 }
 
-// Keep the shared optics stages in order so the ordinary source is
-// byte-for-byte identical to the existing shader.
+// A fall only adds tagged reflectors to the same optical path. The
+// shader compiler folds those branches away on a scene without them.
 const OPTICAL_PATHS: &str = concat!(
     include_str!("optics/column.wgsl"),
     include_str!("optics/regions.wgsl"),
@@ -2198,18 +2198,7 @@ const OPTICAL_PATHS: &str = concat!(
     include_str!("optics/reflection.wgsl"),
     "\n",
     include_str!("optics/surface_paths.wgsl"),
-);
-
-const FALL_OPTICAL_PATHS: &str = concat!(
-    include_str!("optics/column.wgsl"),
-    include_str!("optics/regions.wgsl"),
-    include_str!("optics/paths.wgsl"),
     "\n",
-    include_str!("falls/trace.wgsl"),
-    "\n",
-    include_str!("optics/reflection.wgsl"),
-    "\n",
-    include_str!("falls/surface_paths.wgsl"),
     include_str!("falls/reflect.wgsl"),
 );
 

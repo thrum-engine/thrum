@@ -188,6 +188,17 @@ ROUTES = {
         'camera.depth': path(t, (0, 0.4), (4, 3.8), (7, 1.5))[0],
         'camera.pitch': path(t, (0, -55), (3, -30), (7, 86))[0]}),
     'player.fall': ('water', 'fall=trade', lambda t: {'camera.river_pan': t/7}),
+    'player.surge': ('water', 'fall=trade', lambda t: {
+        'camera.river': 8, 'spring.stage': path(t, (0, 0.25), (1.5, 0.25), (3.5, 0.5),
+                                                (5, 1), (6.5, 1), (9, 0.5))[0]}),
+    'player.ledge': ('water', 'fall=trade', lambda t: {
+        'camera.river': 11, 'camera.river_walk': path(t, (0, 0), (3, 0), (4.5, 1),
+                                                     (5, 1), (6.5, 0), (8, 0))[0],
+        'spring.stage': path(t, (0, 0.25), (1, 0.25), (2, 0.285),
+                                                 (3, 0.285), (4.5, 0.5), (5, 0.5),
+                                                 (6.5, 0.25), (8, 0.25))[0]}),
+    'player.plume': ('water', 'fall=trade', lambda t: {
+        'camera.river': 9, 'camera.river_walk': t/7, 'sun.elevation': 24}),
     'player.rapids': ('water', 'walk=bend', lambda _: {'walk.tilt': -12}),
     'player.mirror': ('water', 'mirror=calm', lambda t: {
         'camera.island': 1, 'camera.pan': path(t, (0, -17), (7, 24))[0], 'sun.elevation': 12}),

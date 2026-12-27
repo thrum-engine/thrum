@@ -456,6 +456,8 @@ impl Foam {
             + include_str!("../underwater/bubbles.wgsl")
             + include_str!("wash.wgsl")
             + include_str!("sweep.wgsl")
+            // Plunges and local contacts can feed whitewater without a chart.
+            + &format!("const CHART_LOSS_BIRTH_RATE: f32 = {:?};\n", super::CHART_LOSS_BIRTH_RATE)
             + include_str!("births.wgsl")
             + include_str!("noise.wgsl")
             + wave_birth_source(waves)
@@ -480,11 +482,9 @@ impl Foam {
             let [onset, full] = super::CHART_LOSS_BREAKING;
             writeln!(
                 &mut source,
-                "const CHART_LOSS_BIRTH_RATE: f32 = {:?};
-const CHART_LOSS_BREAKING = vec2<f32>({onset:?}, {full:?});",
-                super::CHART_LOSS_BIRTH_RATE
+                "const CHART_LOSS_BREAKING = vec2<f32>({onset:?}, {full:?});"
             )
-            .expect("foam loss constant");
+            .expect("breaking thresholds");
         }
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(PASS),

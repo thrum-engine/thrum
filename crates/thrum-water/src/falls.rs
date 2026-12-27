@@ -6,6 +6,8 @@ use thrum_water_model::{
 };
 
 mod plunge;
+mod rocks;
+mod runoff;
 mod sheet;
 pub(crate) use plunge::{Plunges, Source};
 pub(super) use sheet::{Sheet, declaration};
@@ -42,6 +44,7 @@ pub(super) struct Falls {
     pub profile: FallsProfile,
     pub quality: QualitySettings,
     pub receiver_mask: u32,
+    rocks: Option<Arc<rocks::Rocks>>,
 }
 
 impl Falls {
@@ -78,6 +81,7 @@ impl Falls {
             records: records.into(),
             profile,
             receiver_mask,
+            rocks: None,
             quality: QualitySettings::new(vec![QualityKnob {
                 name: SPACING.into(),
                 effect: "Spacing along the waterfall sheet, millimetres",
@@ -96,6 +100,7 @@ pub(super) struct Segment {
     pub plunge: Option<Plunge>,
     pub bottom: PathPoint,
     pub tongue: Option<PathPoint>,
+    bends: Option<Box<sheet::Bends>>,
 }
 
 impl Segment {
@@ -156,22 +161,107 @@ impl Segment {
             plunge,
             bottom,
             tongue,
+            bends: None,
         })
     }
 }
 
-pub(super) fn active<'a>(
+impl crate::Water {
+    /// Set solid surfaces on the way from a waterfall lip to the pool.
+    /// The triangles are in world metres and may use either winding.
+    /// Supply the static contact geometry after enabling the falls and
+    /// before preparing the water. An empty set restores free flight.
+    /// Keep the returned survey to wet the same surfaces on fixed ticks.
+    ///
+    /// # Errors
+    /// Requires unprepared falls and finite triangle coordinates.
+    pub fn set_fall_obstacles(
+        &mut self,
+        triangles: impl IntoIterator<Item = [[f32; 3]; 3]>,
+    ) -> Result<FallContacts, crate::WaterError> {
+        if self.prepared.is_some() {
+            return Err(crate::WaterError::InvalidFalls);
+        }
+        let falls = self.falls.as_mut().ok_or(crate::WaterError::InvalidFalls)?;
+        let rocks = rocks::Rocks::new(triangles)?;
+        falls.rocks = (!rocks.is_empty()).then(|| Arc::new(rocks));
+        Ok(FallContacts {
+            rocks: falls.rocks.clone(),
+            records: Arc::clone(&falls.records),
+            sheet: falls.profile.sheet,
+        })
+    }
+}
+
+fn active<'a>(falls: &'a Falls, map: &'a Map) -> impl Iterator<Item = Vec<Segment>> + 'a {
+    paths(
+        &falls.records,
+        falls.profile.sheet,
+        falls.rocks.as_deref(),
+        map,
+    )
+}
+
+/// The same static geometry and fall records used by the water. A
+/// game can ask where the water touches a solid without a GPU readback.
+pub struct FallContacts {
+    rocks: Option<Arc<rocks::Rocks>>,
+    records: Arc<[(usize, FallSamples)]>,
+    sheet: SheetProfile,
+}
+
+impl FallContacts {
+    /// Visit wet points, as world XYZ and wetting radius in metres.
+    /// This samples the support under the stream, including any ledge
+    /// downstream of its first strike. Samples overlap. Combine coverage
+    /// by maximum. They are not additional sources of water.
+    ///
+    /// Call on the same map when the gauge or receiving level changes.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "metres for presentation and a bounded column count"
+    )]
+    pub fn wet_points(&self, map: &Map, mut visit: impl FnMut([f32; 3], f32)) {
+        let Some(rocks) = self.rocks.as_deref() else {
+            return;
+        };
+        for source in paths(&self.records, self.sheet, Some(rocks), map).flatten() {
+            if let Some(bends) = source.bends {
+                let [a, b] = source.data.lip.map(glam::DVec2::from_array);
+                let half = 0.5 * a.distance(b) as f32 / (bends.len() - 1) as f32;
+                for bent in bends.iter().flatten() {
+                    let speed = bent.spray.velocity.dot(bent.normal);
+                    let head = speed * speed / 19.62;
+                    let radius = half + (0.25 * head).min(0.38);
+                    for p in bent.support() {
+                        visit(p.to_array(), radius);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn paths<'a>(
     records: &'a [(usize, FallSamples)],
-    map: &'a Map,
     profile: SheetProfile,
+    rocks: Option<&'a rocks::Rocks>,
+    map: &'a Map,
 ) -> impl Iterator<Item = Vec<Segment>> + 'a {
     records
         .iter()
+        .filter(|(id, _)| map.river(*id).is_some())
         .flat_map(move |(id, samples)| samples.at(map.gauge(*id)))
         .map(move |fall| {
-            fall.segments
+            let mut segments: Vec<_> = fall
+                .segments
                 .into_iter()
                 .filter_map(|data| Segment::new(data, &fall.above, map, profile))
-                .collect()
+                .collect();
+            if let Some(rocks) = rocks {
+                sheet::route(&mut segments, rocks, profile);
+            }
+            segments
         })
 }

@@ -4,7 +4,8 @@ fn registered_source(hit: GatherHit) -> bool {
     for (var index = 0u; index < count; index++) {
         let source = optics.sources[index];
         if all(hit.pixel >= source.xy) && all(hit.pixel < source.zw)
-            && in_box(hit.point, optics.bodies[index]) {
+            && in_box(hit.point, optics.bodies[index])
+            && (!FALL_OPTICS || source_matches(hit, optics.bodies[index])) {
             return true;
         }
     }
@@ -151,7 +152,13 @@ fn trace_bodies(origin: vec3<f32>, ray: vec3<f32>, reach: f32, mask: u32, side: 
         let body = optics.bodies[index];
         let start = select(0.015, 0.0, side > 0.0);
         let interval = box_interval(origin, ray, body, vec2(start, closest));
-        let hit = trace(origin, ray, interval, body, true, vec2(0.0), side);
+        var hit = empty_hit();
+        if FALL_OPTICS && body.low.w > 0.0 {
+            if side != 0.0 || ray.y <= 0.0 { continue; }
+            hit = reflected_fall(origin, ray, interval, body);
+        } else {
+            hit = trace(origin, ray, interval, body, true, vec2(0.0), side);
+        }
         if hit.distance > 0.0 {
             closest = dot(hit.point - origin, ray);
             best = hit;

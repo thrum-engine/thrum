@@ -45,5 +45,23 @@ fn cooked_surface(surface: CookedSurface, at: CookedSurfacePoint) -> CookedSurfa
     let silt = mix(beach, vec3(0.64, 0.56, 0.41), 0.65);
     out.base_colour = vec4(mix(terrain, silt, pond_floor), 1.0);
     out.roughness = 0.9;
+    if SPRING_CUT {
+        // The channel was scoured into the hillside as far as the
+        // spring, long before this year's flow. Its exposed gravel
+        // continues under water. Moss returns on the higher shelves.
+        let centre = 180.0 + 1.1 * sin((xz.y + 32.0) / 8.0);
+        let width = abs(xz.x - centre);
+        let channel = smoothstep(-115.0, -97.0, xz.y) * (1.0 - smoothstep(-20.0, -12.0, xz.y))
+            * (1.0 - smoothstep(13.0, 27.0, width));
+        let shelf = smoothstep(4.5, 6.7, width + 1.6 * (cover - 0.53) + 0.46 * (fine - 0.5));
+        let ledge = 1.0 - smoothstep(0.53, 0.87, at.normal.y + (cover - 0.5) * 0.76);
+        let gravel_bed = mix(vec3(0.031, 0.039, 0.032), vec3(0.132, 0.112, 0.091), cover)
+            * (0.25 + 0.84 * coarse + 0.71 * fine);
+        let moss = mix(vec3(0.012, 0.036, 0.015), vec3(0.094, 0.132, 0.028), smoothstep(0.27, 0.70, cover))
+            * (0.39 + 0.87 * coarse + 0.37 * fine);
+        let basalt = vec3(0.064, 0.068, 0.071) * (0.40 + 0.53 * cover + 0.59 * coarse + 0.23 * fine);
+        let cut = mix(gravel_bed, mix(moss, basalt, ledge), shelf);
+        out.base_colour = vec4(mix(out.base_colour.rgb, cut, channel), 1.0);
+    }
     return out;
 }

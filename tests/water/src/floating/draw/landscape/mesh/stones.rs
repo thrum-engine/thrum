@@ -58,7 +58,7 @@ impl Mesh {
         }
     }
 
-    fn stone(&mut self, bed: &Bed, seed: &mut Seed, p: Vec3, r: f32) {
+    pub(super) fn stone(&mut self, bed: &Bed, seed: &mut Seed, p: Vec3, r: f32) {
         let first = self.vertices.len();
         let wide = seed.between(0.58, 1.33);
         let rise = seed.between(0.45, 0.96);

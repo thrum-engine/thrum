@@ -157,14 +157,16 @@ Rank faults of the engine. Change a scene's assets only when that helps to show 
 
 Use `--suite water` on `list`, both `capture` calls and `build`. This round uses only the engine checkout. It
 travels from ocean swells into the surf, below the waterline, through rivers and lakes and into a flooding
-boat, a barrel, a cup and rain puddles. Two SDK journeys follow ice forming on the lake and the change of
+boat, a barrel, a cup and rain puddles. At the waterfall keep the original view, vary the spring discharge
+and walk beside the receiving pool. Follow the runoff over a boulder up close as the flow rises and
+retreats. Two SDK journeys follow ice forming on the lake and the change of
 season. The rain yard speeds up storage only, and the valley accelerates the weather. Watch every journey
 before ranking the five most disruptive defects. Keep the same camera tracks, quality and resolution for
 the next comparison.
 
 #### Water frame budget
 
-Time the same 21 journeys without film or pixel readback. The first path keeps release programs for paired
+Time the same 24 journeys without film or pixel readback. The first path keeps release programs for paired
 comparisons, the second keeps timings. Use a fresh first path when the code changes. Build before asking
 for the device.
 
