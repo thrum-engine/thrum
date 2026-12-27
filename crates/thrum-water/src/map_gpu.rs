@@ -581,11 +581,39 @@ enum BankSource {
     Brink,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ChartSource {
     Independent,
     Steady,
     River,
+    LevelJoins,
+}
+
+impl MapRecord {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "prepared joins contain exact body indices below BODY_LIMIT"
+    )]
+    fn sampling_charts(&self, rivers: bool) -> ChartSource {
+        let charts = self.bodies.iter().filter(|b| b.layers[0] == 2);
+        let result = if rivers {
+            ChartSource::LevelJoins
+        } else {
+            ChartSource::Independent
+        };
+        for body in charts {
+            for join in body.joins.iter().take(body.layers[3] as usize) {
+                if !rivers {
+                    return ChartSource::Steady;
+                }
+                if self.bodies[join[0] as usize].layers[0] == 2 {
+                    return ChartSource::River;
+                }
+            }
+        }
+        result
+    }
 }
 
 fn map_source(
@@ -595,7 +623,8 @@ fn map_source(
     flow: bool,
     bank: BankSource,
 ) -> String {
-    let rivers = matches!(charts, ChartSource::River);
+    let level_joins = matches!(charts, ChartSource::LevelJoins);
+    let rivers = level_joins || matches!(charts, ChartSource::River);
     let sample_hollows = if hollows {
         "    let local = hollows_sample(point);\n    if local.has_bed { return local; }\n"
     } else {
@@ -621,7 +650,7 @@ fn map_source(
     let chart_join = match charts {
         ChartSource::Independent => "row",
         ChartSource::Steady => "chart_row(point, body, row, rows)",
-        ChartSource::River => "river_chart_row(point, body, row, rows)",
+        ChartSource::River | ChartSource::LevelJoins => "river_chart_row(point, body, row, rows)",
     };
     let (before, after) = include_str!("map_gpu/chart_body_join.wgsl")
         .split_once("chart_row(point, body, row, rows)")
@@ -657,7 +686,7 @@ fn map_source(
         ""
     };
     let source = format!(
-        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{before}{chart_join}{after}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_head}{wave_reference}{map_tail}\n{}{river_source}",
+        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{before}{chart_join}{after}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_head}{wave_reference}{map_tail}\n{}{river_source}",
         include_str!("map_gpu/body_record.wgsl").to_owned()
             + if flow {
                 include_str!("map_gpu/flow_record.wgsl")
@@ -923,18 +952,13 @@ impl MapGpu {
         self.source_for(group, charts)
     }
 
-    /// The prepared graph fixes chart joins for its lifetime. Without
-    /// any, map_body never reads an earlier row. Leave the call out of
-    /// the shader so the compiler can drop the 16 per-invocation rows.
-    /// Keep public declarations and probes on the general implementation.
+    /// The prepared graph fixes joins for its lifetime. A river flowing
+    /// into a sea or basin can read the receiving level and gains straight
+    /// from that body. Keep the row history when one chart feeds another.
+    /// Public declarations and standalone probes use the general path.
     pub(super) fn sampling_source(&self, group: u32) -> String {
-        if self.has_rivers() || self.record.bodies.iter().any(|b| b.layers[3] != 0) {
-            self.source(group)
-        } else {
-            self.source_for(group, ChartSource::Independent)
-        }
+        self.source_for(group, self.record.sampling_charts(self.has_rivers()))
     }
-
     fn source_for(&self, group: u32, charts: ChartSource) -> String {
         let bank = if self.brink_banks {
             BankSource::Brink
@@ -1368,7 +1392,26 @@ fn map_buffer(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{EffectTime, FrameStages, Map, stages};
+    use super::{ChartSource, EffectTime, FrameStages, Map, MapRecord, stages};
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn only_a_chart_receiver_requires_the_history_of_rows() {
+        let mut map = MapRecord::zeroed();
+        map.bodies[0].layers[0] = 2;
+        map.bodies[1].layers[0] = 1;
+        map.bodies[3].layers[0] = 2;
+        assert_eq!(map.sampling_charts(false), ChartSource::Independent);
+        assert_eq!(map.sampling_charts(true), ChartSource::LevelJoins);
+        map.bodies[3].layers[3] = 2;
+        map.bodies[3].joins[0][0] = 1.0;
+        map.bodies[3].joins[1][0] = 2.0;
+        assert_eq!(map.sampling_charts(false), ChartSource::Steady);
+        assert_eq!(map.sampling_charts(true), ChartSource::LevelJoins);
+        // The second join may lead to another chart, even at body zero.
+        map.bodies[3].joins[1][0] = 0.0;
+        assert_eq!(map.sampling_charts(true), ChartSource::River);
+    }
     pub(crate) fn live_upload_map(map: &Map, time: EffectTime) {
         let frame = FrameStages::resolve(map, time, true, None, None);
         assert!(std::ptr::eq(frame.map(map), map));

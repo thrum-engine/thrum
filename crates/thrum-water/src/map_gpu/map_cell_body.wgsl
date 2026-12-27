@@ -31,6 +31,14 @@ fn chart_join_weight(point: vec2<f32>, body: BodyRecord, e: u32, own_level: f32,
     return weight;
 }
 
+fn chart_receiver(id: u32, rows: ptr<function, array<MapRow, BODY_LIMIT>>) -> MapRow {
+    if LEVEL_JOINS {
+        let receiver = map.bodies[id];
+        return MapRow(vec3(receiver.level.x + receiver.level.y, 0.0, 0.0), receiver.gains);
+    }
+    return (*rows)[id];
+}
+
 fn chart_row(
     point: vec2<f32>, body: BodyRecord, own: MapRow, rows: ptr<function, array<MapRow, BODY_LIMIT>>,
 ) -> MapRow {
@@ -38,7 +46,7 @@ fn chart_row(
     var total = 1.0;
     for (var e = 0u; e < body.layers.w; e++) {
         let join = body.joins[e];
-        let other = (*rows)[u32(join.x)];
+        let other = chart_receiver(u32(join.x), rows);
         let weight = chart_join_weight(point, body, e, own.water.x, other.water.x);
         if weight >= 1.0 { return other; }
         let relative = weight / (1.0 - weight);

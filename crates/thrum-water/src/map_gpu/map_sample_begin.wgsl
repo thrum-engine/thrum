@@ -17,5 +17,6 @@
         let body = map.bodies[id];
         let kind = body.layers.x;
         var row = map_body(point, cell, body, &rows);
-        rows[id] = row; // Joins read the underlying row, before bank continuation.
+        // Joins read the underlying row, before bank continuation.
+        if !LEVEL_JOINS { rows[id] = row; }
         if MAP_CANDIDATES && (cell.candidates & (1u<<id))==0u {continue;}

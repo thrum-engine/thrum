@@ -59,7 +59,7 @@ fn map_flow(point: vec2<f32>, id: u32) -> vec3<f32> {
     }
     // A cut into a lake or sea has no incoming flow layers. It needs only
     // its own chart samples and the receiving level for a stage-controlled mouth.
-    if !joined_chart {
+    if LEVEL_JOINS || !joined_chart {
         let local = chart_flow(cell, body, map.flow_layers[id].x);
         if all(local == vec3(0.0)) { return local; }
         var total = 1.0;

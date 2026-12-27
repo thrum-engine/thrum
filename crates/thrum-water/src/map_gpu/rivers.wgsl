@@ -37,7 +37,7 @@ fn river_chart_row(
         let width = select(join.y, min(join.y, map.origin_spacing_margin.z), join.z > 1.0);
         let fade = smoothstep(0.0, width, distance);
         if fade >= 1.0 { continue; }
-        let other = (*rows)[u32(join.x)].water.yz;
+        let other = chart_receiver(u32(join.x), rows).water.yz;
         if fade <= 0.0 {
             current = other;
             break;

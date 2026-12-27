@@ -18,7 +18,7 @@ fn river_surface_motion(point: vec2<f32>, row: SurfaceRow) -> CascadeMotion {
         if blend >= 1.0 { continue; }
         let id = u32(join.x);
         var current = vec2(0.0);
-        if map.bodies[id].layers.x == 2u {
+        if !LEVEL_JOINS && map.bodies[id].layers.x == 2u {
             let cell = map_cell(point);
             var rows: array<MapRow, BODY_LIMIT>;
             for (var i = 0u; i <= id; i++) {
