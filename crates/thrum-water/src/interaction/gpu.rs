@@ -719,6 +719,11 @@ impl Interaction {
             origin = kick.impulse.place;
             direction = [0.0; 2];
         }
+        let trail = if named.is_some() {
+            direction.map(|v| (v as f32).to_bits())
+        } else {
+            [0; 2]
+        };
         let mut origins = CELL_METRES.map(|metres| {
             std::array::from_fn(|axis| {
                 let anchor = (origin[axis] / f64::from(metres)).clamp(-1.0e8, 1.0e8);
@@ -1092,7 +1097,11 @@ impl Interaction {
                             region,
                             source_first,
                             source_count,
-                            forcing: [0, plane_ages, 0, 0],
+                            forcing: if level == NEAR {
+                                [0, plane_ages, trail[0], trail[1]]
+                            } else {
+                                [0, plane_ages, 0, 0]
+                            },
                             depth_index: index as u32,
                             level: level as u32 | if mailbox.fine { FINE_SPLIT } else { 0 },
                             metres,

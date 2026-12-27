@@ -13,7 +13,7 @@ struct Step {
     depth: f32,
     seconds: f32,
     ticks: f32,
-    forcing: vec4<u32>, // direct / produce / consume, waterplane age mask
+    forcing: vec4<u32>, // source mode, age mask, trailing window direction (two f32 bits)
 }
 struct Cell { region: u32, low: u32, high: u32, blend: f32, shore_loss: f32 }
 struct Patch {
