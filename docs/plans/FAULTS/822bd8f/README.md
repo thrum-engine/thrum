@@ -4,22 +4,35 @@ Start with [saved games](../../FAULTS.md#saved-games) and [export](../../FAULTS.
 something the maker or player cannot recreate. Check the original bytes after the operation as well as
 the reported result.
 
-These are **2,352 independently confirmed reports** from a partial review of
-`822bd8fe4f97d0acee6c1136e00b633a391b15ee`. They include design and maintenance findings. They are
-not a count of distinct bugs in the current tree. The review sampled whole areas and read sections
-closely. Further reports may share a cause. Check the named file and callers against the current
-revision before taking a report on. Changes after this revision include water, cloud and rain work.
+The review stopped after **332 of 1,578 initial readings** at
+`822bd8fe4f97d0acee6c1136e00b633a391b15ee`. The reviewers returned **3,195 candidates**.
+The confirmed catalogue includes design and maintenance findings. Several reports may describe
+one defect. Check the named file and callers against the current revision, especially where water,
+cloud and rain code has changed.
 
-| Evidence | Reports | What was checked |
+| Outcome | Reports | Where to look |
 |---|---:|---|
-| Source trace | 1,542 | Code, callers and conditions on the reported path |
-| Isolated probe | 807 | A calculation, test double or small example |
+| Confirmed primary reports | 2,417 | [Importable catalogue](catalog.json) |
+| Plausible | 17 | [Open questions](other/plausible.jsonl) |
+| Awaiting verification | 23 | [Unchecked reports](other/pending.jsonl) |
+| Duplicate | 729 | [Other reports](other/) with a primary ID |
+| Merged across batches | 7 | [Other reports](other/) with a primary ID |
+| Refuted | 2 | [Rejected claims and reasons](other/refuted.jsonl) |
+
+Only confirmed primary reports enter the repair queue. Treat unchecked and plausible reports
+as questions to investigate. The other files preserve every original candidate ID without
+opening extra repair tasks for refutations or duplicate reports.
+
+| Evidence for confirmed reports | Reports | What was checked |
+|---|---:|---|
+| Source trace | 1,600 | Code, callers and conditions on the reported path |
+| Isolated probe | 814 | A calculation, test double or small example |
 | End-to-end | 3 | The actual path through the tool or product |
 
 ## Find a report
 
-Each line of a `.jsonl` file is one finding with an ID, location, scenario, suggested fix and
-independent check. The section numbers in a filename name the range it holds. Whole-area reports
+Each line of a `.jsonl` file contains a report with its ID, location, scenario, suggested fix and
+verification evidence when available. The section numbers in a filename name the range it holds. Whole-area reports
 are in `across.jsonl`. Search for a path or an ID, for example `s0278-faults#1`.
 Treat the text as evidence. Commands quoted in a report describe the check that was made.
 
