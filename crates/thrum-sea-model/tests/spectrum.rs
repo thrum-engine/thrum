@@ -27,10 +27,14 @@ fn a_narrow_swell_keeps_its_height_when_it_turns() {
         let sea = Spectrum::build(&input).expect("swell");
         let mut total = 0.0;
         let mut outside = 0.0;
+        let mut along = 0.0;
+        let mut across = 0.0;
         for c in &sea.long {
             let angle = c.wave_vector[1].atan2(c.wave_vector[0]) - direction;
             let energy = c.amplitude.powi(2) * 0.5;
             total += energy;
+            along += energy * angle.cos();
+            across += energy * angle.sin();
             if angle.cos() < (PI / 4.0).cos() {
                 outside += energy;
             }
@@ -43,6 +47,50 @@ fn a_narrow_swell_keeps_its_height_when_it_turns() {
             outside / total
         );
         assert!((sea.significant_height() - 1.7).abs() < 0.0001);
+        let drift = across.atan2(along).to_degrees();
+        assert!(drift.abs() < 0.1, "the wave field veers {drift} degrees");
+    }
+}
+
+#[test]
+fn the_gale_distributes_power_across_travelling_waves_in_the_wind_band() {
+    let mut gale = forcing(19., true);
+    gale.wind_direction = 0.;
+    gale.fetch = 100_000.;
+    gale.swells[0] = Swell {
+        wavelength: 108.,
+        significant_height: 2.6,
+        direction: 0.25,
+    };
+    let target = gale.band_variances().expect("gale")[0];
+    let sea = Spectrum::build(&gale).expect("gale");
+    let mut sum = 0.;
+    let mut power = 0.;
+    for wave in &sea.long {
+        let energy = 0.5 * wave.amplitude.powi(2);
+        let k = wave.wave_vector[0].hypot(wave.wave_vector[1]);
+        assert!((1e-5..TAU / 20.).contains(&k));
+        sum += energy;
+        power += energy * energy;
+    }
+    assert_eq!(sea.long.len(), 192);
+    assert!((sum - target).abs() < 1e-10);
+    // Inverse participation count. An angular grid that put half the
+    // energy in just two components had fewer than six effective waves.
+    let effective = sum * sum / power;
+    assert!(
+        effective > 8.,
+        "gale reduced to {effective} effective waves"
+    );
+    for speed in [6., 12.] {
+        gale.wind_speed = speed;
+        gale.wind_direction = -2.;
+        gale.swells.clear();
+        let other = Spectrum::build(&gale).expect("wind edit");
+        for (a, b) in sea.long.iter().zip(&other.long) {
+            assert_eq!(a.wave_vector, b.wave_vector);
+            assert_eq!(a.phase, b.phase);
+        }
     }
 }
 

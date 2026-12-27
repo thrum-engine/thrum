@@ -59,6 +59,12 @@ longest wave is shorter than the shortest wave it uses for forces.
 seconds in `f32`, a 7 cm wave was a quarter of a radian wrong after a day. The rounding changes a wave's speed by less than
 the eye can see. The CPU model uses the same rounded speeds, so the two agree.
 
+**Long waves share a fixed basis.** The 192 waves form 24 rings of eight directions. Sixteen rings sample the wind sea
+from 20 m to 512 m. The other eight reach the longest swells and the tail at low wave numbers. Neighbouring rings turn by
+a fraction of one angular interval so a narrow swell can span several bearings. Each ring cancels the sideways bias of
+its directional weights. The radial integral runs once per source. Each sample shares its power between the two closest
+wave numbers on either side. A small fixed variation in wave number separates the periods within each ring.
+
 **A change of wind changes power, never phase or direction** (`Transition`). Waves grow and fade in place. A new set of waves
 would jump.
 

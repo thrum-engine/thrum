@@ -140,16 +140,123 @@ fn spreading(angle: f64, exponent: i32) -> f64 {
 }
 
 fn long_weights(direction: f64, exponent: i32) -> [f64; 8] {
-    let mut weights = std::array::from_fn(|i| {
-        let angle = TAU * (f64::from(u32::try_from(i).expect("eight directions")) + 0.5)
-            / f64::from(DIRECTIONS);
-        spreading(angle - direction, exponent)
+    let offsets: [f64; 8] = std::array::from_fn(|i| {
+        let angle =
+            TAU * f64::from(u32::try_from(i).expect("eight directions")) / f64::from(DIRECTIONS);
+        angle - direction
     });
+    let mut weights = offsets.map(|a| spreading(a, exponent));
+    // Remove the transverse first moment. Eight samples of a narrow
+    // swell can steer it by six degrees. Project once more if the
+    // nonnegative clamp removed a tail on the first pass.
+    let transverse = offsets.map(f64::sin);
+    for _ in 0..2 {
+        let [drift, response] = weights
+            .iter()
+            .zip(transverse)
+            .fold([0., 0.], |[y, yy], (w, s)| [y + w * s, yy + w * s * s]);
+        let correction = drift / response;
+        for (weight, s) in weights.iter_mut().zip(transverse) {
+            *weight *= (1.0 - correction * s).max(0.0);
+        }
+    }
     let total: f64 = weights.iter().sum();
     for weight in &mut weights {
         *weight /= total;
     }
     weights
+}
+
+// Integrate only once around each radial interval. Share each sample
+// between its two neighbouring wave numbers, preserving both variance
+// and its first moment in k. The ends belong to the outermost rings.
+fn radial_power<const N: usize>(
+    rings: &[f64; 24],
+    density: impl Fn(f64) -> [f64; N],
+) -> [[f64; N]; 24] {
+    const SAMPLES: u32 = LONG_RADIAL * 512;
+    let step = (SPLIT / MIN_K).ln() / f64::from(SAMPLES);
+    let mut result = [[0.; N]; 24];
+    let mut upper = 1;
+    for i in 0..SAMPLES {
+        let k = MIN_K * ((f64::from(i) + 0.5) * step).exp();
+        while upper + 1 < rings.len() && k > rings[upper] {
+            upper += 1;
+        }
+        let a = rings[upper - 1];
+        let t = ((k - a) / (rings[upper] - a)).clamp(0., 1.);
+        for (index, v) in density(k).into_iter().enumerate() {
+            let power = v * step;
+            result[upper - 1][index] += (1. - t) * power;
+            result[upper][index] += t * power;
+        }
+    }
+    result
+}
+
+// The basis never follows the weather. Stagger the directions of
+// adjacent rings so that a narrow lobe can travel downwind, and avoid
+// splitting its energy between the same two headings at all k.
+fn long_components(forcing: &Forcing) -> Vec<Component> {
+    // Spend two thirds of the rings on the 20–512 m wind sea and
+    // retain coverage up to very long swells and the low-k wind tail.
+    const LOG_JITTER: f64 = 0.016;
+    let low = MIN_K * LOG_JITTER.exp();
+    let high = SPLIT / LOG_JITTER.exp();
+    let fetch = TAU / 512.;
+    let swell = TAU / 16_000.;
+    let rings = std::array::from_fn(|r| {
+        let r = f64::from(u32::try_from(r).expect("radial ring"));
+        if r < 2. {
+            low * (swell / low).powf(r / 2.)
+        } else if r < 8. {
+            swell * (fetch / swell).powf((r - 2.) / 6.)
+        } else {
+            fetch * (high / fetch).powf((r - 8.) / 15.)
+        }
+    });
+    let wind_direction = forcing.wind_direction.rem_euclid(TAU);
+    let wind = radial_power(&rings, |k| {
+        let b = 0.95 / (1. + k / SPLIT);
+        let power = forcing.wind_log_density(k);
+        [power * (1. - b) / f64::from(DIRECTIONS), power * b]
+    });
+    let swells: Vec<_> = forcing
+        .swells
+        .iter()
+        .map(|swell| {
+            let energy = radial_power(&rings, |k| [swell_density(*swell, k)]);
+            (swell.direction.rem_euclid(TAU), energy)
+        })
+        .collect();
+    let mut result = Vec::with_capacity(192);
+    for radial in 0..LONG_RADIAL {
+        let r = usize::try_from(radial).expect("radial ring");
+        let offset = (f64::from(radial) * 0.381_966_011_250_105_1).fract();
+        let delta = TAU * offset / f64::from(DIRECTIONS);
+        let weights = long_weights(wind_direction - delta, 10);
+        let [spread, directed] = wind[r];
+        let mut powers = weights.map(|w| spread + directed * w);
+        for (bearing, energy) in &swells {
+            for (p, w) in powers.iter_mut().zip(long_weights(bearing - delta, 25)) {
+                *p += energy[r][0] * w;
+            }
+        }
+        for direction in 0..DIRECTIONS {
+            let id = radial * DIRECTIONS + direction;
+            let angle = TAU * f64::from(direction) / f64::from(DIRECTIONS) + delta;
+            // Decouple the periods within a ring without moving its energy far from the node.
+            let jitter = (f64::from(id + 1) * 2.0_f64.sqrt()).fract() - 0.5;
+            let k = rings[r] * (2. * LOG_JITTER * jitter).exp();
+            result.push(Component {
+                wave_vector: [k * angle.cos(), k * angle.sin()],
+                amplitude: (2. * powers[usize::try_from(direction).expect("eight directions")])
+                    .sqrt(),
+                phase: phase(id),
+            });
+        }
+    }
+    result
 }
 
 /// One finite physical profile, with immutable sample identities across forcing changes.
@@ -177,8 +284,8 @@ impl Spectrum {
     }
 
     /// Construct the fixed 192-component / three 256-square cascade profile.
-    /// Quadrature: composite midpoint in log k, 512 subintervals per long cell;
-    /// lattice weights are conservatively normalized to that band's integral.
+    /// Quadrature uses 12,288 midpoints in log k across the long band. Short
+    /// lattice weights are normalized to their band's integral.
     ///
     /// # Errors
     /// Rejects nonfinite or out-of-range physical inputs.
@@ -191,45 +298,7 @@ impl Spectrum {
             PI * 256.0 / lengths[1],
             PI * 256.0 / lengths[2],
         ];
-        let mut long = Vec::with_capacity(192);
-        // The eight-direction quadrature cannot integrate a narrow lobe by
-        // midpoint alone. Normalize its sampled weights once, so turning a
-        // swell never changes its energy or its declared significant height.
-        let wind_weights = long_weights(forcing.wind_direction, 10);
-        let swell_weights: Vec<_> = forcing
-            .swells
-            .iter()
-            .map(|swell| long_weights(swell.direction, 25))
-            .collect();
-        let width = (SPLIT / MIN_K).ln() / f64::from(LONG_RADIAL);
-        for radial in 0..LONG_RADIAL {
-            let low = MIN_K * (f64::from(radial) * width).exp();
-            let high = low * width.exp();
-            for direction in 0..DIRECTIONS {
-                // Irrational offsets avoid harmonics without moving cell ownership.
-                let id = radial * DIRECTIONS + direction;
-                let angle = TAU * (f64::from(direction) + 0.5) / f64::from(DIRECTIONS);
-                let offset = 0.25 + 0.5 * (f64::from(id + 1) * 2.0_f64.sqrt()).fract();
-                let k = low * (width * offset).exp();
-                let at = usize::try_from(direction).map_err(|_| SeaError::InvalidInput)?;
-                let power = integrate(low, high, 512, |v| {
-                    let b = 0.95 / (1.0 + v / SPLIT);
-                    let wind = forcing.wind_log_density(v)
-                        * ((1.0 - b) / f64::from(DIRECTIONS) + b * wind_weights[at]);
-                    wind + forcing
-                        .swells
-                        .iter()
-                        .zip(&swell_weights)
-                        .map(|(swell, weights)| swell_density(*swell, v) * weights[at])
-                        .sum::<f64>()
-                });
-                long.push(Component {
-                    wave_vector: [k * angle.cos(), k * angle.sin()],
-                    amplitude: (2.0 * power).sqrt(),
-                    phase: phase(id),
-                });
-            }
-        }
+        let long = long_components(forcing);
         let cascades = std::array::from_fn(|band| {
             let length = lengths[band];
             let step = TAU / length;
