@@ -96,6 +96,14 @@ pub struct Chart {
     pub ends: Vec<End>,
 }
 
+impl Chart {
+    fn contains(&self, weights: [(usize, f64); 4]) -> bool {
+        weights
+            .iter()
+            .all(|&(i, a)| a <= 1e-12 || self.footprint[i])
+    }
+}
+
 /// Declaration of one kind of water.
 #[derive(Clone, Debug)]
 pub enum BodyKind {
@@ -576,7 +584,8 @@ impl Map {
             && let BodyKind::Chart(chart) = &body.kind
             && chart.ends.is_empty()
         {
-            if (!self.rivers_enabled && self.river_of(0).is_some()) || !self.in_chart(chart, point)
+            if (!self.rivers_enabled && self.river_of(0).is_some())
+                || !self.bed.weights(point).is_some_and(|w| chart.contains(w))
             {
                 return None;
             }
@@ -601,72 +610,73 @@ impl Map {
         if let Some(answer) = self.sample_hollows(point) {
             return answer.0;
         }
-        let bed = self.bed.height(point);
         let weights = self.bed.weights(point);
+        let bed = weights.map(|w| self.bed.height_at(w));
         let mut best: Option<(usize, Row, u8)> = None;
         for (id, b) in self.bodies.iter().enumerate() {
             if !self.rivers_enabled && self.river_of(id).is_some() {
                 continue;
             }
-            let rank = match b.kind {
-                BodyKind::Sea => 0,
-                BodyKind::Basin { .. } => 1,
-                BodyKind::Chart(_) => 2,
+            let (rank, row, inside_chart) = match &b.kind {
+                BodyKind::Sea => (0, self.row(id, point), false),
+                BodyKind::Basin { .. } => (1, self.row(id, point), false),
+                BodyKind::Chart(chart) => {
+                    let Some(w) = weights else { continue };
+                    if chart.contains(w) {
+                        (2, self.row(id, point), true)
+                    } else if let Some(bank) = self.bank_row(id, w) {
+                        (2, bank, false)
+                    } else {
+                        // Outside the footprint only an origin on the margin
+                        // can reach the point. Skip all the chart's joins.
+                        continue;
+                    }
+                }
                 BodyKind::Hollows(_) => continue,
             };
-            let row = self.supported_row(id, point);
-            let supported = weights.is_some_and(|w| {
-                w.iter().any(|&(i, a)| {
-                    if a <= 0.0 {
-                        return false;
-                    }
-                    let mut origin = self.support[id].origins[i];
-                    if self.bed.heights[i] < row.level {
-                        if let Some(sills) = self.basin_sills(id) {
-                            origin = (sills[i] < row.level).then_some(i);
-                        } else if matches!(b.kind, BodyKind::Sea) {
-                            origin = Some(i);
-                        }
-                    }
-                    origin.is_some_and(|origin| {
-                        let level =
-                            if self.has_spillway() && matches!(b.kind, BodyKind::Basin { .. }) {
-                                row.level
-                            } else {
-                                self.origin_row(id, origin).level
-                            };
-                        if matches!(b.kind, BodyKind::Basin { .. })
-                            && bed.is_some_and(|height| height < row.level)
-                        {
-                            self.bed.wet_reaches(i, w, level)
-                        } else {
-                            self.bed.reaches(i, w, level)
-                        }
-                    })
-                })
-            });
-            // A chart declares its water pointwise; it has no seeded component.
-            let inside_chart = matches!(&b.kind, BodyKind::Chart(c) if self.in_chart(c, point));
-            let shared_bank = !inside_chart
-                && supported
-                && matches!(&b.kind, BodyKind::Chart(c)
-                if weights.is_some_and(|w| self.below_brink(id, c, w)));
-            let chart_water =
-                (inside_chart || shared_bank) && bed.is_some_and(|height| height < row.level);
-            let spill = matches!(b.kind, BodyKind::Basin { .. })
-                && row.level > b.level + b.stage.value
-                && bed.is_some_and(|h| h < row.level);
-            if !(supported
-                || chart_water
-                || spill
-                || bed.is_none() && matches!(b.kind, BodyKind::Sea))
-            {
-                continue;
-            }
-            if rank == 2 && !chart_water && bed.is_some_and(|h| h < row.level) {
-                continue;
-            }
             if bed.is_some_and(|h| h > row.level + self.profile.margin_height) {
+                continue;
+            }
+            // Inside a chart, positive depth establishes ownership directly.
+            // Dry margins and cells shared across a brink still need a path.
+            let wet = bed.is_some_and(|h| h < row.level);
+            let supported = inside_chart && wet
+                || weights.is_some_and(|w| {
+                    w.iter().any(|&(i, a)| {
+                        if a <= 0.0 {
+                            return false;
+                        }
+                        let mut origin = self.support[id].origins[i];
+                        if self.bed.heights[i] < row.level {
+                            if let Some(sills) = self.basin_sills(id) {
+                                origin = (sills[i] < row.level).then_some(i);
+                            } else if matches!(b.kind, BodyKind::Sea) {
+                                origin = Some(i);
+                            }
+                        }
+                        origin.is_some_and(|origin| {
+                            let level = if rank == 2 {
+                                self.origin_row(id, origin).level
+                            } else {
+                                row.level
+                            };
+                            if rank == 1 && wet {
+                                self.bed.wet_reaches(i, w, level)
+                            } else {
+                                self.bed.reaches(i, w, level)
+                            }
+                        })
+                    })
+                });
+            let spill = rank == 1 && row.level > b.level + b.stage.value && wet;
+            if !(supported || spill || bed.is_none() && rank == 0) {
+                continue;
+            }
+            if wet
+                && !inside_chart
+                && let BodyKind::Chart(c) = &b.kind
+                && !weights.is_some_and(|w| self.below_brink(id, c, w))
+            {
                 continue;
             }
             if best.is_none_or(|(_, old, r)| {
@@ -692,24 +702,30 @@ impl Map {
     /// # Panics
     /// Panics if the body index is outside this map.
     pub fn supported_row(&self, id: usize, point: [f64; 2]) -> Row {
-        let mut row = self.row(id, point);
         if let BodyKind::Chart(c) = &self.bodies[id].kind
-            && !self.in_chart(c, point)
             && let Some(weights) = self.bed.weights(point)
+            && !c.contains(weights)
+            && let Some(row) = self.bank_row(id, weights)
         {
-            // Continue the same water-origin rows onto the bank for both height
-            // and its slope, without nearest-centre steps.
-            let mut total = 0.0;
-            for (i, w) in weights {
-                if let Some(origin) = self.support[id].origins[i]
-                    && w > 0.0
-                {
-                    total += w;
-                    row = row.mix(self.origin_row(id, origin), w / total);
-                }
+            return row;
+        }
+        self.row(id, point)
+    }
+
+    // Continue the same water-origin rows onto the bank for height, current
+    // and slope. The first participating origin always has unit weight.
+    fn bank_row(&self, id: usize, weights: [(usize, f64); 4]) -> Option<Row> {
+        let mut total = 0.0;
+        let mut row = Row::default();
+        for (i, w) in weights {
+            if w > 0.0
+                && let Some(origin) = self.support[id].origins[i]
+            {
+                total += w;
+                row = row.mix(self.origin_row(id, origin), w / total);
             }
         }
-        row
+        (total > 0.0).then_some(row)
     }
 
     /// Spatial derivative of a sampled body's joined or continued still level.
@@ -857,12 +873,6 @@ impl Map {
         } else {
             weight
         }
-    }
-
-    fn in_chart(&self, c: &Chart, p: [f64; 2]) -> bool {
-        self.bed
-            .weights(p)
-            .is_some_and(|w| w.iter().all(|&(i, a)| a <= 1e-12 || c.footprint[i]))
     }
 
     fn brink_above(&self, chart: &Chart, upper: usize, lower: usize) -> bool {

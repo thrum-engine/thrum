@@ -125,8 +125,11 @@ impl Bed {
 
     /// Height at a point, or none beyond the sample extent.
     pub fn height(&self, point: [f64; 2]) -> Option<f64> {
-        self.weights(point)
-            .map(|w| w.iter().map(|&(i, a)| self.heights[i] * a).sum())
+        self.weights(point).map(|w| self.height_at(w))
+    }
+
+    pub(crate) fn height_at(&self, weights: [(usize, f64); 4]) -> f64 {
+        weights.iter().map(|&(i, a)| self.heights[i] * a).sum()
     }
 
     pub(crate) fn weights(&self, point: [f64; 2]) -> Option<[(usize, f64); 4]> {

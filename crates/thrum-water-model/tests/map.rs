@@ -271,7 +271,9 @@ fn tilted_chart_has_analytic_level_current_and_precedence() {
     });
     let chart = Chart {
         levels: (0..77).map(|i| 1.0 - 0.05 * f64::from(i % 11)).collect(),
-        currents: (0..77).map(|i| [0.1 * f64::from(i % 11), 0.0]).collect(),
+        currents: (0..77)
+            .map(|i| [0.1 * f64::from(i % 11), f64::from(i / 11)])
+            .collect(),
         footprint: (0..77)
             .map(|i| (2..=8).contains(&(i % 11)) && (2..=4).contains(&(i / 11)))
             .collect(),
@@ -293,6 +295,19 @@ fn tilted_chart_has_analytic_level_current_and_precedence() {
         close(s.row.current[0], 0.1 * x);
         close(s.depth, 3.0 - 0.05 * x);
     }
+    // At the last wet row the chart ends. Two origins carry their
+    // current up the exposed bank, never into open water beyond it.
+    let shore = [4.25, 4.5];
+    let margin = map.sample(shore).expect("reachable bank");
+    assert_eq!(margin.body, 1);
+    close(margin.row.current[0], 0.425);
+    close(margin.row.current[1], 4.);
+    assert_eq!(margin.row, map.supported_row(1, shore));
+    assert!(map.wet_sample(shore).is_none());
+    assert!(map.sample([4.25, 4.01]).is_none());
+    let beyond = [4.25, 5.75];
+    assert!(map.sample(beyond).is_none());
+    assert_eq!(map.supported_row(1, beyond), map.row(1, beyond));
 }
 
 #[test]
