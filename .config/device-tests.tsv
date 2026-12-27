@@ -593,6 +593,7 @@ thrum-ui::it	stage_lifecycle::interface_recovers_and_preserves_top_left_pixels	w
 thrum-ui::it	stage_plates::a_plate_and_its_letters_are_exact_on_their_pixels	workspace
 thrum-ui::it	stage_plates::clips_sweeps_and_kept_edges_are_exact_on_their_pixels	workspace
 thrum-ui::it	stage_rows::invalid_and_excess_rows_are_counted_and_unchanged_frames_write_no_bytes	workspace
+thrum-water	foam::swash_tests::the_breaker_keeps_its_mean_film_and_air_as_the_crest_passes	workspace
 thrum-water	fresnel_tests::unresolved_grazing_slopes_do_not_become_a_flat_perfect_mirror	workspace
 thrum-water	interaction::gpu::tests::curvature_crosses_cells_and_tracks_the_display_clock	workspace
 thrum-water	sampling_tests::surface_slopes_are_continuous_across_magnified_texels_and_plunge_rings	workspace

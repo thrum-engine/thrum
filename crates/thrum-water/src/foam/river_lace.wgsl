@@ -10,7 +10,7 @@
         lace = mix(ranked_cover(stocks, b, footprint),
             ranked_cover(stocks, a, footprint), reading.weight);
     } else if sheets {
-        lace = swash_cover(stocks,material,clamp(face,0.,1.),grain);
+        lace = swash_cover(stocks,material,clamp(face,0.,1.),grain,plume);
     } else {
         lace = ranked_cover(stocks, point.xz, footprint);
     }

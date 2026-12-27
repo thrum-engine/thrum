@@ -1,6 +1,12 @@
 fn column_component(index: u32) -> Component { return foam_settings.components[index]; }
 
 fn foam_column(point: vec2<f32>, gains: vec4<f32>, dt: f32, current: vec2<f32>, track: vec4<f32>) -> Wave {
+    return foam_water_column(point,gains,dt,current,track,false);
+}
+
+// Surface spray leaves with the short waves. The transport model
+// already accounts for the corresponding horizontal drift separately.
+fn foam_water_column(point:vec2<f32>, gains:vec4<f32>, dt:f32, current:vec2<f32>, track:vec4<f32>, orbital:bool)->Wave {
     var field = long_wave(point - foam_settings.camera.xy, dt, gains.x,
         foam_settings.camera.w, foam_settings.banks.w);
     let slope = world_slope(field);
@@ -17,6 +23,10 @@ fn foam_column(point: vec2<f32>, gains: vec4<f32>, dt: f32, current: vec2<f32>, 
         field.displacement.y += gain * sample.displacement.y + dt * velocity;
         field.slope += band_slope;
         field.velocity.y += velocity;
+        if orbital {
+            field.velocity.x+=gain*sample.velocity.x;
+            field.velocity.z+=gain*sample.velocity.z;
+        }
     }
     return field;
 }

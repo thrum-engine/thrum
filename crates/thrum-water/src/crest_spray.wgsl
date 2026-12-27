@@ -12,15 +12,18 @@ struct SprayVertex {
 // ballistic paths at presentation time, with no particle readback.
 fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: SprayVertex, drop_radius: f32) -> SprayVertex {
     let code = parcel.drift_cover_seed.w;
-    let base = fract(code);
+    let salt = fract(code);
     let fan = vertex / 6u;
-    let h = fract(vec3(11.9, 47.7, 27.1) * base + f32(fan) * vec3(0.319, 0.741, 0.215));
     let flung=code>=BOW_FAN;
     let strike=code>=384.0 && !flung;
     let rim=code>=256.0 && code<384.0;
     let contact=(code>=128.0 && code<192.0) || flung;
     let crown=code>=64.0;
     let shore=code>=4.0 && !crown;
+    // The stagger and lifetime belong to a column. Give each of its
+    // successive ejections fresh directions without steering it in flight.
+    let base = select(salt, fract(salt + 0.75487766*parcel.origin_time.w), shore);
+    let h = fract(vec3(11.9, 47.7, 27.1) * base + f32(fan) * vec3(0.319, 0.741, 0.215));
     // Six diameter classes (0.10, 0.20, 0.40, 0.80, 1.4 and 2.4 mm).
     // Representative terminal speeds in air at 20 C from table 3-1,
     // NASA 19790017494. A constant effective drag matches the fall speed
@@ -45,6 +48,14 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
         // The hull already supplied the spread in its own frame.
         velocity = parcel.drift_cover_seed.xy;
         lift = kick * (0.68 + 0.32 * h.z);
+    } else if shore {
+        // Isotropic turbulent velocities escaping the free surface.
+        // On the upper hemisphere, cos(theta) is uniform. The mean
+        // square vertical speed is thus 2k/3 as in roller_release.
+        let phi = 6.28318531 * base + 2.39996323 * f32(fan);
+        let plane = kick * sqrt(max(0.,1.-h.z*h.z));
+        velocity = parcel.drift_cover_seed.xy + plane*vec2(cos(phi),sin(phi));
+        lift = kick*h.z;
     } else if strike {
         // A grazing collision ejects water primarily along the receiving
         // surface. A steeper one opens a wider fan. Rotate the velocity,
@@ -88,7 +99,7 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     // One air fluctuation per rim parcel. Each diameter responds to
     // that same fluctuation through its own drag time. The coefficient
     // of wind in the flight above is free - travel, initially zero.
-    let gust = select(vec3(0.), 2. * fract(base * vec3(17., 29., 41.)) - 1., rim) * spread_speed;
+    let gust = select(vec3(0.), 2. * fract(base * vec3(17., 29., 41.)) - 1., rim || shore) * spread_speed;
     let wind_time = free - travel;
     let world = parcel.origin_time.xyz + vec3(drift.x, rise, drift.y) + gust * wind_time;
     var clip = view.view_proj * vec4(world, 1.0);
@@ -131,7 +142,7 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
     let radius=select(angle,max(angle,water.crest_now.hulls[0].w),resolved);
     var major = min(0.32, radius + length(screen_extent) / aspect);
     var minor = min(0.32, radius);
-    if rim && !drops {
+    if (rim || shore) && !drops {
         // The launch spread saturates as fine mist comes up to wind
         // speed. Air motion then mixes it across the flight. Use the
         // relative excursion of opposite gusts as a width scale.
@@ -161,7 +172,19 @@ fn spray_fan(parcel: SprayParcel, vertex: u32, age: f32, life: f32, empty: Spray
         minor = min(0.32, grown);
         density = area / max(major * minor, 1.e-10);
     }
-    let ndc=(corner.x*major*axis+corner.y*minor*normal)*vec2(aspect,1.0);
+    var disk=corner.x*major*axis+corner.y*minor*normal;
+    if shore && !drops {
+        // A roller vents across an area. Project the horizontal
+        // spread of a metre-wide patch and the extra wind shear
+        // over the plume. Retain the optical cross section.
+        let lateral=normalize(vec2(m[1].y*aspect,-m[1].x)+vec2(1.e-6,0.));
+        let span=length(vec2(dot(lateral,axis)*major,dot(lateral,normal)*minor));
+        let width_m=length(vec2(0.5,2.*spread_speed*wind_time));
+        let gain=length(vec2(1.,width_m*lens/(clip.w*max(1.e-6,span))));
+        disk+=lateral*dot(lateral,disk)*(gain-1.);
+        density/=gain;
+    }
+    let ndc=disk*vec2(aspect,1.0);
     clip=vec4(clip.xy+ndc*clip.w,clip.zw);
     let kind=select(select(2.0,4.0,drops),5.0,resolved);
     let fade=select(smoothstep(0.19,1.30,clip.w),smoothstep(0.12,0.31,clip.w),resolved);

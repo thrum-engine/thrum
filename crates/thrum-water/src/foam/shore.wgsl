@@ -119,7 +119,7 @@ fn prepare_shore_births(@builtin(global_invocation_id) id: vec3<u32>) {
                 dt, chop, water.heights, foam_settings.banks.w);
             let current = answer.row.water.yz;
             let track = map_wave_track(point, answer.body, current);
-            let short = foam_column(point, vec4(0.0, gains.yzw * sample.short_weight), dt, current, track);
+            let short = foam_water_column(point,vec4(0.,gains.yzw*sample.short_weight),dt,current,track,SHORE_SPRAY);
             let wake = wake_at(point, dt);
             let carrier=shore_carrier(point,sample);
             let thickness = depth + sample.displacement.y + short.displacement.y + wake.x
@@ -168,7 +168,8 @@ fn prepare_shore_births(@builtin(global_invocation_id) id: vec3<u32>) {
                     sample.loss * 0.39 * aeration * breaking_strength(sample), breaking_face(sample));
                 birth.face = vec4(direction, sample.phase, sample.lip);
                 if SHORE_SPRAY {
-                    emit_shore_spray(level, local, point, sample, answer.row.water.x, current,discharge,carrier);
+                    let skin=vec3(short.velocity.x,short.displacement.y+wake.x,short.velocity.z);
+                    emit_shore_spray(level,local,point,sample,answer.row.water.x,current,discharge,carrier,skin);
                 }
             }
         }

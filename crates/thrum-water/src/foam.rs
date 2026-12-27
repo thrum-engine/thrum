@@ -1,6 +1,8 @@
 //! Transported whitewater. The scene supplies the wind and hull work; the
 //! water map and wave field supply the other births and the transport support.
 mod gpu;
+#[cfg(test)]
+mod swash_tests;
 
 use std::sync::{
     Arc, Mutex,

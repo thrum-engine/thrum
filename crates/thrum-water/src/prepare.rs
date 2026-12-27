@@ -2182,6 +2182,7 @@ fn foam_shader(
                 include_str!("foam/noise.wgsl"),
                 include_str!("foam/wash.wgsl"),
                 include_str!("foam/wake_film.wgsl"),
+                include_str!("foam/swash.wgsl"),
                 include_str!("foam/appearance.wgsl")
             )
             + &lace

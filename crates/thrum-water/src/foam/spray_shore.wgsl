@@ -22,7 +22,7 @@ fn vent_roof(j:i32, s:f32, spacing:f32)->vec3<f32>{
 // supplies the relative speed normal to the lower branch. These are spray
 // sources only. Neither threshold modifies the free surface or its timing.
 fn emit_shore_spray(level: u32, local: vec2<i32>, point: vec2<f32>,
-    sample: SurfPoint, level_m: f32, current: vec2<f32>, discharge:vec2<f32>,carrier:vec4<f32>) {
+    sample: SurfPoint, level_m: f32, current: vec2<f32>, discharge:vec2<f32>,carrier:vec4<f32>,skin:vec3<f32>) {
     let cell = foam_settings.origins[level].xy + local;
     // One writer in each four-by-four stratum, stable in world space.
     // Always choosing its first column imprints a lattice on the crest.
@@ -82,7 +82,9 @@ fn emit_shore_spray(level: u32, local: vec2<i32>, point: vec2<f32>,
         let r=mix(a,b,fract(t));
         outlet=r.xy/max(1e-6,r.z);
     }
-    let origin = vec3(spray_point.x, level_m + outlet.x, spray_point.y);
+    // The breaker is sampled in world columns. Start on its moving
+    // short waves, including a passing wake, with their orbital drift.
+    let origin = vec3(spray_point.x, level_m + outlet.x + skin.y, spray_point.y);
     // Partition a parcel's speed between a side fan, lift and travel.
     // The fractional part selects the child directions in the draw. Keep
     // both vertical speed and the source class in the integer part.
@@ -91,7 +93,9 @@ fn emit_shore_spray(level: u32, local: vec2<i32>, point: vec2<f32>,
     let lift=select(max(0.0,sample.jet.y+0.5*kick),kick,breaking);
     let forward=select(sqrt(max(0.0,sample.jet.x*sample.jet.x-0.25*kick*kick)),
         outlet.y,breaking);
-    let velocity=current + sample.direction * forward;
+    let along=vec2(-surf.transect.w,surf.transect.z);
+    let sideways=select(0.,sample.transport.w,roller);
+    let velocity=current + sample.direction * forward + sideways*along + skin.xz;
     let kind=select(64.0,4.0,breaking)+round(4.0*clamp(lift,0.0,14.5));
     foam_stocks.spray[slot] = SprayParcel(vec4(origin, born), vec4(velocity, density, kind + seed));
 }
