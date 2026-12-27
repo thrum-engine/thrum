@@ -62,10 +62,11 @@ def paving_load(x, z):
     u, v = course(x), course(z)
     bow = 0.13 * math.sin(2.4 * (u - 3.2)) + 0.053 * math.sin(5.2 * u)
     edge = 0.085 * math.sin(4.0 * v + 0.54 * u) + 0.18 * math.sin(2.3 * v - 0.21 * u)
-    # Keep the lowest point of each pit in its original slab. A shallow
-    # shoulder near the wall changes shape as the two pools meet.
-    weight = smoothstep(min(math.dist((x, z), p) for p in (POTHOLE, SHALLOW_DIP)) / 1.35)
-    settle = margin * weight
+    # Keep the floor and saddle between the depressions on their
+    # surveyed grade. Both the bank and the yard share the shallow shelf.
+    floor = smoothstep((math.dist((x, z), SHALLOW_DIP) - 0.78) / 0.87)
+    neck = smoothstep(math.dist((x, z), (4.22, 5.26)) / 0.88)
+    settle = margin * floor * neck * smoothstep(math.dist((x, z), POTHOLE) / 1.15)
     return (x + settle * edge,
             z + settle * (bow + 0.043 * math.cos(2.2 * u + 2.8 * v)))
 
