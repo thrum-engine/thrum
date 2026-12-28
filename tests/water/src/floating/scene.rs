@@ -119,6 +119,17 @@ pub struct FloatingScene {
 }
 
 impl FloatingScene {
+    /// Raise the resting craft by a measured distance before releasing it.
+    /// Both endpoints start together so the lift itself contributes no velocity.
+    /// # Panics
+    /// Panics after the first step, or if a thread poisoned the fleet lock.
+    pub fn raise_before_release(&self, metres: f64) {
+        let mut fleet = self.fleet.lock().expect("floating fleet");
+        assert_eq!(fleet.tick, 0);
+        fleet.current[0].position.y += metres;
+        fleet.previous[0] = fleet.current[0];
+    }
+
     /// Observe station contact and work on each game tick.
     /// # Panics
     /// Panics if a thread poisoned the fleet lock.

@@ -291,6 +291,9 @@ fn moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity() {
     for (disabled, draft) in [true, false].into_iter().zip(&mut drafts) {
         let scene = build_wake(Wind::Calm, false, 0.0, 0.0, WakeDemo { disabled, ..demo })
             .expect("calm scene");
+        // A hull at its equilibrium draft now has zero excess pressure.
+        // Release both arms from the same lift to send a real pulse out.
+        scene.raise_before_release(0.20);
         let bodies = scene.observer();
         let report = Arc::clone(&scene.report);
         let trace = Arc::new(Mutex::new([[[f64::INFINITY, f64::NEG_INFINITY]; 2]; 8]));
@@ -343,7 +346,7 @@ fn moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity() {
                 );
                 assert!(
                     early > 0.005,
-                    "start-up wave must reach float {}",
+                    "release wave must reach float {}",
                     index + 1
                 );
                 assert!(
