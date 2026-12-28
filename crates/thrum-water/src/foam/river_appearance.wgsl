@@ -121,7 +121,11 @@ fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: ve
         let gather = 2.34 * (noise.y - 0.5) + 2.3 * (noise.x - 0.5) + 1.4 * eddy
             + dot(small, vec2(3.21, 1.80));
         let cloud = gaussian_lower_tail((film_quantile(packed) - gather) / (0.25 + 0.5 * band));
-        let density = 0.24 + 0.76 * cloud / packed;
+        // A dilute column has lost the dense white cores of its
+        // pockets. Let their contrast fall with optical thickness,
+        // keeping the same amount of air across the whole cell.
+        let contrast = 0.76 * (1.0 - exp(-AIR_OPACITY * stocks.x));
+        let density = 1.0 + contrast * (cloud / packed - 1.0);
         let distant = smoothstep(0.033,0.17,footprint);
         let slope = 0.69 * small + 0.33 * (noise.xy - 0.5);
         return mix(vec4(raft, density, slope), vec4(threshold * 0.76, 1.0, 0.0, 0.0), distant);

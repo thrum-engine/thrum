@@ -417,6 +417,10 @@ because it blinks with the crest and leaves nothing behind.
   wet cells on the body that receives the fall. This assumes steady discharge and locally uniform drift.
   It advances no clock and gives no impulse. A camera cut keeps the stocks. A stream opened during play
   has to reach the pool before it feeds either level.
+- In the pool, pockets of rising air concentrate the light returned through gaps in the film. As the
+  air disperses, reduce the contrast of these pockets by the fraction of light scattered through the
+  column. Holding their full contrast made the pool look covered in bright rafts even with the
+  surface film switched off. The air stock and its transport stay the same.
 - `Mailbox::post_impact` takes the downward impulse for the waves and the kinetic energy lost to water in joules.
   Split a stream by the mass that lands during each tick. The two transport levels spread the same work around the
   cavity at their own spacing. `post_impulse` estimates work from a hemisphere of water when only momentum is known.
