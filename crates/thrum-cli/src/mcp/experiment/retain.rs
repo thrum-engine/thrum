@@ -165,9 +165,8 @@ pub(crate) fn keep(
 ) -> Result<(TakeId, Value)> {
     let start = context.start;
     let store = TakeStore::open_project(project_dir).map_err(|err| err.to_string())?;
-    let rule_set = store
-        .recorded_rules(&context.recording_bytes)
-        .map_err(|err| err.to_string())?;
+    let rule_set =
+        TakeStore::recorded_rules(&context.recording_bytes).map_err(|err| err.to_string())?;
     let content = parse_drawn_publication(&start.assets);
     for frame in &mut kept.frames {
         frame.drawn_publication = content;

@@ -260,33 +260,49 @@ impl TakeStore {
         Ok(self.object_path(hash))
     }
 
-    /// Open a take's `timed_actions` part through the SDK's public [`Recording::read`] interface.
+    fn check_project(&self, manifest: &TakeManifest) -> Result<(), ReviewError> {
+        if manifest.project_id != self.config.project_id {
+            return Err(ReviewError::ForeignProject {
+                expected: self.config.project_id.clone(),
+                actual: manifest.project_id.clone(),
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Open the exact inputs admitted with this take, even after the store has moved.
     ///
     /// # Errors
-    /// Returns [`ReviewError`] if the part is missing, corrupt, or rejected by `Recording::read`.
+    /// The project or the bytes disagree with the manifest, or the SDK refuses the recording.
     pub fn open_recording(&self, take: &Take) -> Result<Recording, ReviewError> {
-        let path = self.recording_path(take)?;
-        Recording::read(&path).map_err(|err| ReviewError::InvalidRecording {
-            message: err.to_string(),
-        })
+        self.check_project(&take.manifest)?;
+        let expected = part_hash(&take.manifest, PartKind::TimedActions)?;
+        let actual = ContentHash::of(&take.recording_bytes);
+        if actual != expected {
+            return Err(ReviewError::CorruptPart {
+                part: PartKind::TimedActions.as_str().to_owned(),
+                expected,
+                actual,
+            });
+        }
+        validate_recording_bytes(&take.recording_bytes)
     }
 
     /// The rule set an SDK recording was made under, read through the SDK.
     ///
     /// # Errors
     /// Returns [`ReviewError`] if the SDK can't read the bytes.
-    pub fn recorded_rules(&self, recording: &[u8]) -> Result<RuleSetIdentity, ReviewError> {
-        rule_set_from_hex(validate_recording_bytes(&self.root, recording)?.__rules())
+    pub fn recorded_rules(recording: &[u8]) -> Result<RuleSetIdentity, ReviewError> {
+        rule_set_from_hex(validate_recording_bytes(recording)?.__rules())
     }
 
     /// Every tick an SDK recording holds and its digest, the world it starts from first.
     ///
     /// # Errors
     /// Returns [`ReviewError`] if the bytes are no recording of the SDK's.
-    pub fn recorded_digests(&self, recording: &[u8]) -> Result<Vec<(u64, u64)>, ReviewError> {
-        Ok(validate_recording_bytes(&self.root, recording)?
-            .digests()
-            .collect())
+    pub fn recorded_digests(recording: &[u8]) -> Result<Vec<(u64, u64)>, ReviewError> {
+        Ok(validate_recording_bytes(recording)?.digests().collect())
     }
 
     /// The take's recorded inputs rooted at its retained start state, as one SDK recording.
@@ -311,12 +327,8 @@ impl TakeStore {
     ///
     /// # Errors
     /// Returns [`ReviewError::InvalidRecording`] if the SDK refuses the bytes or the start state.
-    pub fn root_recording(
-        &self,
-        recording: &[u8],
-        start: &StartState,
-    ) -> Result<Recording, ReviewError> {
-        rooted(validate_recording_bytes(&self.root, recording)?, start)
+    pub fn root_recording(recording: &[u8], start: &StartState) -> Result<Recording, ReviewError> {
+        rooted(validate_recording_bytes(recording)?, start)
     }
 
     /// Read a recording from a file outside the store, such as one that somebody sent.
@@ -526,7 +538,7 @@ impl TakeStore {
     /// 1. The manifest file hashes to `id` (take identity check).
     /// 2. The manifest's `project_id` matches this store's `project_id` (foreign project refusal).
     /// 3. Every required part exists and matches its manifest hash (naming any corrupted part).
-    /// 4. The `timed_actions` part opens cleanly through [`Recording::read`].
+    /// 4. The `timed_actions` part opens cleanly through [`Recording::from_bytes`].
     /// 5. Each frame's picture is verified if present, or marked [`PictureStatus::Unavailable`] if
     ///    its picture file was removed.
     ///
@@ -555,12 +567,7 @@ impl TakeStore {
                 format!("unsupported manifest format {}", manifest.format),
             ));
         }
-        if manifest.project_id != self.config.project_id {
-            return Err(ReviewError::ForeignProject {
-                expected: self.config.project_id.clone(),
-                actual: manifest.project_id,
-            });
-        }
+        self.check_project(&manifest)?;
 
         let build_bytes = self.read_verified_part(&manifest, PartKind::Build)?;
         let build: BuildIdentity =
@@ -593,14 +600,8 @@ impl TakeStore {
         let seed: u64 =
             serde_json::from_slice(&seed_bytes).map_err(|e| ReviewError::json("seed", e))?;
 
-        let recording_hash = part_hash(&manifest, PartKind::TimedActions)?;
         let recording_bytes = self.read_verified_part(&manifest, PartKind::TimedActions)?;
-        // Validate timed_actions through the SDK's public Recording::read interface.
-        Recording::read(self.object_path(recording_hash)).map_err(|err| {
-            ReviewError::InvalidRecording {
-                message: err.to_string(),
-            }
-        })?;
+        validate_recording_bytes(&recording_bytes)?;
 
         let events_bytes = self.read_verified_part(&manifest, PartKind::Events)?;
         let events: Vec<TakeEvent> =
@@ -672,9 +673,7 @@ impl TakeStore {
     }
 
     fn prepare(&self, input: &TakeInput) -> Result<PreparedTake, ReviewError> {
-        // Validate recording bytes through thrum::Recording::read via a temp file so we never
-        // invent a second parser for the SDK recording format.
-        let recording = validate_recording_bytes(&self.root, &input.recording_bytes)?;
+        let recording = validate_recording_bytes(&input.recording_bytes)?;
 
         let mut objects: BTreeMap<ContentHash, Vec<u8>> = BTreeMap::new();
         let mut pictures: BTreeMap<ContentHash, Vec<u8>> = BTreeMap::new();
@@ -957,13 +956,8 @@ fn part_hash(manifest: &TakeManifest, kind: PartKind) -> Result<ContentHash, Rev
     })
 }
 
-fn validate_recording_bytes(store_root: &Path, bytes: &[u8]) -> Result<Recording, ReviewError> {
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = store_root.join(format!(".rec-check-{}-{seq}.tmp", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| ReviewError::io("write temp recording", e))?;
-    let outcome = Recording::read(&tmp);
-    let _removed = fs::remove_file(&tmp);
-    outcome.map_err(|err| ReviewError::InvalidRecording {
+fn validate_recording_bytes(bytes: &[u8]) -> Result<Recording, ReviewError> {
+    Recording::from_bytes(bytes).map_err(|err| ReviewError::InvalidRecording {
         message: err.to_string(),
     })
 }

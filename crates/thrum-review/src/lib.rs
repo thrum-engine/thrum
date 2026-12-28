@@ -13,7 +13,7 @@
 //! This crate has no GPU dependency and introduces no second save, recording or trace format:
 //! - Start states hold raw SDK save bytes or world-image / reload-handoff bytes.
 //! - Timed actions hold the SDK's own [`thrum::Recording`] bytes, opened through
-//!   [`thrum::Recording::read`].
+//!   [`thrum::Recording::from_bytes`].
 //! - Rule-set identities use [`thrum_core::sim::RuleSetIdentity`].
 //! - Content identities use [`thrum_asset::ContentHash`] and [`thrum_asset::Head`].
 //! - Capture references keep `T2-CAPTURE`'s session, submission and time fields separately from

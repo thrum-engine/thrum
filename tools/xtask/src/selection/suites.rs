@@ -144,6 +144,16 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
         },
     ),
     (
+        "test_review_capture.mjs",
+        Inputs {
+            paths: &[
+                "crates/thrum-cli/support/review_capture.js",
+                "crates/thrum-cli/src/review/capture.rs",
+            ],
+            packages: &[],
+        },
+    ),
+    (
         "test_scene_package.py",
         Inputs {
             paths: &[],

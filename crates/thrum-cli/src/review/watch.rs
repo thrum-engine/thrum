@@ -28,7 +28,7 @@ pub(crate) fn keep(
 ) -> Result<Value> {
     let folder = capture::Folder::new(game)?;
     let recording_bytes = crate::fs::read(recording)?;
-    let recorded = TakeStore::open_project(game)?.recorded_digests(&recording_bytes)?;
+    let recorded = TakeStore::recorded_digests(&recording_bytes)?;
     let (Some(&(first, _)), Some(&(last, _))) = (recorded.first(), recorded.last()) else {
         return Err("the recording is empty".into());
     };

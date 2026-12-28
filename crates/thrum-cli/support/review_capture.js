@@ -74,8 +74,8 @@ window.thrumTake = (() => {
             if (frame?.world.commit_tick !== image.tick) {
                 throw new Error(`submission ${image.submission} drew tick ${image.tick}, not its frame's`);
             }
-            const { timeline, view } = frame.world;
-            return { ...image, at: frame.at, world: { timeline, view } };
+            const { timeline, view, view3d } = frame.world;
+            return { ...image, at: frame.at, world: { timeline, view, view3d } };
         });
         kept.splice(0, kept.length, ...await Promise.all(writing));
         window.thrumManual = false;

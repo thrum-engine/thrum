@@ -65,9 +65,9 @@ pub enum ReviewError {
         /// Bytes currently occupied by pinned takes that cannot expire.
         pinned_bytes: u64,
     },
-    /// The take's `timed_actions` part failed validation through [`thrum::Recording::read`].
+    /// The take's `timed_actions` part failed validation through [`thrum::Recording::from_bytes`].
     InvalidRecording {
-        /// Reason reported by `thrum::Recording::read`.
+        /// Reason reported by `thrum::Recording::from_bytes`.
         message: String,
     },
     /// A store metadata file or take input failed structural validation.

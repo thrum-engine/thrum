@@ -308,10 +308,8 @@ fn play(
     turn: &Turn,
 ) -> Result<capture::Captured> {
     let start = turn.playable.as_ref().ok_or("the turn never ran")?;
-    let store = TakeStore::open_project(game).map_err(|err| err.to_string())?;
     let path = folder.path().join("turn.thrum-rec");
-    store
-        .root_recording(&context.recording_bytes, start)
+    TakeStore::root_recording(&context.recording_bytes, start)
         .map_err(|err| err.to_string())?
         .write(&path)?;
     let owner = |key: &str| {

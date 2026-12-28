@@ -274,7 +274,7 @@ pub struct TakeInput {
     pub start_state: StartState,
     /// Simulation seed.
     pub seed: u64,
-    /// Verbatim SDK `thrum::Recording` bytes (validated through `thrum::Recording::read`).
+    /// Verbatim SDK `thrum::Recording` bytes (validated through `thrum::Recording::from_bytes`).
     pub recording_bytes: Vec<u8>,
     /// Observed events (may be empty).
     pub events: Vec<TakeEvent>,
@@ -348,7 +348,7 @@ pub struct Take {
     pub start_state: StartState,
     /// Simulation seed.
     pub seed: u64,
-    /// Verbatim SDK `thrum::Recording` bytes (verified against manifest and `thrum::Recording::read`).
+    /// Verbatim SDK `thrum::Recording` bytes (verified against manifest and `thrum::Recording::from_bytes`).
     pub recording_bytes: Vec<u8>,
     /// Observed events (empty when none were supplied).
     pub events: Vec<TakeEvent>,

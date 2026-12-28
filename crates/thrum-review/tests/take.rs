@@ -298,6 +298,42 @@ fn populated_and_empty_take_round_trip_across_processes() {
     }
 }
 
+#[test]
+fn opened_recordings_and_inspection_use_the_verified_bytes_without_a_writable_store() {
+    let scratch = Scratch::new("memory");
+    let path = scratch.path().join("store");
+    let store = TakeStore::open(&path).unwrap();
+    let input = sample_take_input(scratch.path(), "memory", true, 99, 0x33, 512, true);
+    let id = store.add_take(&input).unwrap();
+    let mut take = store.open_take(id).unwrap();
+    let foreign = TakeStore::open(scratch.path().join("foreign")).unwrap();
+    assert!(matches!(
+        foreign.open_recording(&take),
+        Err(ReviewError::ForeignProject { .. })
+    ));
+    let expected = TakeStore::recorded_digests(&take.recording_bytes).unwrap();
+    fs::rename(&path, scratch.path().join("moved")).unwrap();
+    assert_eq!(
+        TakeStore::recorded_rules(&take.recording_bytes).unwrap(),
+        input.rule_set
+    );
+    assert_eq!(
+        TakeStore::recorded_digests(&take.recording_bytes).unwrap(),
+        expected
+    );
+    let recording = store.open_recording(&take).unwrap();
+    assert_eq!(recording.digests().collect::<Vec<_>>(), expected);
+    take.recording_bytes[0] ^= 1;
+    assert!(matches!(
+        store.open_recording(&take),
+        Err(ReviewError::CorruptPart { .. })
+    ));
+    assert!(matches!(
+        TakeStore::recorded_rules(&[]),
+        Err(ReviewError::InvalidRecording { .. })
+    ));
+}
+
 // WP1.1 (2): Changing one byte in each part in turn names and refuses that part. Editing the
 // manifest to match the change fails the take identity check.
 #[test]

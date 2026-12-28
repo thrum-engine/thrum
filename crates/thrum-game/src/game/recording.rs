@@ -608,7 +608,15 @@ impl Recording {
         Self::from_bytes(&bytes)
     }
 
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self> {
+    /// Decode verified take bytes with the same limits and format checks as [`Self::read`].
+    ///
+    /// ```
+    /// assert!(thrum::Recording::from_bytes(b"not a recording").is_err());
+    /// ```
+    ///
+    /// # Errors
+    /// The length, encoding, frame order or recording format is invalid.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() as u64 > FILE_LIMIT {
             return Err(Error::invalid(
                 "recording",
