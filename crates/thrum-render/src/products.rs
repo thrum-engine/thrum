@@ -128,3 +128,45 @@ fn product_profiles(kind: thrum_asset::ProductKind, features: wgpu::Features) ->
         features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC_SLICED_3D),
     )
 }
+
+/// Check product shape, device limits and enabled compression before making a texture.
+/// # Errors
+/// The product cannot be sampled in this role on the selected device.
+pub fn check_texture(
+    device: &wgpu::Device,
+    product: &thrum_asset::Ktx2,
+    volume: bool,
+    sheet: bool,
+) -> Result<(), thrum_asset::AssetError> {
+    let wrong_kind =
+        || thrum_asset::AssetError::Malformed("texture dimension does not match its use");
+    if product.is_3d() != volume || (!sheet && product.array_layers() > 1) {
+        return Err(wrong_kind());
+    }
+    let base = product.levels()[0];
+    let limits = device.limits();
+    let limit = if volume {
+        limits.max_texture_dimension_3d
+    } else {
+        limits.max_texture_dimension_2d
+    };
+    if base.width.max(base.height).max(base.depth) > limit {
+        return Err(thrum_asset::AssetError::UnsupportedTexture(
+            "extent exceeds this device's texture limit",
+        ));
+    }
+    if product.array_layers() > limits.max_texture_array_layers {
+        return Err(thrum_asset::AssetError::UnsupportedTexture(
+            "sheet page count exceeds this device's texture array limit",
+        ));
+    }
+    if !device
+        .features()
+        .contains(wgpu_format(product.format()).required_features())
+    {
+        return Err(thrum_asset::AssetError::UnsupportedTexture(
+            "format not enabled on this device",
+        ));
+    }
+    Ok(())
+}

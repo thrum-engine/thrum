@@ -333,10 +333,39 @@ fn submit(
     fixture::capture(host, device, EXTENT, CaptureSource::Sdr)
 }
 
-#[expect(clippy::print_stdout, reason = "report the submitted proof by recipe")]
 pub(crate) fn check() {
+    check_publication(false);
+    check_publication(true);
+}
+
+#[expect(clippy::print_stdout, reason = "report the submitted proof by recipe")]
+fn check_publication(exported: bool) {
     let scratch = Scratch::new("sprite-cooked-frame-rows");
     let mut cooked = Some(cook(&scratch));
+    let mut template = SpriteScene::empty(4);
+    template.world_capacity = 1;
+    let actors = template.add_cooked_sheet("actors").expect("actors slot");
+    let frozen = exported.then(|| {
+        let store = thrum_asset::AssetStore::new(scratch.join("store"));
+        let head = store
+            .read_head()
+            .expect("published store")
+            .expect("active head");
+        let manifest = store.load_manifest(&head).expect("cooked manifest");
+        let source = thrum_asset::Products::Store(&store, &manifest);
+        let source_handle = template
+            .bind_exported_sheets(head.generation, source)
+            .expect("all export sheets ready");
+        let mut bad = template.clone();
+        bad.add_cooked_sheet("not present").expect("absent slot");
+        assert!(
+            bad.bind_exported_sheets(head.generation + 1, source)
+                .is_err()
+        );
+        assert!(source_handle.sheet_publication().is_none());
+        source_handle
+    });
+    let mut prior = None;
     for recipe in fixture::RECIPES {
         let Some(thrum_test_support::Opened {
             device,
@@ -347,11 +376,11 @@ pub(crate) fn check() {
         else {
             return;
         };
-        let product = cooked.take().unwrap_or_else(|| cook(&scratch));
-        let mut config = SpriteScene::empty(4);
-        config.world_capacity = 1;
-        config.set_sheet_source(lend(&device, &queue, product, capabilities.generation()));
-        let actors = config.add_cooked_sheet("actors").expect("actors slot");
+        let mut config = template.clone();
+        if !exported {
+            let product = cooked.take().unwrap_or_else(|| cook(&scratch));
+            config.set_sheet_source(lend(&device, &queue, product, capabilities.generation()));
+        }
         let [mark, solid] = ["mark", "solid"].map(|name| actors.frame(name));
         let frame_row = |frame, position, degrees: f32, scale| SpriteRow {
             sheet: actors.slot(),
@@ -381,6 +410,20 @@ pub(crate) fn check() {
             SpriteSceneRequests::default(),
         ))
         .expect("prepare the cooked sprite scene");
+
+        if let Some(source) = &frozen {
+            let current = source
+                .sheet_publication()
+                .expect("uploaded the whole frame table");
+            assert_eq!(current.device_generation, capabilities.generation());
+            assert_eq!(current.sheets.len(), 1);
+            if let Some(before) = prior.replace(Arc::clone(&current)) {
+                assert!(
+                    !Arc::ptr_eq(&before, &current),
+                    "the second device inherited the first device's publication"
+                );
+            }
+        }
 
         // Placement by the cooked pivot through the trim, with rotation and mirrors.
         let position = [-20.0, 10.0];

@@ -836,7 +836,7 @@ impl Loader {
         } else {
             OpenedTexture::Image(Ktx2::open(bytes)?)
         };
-        self.check_texture(opened.texture(), volume, sheet)?;
+        thrum_render::products::check_texture(&self.device, opened.texture(), volume, sheet)?;
         Ok(Some(opened))
     }
 
@@ -867,42 +867,8 @@ impl Loader {
             )))
         })?;
         let opened = OpenedTexture::Font(font, sheet);
-        self.check_texture(opened.texture(), false, true)?;
+        thrum_render::products::check_texture(&self.device, opened.texture(), false, true)?;
         Ok(Some(opened))
-    }
-
-    fn check_texture(&self, product: &Ktx2, volume: bool, sheet: bool) -> Result<(), AssetError> {
-        let wrong_kind = || AssetError::Malformed("texture dimension does not match its use");
-        if product.is_3d() != volume || (!sheet && product.array_layers() > 1) {
-            return Err(wrong_kind());
-        }
-        let base = product.levels()[0];
-        let limits = self.device.limits();
-        let limit = if volume {
-            limits.max_texture_dimension_3d
-        } else {
-            limits.max_texture_dimension_2d
-        };
-        if base.width.max(base.height).max(base.depth) > limit {
-            return Err(AssetError::UnsupportedTexture(
-                "extent exceeds this device's texture limit",
-            ));
-        }
-        if product.array_layers() > limits.max_texture_array_layers {
-            return Err(AssetError::UnsupportedTexture(
-                "sheet page count exceeds this device's texture array limit",
-            ));
-        }
-        if !self
-            .device
-            .features()
-            .contains(wgpu_format(product.format()).required_features())
-        {
-            return Err(AssetError::UnsupportedTexture(
-                "format not enabled on this device",
-            ));
-        }
-        Ok(())
     }
 
     fn open(
@@ -1485,7 +1451,7 @@ impl Loader {
             } else {
                 Ktx2::open(source.map(&hash)?)?
             });
-            self.check_texture(opened.texture(), false, false)?;
+            thrum_render::products::check_texture(&self.device, opened.texture(), false, false)?;
             Arc::new(self.stage_texture(plan, opened))
         };
         let gpu = &texture.texture;

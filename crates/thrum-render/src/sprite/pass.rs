@@ -190,6 +190,9 @@ impl SpritePass {
             }
         }
         let device = capabilities.site();
+        if let Some(exported) = &scene.exported {
+            exported.prepare(capabilities, queue)?;
+        }
         let mut table = Vec::with_capacity(frame_count);
         let mut frame_bases = Vec::with_capacity(scene.sheets.len());
         let mut sheets = Vec::with_capacity(SHEET_SLOTS);

@@ -560,12 +560,26 @@ struct RayFailure {
     told: bool,
 }
 
+/// Identity survives clones. Independent wgpu instances can reuse both raw IDs and generation
+/// numbers, so neither of those alone can authorize reusing GPU objects.
+#[derive(Clone, Debug)]
+pub(crate) struct DeviceKey(Arc<()>);
+
+impl PartialEq for DeviceKey {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for DeviceKey {}
+
 /// Enabled GPU capabilities and identity for one device generation.
 #[derive(Clone, Debug)]
 pub struct DeviceCapabilities {
     /// The generation's pipeline creation authority, minted once here and
     /// shared by every clone of this record.
     site: DeviceSite,
+    identity: DeviceKey,
     generation: u64,
     adapter: wgpu::AdapterInfo,
     features: wgpu::Features,
@@ -589,6 +603,10 @@ pub struct DeviceCapabilities {
 }
 
 impl DeviceCapabilities {
+    pub(crate) const fn key(&self) -> &DeviceKey {
+        &self.identity
+    }
+
     pub(crate) fn no_reconstructor(
         requested: crate::synthetic::Reconstruction,
     ) -> Result<(), crate::runtime::FrameError> {
@@ -737,6 +755,7 @@ impl DeviceCapabilities {
             features: device.features(),
             limits: device.limits(),
             site,
+            identity: DeviceKey(Arc::new(())),
             generation,
             adapter,
             hardware: Vec::new(),

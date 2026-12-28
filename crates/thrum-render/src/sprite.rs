@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 mod cooked;
+mod exported;
 mod hook;
 pub use hook::{SpriteShader, SpriteShaderUpdate};
 pub(crate) mod graph;
@@ -100,11 +101,40 @@ pub struct SpriteScene {
     shaders: Vec<SpriteShader>,
     cooked: Vec<CookedSpriteSheet>,
     lease: Option<Arc<dyn SpriteSheetSource>>,
+    exported: Option<Arc<exported::ExportedSheets>>,
     /// The interface's glyph page, in the slot after its embedded sheets.
     glyphs: bool,
 }
 
 impl SpriteScene {
+    /// Install the portable sheets from a frozen release store. UI and scene share the returned
+    /// read-only source. Live stores publish their own lease through [`Self::set_sheet_source`].
+    ///
+    /// # Errors
+    /// A named product is missing, malformed or of a different kind. The previous source stays.
+    pub fn bind_exported_sheets(
+        &mut self,
+        generation: u64,
+        source: thrum_asset::Products<'_>,
+    ) -> Result<Arc<dyn SpriteSheetSource>, crate::error::RenderError> {
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "sprite and UI readers share one publication on native workers or the page thread"
+            )
+        )]
+        let source = Arc::new(exported::ExportedSheets::open(
+            generation,
+            source,
+            &self.cooked,
+        )?);
+        self.exported = Some(Arc::clone(&source));
+        let lease: Arc<dyn SpriteSheetSource> = source;
+        self.lease = Some(Arc::clone(&lease));
+        Ok(lease)
+    }
+
     /// Prepare a scene with one sheet and frame rows only.
     #[must_use]
     pub fn new(sheet: EmbeddedSheet, row_capacity: u32) -> Self {
@@ -122,6 +152,7 @@ impl SpriteScene {
             shaders: Vec::new(),
             cooked: Vec::new(),
             lease: None,
+            exported: None,
             world_capacity: 0,
             row_capacity,
             order_band: 0.0,
@@ -144,6 +175,7 @@ impl SpriteScene {
 
     /// Bind a read-only publication source for all cooked sheets in this scene.
     pub fn set_sheet_source(&mut self, source: impl SpriteSheetSource + 'static) {
+        self.exported = None;
         self.lease = Some(Arc::new(source));
     }
 

@@ -75,7 +75,7 @@ impl Loader {
                 None
             } else {
                 let product = Ktx2::open(source.map(&entry.product)?)?;
-                self.check_texture(&product, false, false)?;
+                thrum_render::products::check_texture(&self.device, &product, false, false)?;
                 let base = product.levels()[0];
                 let space = match product.format() {
                     Ktx2Format::Rgba8Unorm | Ktx2Format::Bc7Unorm | Ktx2Format::Astc4x4Unorm => {
