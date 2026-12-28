@@ -157,6 +157,7 @@ enum Cause {
     Impact(usize),
     Plunge,
     Entry,
+    Underway,
 }
 
 struct Source {
@@ -188,6 +189,7 @@ pub(crate) struct Interaction {
     steps: wgpu::Buffer,
     group: wgpu::BindGroup,
     pipelines: [thrum_render::runtime::ComputePipeline; 6],
+    underway: Option<thrum_render::runtime::ComputePipeline>,
     stride: usize,
     initial_report: Report,
     committed: Option<Frame>,
@@ -231,7 +233,10 @@ pub(crate) fn shader_constants() -> String {
 fn step_source(varying_current: bool) -> String {
     const COMMON: &str = concat!(include_str!("step.wgsl"), include_str!("forcing.wgsl"));
     const EVOLUTION: &str = include_str!("step_evolution.wgsl");
-    const WRITE: &str = include_str!("step_write.wgsl");
+    const WRITE: &str = concat!(
+        include_str!("step_write.wgsl"),
+        include_str!("underway.wgsl")
+    );
     let constants = shader_constants()
         + &format!("const OPEN_WATER_RETENTION: f32 = {OPEN_WATER_RETENTION};\n");
     if !varying_current {
@@ -604,15 +609,7 @@ impl Interaction {
             label: Some(PASS),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipelines = [
-            "forward_row",
-            "forward_column",
-            "advance",
-            "inverse_row",
-            "inverse_column",
-            "blend_depth",
-        ]
-        .map(|entry| {
+        let pipeline = |entry| {
             device.compute(&wgpu::ComputePipelineDescriptor {
                 label: Some(PASS),
                 layout: Some(&pipeline_layout),
@@ -621,7 +618,17 @@ impl Interaction {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 cache: None,
             })
-        });
+        };
+        let pipelines = [
+            "forward_row",
+            "forward_column",
+            "advance",
+            "inverse_row",
+            "inverse_column",
+            "blend_depth",
+        ]
+        .map(pipeline);
+        let underway = (mailbox.limits.bodies > 0).then(|| pipeline("underway"));
         let focused = mailbox.focus.is_some();
         Self {
             mailbox,
@@ -637,6 +644,7 @@ impl Interaction {
             steps,
             group,
             pipelines,
+            underway,
             stride,
             initial_report,
             committed: None,
@@ -702,13 +710,16 @@ impl Interaction {
             }
             return;
         }
-        let reset = self.committed.is_none_or(|old| {
+        let new_timeline = self.committed.is_none_or(|old| {
             time.epoch != old.time.epoch
                 || time.timeline != old.time.timeline
                 || time.tick < old.time.tick
                 || time.tick_duration != old.time.tick_duration
-                || frame.generation != old.generation
         });
+        let reset = new_timeline
+            || self
+                .committed
+                .is_some_and(|old| frame.generation != old.generation);
         if !reset && let Some(old) = self.committed.filter(|old| old.time.tick == time.tick) {
             self.write_sample(queue, &old, time, map);
             return;
@@ -716,6 +727,9 @@ impl Interaction {
         let mailbox = self.mailbox.clone();
         let pages = mailbox.pages.lock().expect("water interaction mailbox");
         let page = pages.bodies.get(&time.tick);
+        let moving = page
+            .filter(|_| new_timeline)
+            .map_or_else(Vec::new, |p| super::course::underway(p, map));
         let previous = self.committed.map(|old| old.endpoint[1]);
         let first = if reset {
             time.tick
@@ -735,8 +749,11 @@ impl Interaction {
             .filter(|_| mailbox.focus.is_none())
             .and_then(|page| page.bodies.iter().find(|body| Some(body.id) == page.follow));
         let widths = mailbox.spacing();
-        let mut origin = self.committed.map_or([0.0; 2], |old| old.follow);
-        let mut direction = self.committed.map_or([0.0; 2], |old| old.direction);
+        // A seek starts a new track. Neither the old heading nor its
+        // predicted movement may shift the freshly estimated wave field.
+        let track = self.committed.filter(|_| !new_timeline);
+        let mut origin = track.map_or([0.0; 2], |old| old.follow);
+        let mut direction = track.map_or([0.0; 2], |old| old.direction);
         if let Some(at) = mailbox.focus {
             origin = at;
         } else if let Some(body) = named {
@@ -783,7 +800,7 @@ impl Interaction {
             ..FineReport::default()
         });
         let mut fine_previous = Self::fine_endpoint(next);
-        let endpoint = if reset {
+        if reset {
             for activity in &mut self.recorded_activity {
                 activity.reset();
             }
@@ -793,66 +810,77 @@ impl Interaction {
             report.solves = [0; 2];
             report.carriage = Default::default();
             report.labelling_ms = 0.0;
-            [
-                Endpoint {
-                    bank: 1 - next.bank,
-                    ..next
-                },
-                next,
-            ]
+        }
+        let empty = Endpoint {
+            bank: 1 - next.bank,
+            ..next
+        };
+        let endpoint = if reset && moving.is_empty() {
+            [empty, next]
         } else {
-            let previous = previous.expect("previous wake");
+            let previous = if reset {
+                empty
+            } else {
+                previous.expect("previous wake")
+            };
             next.live = previous.live;
             let elapsed = time.tick - previous.tick;
             let ticks = elapsed.min(MAX_TICKS);
             let tick_seconds = time.tick_duration.as_secs_f64();
-            self.returns.stage(
-                pages
+            if !reset {
+                self.returns.stage(
+                    pages
+                        .impulses
+                        .range(first..=time.tick)
+                        .flat_map(|(_, page)| &page.impulses),
+                    mailbox.limits.impulses,
+                    time.tick,
+                    tick_seconds,
+                );
+                report.dropped_ticks += elapsed - ticks;
+                report.refused_bodies += pages
+                    .bodies
+                    .range(first..=time.tick)
+                    .map(|(_, p)| p.refused_bodies)
+                    .sum::<u64>();
+                report.refused_impulses += pages
                     .impulses
                     .range(first..=time.tick)
-                    .flat_map(|(_, page)| &page.impulses),
-                mailbox.limits.impulses,
-                time.tick,
-                tick_seconds,
-            );
-            report.dropped_ticks += elapsed - ticks;
-            report.refused_bodies += pages
-                .bodies
-                .range(first..=time.tick)
-                .map(|(_, p)| p.refused_bodies)
-                .sum::<u64>();
-            report.refused_impulses += pages
-                .impulses
-                .range(first..=time.tick)
-                .map(|(_, p)| p.refused_impulses)
-                .sum::<u64>();
-            report.labelling_ms = 0.0;
-            encoder.clear_buffer(
-                &self.endpoints,
-                u64::from(next.bank * BASE_LEVELS) * PLANE_BYTES,
-                Some(PLANE_BYTES * u64::from(BASE_LEVELS)),
-            );
-            if self.mailbox.fine {
+                    .map(|(_, p)| p.refused_impulses)
+                    .sum::<u64>();
+                report.labelling_ms = 0.0;
                 encoder.clear_buffer(
                     &self.endpoints,
-                    u64::from(BASE_PLANES + next.bank) * PLANE_BYTES,
-                    Some(PLANE_BYTES),
+                    u64::from(next.bank * BASE_LEVELS) * PLANE_BYTES,
+                    Some(PLANE_BYTES * u64::from(BASE_LEVELS)),
                 );
-                if elapsed >= FINE_TICKS {
+                if self.mailbox.fine {
                     encoder.clear_buffer(
                         &self.endpoints,
-                        u64::from(FINE_SCRATCH) * PLANE_BYTES,
+                        u64::from(BASE_PLANES + next.bank) * PLANE_BYTES,
                         Some(PLANE_BYTES),
                     );
+                    if elapsed >= FINE_TICKS {
+                        encoder.clear_buffer(
+                            &self.endpoints,
+                            u64::from(FINE_SCRATCH) * PLANE_BYTES,
+                            Some(PLANE_BYTES),
+                        );
+                    }
+                    fine_previous = Self::fine_endpoint(previous);
                 }
-                fine_previous = Self::fine_endpoint(previous);
             }
             self.step_bytes.clear();
             self.patch_rows.clear();
-            for (&tick, page) in pages.bodies.range((first - 1)..=time.tick) {
+            let start_tick = first.saturating_sub(1);
+            for (&tick, page) in pages
+                .bodies
+                .range(start_tick..=time.tick)
+                .filter(|_| !reset)
+            {
                 self.recorded_pressures
                     .extend(page.bodies.iter().map(|&body| {
-                        let (spread, excess) =
+                        let super::Load { spread, excess, .. } =
                             page.planes.get(&body.id).copied().unwrap_or_default();
                         Pressure {
                             tick,
@@ -867,7 +895,8 @@ impl Interaction {
                 let steps = elapsed.min(FINE_TICKS);
                 fine.steps = steps as u32;
                 fine.dropped_ticks += elapsed - ticks;
-                steps
+                // A fine opening also needs a field, but no gameplay step.
+                if reset { 1 } else { steps }
             } else {
                 0
             };
@@ -896,11 +925,14 @@ impl Interaction {
                 let to_scratch = fine && fine_ticks == 2 && !second;
                 let start = Instant::now();
                 let labels = &mut self.windows[level];
+                if reset {
+                    labels.reset();
+                }
                 let relabelled = if second {
                     false
                 } else {
                     let motion = if named.is_some() {
-                        self.committed.map_or([0; 2], |old| {
+                        track.map_or([0; 2], |old| {
                             std::array::from_fn(|axis| {
                                 ((origin[axis] - old.follow[axis]) / f64::from(widths[level]))
                                     .clamp(-64.0, 64.0)
@@ -916,7 +948,11 @@ impl Interaction {
                 next.origins[level] = origins[level];
                 let window = &labels.active;
                 if track_activity && !second {
-                    activity.inherit(&self.committed_activity[level], window);
+                    if reset {
+                        activity.inherit(&RegionActivity::default(), window);
+                    } else {
+                        activity.inherit(&self.committed_activity[level], window);
+                    }
                 }
                 report.labelling_ms += start.elapsed().as_secs_f64() * 1000.0;
                 if relabelled {
@@ -941,16 +977,36 @@ impl Interaction {
                 };
                 let dt = time.tick_duration.as_secs_f32();
                 self.candidates.clear();
-                let pressure_start = self
-                    .recorded_pressures
-                    .partition_point(|p| p.tick < first - 1);
+                for hull in &moving {
+                    let place = local(hull.place);
+                    let Some(seconds) = hull.duration(place, metres) else {
+                        continue;
+                    };
+                    self.candidates.push(Source {
+                        patch: Patch {
+                            place,
+                            // Only the opening kernel reads these fields.
+                            axis: hull.axis.map(|v| (v * seconds) as f32),
+                            footprint: hull.footprint.map(|v| v as f32),
+                            impulse: hull.reference as f32,
+                            spread: hull.spread as f32,
+                            age: hull.velocity[0] as f32,
+                            detail: (hull.velocity[1] as f32).to_bits(),
+                        },
+                        region: window.source_region(place, hull.place, &self.wet_hollows),
+                        tick: last,
+                        cause: Cause::Underway,
+                    });
+                }
+                let left = first.saturating_sub(1);
+                let pressure_start = self.recorded_pressures.partition_point(|p| p.tick < left);
                 let mut pressures = self
                     .recorded_pressures
                     .iter()
                     .enumerate()
                     .skip(pressure_start)
                     .peekable();
-                for tick in (first - 1)..=last {
+                for tick in (left..=last).filter(|_| !reset) {
                     while let Some((index, pressure)) =
                         pressures.next_if(|(_, pressure)| pressure.tick == tick)
                     {
@@ -1084,7 +1140,9 @@ impl Interaction {
                         continue;
                     }
                     if let Some((_, newest, count)) = self.regions.get_mut(source.region as usize) {
-                        *newest = (*newest).max(source.tick);
+                        // Zero denotes no active support, even when the
+                        // moving hull opened the timeline on tick zero.
+                        *newest = (*newest).max(source.tick.saturating_add(1));
                         *count += 1;
                     }
                 }
@@ -1095,13 +1153,13 @@ impl Interaction {
                 let (solves, carriage_report) = admit_currents(
                     window,
                     &self.regions,
-                    track_activity,
+                    track_activity || reset,
                     budget,
                     &mut self.admitted,
                 );
                 for (&(region, latest, count), &currents) in self.regions.iter().zip(&self.admitted)
                 {
-                    if track_activity && latest == 0 {
+                    if (track_activity || reset) && latest == 0 {
                         continue;
                     }
                     let depths = window.depths[region as usize];
@@ -1130,6 +1188,10 @@ impl Interaction {
                         .filter(|source| source.region == region)
                     {
                         self.patch_rows.push(source.patch);
+                        if matches!(source.cause, Cause::Underway) {
+                            next.live[level] |= depths != 0;
+                            continue;
+                        }
                         if source.patch.spread > 0.0 {
                             plane_ages |= 1 << (last - source.tick);
                             offsets |= source.patch.detail != 0
@@ -1152,7 +1214,7 @@ impl Interaction {
                                     self.impacts.push(hit);
                                 }
                             }
-                            Cause::Impact(_) | Cause::Plunge | Cause::Entry => {}
+                            Cause::Impact(_) | Cause::Plunge | Cause::Entry | Cause::Underway => {}
                         }
                     }
                     let mut load = true;
@@ -1163,7 +1225,8 @@ impl Interaction {
                     // When a span leaves two spare pressure-age planes, use
                     // them for the start and end offsets. Longer hitches
                     // recompute the spatial sums without allocating storage.
-                    let reuse = !resolved
+                    let reuse = !reset
+                        && !resolved
                         && (!offsets || span + 2 <= MAX_TICKS)
                         && (currents > 1 || depths.count_ones() > 1)
                         && (!timed || (plane_ages == 0 && mailbox.limits.bodies > 0));
@@ -1280,7 +1343,12 @@ impl Interaction {
             if !self.patch_rows.is_empty() {
                 queue.write_buffer(&self.patches, 0, bytemuck::cast_slice(&self.patch_rows));
             }
-            [previous, next]
+            if reset {
+                fine_previous = Self::fine_endpoint(next);
+                [next; 2]
+            } else {
+                [previous, next]
+            }
         };
         report.endpoints = Some(endpoint.map(|bank| bank.tick));
         report.fine = fine_report;
@@ -1379,9 +1447,21 @@ impl Interaction {
     }
 
     pub(crate) fn encode(&self, pass: &mut wgpu::ComputePass<'_>) {
+        let opening = self
+            .recorded
+            .is_some_and(|f| f.endpoint[0].tick == f.endpoint[1].tick);
         for dispatch in &self.dispatches {
             pass.set_bind_group(0, &self.group, &[dispatch.offset]);
-            let first = if dispatch.load { 0 } else { 2 };
+            // No forward transforms of empty grids at the opening.
+            let first = if opening {
+                pass.set_pipeline(self.underway.as_ref().expect("prepared moving hull"));
+                pass.dispatch_workgroups(GROUPS, 1, 1);
+                3
+            } else if dispatch.load {
+                0
+            } else {
+                2
+            };
             for (pipeline, groups) in self.pipelines[first..].iter().zip(
                 [
                     GRID_WIDTH, GRID_WIDTH, GROUPS, GRID_WIDTH, GRID_WIDTH, GROUPS,
@@ -1428,7 +1508,7 @@ impl Interaction {
             );
             let start = Instant::now();
             for window in &mut self.windows {
-                if new.endpoint[0].tick == new.endpoint[1].tick {
+                if new.endpoint[0].tick == new.endpoint[1].tick && self.dispatches.is_empty() {
                     window.reset();
                 } else {
                     window.submit();

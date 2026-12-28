@@ -15,6 +15,21 @@
     let dispersion = magnitude * select(tanh(min(magnitude * step.depth, 9.0)), 1.0, step.depth == 0.0);
     let restoring = WATER_GRAVITY + select(0.0, CAPILLARY_COEFFICIENT * magnitude * magnitude, fine);
     let omega = sqrt(restoring * dispersion);
+    return Mode(grid_k, k, magnitude, share, nyquist, dispersion, restoring, omega);
+}
+
+@compute @workgroup_size(64)
+fn advance(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let index = invocation.x;
+    let mode = mode_at(index);
+    let grid_k = mode.grid_k;
+    let k = mode.k;
+    let magnitude = mode.magnitude;
+    let share = mode.share;
+    let nyquist = mode.nyquist;
+    let dispersion = mode.dispersion;
+    let restoring = mode.restoring;
+    let omega = mode.omega;
     let angle = step.seconds * omega;
     let cosine = cos(angle);
     var sinc = step.seconds;
@@ -73,9 +88,7 @@
                         last=source.age;
                     }
                     // Unit area rectangle convolved with a tent.
-                    let a = abs(vec4(q, local_k * (0.5 * source.spread)));
-                    let f = select(sin(a) / max(a, vec4(1e-5)), vec4(1.0), a < vec4(1e-5));
-                    let shape = f.x * f.y * f.z * f.z * f.w * f.w;
+                    let shape = plane_shape(q, local_k, source.spread);
                     plane += (source.impulse*shape)*rotation;
                     if source.detail != 0u {
                         let change = (bitcast<f32>(source.detail) * shape) * rotation;

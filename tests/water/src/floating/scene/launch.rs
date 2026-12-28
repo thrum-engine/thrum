@@ -179,13 +179,11 @@ impl Launch {
             *sweep = Some(self.front.sweep(&previous, launch));
         }
         let bodies = &fleet.current;
-        self.waves.post_hulls(
+        self.waves.post_moving_hulls(
             tick,
             bodies.last().map(|b| b.id),
             Vec::new(),
-            bodies
-                .iter()
-                .map(|b| (super::plane(b), super::reference(b))),
+            bodies.iter().map(super::moving_hull),
         );
         self.foam
             .post_contacts(tick, contacts.into_iter().flatten());

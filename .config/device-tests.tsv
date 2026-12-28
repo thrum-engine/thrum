@@ -639,6 +639,8 @@ thrum-water::it	interaction_gpu::impact_is_applied_once_at_the_named_tick_and_sc
 thrum-water::it	interaction_gpu::moving_pressure_answers_from_its_submitted_endpoints	workspace
 thrum-water::it	interaction_gpu::source_sum::a_hitch_reuses_only_spatial_sums_across_the_shoal	workspace
 thrum-water::it	interaction_gpu::source_sum::a_hull_reuses_force_and_reference_across_depths_and_currents	workspace
+thrum-water::it	interaction_gpu::underway::moving_starts_respect_current_and_connected_water	workspace
+thrum-water::it	interaction_gpu::underway::the_opening_field_agrees_with_a_travelled_course	workspace
 thrum-water::it	map_gpu::continuous_map_matches_the_cpu_at_scattered_points_and_shores_and_stage_ramp	workspace
 thrum-water::it	prepared_in_place_gpu::effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light	workspace
 thrum-water::it	query_gpu::chart_queries_keep_both_tick_pages_and_sample_their_own_stage	workspace

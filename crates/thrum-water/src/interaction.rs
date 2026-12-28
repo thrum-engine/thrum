@@ -95,12 +95,18 @@ pub struct Waterplane {
     pub force: f64,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Load {
+    spread: f64,
+    excess: f64,
+    velocity: [f64; 2],
+}
+
 #[derive(Default)]
 struct Page {
     follow: Option<u32>,
     bodies: Vec<BodyPressure>,
-    // Edge spread in metres and reaction beyond the reference load in newtons.
-    planes: BTreeMap<u32, (f64, f64)>,
+    planes: BTreeMap<u32, Load>,
     refused_bodies: u64,
 }
 
@@ -302,8 +308,30 @@ impl Mailbox {
         &self,
         tick: u64,
         follow: Option<u32>,
-        mut bodies: Vec<BodyPressure>,
+        bodies: Vec<BodyPressure>,
         planes: impl IntoIterator<Item = (Waterplane, f64)>,
+    ) {
+        self.post_moving_hulls(
+            tick,
+            follow,
+            bodies,
+            planes.into_iter().map(|(p, load)| (p, load, [0.; 2])),
+        );
+    }
+
+    /// Like [Self::post_hulls], with the world x/z velocity of each loaded
+    /// waterplane in metres per second. A moving hull on the first endpoint
+    /// starts with waves from its recent straight course over wet ground.
+    /// Use zero velocity when starting from rest. Later displacements and
+    /// changes of force always come from the posted positions and reactions.
+    /// # Panics
+    /// Panics if another thread poisoned the mailbox.
+    pub fn post_moving_hulls(
+        &self,
+        tick: u64,
+        follow: Option<u32>,
+        mut bodies: Vec<BodyPressure>,
+        planes: impl IntoIterator<Item = (Waterplane, f64, [f64; 2])>,
     ) {
         let mut edges = BTreeMap::new();
         let valid = |body: &BodyPressure| {
@@ -313,7 +341,7 @@ impl Mailbox {
                 && body.footprint.iter().all(|v| v.is_finite() && *v > 0.0)
         };
         bodies.retain(valid);
-        for (plane, reference) in planes {
+        for (plane, reference, velocity) in planes {
             let body = BodyPressure {
                 id: plane.id,
                 place: plane.place,
@@ -327,7 +355,14 @@ impl Mailbox {
                 && valid(&body)
                 && !bodies.iter().any(|b| b.id == body.id)
             {
-                edges.insert(body.id, (plane.spread, plane.force - reference));
+                edges.insert(
+                    body.id,
+                    Load {
+                        spread: plane.spread,
+                        excess: plane.force - reference,
+                        velocity,
+                    },
+                );
                 bodies.push(body);
             }
         }

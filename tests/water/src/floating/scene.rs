@@ -771,10 +771,10 @@ fn build_scene(
             let planes = active
                 .iter()
                 .filter(|b| matches!(b.hull, Hull::Craft))
-                .map(|b| (plane(b), reference(b)));
+                .map(moving_hull);
             let follow =
                 (fleet.craft_present && demo.is_none_or(|demo| demo.stone.is_none())).then_some(0);
-            interaction.post_hulls(number, follow, reactions, planes);
+            interaction.post_moving_hulls(number, follow, reactions, planes);
         }
         if interaction.is_none() {
             world_mailbox.post_floating(endpoint, requests);
@@ -999,6 +999,14 @@ fn plane(body: &Body) -> Waterplane {
         spread: 6_f64.sqrt() * load.head,
         force: body.hull.mass() * body.water_reaction,
     }
+}
+
+fn moving_hull(body: &Body) -> (Waterplane, f64, [f64; 2]) {
+    (
+        plane(body),
+        reference(body),
+        [body.velocity.x, body.velocity.z],
+    )
 }
 
 fn reference(body: &Body) -> f64 {

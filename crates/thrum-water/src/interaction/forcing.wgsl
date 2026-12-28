@@ -40,9 +40,25 @@ fn project_kick(index: u32, sum: vec2f, age: f32, travel: f32, omega: f32, dispe
     return timed_kick(sum, age, travel, omega, dispersion);
 }
 
-@compute @workgroup_size(64)
-fn advance(@builtin(global_invocation_id) invocation: vec3<u32>) {
-    let index = invocation.x;
+// Both the first moving course and a normal step use the same hull
+// transform, finite-depth modes, frequency split and grid cutoff.
+fn plane_shape(q: vec2f, local_k: vec2f, spread: f32) -> f32 {
+    let a = abs(vec4(q, local_k * (0.5 * spread)));
+    let f = select(sin(a) / max(a, vec4(1e-5)), vec4(1.0), a < vec4(1e-5));
+    return f.x * f.y * f.z * f.z * f.w * f.w;
+}
+
+struct Mode {
+    grid_k: vec2f,
+    k: vec2f,
+    magnitude: f32,
+    share: f32,
+    nyquist: f32,
+    dispersion: f32,
+    restoring: f32,
+    omega: f32,
+}
+fn mode_at(index: u32) -> Mode {
     let bin = vec2<i32>(i32(index % WAKE_SIDE), i32(index / WAKE_SIDE));
     let signed = select(bin, bin - vec2(i32(WAKE_SIDE)), bin >= vec2(i32(WAKE_SIDE / 2u)));
     let grid_k = vec2<f32>(signed) * (TAU / f32(WAKE_SIDE));

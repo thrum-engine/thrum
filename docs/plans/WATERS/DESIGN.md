@@ -390,6 +390,14 @@ pattern forgets what the boat did, and a decal lifts nothing.
   the water without an instantaneous change of measured height. The solver converts coordinates at the two ends of
   a step and integrates every intervening pressure. `post_loads` uses each instantaneous load as its own reference
   for a prescribed waterplane.
+- **When the first hull is already moving**, `post_moving_hulls` also takes the velocity in world metres per
+  second. Integrate the material derivative of the translating reference pressure over its recent wet course.
+  Each frequency sees the boat relative to the local current. Use the same finite-depth dispersion, damping
+  per tick, tent and wavelength splits as the live solve. Ease in the oldest quarter to avoid a starting ring.
+  The first endpoint holds both height and velocity potential, including at a second hull's query. Both banks
+  point at that one result until the boat moves. No extra impulse, body step or clock advance is posted.
+  The estimate assumes straight travel at constant load and stops at the window boundary. Subsequent
+  forcing always comes from the actual endpoints.
 
 For a query radius above 0.25 m, the wake uses a disk after subtracting the base footprint in quadrature.
 One centre and six equally spaced samples on a ring integrate the second and fourth moments. The same

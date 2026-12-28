@@ -42,3 +42,60 @@ pub(crate) fn course(map: &Map, place: [f64; 2], velocity: [f64; 2]) -> Option<C
         seconds,
     })
 }
+
+// A launch under way brings the translation of that reference volume,
+// without extending its instantaneous damping force into the past.
+pub(super) struct Underway {
+    pub place: [f64; 2],
+    pub axis: [f64; 2],
+    pub footprint: [f64; 2],
+    pub spread: f64,
+    pub reference: f64,
+    pub velocity: [f64; 2],
+    pub seconds: f64,
+}
+
+pub(super) fn underway(page: &super::Page, map: &Map) -> Vec<Underway> {
+    page.bodies
+        .iter()
+        .filter_map(|body| {
+            let load = page.planes.get(&body.id)?;
+            let reference = body.force - load.excess;
+            if reference <= 0. || !reference.is_finite() {
+                return None;
+            }
+            let course = course(map, body.place, load.velocity)?;
+            let (sin, cos) = body.heading.sin_cos();
+            Some(Underway {
+                place: body.place,
+                axis: [cos, sin],
+                footprint: body.footprint,
+                spread: load.spread,
+                reference,
+                velocity: load.velocity,
+                seconds: course.seconds,
+            })
+        })
+        .collect()
+}
+
+impl Underway {
+    // Limit the earlier centre to the interior of this periodic window.
+    // The edge already damps the waves that travel out afterwards.
+    pub(super) fn duration(&self, local: [f32; 2], metres: f32) -> Option<f64> {
+        let mut seconds = self.seconds;
+        for (x, v) in local.into_iter().zip(self.velocity) {
+            if v == 0. {
+                continue;
+            }
+            let cells = if v > 0. {
+                x
+            } else {
+                super::GRID_WIDTH as f32 - x
+            };
+            let distance = f64::from(cells * metres) - self.footprint[0].max(self.footprint[1]);
+            seconds = seconds.min(distance / v.abs());
+        }
+        (seconds >= 1e-4).then_some(seconds)
+    }
+}
