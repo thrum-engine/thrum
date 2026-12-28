@@ -11,20 +11,24 @@ description = "The test kit: visible GPU admission, test devices, readback, wait
 workspace = true
 
 [dependencies]
-wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
-pollster = "=1.0.1"
+wgpu = { version = "=30.0.1", optional = true, default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
+pollster = { version = "=1.0.1", optional = true }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"], optional = true }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["registry"], optional = true }
 thrum-render = { path = "../thrum-render", optional = true, features = ["pinned-metal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "=30.0.1", default-features = false, features = ["webgpu"] }
+wgpu = { version = "=30.0.1", optional = true, default-features = false, features = ["webgpu"] }
+
+[dev-dependencies]
+thrum-shader-check = { path = "../thrum-shader-check" }
 
 [features]
+gpu = ["dep:wgpu", "dep:pollster"]
 creation-trace = ["dep:tracing", "dep:tracing-subscriber"]
-render = ["dep:thrum-render"]
+render = ["gpu", "dep:thrum-render"]
 # Time find-and-replace edits of the joined shaders (`scripts/paired_timing.py time --variants`).
 live-shaders = ["render", "thrum-render/live-shaders"]
 # A device without a GPU (`device_without_gpu`).
-no-gpu = ["wgpu/noop"]
+no-gpu = ["gpu", "wgpu/noop"]
 render-registry = ["render", "thrum-render/test-support"]

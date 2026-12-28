@@ -146,7 +146,10 @@ impl Recording {
 }
 
 #[cfg_attr(
-    not(all(feature = "play", any(target_os = "macos", target_arch = "wasm32"))),
+    not(any(
+        test,
+        all(feature = "play", any(target_os = "macos", target_arch = "wasm32"))
+    )),
     expect(dead_code, reason = "only a game on a screen is watched")
 )]
 impl TestGame {
@@ -184,7 +187,10 @@ impl TestGame {
 }
 
 #[cfg_attr(
-    not(all(feature = "play", any(target_os = "macos", target_arch = "wasm32"))),
+    not(any(
+        test,
+        all(feature = "play", any(target_os = "macos", target_arch = "wasm32"))
+    )),
     expect(dead_code, reason = "only a game on a screen opens one")
 )]
 impl crate::Game {

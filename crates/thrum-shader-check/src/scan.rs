@@ -7,7 +7,7 @@ use super::{Function, HookError};
 pub const MAX_SHADER_INPUTS: usize = 16;
 
 /// Bytes of a block of values: sixteen fields of at most 16 bytes each.
-pub(crate) const BLOCK: usize = 256;
+pub const BLOCK: usize = 256;
 
 /// One field of a shader's `Inputs`, where it lies in the block the pass binds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,7 +175,14 @@ pub(crate) fn scan(name: &str, hook: &str, function: Function) -> Result<Declare
         Function::Surface => super::is_taken,
         // A browser takes a file that was checked before.
         #[cfg(not(target_arch = "wasm32"))]
-        Function::Picture => super::picture::is_taken,
+        Function::Picture => |name| {
+            name.starts_with("thrum")
+                || matches!(name, "inputs" | "made_values")
+                || super::TAKEN_PICTURE.binary_search(&name).is_ok()
+        },
+        #[cfg(not(target_arch = "wasm32"))]
+        Function::Sprite => |name| super::TAKEN_SPRITE.binary_search(&name).is_ok(),
+        #[cfg(target_arch = "wasm32")]
         _ => |_| false,
     };
     if let Some(own) = names(&tokens).find(|own| taken(own.text)) {
@@ -212,7 +219,7 @@ pub(crate) const MOVES: &str = "move_surface";
 
 /// The names of everything that a text of the engine's declares outside its functions.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn declared_in(text: &str) -> std::collections::BTreeSet<String> {
+pub fn declared_in(text: &str) -> std::collections::BTreeSet<String> {
     let code = without_comments(text);
     let tokens = tokens(&code);
     let mut depth = 0_i32;

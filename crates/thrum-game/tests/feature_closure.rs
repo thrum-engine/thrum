@@ -92,14 +92,9 @@ fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
     // to `thrum playtest`. The link maps the file that says what a native program was at when it died,
     // as a game that draws maps its assets.
     let native = &["thrum-link", "thrum-playtest"][..];
-    let headless = &["memmap2", "thrum-link", "thrum-playtest"][..];
     for (mode, native, page) in [
         (&[][..], native, &drawing_page[..]),
-        (
-            &["--no-default-features"][..],
-            headless,
-            &["thrum-link"][..],
-        ),
+        (&["--no-default-features"][..], native, &["thrum-link"][..]),
     ] {
         for (target, added) in [
             ("aarch64-apple-darwin", native),
@@ -167,7 +162,29 @@ fn a_game_without_default_features_has_no_pad_dependency() {
         };
         let headless = features(&["--no-default-features"]);
         let packages = packages(&headless);
-        for absent in ["thrum-app", "objc2", "gilrs"] {
+        // Every first picture, including an offscreen trial, can read cooked products.
+        for reader in [
+            "thrum-asset",
+            "thrum-animation",
+            "thrum-deformables",
+            "thrum-audio-format",
+            "thrum-shader-check",
+        ] {
+            assert!(packages.contains(reader), "{target}: {headless}");
+        }
+        assert_eq!(
+            packages.contains("memmap2"),
+            target != "wasm32-unknown-unknown"
+        );
+        for absent in [
+            "thrum-app",
+            "objc2",
+            "gilrs",
+            "thrum-asset-gpu",
+            "thrum-render",
+            "wgpu",
+            "winit",
+        ] {
             assert!(!packages.contains(absent), "{target}: {headless}");
         }
         assert!(!headless.contains("gamepad"), "{target}: {headless}");
@@ -181,7 +198,7 @@ fn a_game_without_default_features_has_no_pad_dependency() {
 }
 
 #[test]
-fn sound_is_on_by_default_and_a_game_without_it_links_no_audio_crate() {
+fn sound_is_on_by_default_and_a_silent_game_keeps_only_the_format() {
     for target in [
         "aarch64-apple-darwin",
         "aarch64-apple-ios",
@@ -206,6 +223,9 @@ fn sound_is_on_by_default_and_a_game_without_it_links_no_audio_crate() {
             .into_iter()
             .filter(|name| name.contains("audio"))
             .collect();
-        assert!(audio.is_empty(), "{args:?} links {audio:?}\n{silent}");
+        assert_eq!(audio, ["thrum-audio-format"], "{args:?}\n{silent}");
+        for mixer in ["thrum-hearing", "cpal"] {
+            assert!(!packages(&silent).contains(mixer), "{args:?}\n{silent}");
+        }
     }
 }

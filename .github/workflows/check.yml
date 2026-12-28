@@ -32,7 +32,9 @@ jobs:
           python3 scripts/test_shape_rules.py
       - name: Read the documents, the links and the crates' boundaries
         run: ./dev check-docs
-      - name: Prove the feature-off library cases ran in isolation
+      - name: Verify the isolated tool and engine dependency trees
+        run: python3 scripts/repo_check.py --feature-trees
+      - name: Prove the feature-off cases ran in isolation
         run: python3 scripts/repo_check.py --isolated-tests
   # The whole check compiles every crate, which is much for a small machine. Start it by hand until it has proved itself.
   check:

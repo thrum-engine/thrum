@@ -111,7 +111,7 @@ impl Words {
 
     /// Its parts, each with its words. A plain text is one.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(any(test, feature = "ui")),
         expect(dead_code, reason = "only a laid-out interface draws parts")
     )]
     pub(crate) fn each(&self) -> impl Iterator<Item = (Part, &str)> {

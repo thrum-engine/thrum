@@ -3922,8 +3922,8 @@ dependencies = [
  "thrum-land",
  "thrum-link",
  "thrum-playtest",
- "thrum-render",
  "thrum-review",
+ "thrum-shader-check",
  "thrum-test-support",
  "toml_edit",
  "wasm-bindgen-cli-support",
@@ -4096,6 +4096,7 @@ dependencies = [
  "thrum-render",
  "thrum-scenery",
  "thrum-sea-model",
+ "thrum-shader-check",
  "thrum-sim2d",
  "thrum-sim3d",
  "thrum-test-support",
@@ -4282,6 +4283,7 @@ dependencies = [
  "thrum-cook",
  "thrum-core",
  "thrum-fixtures",
+ "thrum-shader-check",
  "thrum-test-support",
  "tracing",
  "web-time",
@@ -4337,6 +4339,13 @@ name = "thrum-sea-model"
 version = "0.1.0"
 
 [[package]]
+name = "thrum-shader-check"
+version = "0.1.0"
+dependencies = [
+ "naga",
+]
+
+[[package]]
 name = "thrum-sim2d"
 version = "0.1.0"
 dependencies = [
@@ -4382,6 +4391,7 @@ version = "0.1.0"
 dependencies = [
  "pollster",
  "thrum-render",
+ "thrum-shader-check",
  "tracing",
  "tracing-subscriber",
  "wgpu",

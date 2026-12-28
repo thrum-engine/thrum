@@ -55,6 +55,7 @@ fn climbed() -> Vec<u8> {
         .expect("a play to send")
 }
 
+#[cfg(feature = "packed")]
 fn packed(bytes: &[u8]) -> Vec<u8> {
     let mut file = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
     file.extend(miniz_oxide::deflate::compress_to_vec(bytes, 9));
@@ -66,7 +67,11 @@ fn packed(bytes: &[u8]) -> Vec<u8> {
 #[test]
 fn a_play_that_was_sent_ends_at_its_moment_and_goes_on_with_whoever_watched() {
     let bytes = climbed();
+    #[cfg(not(feature = "packed"))]
+    let file = bytes;
+    #[cfg(feature = "packed")]
     let file = packed(&bytes);
+    #[cfg(feature = "packed")]
     assert!(
         file.len() * 4 < bytes.len(),
         "{} of {}",
@@ -103,6 +108,18 @@ fn a_play_is_doubted_under_other_rules_and_refused_by_another_game() {
     assert!(said.contains("`climb`") && said.contains("`dig`"), "{said}");
 }
 
+#[test]
+#[cfg(not(feature = "packed"))]
+fn a_packed_recording_names_the_missing_feature() {
+    // A complete gzip member with an empty body.
+    let bytes = [
+        31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let why = super::unpacked(&bytes).unwrap_err().to_string();
+    assert!(why.contains("can't unpack"), "{why}");
+}
+
+#[cfg(feature = "packed")]
 #[test]
 fn a_damaged_file_says_so() {
     // As every program that packs with gzip reckons it.

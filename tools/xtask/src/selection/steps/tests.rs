@@ -210,7 +210,6 @@ fn a_guard_follows_only_the_features_it_builds_with() {
     for path in [
         "crates/thrum-render/src/lib.rs",
         "crates/thrum-cook/src/lib.rs",
-        "crates/thrum-asset/src/lib.rs",
         "crates/thrum-asset-gpu/src/lib.rs",
         "crates/thrum-app/src/lib.rs",
         "crates/thrum-ui/src/lib.rs",
@@ -250,6 +249,9 @@ fn a_guard_follows_only_the_features_it_builds_with() {
 
     for path in [
         "crates/thrum-game/src/lib.rs",
+        "crates/thrum-asset/src/lib.rs",
+        "crates/thrum-animation/src/lib.rs",
+        "crates/thrum-shader-check/src/lib.rs",
         "crates/thrum-core/src/lib.rs",
         "crates/thrum-sim2d/src/lib.rs",
         "crates/thrum-controls/src/lib.rs",

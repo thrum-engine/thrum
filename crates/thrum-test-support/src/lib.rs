@@ -16,13 +16,13 @@ pub mod paired;
 pub mod ppm;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod progress;
+#[cfg(feature = "gpu")]
 pub mod readback;
 pub mod record;
 mod scratch;
+#[cfg(feature = "gpu")]
 pub mod target;
 pub mod wait;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod weight;
 
 pub use allocations::CountingAllocator;
 #[cfg(feature = "no-gpu")]
@@ -40,6 +40,7 @@ use thrum_render::capabilities::{
 pub mod records;
 
 /// Gate result retaining the instance and admitted adapter.
+#[cfg(feature = "gpu")]
 pub struct Gpu {
     /// Instance owning the selected backend.
     pub instance: wgpu::Instance,
@@ -165,6 +166,7 @@ macro_rules! macos_gpu_test {
 /// # Panics
 /// Fails visibly when `THRUM_FORBID_GPU=1`, or with the skip reason when `THRUM_REQUIRE_GPU=1`
 /// and no adapter is available.
+#[cfg(feature = "gpu")]
 pub fn gpu(test: &str, backend: Option<wgpu::Backend>) -> Option<Gpu> {
     check_gpu_admission_allowed(test, "gpu");
     let backends = backend.map_or(wgpu::Backends::all(), wgpu::Backends::from);
@@ -178,6 +180,7 @@ pub fn gpu(test: &str, backend: Option<wgpu::Backend>) -> Option<Gpu> {
     admit(test, backends)
 }
 
+#[cfg(feature = "gpu")]
 fn admit(test: &str, backends: wgpu::Backends) -> Option<Gpu> {
     check_gpu_admission_allowed(test, "admit");
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -192,6 +195,7 @@ fn admit(test: &str, backends: wgpu::Backends) -> Option<Gpu> {
 /// # Panics
 /// Fails visibly when `THRUM_FORBID_GPU=1`, or with the skip reason when `THRUM_REQUIRE_GPU=1`
 /// and no adapter is available.
+#[cfg(feature = "gpu")]
 pub fn gpu_on(test: &str, instance: &wgpu::Instance) -> Option<Gpu> {
     check_gpu_admission_allowed(test, "gpu_on");
     match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) {
@@ -248,6 +252,7 @@ impl Restriction {
     }
 }
 
+#[cfg(feature = "gpu")]
 impl Gpu {
     /// Fresh adapter for device-replacement tests, retaining the same instance.
     /// Backend device identities are only comparable within that instance.

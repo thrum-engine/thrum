@@ -3,7 +3,7 @@
 use super::{SpriteScene, pass::SpritePass, values};
 use crate::{
     capabilities::DeviceCapabilities,
-    hook::{Declared, Function, HookError, Placed, ShaderInputField, scan},
+    hook::{HookError, ShaderInputField, refusal},
     shaders::Shader,
 };
 use std::{
@@ -12,8 +12,6 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
-
-const SAMPLE: &str = "struct SpriteSample { color: vec4<f32>, uv: vec2<f32>, tint: vec4<f32>, world_xy: vec2<f32>, }\n";
 
 // A second entry point leaves the built-in shader and its pipeline unchanged.
 // Reuse the pass's pixel-centre projection for the interpolated world point.
@@ -50,74 +48,30 @@ const LIT_ENTRY: &str = r"
 #[derive(Clone, Debug)]
 pub struct SpriteShader {
     source: Arc<str>,
-    file: Arc<str>,
-    hook: Arc<str>,
-    declared: Arc<Declared>,
+    declared: values::Declared,
 }
 
 impl SpriteShader {
-    /// Build the exact module that will be submitted. The native checker
-    /// validates both the isolated hook and the composed shader. A browser
-    /// receives the checked source and uses the device's validation scope.
-    ///
+    /// Link the checked CPU fragment with the renderer's sprite entry.
     /// # Errors
-    /// A declaration, signature or syntax error has a location in the asset.
+    /// Reports a declaration, signature or syntax error at its location in the asset.
     pub fn new(name: &str, hook: &str) -> Result<Self, HookError> {
-        let placed = placed(name, hook);
-        let expected = || placed.at_function(format!("expected {}", Function::Sprite.signature()));
-        if hook.trim().is_empty() {
-            return Err(expected());
-        }
-        // The engine's values are read from the file's own text, the same on every target,
-        // so a browser binds the layout the native check proved.
-        let declared = scan(name, hook, Function::Sprite)?;
-        let declarations = values::declarations(&declared);
-        let module = Self::compose_with(hook, &declarations);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use crate::hook::{check, check_layout, floats, own_function};
-            let alone = format!("{SAMPLE}{hook}\n{declarations}");
-            let function = Function::Sprite;
-            own_function(
-                &placed,
-                &alone,
-                (function.name(), "SpriteSample"),
-                floats(wgpu::naga::VectorSize::Quad),
-                function.signature(),
-            )?;
-            check(&placed, &alone)?;
-            let whole = check(&placed, &module)?;
-            check(&placed, &Self::lit(&module))?;
-            check_layout(&placed, &whole, declared.inputs.as_deref())?;
-        }
+        let checked = thrum_shader_check::SpriteShader::new(name, hook)?;
+        let source = Self::compose_with(checked.head()).into();
         Ok(Self {
-            source: module.into(),
-            file: name.into(),
-            hook: hook.into(),
-            declared: Arc::new(declared),
+            source,
+            declared: values::Declared(checked),
         })
     }
 
-    /// The fields of the file's `Inputs`, where each lies in the block the pass binds. Empty
-    /// for a file that declares no `Inputs`.
-    #[must_use]
+    /// Fields and offsets in the game's uniform block.
     pub fn inputs(&self) -> &[ShaderInputField] {
-        self.declared.inputs.as_deref().unwrap_or_default()
+        self.declared.0.inputs()
     }
 
-    /// Whether the file declares `Inputs`.
-    #[must_use]
+    /// Whether this file declares an input block.
     pub fn declares_inputs(&self) -> bool {
-        self.declared.inputs.is_some()
-    }
-
-    // The driver sees the complete WGSL module. Query it only after a
-    // rejected edit, and attribute only spans in the game-authored region.
-    async fn diagnostic(&self, module: &wgpu::ShaderModule) -> Option<HookError> {
-        let info = module.get_compilation_info().await;
-        let placed = placed(&self.file, &self.hook);
-        let mut messages = info.messages.into_iter();
-        messages.find_map(|message| placed.compiler_error(message))
+        self.declared.0.declares_inputs()
     }
 
     pub(crate) fn source(&self) -> &str {
@@ -135,26 +89,14 @@ impl SpriteShader {
     }
     /// The module of a hook that reads none of the engine's values.
     pub(crate) fn compose(hook: &str) -> String {
-        Self::compose_with(hook, "")
+        Self::compose_with(&thrum_shader_check::SpriteShader::plain(hook))
     }
     // The engine's declarations follow the hook, so the hook's lines keep their numbers.
-    fn compose_with(hook: &str, declarations: &str) -> String {
-        format!(
-            "{SAMPLE}{hook}\n{declarations}{}\n{ENTRY}",
-            Shader::Sprite.source()
-        )
+    fn compose_with(head: &str) -> String {
+        format!("{head}{}\n{ENTRY}", Shader::Sprite.source())
     }
     pub(crate) fn compose_lit(hook: &str) -> String {
         Self::lit(&Self::compose(hook))
-    }
-}
-
-fn placed<'a>(name: &'a str, hook: &'a str) -> Placed<'a> {
-    Placed {
-        name,
-        hook,
-        function: Function::Sprite,
-        prefix: SAMPLE.len(),
     }
 }
 
@@ -392,7 +334,7 @@ impl SpriteShaderUpdate {
                 validation: Box::pin(async move {
                     let error = validation.await?;
                     for (hook, module) in changed {
-                        if let Some(why) = hook.diagnostic(&module).await {
+                        if let Some(why) = refusal(hook.declared.0.placed(), &module).await {
                             return Some(FrameError::Scene(why.to_string()));
                         }
                     }

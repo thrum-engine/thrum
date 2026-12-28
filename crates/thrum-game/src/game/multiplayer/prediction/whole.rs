@@ -317,7 +317,6 @@ impl Whole {
     }
 
     /// Where the screen has an entity at a tick of the world and at the tick before it.
-    #[cfg(feature = "play")]
     pub(crate) fn ends(&self, entity: Entity, ends: [Transform3d; 2]) -> [Transform3d; 2] {
         let Some(eased) = self.eased.get(&entity) else {
             return ends;

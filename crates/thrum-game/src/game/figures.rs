@@ -20,27 +20,19 @@ use crate::{
     frame::model::{Name, Solid},
 };
 
-#[cfg(feature = "play")]
 mod acting;
-#[cfg(feature = "play")]
 pub(super) mod cloths;
-#[cfg(feature = "play")]
 mod falling;
-#[cfg(feature = "play")]
 mod hands;
-#[cfg(feature = "play")]
 pub(super) mod host;
-#[cfg(all(feature = "play", feature = "dev"))]
+#[cfg(feature = "dev")]
 mod lately;
-#[cfg(feature = "play")]
 mod stage;
-#[cfg(feature = "play")]
 mod tread;
 
 /// The figures of one screen.
 #[derive(Default)]
 pub(crate) struct Figures {
-    #[cfg(feature = "play")]
     host: Option<Box<dyn host::Host>>,
     models: Models,
     /// The tick last noted.
@@ -106,26 +98,17 @@ impl Figures {
     }
 
     #[cfg(feature = "multiplayer")]
-    #[cfg_attr(
-        not(feature = "play"),
-        expect(
-            unused_variables,
-            clippy::unused_self,
-            reason = "only a drawn game has bodies"
-        )
-    )]
     pub(crate) fn renumber(
         &mut self,
         renumbered: &crate::game::multiplayer::prediction::births::Renumbered,
     ) {
-        #[cfg(feature = "play")]
         if let Some(host) = &mut self.host {
             host.renumber(renumbered);
         }
     }
 
     /// Ticks were played again, and `rows` says where each entity's values are now.
-    #[cfg(all(feature = "multiplayer", feature = "play"))]
+    #[cfg(feature = "multiplayer")]
     pub(crate) fn find(&mut self, rows: &dyn Fn(Entity) -> Option<thrum_core::Handle>) {
         if let Some(host) = &mut self.host {
             host.find(rows);
@@ -182,17 +165,11 @@ impl Figures {
     /// How the last picture had a figure.
     #[cfg(feature = "dev")]
     pub(super) fn look(&self, entity: Entity) -> Option<FigureLook> {
-        #[cfg(feature = "play")]
-        return self.host.as_ref()?.look(entity);
-        #[cfg(not(feature = "play"))]
-        {
-            let _ = (self, entity);
-            None
-        }
+        self.host.as_ref()?.look(entity)
     }
 
     /// The worst steps of the last seconds, of one figure or of all.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(feature = "dev")]
     pub(super) fn worst(&self, who: Option<Entity>, most: usize) -> Vec<lately::Step> {
         let host = self.host.as_ref();
         host.map_or_else(Vec::new, |host| host.worst(who, most))
@@ -258,29 +235,20 @@ impl Figures {
 /// The bodies of a screen's figures at one tick, to go back to. A tool asks for them, and so do
 /// tests. An exported game holds none of this.
 #[cfg(any(feature = "dev", debug_assertions))]
-#[cfg_attr(not(feature = "play"), derive(Default))]
-pub(super) struct Bodies(#[cfg(feature = "play")] Option<Box<dyn host::Host>>);
+pub(super) struct Bodies(Option<Box<dyn host::Host>>);
 
 impl TestGame {
     /// A copy of the figures' bodies.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn copy_bodies(&self) -> Bodies {
-        #[cfg(feature = "play")]
-        return Bodies(self.screen.figures.host.as_ref().map(|host| host.copy()));
-        #[cfg(not(feature = "play"))]
-        Bodies::default()
+        Bodies(self.screen.figures.host.as_ref().map(|host| host.copy()))
     }
 
     /// Give the figures bodies that were copied at the tick this world stands at, so that each goes
     /// on in the same stride and what it wears in the same folds.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn take_bodies(&mut self, bodies: &Bodies) {
-        #[cfg(feature = "play")]
-        {
-            self.screen.figures.host = bodies.0.as_ref().map(|host| host.copy());
-        }
-        #[cfg(not(feature = "play"))]
-        let _ = bodies;
+        self.screen.figures.host = bodies.0.as_ref().map(|host| host.copy());
         self.sample_figures();
     }
 
@@ -323,7 +291,6 @@ impl TestGame {
             self.all_with::<crate::Socket>()
         };
         self.tell_figures(&found, &sockets);
-        #[cfg(feature = "play")]
         {
             let solids = if found.is_empty() {
                 Vec::new()
@@ -340,7 +307,6 @@ impl TestGame {
     }
 
     /// Everybody who is down or gets up again, in entity order.
-    #[cfg(feature = "play")]
     fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
         let world = self.runtime.read();
         let bindings = self.authority.program.bindings();
@@ -438,13 +404,7 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn figure(&self, entity: Entity) -> Option<FigureLook> {
-        #[cfg(feature = "play")]
-        return self.0.screen.figures.host.as_ref()?.look(entity);
-        #[cfg(not(feature = "play"))]
-        {
-            let _ = (self, entity);
-            None
-        }
+        self.0.screen.figures.host.as_ref()?.look(entity)
     }
 
     /// Read how a cloth of an entity's [`Model`] hung in the last picture. `None`
@@ -465,12 +425,6 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn cloth(&mut self, entity: Entity, part: crate::ClothPart) -> Option<ClothLook> {
-        #[cfg(feature = "play")]
-        return self.0.screen.figures.host.as_mut()?.cloth(entity, part);
-        #[cfg(not(feature = "play"))]
-        {
-            let _ = (self, entity, part);
-            None
-        }
+        self.0.screen.figures.host.as_mut()?.cloth(entity, part)
     }
 }

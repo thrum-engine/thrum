@@ -208,7 +208,6 @@ pub fn link_models() {
 /// thrum::__derive::link_figures();
 /// ```
 pub fn link_figures() {
-    #[cfg(feature = "play")]
     figures::host::install();
 }
 
@@ -218,7 +217,6 @@ pub fn link_figures() {
 /// thrum::__derive::link_cloths();
 /// ```
 pub fn link_cloths() {
-    #[cfg(feature = "play")]
     figures::cloths::install();
 }
 

@@ -395,13 +395,11 @@ impl<'a> Standing<'a> {
     }
 
     /// What is attached to what at this tick, and one tick ago.
-    #[cfg(feature = "play")]
     pub(crate) fn trees(self) -> [&'a Tree; 2] {
         [self.state.tree.as_ref(), self.state.tree_before()]
     }
 
     /// An entity's own transform one tick ago, on what it was attached to then.
-    #[cfg(feature = "play")]
     pub(crate) fn own_before<T: Placed>(self, entity: Entity) -> T {
         let Source::Page(page) = self.source else {
             return T::ORIGIN;
@@ -493,7 +491,7 @@ impl<'a> Standing<'a> {
     }
 
     /// How this screen runs a character ahead of its match.
-    #[cfg(all(feature = "multiplayer", feature = "play"))]
+    #[cfg(feature = "multiplayer")]
     pub(crate) fn runs(
         self,
         handle: Handle,
@@ -518,7 +516,6 @@ impl<'a> Standing<'a> {
         (own == entity).then_some(run)
     }
 
-    #[cfg(feature = "play")]
     pub(crate) const fn state(self) -> &'a State {
         self.state
     }

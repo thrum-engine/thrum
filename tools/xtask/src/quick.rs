@@ -254,6 +254,12 @@ fn steps(
             path.as_str(),
             "crates/thrum-game/Cargo.toml"
                 | "tools/dev-features/Cargo.toml"
+                | "crates/thrum-cli/Cargo.toml"
+                | "crates/thrum-test-support/Cargo.toml"
+                | "crates/thrum-game/src/game/assets.rs"
+                | "crates/thrum-game/src/game/recording/sent.rs"
+                | "crates/thrum-game/src/game/recording/sent/tests.rs"
+                | "scripts/repo_check.py"
                 | "crates/thrum-game/src/game/play/hosted/outdoors.rs"
         )
     }) {

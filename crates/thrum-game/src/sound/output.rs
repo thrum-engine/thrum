@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use thrum_hearing::{Fact, Kind, Report};
 
-use super::{Ear, EntityVoice, Line, PlayedSound, Said, Unheard, acoustics::Echo};
+use super::{Ear, EntityVoice, Line, PlayedSound, Said, Unheard, acoustics::Echo, layers_agree};
 use crate::{Entity, data::schema_id};
 use kept::Kept;
 
@@ -1075,15 +1075,6 @@ pub(crate) fn attach(
         tracks,
         deep,
     ));
-}
-
-/// A catalog's layer list against a cooked track's: a track with no list has one unnamed layer.
-pub(crate) fn layers_agree(catalog: &[String], cooked: &[String]) -> bool {
-    if catalog.is_empty() {
-        cooked.iter().all(String::is_empty) && cooked.len() <= 1
-    } else {
-        catalog == cooked
-    }
 }
 
 pub(crate) fn refusal(track: &str, catalog: &[String], store: &[String]) -> String {

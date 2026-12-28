@@ -93,7 +93,7 @@ impl SceneView {
             screen.set_value(camera);
             screen.set_value(self.sky);
             screen.set_value(self.acoustics.clone());
-            screen.set_value(self.lens.map_or_else(crate::Lens::clean, |(lens, _)| lens));
+            screen.set_value(self.lens.map_or_else(crate::Lens::clean, |pair| pair.0));
             screen.set_value(self.finish.grade.unwrap_or_default());
         }
         screen.speaker.get_mut().drop_travelling();
@@ -834,7 +834,6 @@ impl TestGame {
             super::camera3d::finish_after_frame(settled3d, &mut self.screen, picture);
         }
         // Before anything that is drawn in a hand or beside one.
-        #[cfg(feature = "play")]
         self.draw_figures(&page, alpha, tick.dt().float(), effective_viewport);
         let max_particles = self.views[frame_scene].max_particles;
         self.settle_drawn3d(&page, [alpha, dt], effective_viewport, max_particles);

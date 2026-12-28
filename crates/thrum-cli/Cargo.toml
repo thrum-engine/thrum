@@ -40,7 +40,7 @@ thrum-link = { version = "=0.1.0", path = "../thrum-link" }
 thrum-playtest = { version = "=0.1.0", path = "../thrum-playtest" }
 thrum-review = { version = "=0.1.0", path = "../thrum-review" }
 
-thrum-render = { version = "=0.1.0", path = "../thrum-render" }
+thrum-shader-check = { version = "=0.1.0", path = "../thrum-shader-check" }
 # Writes a page's scripts. One version with the `wasm-bindgen` of the engine, which the lock file chooses.
 wasm-bindgen-cli-support = "0.2.129"
 # A release's compiled engines are packed with it.
@@ -48,7 +48,7 @@ zstd = { version = "0.13.6", default-features = false }
 
 [dev-dependencies]
 # The sound catalog's tests open a cooked store as a game's startup does.
-thrum = { package = "thrum-game", version = "=0.1.0", path = "../thrum-game", features = ["multiplayer"] }
+thrum = { package = "thrum-game", version = "=0.1.0", path = "../thrum-game", default-features = false, features = ["multiplayer"] }
 # Process tests wait for a host with a deadline that fails the test.
 thrum-test-support = { path = "../thrum-test-support" }
 

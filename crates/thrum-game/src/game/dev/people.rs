@@ -42,9 +42,6 @@ impl TestGame {
             row
         });
         let mut reply = json!({"tick": self.committed_tick(), "figures": figures.collect::<Vec<_>>(), "of": of});
-        #[cfg(not(feature = "play"))]
-        let _ = worst;
-        #[cfg(feature = "play")]
         if worst > 0 {
             let steps = self.screen.figures.worst(one, worst.min(MOST));
             let steps = steps.into_iter().map(|step| {

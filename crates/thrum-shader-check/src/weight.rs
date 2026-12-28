@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use wgpu::naga::{Block, Function, Handle, Module, Statement, front::wgsl};
+use naga::{Block, Function, Handle, Module, Statement, front::wgsl};
 
 /// The operations of an entry point with every call written out.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -24,7 +24,11 @@ impl std::fmt::Display for Weight {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} operations", self.total)?;
         for (name, copies, own) in self.functions.iter().take(8) {
-            write!(f, "\n{:>8}  {copies} x {name}, {own} each", copies * own)?;
+            write!(
+                f,
+                "\n{:>8}  {copies} x {name}, {own} each",
+                copies.saturating_mul(*own)
+            )?;
         }
         Ok(())
     }
@@ -109,18 +113,17 @@ fn written_out(functions: &[(Handle<Function>, &Function, Counted)], entry: &Fun
             continue;
         };
         for (callee, calls) in &counted.calls {
-            *copies.entry(*callee).or_default() += count * calls;
+            let total = copies.entry(*callee).or_default();
+            *total = total.saturating_add(count.saturating_mul(*calls));
         }
         let name = function.name.clone().unwrap_or_default();
         brings.push((name, count, counted.own));
     }
-    brings.sort_by_key(|(_, copies, own)| std::cmp::Reverse(copies * own));
+    brings.sort_by_key(|(_, copies, own)| std::cmp::Reverse(copies.saturating_mul(*own)));
     Weight {
-        total: entry.own
-            + brings
-                .iter()
-                .map(|(_, copies, own)| copies * own)
-                .sum::<u64>(),
+        total: brings.iter().fold(entry.own, |sum, (_, copies, own)| {
+            sum.saturating_add(copies.saturating_mul(*own))
+        }),
         functions: brings,
     }
 }

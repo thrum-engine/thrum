@@ -53,12 +53,12 @@ impl Judged {
         Self(Box::pin(async move {
             let error = scope.await?;
             for (shader, module) in &surfaces {
-                if let Some(why) = shader.refusal(module).await {
+                if let Some(why) = super::refusal(shader.placed(), module).await {
                     return Some(why);
                 }
             }
             for (shader, module) in &pictures {
-                if let Some(why) = shader.refusal(module).await {
+                if let Some(why) = super::refusal(shader.placed(), module).await {
                     return Some(why);
                 }
             }

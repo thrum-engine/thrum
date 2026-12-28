@@ -10,7 +10,6 @@ use crate::{
 mod acts;
 mod steps;
 
-#[cfg(feature = "play")]
 pub(crate) use acts::Seen;
 pub(crate) use acts::{Act, Does};
 pub use acts::{LookTarget, Socket, Stance};
@@ -359,7 +358,6 @@ impl Figure {
     }
 
     /// The same figure, without what it does from tick to tick.
-    #[cfg_attr(not(feature = "play"), expect(dead_code, reason = "a picture asks"))]
     pub(crate) const fn at_rest(self) -> Self {
         Self {
             on: self.on,
@@ -368,7 +366,6 @@ impl Figure {
     }
 
     /// The layers it stands on, or `None` for all of them.
-    #[cfg_attr(not(feature = "play"), expect(dead_code, reason = "a picture asks"))]
     pub(crate) fn layers(self) -> Option<Layers> {
         let mut named = self.on.into_iter().flatten();
         let first = Layers::of(named.next()?);

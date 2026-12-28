@@ -10,12 +10,14 @@ proving_ground = "v1-game"
 roots = ["thrum-game", "thrum-cli"]
 
 [published_manifests.exact_exceptions]
+naga = "Validate against the same WGSL frontend and layout rules as the pinned wgpu release."
 wgpu = "The engine and optional patched backend are built against this wgpu release."
 wgpu-core = "The retained Metal cache patch applies to this exact wgpu release."
 wgpu-hal = "The retained Metal patches apply to this exact wgpu release."
 
 [packages.thrum-test-support]
 manifest = "crates/thrum-test-support/Cargo.toml"
+dev_only_workspace_dependencies = ["thrum-shader-check"]
 test_role = "support"
 allowed_workspace_dependencies = ["thrum-render"]
 
@@ -45,7 +47,7 @@ dev_only_workspace_dependencies = ["thrum-test-support"]
 
 [packages.thrum-game]
 manifest = "crates/thrum-game/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-audio", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-derive", "thrum-dynamics3d", "thrum-hearing", "thrum-land", "thrum-land-gpu", "thrum-link", "thrum-nav", "thrum-nav-overlay", "thrum-network", "thrum-npc", "thrum-playtest", "thrum-render", "thrum-scenery", "thrum-sea-model", "thrum-sim2d", "thrum-sim3d", "thrum-transport", "thrum-ui", "thrum-water", "thrum-water-model"]
+allowed_workspace_dependencies = ["thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-audio", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-derive", "thrum-dynamics3d", "thrum-hearing", "thrum-land", "thrum-land-gpu", "thrum-link", "thrum-nav", "thrum-nav-overlay", "thrum-network", "thrum-npc", "thrum-playtest", "thrum-render", "thrum-scenery", "thrum-sea-model", "thrum-shader-check", "thrum-sim2d", "thrum-sim3d", "thrum-transport", "thrum-ui", "thrum-water", "thrum-water-model"]
 build_workspace_dependencies = ["thrum-build-id"]
 dev_only_workspace_dependencies = ["thrum-named", "thrum-test-support"]
 
@@ -78,6 +80,10 @@ manifest = "crates/thrum-land/Cargo.toml"
 # The ground as numbers: noise, heights and soils by tiles, and what a picture of them is painted from; no GPU.
 allowed_workspace_dependencies = ["thrum-core"]
 build_workspace_dependencies = ["thrum-build-id"]
+
+[packages.thrum-shader-check]
+manifest = "crates/thrum-shader-check/Cargo.toml"
+allowed_workspace_dependencies = []
 
 [packages.thrum-scenery]
 manifest = "crates/thrum-scenery/Cargo.toml"
@@ -526,7 +532,7 @@ dev_only_workspace_dependencies = ["thrum-cook", "thrum-test-support"]
 
 [packages.thrum-render]
 manifest = "crates/thrum-render/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-asset", "thrum-core"]
+allowed_workspace_dependencies = ["thrum-asset", "thrum-core", "thrum-shader-check"]
 dev_only_workspace_dependencies = ["thrum-cook", "thrum-fixtures", "thrum-test-support"]
 implicit_dependencies = { profiling = "Enable native wgpu resource-creation spans for the opt-in creation counter proof", wgpu-core = "Keep the Metal archive cache on the patched core that matches the pinned HAL" }
 
@@ -575,7 +581,7 @@ allowed_workspace_dependencies = ["thrum-transport"]
 
 [packages.thrum-cli]
 manifest = "crates/thrum-cli/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-asset", "thrum-build-id", "thrum-cook", "thrum-hearing", "thrum-land", "thrum-link", "thrum-playtest", "thrum-render", "thrum-review"]
+allowed_workspace_dependencies = ["thrum-asset", "thrum-build-id", "thrum-cook", "thrum-hearing", "thrum-land", "thrum-link", "thrum-playtest", "thrum-review", "thrum-shader-check"]
 dev_only_workspace_dependencies = ["thrum-game", "thrum-test-support"]
 
 [packages.xtask]
@@ -911,6 +917,12 @@ requirement = "=0.3.2"
 license = "MIT OR Apache-2.0"
 purpose = "CADisplayLink target timestamps and 120 Hz frame-rate range on the Mac display, owned by thrum-app"
 target_cost = "macOS-only framework binding; Winit proxy traffic and callback allocations remain open G3b frame-thread measurements"
+
+[external_dependencies.naga]
+requirement = "=30.0.1"
+license = "MIT OR Apache-2.0"
+purpose = "Validate the three authored WGSL hooks, their input layouts and expanded operation counts without a GPU"
+target_cost = "CPU WGSL frontend and validator in native builds. No device backend. Web builds use the asset checks and the browser compiler."
 
 [external_dependencies.wgpu]
 requirement = "=30.0.1"

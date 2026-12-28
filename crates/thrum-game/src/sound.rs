@@ -18,6 +18,16 @@ use crate::{
 };
 
 mod acoustics;
+#[cfg(any(not(target_arch = "wasm32"), feature = "sound"))]
+/// A catalog's layer list against a cooked track's: a track with no list has one unnamed layer.
+pub(crate) fn layers_agree(catalog: &[String], cooked: &[String]) -> bool {
+    if catalog.is_empty() {
+        cooked.iter().all(String::is_empty) && cooked.len() <= 1
+    } else {
+        catalog == cooked
+    }
+}
+
 #[cfg(feature = "sound")]
 mod heard;
 #[cfg(feature = "sound")]

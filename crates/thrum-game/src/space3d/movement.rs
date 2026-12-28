@@ -198,7 +198,6 @@ impl<'t> Move3d<'t> {
     }
 
     /// Advance against every layer.
-    #[cfg(feature = "play")]
     #[cfg_attr(feature = "dev", track_caller)]
     pub(crate) fn on_all(self) -> Moved3d {
         self.resolve()

@@ -77,14 +77,12 @@ pub(crate) struct Presentation {
     shown: Poses,
     easing: Option<(Poses, f32)>,
     was_predicted: bool,
-    #[cfg(feature = "play")]
     run: Option<Run>,
     /// How the screen shows a world that is all played ahead.
     pub(crate) whole: Whole,
 }
 
 /// The last tick of a character as its screen runs it, ahead of the match.
-#[cfg(feature = "play")]
 #[derive(Clone, Copy)]
 pub(crate) struct Run {
     pub(crate) tick: u64,
@@ -119,7 +117,6 @@ impl Presentation {
         self.endpoint = Some(endpoint);
         self.raw = Poses::read(view);
         self.was_predicted = view.predicted;
-        #[cfg(feature = "play")]
         {
             let corrections = self.run.map_or(0, |run| run.corrections);
             self.run = view.current.columns.get::<Transform3d>().map(|to| Run {
@@ -157,7 +154,6 @@ impl Presentation {
     }
 
     /// How the screen runs the character it draws ahead of the match.
-    #[cfg(feature = "play")]
     pub(crate) fn run(&self) -> Option<(Entity, Run)> {
         Some((self.endpoint?.0, self.run?))
     }

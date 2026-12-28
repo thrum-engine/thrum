@@ -5,6 +5,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
 
     python3 scripts/repo_check.py                 every check, over the repository
     python3 scripts/repo_check.py --only PATH...  what can be judged from those files alone, in seconds
+    python3 scripts/repo_check.py --feature-trees   list and verify the exact engine packages in each build
     python3 scripts/repo_check.py --isolated-tests  prove named feature-off cases outside the unified build
 """
 import ast
@@ -46,6 +47,61 @@ SDK_HEADLESS_FORBIDDEN_PACKAGES = {
     "metal", "raw-window-handle", "thrum-app", "thrum-asset-gpu", "thrum-matches",
     "thrum-network", "thrum-render", "thrum-transport", "wgpu", "wgpu-core", "wgpu-hal", "winit",
 }
+
+
+# Cargo's default all-targets tree includes CLI test, build and target-specific edges. Engine sets
+# below are the normal packages linked into a game. Audio format readers need no audio device.
+HEADLESS = frozenset("""
+    thrum-animation thrum-asset thrum-audio-format thrum-build-id thrum-controls thrum-core
+    thrum-deformables thrum-derive thrum-dynamics3d thrum-game thrum-land thrum-nav thrum-npc
+    thrum-scenery thrum-shader-check thrum-sim2d thrum-sim3d
+""".split())
+MATCH = HEADLESS | {"thrum-network", "thrum-transport"}
+TOOL = MATCH | {"thrum-app-web", "thrum-cli", "thrum-cook", "thrum-hearing", "thrum-link",
+                "thrum-playtest", "thrum-review", "thrum-test-support"}
+INDOOR = MATCH | {"thrum-app", "thrum-asset-gpu", "thrum-audio", "thrum-hearing",
+                  "thrum-land-gpu", "thrum-nav-overlay", "thrum-render", "thrum-ui"}
+DEVICE_RUNTIME = {"wgpu", "wgpu-core", "wgpu-hal", "wgpu-types", "winit", "metal", "raw-window-handle",
+                  "thrum-app", "thrum-asset-gpu", "thrum-render", "thrum-audio", "cpal", "rodio"}
+# label, package, features (None means the CLI including build and dev targets), expected workspace set
+FEATURE_TREES = (
+    ("cli", "thrum-cli", None, TOOL),
+    ("headless", "thrum-game", "", HEADLESS),
+    ("multiplayer", "thrum-game", "multiplayer", MATCH),
+    ("indoor", "thrum-game", "play,ui,sound,multiplayer", INDOOR),
+)
+
+
+def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False):
+    """Check isolated resolutions. A workspace build would silently join unrelated features."""
+    errors = []
+    for label, package, features, expected in profiles:
+        args = ["rustup", "run", channel, "cargo", "tree", "--package", package,
+                "--locked", "--offline", "--prefix", "none", "--color", "never", "--format", "{p}"]
+        if features is None:
+            args += ["--all-targets"]
+        else:
+            args += ["--no-default-features", "--target", "all", "--edges", "normal"]
+            if features:
+                args += ["--features", features]
+        result = subprocess.run(args, cwd=root, text=True, capture_output=True)
+        if result.returncode:
+            errors.append(f"{label}: {' '.join(args)} failed: {result.stderr.strip()}")
+            continue
+        tree = set(re.findall(r"^([\w+-]+) v\d", result.stdout, re.M))
+        actual = {name for name in tree if name.startswith("thrum-") or name == "thrum"}
+        for name in sorted(expected - actual):
+            errors.append(f"{label}: missing required package {name}")
+        for name in sorted(actual - expected):
+            errors.append(f"{label}: unexpected package {name}")
+        if "thrum-render" not in expected:
+            for name in sorted(tree & DEVICE_RUNTIME):
+                errors.append(f"{label}: device dependency {name}")
+        elif "wgpu" not in tree:
+            errors.append(f"{label}: missing renderer backend wgpu")
+        if report:
+            print(f"{label} ({len(tree)} packages, {len(actual)} engine) " + " ".join(sorted(actual)))
+    return errors
 
 
 def prose(text):
@@ -1021,9 +1077,15 @@ def only(paths):
     if maturity_ledger.LEDGER in files:
         errors += maturity_ledger.check(ROOT)
     if any(path.endswith(("Cargo.toml", "Cargo.lock", "architecture.toml")) for path in paths):
-        errors += check_crate_policy(ROOT)[0]
+        problems, metadata, channel = check_crate_policy(ROOT)
+        errors += problems
+        errors += check_feature_trees(ROOT, channel)
+    else:
+        metadata = None
     if any(path.endswith(dev_features.INPUTS) for path in files):
-        errors += dev_features.check(ROOT, *workspace_metadata(ROOT))
+        if metadata is None:
+            metadata, channel = workspace_metadata(ROOT)
+        errors += dev_features.check(ROOT, metadata, channel)
     folders = {ROOT / path[:path.index("/tests/")] for path in paths if "/tests/" in path and path.endswith(".rs")}
     if folders:
         metadata, _ = workspace_metadata(ROOT)
@@ -1035,6 +1097,11 @@ def only(paths):
 
 # Cargo unifies dependencies of selected packages. A --workspace pass can silently compile a case out.
 ISOLATED_TESTS = (
+    ("thrum-game", "", "game::assets::tests::a_picture_shader_name_in_a_comment_does_not_change_a_surface_file"),
+    ("thrum-game", "", "game::recording::sent::tests::a_packed_recording_names_the_missing_feature"),
+    ("thrum-cli", "", "sound_catalog::a_store_cooked_with_other_layers_refuses_startup"),
+    ("thrum-cli", "", "figures::a_person_turns_hard_and_never_skates"),
+    ("thrum-cli", "", "cloth::the_cloak_stays_out_of_the_legs"),
     ("thrum-game", "play,ui,sound", "game::play::hosted::outdoors::tests::a_game_with_weather_says_which_feature_draws_it"),
 )
 
@@ -1043,8 +1110,9 @@ def isolated_tests(root, cases=ISOLATED_TESTS):
     """Run one library with only the requested features and verify the exact libtest verdict."""
     errors = []
     for package, features, case in cases:
+        target = ["--test", "it"] if package == "thrum-cli" else ["--lib"]
         args = ["./dev", "cargo", "test", "--offline", "--locked", "--color", "never",
-                "--package", package, "--lib", "--no-default-features"]
+                "--package", package, *target, "--no-default-features"]
         if features:
             args += ["--features", features]
         args += [case, "--", "--exact", "--format", "pretty"]
@@ -1065,6 +1133,8 @@ def report(errors):
 
 
 def main():
+    if sys.argv[1:] == ["--feature-trees"]:
+        return int(report(check_feature_trees(ROOT, rust_compiler.CHANNEL, report=True)))
     if sys.argv[1:] == ["--isolated-tests"]:
         return int(report(isolated_tests(ROOT)))
     if sys.argv[1:2] == ["--only"]:
@@ -1094,6 +1164,7 @@ def main():
         errors.append("the packaged portable profiles must match each other and the workspace profile")
     errors += check_shipping_runtime_closures(ROOT, channel)
     errors += check_sdk_headless_closure(ROOT, channel)
+    errors += check_feature_trees(ROOT, channel)
     errors += dev_features.check(ROOT, metadata, channel)
     long_tests = (ROOT / LONG_TESTS).read_text(encoding="utf-8")
     # These three guards inspect the same test and library roots. Share

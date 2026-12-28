@@ -14,7 +14,7 @@ use std::{
 use serde_json::{Value, json};
 use thrum_asset::{AssetError, AssetStore, Head, Profile};
 use thrum_cook::{CookConfig, Cooker, DevServer, Durability, Publications, Quality, watch_when};
-use thrum_render::hook::{Function, checked};
+use thrum_shader_check::{Function, checked};
 
 use crate::{metadata, source};
 

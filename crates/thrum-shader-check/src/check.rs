@@ -1,9 +1,6 @@
 //! The native check of a shader file, alone and in the modules it is drawn by.
 
-use wgpu::naga::{
-    self,
-    valid::{Capabilities, ValidationFlags, Validator},
-};
+use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 use super::{HookError, Placed, ShaderInputField};
 
@@ -40,6 +37,14 @@ pub(crate) fn check(placed: &Placed<'_>, code: &str) -> Result<naga::Module, Hoo
             let narrow = places.filter(|at| at.length > 0).min_by_key(|at| at.length);
             located(placed, narrow, &message)
         })?;
+    for (entry, weight) in crate::weight::weigh_module(&module) {
+        if weight.total >= 40_000 {
+            return Err(placed.at_function(format!(
+                "{entry} expands to {} operations, limit 39999",
+                weight.total
+            )));
+        }
+    }
     Ok(module)
 }
 

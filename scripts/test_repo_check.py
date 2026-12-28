@@ -381,6 +381,39 @@ class RepositoryChecks(unittest.TestCase):
             del policy["packages"]["tools"]
             self.assertTrue(any("registry mismatch" in e for e in repo_check.check_packages(root, metadata, policy)))
 
+    def test_exact_engine_trees_catch_transitive_features_and_device_packages(self):
+        for profile in repo_check.FEATURE_TREES:
+            name, package, features, expected = profile
+            full = set(expected)
+            if "thrum-render" in full:
+                full.add("wgpu")
+
+            def check(packages):
+                output = "\n".join(f"{p} v0.1.0" for p in packages)
+                with patch("repo_check.subprocess.run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 0, output, "")
+                    errors = repo_check.check_feature_trees(".", "stable", [profile])
+                    flags = run.call_args.args[0]
+                    self.assertIn(package, flags)
+                    self.assertNotIn("--workspace", flags)
+                    if features is None:
+                        self.assertIn("--all-targets", flags)
+                        self.assertNotIn("--edges", flags)
+                    else:
+                        self.assertIn("--no-default-features", flags)
+                        self.assertIn("normal", flags)
+                        self.assertIn("all", flags)
+                        if features:
+                            self.assertIn(features, flags)
+                    return "\n".join(errors)
+
+            self.assertEqual(check(full), "", name)
+            self.assertIn("thrum-extra", check(full | {"thrum-extra"}))
+            self.assertIn("missing", check(full - {package}))
+            if "wgpu" not in full:
+                for offender in ("wgpu", "wgpu-hal", "winit", "cpal", "thrum-audio", "thrum-render"):
+                    self.assertIn(f"device dependency {offender}", check(full | {offender}))
+
     def test_isolated_feature_case_must_execute_exactly_once(self):
         cases = [("a-package", "play", "tests::visible")]
         ok = "test tests::visible ... ok\n"

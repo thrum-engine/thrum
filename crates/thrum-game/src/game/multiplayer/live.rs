@@ -859,9 +859,12 @@ impl Game {
                     writeln!(trace, "{row}").map_err(drive::link_error)?;
                 }
             }
+            #[cfg(feature = "play")]
             let RunningGame::Listen(host) = &mut running else {
                 unreachable!("a windowless match hosts until it ends")
             };
+            #[cfg(not(feature = "play"))]
+            let RunningGame::Listen(host) = &mut running;
             if watch.exit(host, started.elapsed()) {
                 return failed.map_or(Ok(()), Err);
             }

@@ -9,10 +9,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use thrum_render::{
-    hook::{HookValue, pack_shader_inputs},
-    sprite::SpriteShader,
-};
+use thrum_shader_check::{HookValue, SpriteShader, pack_shader_inputs};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 

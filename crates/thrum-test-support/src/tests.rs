@@ -1,3 +1,4 @@
+#[cfg(feature = "gpu")]
 use std::process::Command;
 
 #[cfg(feature = "render")]
@@ -27,6 +28,7 @@ fn restrictions_only_remove_capabilities() {
     assert!(actual_features.is_empty());
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn absent_adapter_child() {
     if std::env::var_os("THRUM_GATE_CHILD").is_some() {
@@ -34,6 +36,7 @@ fn absent_adapter_child() {
     }
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn ordinary_harness_reports_skip_and_required_failure() {
     for required in [false, true] {
@@ -65,6 +68,7 @@ fn ordinary_harness_reports_skip_and_required_failure() {
     }
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn cpu_only_lane_forbids_gpu_admission_and_logs_attempt() {
     let scratch = super::Scratch::new("cpu-only-gpu-sentinel");

@@ -114,6 +114,7 @@ impl Pending {
     ///
     /// # Panics
     /// Panics on device or mapping failure, or if the producer disconnects.
+    #[cfg(feature = "gpu")]
     pub fn mapped(
         self,
         device: &wgpu::Device,

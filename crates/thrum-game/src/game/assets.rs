@@ -511,7 +511,7 @@ impl Assets {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn keep_shaders(&mut self, game: &TestGame) {
-        use thrum_render::hook::Function;
+        use thrum_shader_check::Function;
         let deep = game.is_3d();
         self.shaders.retain(|name, text| {
             let mut scenes = game.views.iter().filter_map(|view| view.shader);
@@ -537,18 +537,9 @@ impl Assets {
             } else {
                 ("shade_sprite", "2D")
             };
-            #[cfg(all(
-                feature = "play",
-                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-            ))]
-            let found = thrum_render::hook::Function::of(text)
-                .map(thrum_render::hook::Function::name)
+            let found = thrum_shader_check::Function::of(text)
+                .map(thrum_shader_check::Function::name)
                 == Some(function);
-            #[cfg(not(all(
-                feature = "play",
-                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-            )))]
-            let found = text.contains(function);
             if !found {
                 return Err(Error::refused(
                     "T0221",
@@ -613,36 +604,44 @@ impl Assets {
 
     /// A store cooked with other layers than the game was built with would route a layer's
     /// volume to the wrong recording, so the game does not start.
-    #[cfg(all(
-        feature = "sound",
-        feature = "play",
-        any(target_os = "macos", target_os = "ios")
-    ))]
     pub(crate) fn verify_music(&self) -> Result {
-        let Some(store) = &self.store else {
-            return Ok(());
-        };
-        for (track, layers) in &self.tracks {
-            if let Some(cooked) = crate::sound::output::store::cooked_layers(store, track)
-                && !crate::sound::output::layers_agree(layers, &cooked)
-            {
-                return Err(other_layers(track, layers, &cooked));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = &self.store
+            && !self.tracks.is_empty()
+        {
+            use thrum_asset::{AssetStore, Profile, audio::MusicProduct};
+            let store = AssetStore::new(path);
+            // Resolve every layer list from one published manifest, even if a cook publishes during verification.
+            let Some(manifest) = store
+                .read_head()
+                .ok()
+                .flatten()
+                .and_then(|head| store.load_manifest(&head).ok())
+            else {
+                return Ok(());
+            };
+            for (track, layers) in &self.tracks {
+                let Some(entry) = manifest.resolve(track, &[Profile::Portable]) else {
+                    continue;
+                };
+                let Ok(bytes) = store.map(&entry.product) else {
+                    continue;
+                };
+                let Ok(music) = MusicProduct::open(&bytes) else {
+                    continue;
+                };
+                let cooked: Vec<_> = music
+                    .layout()
+                    .layer_names(&bytes)
+                    .into_iter()
+                    .flatten()
+                    .map(str::to_owned)
+                    .collect();
+                if !crate::sound::layers_agree(layers, &cooked) {
+                    return Err(other_layers(track, layers, &cooked));
+                }
             }
         }
-        Ok(())
-    }
-
-    #[cfg(not(all(
-        feature = "sound",
-        feature = "play",
-        any(target_os = "macos", target_os = "ios")
-    )))]
-    #[expect(
-        clippy::unused_self,
-        clippy::unnecessary_wraps,
-        reason = "only a game that plays sound from a store checks its tracks"
-    )]
-    pub(crate) fn verify_music(&self) -> Result {
         Ok(())
     }
 
@@ -754,11 +753,7 @@ pub fn __verify_cooked_music(catalog: &str, store: &std::path::Path) -> Result {
 }
 
 /// T0615: the cooked store's track has other layers than the catalog the game was built with.
-#[cfg(all(
-    feature = "sound",
-    feature = "play",
-    any(target_os = "macos", target_os = "ios")
-))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn other_layers(track: &str, catalog: &[String], store: &[String]) -> Error {
     Error::refused(
         "T0615",
@@ -831,7 +826,6 @@ fn available(_: Option<&PathBuf>) -> bool {
 mod tests {
     use super::{Assets, Frame, Tile};
 
-    #[cfg(feature = "play")]
     #[test]
     fn a_picture_shader_name_in_a_comment_does_not_change_a_surface_file() {
         let game = crate::Game::new("View")

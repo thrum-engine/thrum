@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -180,23 +180,4 @@ fn load(mut reader: Reader, watched: &Mutex<Watched>, send: &Sender<Product>, st
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-}
-
-/// The layer names of a track as the store cooked them, or `None` when it has no such track.
-pub(crate) fn cooked_layers(store: &Path, track: &str) -> Option<Vec<String>> {
-    let store = AssetStore::new(store);
-    let head = store.read_head().ok()??;
-    let manifest = store.load_manifest(&head).ok()?;
-    let entry = manifest.resolve(track, &[Profile::Portable])?;
-    let bytes = store.map(&entry.product).ok()?;
-    let music = thrum_asset::audio::MusicProduct::open(&bytes).ok()?;
-    Some(
-        music
-            .layout()
-            .layer_names(&bytes)
-            .into_iter()
-            .flatten()
-            .map(str::to_owned)
-            .collect(),
-    )
 }

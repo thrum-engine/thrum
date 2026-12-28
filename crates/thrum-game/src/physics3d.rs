@@ -36,7 +36,6 @@ pub use self::cars::{Axle, Car, Wheel};
 #[cfg(all(feature = "dev", feature = "play"))]
 pub(crate) use self::joints::name as joint_name;
 pub use self::joints::{Ball3d, Broke3d, Hinge3d, Joints, Slide3d, Tether3d, Weld3d};
-#[cfg(feature = "play")]
 pub(crate) use self::ragdoll::{Lies, Shown};
 pub use self::ragdoll::{Limbs, Ragdoll};
 use crate::{

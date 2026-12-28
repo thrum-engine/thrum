@@ -1,5 +1,5 @@
 //! Say what the entry points of a WGSL file cost to compile: `weigh_shader FILE [ENTRY]`.
-use thrum_test_support::weight::weigh;
+use thrum_shader_check::weight::weigh;
 
 fn main() {
     let mut arguments = std::env::args().skip(1);

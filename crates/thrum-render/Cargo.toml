@@ -25,6 +25,7 @@ test-support = []
 live-shaders = []
 
 [dependencies]
+thrum-shader-check = { version = "=0.1.0", path = "../thrum-shader-check" }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }
 thrum-core = { version = "=0.1.0", path = "../thrum-core" }
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }

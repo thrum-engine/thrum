@@ -502,17 +502,12 @@ impl TestGame {
 
     /// Give what the screen holds of a thing that a guess made to the number that the thing has now, and when ticks
     /// were played `again`, find where everybody's values are.
-    #[cfg_attr(
-        not(feature = "play"),
-        expect(unused_variables, reason = "only a drawn game has bodies")
-    )]
     fn recognize(&mut self, again: bool) {
         let near = told::near(self.authority.program.rate());
         let renumbered = self.screen.prediction.whole.births.recognize(near);
         if !renumbered.is_empty() {
             self.screen.renumber(&renumbered);
         }
-        #[cfg(feature = "play")]
         if again {
             let rows = |entity: Entity| self.runtime.handle(entity.stable());
             self.screen.figures.find(&rows);

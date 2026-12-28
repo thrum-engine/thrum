@@ -7,7 +7,7 @@
 //! packed in the layout of the shader the pass is drawing with and written whole when a byte
 //! of it changed. Setting a value therefore compiles and creates nothing, and a hook reading neither has no buffer.
 
-use crate::hook::{BLOCK, Declared, HookValue, pack_shader_inputs};
+use crate::hook::{BLOCK, HookValue, pack_shader_inputs};
 
 /// The binding of the clocks in a hooked sprite pass.
 pub(super) const CLOCKS_BINDING: u32 = 14;
@@ -21,27 +21,9 @@ pub(super) const INPUTS_OFFSET: u64 = 256;
 pub(super) const INPUTS_BYTES: u64 = 256;
 const _: () = assert!(INPUTS_BYTES == BLOCK as u64 && CLOCKS_BYTES == 16);
 
-/// The clocks every hook reads with no declaration of its own.
-pub(super) const CLOCKS: &str = "struct ThrumClocks { time: f32, scene_time: f32, }\n\
-@group(1) @binding(14) var<uniform> thrum: ThrumClocks;\n";
-/// The game's values, declared only for a hook whose file declares `Inputs`.
-pub(super) const INPUTS: &str = "@group(1) @binding(15) var<uniform> inputs: Inputs;\n";
-
-/// The engine's declarations a hook's module is composed with, placed after the hook so its
-/// lines keep their numbers.
-pub(super) fn declarations(declared: &Declared) -> String {
-    let mut text = String::new();
-    if declared.clocks.contains(&true) {
-        text.push_str(CLOCKS);
-    }
-    if declared.inputs.is_some() {
-        text.push_str(INPUTS);
-    }
-    if declared.noise {
-        text.push_str(crate::hook::NOISE);
-    }
-    text
-}
+/// Binding plan for one checked fragment.
+#[derive(Clone, Debug)]
+pub(super) struct Declared(pub(super) thrum_shader_check::SpriteShader);
 
 /// A picture's clocks and the values its frame functions left for the scene's sprite shader.
 #[derive(Clone, Copy, Debug, Default)]
@@ -66,7 +48,7 @@ pub(super) struct ShaderValues {
 
 impl Declared {
     fn inputs_offset(&self) -> u64 {
-        if self.clocks.contains(&true) {
+        if self.0.clocks().contains(&true) {
             INPUTS_OFFSET
         } else {
             0
@@ -74,9 +56,9 @@ impl Declared {
     }
 
     fn size(&self) -> u64 {
-        if self.inputs.is_some() {
+        if self.0.declares_inputs() {
             self.inputs_offset() + INPUTS_BYTES
-        } else if self.clocks.contains(&true) {
+        } else if self.0.clocks().contains(&true) {
             CLOCKS_BYTES
         } else {
             0
@@ -116,10 +98,10 @@ impl Declared {
                 }),
             });
         };
-        if self.clocks.contains(&true) {
+        if self.0.clocks().contains(&true) {
             bind(CLOCKS_BINDING, 0, CLOCKS_BYTES);
         }
-        if self.inputs.is_some() {
+        if self.0.declares_inputs() {
             bind(INPUTS_BINDING, self.inputs_offset(), INPUTS_BYTES);
         }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -137,7 +119,7 @@ impl Declared {
                 buffer,
                 group,
                 clocks: None,
-                block: self.inputs.as_ref().map(|_| Box::new([0; BLOCK])),
+                block: self.0.declares_inputs().then(|| Box::new([0; BLOCK])),
             }),
         ))
     }
@@ -152,14 +134,14 @@ impl ShaderValues {
         declared: &Declared,
     ) -> usize {
         let mut bytes = 0;
-        if declared.clocks.contains(&true) {
+        if declared.0.clocks().contains(&true) {
             let clocks = [
-                if declared.clocks[0] {
+                if declared.0.clocks()[0] {
                     picture.time
                 } else {
                     0.0
                 },
-                if declared.clocks[1] {
+                if declared.0.clocks()[1] {
                     picture.scene_time
                 } else {
                     0.0
@@ -173,7 +155,8 @@ impl ShaderValues {
                 bytes += 16;
             }
         }
-        if let (Some(fields), Some(block)) = (&declared.inputs, &mut self.block) {
+        if let Some(block) = &mut self.block {
+            let fields = declared.0.inputs();
             let mut scratch = [0; BLOCK];
             pack_shader_inputs(fields, picture.inputs, &mut scratch);
             if **block != scratch {
@@ -189,35 +172,8 @@ impl ShaderValues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hook::{Function, HookError, scan as scan_file};
-
-    fn scan(name: &str, hook: &str) -> Result<Declared, HookError> {
-        scan_file(name, hook, Function::Sprite)
-    }
-
-    #[test]
-    fn fields_follow_the_uniform_layout() {
-        let declared = scan(
-            "a.wgsl",
-            "struct Inputs { a: f32, b: vec2<f32>, c: vec3f, d: f32, e: vec4<f32> }\n",
-        )
-        .unwrap();
-        let offsets: Vec<_> = declared
-            .inputs
-            .unwrap()
-            .iter()
-            .map(|field| (field.name.clone(), field.offset))
-            .collect();
-        assert_eq!(
-            offsets,
-            [("a", 0), ("b", 8), ("c", 16), ("d", 28), ("e", 32)].map(|(n, o)| (n.into(), o))
-        );
-    }
-
-    #[test]
-    fn comments_hide_words() {
-        let declared = scan("a.wgsl", "// thrum var\n/* struct Inputs { a: i32 } */\n").unwrap();
-        assert!(declared.clocks == [false; 2] && declared.inputs.is_none());
+    fn scan(name: &str, hook: &str) -> Result<Declared, crate::hook::HookError> {
+        thrum_shader_check::SpriteShader::new(name, hook).map(Declared)
     }
 
     #[test]
@@ -257,10 +213,20 @@ mod tests {
             }";
         crate::sprite::SpriteShader::new("clock", hook).unwrap();
         let declared = scan("clock", hook).unwrap();
-        assert_eq!(declared.clocks, [false, true]);
+        assert_eq!(declared.0.clocks(), [false, true]);
         assert_eq!(declared.size(), CLOCKS_BYTES);
         let inputs = "struct Inputs { level:f32 }";
-        assert_eq!(scan("inputs", inputs).unwrap().size(), INPUTS_BYTES);
+        assert_eq!(
+            scan(
+                "inputs",
+                &format!(
+                    "{inputs} fn shade_sprite(s: SpriteSample) -> vec4f {{ return s.color; }}"
+                )
+            )
+            .unwrap()
+            .size(),
+            INPUTS_BYTES
+        );
         assert_eq!(
             scan("both", &format!("{inputs}{hook}")).unwrap().size(),
             INPUTS_OFFSET + INPUTS_BYTES
