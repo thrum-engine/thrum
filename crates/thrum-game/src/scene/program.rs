@@ -62,6 +62,7 @@ struct ScenePlan {
     space_cell: Option<crate::CellSize>,
     /// A rule reads colliders in space or edits a 3D level.
     space3d: bool,
+    #[cfg(not(thrum_flat))]
     floor: crate::level3d::Floor,
     tiles: Arc<crate::Tileset>,
     level_limit: usize,
@@ -528,6 +529,7 @@ impl Program {
             scenes.push(ScenePlan {
                 space_cell,
                 space3d: false,
+                #[cfg(not(thrum_flat))]
                 floor: crate::level3d::Floor::of(definition.ground.as_ref())?,
                 tiles: definition.tiles,
                 level_limit,
@@ -605,6 +607,7 @@ impl Program {
         if scenes.iter().any(|scene| scene.space_cell.is_some()) {
             add(Column::of::<crate::Collider2d>());
         }
+        #[cfg(not(thrum_flat))]
         if scenes.iter().any(|scene| scene.space3d) {
             add(Column::of::<crate::Collider3d>());
         }
@@ -880,8 +883,13 @@ impl Program {
     }
 
     /// Whether a scene's rules use 3D space, and its own ground.
+    #[cfg(not(thrum_flat))]
     pub(crate) fn space3d(&self, scene: usize) -> (bool, crate::level3d::Floor) {
         (self.scenes[scene].space3d, self.scenes[scene].floor.clone())
+    }
+
+    pub(crate) fn has_space3d(&self, scene: usize) -> bool {
+        self.scenes[scene].space3d
     }
 
     pub(crate) fn level(&self, scene: usize) -> (&Arc<crate::Tileset>, usize) {
@@ -1378,6 +1386,7 @@ impl Program {
                     Arc::make_mut(&mut candidate.state.level).leave();
                     candidate.state.level_built = crate::level::Derived::default();
                 }
+                #[cfg(not(thrum_flat))]
                 candidate.level3d_cache.enter(
                     call.tick,
                     &mut candidate.state,
@@ -1544,7 +1553,7 @@ impl Program {
     }
 
     /// The name of the rule in a slot of the profile.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn rule_name(&self, slot: usize) -> String {
         let step = self.slots[slot].step.lock().expect("rule slot");
         let rule = step.profile_rule();
@@ -1887,6 +1896,7 @@ impl Program {
                         &call.candidate.state.level_built.0,
                     );
             }
+            #[cfg(not(thrum_flat))]
             if space3d {
                 let candidate = &mut *call.candidate;
                 candidate

@@ -342,7 +342,7 @@ pub struct FrameCallback {
     cursor: EventCursor,
     pub(crate) reads_events: bool,
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) uses_ui: bool,
@@ -1114,7 +1114,7 @@ impl FrameCallback {
             cursor: EventCursor::default(),
             reads_events: false,
             #[cfg(all(
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             uses_ui: false,
@@ -1169,7 +1169,7 @@ macro_rules! functions {
                     cursor: EventCursor::default(),
                     reads_events: false $(|| $p::READS_EVENTS)+,
                     #[cfg(all(
-                        feature = "ui",
+                        thrum_ui,
                         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
                     ))]
                     uses_ui: false $(|| $p::USES_UI)+,
@@ -1250,7 +1250,7 @@ pub(crate) struct ScreenState {
     pub(crate) prediction: crate::game::multiplayer::prediction::Presentation,
     pub(crate) pending_pose_cuts: std::collections::HashSet<crate::Entity>,
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) observed: std::time::Duration,
@@ -1278,6 +1278,7 @@ pub(crate) struct ScreenState {
     /// Counts the cuts of the 3D view: a picture after a cut keeps nothing of the one before.
     pub(crate) view3d_cuts: u64,
     /// The figures of a 3D scene, on this screen alone.
+    #[cfg(not(thrum_flat))]
     pub(crate) figures: crate::game::figures::Figures,
     /// The window size a windowless test draws its pictures for.
     pub(crate) test_window: Option<[f32; 2]>,
@@ -1446,7 +1447,7 @@ impl ScreenState {
     }
 
     /// Change a value this screen holds, if it has one.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) fn change_value<T: Send + 'static>(&mut self, change: impl FnOnce(&mut T)) {
         let slot = self.values.get_mut(&std::any::TypeId::of::<T>());
         if let Some(value) = slot.and_then(|slot| slot.get_mut().downcast_mut::<T>()) {

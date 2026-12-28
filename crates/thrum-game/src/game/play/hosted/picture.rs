@@ -5,7 +5,9 @@
 //! each picture the player sees.
 use std::sync::Arc;
 
-use thrum_app::{GameError, Gpu, device_picture};
+#[cfg(not(thrum_flat))]
+use thrum_app::device_picture;
+use thrum_app::{GameError, Gpu};
 use thrum_core::sim::PublicationPage;
 #[cfg(feature = "dev")]
 use thrum_render::governor::{ChangeReason, GivesWay, Order, QualityState};
@@ -13,11 +15,18 @@ use thrum_render::{
     abi::AbiError,
     error::RenderError,
     extract::SourceTick,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError},
 };
 
-use super::{RunningGame, Source, World, outdoors, solids::Solids};
+#[cfg(not(thrum_flat))]
+use super::World;
+use super::{RunningGame, Source};
+#[cfg(not(thrum_flat))]
+use super::{outdoors, solids::Solids};
+#[cfg(not(thrum_flat))]
 use crate::frame::draw3d::UsesDraw3d;
+#[cfg(not(thrum_flat))]
+use thrum_render::runtime::{FrameHost, SceneFrame, SceneSource};
 
 pub(super) const fn config(gpu: &Gpu<'_>) -> FrameConfig {
     FrameConfig {
@@ -43,6 +52,7 @@ pub(super) fn too_large(limit: u32, error: FrameError) -> GameError {
 }
 
 /// Prepare the window of a 3D game.
+#[cfg(not(thrum_flat))]
 pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     gpu: Gpu<'_>,
     world: World,
@@ -203,7 +213,7 @@ impl Source {
         let now = game.screen.observed;
         let dt = now.saturating_sub(self.clock.replace(now)).as_secs_f32();
         let extent = extent.map(|axis| axis as f32);
-        #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+        #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
         if let Some(written) = self
             .ticket_clipboard
             .lock()
@@ -214,6 +224,7 @@ impl Source {
             game.screen.session.ticket_copy_result = Some(written);
         }
         // A replay on a page has them from nowhere else, and needs them before it goes on.
+        #[cfg(not(thrum_flat))]
         self.lend_gaits(&mut game);
         if !game.frozen_trace() {
             #[cfg(feature = "dev")]
@@ -221,11 +232,11 @@ impl Source {
             game.draw_sample(dt, Some(alpha), Some(extent))
                 .map_err(|error| error.to_string())?;
         }
-        #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+        #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
         if let Some(ticket) = game.screen.session.ticket_copy.get_mut().take() {
             self.ticket_clipboard.lock().expect("ticket clipboard").copy = Some(ticket);
         }
-        #[cfg(all(feature = "ui", feature = "multiplayer", target_arch = "wasm32"))]
+        #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
         {
             if let Some(written) = super::super::web::take_copy_result() {
                 game.screen.session.ticket_copy_result = Some(written);
@@ -238,6 +249,7 @@ impl Source {
         Ok(dt)
     }
 
+    #[cfg(not(thrum_flat))]
     fn solids(&self) -> Result<&Solids, FrameError> {
         self.solids
             .as_deref()
@@ -245,6 +257,7 @@ impl Source {
     }
 
     /// Draw one picture of a 3D scene.
+    #[cfg(not(thrum_flat))]
     pub(super) fn frame3d(
         &self,
         source: SourceTick,
@@ -292,6 +305,7 @@ impl Source {
 
     /// The view of the last picture, or of a scene's first one, for a target that is being
     /// prepared.
+    #[cfg(not(thrum_flat))]
     pub(super) fn view3d(&self, extent: [u32; 2]) -> Result<SceneFrame, FrameError> {
         self.solids()?.frame(&self.game.borrow_mut(), extent)
     }

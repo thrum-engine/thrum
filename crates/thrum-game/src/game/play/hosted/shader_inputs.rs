@@ -1,22 +1,26 @@
 //! The values a picture's sprite shader reads from this screen.
 
-/// The values this screen set for its scene's sprite shader, as the renderer takes them, in the
-/// recycled vector. A scene with no shader takes none.
+use thrum_render::hook::HookValue;
+
+impl From<&crate::frame::shader::ShaderEntry> for HookValue<'static> {
+    fn from(entry: &crate::frame::shader::ShaderEntry) -> Self {
+        Self {
+            name: entry.field,
+            components: entry.components,
+            value: entry.value,
+        }
+    }
+}
+
+/// Read only this shader's inputs. The host gives the allocation back after submission.
 pub(super) fn fill(
-    game: &crate::TestGame,
-    recycled: &mut Vec<thrum_render::hook::HookValue<'static>>,
-) -> Vec<thrum_render::hook::HookValue<'static>> {
+    shader: Option<crate::ShaderAsset>,
+    inputs: Option<&crate::ShaderInputs>,
+    recycled: &mut Vec<HookValue<'static>>,
+) -> Vec<HookValue<'static>> {
     let mut values = std::mem::take(recycled);
-    let Some(shader) = game.views[game.authority.state.scene].shader else {
-        return values;
-    };
-    game.screen.with_value::<crate::ShaderInputs, _>(|inputs| {
-        values.extend(
-            inputs
-                .into_iter()
-                .flat_map(|inputs| inputs.of(shader.0))
-                .map(super::shades::value),
-        );
-    });
+    if let (Some(shader), Some(inputs)) = (shader, inputs) {
+        values.extend(inputs.of(shader.0).map(HookValue::from));
+    }
     values
 }

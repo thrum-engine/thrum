@@ -16,10 +16,7 @@ use crate::frame::{
 pub(super) struct Finish {
     pub(super) grade: Option<crate::Grade>,
     /// A frame function draws outlines.
-    #[cfg_attr(
-        not(feature = "play"),
-        expect(dead_code, reason = "a device draws them")
-    )]
+    #[cfg_attr(not(thrum_play), expect(dead_code, reason = "a device draws them"))]
     pub(super) outlined: bool,
 }
 
@@ -58,7 +55,7 @@ pub(super) struct SceneView {
 /// The ticks between two pictures of a display that shows fifteen a second.
 #[cfg(all(
     feature = "dev",
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_arch = "wasm32")
 ))]
 pub(super) const MOST_UNSEEN: u32 = 4;
@@ -70,13 +67,14 @@ pub(super) const MOST_UNSEEN: u32 = 4;
 /// asking again later shows it finished.
 #[cfg(all(
     feature = "dev",
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_arch = "wasm32")
 ))]
 const BUILT_UP: u32 = 8;
 
 impl SceneView {
     /// How high level ground lies, or none where there are hills or nothing.
+    #[cfg(not(thrum_flat))]
     pub(super) fn floor(&self) -> Option<f32> {
         self.ground.as_ref()?.level().map(|_| 0.0)
     }
@@ -121,7 +119,7 @@ impl TestGame {
     }
 
     /// The 3D camera the last picture was drawn through, in a scene that has one.
-    #[cfg(all(feature = "play", feature = "dev"))]
+    #[cfg(all(thrum_play, feature = "dev"))]
     pub(super) fn seen_solid(&self) -> Option<crate::dev::costs::Seen> {
         let state = &self.authority.state;
         self.views[state.scene].camera3d?;
@@ -211,7 +209,7 @@ impl TestGame {
         );
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(super) fn has_touch_bindings(&self) -> bool {
         self.authority
             .state
@@ -264,7 +262,7 @@ impl TestGame {
     /// Work a modal with a key. In boxes the focus goes where a window's would, by where things stand.
     fn menu_key(&mut self, key: Key) {
         #[cfg(all(
-            feature = "ui",
+            thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         if let Some(to) = self.way(key) {
@@ -275,7 +273,7 @@ impl TestGame {
     }
 
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     fn way(&mut self, key: Key) -> Option<u64> {
@@ -290,7 +288,7 @@ impl TestGame {
 
     /// Where the keys go from each control that a window of the usual size would have in sight.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     fn ways(&self) -> Option<Vec<(u64, [Option<u64>; 4])>> {
@@ -312,7 +310,7 @@ impl TestGame {
     /// The screen time of the next picture. With no display, and while a tool holds the game
     /// paused, each tick supplies one interval, and reading the same tick again advances neither
     /// effects nor shader clocks.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
         let held = self.screen.tool_hold.is_some() && self.authority.state.paused();
         let Some(link) = &mut self.dev_link else {
@@ -330,7 +328,7 @@ impl TestGame {
 
     /// The host draws the last tick of a batch. If another tick comes first,
     /// consume the previous tick's events and start its effect lifetimes here.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn finish_unseen_tick(&mut self) -> Result {
         let Some(link) = &mut self.dev_link else {
             return Ok(());
@@ -367,7 +365,7 @@ impl TestGame {
     /// tick instead, as a player sees it. A `fresh` one starts again on every device.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn cut_after_unseen_ticks(&mut self) -> Result {
@@ -427,7 +425,7 @@ impl TestGame {
         self.screen.interface.get_mut().submit();
         // A window's own layout says what of a menu stands beyond the picture. Without one, this does.
         #[cfg(all(
-            feature = "ui",
+            thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         if !self.hosted
@@ -607,7 +605,7 @@ impl TestGame {
     #[cfg(any(
         feature = "dev",
         all(
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )
     ))]
@@ -657,6 +655,28 @@ impl TestGame {
         }
     }
 
+    fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
+        report_sprite_limit(&mut self.screen, self.hosted);
+        self.screen.drawn_alpha = Some(alpha);
+        let state = &self.authority.state;
+        finish_sound(
+            &mut self.screen,
+            state,
+            &self.runtime,
+            page,
+            self.frames_events.as_ref(),
+            [alpha, dt],
+            self.hosted,
+        );
+        self.gather_lights(page, alpha);
+        #[cfg(not(thrum_flat))]
+        self.gather_lamps(page, alpha);
+        if !self.hosted {
+            self.gather_sprite_poses(page, alpha);
+        }
+        self.tell_idle();
+    }
+
     pub(super) fn draw_sample(
         &mut self,
         dt: f32,
@@ -685,6 +705,7 @@ impl TestGame {
         let state = &self.authority.state;
         let entry = state.scene_entry;
         let entering = self.shown_scene != Some(entry);
+        #[cfg(not(thrum_flat))]
         let turn = if entering {
             self.camera_turn(self.views[state.scene].camera3d.as_ref())
         } else {
@@ -752,9 +773,13 @@ impl TestGame {
             .bounds(),
         );
         screen.pending_camera_cuts.extend(&screen.pending_pose_cuts);
+        #[cfg(not(thrum_flat))]
         let alone = screen.snap_camera || entering;
+        #[cfg(not(thrum_flat))]
         let went = screen.world_went(frame, page.timeline());
+        #[cfg(not(thrum_flat))]
         let view = &self.views[state.scene];
+        #[cfg(not(thrum_flat))]
         let picture3d = view.camera3d.map(|_| super::camera3d::Picture {
             state,
             runtime: &self.runtime,
@@ -769,6 +794,8 @@ impl TestGame {
             snap: alone || (dt <= 0.0 && !screen.keep_camera),
             went: went.filter(|_| !alone),
         });
+        #[cfg(thrum_flat)]
+        let space = false;
         let settled = super::camera::settle_before_frame(
             screen,
             state,
@@ -781,6 +808,7 @@ impl TestGame {
             effective_viewport,
             level_bounds,
         );
+        #[cfg(not(thrum_flat))]
         let settled3d =
             picture3d.and_then(|picture| super::camera3d::settle_before_frame(screen, picture));
         screen
@@ -827,15 +855,19 @@ impl TestGame {
             effective_viewport,
             level_bounds,
         );
+        #[cfg(not(thrum_flat))]
         let space = picture3d.is_some();
+        #[cfg(not(thrum_flat))]
         if let Some(mut picture) = picture3d {
             // A frame function can name another look.
             picture.turn = self.camera_turn(self.screen.value().as_ref());
             super::camera3d::finish_after_frame(settled3d, &mut self.screen, picture);
         }
         // Before anything that is drawn in a hand or beside one.
+        #[cfg(not(thrum_flat))]
         self.draw_figures(&page, alpha, tick.dt().float(), effective_viewport);
         let max_particles = self.views[frame_scene].max_particles;
+        #[cfg(not(thrum_flat))]
         self.settle_drawn3d(&page, [alpha, dt], effective_viewport, max_particles);
         settle_drawing(
             &mut self.screen,
@@ -844,24 +876,7 @@ impl TestGame {
             &self.effects,
         );
         self.settle_labels(&page, [alpha, dt], effective_viewport);
-        report_sprite_limit(&mut self.screen, self.hosted);
-        self.screen.drawn_alpha = Some(alpha);
-        let state = &self.authority.state;
-        finish_sound(
-            &mut self.screen,
-            state,
-            &self.runtime,
-            &page,
-            self.frames_events.as_ref(),
-            [alpha, dt],
-            self.hosted,
-        );
-        self.gather_lights(&page, alpha);
-        self.gather_lamps(&page, alpha);
-        if !self.hosted {
-            self.gather_sprite_poses(&page, alpha);
-        }
-        self.tell_idle();
+        self.gather_picture(&page, alpha, dt);
         self.keep_what_was_asked()?;
         self.move_camera_on(dt);
         self.grant_seat_wishes();
@@ -1967,7 +1982,7 @@ impl TestScreen<'_> {
     /// Reports a density that is not a positive number, a frame function that fails, or a theme
     /// whose font cannot be read.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub fn cut_text(&mut self, size: [u32; 2], density: f64) -> Result<Vec<String>> {
@@ -2195,6 +2210,7 @@ impl TestGame {
     }
 
     /// Settle what `Draw3d` drew, now that the view and every pose are final.
+    #[cfg(not(thrum_flat))]
     fn settle_drawn3d(
         &mut self,
         page: &thrum_core::sim::PublicationPage,
@@ -2255,6 +2271,7 @@ impl TestGame {
         clippy::print_stderr,
         reason = "publish the game-maker diagnostic in the hosted game"
     )]
+    #[cfg(not(thrum_flat))]
     fn gather_lamps(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         let state = &self.authority.state;
         if self.views[state.scene].camera3d.is_none() {
@@ -2372,6 +2389,7 @@ fn settle_drawing(
 }
 
 /// The doorways that a leaf stands in, and how much each muffles.
+#[cfg(not(thrum_flat))]
 fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::Doorway, f32)> {
     let mut doors = Vec::new();
     page.visit2::<Stored<crate::Door3d>, Stored<crate::Transform3d>>(|_, _, door, _| {
@@ -2398,6 +2416,7 @@ pub(super) fn finish_sound(
         [mix.master, mix.music, mix.effects]
     });
     let music = screen.with_value::<crate::Music, _>(|music| music.cloned().unwrap_or_default());
+    #[cfg(not(thrum_flat))]
     let acoustics = screen
         .with_value::<crate::Acoustics, _>(|acoustics| acoustics.cloned().unwrap_or_default());
     let looks = screen.looks.borrow();
@@ -2416,14 +2435,18 @@ pub(super) fn finish_sound(
             .position;
         Some([x, y, 0.0])
     };
+    #[cfg(not(thrum_flat))]
     let doors = if deep { shut_doors(page) } else { Vec::new() };
     let place = match screen.heard3d {
+        #[cfg(not(thrum_flat))]
         Some(view) => Place {
+            #[cfg(not(thrum_flat))]
             doors: &doors,
             ear: Ear::deep(view),
             level: Some((state.level3d.view(None, crate::Num::ZERO), &acoustics)),
         },
-        None => Place {
+        _ => Place {
+            #[cfg(not(thrum_flat))]
             doors: &doors,
             ear: Ear::flat(screen.value::<crate::Camera2d>().unwrap_or_default()),
             level: None,

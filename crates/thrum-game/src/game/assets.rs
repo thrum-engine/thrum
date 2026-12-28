@@ -1,9 +1,11 @@
+#[cfg(not(thrum_flat))]
+use crate::Car;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Deserialize;
 
 use crate::{
-    Car, ClipAsset, Error, Model, ModelAsset, ModelClip, Result, Sprite, SpriteAsset,
+    ClipAsset, Error, Model, ModelAsset, ModelClip, Result, Sprite, SpriteAsset,
     data::{Stored, names, schema_id},
     frame::model::Solid,
     prefab::Prepared,
@@ -14,7 +16,7 @@ use super::{RulesModule, TestGame};
 
 #[cfg(all(
     feature = "dev",
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 type FrameMetrics = ([f32; 2], [f32; 2], f32);
@@ -23,7 +25,7 @@ type FrameMetrics = ([f32; 2], [f32; 2], f32);
 pub(super) struct Assets {
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) metrics: Vec<Option<FrameMetrics>>,
@@ -35,6 +37,7 @@ pub(super) struct Assets {
     pub(super) tiles: BTreeMap<String, BTreeMap<String, Tile>>,
     pub(super) store: Option<PathBuf>,
     /// CPU products survive renderer and view replacements.
+    #[cfg(not(thrum_flat))]
     pub(super) cache: std::sync::Arc<thrum_animation::AssetCache>,
     /// The catalog's models, in the order the renderer is given them.
     pub(super) models: Vec<CatalogModel>,
@@ -45,7 +48,7 @@ pub(super) struct Assets {
     /// Who the shell's launch options let hear the mix.
     #[cfg(all(
         feature = "sound",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios")
     ))]
     pub(crate) hearer: crate::sound::output::Hearer,
@@ -221,13 +224,13 @@ pub(super) struct Frame {
     pub(super) sheet: usize,
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) metrics_sheet: usize,
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) name: String,
@@ -240,7 +243,7 @@ pub(super) struct Clip {
 }
 
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 impl Clip {
@@ -267,7 +270,7 @@ impl Assets {
     /// The caller checks entity capacity and UI presence. These are the remaining
     /// inputs that decide world slot ranges, sheet leases and fragment pipelines.
     /// Sprite frames, clips and tile definitions are read from the new catalog.
-    #[cfg(any(test, all(feature = "dev", feature = "play", target_os = "macos")))]
+    #[cfg(any(test, all(feature = "dev", thrum_play, target_os = "macos")))]
     pub(super) fn matches_prepared(&self, next: &Self) -> bool {
         let has_tiles = |assets: &Assets| assets.tiles.values().any(|tiles| !tiles.is_empty());
         self.store == next.store
@@ -293,7 +296,7 @@ impl Assets {
             return Ok(Self::default());
         };
         let catalog = Self::read(raw, store)?;
-        #[cfg(all(feature = "play", feature = "dev", target_arch = "wasm32"))]
+        #[cfg(all(thrum_play, feature = "dev", target_arch = "wasm32"))]
         if let Some(hooks) = super::play::web::dev_string("thrumShaders") {
             let mut catalog = catalog;
             catalog.shaders = serde_json::from_str(&hooks)
@@ -380,7 +383,7 @@ impl Assets {
             };
             #[cfg(all(
                 feature = "dev",
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             let metrics_ordinal = {
@@ -414,13 +417,13 @@ impl Assets {
                     sheet: ordinal,
                     #[cfg(all(
                         feature = "dev",
-                        feature = "ui",
+                        thrum_ui,
                         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
                     ))]
                     metrics_sheet: metrics_ordinal,
                     #[cfg(all(
                         feature = "dev",
-                        feature = "ui",
+                        thrum_ui,
                         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
                     ))]
                     name,
@@ -469,14 +472,14 @@ impl Assets {
     }
 
     /// Whether pictures wait for the store: it has sheets or models, and not only sounds.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(super) fn has_pictures(&self) -> bool {
         !(self.sheets.is_empty() && self.models.is_empty())
     }
 
     /// Keep the shaders that a scene names, and every surface shader of a 3D game, which its materials name.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn keep_shaders(&mut self, game: &TestGame) {
@@ -546,6 +549,7 @@ impl Assets {
                 {
                     result = self.model(&model.0, &format!("entity {}", identity.0));
                 }
+                #[cfg(not(thrum_flat))]
                 if result.is_ok()
                     && let Some(wheel) = page
                         .component::<Stored<Car>>(handle)
@@ -556,11 +560,14 @@ impl Assets {
             });
             result?;
         }
+        #[cfg(not(thrum_flat))]
         for (_, drawn) in game.authority.state.level3d.drawn() {
+            #[cfg(not(thrum_flat))]
             if let crate::level3d::Drawn::Model(model, _) = drawn {
                 self.model(model, "the level")?;
             }
         }
+        #[cfg(not(thrum_flat))]
         for (_, wood) in game.authority.state.level3d.woods() {
             self.model(wood.model(), "the level")?;
         }
@@ -597,7 +604,7 @@ impl Assets {
     }
 
     /// The published catalog and music layer order must agree also on a fetched page.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "play"))]
+    #[cfg(any(not(target_arch = "wasm32"), thrum_play))]
     pub(super) fn verify_tracks(&self, products: thrum_asset::Products<'_>) -> Result {
         use thrum_asset::{Profile, audio::MusicProduct};
         for (track, layers) in &self.tracks {
@@ -637,6 +644,7 @@ impl Assets {
         {
             self.model(model, &format!("prefab {}", prefab.name()))?;
         }
+        #[cfg(not(thrum_flat))]
         if let Some(wheel) = wheel_of(prefab) {
             self.model(&wheel, &format!("the wheels of prefab {}", prefab.name()))?;
         }
@@ -703,6 +711,7 @@ pub(super) fn missing_model_clip(owner: &str, asset: ModelAsset, clip: ModelClip
 }
 
 /// The model that a prefab's car draws its wheels as.
+#[cfg(not(thrum_flat))]
 pub(crate) fn wheel_of(prefab: &Prepared) -> Option<Model> {
     let car = prefab.field(Column::of::<Car>())?;
     car.read().downcast_ref::<Car>()?.wheel_model()
@@ -733,7 +742,7 @@ pub fn __verify_cooked_music(catalog: &str, store: &std::path::Path) -> Result {
 }
 
 /// T0615: the cooked store's track has other layers than the catalog the game was built with.
-#[cfg(any(not(target_arch = "wasm32"), feature = "play"))]
+#[cfg(any(not(target_arch = "wasm32"), thrum_play))]
 pub(crate) fn other_layers(track: &str, catalog: &[String], store: &[String]) -> Error {
     Error::refused(
         "T0615",
@@ -844,13 +853,13 @@ mod tests {
             sheet: 1,
             #[cfg(all(
                 feature = "dev",
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             metrics_sheet: 1,
             #[cfg(all(
                 feature = "dev",
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             name: "flag".into(),

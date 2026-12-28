@@ -4,13 +4,10 @@ use super::TestGame;
 use crate::{frame::pad::Remap, save::file::KeptFile};
 
 /// The slot that keeps them in a browser.
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(crate) const SLOT: crate::Slot = crate::Slot::new("thrum-bindings");
 
-#[cfg(any(
-    test,
-    all(feature = "play", any(target_os = "macos", target_os = "ios"))
-))]
+#[cfg(any(test, all(thrum_play, any(target_os = "macos", target_os = "ios"))))]
 impl super::Game {
     /// Have the world begin with the options a player keeps in a folder.
     pub(crate) fn begin_with_choices_in(&mut self, folder: &std::path::Path) {
@@ -21,10 +18,7 @@ impl super::Game {
 impl TestGame {
     /// Keep what a player chose on this machine in its folder, and take up what that holds: the bindings and
     /// the local settings.
-    #[cfg(any(
-        test,
-        all(feature = "play", any(target_os = "macos", target_os = "ios"))
-    ))]
+    #[cfg(any(test, all(thrum_play, any(target_os = "macos", target_os = "ios"))))]
     pub(crate) fn use_choices_in(&mut self, folder: &std::path::Path) -> crate::Result {
         self.use_bindings(KeptFile::at(folder.join("bindings.json")));
         self.use_settings(KeptFile::at(folder.join("settings.json")))
@@ -53,7 +47,7 @@ impl TestGame {
     /// that keep them.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn carry_choices(&mut self, from: &mut Self) {

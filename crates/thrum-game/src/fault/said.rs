@@ -18,12 +18,12 @@ use std::{
 #[cfg(any(
     test,
     all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )
 ))]
 use std::sync::Arc;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 use thrum_link::said::Quiet;
 use thrum_link::said::Said;
 
@@ -44,7 +44,7 @@ enum Ear {
     #[cfg(any(
         test,
         all(
-            feature = "ui",
+            thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )
     ))]
@@ -69,7 +69,7 @@ static COUNTS: Mutex<BTreeMap<Place, u32>> = Mutex::new(BTreeMap::new());
 static TOLD: AtomicBool = AtomicBool::new(false);
 /// A program that draws its game says the same things sixty times a second, and a test does not.
 static OFTEN: AtomicBool = AtomicBool::new(false);
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 static SHOWN: std::sync::OnceLock<(crate::dev::Instant, Mutex<Quiet>)> = std::sync::OnceLock::new();
 /// What waits for the tool that a page or a phone is linked to.
 #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
@@ -177,7 +177,7 @@ pub(crate) fn is_quiet() -> bool {
 #[cfg(any(
     test,
     all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )
 ))]
@@ -214,7 +214,7 @@ impl Lent {
 }
 
 /// The program draws its game many times a second, so a terminal hears each place once a second.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(crate) fn often() {
     OFTEN.store(true, Ordering::Relaxed);
 }
@@ -225,7 +225,7 @@ fn hear(ear: &Ear, said: impl FnOnce() -> Said) {
         #[cfg(any(
             test,
             all(
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             )
         ))]
@@ -247,7 +247,7 @@ fn tell(said: &Said) {
 }
 
 /// Mark what the game says, for the tool that reads this program's output from now on.
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 pub(crate) fn to_tool() {
     TOLD.store(true, Ordering::Relaxed);
 }
@@ -292,7 +292,7 @@ fn show(said: &Said) {
         crate::notice::say(&said.to_string());
         return;
     }
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     {
         let (since, quiet) = SHOWN.get_or_init(|| (crate::dev::Instant::now(), Mutex::default()));
         let mut quiet = quiet.lock().unwrap_or_else(PoisonError::into_inner);

@@ -718,6 +718,7 @@ impl Ragdoll {
 }
 
 impl Data for Ragdoll {
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::Ragdoll";
     const FORMER_SCHEMA: &'static str =
         "thrum::physics3d::Ragdoll(limbs, limp, asked, phase, seconds, scale, states)";

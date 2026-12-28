@@ -236,7 +236,7 @@ impl Grade {
 
     /// What the display makes of it.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn picture(&self) -> thrum_render::hook::GradePicture {

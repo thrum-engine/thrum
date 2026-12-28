@@ -375,7 +375,7 @@ fn continue_restores_the_host_checkpoint_in_the_starting_scene() {
 
 /// Sixteen names, the buttons and all fit beside each other in a window, a phone held either way and a small page.
 #[test]
-#[cfg(all(feature = "ui", target_os = "macos"))]
+#[cfg(all(thrum_ui, target_os = "macos"))]
 fn a_lobby_of_sixteen_says_all_of_it_on_every_screen() -> Result {
     let fair = || {
         let game = Game::new("Fair").max_entities(32);

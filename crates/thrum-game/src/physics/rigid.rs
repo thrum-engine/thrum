@@ -16,7 +16,7 @@ use thrum_core::{
 
 use super::Body2d;
 use crate::{
-    Collider2d, Collider3d, Component, Data, Entity, Error, Result,
+    Collider2d, Component, Data, Entity, Error, Result,
     data::Stored,
     entity::{Birth, Changes, family::Climb},
     prefab::{Prepared, staging::Staging},
@@ -164,7 +164,7 @@ impl Hooks {
 
     /// Whether a prefab has this body, in space, and leaves its shape to whoever spawns it.
     pub(crate) fn wants_shape(&self, prefab: &Prepared) -> bool {
-        self.collider_id == TypeId::of::<Collider3d>()
+        self.collider_id != TypeId::of::<Collider2d>()
             && prefab.field((self.body)()).is_some()
             && prefab.field((self.collider)()).is_none()
     }
@@ -227,7 +227,11 @@ pub(crate) fn bodies(columns: &[Column]) -> impl Iterator<Item = &'static Hooks>
 /// The bodies that take their shape from a component, in a game with these components.
 fn shaped_by<T: 'static>(columns: &[Column]) -> Option<&'static Hooks> {
     let collider = TypeId::of::<T>();
-    (collider == TypeId::of::<Collider2d>() || collider == TypeId::of::<Collider3d>())
+    #[cfg(not(thrum_flat))]
+    if collider == TypeId::of::<crate::Collider3d>() {
+        return bodies(columns).find(|hooks| hooks.collider_id == collider);
+    }
+    (collider == TypeId::of::<Collider2d>())
         .then(|| bodies(columns).find(|hooks| hooks.collider_id == collider))?
 }
 

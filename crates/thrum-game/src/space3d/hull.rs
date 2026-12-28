@@ -79,6 +79,7 @@ impl fmt::Debug for HullPart {
 }
 
 impl Data for HullPart {
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::__internal::space3d::HullPart";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[Vec3::SCHEMA_ID]);
     const FORMER_SCHEMA: &'static str = "thrum::space3d::HullPart(u64, Vec3)";

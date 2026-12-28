@@ -297,7 +297,7 @@ impl ShaderInputs {
     /// The values set for one shader.
     #[cfg_attr(
         not(all(
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )),
         expect(dead_code, reason = "only a playing host draws with the values")

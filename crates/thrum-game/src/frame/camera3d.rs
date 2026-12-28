@@ -3,9 +3,11 @@
 //! A camera settles once for every picture. It takes the point it follows from the world page the
 //! picture shows and its turn from the look input of the same picture, and lands on one `View`.
 //! `game/camera3d.rs` decides when.
+#[cfg(not(thrum_flat))]
+use crate::{Level3d, num};
 use glam::{EulerRot, Quat, Vec3 as Point};
 
-use crate::{Data, Entity, Level3d, Num, Seconds, Vec3, num, vec3};
+use crate::{Data, Entity, Num, Seconds, Vec3, vec3};
 
 mod chase;
 
@@ -238,7 +240,7 @@ impl View {
         (self.rotation * Point::X).to_array()
     }
 
-    #[cfg(any(feature = "play", test))]
+    #[cfg(any(thrum_play, test))]
     pub(crate) fn up(self) -> [f32; 3] {
         (self.rotation * Point::Y).to_array()
     }
@@ -316,6 +318,9 @@ pub(crate) struct Followed {
 pub(crate) struct Room<'t> {
     /// The height of the scene's level ground.
     pub(crate) ground: Option<f32>,
+    #[cfg(thrum_flat)]
+    marker: std::marker::PhantomData<&'t ()>,
+    #[cfg(not(thrum_flat))]
     pub(crate) level: Option<Level3d<'t>>,
 }
 
@@ -332,11 +337,19 @@ impl Room<'_> {
         } else {
             0.0
         };
+        #[cfg(not(thrum_flat))]
         let in_level = |level: Level3d<'_>| {
             let [from, to] = [from, to].map(|at| vec3(at.x, at.y, at.z));
             level.clear_way(from, to, num(radius)).float()
         };
-        self.level.map_or(1.0, in_level).min(over)
+        #[cfg(not(thrum_flat))]
+        {
+            self.level.map_or(1.0, in_level).min(over)
+        }
+        #[cfg(thrum_flat)]
+        {
+            over
+        }
     }
 
     /// How far along `way` from a pivot the eye can go and see a point, up to `reach`. It gives the

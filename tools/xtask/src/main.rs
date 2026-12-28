@@ -274,7 +274,9 @@ pub(crate) fn check_web() -> TaskResult {
     }
     // An exported 2D game leaves out what draws 3D scenes (crates/thrum-render/src/solid.rs).
     cargo(&[
-        "check",
+        "clippy",
+        "--lib",
+        "--no-default-features",
         "--locked",
         "--offline",
         "--config",
@@ -284,7 +286,10 @@ pub(crate) fn check_web() -> TaskResult {
         "--package",
         "thrum-game",
         "--features",
-        "thrum-game/play,thrum-game/ui,thrum-game/sound,thrum-game/multiplayer",
+        "multiplayer,interface,sound",
+        "--",
+        "-D",
+        "warnings",
     ])
 }
 

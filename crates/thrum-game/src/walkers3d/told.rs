@@ -46,6 +46,7 @@ impl<T> PartialEq for Aside<T> {
 }
 
 impl<T: Copy + Default + PartialEq + Send + Sync + 'static> Data for Aside<T> {
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::__internal::walkers3d::Aside";
     const FORMER_SCHEMA: &'static str = "thrum::walkers3d::Aside()";
     const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);

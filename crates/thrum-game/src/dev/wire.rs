@@ -74,35 +74,27 @@ pub(crate) enum Request {
     /// Have the person's pointer pick things until this subscription ends, and hear what it finds.
     WatchPointing,
     FrameCosts(CostsAsked),
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     ReloadContent,
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     ReloadShader {
         shaders: BTreeMap<String, String>,
     },
     /// Bring the running picture up to the engine's saved shader files.
-    #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     ReloadEngineShaders,
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     ReloadEffects {
         effects: BTreeMap<String, Value>,
     },
-    #[cfg(all(
-        feature = "play",
-        feature = "ui",
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
+    #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
     TraceInspect {
         tick: u64,
         #[serde(default)]
         input: Option<String>,
         viewport: [u32; 2],
     },
-    #[cfg(all(
-        feature = "play",
-        feature = "ui",
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
+    #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
     TraceRange {
         tick: u64,
         ticks: u64,
@@ -136,7 +128,7 @@ pub(crate) enum Request {
     },
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     TracePrepare {
@@ -150,7 +142,7 @@ pub(crate) enum Request {
     },
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     TraceCommit,
@@ -198,7 +190,7 @@ pub(crate) enum Request {
         worst: usize,
     },
     /// What a player would have heard in the last seconds, as a WAV file with the report in it.
-    #[cfg(all(feature = "sound", feature = "play"))]
+    #[cfg(all(feature = "sound", thrum_play))]
     Listen {
         #[serde(default)]
         seconds: Option<f64>,
@@ -210,7 +202,7 @@ pub(crate) enum Request {
         only: bool,
     },
     /// Hear one sound by itself from now on, until the next `listen`.
-    #[cfg(all(feature = "sound", feature = "play"))]
+    #[cfg(all(feature = "sound", thrum_play))]
     ListenTo {
         sound: String,
     },
@@ -309,7 +301,7 @@ const fn yes() -> bool {
 #[derive(Default, Deserialize)]
 #[cfg_attr(
     not(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )),
     expect(dead_code, reason = "only a game with a picture answers")
@@ -362,7 +354,7 @@ impl Layers {
 }
 
 /// A pixel an agent asked about, until the host has drawn the answer.
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 #[derive(Clone, Debug)]
 pub(crate) struct PixelAsk {
     pub(crate) id: u64,
@@ -423,7 +415,7 @@ pub(crate) struct EntityWatch {
     pub(crate) field: Vec<String>,
 }
 
-#[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 pub(crate) type EngineShaders =
     Option<Result<thrum_render::live_shaders::Reloaded, thrum_render::live_shaders::ReloadError>>;
 
@@ -458,58 +450,58 @@ pub(crate) struct Connection {
     /// What every picture shows over it.
     pub(crate) always_shows: Layers,
     /// Solo sessions without a display sample the screen on each game tick.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) offscreen_extent: Option<[u32; 2]>,
     /// Screen time of the last tick that was stepped with no display, or by the tool in a pause,
     /// and that no picture has shown yet.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) pending_screen_dt: f32,
     /// Ticks an off-screen 3D game has run since its last picture.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) unseen_ticks: u32,
     /// Pictures still to draw before one that builds up over frames is whole again.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) settling: u32,
     /// Whether the outstanding picture is to owe nothing to what was drawn before it.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) fresh: bool,
     /// Whether the outstanding picture's ticks are drawn one by one.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) walking: bool,
     /// The size of the last picture, in points of the output.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) viewport: Option<[f32; 2]>,
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) pixel: Option<PixelAsk>,
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) pointing: super::pointing::Pointing,
     /// The tick of the last picture that was sent.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) pictured: Option<u64>,
     /// Frame costs of pictured submissions, while an agent asks for them.
     pub(crate) costs: super::costs::Recorder,
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) pending_content: Option<u64>,
     /// The request to stand at another tick, and the tick.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) pending_go: Option<(u64, u64)>,
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) pending_shader: Option<(u64, BTreeMap<String, String>)>,
     /// The request that waits for the engine's shaders, and where a helper thread reports them.
-    #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     pub(crate) pending_engine_shaders: Option<(u64, std::sync::mpsc::Receiver<EngineShaders>)>,
     pub(crate) adapter: Option<Value>,
     /// What each part of a 3D game's look became on this device.
     pub(crate) look: Option<Value>,
     /// What a 3D picture has given up to hold the display's rate, and why.
     pub(crate) rate: Option<Value>,
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) cooked: Option<std::sync::Arc<std::sync::Mutex<thrum_asset_gpu::CookedStats>>>,
     pub(crate) pending_code_reload: Option<PendingCodeReload>,
     pub(crate) watches: BTreeMap<u64, EntityWatch>,
@@ -525,11 +517,11 @@ pub(crate) struct Connection {
 impl Connection {
     /// Take the size that the pictures have from now on, unless a window or a page has it.
     #[cfg_attr(
-        not(all(feature = "play", target_os = "macos")),
+        not(all(thrum_play, target_os = "macos")),
         expect(clippy::unused_self, reason = "only a Mac plays without a window")
     )]
     pub(crate) fn take_size(&mut self, size: [u32; 2]) -> bool {
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         if let Some(extent) = &mut self.offscreen_extent {
             *extent = size;
             return true;
@@ -539,7 +531,7 @@ impl Connection {
     }
 
     /// Whether the screen's time comes from ticks alone, because no display gives it any.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     #[cfg_attr(
         not(target_os = "macos"),
         expect(clippy::unused_self, reason = "a page always has a display")
@@ -552,7 +544,7 @@ impl Connection {
     }
 
     /// What the next picture shows over the game.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn shows(&self) -> Layers {
         let asked = self.picture.map_or_default(|_| self.picture_shows);
         Layers {
@@ -566,7 +558,7 @@ impl Connection {
         Ok(Self::new(Link::open(address.0)?))
     }
 
-    #[cfg(all(feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(thrum_play, target_arch = "wasm32"))]
     pub(crate) fn browser() -> Self {
         Self::new(Link::in_page())
     }
@@ -582,45 +574,45 @@ impl Connection {
             minds: BTreeSet::new(),
             picture_shows: Layers::default(),
             always_shows: Layers::default(),
-            #[cfg(all(feature = "play", target_os = "macos"))]
+            #[cfg(all(thrum_play, target_os = "macos"))]
             offscreen_extent: None,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             pending_screen_dt: 0.0,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             viewport: None,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             unseen_ticks: 0,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             settling: 0,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             fresh: false,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             walking: false,
-            #[cfg(all(feature = "play", target_os = "macos"))]
+            #[cfg(all(thrum_play, target_os = "macos"))]
             pixel: None,
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             pointing: super::pointing::Pointing::default(),
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             pictured: None,
             costs: super::costs::Recorder::default(),
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             pending_content: None,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             pending_go: None,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             pending_shader: None,
-            #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+            #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
             pending_engine_shaders: None,
             adapter: None,
             look: None,
             rate: None,
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             cooked: None,
             pending_code_reload: None,
             watches: BTreeMap::new(),
@@ -637,7 +629,7 @@ impl Connection {
     }
 
     /// Only the paused offscreen loop waits here. Returns whether there is something to receive.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) fn wait_for_input(&self, interval: std::time::Duration) -> std::io::Result<bool> {
         self.link.wait_for_input(interval)
     }
@@ -650,12 +642,12 @@ impl Connection {
         self.link.send(message);
     }
 
-    #[cfg(all(feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(thrum_play, target_arch = "wasm32"))]
     pub(crate) fn browser_receive(&mut self, input: &str) {
         self.link.push_input(input);
     }
 
-    #[cfg(all(feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(thrum_play, target_arch = "wasm32"))]
     pub(crate) fn browser_send(&mut self) -> String {
         self.send_said();
         self.link.take_output()
@@ -675,7 +667,7 @@ impl Connection {
     pub(crate) fn flush(&mut self) {
         #[cfg(target_os = "ios")]
         self.send_said();
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         if self.has_no_display() {
             return self.link.flush_all(std::time::Duration::from_secs(2));
         }
@@ -684,7 +676,7 @@ impl Connection {
 
     /// Whether the outstanding picture needs more than one frame more, so that the next one only
     /// builds it up.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) fn still_builds_up(&self) -> bool {
         let left = if self.walking {
             self.picture_steps
@@ -695,7 +687,7 @@ impl Connection {
     }
 
     /// Whether a request can be answered only after another frame.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) const fn waits_for_a_frame(&self) -> bool {
         self.picture.is_some()
             || self.hands.is_some()

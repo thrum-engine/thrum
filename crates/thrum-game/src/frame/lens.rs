@@ -5,12 +5,12 @@ use super::camera3d::finite;
 
 /// The text the display draws a lens with, which only a scene that has one brings along.
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) type Glass = thrum_render::synthetic::LensShader;
 #[cfg(not(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 )))]
 pub(crate) type Glass = ();
@@ -18,7 +18,7 @@ pub(crate) type Glass = ();
 /// The engine's own glass.
 pub(crate) const fn glass() -> Glass {
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     return Glass::engine();
@@ -243,7 +243,7 @@ impl Lens {
 
     /// Its parts as a picture is drawn with them, seen by a view with this bend.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn picture(&self, bend: f32, clock: f64) -> thrum_render::synthetic::LensPicture {
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     fn the_picture_and_the_ray_bend_alike() {

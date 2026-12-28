@@ -1,6 +1,6 @@
 pub(crate) mod kept;
 pub use kept::{Keep, Kept};
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(crate) mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod disk;
@@ -191,7 +191,7 @@ pub struct SaveHeader {
 const MAGIC: &[u8; 8] = b"THRUMSV1";
 pub(crate) const HEADER_BYTES: usize = 8 + 4 + 16 + 8;
 // Read by the native slot backend and the browser's; the cfg is the union of theirs.
-#[cfg(any(feature = "play", not(target_arch = "wasm32")))]
+#[cfg(any(thrum_play, not(target_arch = "wasm32")))]
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -456,7 +456,7 @@ pub(crate) enum Backend {
     Replay,
     #[cfg(not(target_arch = "wasm32"))]
     Native(std::path::PathBuf, disk::Disk),
-    #[cfg(all(feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(thrum_play, target_arch = "wasm32"))]
     Browser(browser::Browser),
 }
 
@@ -470,7 +470,7 @@ impl Backend {
         let _ = slot;
         match self {
             Self::Memory | Self::Replay => Ok(None),
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Self::Browser(browser) => browser.read(slot),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Native(folder, disk) => {
@@ -487,7 +487,7 @@ impl Backend {
         let _ = (slot, bytes);
         match self {
             Self::Memory | Self::Replay => {}
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Self::Browser(browser) => browser.enqueue(slot, Some(bytes.clone())),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Native(folder, disk) => disk.write(file_of(folder, slot), bytes.0.as_slice()),
@@ -500,7 +500,7 @@ impl Backend {
         let _ = (slot, why);
         match self {
             Self::Memory | Self::Replay => None,
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Self::Browser(browser) => Some(browser.keep_aside(slot, why)),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Native(folder, disk) => Some(
@@ -515,7 +515,7 @@ impl Backend {
     pub(crate) fn completed(&self) -> Vec<(String, std::result::Result<(), String>)> {
         match self {
             Self::Memory | Self::Replay => Vec::new(),
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Self::Browser(browser) => browser.completed(),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Native(_, disk) => disk

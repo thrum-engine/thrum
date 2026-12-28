@@ -9,7 +9,9 @@
 //! a game that saves its weather saves the air too, and [`Weather::join`] takes it back when that
 //! save is restored.
 
-use crate::{Angle, Data, Num, Seconds, Vec3, WaterAt, num, vec3};
+#[cfg(not(thrum_flat))]
+use crate::WaterAt;
+use crate::{Angle, Data, Num, Seconds, Vec3, num, vec3};
 
 mod cover;
 mod lightning;
@@ -162,7 +164,7 @@ impl Air {
 }
 
 /// The wind near the ground as a picture shows it.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Breeze {
     /// The mean wind along x and z, in metres a second.
@@ -172,7 +174,7 @@ pub(crate) struct Breeze {
 }
 
 /// Whole cycles of each gust along x and z in 1,024 m, and its share, as [`Air::gust`] has them.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(crate) fn gusts() -> [[f32; 3]; 3] {
     #[expect(clippy::cast_precision_loss, reason = "a few cycles")]
     GUSTS.map(|([x, z], share)| [x as f32, z as f32, share])
@@ -876,6 +878,7 @@ impl Weather {
     /// let cold = Weather::clear().temperature(-8).ice(0.5);
     /// assert!(cold.surface_ice_at(shallow) > cold.surface_ice_at(rapids));
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn surface_ice_at(&self, water: WaterAt) -> Num {
         if self.air.ice_cover <= Num::ZERO {
             return Num::ZERO;
@@ -976,7 +979,7 @@ impl Weather {
     }
 
     /// The wind of a picture `share` of the way from the last tick but one to the last.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn breeze(&self, share: f64) -> Breeze {
         let air = &self.air;
         let wind = self.wind_now();
@@ -1097,7 +1100,7 @@ pub(crate) struct Shown {
 #[cfg(any(
     feature = "sound",
     all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )
 ))]
@@ -1112,7 +1115,7 @@ impl crate::TestGame {
 }
 
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 impl crate::TestGame {

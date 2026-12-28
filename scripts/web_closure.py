@@ -7,7 +7,7 @@ import re
 import sys
 
 # Count named functions, including monomorphizations retaining a type from this crate.
-SPATIAL = {"thrum_sim3d", "thrum_dynamics3d", "thrum_land", "thrum_land_gpu", "thrum_nav",
+SPATIAL = {"thrum_asset_gpu", "thrum_sim3d", "thrum_dynamics3d", "thrum_land", "thrum_land_gpu", "thrum_nav",
            "thrum_nav_overlay", "thrum_npc", "thrum_animation", "thrum_deformables", "thrum_scenery"}
 LAKES = {"thrum_water", "thrum_water_model", "thrum_sea", "thrum_sea_model", "thrum_rain_model"}
 SKY = {"thrum_clouds"}

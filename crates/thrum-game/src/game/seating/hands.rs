@@ -179,7 +179,7 @@ impl TestGame {
 
     /// Take the pulses that everybody here was sent, each with the pad that is to shake.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn take_rumbles(&mut self) -> Vec<(PadId, RumblePulse)> {
@@ -194,7 +194,7 @@ impl TestGame {
     }
 
     /// Say whose the events are that a recording kept, which come as somebody's own.
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", thrum_ui))]
     pub(in crate::game) fn replay_hands_of(&mut self, place: usize) {
         while self.screen.input.friends.len() < place {
             let seat = self.screen.input.friends.len() + 1;
@@ -228,7 +228,7 @@ impl TestGame {
     /// Take over who sits where from the build this one replaces, where the world was kept.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn carry_seats(&mut self, from: &mut Self) {

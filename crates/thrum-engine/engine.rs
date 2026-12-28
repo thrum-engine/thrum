@@ -173,7 +173,9 @@ impl Fit {
     pub(crate) fn features(&self) -> String {
         let draws = ["apple-darwin", "apple-ios", "wasm32-unknown"];
         let mut features = vec!["multiplayer"];
-        if draws.iter().any(|system| self.target.contains(system)) {
+        if self.stage == Stage::ShippingFlat && self.for_a_page() {
+            features.extend(["interface", "sound"]);
+        } else if draws.iter().any(|system| self.target.contains(system)) {
             features.extend(["play", "ui", "sound", "pinned-metal"]);
             match self.stage {
                 Stage::Making | Stage::Shipping => features.extend(["weather", "water"]),

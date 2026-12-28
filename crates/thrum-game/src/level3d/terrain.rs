@@ -353,7 +353,7 @@ impl Terrain {
     }
 
     /// The material of the soil that lies wherever no other does.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn lowest(&self) -> Material {
         self.soils[0].made_of.material()
     }

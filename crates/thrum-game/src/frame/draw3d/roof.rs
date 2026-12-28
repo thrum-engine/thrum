@@ -2,6 +2,7 @@
 //! cellar is not lit by the noon outside, and the ground below a skid mark.
 use glam::Vec3 as Point;
 
+#[cfg(not(thrum_flat))]
 use crate::{Level3d, Vec3, vec3};
 
 /// How far a roof can be and still keep the sky out, in metres.
@@ -22,12 +23,14 @@ const RAYS: u32 = 20;
 /// How far over or under a wheel its mark still finds the ground, in metres.
 const NEAR: f32 = 0.5;
 
+#[cfg(not(thrum_flat))]
 fn place(at: Point) -> Vec3 {
     let [x, y, z] = at.to_array();
     vec3(x, y, z)
 }
 
 /// The ground right over or under a place, and the way out of it.
+#[cfg(not(thrum_flat))]
 pub(super) fn ground(level: Level3d<'_>, at: Point) -> Option<(Point, Point)> {
     if !at.is_finite() {
         return None;
@@ -41,11 +44,13 @@ pub(super) fn ground(level: Level3d<'_>, at: Point) -> Option<(Point, Point)> {
 }
 
 /// Asks a picture's level for the sky over a place.
+#[cfg(not(thrum_flat))]
 pub(crate) struct Roofs<'a> {
     level: Level3d<'a>,
     left: std::cell::Cell<u32>,
 }
 
+#[cfg(not(thrum_flat))]
 impl<'a> Roofs<'a> {
     pub(crate) fn new(level: Level3d<'a>) -> Self {
         Self {
@@ -88,6 +93,7 @@ impl Default for Sky {
 
 impl Sky {
     /// Ask again if it has moved, and go there within a moment, so that nothing blinks at a door.
+    #[cfg(not(thrum_flat))]
     pub(crate) fn follow(&mut self, at: [f32; 3], dt: f32, roofs: Option<&Roofs<'_>>) {
         let (Some(roofs), at) = (roofs, Point::from_array(at)) else {
             return;

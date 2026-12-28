@@ -47,7 +47,7 @@ impl Interface {
 
     /// Take over which controls a layout of the picture has inside it.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn laid_out(&mut self, inside: impl Fn(u64) -> bool) {

@@ -607,7 +607,7 @@ fn host_setting_burst_respects_action_limit_and_guest_screen_panel_ignores_share
 
     // 1. Guest in-game panel drag on a shared setting must not fail the frame or change world state,
     // while dev-link / TestScreen edits still refuse.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     {
         table
             .peer(guest)

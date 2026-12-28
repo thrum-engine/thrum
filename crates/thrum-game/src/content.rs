@@ -497,7 +497,7 @@ impl Catalog {
         &self.match_records
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn reference_name(&self, kind: TypeId, key: u128) -> Option<&str> {
         self.types
             .iter()
@@ -576,7 +576,7 @@ impl Catalog {
     ) -> Result<Arc<Self>> {
         let mut result = Self::default();
         for source in sources {
-            #[cfg(all(target_os = "macos", feature = "play", feature = "dev"))]
+            #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
             let embedded = source.trace_records.as_deref().or(embedded);
             (source.load)(&source.folder, embedded, &mut result)?;
         }
@@ -691,7 +691,7 @@ pub(crate) fn missing(kind: &str, name: &str, nearest: Option<&str>) -> String {
 pub(crate) struct Source {
     pub(crate) water: bool,
     folder: PathBuf,
-    #[cfg(all(target_os = "macos", feature = "play", feature = "dev"))]
+    #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
     trace_records: Option<Arc<BTreeMap<String, String>>>,
     load: fn(&Path, Option<&BTreeMap<String, String>>, &mut Catalog) -> Result,
     id: TypeId,
@@ -710,7 +710,7 @@ impl Source {
         };
         Self {
             folder,
-            #[cfg(all(target_os = "macos", feature = "play", feature = "dev"))]
+            #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
             trace_records: None,
             load: load::<T>,
             water: T::declares_water(&mut Vec::new()),
@@ -723,7 +723,7 @@ impl Source {
 
     /// Only SDK-managed records are in the live edition. Keep the normal
     /// filesystem lookup for a game that supplies its own directory.
-    #[cfg(all(target_os = "macos", feature = "play", feature = "dev"))]
+    #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
     pub(crate) fn trace_from(&mut self, root: &Path, records: &Arc<BTreeMap<String, String>>) {
         let folder = self.folder.strip_prefix(root).unwrap_or(&self.folder);
         if folder.starts_with("assets/content")

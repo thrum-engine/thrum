@@ -1,8 +1,10 @@
 //! The feet of figures as they come down, for a frame function to sound and to mark.
+#[cfg(not(thrum_flat))]
+use crate::SoilAsset;
 use std::sync::Arc;
 
 use crate::{
-    Entity, Layer, Num, SoilAsset, Vec3,
+    Entity, Layer, Num, Vec3,
     frame::{EventCursor, FrameArgument, FrameContext, Need, NeedKind},
 };
 
@@ -110,6 +112,7 @@ pub struct Underfoot {
     /// use thrum::prelude::*;
     /// fn crunches(step: &thrum::Footstep) -> bool { step.under.soil == Some(SoilAsset::GRAVEL) }
     /// ```
+    #[cfg(not(thrum_flat))]
     pub soil: Option<SoilAsset>,
 }
 

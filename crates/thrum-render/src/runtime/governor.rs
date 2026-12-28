@@ -184,6 +184,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if let Some(contribution) = &mut self.contribution {
             contribution.stage_reprepare(provider.as_mut());
         }
+        #[cfg(not(thrum_flat))]
         if provider != self.scene.sun_path && self.prepared.three_d().is_some() {
             // Adding/removing a field changes both the lighting shader and its
             // layout. Re-admit the scene with exactly the active bindings.
@@ -199,11 +200,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             }
         }
         self.restore_contribution()
-    }
-
-    #[cfg(thrum_flat)]
-    fn prepare_receiver(&self) -> Result<PendingReceiver, FrameError> {
-        Err(FrameError::InvalidState(super::preparation::FLAT))
     }
 
     #[cfg(not(thrum_flat))]

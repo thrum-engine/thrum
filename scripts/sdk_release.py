@@ -412,6 +412,8 @@ class Release:
         kind = name.removeprefix(f"thrum-{self.version}-").removesuffix(".tar.zst")
         target, stage = re.fullmatch(r"(.+?)-(dev|ship(?:-flat|-indoor|-weather|-water)?)", kind).groups()
         features = ["multiplayer", "play", "ui", "sound", "pinned-metal"]
+        if stage == "ship-flat":
+            features = ["multiplayer", "interface", "sound"]
         if stage in ("dev", "ship", "ship-weather"):
             features.append("weather")
         if stage in ("dev", "ship", "ship-water"):

@@ -115,7 +115,7 @@ struct SdkPresentation {
 /// What the shell gives the game, and what the game's screen says to it.
 struct SdkInput {
     events: SharedInput,
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     reader: super::hosted::interface::reader::Reader,
 }
 
@@ -143,7 +143,7 @@ impl MobileGame for SdkMobile {
             .ok_or_else(|| GameError::Rejected("iOS game was already prepared".into()))?;
         let input = SdkInput {
             events: hosted.input(),
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             reader: hosted.reader.clone(),
         };
         let host = Box::pin(hosted.prepare_ios(gpu)).await?;
@@ -161,7 +161,7 @@ impl MobileGame for SdkMobile {
         })
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn output(host: &mut MobileHost<Self>, output: OutputMetrics) {
         host.continuous_source_mut().set_interface_output(output);
     }
@@ -235,23 +235,23 @@ impl MobileGame for SdkMobile {
         None
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn wants_input(_input: &Self::Input) -> bool {
         true
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn event(input: &mut Self::Input, event: thrum_ui::Event<KeyCode>, _now: Duration) {
         let mut events = input.events.lock().expect("iOS interface input");
         events.push(DeviceEvent::Interface(event));
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn spoken(input: &mut Self::Input) -> Option<thrum_ui::Spoken> {
         input.reader.take()
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn reader_listens(input: &mut Self::Input, listens: bool) {
         input.reader.want(listens);
     }
@@ -268,7 +268,7 @@ fn apply_scripted_touches(
     if std::fs::remove_file(path).is_err() {
         return;
     }
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     {
         use thrum_ui::{Contact, Event};
         for line in data.lines() {
@@ -331,7 +331,7 @@ fn apply_scripted_touches(
             host.world_mut().push_event(DeviceEvent::Interface(event));
         }
     }
-    #[cfg(not(feature = "ui"))]
+    #[cfg(not(thrum_ui))]
     let _ = (host, scene);
 }
 

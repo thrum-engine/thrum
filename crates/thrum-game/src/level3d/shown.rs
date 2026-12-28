@@ -34,7 +34,7 @@ impl Held {
 
     /// Every shape that the level shows, solid or not. A model from a file is none of them: what fills
     /// the box around it is not known.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn shapes(&self) -> impl Iterator<Item = super::Placed> {
         use crate::frame::model::Solid::Asset;
         self.drawn().filter_map(|(_, drawn)| match drawn {

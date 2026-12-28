@@ -587,7 +587,7 @@ impl Dressing {
     /// The picture's colour for a sprite whose world colour is `own`: the picture's
     /// tint where it set one, its opacity multiplied by the picture's alpha.
     #[cfg_attr(
-        not(feature = "play"),
+        not(thrum_play),
         expect(dead_code, reason = "the play host draws the shown tint")
     )]
     pub(crate) fn shown_tint(&self, own: Color) -> Option<Color> {
@@ -621,7 +621,7 @@ pub(crate) struct Drawn {
     #[cfg_attr(
         not(all(
             feature = "dev",
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )),
         expect(dead_code, reason = "only a tool beside a drawn game asks")
@@ -632,7 +632,7 @@ pub(crate) struct Drawn {
 impl Drawn {
     /// The tint with the drawn alpha folded into its opacity.
     #[cfg_attr(
-        not(feature = "play"),
+        not(thrum_play),
         expect(dead_code, reason = "the play host draws the shown tint")
     )]
     pub(crate) fn shown_tint(&self) -> Color {
@@ -658,7 +658,7 @@ pub(crate) struct Burst {
 }
 
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 impl Burst {

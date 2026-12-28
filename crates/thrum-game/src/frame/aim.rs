@@ -126,7 +126,7 @@ impl Aims {
     /// Carry on from where another build of the same maps was looking.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(crate) fn carry_on(&mut self, from: &Self) {

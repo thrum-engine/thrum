@@ -54,7 +54,7 @@ pub fn layer_names(_: TokenStream) -> TokenStream {
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it. An enum of plain
 /// names is also a `Choice` a player can make, whose words `#[label("..")]` on a name replaces.
-#[proc_macro_derive(Data, attributes(data, label, thrum_schema))]
+#[proc_macro_derive(Data, attributes(data, label, thrum_schema, thrum_spatial))]
 pub fn data(input: TokenStream) -> TokenStream {
     derive_data(input, None)
 }
@@ -62,7 +62,7 @@ pub fn data(input: TokenStream) -> TokenStream {
 /// Declare data attached to an entity.
 ///
 /// It brings `Clone`, `Copy`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Component, attributes(thrum_schema))]
+#[proc_macro_derive(Component, attributes(thrum_schema, thrum_spatial))]
 pub fn component(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Component"))
 }
@@ -70,7 +70,7 @@ pub fn component(input: TokenStream) -> TokenStream {
 /// Declare data shared across rules.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Resource, attributes(thrum_schema))]
+#[proc_macro_derive(Resource, attributes(thrum_schema, thrum_spatial))]
 pub fn resource(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Resource"))
 }
@@ -89,7 +89,7 @@ pub fn save(input: TokenStream) -> TokenStream {
 /// Declare data sent to later rules of a tick.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Event, attributes(thrum_schema))]
+#[proc_macro_derive(Event, attributes(thrum_schema, thrum_spatial))]
 pub fn event(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Event"))
 }
@@ -97,7 +97,7 @@ pub fn event(input: TokenStream) -> TokenStream {
 /// Declare a message sent once by a screen.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Command, attributes(thrum_schema))]
+#[proc_macro_derive(Command, attributes(thrum_schema, thrum_spatial))]
 pub fn command(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Command"))
 }
@@ -105,7 +105,7 @@ pub fn command(input: TokenStream) -> TokenStream {
 /// Declare the data a scene is entered with.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Scene, attributes(thrum_schema))]
+#[proc_macro_derive(Scene, attributes(thrum_schema, thrum_spatial))]
 pub fn scene(input: TokenStream) -> TokenStream {
     derive_data(input, Some("SceneType"))
 }
@@ -114,7 +114,7 @@ pub fn scene(input: TokenStream) -> TokenStream {
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
 /// Every variant without fields is a phase of any scene that starts in one of them.
-#[proc_macro_derive(Phase, attributes(thrum_schema))]
+#[proc_macro_derive(Phase, attributes(thrum_schema, thrum_spatial))]
 pub fn phase(input: TokenStream) -> TokenStream {
     derive_data(input, Some("PhaseType"))
 }
@@ -760,6 +760,38 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
     expand_data_with(input, marker, None)
 }
 
+fn marker_impl(
+    input: &DeriveInput,
+    generics: &syn::Generics,
+    marker: Option<&str>,
+    variants: &[(Tokens, &Fields)],
+) -> Option<Tokens> {
+    let name = &input.ident;
+    marker.map(|marker| {
+        let mut generics = generics.clone();
+        let mut writable = None;
+        if marker == "Component" {
+            for parameter in generics.type_params_mut() {
+                parameter.bounds.push(syn::parse_quote!(::core::marker::Copy));
+            }
+            let (parameters, args, requirements) = generics.split_for_impl();
+            writable = Some(quote! {
+                impl #parameters ::core::marker::Copy for #name #args #requirements {}
+                impl #parameters ::thrum::__derive::WritableComponent for #name #args #requirements {}
+                impl #parameters ::thrum::__derive::FrameComponent for #name #args #requirements {}
+            });
+        }
+        let (implementation_generics, use_generics, requirements) = generics.split_for_impl();
+        let known = match marker {
+            "SceneType" => scene_authored(input),
+            "PhaseType" => Some(plain_phases(variants)),
+            _ => None,
+        };
+        let marker = format_ident!("{marker}");
+        quote!(impl #implementation_generics ::thrum::#marker for #name #use_generics #requirements { #known } #writable)
+    })
+}
+
 fn expand_data_with(
     input: &DeriveInput,
     marker: Option<&str>,
@@ -856,38 +888,7 @@ fn expand_data_with(
         parameter.bounds.push(syn::parse_quote!(::thrum::Data));
     }
     let (implementation_generics, use_generics, requirements) = generics.split_for_impl();
-    let copy = (marker == Some("Component")).then(|| {
-        let mut generics = generics.clone();
-        for parameter in generics.type_params_mut() {
-            parameter
-                .bounds
-                .push(syn::parse_quote!(::core::marker::Copy));
-        }
-        let (parameters, args, requirements) = generics.split_for_impl();
-        quote!(impl #parameters ::core::marker::Copy for #name #args #requirements {})
-    });
-    let marker = marker.map(|marker| {
-        let mut generics = generics.clone();
-        let mut writable = None;
-        if marker == "Component" {
-            for parameter in generics.type_params_mut() {
-                parameter.bounds.push(syn::parse_quote!(::core::marker::Copy));
-            }
-            let (parameters, args, requirements) = generics.split_for_impl();
-            writable = Some(quote! {
-                impl #parameters ::thrum::__derive::WritableComponent for #name #args #requirements {}
-                impl #parameters ::thrum::__derive::FrameComponent for #name #args #requirements {}
-            });
-        }
-        let (implementation_generics, use_generics, requirements) = generics.split_for_impl();
-        let known = match marker {
-            "SceneType" => scene_authored(input),
-            "PhaseType" => Some(plain_phases(&variants)),
-            _ => None,
-        };
-        let marker = format_ident!("{marker}");
-        quote!(impl #implementation_generics ::thrum::#marker for #name #use_generics #requirements { #known } #writable)
-    });
+    let marker = marker_impl(input, &generics, marker, &variants);
     let update = variants.iter().map(|(path, fields)| {
         let values = bindings(fields);
         let pattern = construct(
@@ -924,10 +925,14 @@ fn expand_data_with(
     let shape = format!("{name}{}", saved_shape(input)?);
     let saved_types = saved_types(input);
     let (schema, former) = schema_names(input, &shape, &declaration)?;
+    let spatial = input
+        .attrs
+        .iter()
+        .any(|a| a.path().is_ident("thrum_spatial"));
     Ok(quote! {
         #implementation
-        #copy
         impl #implementation_generics ::thrum::Data for #name #use_generics #requirements {
+            const SPATIAL: bool = #spatial #(|| <#field_types as ::thrum::Data>::SPATIAL)*;
             const SCHEMA: &'static str = #schema;
             const FORMER_SCHEMA: &'static str = #former;
             const FORMER_SCHEMA_ID: u128 = ::thrum::__derive::schema_id(

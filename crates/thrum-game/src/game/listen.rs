@@ -45,7 +45,7 @@ impl TestGame {
                 "this game has no cooked sounds or music. Put recordings in assets/sounds and run `thrum check --cook` in the game's folder",
             ));
         }
-        #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
         if let Some(store) = assets.store {
             let products = crate::sound::output::store::Loader::ahead(store);
             return self.listen_to(Box::new(products), &assets.sounds, &assets.tracks);
@@ -110,7 +110,7 @@ impl TestGame {
         if self.listening {
             let tick = crate::Num::ratio(1, u64::from(self.authority.program.rate()));
             // Only a tool steps a game that a tool holds.
-            #[cfg(all(feature = "dev", feature = "play"))]
+            #[cfg(all(feature = "dev", thrum_play))]
             {
                 self.screen.speaker.get_mut().stepped = self.screen.tool_hold.is_some();
             }
@@ -145,7 +145,7 @@ impl TestGame {
     }
 
     /// The answer to `thrum mcp`'s `listen`: the file that holds the sound and the report.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn dev_listen(
         &mut self,
         seconds: Option<f64>,
@@ -180,7 +180,7 @@ impl TestGame {
     }
 
     /// Hear one sound by itself from now on, or all of them again.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn hear_only(&mut self, sound: Option<&str>) -> Result {
         let output = self.screen.speaker.get_mut().output.as_mut();
         let heard = output.map_or(Ok(()), |output| output.only(sound));
@@ -188,7 +188,7 @@ impl TestGame {
     }
 
     /// The answer to `thrum mcp`'s `listen_to`, which its `listen` with `only` sends before the ticks.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn dev_listen_to(&mut self, sound: &str) -> Result<serde_json::Value> {
         // What the last tick played is not of the ticks that come.
         self.finish_unseen_tick()?;

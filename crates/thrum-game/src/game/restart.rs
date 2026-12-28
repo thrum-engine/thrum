@@ -66,7 +66,10 @@ impl EntryCounts {
             piece: state.level.identity_count(),
             scene: state.scene_entry,
             stays: state.roster.identity_counts(),
+            #[cfg(not(thrum_flat))]
             piece3d: state.level3d.recipe.identity_count(),
+            #[cfg(thrum_flat)]
+            piece3d: 0,
         }
     }
 
@@ -115,6 +118,7 @@ impl EntryCounts {
         state.scene_entry = self.scene.saturating_sub(1);
         state.next_entity = self.entity;
         Arc::make_mut(&mut state.level).restore_identity_count(self.piece);
+        #[cfg(not(thrum_flat))]
         Arc::make_mut(&mut state.level3d.recipe).restore_identity_count(self.piece3d);
         state.roster = crate::player::Roster::restarting(self.stays);
     }

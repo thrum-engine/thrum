@@ -28,6 +28,7 @@ pub(crate) trait Value: Send + Sync {
     fn read_field(&self, field: &[String]) -> Result<crate::dev::FieldValue>;
     #[cfg(feature = "dev")]
     fn edit_field(&mut self, field: &[String], value: &crate::dev::FieldValue) -> Result;
+    fn spatial(&self) -> bool;
     fn schema(&self) -> u128;
     /// The identity a recording gives the value, which outlives an edited comment.
     fn saved(&self) -> u128;
@@ -51,7 +52,9 @@ pub(crate) trait Value: Send + Sync {
     fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128));
     fn equals(&self, other: &dyn Value) -> bool;
     fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool);
+    #[cfg(not(thrum_flat))]
     fn level3d_changed(&mut self, before: &crate::Level3d<'_>, after: &crate::Level3d<'_>);
+    #[cfg(not(thrum_flat))]
     fn hand_over(&self, level: &crate::Level3d<'_>) -> Vec<Vec<u8>>;
 }
 
@@ -77,6 +80,9 @@ impl<T: Data> Value for T {
     #[cfg(feature = "dev")]
     fn edit_field(&mut self, field: &[String], value: &crate::dev::FieldValue) -> Result {
         self.dev_edit(field, value)
+    }
+    fn spatial(&self) -> bool {
+        T::SPATIAL
     }
     fn schema(&self) -> u128 {
         T::SCHEMA_ID
@@ -136,9 +142,11 @@ impl<T: Data> Value for T {
     fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool) {
         Data::update_players(self, players, new_tick);
     }
+    #[cfg(not(thrum_flat))]
     fn level3d_changed(&mut self, before: &crate::Level3d<'_>, after: &crate::Level3d<'_>) {
         Data::level3d_changed(self, before, after);
     }
+    #[cfg(not(thrum_flat))]
     fn hand_over(&self, level: &crate::Level3d<'_>) -> Vec<Vec<u8>> {
         Data::hand_over(self, level)
     }
@@ -270,6 +278,7 @@ impl Resources {
     }
 
     /// Tell the resources that follow the 3D level what a rule has done to it.
+    #[cfg(not(thrum_flat))]
     pub(crate) fn level3d_changed(
         &mut self,
         before: &crate::Level3d<'_>,
@@ -281,6 +290,7 @@ impl Resources {
     }
 
     /// What a reload of the code hands over besides the world.
+    #[cfg(not(thrum_flat))]
     pub(crate) fn hand_over(&self, level: &crate::Level3d<'_>) -> Vec<Vec<u8>> {
         let active = self.active();
         active
@@ -646,7 +656,7 @@ impl PauseRequest {
     #[cfg_attr(
         not(all(
             feature = "dev",
-            feature = "ui",
+            thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )),
         expect(dead_code, reason = "only input traces name requests")
@@ -743,6 +753,7 @@ pub(crate) struct State {
     pub(crate) level_built: crate::level::Derived,
     /// The scene's rules read colliders in space or edit a 3D level.
     pub(crate) space3d: bool,
+    #[cfg(not(thrum_flat))]
     pub(crate) level3d: crate::level3d::Held,
     pub(crate) scene_entered: u64,
     // The scene entry count scopes offer identities and presentation state.
@@ -787,6 +798,7 @@ impl Clone for State {
         self.level.clone_from(&source.level);
         self.level_built.clone_from(&source.level_built);
         self.space3d = source.space3d;
+        #[cfg(not(thrum_flat))]
         self.level3d.clone_from(&source.level3d);
         self.scene_entered = source.scene_entered;
         self.scene_entry = source.scene_entry;
@@ -1048,6 +1060,7 @@ impl StateEncode for State {
         if self.level.used() {
             self.level.encode(&mut DataWriter::new(digest));
         }
+        #[cfg(not(thrum_flat))]
         if self.level3d.recipe.used() {
             self.level3d.recipe.encode(&mut DataWriter::new(digest));
         }
@@ -1101,9 +1114,11 @@ pub(crate) struct Candidate {
     pub(crate) attempt: u64,
     pub(crate) state: State,
     pub(crate) space: Mutex<crate::space::SpaceRows>,
+    #[cfg(not(thrum_flat))]
     pub(crate) space3d: Mutex<crate::space3d::SpaceRows>,
     pub(crate) path_writes: Arc<crate::space::path::Writes>,
     pub(crate) level_cache: crate::level::Cache,
+    #[cfg(not(thrum_flat))]
     pub(crate) level3d_cache: crate::level3d::Cache,
     pub(crate) content: Arc<crate::content::Catalog>,
     pub(crate) tiles: Arc<crate::Tileset>,
@@ -1205,6 +1220,7 @@ impl Candidate {
 
     pub(crate) fn end_motion(&mut self) {
         self.space.get_mut().expect("motion scratch").end_motion();
+        #[cfg(not(thrum_flat))]
         self.space3d.get_mut().expect("motion scratch").end_motion();
     }
 
@@ -1217,6 +1233,7 @@ impl Candidate {
     /// Forget the built levels of ticks the game can no longer go back to.
     pub(crate) fn discard_levels_before(&mut self, oldest: u64) {
         self.level_cache.discard_before(oldest);
+        #[cfg(not(thrum_flat))]
         self.level3d_cache.discard_before(oldest);
     }
 
@@ -1435,6 +1452,7 @@ impl TickGame for Authority {
                 );
             }
         }
+        #[cfg(not(thrum_flat))]
         if candidate.state.space3d && !candidate.spawned_entities.is_empty() {
             let mut space = candidate.space3d.lock().expect("space births");
             for &entity in &candidate.spawned_entities {
@@ -1488,13 +1506,16 @@ impl TickGame for Authority {
         self.state.clone_from(&candidate.state);
         self.state.tree_before = (!Arc::ptr_eq(&before, &self.state.tree)).then_some(before);
         let mut space = candidate.space.lock().expect("motion scratch");
+        #[cfg(not(thrum_flat))]
         let mut space3d = candidate.space3d.lock().expect("motion scratch");
         if self.state.presentation {
             self.state.cuts.clear();
             space.cuts(&mut self.state.cuts);
+            #[cfg(not(thrum_flat))]
             space3d.cuts(&mut self.state.cuts);
         }
         space.end_motion();
+        #[cfg(not(thrum_flat))]
         space3d.end_motion();
     }
 }

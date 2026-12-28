@@ -75,7 +75,7 @@ pub enum TextSize {
 
 impl TextSize {
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has a size")
     )]
     pub(crate) const fn times(self) -> f32 {

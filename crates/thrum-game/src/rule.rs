@@ -10,6 +10,7 @@ pub(crate) mod access;
 pub(crate) mod looked;
 pub(crate) mod params;
 pub(crate) mod query;
+#[cfg(not(thrum_flat))]
 pub(crate) mod workers;
 
 use access::{Loans, Signature};

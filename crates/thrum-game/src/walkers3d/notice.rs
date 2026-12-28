@@ -157,7 +157,7 @@ impl Watcher {
     }
 
     /// What he sees of the scene at the height of his eyes, as corners round from where he is.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn cone(
         &self,
         senses: &Senses3d,
@@ -232,7 +232,7 @@ pub(super) fn clear(level: &Level3d<'_>, senses: Option<&Senses3d>, from: Vec3, 
 }
 
 /// How much of a look gets as far as what hides in the level.
-#[cfg(all(feature = "dev", feature = "play"))]
+#[cfg(all(feature = "dev", thrum_play))]
 fn nearest(level: &Level3d<'_>, senses: &Senses3d, from: Vec3, way: Vec3) -> Num {
     let named = senses.walls;
     let filter = named.map_or_else(Filter::default, |walls| ground::filter(&walls));

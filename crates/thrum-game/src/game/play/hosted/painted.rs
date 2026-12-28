@@ -25,11 +25,16 @@ impl Source {
             .set_viewport(viewport_pts, insets_pts);
         game.sync_touch_bindings();
         let draft = game.screen.interface.borrow();
+        #[cfg(not(thrum_flat))]
         let cover = self.assets.loading.as_ref();
+        #[cfg(not(thrum_flat))]
         let cover = cover.and_then(|loading| loading.borrow_mut().cover(&game.name));
+        #[cfg(not(thrum_flat))]
         let groups = cover
             .as_ref()
             .map_or(&draft.draft[..], std::slice::from_ref);
+        #[cfg(thrum_flat)]
+        let groups = &draft.draft[..];
         let modal = groups.iter().any(|group| group.place.exclusive());
         let touch = (!modal)
             .then(|| game.screen.input.touch.overlay())

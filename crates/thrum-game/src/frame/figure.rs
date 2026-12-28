@@ -10,6 +10,7 @@ use crate::{
 mod acts;
 mod steps;
 
+#[cfg(not(thrum_flat))]
 pub(crate) use acts::Seen;
 pub(crate) use acts::{Act, Does};
 pub use acts::{LookTarget, Socket, Stance};

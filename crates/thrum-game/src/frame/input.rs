@@ -68,7 +68,7 @@ macro_rules! keys {
                 match self { $(Self::$name => stringify!($name),)+ }
             }
 
-            #[cfg(all(feature = "play", target_os = "macos"))]
+            #[cfg(all(thrum_play, target_os = "macos"))]
             pub(crate) fn names() -> impl Iterator<Item = &'static str> {
                 [$(stringify!($name)),+].into_iter()
             }
@@ -254,13 +254,13 @@ impl ScreenReads {
     }
 
     /// Whether a local action read this key.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(crate) fn key(&self, name: &str) -> bool {
         Key::named(name).is_some_and(|key| self.keys.get() & 1 << key as usize != 0)
     }
 
     /// Whether a local action read one of these pad buttons, a bit for each.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(crate) fn buttons(&self, pressed: u16) -> bool {
         self.buttons.get() & pressed != 0
     }
@@ -432,7 +432,7 @@ impl ScreenInput {
     /// Go on looking where the last build's player looked. Their devices say nothing until touched.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(crate) fn carry_looks(&mut self, from: &Self) {

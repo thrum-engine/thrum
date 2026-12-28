@@ -124,6 +124,7 @@ pub(super) type Bodies<'t, 'a, 'b, 'c, 'd> = Query<
 /// ```
 #[doc(hidden)]
 #[derive(crate::Resource, Copy, Default)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Hung", "doors3d::leaf")]
 pub struct Hung;
 

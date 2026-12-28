@@ -16,7 +16,7 @@ use thrum_link::pulse;
 use super::{At, Kind, words};
 use crate::{Entity, made};
 
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(super) mod page;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;

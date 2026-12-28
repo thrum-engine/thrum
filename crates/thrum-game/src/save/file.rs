@@ -20,7 +20,7 @@ enum Place {
     Nowhere,
     #[cfg(not(target_arch = "wasm32"))]
     Native(std::path::PathBuf, Disk),
-    #[cfg(all(feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(thrum_play, target_arch = "wasm32"))]
     Browser(crate::Slot, super::browser::Browser),
 }
 
@@ -46,7 +46,7 @@ impl KeptFile {
         }
     }
 
-    #[cfg(all(feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(thrum_play, target_arch = "wasm32"))]
     pub(crate) fn browser(slot: crate::Slot, browser: super::browser::Browser) -> Self {
         Self {
             place: Place::Browser(slot, browser),
@@ -64,7 +64,7 @@ impl KeptFile {
             Place::Native(path, disk) => disk
                 .read(path, LIMIT)
                 .map_err(|why| Error::invalid(path.display().to_string(), why.to_string())),
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Place::Browser(slot, browser) => {
                 browser.read(*slot).map(|bytes| bytes.map(|bytes| bytes.0))
             }
@@ -82,7 +82,7 @@ impl KeptFile {
                     disk.wait();
                 }
             }
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Place::Browser(slot, browser) => {
                 browser.enqueue(*slot, Some(super::SlotBytes(bytes)));
             }
@@ -98,7 +98,7 @@ impl KeptFile {
                 .keep_aside(path, super::Aside::Unreadable)
                 .display()
                 .to_string(),
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Place::Browser(slot, browser) => browser.keep_aside(*slot, super::Aside::Unreadable),
         }
     }

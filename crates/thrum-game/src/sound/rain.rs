@@ -4,10 +4,16 @@
 //! falls on the ground, on roofs, on leaves and on water is then heard as four loops, each as loud as
 //! its share of those places, from their side and as dull as the walls make it.
 
+#[cfg(not(thrum_flat))]
+use crate::Level3d;
 use std::collections::BTreeMap;
 
-use super::{EntityVoice, SoundAsset, acoustics::Place};
-use crate::{Entity, Level3d, Weather, num, vec3};
+use super::EntityVoice;
+#[cfg(not(thrum_flat))]
+use super::{SoundAsset, acoustics::Place};
+use crate::Entity;
+#[cfg(not(thrum_flat))]
+use crate::{Weather, num, vec3};
 
 #[cfg(feature = "sound")]
 pub(super) mod drops;
@@ -140,6 +146,7 @@ fn place(index: usize) -> ([f32; 2], f32) {
     ([0.0; 2], 0.0)
 }
 
+#[cfg(not(thrum_flat))]
 fn landing(level: Level3d<'_>, around: Place<'_>, [x, z]: [f32; 2]) -> Option<Landing> {
     let ear = around.ear.at;
     let [x, z] = [ear[0] + x, ear[2] + z];
@@ -155,6 +162,7 @@ fn landing(level: Level3d<'_>, around: Place<'_>, [x, z]: [f32; 2]) -> Option<La
 
 impl Rain {
     /// Hear the rain of this weather in one picture. `held` says that the game is paused.
+    #[cfg(not(thrum_flat))]
     pub(super) fn hear(
         &mut self,
         around: Place<'_>,

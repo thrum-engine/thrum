@@ -1,5 +1,7 @@
 //! What surrounds a 3D scene: the Sun and the air, and the ground.
-use crate::{Color, SolidLayer, Terrain};
+#[cfg(not(thrum_flat))]
+use crate::Terrain;
+use crate::{Color, SolidLayer};
 
 use super::model::Material;
 
@@ -101,7 +103,7 @@ const NIGHTFALL: f32 = -10.0;
 
 impl Sky {
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) const fn cloud_height(self) -> Option<f32> {
@@ -285,6 +287,7 @@ pub struct Ground {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroundShape {
     Flat(Material),
+    #[cfg(not(thrum_flat))]
     Land(Terrain),
 }
 
@@ -320,6 +323,7 @@ impl Ground {
         Self {
             shape: match self.shape {
                 GroundShape::Flat(_) => GroundShape::Flat(material),
+                #[cfg(not(thrum_flat))]
                 GroundShape::Land(land) => GroundShape::Land(land.material(material)),
             },
             layer: self.layer,
@@ -342,8 +346,10 @@ impl Ground {
     }
 
     /// The hills it is made of, or none for level ground.
+    #[cfg(not(thrum_flat))]
     pub(crate) const fn land(&self) -> Option<&Terrain> {
         match &self.shape {
+            #[cfg(not(thrum_flat))]
             GroundShape::Land(land) => Some(land),
             GroundShape::Flat(_) => None,
         }
@@ -353,22 +359,27 @@ impl Ground {
     pub(crate) fn colour(&self) -> Color {
         match &self.shape {
             GroundShape::Flat(material) => material.color,
+            #[cfg(not(thrum_flat))]
             GroundShape::Land(land) => land.colour(),
         }
     }
 
     /// What level ground is made of, or none for hills.
+    #[cfg(not(thrum_flat))]
     pub(crate) const fn level(&self) -> Option<Material> {
         match self.shape {
             GroundShape::Flat(material) => Some(material),
+            #[cfg(not(thrum_flat))]
             GroundShape::Land(_) => None,
         }
     }
 }
 
+#[cfg(not(thrum_flat))]
 impl From<Terrain> for Ground {
     fn from(land: Terrain) -> Self {
         Self {
+            #[cfg(not(thrum_flat))]
             shape: GroundShape::Land(land),
             layer: None,
             made: crate::made::Made::default(),

@@ -305,7 +305,7 @@ impl PartialEq for Maps {
 
 impl Maps {
     /// Whether the game itself puts an action on this source, such as `Key::F2`.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn binds(&self, source: &str) -> bool {
         self.maps.iter().any(|(_, values)| {
             let actions = values.actions();
@@ -319,7 +319,7 @@ impl Maps {
 
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn trace_bindings(
@@ -665,7 +665,7 @@ impl Maps {
 trait MapValues: Send + Sync {
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     fn bindings(&self, screen: &ScreenInput, visit: &mut dyn FnMut(&str, &str));
@@ -741,7 +741,7 @@ impl<A> Values<A> {
 impl<A: Actions> MapValues for Values<A> {
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     fn bindings(&self, screen: &ScreenInput, visit: &mut dyn FnMut(&str, &str)) {

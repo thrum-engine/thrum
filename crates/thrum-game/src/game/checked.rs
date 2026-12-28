@@ -68,8 +68,12 @@ impl Game {
         let game = &self.description;
         let scenes = game.scenes.iter().filter_map(|scene| scene.as_ref().ok());
         let scenes = scenes.collect::<Vec<_>>();
+        #[cfg(not(thrum_flat))]
         let files = scenes.iter().flat_map(|(_, scene)| &scene.files);
+        #[cfg(not(thrum_flat))]
         let mut notes: Vec<_> = files.flat_map(|file| file.unread()).collect();
+        #[cfg(thrum_flat)]
+        let mut notes = Vec::new();
         notes.extend(crate::scene::check::unread::notes(
             &scenes,
             &crate::scene::check::unread::Kept {
@@ -137,7 +141,7 @@ impl Game {
     /// ```
     #[doc(hidden)]
     pub fn __require_rules_pass(&self) -> Result {
-        #[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+        #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
         if let Some(raw) = super::play::web::dev_string("thrumRulesPass") {
             let pass =
                 serde_json::from_str(&raw).map_err(|_| missing_pass(&self.description.name))?;
@@ -154,7 +158,7 @@ impl Game {
 
     #[cfg(feature = "dev")]
     #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "play")),
+        all(target_arch = "wasm32", not(thrum_play)),
         expect(dead_code, reason = "a page without a picture checks no candidate")
     )]
     pub(crate) fn verify_dev_rules(&self, pass: &serde_json::Value) -> Result {
@@ -228,7 +232,7 @@ impl Game {
     }
 
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn start_authored(self, text: &str) -> Result<super::TestGame> {

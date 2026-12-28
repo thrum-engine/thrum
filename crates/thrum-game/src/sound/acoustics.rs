@@ -1,10 +1,14 @@
 //! What the level of a 3D scene does to its sounds.
 
+#[cfg(not(thrum_flat))]
+use crate::{Level3d, doors3d::Doorway, vec3};
 use std::collections::BTreeMap;
 
-use crate::{Entity, Layers, Level3d, Num, doors3d::Doorway, vec3};
+use crate::{Entity, Layers, Num};
 
-use super::{EntityVoice, RainOn, SoundAsset, place::Ear};
+#[cfg(not(thrum_flat))]
+use super::EntityVoice;
+use super::{RainOn, SoundAsset, place::Ear};
 
 /// How the place of a 3D scene changes what is heard in it: `scene.acoustics` says it, and a
 /// frame function changes it with `Screen<Acoustics>`.
@@ -246,6 +250,7 @@ impl Acoustics {
     }
 
     /// Whether the level stands between an ear and a place.
+    #[cfg(not(thrum_flat))]
     fn blocks(&self, level: Level3d<'_>, ear: Ear, place: [f32; 3]) -> bool {
         let distance = ear.distance(place);
         if distance <= f64::from(CLOSE) {
@@ -321,14 +326,19 @@ pub(super) struct Walls {
 #[derive(Clone, Copy)]
 pub(crate) struct Place<'a> {
     pub(crate) ear: Ear,
+    #[cfg(thrum_flat)]
+    pub(crate) level: Option<&'a Acoustics>,
     /// The level and acoustics of a 3D scene.
+    #[cfg(not(thrum_flat))]
     pub(crate) level: Option<(Level3d<'a>, &'a Acoustics)>,
     /// The doorways whose leaves are not open, and how much each muffles.
+    #[cfg(not(thrum_flat))]
     pub(crate) doors: &'a [(Doorway, f32)],
 }
 
 impl Place<'_> {
     /// How much of a sound is taken on its way to the ear: all by the level, and some by a door.
+    #[cfg(not(thrum_flat))]
     pub(super) fn muffles(&self, place: [f32; 3]) -> f32 {
         let Some((level, acoustics)) = self.level else {
             return 0.0;
@@ -376,6 +386,7 @@ impl Walls {
     }
 
     /// The muffle of a sound that starts now. Past the picture's lines a sound starts clear.
+    #[cfg(not(thrum_flat))]
     pub(super) fn play(&mut self, around: Place<'_>, place: [f32; 3]) -> f32 {
         if around.level.is_none() || self.plays == LINES {
             return 0.0;
@@ -386,6 +397,7 @@ impl Walls {
 
     /// Give each loop its muffle. The loops not yet judged and those judged longest ago have
     /// this picture's lines, and a loop keeps what `Shown<Sound>` said for it.
+    #[cfg(not(thrum_flat))]
     pub(super) fn loops(
         &mut self,
         around: Place<'_>,

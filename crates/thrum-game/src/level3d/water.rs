@@ -104,7 +104,7 @@ pub struct Water {
     pub(super) kind: Kind,
 }
 
-#[cfg(all(feature = "dev", feature = "play"))]
+#[cfg(all(feature = "dev", thrum_play))]
 impl Water {
     pub(super) const fn called(&self) -> &'static str {
         match self.kind {

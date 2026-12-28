@@ -115,6 +115,7 @@ impl ControllerRules {
             .get_mut()
             .expect("prediction paths")
             .cuts(&mut candidate.state.cuts);
+        #[cfg(not(thrum_flat))]
         candidate
             .space3d
             .get_mut()

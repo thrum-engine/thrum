@@ -37,7 +37,7 @@ pub(crate) struct Ribbon {
     #[cfg_attr(
         not(all(
             feature = "dev",
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )),
         expect(dead_code, reason = "only a tool beside a drawn game asks")

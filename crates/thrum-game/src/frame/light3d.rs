@@ -389,6 +389,7 @@ pub(crate) struct LightScene3d<'a> {
     pub(crate) limit: usize,
     pub(crate) models: &'a super::model::ModelDressings,
     /// The level, whose file may have lamps.
+    #[cfg(not(thrum_flat))]
     pub(crate) level: &'a crate::level3d::Recipe,
     /// Where this picture shows an entity's model, or `None` for one that is disabled or has no
     /// place.
@@ -471,9 +472,11 @@ impl ScreenLights3d {
             }
         }
         // A lamp of a level file is nobody's, and burns as the file has it.
+        #[cfg(not(thrum_flat))]
         let level = scene.level.lamps().filter_map(|(light, pose)| {
             LightLook3d::drawn(light, pose.position.f32(), pose.rotation.forward().f32())
         });
+        #[cfg(not(thrum_flat))]
         self.lights.extend(level);
         // A lamp that is out takes no place from one that is lit.
         self.lights.sort_by_key(|light| light.lumens <= 0.0);

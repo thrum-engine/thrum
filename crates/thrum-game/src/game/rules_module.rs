@@ -20,7 +20,7 @@ pub struct RulesModule {
     pub(super) water: Option<bool>,
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) entry: Option<fn() -> super::Game>,
@@ -61,7 +61,7 @@ impl RulesModule {
             water: None,
             #[cfg(all(
                 feature = "dev",
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_arch = "wasm32")
             ))]
             entry: None,
@@ -96,7 +96,7 @@ impl RulesModule {
             water: None,
             #[cfg(all(
                 feature = "dev",
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_arch = "wasm32")
             ))]
             entry: None,
@@ -120,7 +120,7 @@ impl RulesModule {
     ) -> Self {
         #[cfg(all(
             feature = "dev",
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_arch = "wasm32")
         ))]
         {
@@ -128,7 +128,7 @@ impl RulesModule {
         }
         #[cfg(not(all(
             feature = "dev",
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_arch = "wasm32")
         )))]
         let _ = entry;

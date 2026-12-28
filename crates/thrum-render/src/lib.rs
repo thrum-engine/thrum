@@ -11,7 +11,13 @@
 //! or a cooked-content readiness claim.
 
 // What only 3D scenes reach is left out of a 2D game's export, and is no fault here.
-#![cfg_attr(thrum_flat, allow(dead_code, unused_imports, unused_variables))]
+#![cfg_attr(
+    thrum_flat,
+    expect(
+        dead_code,
+        reason = "a canvas has no consumers of 3D preparation policy"
+    )
+)]
 
 pub mod abi;
 mod apple_tile;

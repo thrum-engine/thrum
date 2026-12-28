@@ -40,7 +40,7 @@ use file::FromFile;
 pub(crate) use file::{Known, Plan, Standing, bring_in, stands};
 pub use file::{LevelAsset, LevelCamera, LevelFile};
 pub(crate) use flooded::Flooded;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(crate) use grass::Grown;
 pub use plants::Plants;
 pub(crate) use plants::Wood;
@@ -346,7 +346,7 @@ impl Recipe {
     }
 
     /// The line that loaded the terrain that lies in place of the scene's ground.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn terrain(&self) -> Option<Made> {
         let mut pieces = self.pieces.iter().rev();
         pieces.find_map(|piece| matches!(piece.solid, Solid::Terrain(..)).then_some(piece.made))
@@ -366,7 +366,7 @@ impl Recipe {
     }
 
     /// The line that added a piece, and what the piece is.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn piece(&self, id: u64) -> Option<(Made, Option<Drawn<'_>>)> {
         let piece = self.pieces.iter().find(|piece| piece.id.0 == id)?;
         let drawn = match &piece.solid {
@@ -382,7 +382,7 @@ impl Recipe {
     }
 
     /// What each plant of a planting looks like.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn planted(&self, id: u64) -> Option<&Model> {
         let piece = self.pieces.iter().find(|piece| piece.id.0 == id)?;
         match &piece.solid {
@@ -392,7 +392,7 @@ impl Recipe {
     }
 
     /// The lake or the river at a place of its surface, and the line that poured it.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn water_at(&self, place: [f64; 2]) -> Option<(LevelPiece, &'static str, Made)> {
         let waters = self.pieces.iter().filter_map(|piece| match &piece.solid {
             Solid::Water(water) => Some((water.away(place), piece, water.called())),
@@ -536,7 +536,7 @@ pub(crate) struct Built {
     woods: Vec<(usize, Arc<Wood>)>,
     /// Which building of any level this is, for what is worked out from it on the screen's side. A piece
     /// can have the name of one that a jump back in time took away.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     serial: u64,
 }
 
@@ -560,7 +560,7 @@ impl Built {
         let mut out = Self {
             floor,
             flooded,
-            #[cfg(all(feature = "dev", feature = "play"))]
+            #[cfg(all(feature = "dev", thrum_play))]
             serial: {
                 use std::sync::atomic::{AtomicU64, Ordering};
                 static BUILT: AtomicU64 = AtomicU64::new(1);
@@ -925,6 +925,7 @@ impl Cache {
 
 /// A closed, axis-aligned box in space.
 #[derive(Data, Copy, Default)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Bounds3d", "level3d")]
 /// ```
 /// use thrum::prelude::*;
@@ -1385,7 +1386,7 @@ impl<'t> Level3d<'t> {
     }
 
     /// Another number for every building of a level.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) const fn serial(&self) -> u64 {
         self.built.serial
     }

@@ -4,6 +4,8 @@
 //! A [`Model`] is a component that rules copy, and such a shape has points without number. So the program
 //! keeps each different shape once, for as long as it runs, and a model holds the place. What a world
 //! writes of it is the shape itself.
+#[cfg(not(thrum_flat))]
+use crate::Collider3d;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex, OnceLock, PoisonError},
@@ -11,7 +13,7 @@ use std::{
 
 use super::{Model, Solid};
 use crate::{
-    Angle, Collider3d, Data, Num, Rot3, Vec2, Vec3,
+    Angle, Data, Num, Rot3, Vec2, Vec3,
     data::{DataReader, DataWriter, InvalidData, schema_hash},
     num, vec2, vec3,
 };
@@ -326,6 +328,7 @@ impl Shape {
     }
 
     /// Solids that a mover meets, about the middle of its box: eight at most.
+    #[cfg(not(thrum_flat))]
     fn colliders(&self, by: Vec3) -> Vec<Collider3d> {
         let (asked, size) = (&self.asked, self.size());
         let stretch = |at: Vec3| vec3(at.x * by.x, at.y * by.y, at.z * by.z);
@@ -428,6 +431,7 @@ impl Shape {
     }
 
     /// Boxes one over another, as many as it takes to follow how wide it is.
+    #[cfg(not(thrum_flat))]
     fn slabs(&self, cuboid: &dyn Fn(Vec3, Vec3) -> Collider3d) -> Vec<Collider3d> {
         const SLABS: i32 = 6;
         let half = self.size() / 2;
@@ -477,6 +481,7 @@ impl Shape {
 /// What stairs of this size are climbed on: each step as a box. For more steps than a collider has parts it is a
 /// ramp over their edges, with boxes under it, from the first step to the last tread. Nobody walks up a ramp as
 /// steep as a ladder, so such stairs are eight higher steps.
+#[cfg(not(thrum_flat))]
 fn climbed(steps: i32, size: Vec3) -> Vec<Collider3d> {
     const PARTS: i32 = 8;
     let half = size / 2;
@@ -953,6 +958,7 @@ impl Model {
     }
 
     /// The collider of a made shape about its middle.
+    #[cfg(not(thrum_flat))]
     pub(super) fn made_collider(&self, made: Made) -> Collider3d {
         let parts = made.0.colliders(self.drawn_out(made));
         Collider3d::compound(&parts)

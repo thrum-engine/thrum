@@ -27,7 +27,7 @@ use crate::{
 mod pause;
 mod player;
 pub use pause::PauseMenu;
-#[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
 pub(crate) use player::Pace;
 pub(crate) use player::PictureOptions;
 pub use player::{Accessibility, Holding, TextSize};

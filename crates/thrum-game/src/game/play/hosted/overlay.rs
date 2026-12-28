@@ -193,7 +193,7 @@ impl Overlay {
     }
 
     /// What the interface paints of it.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(super) fn painted(&self) -> std::sync::MutexGuard<'_, solid::Shown> {
         self.solid.lock().unwrap_or_else(PoisonError::into_inner)
     }

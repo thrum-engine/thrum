@@ -793,12 +793,18 @@ impl Changes {
         rule: &str,
         state: &crate::runtime::State,
     ) -> Result {
+        #[cfg(thrum_flat)]
+        let _ = state;
         let mut unknown: Vec<&'static str> = Vec::new();
+        #[cfg(not(thrum_flat))]
         let [mut walks, mut hangs] = [false; 2];
         let mut check = |column: Column| {
-            hangs |= column.type_id == TypeId::of::<crate::Door3d>();
-            walks |= column.type_id == TypeId::of::<crate::Walker3d>()
-                || column.type_id == TypeId::of::<crate::Senses3d>();
+            #[cfg(not(thrum_flat))]
+            {
+                hangs |= column.type_id == TypeId::of::<crate::Door3d>();
+                walks |= column.type_id == TypeId::of::<crate::Walker3d>()
+                    || column.type_id == TypeId::of::<crate::Senses3d>();
+            }
             if !columns.iter().any(|known| known.key == column.key) {
                 unknown.push(column.name);
             }
@@ -814,6 +820,7 @@ impl Changes {
             let known = |column: Column| columns.iter().any(|known| known.key == column.key);
             self.sets.retain(|(_, change)| known(change.column()));
         }
+        #[cfg(not(thrum_flat))]
         if walks
             && state
                 .resource::<crate::walkers3d::WalkersGround3d>()
@@ -821,6 +828,7 @@ impl Changes {
         {
             return Err(crate::walkers3d::unstepped(rule));
         }
+        #[cfg(not(thrum_flat))]
         if hangs && state.resource::<crate::doors3d::Hung>().is_none() {
             return Err(crate::doors3d::unstepped(rule));
         }

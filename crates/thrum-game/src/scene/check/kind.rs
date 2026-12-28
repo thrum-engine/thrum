@@ -112,6 +112,7 @@ fn settings(scene: &Definition, deep: bool) -> Result {
 fn steps(scene: &Definition) -> Result {
     let kinds = [
         (TypeId::of::<crate::Physics2d>(), "physics2d", "physics"),
+        #[cfg(not(thrum_flat))]
         (TypeId::of::<crate::Physics3d>(), "physics3d", "physics3d"),
     ];
     for (kind, call, module) in kinds {

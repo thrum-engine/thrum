@@ -1,5 +1,5 @@
 /// A game that counts its ticks. Only the Mac's shell writes a recording to a file as it plays.
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 mod laps {
     use crate::{RulesModule, prelude::*};
 
@@ -29,7 +29,7 @@ mod laps {
     }
 }
 
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 #[test]
 fn a_recording_cut_off_in_its_last_line_opens_up_to_the_line_before() {
     use super::Recording;
@@ -86,7 +86,7 @@ fn a_recording_cut_off_in_its_last_line_opens_up_to_the_line_before() {
     }
 }
 
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 #[test]
 fn a_recording_that_cannot_be_written_ends_and_play_goes_on() {
     use super::Recording;

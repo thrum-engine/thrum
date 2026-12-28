@@ -61,6 +61,10 @@ TOOL = MATCH | {"thrum-app-web", "thrum-cli", "thrum-cook", "thrum-hearing", "th
                 "thrum-playtest", "thrum-review", "thrum-test-support"}
 INDOOR = MATCH | {"thrum-app", "thrum-asset-gpu", "thrum-audio", "thrum-hearing",
                   "thrum-land-gpu", "thrum-nav-overlay", "thrum-render", "thrum-ui"}
+FLAT = INDOOR - set("""
+    thrum-animation thrum-asset-gpu thrum-deformables thrum-dynamics3d thrum-land thrum-land-gpu
+    thrum-nav thrum-nav-overlay thrum-npc thrum-scenery thrum-sim3d
+""".split())
 FLAT_SHELL = {"thrum-app", "thrum-asset", "thrum-controls", "thrum-core",
               "thrum-render", "thrum-shader-check", "thrum-ui"}
 WEATHER = {"thrum-cloud-model", "thrum-clouds"}
@@ -74,6 +78,7 @@ FEATURE_TREES = (
     ("cli", "thrum-cli", None, TOOL),
     ("headless", "thrum-game", "", HEADLESS),
     ("multiplayer", "thrum-game", "multiplayer", MATCH),
+    ("flat", "thrum-game", "multiplayer,interface,sound", FLAT),
     ("flat-shell", "thrum-app", "interface,gamepad,browser-capture,pinned-metal", FLAT_SHELL),
     ("indoor", "thrum-game", "play,ui,sound,multiplayer", INDOOR),
     ("weather", "thrum-game", "play,ui,sound,multiplayer,weather", INDOOR | WEATHER),

@@ -285,6 +285,7 @@ fn events(scenes: &[&(SceneNames, Definition)], used: &Used, notes: &mut Vec<Str
             TypeId::of::<crate::Physics2d>(),
             "physics",
         ),
+        #[cfg(not(thrum_flat))]
         (
             TypeId::of::<crate::Contact3d>(),
             TypeId::of::<crate::Physics3d>(),

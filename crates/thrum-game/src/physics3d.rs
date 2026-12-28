@@ -30,10 +30,10 @@ use thrum_dynamics3d::{
     Riding, Settings, ShapePart, StepError, StepStats, Turn, Vector3, limbs::limb_owner,
 };
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(crate) use self::cars::Rolling;
 pub use self::cars::{Axle, Car, Wheel};
-#[cfg(all(feature = "dev", feature = "play"))]
+#[cfg(all(feature = "dev", thrum_play))]
 pub(crate) use self::joints::name as joint_name;
 pub use self::joints::{Ball3d, Broke3d, Hinge3d, Joints, Slide3d, Tether3d, Weld3d};
 pub(crate) use self::ragdoll::{Lies, Shown};
@@ -569,6 +569,7 @@ impl Data for Body3d {
         Some(&HOOKS)
     }
 
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::Body3d";
     const FORMER_SCHEMA: &'static str =
         "thrum::physics3d::Body3d(thrum-dynamics3d state, shape, density, mass, acceleration, on)";
@@ -646,6 +647,7 @@ impl crate::data::FrameComponent for Body3d {}
 /// let _ = Game::new("Field").scene(field).test().unwrap();
 /// ```
 #[derive(crate::Resource, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Physics3d", "physics3d")]
 pub struct Physics3d {
     gravity: Vec3,
@@ -777,7 +779,7 @@ pub struct PhysicsContacts3d {
     presses: Vec<thrum_dynamics3d::Press>,
 }
 
-#[cfg(all(feature = "dev", feature = "play"))]
+#[cfg(all(feature = "dev", thrum_play))]
 impl PhysicsContacts3d {
     pub(crate) fn joints(&self) -> &[thrum_dynamics3d::JointEntry] {
         &self.joints
@@ -803,6 +805,7 @@ impl Data for PhysicsContacts3d {
         Some(Self::default())
     }
 
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::PhysicsContacts3d";
     const FORMER_SCHEMA: &'static str =
         "thrum::physics3d::PhysicsContacts3d(thrum-dynamics3d contacts)";
@@ -885,6 +888,7 @@ impl crate::Resource for PhysicsContacts3d {}
 /// }
 /// ```
 #[derive(crate::Event, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Contact3d", "physics3d")]
 pub struct Contact3d {
     /// What happened.

@@ -5,7 +5,7 @@ use crate::{Error, Result, Seconds, seconds};
 
 pub(super) mod ahead;
 mod closing;
-#[cfg(any(feature = "play", test))]
+#[cfg(any(thrum_play, test))]
 pub(super) mod courier;
 mod drive;
 mod harness;
@@ -13,7 +13,7 @@ pub(super) mod identity;
 #[cfg(any(
     target_os = "macos",
     target_os = "linux",
-    all(feature = "play", any(target_arch = "wasm32", target_os = "ios"))
+    all(thrum_play, any(target_arch = "wasm32", target_os = "ios"))
 ))]
 pub(super) mod live;
 pub(crate) mod lobby;
@@ -341,7 +341,7 @@ impl super::TestGame {
     #[cfg(any(
         target_os = "macos",
         target_os = "linux",
-        all(feature = "play", any(target_arch = "wasm32", target_os = "ios"))
+        all(thrum_play, any(target_arch = "wasm32", target_os = "ios"))
     ))]
     pub(super) fn match_witness(&self) -> Option<serde_json::Value> {
         self.match_screen?;
@@ -585,7 +585,7 @@ impl super::TestGame {
                     // An input that cannot be recorded cannot refuse a tick already committed by
                     // the world or leave the peers waiting for its set.
                     self.recording = None;
-                    #[cfg(all(feature = "play", target_os = "macos"))]
+                    #[cfg(all(thrum_play, target_os = "macos"))]
                     self.recorded_file.take();
                     self.restart_warning = Some(error.to_string());
                 }
@@ -614,7 +614,7 @@ pub(super) mod tests {
     mod saves;
     pub(super) mod seats;
     // platform-only tests: only the Mac hosts from a window
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     mod together;
     use crate::prelude::*;
 

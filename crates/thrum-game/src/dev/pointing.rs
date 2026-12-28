@@ -43,7 +43,7 @@ pub(crate) struct Question {
 #[derive(Clone, Debug)]
 #[cfg_attr(
     all(
-        not(feature = "ui"),
+        not(thrum_ui),
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ),
     expect(dead_code, reason = "the UI alone paints the label beside the pointer")

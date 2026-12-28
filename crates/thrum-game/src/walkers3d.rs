@@ -55,6 +55,7 @@ const SHORT: Num = num(1.0);
 /// assert_eq!(Goal3d::from(vec3(1, 0, 2)), Goal3d::Place(vec3(1, 0, 2)));
 /// ```
 #[derive(crate::Data, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Goal3d", "walkers3d")]
 pub enum Goal3d {
     /// A place on the ground, or near it.
@@ -113,6 +114,7 @@ impl From<Noticed3d> for Goal3d {
 /// fn stuck(walker: &Walker3d) -> bool { matches!(walker.going(), Going::Waiting | Going::NoWay) }
 /// ```
 #[derive(crate::Data, Copy, Default, Eq)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Going", "walkers3d")]
 #[non_exhaustive]
 pub enum Going {
@@ -202,6 +204,7 @@ pub enum Going {
 /// # }
 /// ```
 #[derive(crate::Component)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Walker3d", "walkers3d")]
 #[expect(
     clippy::struct_excessive_bools,
@@ -496,7 +499,7 @@ impl Walker3d {
     }
 
     /// The corners of the way it has in mind, for a picture.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn way(
         &self,
         ground: &WalkersGround3d,
@@ -537,6 +540,7 @@ impl Walker3d {
 /// scene.walkers3d(Walkers3d::default().in_full(800));
 /// ```
 #[derive(crate::Resource, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Walkers3d", "walkers3d")]
 pub struct Walkers3d {
     full: u32,

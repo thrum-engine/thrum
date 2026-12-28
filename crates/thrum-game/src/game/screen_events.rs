@@ -154,7 +154,7 @@ impl TestGame {
         if self.recording.is_some() {
             let time = f64::from(self.screen.seconds);
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             let time = if self.hosted {
@@ -180,7 +180,7 @@ impl TestGame {
     /// Paint already holds the display lock. The only possible event
     /// between the sampled draw and its paint is the frame's queued effects.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn observe_layout(&mut self, measured: Layout) {
@@ -207,7 +207,7 @@ impl TestGame {
 }
 
 #[cfg(all(
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 impl ScreenEvent {

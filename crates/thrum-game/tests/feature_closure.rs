@@ -79,7 +79,8 @@ fn packages(tree: &str) -> std::collections::BTreeSet<&str> {
 #[test]
 fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
     // A page that draws sends its pictures to the tools as PNG. A Mac's game films itself, so it holds
-    // these without the tools. Every game holds the PNG format itself, which a painted map is in.
+    // these without the tools. Development can inspect 3D assets, so compare
+    // headless pages with and without tools at the same spatial capability.
     let drawing_page = [
         "byteorder-lite",
         "image",
@@ -106,7 +107,13 @@ fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
         ] {
             let mut args = vec!["--target", target];
             args.extend_from_slice(mode);
-            let plain = closure(&args);
+            let plain = if target == "wasm32-unknown-unknown" && !mode.is_empty() {
+                let mut spatial = args.clone();
+                spatial.extend(["--features", "spatial"]);
+                closure(&spatial)
+            } else {
+                closure(&args)
+            };
             args.extend(["--features", "dev"]);
             let dev = closure(&args);
             println!("{args:?}\nwithout dev:\n{plain}\nwith dev:\n{dev}");
@@ -169,13 +176,25 @@ fn a_game_without_default_features_has_no_pad_dependency() {
         // Every first picture, including an offscreen trial, can read cooked products.
         for reader in [
             "thrum-asset",
-            "thrum-animation",
-            "thrum-deformables",
             "thrum-audio-format",
             "thrum-schema",
             "thrum-shader-check",
         ] {
             assert!(packages.contains(reader), "{target}: {headless}");
+        }
+        // The shipping 2D browser package can only open sprite products.
+        // Native tools and headless match hosts must also open cooked rigs.
+        for spatial in [
+            "thrum-animation",
+            "thrum-deformables",
+            "thrum-sim3d",
+            "thrum-land",
+        ] {
+            assert_eq!(
+                packages.contains(spatial),
+                target != "wasm32-unknown-unknown",
+                "{target} {spatial}: {headless}"
+            );
         }
         assert_eq!(
             packages.contains("memmap2"),

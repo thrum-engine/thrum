@@ -6,51 +6,65 @@ use std::{
 };
 
 use thrum_app::{Edits, Game, GameError, Gpu, InlineWorld, PointerEvent, Prepared};
-use thrum_asset_gpu::CookedSource;
 use thrum_controls::Controls;
 use thrum_core::{
     ClockConfig, ClockState, TickClock,
     sim::{PublicationPage, WorldAdvance, WorldPublication},
 };
+use thrum_render::products::CookedSource;
+#[cfg(not(thrum_flat))]
 use thrum_render::{
     abi::MaterialRecord,
+    solid::Solid,
+    synthetic::{PictureRows, SyntheticPointLight},
+};
+use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
-    solid::Solid,
     sprite::{
         SpriteAppearanceChange, SpriteFrame, SpriteLight, SpritePicture, SpritePose, SpriteRow,
         SpriteSink, SpriteView,
     },
-    synthetic::{FrameLighting, PictureRows, SyntheticPointLight},
+    synthetic::FrameLighting,
 };
 
 use super::{
     super::assets::Assets,
-    hosted_assets::{AssetReader, sprite_pose},
+    hosted_assets::{AssetReader, rejected, sprite_pose},
 };
 
 use crate::{
     Camera2d, Color, Entity, Key, Player, Shape2d, Sprite, TestGame, Transform2d, data::Stored,
 };
 
+#[cfg(not(thrum_flat))]
 mod cloud_sea;
+#[cfg(not(thrum_flat))]
 pub(in crate::game) mod drawn3d;
 mod faults;
 mod flat;
 mod keys;
+#[cfg(not(thrum_flat))]
 mod lands;
+#[cfg(not(thrum_flat))]
 mod level_models;
+#[cfg(not(thrum_flat))]
 pub(super) mod loading;
+#[cfg(not(thrum_flat))]
 mod look;
+#[cfg(not(thrum_flat))]
 mod made;
+#[cfg(not(thrum_flat))]
 mod meshes;
 #[cfg(feature = "dev")]
 mod overlay;
 // Only tools ask for it, and Cargo cannot tie a dependency to two features at once.
 #[cfg(not(feature = "dev"))]
+#[cfg(not(thrum_flat))]
 use thrum_nav_overlay as _;
+#[cfg(not(thrum_flat))]
 mod outdoors;
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 mod painted;
 #[cfg(feature = "dev")]
 pub(in crate::game) mod pick;
@@ -58,12 +72,16 @@ mod picture;
 #[cfg(all(feature = "dev", target_os = "macos"))]
 mod pixel;
 mod prepare;
+#[cfg(not(thrum_flat))]
 pub(in crate::game) mod props;
 pub(super) mod scene_state;
 mod sent;
+#[cfg(not(thrum_flat))]
 pub(super) mod shades;
 mod shapes;
+#[cfg(not(thrum_flat))]
 mod solids;
+#[cfg(not(thrum_flat))]
 mod surfaces;
 #[cfg(feature = "dev")]
 mod tools;
@@ -71,9 +89,10 @@ mod tools;
 mod unseen;
 #[cfg(target_os = "macos")]
 mod watched;
+#[cfg(not(thrum_flat))]
 mod wheels;
 use flat::{camera_view, picture_lights, push_drawn_sprites, rectangle, scene_lighting};
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 use keys::key_code;
 use keys::{key, mouse_key};
 use scene_state::SceneState;
@@ -98,7 +117,7 @@ mod late;
 use late::step;
 #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
 mod frame_costs;
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 pub(in crate::game) mod interface;
 #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
 mod moments;
@@ -113,7 +132,7 @@ pub(super) mod shaders;
 mod tools_keys;
 use extraction::Retained;
 
-#[cfg(all(feature = "ui", target_os = "macos"))]
+#[cfg(all(thrum_ui, target_os = "macos"))]
 type WindowInterface = Arc<Mutex<Option<serde_json::Value>>>;
 
 #[cfg(not(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32"))))]
@@ -151,7 +170,7 @@ impl DevFrames {
 struct FocusOnOpen;
 
 #[cfg_attr(
-    any(feature = "ui", target_os = "macos"),
+    any(thrum_ui, target_os = "macos"),
     expect(
         clippy::struct_excessive_bools,
         reason = "the window's last readings are independent of one another"
@@ -183,10 +202,10 @@ pub(super) struct Hosted {
     dev_front: Option<FocusOnOpen>,
     #[cfg(all(feature = "dev", target_arch = "wasm32"))]
     tools_url: Option<String>,
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     has_interface: bool,
     /// What the screen says in words, for the shell.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(super) reader: interface::reader::Reader,
     capture: bool,
     raw_pointer: bool,
@@ -198,11 +217,11 @@ pub(super) struct Hosted {
     proof_input: Option<std::path::PathBuf>,
     #[cfg(target_os = "macos")]
     window_witness: Option<watched::Watched>,
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     interface_script: Option<thrum_app::InterfaceScript>,
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     window_interface: WindowInterface,
-    #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+    #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
     ticket_clipboard: TicketClipboard,
     pad: Option<Box<dyn PadRoute>>,
     /// The cost rows of completed pictures, while the page's `window.thrum.costs` records them.
@@ -220,10 +239,10 @@ pub(super) trait PadRoute: Send {
     fn rumble(&mut self, pad: crate::PadId, pulse: crate::frame::RumblePulse);
 }
 
-#[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+#[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
 type TicketClipboard = Arc<Mutex<ClipboardExchange>>;
 
-#[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+#[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
 #[derive(Default)]
 struct ClipboardExchange {
     copy: Option<String>,
@@ -235,7 +254,7 @@ pub(super) type SharedInput = Arc<Mutex<Vec<DeviceEvent>>>;
 pub(super) enum DeviceEvent {
     Key(Key, bool),
     Pointer(PointerEvent),
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     Interface(thrum_ui::Event<thrum_app::KeyCode>),
     FocusLost,
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
@@ -295,7 +314,9 @@ impl Hosted {
     ) -> crate::Result<Self> {
         game.hosted = true;
         game.authority.events.clear();
+        #[cfg(not(thrum_flat))]
         let art = game.art;
+        #[cfg(not(thrum_flat))]
         game.screen.figures.know(&assets, &art);
         if !assets.effects.is_empty() {
             game.install_effects(assets.effects.clone());
@@ -332,6 +353,9 @@ impl Hosted {
         // A finished game has none of it, and its player has the menu.
         #[cfg(not(feature = "dev"))]
         let (controls, settings_count) = (Controls::default(), 0);
+        #[cfg(thrum_flat)]
+        let look = thrum_render::look::Look::reference();
+        #[cfg(not(thrum_flat))]
         let look = if game.is_3d() {
             game.look.drawn()
         } else {
@@ -344,11 +368,11 @@ impl Hosted {
             offscreen: false,
             #[cfg(target_os = "macos")]
             still: false,
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             has_interface: assets.has_pictures()
                 || game.frames.iter().flatten().any(|frame| frame.uses_ui)
                 || game.has_touch_bindings(),
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             reader: interface::reader::Reader::default(),
             #[cfg(feature = "dev")]
             tools_keys: tools_keys::Keys::of(&game),
@@ -376,11 +400,11 @@ impl Hosted {
             proof_input: None,
             #[cfg(target_os = "macos")]
             window_witness: None,
-            #[cfg(all(feature = "ui", target_os = "macos"))]
+            #[cfg(all(thrum_ui, target_os = "macos"))]
             interface_script: None,
-            #[cfg(all(feature = "ui", target_os = "macos"))]
+            #[cfg(all(thrum_ui, target_os = "macos"))]
             window_interface: Arc::default(),
-            #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+            #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
             ticket_clipboard: Arc::default(),
             pad: None,
             #[cfg(target_arch = "wasm32")]
@@ -457,7 +481,7 @@ impl Hosted {
             .host)
     }
 
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     pub(super) fn script_window(&mut self, input: std::path::PathBuf) {
         let output = input.with_extension("record.json");
         self.interface_script = Some(thrum_app::InterfaceScript { input, output });
@@ -501,7 +525,7 @@ fn hardware(look: &thrum_render::look::Look) -> Vec<thrum_render::capabilities::
 #[derive(Clone, Default)]
 pub(super) struct ScreenEdits {
     settings: Vec<(String, serde_json::Value)>,
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     output: Option<thrum_app::OutputMetrics>,
 }
 
@@ -511,17 +535,17 @@ impl Edits for ScreenEdits {
         settings.extend(newer.settings);
         Self {
             settings,
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             output: newer.output.or(self.output),
         }
     }
 
     fn is_empty(&self) -> bool {
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         {
             self.output.is_none() && self.settings.is_empty()
         }
-        #[cfg(not(feature = "ui"))]
+        #[cfg(not(thrum_ui))]
         {
             self.settings.is_empty()
         }
@@ -591,7 +615,7 @@ impl Game for Hosted {
         if self.tools_key(code, pressed) {
             return Ok(thrum_app::KeyResponse::Input);
         }
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if self.has_interface {
             self.interface_input(
                 thrum_app::interface_key(code, pressed, false, false),
@@ -734,7 +758,7 @@ impl Game for Hosted {
     }
 
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(
             clippy::needless_update,
             reason = "without the interface, settings is the only field"
@@ -770,12 +794,12 @@ impl Game for Hosted {
         ScreenEdits::default()
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn wants_interface_input(&self) -> bool {
         self.has_interface
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn wants_interface_output(&self) -> bool {
         // A live edit can introduce the first UI while the window stays put.
         #[cfg(all(feature = "dev", target_os = "macos"))]
@@ -785,7 +809,7 @@ impl Game for Hosted {
         self.has_interface
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn interface_output(&mut self, output: thrum_app::OutputMetrics) -> ScreenEdits {
         ScreenEdits {
             output: Some(output),
@@ -793,7 +817,7 @@ impl Game for Hosted {
         }
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn interface_input(
         &mut self,
         event: thrum_ui::Event<thrum_app::KeyCode>,
@@ -836,22 +860,22 @@ impl Game for Hosted {
         Ok(thrum_app::KeyResponse::Input)
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn spoken(&mut self) -> Option<thrum_ui::Spoken> {
         self.reader.take()
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn reader_listens(&mut self, listens: bool) {
         self.reader.want(listens);
     }
 
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     fn interface_script(&self) -> Option<&thrum_app::InterfaceScript> {
         self.interface_script.as_ref()
     }
 
-    #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+    #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
     fn take_clipboard_copy(&mut self) -> Option<String> {
         self.ticket_clipboard
             .lock()
@@ -860,7 +884,7 @@ impl Game for Hosted {
             .take()
     }
 
-    #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+    #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
     fn clipboard_result(&mut self, access: thrum_app::ClipboardAccess, allowed: bool) {
         if matches!(access, thrum_app::ClipboardAccess::Write) {
             self.ticket_clipboard
@@ -870,7 +894,7 @@ impl Game for Hosted {
         }
     }
 
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     fn interface_witness(&self) -> Option<String> {
         self.window_interface
             .lock()
@@ -911,7 +935,7 @@ impl Game for Hosted {
                     .map_err(rejected)?;
             }
         }
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if let Some(output) = edits.output {
             #[cfg(all(feature = "dev", target_os = "macos"))]
             {
@@ -984,7 +1008,7 @@ impl Game for Hosted {
         if submitted && let Some(record) = &host.world().window_record {
             record.picture(&host.world().witness());
         }
-        #[cfg(all(feature = "ui", target_os = "macos"))]
+        #[cfg(all(thrum_ui, target_os = "macos"))]
         if submitted && let Some(record) = &host.world().window_interface {
             let world = host.world().witness();
             let shown = &world["interface"];
@@ -1003,7 +1027,7 @@ impl Game for Hosted {
             }));
         }
         Readback {
-            #[cfg(all(feature = "dev", feature = "ui", target_os = "macos"))]
+            #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
             has_interface: source.interface.is_some() && !source.bare,
             wants_pointer,
             raw_pointer,
@@ -1027,7 +1051,7 @@ impl Game for Hosted {
         }
         if readback.reload_generation != self.seen_reload_generation {
             self.seen_reload_generation = readback.reload_generation;
-            #[cfg(all(feature = "dev", feature = "ui", target_os = "macos"))]
+            #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
             {
                 self.has_interface = readback.has_interface;
             }
@@ -1059,7 +1083,7 @@ impl Game for Hosted {
 }
 
 pub(super) struct Readback {
-    #[cfg(all(feature = "dev", feature = "ui", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
     has_interface: bool,
     wants_pointer: bool,
     raw_pointer: bool,
@@ -1079,11 +1103,8 @@ fn wants_pointer(game: &TestGame) -> bool {
     !game.watches() && game.wants_pointer()
 }
 
-fn rejected(error: impl std::fmt::Display) -> GameError {
-    GameError::Rejected(error.to_string())
-}
-
 impl TestGame {
+    #[cfg(not(thrum_flat))]
     fn prepare_drawn(
         &self,
         cooked: Option<&thrum_asset_gpu::CookedAssets>,
@@ -1093,18 +1114,18 @@ impl TestGame {
     }
 
     #[cfg_attr(
-        not(all(feature = "dev", feature = "ui")),
+        not(all(feature = "dev", thrum_ui)),
         expect(
             clippy::unused_self,
             reason = "only a replay query has a frozen presentation"
         )
     )]
     fn frozen_trace(&self) -> bool {
-        #[cfg(all(feature = "dev", feature = "ui"))]
+        #[cfg(all(feature = "dev", thrum_ui))]
         {
             self.trace_session.is_some()
         }
-        #[cfg(not(all(feature = "dev", feature = "ui")))]
+        #[cfg(not(all(feature = "dev", thrum_ui)))]
         {
             false
         }
@@ -1141,6 +1162,7 @@ fn sync_clock_pause(clock: &mut TickClock, paused: bool, now: Duration) -> Resul
 }
 
 /// Follow the game's loading, and say whether its scene has yet to begin.
+#[cfg(not(thrum_flat))]
 fn opens(loading: Option<&SceneState<loading::Loading>>, game: &TestGame) -> bool {
     loading.is_some_and(|loading| {
         let mut loading = loading.borrow_mut();
@@ -1164,18 +1186,18 @@ fn clock_of(game: &RunningGame) -> Result<TickClock, GameError> {
 }
 
 pub(super) struct World {
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     interface: Option<SceneState<interface::Display>>,
-    #[cfg(all(feature = "ui", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
     pointer_position: [f64; 2],
-    #[cfg(all(feature = "ui", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
     pointer_buttons: [bool; 3],
     scene_entry: Option<super::scene_entry::Report>,
     #[cfg(target_os = "macos")]
     proof_input: Option<std::path::PathBuf>,
     #[cfg(target_os = "macos")]
     window_record: Option<watched::Record>,
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     window_interface: Option<WindowInterface>,
     game: SceneState<RunningGame>,
     input: SharedInput,
@@ -1191,6 +1213,7 @@ pub(super) struct World {
     overload: Option<u64>,
     pad: Option<Box<dyn PadRoute>>,
     /// What the pictures wait for, shared with the scene source.
+    #[cfg(not(thrum_flat))]
     loading: Option<SceneState<loading::Loading>>,
     /// The clock stands still while the scene's models load.
     held: bool,
@@ -1292,7 +1315,7 @@ impl World {
         self.input.lock().expect("iOS platform input").push(event);
     }
 
-    #[cfg(all(feature = "ui", target_arch = "wasm32"))]
+    #[cfg(all(thrum_ui, target_arch = "wasm32"))]
     pub(super) fn set_touch_visible(&self, visible: bool) {
         if visible {
             self.game.borrow_mut().screen.input.show_touch();
@@ -1379,12 +1402,12 @@ impl World {
                 }).collect::<Vec<_>>(),
             })
         });
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         let interface = self
             .interface
             .as_ref()
             .map(|view| view.borrow_mut().witness());
-        #[cfg(not(feature = "ui"))]
+        #[cfg(not(thrum_ui))]
         let interface: Option<()> = None;
         let shown = game.screen.interface.borrow();
         let ui_text = shown
@@ -1494,7 +1517,7 @@ impl FrameWorld for World {
             let input = &mut game.screen.input;
             match event {
                 DeviceEvent::Key(key, pressed) => {
-                    #[cfg(feature = "ui")]
+                    #[cfg(thrum_ui)]
                     if let Some(interface) = &self.interface
                         && let Some(code) = key_code(key)
                     {
@@ -1508,7 +1531,7 @@ impl FrameWorld for World {
                     game.screen().pointer_captured(captured);
                 }
                 DeviceEvent::Pointer(PointerEvent::Position(at)) => {
-                    #[cfg(all(feature = "ui", any(target_os = "macos", target_arch = "wasm32")))]
+                    #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
                     if let Some(interface) = &self.interface {
                         use thrum_ui::{Contact, Event};
                         let position = at.map(f64::from);
@@ -1539,7 +1562,7 @@ impl FrameWorld for World {
                     game.screen.input.movement(delta);
                 }
                 DeviceEvent::Pointer(PointerEvent::Button(button, pressed)) => {
-                    #[cfg(all(feature = "ui", any(target_os = "macos", target_arch = "wasm32")))]
+                    #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
                     if let Some(interface) = &self.interface {
                         use thrum_ui::{Contact, Event};
                         let Some(held) = self.pointer_buttons.get_mut(button) else {
@@ -1575,18 +1598,18 @@ impl FrameWorld for World {
                 DeviceEvent::Window(state) => game.window_is(state),
                 DeviceEvent::FocusLost => {
                     input.release_all();
-                    #[cfg(all(feature = "ui", any(target_os = "macos", target_arch = "wasm32")))]
+                    #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
                     {
                         self.pointer_buttons.fill(false);
                     }
-                    #[cfg(feature = "ui")]
+                    #[cfg(thrum_ui)]
                     if let Some(interface) = &self.interface {
                         interface
                             .borrow_mut()
                             .route(thrum_ui::Event::Interrupted, now, game);
                     }
                 }
-                #[cfg(feature = "ui")]
+                #[cfg(thrum_ui)]
                 DeviceEvent::Interface(event) => {
                     #[cfg(feature = "multiplayer")]
                     if let thrum_ui::Event::Text(text, thrum_ui::TextSource::Paste) = &event
@@ -1629,7 +1652,7 @@ impl FrameWorld for World {
             let pads = route.read();
             #[cfg(feature = "dev")]
             let pads = game.with_tool_pads(pads);
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             if let Some(interface) = &self.interface {
                 let mut display = interface.borrow_mut();
                 game.hand_pads(&pads, &mut |game, intent, down| {
@@ -1639,7 +1662,7 @@ impl FrameWorld for World {
             } else {
                 game.hand_pads(&pads, &mut crate::game::seating::hands::bare);
             }
-            #[cfg(not(feature = "ui"))]
+            #[cfg(not(thrum_ui))]
             game.hand_pads(&pads, &mut crate::game::seating::hands::bare);
             for (pad, pulse) in game.take_rumbles() {
                 route.rumble(pad, pulse);
@@ -1653,7 +1676,7 @@ impl FrameWorld for World {
             })?;
             #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
             tools::hear(frames, self.overlay.as_ref(), self.loading.as_ref(), game)?;
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             if let Some(interface) = &self.interface {
                 game.work_hands(
                     &mut interface::hands::Reach {
@@ -1665,7 +1688,7 @@ impl FrameWorld for World {
             } else {
                 game.work_hands(&mut crate::game::dev::hands::Bare, now);
             }
-            #[cfg(not(feature = "ui"))]
+            #[cfg(not(thrum_ui))]
             game.work_hands(&mut crate::game::dev::hands::Bare, now);
             let held = game.keep_tool_hold();
             faults::go_on(game, held)?;
@@ -1705,6 +1728,7 @@ impl FrameWorld for World {
             if let Some(entry) = &mut self.scene_entry {
                 entry.publish(&running);
             }
+            #[cfg(not(thrum_flat))]
             opens(self.loading.as_ref(), &running);
             let recovered_publication =
                 !running.runtime.has_current_publication() && running.publish_screen_page();
@@ -1741,7 +1765,10 @@ impl FrameWorld for World {
         let game: &mut TestGame = &mut running;
         let paused = game.presentation_paused();
         // A game played alone does not run before its scene can be shown.
+        #[cfg(not(thrum_flat))]
         let opens_now = opens(self.loading.as_ref(), game);
+        #[cfg(thrum_flat)]
+        let opens_now = false;
         if opens_now {
             self.clock.pause();
         } else if !self.host_paused
@@ -1807,6 +1834,7 @@ impl FrameWorld for World {
         if let Some(entry) = &mut self.scene_entry {
             entry.publish(game);
         }
+        #[cfg(not(thrum_flat))]
         opens(self.loading.as_ref(), game);
         let recovered_publication =
             !game.runtime.has_current_publication() && game.publish_screen_page();
@@ -1901,10 +1929,13 @@ impl InlineWorld for World {
 
 pub(super) struct Source {
     game: SceneState<RunningGame>,
+    #[cfg(not(thrum_flat))]
     solids: Option<Solid<solids::Solids>>,
     /// Hands what `Draw3d` drew to the contribution that shows it, in a game that takes it.
+    #[cfg(not(thrum_flat))]
     drawn3d: Option<Box<dyn drawn3d::Write>>,
     /// Where the weather of a 3D game's pictures is posted, when any of its scenes has some.
+    #[cfg(not(thrum_flat))]
     outdoors: Option<outdoors::Outdoors>,
     #[cfg(feature = "dev")]
     overlay: Option<overlay::Overlay>,
@@ -1920,19 +1951,19 @@ pub(super) struct Source {
     prior_submission: Cell<Option<u64>>,
     // The shell only reports changes. Keep the last observation across game libraries,
     // including the interval between removing and reintroducing a UI.
-    #[cfg(all(feature = "dev", feature = "ui", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
     interface_output: Option<thrum_app::OutputMetrics>,
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     interface: Option<SceneState<interface::Display>>,
-    #[cfg(all(feature = "dev", feature = "ui", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
     reader: interface::reader::Reader,
     /// The interface is there for the marks of tools alone: the game has none.
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", thrum_ui))]
     bare: bool,
     /// What the picture was drawn from that somebody asked about.
     #[cfg(feature = "dev")]
     asked: Option<pick::Names>,
-    #[cfg(all(feature = "ui", feature = "multiplayer", target_os = "macos"))]
+    #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
     ticket_clipboard: TicketClipboard,
     assets: AssetReader,
     retained: RefCell<Retained>,
@@ -1962,7 +1993,7 @@ impl Source {
         self.dropped_drawn
     }
 
-    #[cfg(all(feature = "ui", target_os = "ios"))]
+    #[cfg(all(thrum_ui, target_os = "ios"))]
     pub(super) fn set_interface_output(&self, output: thrum_app::OutputMetrics) {
         if let Some(interface) = &self.interface {
             interface.borrow_mut().output(output);
@@ -2000,7 +2031,7 @@ impl Source {
                     hands.picture_shown();
                 }
             }
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             if let Some(interface) = &self.interface {
                 let mut display = interface.borrow_mut();
                 let mut shown = game.screen.interface.borrow_mut();
@@ -2020,14 +2051,14 @@ impl Source {
 }
 
 impl SceneSource<Arc<PublicationPage>> for Source {
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn interface_config(&self) -> Option<thrum_ui::InterfaceConfig> {
         self.interface
             .as_ref()
             .map(|_| interface::Display::config(&self.assets))
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn paint_list(&mut self, extent: [u32; 2]) -> Option<thrum_ui::PaintList> {
         #[cfg(feature = "dev")]
         {
@@ -2062,6 +2093,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
         self.place_marks(&boxes);
     }
 
+    #[cfg(not(thrum_flat))]
     fn extract(&self, into: &mut RenderExtractor, page: &Arc<PublicationPage>) -> ExtractReport {
         self.solids
             .as_ref()
@@ -2080,6 +2112,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
             })
     }
 
+    #[cfg(not(thrum_flat))]
     fn frame(
         &self,
         source: SourceTick,
@@ -2098,6 +2131,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
         self.frame3d(source, alpha, extent)
     }
 
+    #[cfg(not(thrum_flat))]
     fn scene_view(
         &self,
         _: SourceTick,
@@ -2108,22 +2142,43 @@ impl SceneSource<Arc<PublicationPage>> for Source {
         self.view3d(extent)
     }
 
+    #[cfg(not(thrum_flat))]
     fn sample_materials(&self, _: SourceTick, _: f32, table: &mut [MaterialRecord]) {
         if let Some(solids) = &self.solids {
             solids.materials(&self.game.borrow_mut(), &self.assets, table);
         }
     }
 
+    #[cfg(not(thrum_flat))]
     fn sample_local_lights(&self, _: SourceTick, _: f32, lights: &mut [SyntheticPointLight]) {
         if self.solids.is_some() {
             solids::Solids::lamps(&self.game.borrow_mut(), lights);
         }
     }
 
+    #[cfg(not(thrum_flat))]
     fn sample_rows(&self, source: SourceTick, alpha: f32, rows: &mut PictureRows<'_>) {
         if let Some(solids) = &self.solids {
             solids.rows(&self.game.borrow_mut(), source, alpha, rows);
         }
+    }
+
+    #[cfg(thrum_flat)]
+    fn extract(&self, _: &mut RenderExtractor, _: &Arc<PublicationPage>) -> ExtractReport {
+        ExtractReport::default()
+    }
+
+    #[cfg(thrum_flat)]
+    fn frame(
+        &self,
+        _: SourceTick,
+        _: f32,
+        _: [u32; 2],
+        _: Option<FrameLighting>,
+    ) -> Result<SceneFrame, FrameError> {
+        Err(FrameError::InvalidState(
+            "this program holds 2D scenes only",
+        ))
     }
 
     fn extract_sprites(&self, sink: &mut SpriteSink<'_>, page: &Arc<PublicationPage>) {
@@ -2370,7 +2425,13 @@ impl Source {
             ambient,
             lights,
             clocks: game.screen.shader_clocks,
-            shader_values: shader_inputs::fill(&game, &mut self.shader_values),
+            shader_values: game.screen.with_value::<crate::ShaderInputs, _>(|inputs| {
+                shader_inputs::fill(
+                    game.views[game.authority.state.scene].shader,
+                    inputs,
+                    &mut self.shader_values,
+                )
+            }),
         })
     }
 }
@@ -2383,7 +2444,7 @@ mod attached_tests;
 mod culling_tests;
 #[cfg(test)]
 mod draw_shapes_tests;
-#[cfg(all(test, feature = "dev", feature = "ui"))]
+#[cfg(all(test, feature = "dev", thrum_ui))]
 mod hands_tests;
 #[cfg(all(test, feature = "dev"))]
 mod kept_tests;

@@ -652,7 +652,7 @@ impl Seating {
     /// Take over the people and pads of another build of the game, and as many as it allows.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(crate) fn carry_on(&mut self, from: &Self) {

@@ -373,7 +373,7 @@ impl PadId {
     }
 
     /// The number that a shell gave it.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) const fn number(self) -> u64 {
         self.0
     }
@@ -1122,7 +1122,7 @@ impl FrameArgument for Rumble<'_> {
 
 #[cfg(all(
     feature = "dev",
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) fn clear_pulses(remap: &RefCell<Remap>) {

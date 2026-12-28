@@ -1,32 +1,44 @@
+#[cfg(not(thrum_flat))]
 use thrum_asset_gpu::{CookedAssets, CookedConfig, CookedSource};
-use thrum_render::{
-    solid::Solid,
-    sprite::{CookedSpriteSheet, SpriteFrameSelection, SpritePose, SpriteRow, SpriteScene},
+use thrum_render::sprite::{
+    CookedSpriteSheet, SpriteFrameSelection, SpritePose, SpriteRow, SpriteScene,
 };
 
 use super::super::assets::{Assets, Frame};
+#[cfg(not(thrum_flat))]
 use super::hosted::{loading::Loading, props::Props, scene_state::SceneState, shades::Shades};
+#[cfg(not(thrum_flat))]
 use crate::TestGame;
+#[cfg(not(thrum_flat))]
+use thrum_render::solid::Solid;
+
+pub(super) fn rejected(error: impl std::fmt::Display) -> thrum_app::GameError {
+    thrum_app::GameError::Rejected(error.to_string())
+}
 
 pub(super) struct AssetReader {
     pub(super) catalog: Assets,
     /// What the pictures wait for, in a game with a cooked store.
+    #[cfg(not(thrum_flat))]
     pub(super) loading: Option<SceneState<Loading>>,
     /// The catalog's models in a 3D game.
+    #[cfg(not(thrum_flat))]
     pub(super) props: Option<Solid<Props>>,
     sheets: Vec<CookedSpriteSheet>,
     /// What lends the sheets, in a game with a cooked store.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(super) lease: Option<std::sync::Arc<dyn thrum_render::sprite::SpriteSheetSource>>,
     /// The sprite shaders of a 2D game, in the order that its scene counts them.
     pub(super) shader_names: Vec<String>,
     /// What a 3D game does to its own pictures.
+    #[cfg(not(thrum_flat))]
     pub(super) shades: Shades,
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) pending_shader: Option<Box<super::hosted::shaders::Promotion>>,
 }
 
 impl AssetReader {
+    #[cfg(not(thrum_flat))]
     pub(super) fn prepare(
         catalog: Assets,
         source: Option<CookedSource>,
@@ -50,14 +62,9 @@ impl AssetReader {
             config.instances = props.as_deref().map(Props::list);
             for name in &catalog.sheets {
                 config.lease_sheet(name);
-                sheets.push(
-                    scene
-                        .add_cooked_sheet(name)
-                        .map_err(|error| thrum_app::GameError::Rejected(error.to_string()))?,
-                );
+                sheets.push(scene.add_cooked_sheet(name).map_err(rejected)?);
             }
-            let assets = CookedAssets::new(config)
-                .map_err(|error| thrum_app::GameError::Rejected(error.to_string()))?;
+            let assets = CookedAssets::new(config).map_err(rejected)?;
             scene.set_sheet_source(assets.lease());
             Some(assets)
         } else {
@@ -76,18 +83,14 @@ impl AssetReader {
         });
         let refused =
             |why: thrum_render::hook::HookError| thrum_app::GameError::Rejected(why.to_string());
-        let mut shader_names = Vec::new();
         let mut shades = Shades::default();
-        if game.is_3d() {
+        let shader_names = if game.is_3d() {
             shades = Shades::new(&catalog.shaders, game).map_err(refused)?;
-        } else if !catalog.shaders.is_empty() {
-            shader_names = catalog.shaders.keys().cloned().collect();
-            let shaders = catalog.shaders.iter().map(|(name, text)| {
-                thrum_render::sprite::SpriteShader::new(&format!("assets/{name}.wgsl"), text)
-            });
-            scene.set_shaders(shaders.collect::<Result<Vec<_>, _>>().map_err(refused)?);
-        }
-        #[cfg(feature = "ui")]
+            Vec::new()
+        } else {
+            Self::sprite_shaders(&catalog, scene)?
+        };
+        #[cfg(thrum_ui)]
         #[cfg_attr(
             target_arch = "wasm32",
             expect(
@@ -106,7 +109,7 @@ impl AssetReader {
                 loading,
                 props,
                 sheets,
-                #[cfg(feature = "ui")]
+                #[cfg(thrum_ui)]
                 lease,
                 shader_names,
                 shades,
@@ -115,6 +118,60 @@ impl AssetReader {
             },
             assets,
         ))
+    }
+
+    fn sprite_shaders(
+        catalog: &Assets,
+        scene: &mut SpriteScene,
+    ) -> Result<Vec<String>, thrum_app::GameError> {
+        let shaders = catalog.shaders.iter().map(|(name, text)| {
+            thrum_render::sprite::SpriteShader::new(&format!("assets/{name}.wgsl"), text)
+        });
+        scene.set_shaders(shaders.collect::<Result<Vec<_>, _>>().map_err(rejected)?);
+        Ok(catalog.shaders.keys().cloned().collect())
+    }
+
+    #[cfg(thrum_flat)]
+    pub(super) fn exported(
+        catalog: Assets,
+        source: Option<thrum_render::products::CookedSource>,
+        scene: &mut SpriteScene,
+    ) -> Result<Self, thrum_app::GameError> {
+        use thrum_render::products::CookedSource;
+        let sheets = catalog
+            .sheets
+            .iter()
+            .map(|name| scene.add_cooked_sheet(name))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(rejected)?;
+        let lease = if sheets.is_empty() {
+            None
+        } else {
+            let Some(CookedSource::Remote(feed)) = source else {
+                return Err(rejected(
+                    "the exported page has no store for its sprite sheets",
+                ));
+            };
+            let generation = feed
+                .generation()
+                .ok_or_else(|| rejected("the exported store has no publication"))?;
+            Some(
+                scene
+                    .bind_exported_sheets(
+                        generation.head().generation,
+                        thrum_asset::Products::Remote(&generation),
+                    )
+                    .map_err(rejected)?,
+            )
+        };
+        let shader_names = Self::sprite_shaders(&catalog, scene)?;
+        Ok(Self {
+            catalog,
+            sheets,
+            #[cfg(thrum_ui)]
+            lease,
+            shader_names,
+        })
     }
 
     pub(super) fn frame(&self, frame: &Frame, position: [f64; 2]) -> Option<SpriteRow> {

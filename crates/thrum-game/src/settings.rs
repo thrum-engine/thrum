@@ -934,7 +934,7 @@ pub(crate) struct Storage {
 }
 
 /// The slot that keeps them in a browser.
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(crate) const SLOT: crate::Slot = crate::Slot::new("thrum-settings");
 
 /// The options a file holds, by their keys.
@@ -1046,7 +1046,7 @@ impl Storage {
     /// Take over the file and what it was last given, and return every value of this screen's.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(crate) fn carry_on(&mut self, from: &mut Self, panel: &Panel) -> Map<String, Json> {
@@ -1062,7 +1062,7 @@ impl Storage {
 /// The player's options of a panel, as a machine's file holds them.
 #[cfg(all(
     feature = "dev",
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_arch = "wasm32")
 ))]
 pub(crate) fn options(panel: &Panel) -> Map<String, Json> {

@@ -822,7 +822,6 @@ pub(super) fn bind_presenter(
 pub(super) const FLAT: &str = "this program was built for 2D scenes and was asked for a 3D one";
 
 #[cfg(thrum_flat)]
-#[expect(clippy::unused_async, reason = "it stands for the one that waits")]
 pub(super) async fn prepare_scene(
     _: &DeviceCapabilities,
     _: &wgpu::Queue,

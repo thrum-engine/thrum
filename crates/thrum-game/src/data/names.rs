@@ -9,13 +9,17 @@ use std::{
 };
 
 use super::schema_id;
+#[cfg(not(thrum_flat))]
 use crate::SoilAsset;
 
 type Names = BTreeMap<u128, &'static str>;
 
 /// The names in the catalogs that this program has read, and those of Thrum's own soils.
 static NAMES: LazyLock<Mutex<Names>> = LazyLock::new(|| {
+    #[cfg(not(thrum_flat))]
     let own = SoilAsset::MADE.iter().filter_map(|(soil, _)| soil.label());
+    #[cfg(thrum_flat)]
+    let own = std::iter::empty::<&str>();
     Mutex::new(own.map(|name| (schema_id(name, &[]), name)).collect())
 });
 

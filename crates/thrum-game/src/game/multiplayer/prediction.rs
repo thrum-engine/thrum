@@ -139,6 +139,7 @@ impl PredictedController<MatchWorld> for Controller {
             pause: confirmed.pause.clone(),
             level: Arc::clone(&confirmed.level),
             level_built: confirmed.level_built.clone(),
+            #[cfg(not(thrum_flat))]
             level3d: confirmed.level3d.clone(),
             seed: confirmed.seed,
             input: confirmed.input.controller(occupant.player),
@@ -209,6 +210,10 @@ impl PredictedController<MatchWorld> for Controller {
     fn same_bits(first: &Snapshot, second: &Snapshot) -> bool {
         let a = &first.state;
         let b = &second.state;
+        #[cfg(not(thrum_flat))]
+        if !a.level3d.same(&b.level3d) {
+            return false;
+        }
         !first.failed
             && !second.failed
             && first.tick == second.tick
@@ -227,7 +232,6 @@ impl PredictedController<MatchWorld> for Controller {
                 || first.resources == second.resources)
             && a.input.controller_matches(&b.input, first.player.seat())
             && (Arc::ptr_eq(&a.level, &b.level) || a.level.same_recipe(&b.level))
-            && a.level3d.same(&b.level3d)
     }
 }
 

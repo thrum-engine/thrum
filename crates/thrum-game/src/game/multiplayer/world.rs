@@ -277,7 +277,7 @@ impl MatchWorld {
 
     /// Start over on a new link. What was sent on the old one may not have arrived, and the host may have given
     /// the seat up and take this machine in as a new player.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(super) fn relink(&mut self) {
         self.game.lobby_asks_again();
         self.local_stay = None;
@@ -450,7 +450,7 @@ impl MatchWorld {
     }
 
     /// Leave the match for the solo world kept from before it, with the progress this player has made since.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(super) fn go_home(mut self, tick: u64, image: &[u8]) -> Result<TestGame> {
         self.install_image(tick, image, crate::game::save::Storage::bring_progress)?;
         Ok(self.game)

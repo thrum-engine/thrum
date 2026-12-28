@@ -77,7 +77,7 @@ impl Hands {
 /// What is drawn at a place of the interface.
 #[derive(Clone, Copy)]
 #[cfg_attr(
-    not(all(feature = "play", feature = "ui")),
+    not(all(thrum_play, thrum_ui)),
     expect(dead_code, reason = "only a laid-out interface has places")
 )]
 pub(in crate::game) enum Spot {
@@ -285,7 +285,7 @@ impl TestGame {
 
     /// Whether a tool's request moves the clock itself, so that the host leaves it alone.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn hands_step(&self) -> bool {
@@ -297,7 +297,7 @@ impl TestGame {
     /// The pads of this machine and those a tool plugged in. Where one person plays, the tool's is
     /// the only one while its request runs, and after that until the machine has one of its own.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn with_tool_pads(
@@ -356,7 +356,7 @@ impl TestGame {
 
     /// Move the screen of a held game on by a tick's time, though no tick was run.
     #[cfg_attr(
-        not(feature = "play"),
+        not(thrum_play),
         expect(
             clippy::unused_self,
             clippy::unnecessary_wraps,
@@ -364,7 +364,7 @@ impl TestGame {
         )
     )]
     fn pass_screen_time(&mut self) -> Result {
-        #[cfg(feature = "play")]
+        #[cfg(thrum_play)]
         if self.hosted {
             self.finish_unseen_tick()?;
             let tick = self.tick_seconds();
@@ -458,7 +458,7 @@ impl TestGame {
 
     /// Take a request one picture further, and answer it when it is done.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn work_hands(&mut self, fingers: &mut dyn Fingers, now: Duration) {

@@ -71,7 +71,7 @@ pub(super) fn key(code: K) -> Option<Key> {
     keys.find(|(known, _)| *known == code).map(|(_, key)| *key)
 }
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 pub(super) fn key_code(key: Key) -> Option<K> {
     let mut keys = KEYS.iter();
     keys.find(|(_, known)| *known == key).map(|(code, _)| *code)

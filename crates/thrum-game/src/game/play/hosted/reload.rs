@@ -14,7 +14,7 @@ use super::{
     super::super::assets::Assets, super::hosted_assets::AssetReader, Source, World, content,
     extraction::Retained, outdoors, picture, rejected, scene_lighting, shape_sprite_scene,
 };
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 use super::{SceneState, interface};
 use crate::TestGame;
 
@@ -109,7 +109,7 @@ pub(super) fn install_program(
     kept_world: bool,
 ) -> Result<(), GameError> {
     let new_capacity = u32::try_from(new_test_game.runtime.read().capacity()).unwrap_or(u32::MAX);
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     let new_has_interface = new_assets.has_pictures()
         || new_test_game
             .frames
@@ -117,10 +117,10 @@ pub(super) fn install_program(
             .flatten()
             .any(|frame| frame.uses_ui)
         || new_test_game.has_touch_bindings();
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     let same_interface =
         new_has_interface == (host.source().interface.is_some() && !host.source().bare);
-    #[cfg(not(feature = "ui"))]
+    #[cfg(not(thrum_ui))]
     let same_interface = true;
 
     let source = host.source();
@@ -147,7 +147,7 @@ pub(super) fn install_program(
         return Ok(());
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     let new_interface_display =
         interface::Display::for_reload(Some(&new_test_game.theme), host.source().interface_output)?
             .map(|display| SceneState::new(display.read_by(&host.source().reader)));
@@ -174,11 +174,11 @@ pub(super) fn install_program(
         .ok_or_else(|| rejected("too many world sprite slots"))?;
     let (reader, contribution) =
         AssetReader::prepare(new_assets, cooked, &mut scene, (&new_test_game, false))?;
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     let new_interface_config = new_interface_display
         .as_ref()
         .map(|_| interface::Display::config(&reader));
-    #[cfg(not(feature = "ui"))]
+    #[cfg(not(thrum_ui))]
     let new_interface_config = None;
     let loading = reader.loading.clone();
     let stats = contribution
@@ -233,7 +233,7 @@ pub(super) fn install_program(
     source.changes.clear();
     source.picture = None;
     source.reload_generation = source.reload_generation.saturating_add(1);
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     {
         source.interface.clone_from(&new_interface_display);
         source.bare = !new_has_interface;
@@ -257,7 +257,7 @@ pub(super) fn install_program(
     };
     outdoors::attach(host, made, parts, [sea, drawer, over])?;
     host.world_mut().loading = loading;
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     {
         host.world_mut().interface = new_interface_display.filter(|_| new_has_interface);
     }

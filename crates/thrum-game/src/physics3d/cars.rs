@@ -508,6 +508,7 @@ impl Car {
 }
 
 impl Data for Car {
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::Car";
     const FORMER_SCHEMA: &'static str =
         "thrum::physics3d::Car(thrum-dynamics3d car, wheel, known, asked)";

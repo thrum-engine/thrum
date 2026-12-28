@@ -185,7 +185,7 @@ pub(super) fn install(
     next: TestGame,
     assets: Option<crate::game::assets::Assets>,
 ) {
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     if let Some(display) = &host.source().interface {
         display.borrow_mut().clear_for_reload(&next.theme);
     }

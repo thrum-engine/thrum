@@ -112,7 +112,7 @@ impl WorldShape {
                     schema: names.schema,
                     phases,
                     resources,
-                    space3d: program.space3d(index).0,
+                    space3d: program.has_space3d(index),
                 }
             })
             .collect();
@@ -611,7 +611,10 @@ impl TestGame {
             level_refused: None,
             #[cfg(feature = "dev")]
             weather: None,
+            #[cfg(not(thrum_flat))]
             made: self.authority.state.resources.hand_over(&self.level3d()),
+            #[cfg(thrum_flat)]
+            made: Vec::new(),
             #[cfg(feature = "dev")]
             held: self.held_by_the_tool(),
             #[cfg(feature = "dev")]
@@ -896,12 +899,14 @@ impl Game {
         handoff: ReloadHandoff,
     ) -> Result<(TestGame, ReloadOutcome)> {
         let first = (self.first)();
+        #[cfg(not(thrum_flat))]
         let mut handoff = handoff;
         if let Some(side) = handoff.beside {
             self.crew
                 .get_or_insert_with(|| super::crew::interactive(Some(side)));
         }
         let seconds = handoff.seconds;
+        #[cfg(not(thrum_flat))]
         crate::walkers3d::take_over(std::mem::take(&mut handoff.made));
         #[cfg(feature = "dev")]
         let (level, refused) = (handoff.level.take(), handoff.level_refused.take());

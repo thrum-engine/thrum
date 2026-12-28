@@ -308,14 +308,14 @@ impl Backend for WebMixer {
 
 /// The catalog's products from the page's cooked store, as each publication arrives.
 pub(crate) struct Feed {
-    remote: thrum_asset_gpu::RemoteFeed,
+    remote: thrum_render::products::RemoteFeed,
     names: Vec<(String, bool)>,
     sent: HashMap<String, thrum_asset::ContentHash>,
     seen: Option<thrum_asset::Head>,
 }
 
 impl Feed {
-    pub(crate) fn new(feed: thrum_asset_gpu::RemoteFeed) -> Self {
+    pub(crate) fn new(feed: thrum_render::products::RemoteFeed) -> Self {
         Self {
             remote: feed,
             names: Vec::new(),

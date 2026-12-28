@@ -345,7 +345,7 @@ impl LinkedAction {
 
 pub use thrum_link::costs;
 pub(crate) mod late;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")),
     expect(dead_code, reason = "only a game with a picture is pointed at")
@@ -353,7 +353,7 @@ pub(crate) mod late;
 pub(crate) mod pointing;
 pub(crate) mod seen;
 mod wire;
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 pub(crate) use wire::PixelAsk;
 pub(crate) use wire::VERSION;
 

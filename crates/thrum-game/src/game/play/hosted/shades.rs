@@ -251,7 +251,7 @@ fn give<'a>(
     game.screen.with_value::<crate::ShaderInputs, _>(|inputs| {
         for (shader, name) in names.enumerate() {
             let set = inputs.into_iter().flat_map(|inputs| inputs.of(name));
-            let values: Vec<_> = set.map(value).collect();
+            let values: Vec<_> = set.map(HookValue::from).collect();
             into(shader, &values);
         }
     });
@@ -309,15 +309,6 @@ pub(super) fn tell(told: &mut BTreeSet<u32>, shader: u32) {
             "Use a constant of the generated asset catalog, or restore the .wgsl file and run thrum run.",
         );
         crate::notice::say(&error.to_string());
-    }
-}
-
-/// One value that a frame function set, as the renderer takes it.
-pub(super) fn value(entry: &crate::frame::shader::ShaderEntry) -> HookValue<'static> {
-    HookValue {
-        name: entry.field,
-        components: entry.components,
-        value: entry.value,
     }
 }
 

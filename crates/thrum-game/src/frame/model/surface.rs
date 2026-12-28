@@ -1,10 +1,11 @@
 //! Surfaces made by rule: what lies on a shape, in what colours, at what size and how old.
 use super::shade::Shade;
 use crate::{
-    Angle, Color, Data, Material, Num, SoilAsset, SpriteAsset,
+    Angle, Color, Data, Material, Num, SpriteAsset,
     data::{DataReader, DataWriter, InvalidData},
-    level3d::MadeOf,
 };
+#[cfg(not(thrum_flat))]
+use crate::{SoilAsset, level3d::MadeOf};
 
 /// What is laid on a shape. The numbers are in saves.
 #[derive(Data, Copy, Eq)]
@@ -423,6 +424,7 @@ impl Material {
 
 /// A soil on a shape, such as a rock or a heap of sand: its picture covers 2.5 m, comes again after that,
 /// and stands upright on a wall.
+#[cfg(not(thrum_flat))]
 impl From<SoilAsset> for Material {
     fn from(soil: SoilAsset) -> Self {
         match soil.0 {

@@ -38,6 +38,7 @@ impl Feel {
             .then(|| format!("bounce: {} is not from 0 to 1", self.bounce.f32()))
     }
 
+    #[cfg(not(thrum_flat))]
     pub(crate) fn material(self) -> thrum_dynamics3d::Material {
         thrum_dynamics3d::Material {
             friction: self.friction.0,

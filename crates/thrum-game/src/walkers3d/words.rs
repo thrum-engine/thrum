@@ -40,7 +40,7 @@ pub(crate) struct Thing {
 }
 
 /// What a picture shows of somebody's senses.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(crate) struct Looks {
     /// The ground that he sees, round from where he stands.
     pub(crate) cone: Vec<thrum_sim3d::Vector3>,
@@ -94,7 +94,7 @@ fn line(line: Option<Line>) -> String {
     )
 }
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 impl Stage<'_, '_> {
     /// What somebody sees of the scene and remembers of it, if he has senses.
     pub(crate) fn looks_at(&self, thing: &Thing) -> Option<Looks> {

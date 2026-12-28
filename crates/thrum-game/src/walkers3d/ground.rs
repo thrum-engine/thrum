@@ -538,7 +538,7 @@ impl WalkersGround3d {
     }
 
     /// The numbers of these doors, in ascending order.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn numbers(&self, doors: &[Entity]) -> Barred {
         let mut numbers: Barred = doors.iter().filter_map(|&door| self.door(door)).collect();
         numbers.sort_unstable();
@@ -723,7 +723,7 @@ impl WalkersGround3d {
     }
 
     /// The made ground of every sort, for a picture. A sort's ground lies over that of the one before.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn shown(&self) -> thrum_nav::OverlayGeometry {
         let mut all = thrum_nav::OverlayGeometry::default();
         for (sort, derived) in self.memory.sorts.iter().zip(&self.derived) {
@@ -738,7 +738,7 @@ impl WalkersGround3d {
     }
 
     /// The way somebody has in mind, from where he stands on, for a picture.
-    #[cfg(all(feature = "dev", feature = "play"))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn way_from(
         &self,
         (radius, height): (Num, Num),
@@ -1486,6 +1486,7 @@ impl Data for WalkersGround3d {
         Some(Self::default())
     }
 
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::WalkersGround3d";
     const FORMER_SCHEMA: &'static str =
         "thrum::walkers3d::WalkersGround3d(sorts, boxes, doors, changed, saved, entered, players)";

@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(built.solids.len(), 2);
 
         #[cfg(all(
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         assert_eq!(copy.drawn_layers(&tiles).next().unwrap().1.sheet, "snow");

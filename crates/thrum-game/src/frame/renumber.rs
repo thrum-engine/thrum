@@ -42,6 +42,7 @@ impl ScreenState {
         if let Some(drawn) = &mut looks.drawn3d {
             drawn.renumber(renumbered);
         }
+        #[cfg(not(thrum_flat))]
         self.figures.renumber(renumbered);
         self.speaker.get_mut().renumber(renumbered);
     }

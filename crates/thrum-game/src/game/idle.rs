@@ -3,6 +3,8 @@
 //! An entity is spawned while the game runs, so no check before it can see one that nothing draws.
 //! Its maker is told once, in the log of the game they are making; a shipped game looks for none.
 
+#[cfg(not(thrum_flat))]
+use crate::{Body3d, Collider3d, Ground, Num};
 use thrum_core::{
     Handle,
     sim::{ComponentKey, GameRuntime, SnapshotId, WorldRead},
@@ -10,10 +12,10 @@ use thrum_core::{
 
 use super::TestGame;
 use crate::{
-    Body2d, Body3d, Collider2d, Collider3d, Component, Entity, Ground, Light2d, Light3d, Model,
-    ModelClip, Num, Shape2d, Sound, Sprite, Transform2d, Transform3d,
+    Body2d, Collider2d, Component, Entity, InputContext, Light2d, Light3d, Model, ModelClip,
+    Shape2d, Sound, Sprite, Transform2d, Transform3d,
     data::Stored,
-    frame::model::Solid,
+    frame::{NeedKind, model::Solid},
     rule::access::{Bindings, Column},
     runtime::Authority,
     scene::{
@@ -46,7 +48,7 @@ pub(super) struct Idle {
     /// What was above the ground, by its slot in the world.
     above: std::collections::BTreeMap<u32, Above>,
     /// The input context the screen was last looked at in.
-    context: Option<crate::InputContext>,
+    context: Option<InputContext>,
 }
 
 impl Idle {
@@ -167,6 +169,7 @@ impl<'a> Watch<'a> {
             }
         }
         self.clip(handle, idle, lines);
+        #[cfg(not(thrum_flat))]
         if self.has::<Collider3d>(handle) && !self.has::<Transform3d>(handle) {
             self.placeless(
                 "Collider3d",
@@ -264,6 +267,7 @@ impl<'a> Watch<'a> {
 
     /// Say that something solid fell through a ground that is only drawn: it was above, and within a
     /// second it is well below. What lives below, dives, or is put there was meant to be there.
+    #[cfg(not(thrum_flat))]
     fn fallen(
         &self,
         handle: Handle,
@@ -331,34 +335,29 @@ impl<'a> Watch<'a> {
 
     /// Say that a body stands still because the scene never steps it.
     fn body(&self, handle: Handle, idle: &mut Idle, lines: &mut Vec<String>) {
-        let [flat, deep] = self.steps;
-        for (still, what, module) in [
-            (
-                !flat
-                    && self.moves(handle, |body: &Body2d| {
-                        body.is_dynamic() || body.is_kinematic()
-                    }),
-                "Body2d",
-                "physics",
-            ),
-            (
-                !deep
-                    && self.moves(handle, |body: &Body3d| {
-                        body.is_dynamic() || body.is_kinematic()
-                    }),
-                "Body3d",
-                "physics3d",
-            ),
-        ] {
-            if still {
-                lines.extend(idle.once(what, self.scene, || {
-                    format!(
-                        "{what}: {} has one, and {} never moves bodies. Add {module}::step to scene.rules(..), after the rules that push.",
-                        self.who(handle),
-                        named(self.label)
-                    )
-                }));
-            }
+        let mut say = |what, module: &str| {
+            lines.extend(idle.once(what, self.scene, || {
+                format!(
+                    "{what}: {} has one, and {} never moves bodies. Add {module}::step to scene.rules(..), after the rules that push.",
+                    self.who(handle),
+                    named(self.label)
+                )
+            }));
+        };
+        if !self.steps[0]
+            && self.moves(handle, |body: &Body2d| {
+                body.is_dynamic() || body.is_kinematic()
+            })
+        {
+            say("Body2d", "physics");
+        }
+        #[cfg(not(thrum_flat))]
+        if !self.steps[1]
+            && self.moves(handle, |body: &Body3d| {
+                body.is_dynamic() || body.is_kinematic()
+            })
+        {
+            say("Body3d", "physics3d");
         }
     }
 }
@@ -385,7 +384,8 @@ impl TestGame {
         );
         let idle = &mut self.idle;
         // A program built without `play`, such as a match's own host, has no picture to miss.
-        if cfg!(feature = "play") && !(watch.deep && watch.aimed) {
+        #[cfg(not(thrum_flat))]
+        if cfg!(thrum_play) && !(watch.deep && watch.aimed) {
             let level = &self.authority.state.level3d;
             let ground = self
                 .views
@@ -409,7 +409,9 @@ impl TestGame {
             page.visit(|handle, _| look(handle));
         }
         // A ground without a layer is only drawn, and what moves may fall through it.
+        #[cfg(not(thrum_flat))]
         let drawn = self.views.get(scene).and_then(|view| view.ground.as_ref());
+        #[cfg(not(thrum_flat))]
         if let Some(ground) = drawn.filter(|ground| ground.layer.is_none())
             && !idle.told.contains(&("Ground", scene))
         {
@@ -526,9 +528,7 @@ impl TestGame {
                 .input
                 .read_by_rules()
                 .any(|known| known.kind() == map)
-                || frames().any(|need| {
-                    need.id == map && matches!(need.kind, crate::frame::NeedKind::Actions(_))
-                });
+                || frames().any(|need| need.id == map && matches!(need.kind, NeedKind::Actions(_)));
             if !read {
                 lines.extend(self.idle.once(name, scene, || {
                     let name = short(name);
@@ -538,7 +538,7 @@ impl TestGame {
                 }));
             }
         }
-        let Some(context) = self.screen.value::<crate::InputContext>() else {
+        let Some(context) = self.screen.value::<InputContext>() else {
             return lines;
         };
         if self.idle.context == Some(context) {
@@ -550,7 +550,7 @@ impl TestGame {
             .read_by_rules()
             .map(crate::input::frame::Map::context);
         let screens = frames().map(|need| match need.kind {
-            crate::frame::NeedKind::Actions(context) => context,
+            NeedKind::Actions(context) => context,
             _ => None,
         });
         let known: Vec<_> = rules.chain(screens).flatten().collect();

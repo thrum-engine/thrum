@@ -57,7 +57,7 @@ impl Solid {
             })
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     fn is_ready(&self) -> bool {
         self.surface.get().is_some() && self.hulls.get().is_some()
     }
@@ -92,7 +92,7 @@ impl Solid {
 /// Work out the shapes of these models before a scene stands on them: what was read of a file is
 /// corners and faces, and what a step searches is a tree over them. Where there are threads one does it
 /// all. A page has none for this and takes one model with each picture, so it keeps `left` for the next.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(crate) fn make_ready(left: &mut Vec<u128>) {
     #[cfg(target_arch = "wasm32")]
     let now = left.pop().into_iter();
@@ -257,9 +257,9 @@ pub(crate) fn refresh() -> Result {
 fn saved() -> Option<Vec<u8>> {
     #[cfg(target_arch = "wasm32")]
     let bytes = {
-        #[cfg(feature = "play")]
+        #[cfg(thrum_play)]
         let files = crate::game::dev_string("thrumContent");
-        #[cfg(not(feature = "play"))]
+        #[cfg(not(thrum_play))]
         let files = None::<String>;
         let files = files.and_then(|text| {
             serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text).ok()

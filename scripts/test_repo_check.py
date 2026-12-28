@@ -475,6 +475,11 @@ class RepositoryChecks(unittest.TestCase):
     def test_independent_web_profiles_are_present_and_disjoint(self):
         profiles = {label: (set(features.split(",")), set(packages))
                     for label, _, features, packages in repo_check.FEATURE_TREES if features}
+        flat, allowed = profiles["flat"]
+        self.assertEqual(flat, {"multiplayer", "interface", "sound"})
+        self.assertTrue({"thrum-ui", "thrum-render", "thrum-audio", "thrum-network"} <= allowed)
+        self.assertTrue({"thrum-asset-gpu", "thrum-sim3d", "thrum-land", "thrum-animation", "thrum-water",
+                         "thrum-clouds", "thrum-dynamics3d", "thrum-nav-overlay"}.isdisjoint(allowed))
         base, packages = profiles["indoor"]
         self.assertTrue({"weather", "water", "outdoors"}.isdisjoint(base))
         self.assertTrue({"thrum-water", "thrum-clouds", "thrum-rain-model"}.isdisjoint(packages))

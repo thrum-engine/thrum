@@ -425,7 +425,7 @@ fn match_actions(ui: &mut Ui<'_>, panel: &mut Panel, session: &super::Session<'_
         ticket: Some(ticket),
         ..
     } = session.state()
-        && cfg!(all(feature = "play", target_os = "macos"))
+        && cfg!(all(thrum_play, target_os = "macos"))
     {
         let copy = match session.ticket_copy_result() {
             Some(true) => "Match ticket copied.",
@@ -461,7 +461,7 @@ fn match_actions(ui: &mut Ui<'_>, panel: &mut Panel, session: &super::Session<'_
 }
 
 impl TestGame {
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(in crate::game) fn return_to_solo_lobby(&mut self) {
         self.match_screen = None;
         self.screen.player = self.players().iter().next();

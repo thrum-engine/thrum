@@ -116,7 +116,7 @@ pub enum Size {
 impl Size {
     /// The em's height in points.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) const fn points(self) -> f64 {
@@ -414,7 +414,7 @@ impl Look {
 
     /// The panel's tint at the style's opacity, or none.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn panel_tint(&self) -> Option<[f32; 4]> {

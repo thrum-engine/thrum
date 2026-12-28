@@ -25,7 +25,7 @@ pub(super) fn takes(game: &mut TestGame, event: &DeviceEvent) -> Result<bool, Fr
     let press = match event {
         DeviceEvent::Key(_, pressed) => *pressed,
         DeviceEvent::Pointer(PointerEvent::Button(_, pressed)) => *pressed,
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         DeviceEvent::Interface(event) => {
             matches!(event, thrum_ui::Event::Press { .. })
         }

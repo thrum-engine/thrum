@@ -1,5 +1,5 @@
 // platform-only tests: only the Mac's shell replaces a link that dropped
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 mod reconnecting {
     use thrum_core::sim::RuleSetIdentity;
     use thrum_network::session::{ClientState, Host, Settings};
@@ -261,7 +261,7 @@ mod reconnecting {
 }
 
 // platform-only tests: they host from the solo game, as only the Mac's shell does
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 mod hosting {
     use std::time::{Duration, Instant};
 
@@ -373,7 +373,7 @@ mod hosting {
     }
 }
 
-#[cfg(all(feature = "play", target_os = "macos"))]
+#[cfg(all(thrum_play, target_os = "macos"))]
 mod progress {
     use crate::{TestGame, prelude::*};
 

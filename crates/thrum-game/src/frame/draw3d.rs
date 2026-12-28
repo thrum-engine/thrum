@@ -35,7 +35,8 @@ mod line;
 pub(crate) mod roof;
 mod trail;
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
+#[cfg(not(thrum_flat))]
 pub(crate) use decal::MOST as MOST_DECALS;
 pub(crate) use decal::Shown as ShownDecal;
 pub use decal::{DecalDraw, DrawnDecal};
@@ -490,8 +491,10 @@ pub(crate) struct Settling<'a> {
     pub(crate) sight: Option<Sight>,
     /// How tall the sprites are, for a host that has read their sheets.
     pub(crate) shapes: &'a Shapes,
+    #[cfg(not(thrum_flat))]
     pub(crate) level: crate::Level3d<'a>,
     /// What hides the sky, for a host that lights what it draws.
+    #[cfg(not(thrum_flat))]
     pub(crate) roofs: Option<roof::Roofs<'a>>,
 }
 
@@ -589,6 +592,7 @@ impl Drawings {
             place: &place,
             sight: picture.sight,
             shapes: picture.shapes,
+            #[cfg(not(thrum_flat))]
             roofs: picture.roofs.as_ref(),
         };
         for (burst, caller) in std::mem::take(&mut self.bursts) {
@@ -676,9 +680,10 @@ pub(crate) struct UsesDraw3d {
     /// How tall the sprites are, from its host once that has read their sheets.
     pub(crate) shapes: RefCell<Arc<Shapes>>,
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
+    #[cfg(not(thrum_flat))]
     pub(crate) host: crate::game::HostDrawn3d,
 }
 
@@ -689,9 +694,10 @@ fn uses_draw3d() -> MakeValue {
             thrown: Cell::new(1.0),
             shapes: RefCell::default(),
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
+            #[cfg(not(thrum_flat))]
             host: crate::game::HOST_DRAWN3D,
         }))
     }

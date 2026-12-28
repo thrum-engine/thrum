@@ -113,7 +113,7 @@ impl PauseMenu {
         whole.screens.push(standing());
         whole.is_menu = true;
         #[cfg(all(
-            feature = "ui",
+            thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         {

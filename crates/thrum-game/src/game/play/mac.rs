@@ -224,7 +224,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             "start in the standard lobby without scene or replay overrides",
         ));
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", thrum_ui))]
     let trace_module = (options.replay.is_some() && options.dev_paused)
         .then(|| game.description.rules_module.expect("checked digest"));
     let mut game = if live_local == Some(true) {
@@ -261,7 +261,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     #[cfg(feature = "dev")]
     let game = {
         let mut game = game;
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if let Some(module) = trace_module {
             game.park_trace(super::super::assets::Assets::load(module)?);
         } else if options.dev_link.is_some()
@@ -332,7 +332,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             .watch_window(&path, prove_pointer)
             .map_err(|error| Error::invalid(name.as_str(), error.to_string()))?;
     }
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     if let Some(script) = options.interface_script {
         hosted.script_window(script);
     }
@@ -519,7 +519,7 @@ struct LaunchOptions {
     /// A recording to play as a turn of this game, whatever its rules are.
     #[cfg(feature = "dev")]
     turn: Option<std::path::PathBuf>,
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     interface_script: Option<std::path::PathBuf>,
     proof_window: Option<std::path::PathBuf>,
     entry_input: Option<std::path::PathBuf>,
@@ -665,7 +665,7 @@ impl LaunchOptions {
                 ));
             }
             "--thrum-slot-directory" => options.slots = Some(value.into()),
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             "--thrum-window-interface-proof" => options.interface_script = Some(value.into()),
             "--thrum-proof-window" => options.proof_window = Some(value.into()),
             #[cfg(feature = "dev")]
@@ -801,7 +801,7 @@ const SETTLED: u64 = 32;
 
 /// Lay the interface out as a window on a display of this density does.
 #[cfg_attr(
-    not(feature = "ui"),
+    not(thrum_ui),
     expect(
         unused_variables,
         clippy::unnecessary_wraps,
@@ -813,7 +813,7 @@ fn at_density(
     extent: [u32; 2],
     density: Option<f64>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     if let Some(density) = density {
         offscreen.interface_output(thrum_app::OutputMetrics {
             extent,

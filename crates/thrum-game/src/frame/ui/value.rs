@@ -55,7 +55,7 @@ pub(crate) enum Edit {
     Take,
     /// Letters written where the caret is, a backspace among them.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has a keyboard")
     )]
     Typed(String),
@@ -65,7 +65,7 @@ pub(crate) enum Edit {
     Step(i16),
     /// Slid to a share of the way along.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has places")
     )]
     Along(f32),
@@ -94,7 +94,7 @@ impl Track {
 
     /// How far along its range the value is.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has places")
     )]
     pub(crate) fn along(&self) -> f32 {
@@ -170,7 +170,7 @@ impl Works {
 
     /// Whether it is pressed and that is all.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has a pointer")
     )]
     pub(crate) const fn pressed(&self) -> bool {

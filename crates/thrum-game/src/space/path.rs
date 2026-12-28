@@ -1,3 +1,5 @@
+#[cfg(not(thrum_flat))]
+use crate::Vec3;
 use std::{
     any::Any,
     cell::RefCell,
@@ -12,7 +14,7 @@ use std::{
 
 use smallvec::SmallVec;
 
-use crate::{Entity, Num, Transform2d, Transform3d, Vec2, Vec3, runtime::Candidate};
+use crate::{Entity, Num, Transform2d, Transform3d, Vec2, runtime::Candidate};
 
 /// A position a path runs through, in the plane or in space, with the transform that holds it.
 pub(crate) trait Point:
@@ -59,6 +61,7 @@ impl Point for Vec2 {
     }
 }
 
+#[cfg(not(thrum_flat))]
 impl Point for Vec3 {
     type Transform = Transform3d;
     type Rows = crate::space3d::SpaceRows;
@@ -225,12 +228,14 @@ impl<P> Pending<P> {
 #[derive(Default)]
 pub(crate) struct Writes {
     two: Pending<Vec2>,
+    #[cfg(not(thrum_flat))]
     three: Pending<Vec3>,
 }
 
 impl Writes {
     pub(crate) fn clear(&self) {
         self.two.clear();
+        #[cfg(not(thrum_flat))]
         self.three.clear();
     }
 }
@@ -239,6 +244,7 @@ impl Writes {
 pub(crate) struct Scope {
     writes: Arc<Writes>,
     two: Option<Arc<Paths<Vec2>>>,
+    #[cfg(not(thrum_flat))]
     three: Option<Arc<Paths<Vec3>>>,
 }
 
@@ -252,6 +258,7 @@ impl Scope {
         Self {
             writes: Arc::clone(&candidate.path_writes),
             two: prior(candidate),
+            #[cfg(not(thrum_flat))]
             three: prior(candidate),
         }
     }
@@ -297,7 +304,9 @@ pub(crate) fn lend<T: Any>(value: &T, entity: Entity) {
     let value: &dyn Any = value;
     if let Some(at) = value.downcast_ref::<Transform2d>() {
         lend_transform::<Vec2>(at, entity);
-    } else if let Some(at) = value.downcast_ref::<Transform3d>() {
+    }
+    #[cfg(not(thrum_flat))]
+    if let Some(at) = value.downcast_ref::<Transform3d>() {
         lend_transform::<Vec3>(at, entity);
     }
 }
@@ -360,7 +369,9 @@ pub(crate) fn submit<T: Any>(value: &T, entity: Entity, candidate: &mut Candidat
     let value: &dyn Any = value;
     if let Some(at) = value.downcast_ref::<Transform2d>() {
         submit_transform::<Vec2>(at, entity, candidate);
-    } else if let Some(at) = value.downcast_ref::<Transform3d>() {
+    }
+    #[cfg(not(thrum_flat))]
+    if let Some(at) = value.downcast_ref::<Transform3d>() {
         submit_transform::<Vec3>(at, entity, candidate);
     }
 }

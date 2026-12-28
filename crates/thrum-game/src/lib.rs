@@ -3,12 +3,11 @@
 // Whether what draws may be sent to another thread is asked through every type of a device.
 #![recursion_limit = "256"]
 // What only 3D scenes reach is left out of a 2D game's export, and is no fault here.
-#![cfg_attr(thrum_flat, allow(dead_code, unused_imports, unused_variables))]
 #![cfg_attr(
-    not(feature = "play"),
+    any(thrum_flat, not(thrum_play)),
     expect(
         dead_code,
-        reason = "a game's rules compile without the picture, which reads the rest"
+        reason = "headless and 2D sets omit the presentation code that consumes the remaining SDK declarations"
     )
 )]
 #![expect(
@@ -23,6 +22,7 @@ mod content;
 mod data;
 #[cfg(feature = "dev")]
 mod dev;
+#[cfg(not(thrum_flat))]
 pub mod doors3d;
 mod entity;
 mod error;
@@ -32,6 +32,7 @@ mod game;
 mod ids;
 mod input;
 mod level;
+#[cfg(not(thrum_flat))]
 mod level3d;
 mod library;
 mod list;
@@ -41,6 +42,7 @@ mod names;
 mod notice;
 mod number;
 pub mod physics;
+#[cfg(not(thrum_flat))]
 pub mod physics3d;
 mod player;
 mod prefab;
@@ -49,6 +51,7 @@ mod runtime;
 mod save;
 pub use save::{Keep, Kept, Loaded, Restored, SaveStatus, SaveType, Saves, Saving, Slot};
 mod scene;
+#[cfg(not(thrum_flat))]
 mod scenery;
 mod settings;
 pub mod sketch;
@@ -61,7 +64,7 @@ pub use dev::costs as __frame_costs;
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
 pub use game::__verify_cooked_music;
-#[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 #[doc(hidden)]
 pub use game::{__dev_deliver_game, __dev_run_mac_host};
 #[doc(hidden)]
@@ -72,15 +75,18 @@ pub use sound::output::Heard as __Heard;
 #[cfg(feature = "sound")]
 pub use sound::{Heard, HeardSound};
 mod space;
+#[cfg(not(thrum_flat))]
 mod space3d;
 mod time;
 mod transform;
+#[cfg(not(thrum_flat))]
 pub mod walkers3d;
 mod weather;
 
 pub use choice::Choice;
 pub use content::{Content, ContentType, Id, test_id};
 pub use data::{Component, Data, Event, PhaseType, Resource, SceneType};
+#[cfg(not(thrum_flat))]
 pub use doors3d::{Door3d, DoorUse, DoorUsed3d, Doors3d};
 pub use entity::family::{Family, Part};
 pub use entity::{Attach, Detach, Entities, Entity, Reparenting, Spawn};
@@ -147,6 +153,7 @@ pub use level::{
     Cell, FoundTiles, Level2d, LevelMut2d, LevelPiece, Mark, Placed, Tile, TileLoad, Tilemap,
     Tileset,
 };
+#[cfg(not(thrum_flat))]
 pub use level3d::{
     Bounds3d, FoundPieces3d, GroundPoint, Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d,
     MapAsset, Noise, Plants, Soil, SoilAsset, Terrain, Touched3d, Water, WaterAt,
@@ -154,6 +161,7 @@ pub use level3d::{
 pub use list::List;
 pub use number::{Num, Vec2, num, vec2};
 pub use physics::{Body2d, Contact2d, ContactKind, Physics2d};
+#[cfg(not(thrum_flat))]
 pub use physics3d::{
     Axle, Ball3d, Body3d, Broke3d, Car, Contact3d, Hinge3d, Limbs, Physics3d, Ragdoll, Slide3d,
     Tether3d, Weld3d, Wheel,
@@ -182,6 +190,7 @@ pub use space::{
     CellSize, Collider2d, Found, Hit, Layer, Layers, Motion, Move2d, Moved2d, Near, Rect, Side,
     Space2d, SpaceLoan, Swept,
 };
+#[cfg(not(thrum_flat))]
 pub use space3d::{
     Collider3d, Found3d, Hit3d, Motion3d, Move3d, Moved3d, Near3d, Space3d, Surface, Swept3d,
 };
@@ -194,6 +203,7 @@ pub use space3d::{
 pub use thrum_derive::Command;
 pub use time::{Cooldown, PhaseClock, Seconds, Tick, TickNumber, Timer, seconds};
 pub use transform::{Angle, Rot3, Transform2d, Transform3d, Vec3, vec3};
+#[cfg(not(thrum_flat))]
 pub use walkers3d::{
     Goal3d, Going, Noises3d, Noticed3d, Senses3d, Walkable3d, Walker3d, Walkers3d,
 };
@@ -388,26 +398,28 @@ pub mod prelude {
         ModelAsset, ModelClip, Music, MusicAsset, MusicLayer, MyInput, MyOffer, Num, Offer,
         OfferId, OfferStatus, Offers, Options, OptionsPart, Outbox, Outlines, Pad, PadId, Panel,
         Params, Part, Pause, PauseMenu, Pending, PerPlayer, Phase, PhaseClock, PhaseMut, Physics2d,
-        Placed, Plants, Player, PlayerAway, PlayerBack, PlayerJoined, PlayerLeft, PlayerStatus,
-        Players, PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random,
-        Ray3d, Rect, Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes,
-        Screen, Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side,
-        Single, Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split,
-        Sprite, SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
+        Placed, Player, PlayerAway, PlayerBack, PlayerJoined, PlayerLeft, PlayerStatus, Players,
+        PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random, Ray3d, Rect,
+        Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes, Screen,
+        Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side, Single,
+        Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split, Sprite,
+        SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
         Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui, Unheard, Vec2, Vec3,
-        Water, WaterAt, Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics,
-        prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
+        Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics, prefabs,
+        rules_module, seconds, sketch, test_id, vec2, vec3,
     };
+    #[cfg(not(thrum_flat))]
     pub use crate::{
-        Axle, Ball3d, Body3d, Bounds3d, Broke3d, Car, Collider3d, Contact3d, Grade, Hinge3d, Hit3d,
-        HitStop, Kick, KickParts, Lens, Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d,
-        Limbs, Me, Noise, Physics3d, Ragdoll, Slide3d, Soil, SoilAsset, Space3d, Spot3d, Spring,
-        Terrain, Tether3d, Weld3d, physics3d,
+        Axle, Ball3d, Body3d, Bounds3d, Broke3d, Car, Collider3d, Contact3d, Hinge3d, Hit3d,
+        Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d, Limbs, Noise, Physics3d, Ragdoll,
+        Slide3d, Soil, SoilAsset, Space3d, Terrain, Tether3d, Weld3d, physics3d,
     };
+    #[cfg(not(thrum_flat))]
     pub use crate::{
         Door3d, DoorUse, DoorUsed3d, Doors3d, Goal3d, Going, Noises3d, Noticed3d, Senses3d,
         Walkable3d, Walker3d, Walkers3d, doors3d, walkers3d,
     };
+    pub use crate::{Grade, HitStop, Kick, KickParts, Lens, Me, Spot3d, Spring};
     #[cfg(feature = "multiplayer")]
     pub use crate::{
         Invite, Link, Lobby, Multiplayer, Pausing, Peer, Session, SessionState, StandardLobby,
@@ -416,6 +428,8 @@ pub mod prelude {
     pub use crate::{
         Keep, Kept, Loaded, Restored, Save, SaveStatus, SaveType, Saves, Saving, Slot,
     };
+    #[cfg(not(thrum_flat))]
+    pub use crate::{Plants, Water, WaterAt};
 }
 
 /// Implementation details used by the game SDK's derives.
@@ -459,7 +473,7 @@ pub mod __derive {
     #[cfg(feature = "dev")]
     #[cfg_attr(docsrs, doc(cfg(feature = "dev")))]
     pub use serde_json::Value as DevValue;
-    #[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
     pub use wasm_bindgen as WebBinding;
 
     pub use crate::data::{
@@ -496,6 +510,7 @@ pub mod __derive {
     pub use crate::scene::authored::{AuthoredField, OwnDefault, ReadSceneField, SceneField};
     pub use crate::scene::{Duration, PhaseDuration, PlayerSpawn, SceneDescription, SpawnCallback};
     pub use crate::scene::{PhaseRequests, SceneRequests, StillRequests};
+    #[cfg(not(thrum_flat))]
     pub use crate::scenery::{NO_SCENERY, carry_scenery};
     pub use crate::settings::{
         Panel, ReadoutField, SettingFields, SettingValue, SliderField, StoredReadout,

@@ -133,7 +133,7 @@ impl Figures {
 
     /// Take a model's gaits, cloths and clips from the renderer, which holds them already.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn take_gaits(
@@ -159,7 +159,7 @@ impl Figures {
 
     /// How the last picture has a figure's body.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn drawn(&self, entity: Entity) -> Option<host::Drawn<'_>> {
@@ -169,7 +169,7 @@ impl Figures {
     /// Whether a figure's gaits have yet to load. Until then it is not drawn, as its model was not
     /// before it loaded: at rest it would face the way its file does.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn waits(&self, entity: Entity) -> bool {

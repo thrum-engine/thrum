@@ -27,36 +27,33 @@ sound = ["dep:thrum-audio", "dep:thrum-hearing"]
 multiplayer = ["dep:thrum-network", "dep:thrum-transport", "dep:sha2", "dep:getrandom", "dep:rustls", "dep:rustls-platform-verifier"]
 # Count pipelines and live GPU objects in `--thrum-costs` records (RENDER-2D's cost account).
 creation-counters = ["play", "thrum-render/creation-counters"]
-dev = ["dep:thrum-link", "dep:thrum-playtest", "dep:web-time", "thrum-transport?/conditioner", "thrum-app?/dev-link"]
+dev = ["spatial", "dep:thrum-link", "dep:thrum-playtest", "dep:web-time", "thrum-transport?/conditioner", "thrum-app?/dev-link"]
 # Choose these independently at export. Both kinds of rules work headlessly.
 weather = ["play", "thrum-render/weather", "dep:thrum-cloud-model", "dep:thrum-clouds"]
 water = ["play", "dep:thrum-sea-model", "dep:thrum-water", "dep:thrum-water-model"]
-ui = ["play", "dep:thrum-ui", "thrum-app/interface", "packed"]
+ui = ["play", "interface"]
+interface = ["canvas", "dep:thrum-ui", "thrum-app/interface", "packed"]
 # Unpack what is stored small: the built-in font, and a play that somebody sent.
 packed = ["dep:miniz_oxide"]
-play = ["thrum-link?/picture", "dep:thrum-app", "thrum-app/gamepad", "dep:thrum-asset-gpu", "dep:thrum-land-gpu", "dep:thrum-nav-overlay", "dep:thrum-render", "dep:bytemuck", "dep:wgpu", "dep:pollster", "dep:image", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:web-time"]
+# Only the release page may select the 2D canvas without the 3D host.
+canvas = ["thrum-link?/picture", "dep:thrum-app", "thrum-app/gamepad", "dep:thrum-render", "dep:bytemuck", "dep:wgpu", "dep:pollster", "dep:image", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:web-time"]
+play = ["canvas", "spatial", "dep:thrum-asset-gpu", "dep:thrum-land-gpu", "dep:thrum-nav-overlay"]
+spatial = ["dep:thrum-animation", "dep:thrum-dynamics3d", "dep:thrum-sim3d", "dep:thrum-land", "dep:thrum-nav", "dep:thrum-npc", "dep:thrum-scenery"]
 
 [dependencies]
 thrum-schema = { version = "=0.1.0", path = "../thrum-schema" }
 thrum-shader-check = { version = "=0.1.0", path = "../thrum-shader-check" }
-thrum-animation = { version = "=0.1.0", path = "../thrum-animation" }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset", features = ["audio-products"] }
 thrum-controls = { version = "=0.1.0", path = "../thrum-controls", default-features = false }
 thrum-cloud-model = { version = "=0.1.0", path = "../thrum-cloud-model", optional = true }
 thrum-core = { version = "=0.1.0", path = "../thrum-core" }
 thrum-derive = { version = "=0.1.0", path = "../thrum-derive" }
-thrum-dynamics3d = { version = "=0.1.0", path = "../thrum-dynamics3d" }
 thrum-link = { version = "=0.1.0", path = "../thrum-link", default-features = false, optional = true }
 thrum-network = { version = "=0.1.0", path = "../thrum-network", optional = true }
 thrum-transport = { version = "=0.1.0", path = "../thrum-transport", default-features = false, optional = true }
 sha2 = { version = "0.10.9", optional = true }
 getrandom = { version = "0.4.3", optional = true, features = ["wasm_js"] }
-thrum-nav = { version = "=0.1.0", path = "../thrum-nav" }
-thrum-npc = { version = "=0.1.0", path = "../thrum-npc" }
 thrum-sim2d = { version = "=0.1.0", path = "../thrum-sim2d" }
-thrum-land = { version = "=0.1.0", path = "../thrum-land" }
-thrum-scenery = { version = "=0.1.0", path = "../thrum-scenery" }
-thrum-sim3d = { version = "=0.1.0", path = "../thrum-sim3d" }
 thrum-audio = { version = "=0.1.0", path = "../thrum-audio", optional = true }
 thrum-hearing = { version = "=0.1.0", path = "../thrum-hearing", optional = true }
 glam = { version = "0.33.12", default-features = false, features = ["std"] }
@@ -89,14 +86,29 @@ image = { version = "0.25.10", default-features = false, features = ["png"], opt
 [target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))'.dependencies]
 thrum-transport = { version = "=0.1.0", path = "../thrum-transport", default-features = false, features = ["native"], optional = true }
 
-# The lobby's requests to an `https` match service, checked against the system's trusted certificates.
+# Native tools and headless hosts inspect every game. A release page selects only what it runs.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+thrum-animation = { version = "=0.1.0", path = "../thrum-animation" }
+thrum-dynamics3d = { version = "=0.1.0", path = "../thrum-dynamics3d" }
+thrum-sim3d = { version = "=0.1.0", path = "../thrum-sim3d" }
+thrum-land = { version = "=0.1.0", path = "../thrum-land" }
+thrum-nav = { version = "=0.1.0", path = "../thrum-nav" }
+thrum-npc = { version = "=0.1.0", path = "../thrum-npc" }
+thrum-scenery = { version = "=0.1.0", path = "../thrum-scenery" }
 # What the development build's playtest worker says to the tool.
 thrum-playtest = { version = "=0.1.0", path = "../thrum-playtest", optional = true }
+# The lobby checks HTTPS against the system certificates.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 rustls-platform-verifier = { version = "0.7.1", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+thrum-animation = { version = "=0.1.0", path = "../thrum-animation", optional = true }
+thrum-dynamics3d = { version = "=0.1.0", path = "../thrum-dynamics3d", optional = true }
+thrum-sim3d = { version = "=0.1.0", path = "../thrum-sim3d", optional = true }
+thrum-land = { version = "=0.1.0", path = "../thrum-land", optional = true }
+thrum-nav = { version = "=0.1.0", path = "../thrum-nav", optional = true }
+thrum-npc = { version = "=0.1.0", path = "../thrum-npc", optional = true }
+thrum-scenery = { version = "=0.1.0", path = "../thrum-scenery", optional = true }
 js-sys = { version = "0.3.106", optional = true }
 thrum-transport = { version = "=0.1.0", path = "../thrum-transport", default-features = false, features = ["browser"], optional = true }
 wasm-bindgen = { version = "0.2.129", optional = true }

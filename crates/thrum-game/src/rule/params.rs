@@ -537,12 +537,13 @@ impl<T: crate::Resource> std::ops::DerefMut for ResMut<'_, T> {
 /// How to give a scene the resource that a rule names.
 pub(crate) fn provide_hint(kind: TypeId) -> &'static str {
     if kind == TypeId::of::<crate::Weather>() {
-        "Give the scene weather: scene.weather(Weather::fair())."
-    } else if kind == TypeId::of::<crate::Noises3d>() {
-        "Name walkers3d::step in scene.rules, after the rules that make noises. It brings them and hears them."
-    } else {
-        "Register it with scene.resource(..) or Game::resource(..)."
+        return "Give the scene weather: scene.weather(Weather::fair()).";
     }
+    #[cfg(not(thrum_flat))]
+    if kind == TypeId::of::<crate::Noises3d>() {
+        return "Name walkers3d::step in scene.rules, after the rules that make noises. It brings them and hears them.";
+    }
+    "Register it with scene.resource(..) or Game::resource(..)."
 }
 
 fn get_resource<T: Data>(value: Option<&T>, name: &str) -> Result<T> {
@@ -660,11 +661,14 @@ fn put_back<T: crate::Resource>(mut value: T, context: &mut Context<'_, '_>) -> 
         && let Some(current) = resources.get::<crate::Physics2d>()
     {
         physics.keep_substeps(current.substeps_now());
-    } else if let Some(physics) = any.downcast_mut::<crate::Physics3d>()
+    }
+    #[cfg(not(thrum_flat))]
+    if let Some(physics) = any.downcast_mut::<crate::Physics3d>()
         && let Some(current) = resources.get::<crate::Physics3d>()
     {
         physics.keep_substeps(current.substeps_now());
-    } else if let Some(weather) = any.downcast_mut::<crate::Weather>()
+    }
+    if let Some(weather) = any.downcast_mut::<crate::Weather>()
         && let Some(current) = resources.get::<crate::Weather>()
     {
         weather.join(current.air());

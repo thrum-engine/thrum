@@ -792,6 +792,7 @@ impl Transform3d {
     /// at.teleport(vec3(3, 4, 5));
     /// assert_eq!(at.position, vec3(3, 4, 5));
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn teleport(&mut self, point: Vec3) {
         crate::space::path::teleport(self, point);
     }
@@ -802,6 +803,7 @@ impl Transform3d {
     /// use thrum::prelude::*;
     /// fn step(at: &mut Transform3d, moved: &thrum::Moved3d) { at.follow(moved); }
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn follow(&mut self, moved: &crate::Moved3d) {
         crate::space::path::follow(self, moved.path(), moved.position);
     }

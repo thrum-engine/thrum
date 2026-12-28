@@ -102,7 +102,7 @@ pub struct UnheardSound {
 #[derive(Default)]
 pub(crate) struct Tally {
     #[cfg_attr(
-        all(feature = "play", not(any(feature = "sound", feature = "dev"))),
+        all(thrum_play, not(any(feature = "sound", feature = "dev"))),
         expect(dead_code, reason = "a sound output and the tools read the count")
     )]
     pub(crate) started: u64,

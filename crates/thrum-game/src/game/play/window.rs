@@ -74,7 +74,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     #[test]
     fn every_page_has_room_for_its_words_on_every_screen_at_every_size() {
         let mut game = Game::new("Room")

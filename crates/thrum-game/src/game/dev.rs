@@ -1,7 +1,7 @@
 mod catalog;
 pub(crate) mod hands;
 #[cfg(test)]
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 mod held_tests;
 pub(super) mod holds;
 mod minds;
@@ -9,12 +9,12 @@ mod moments;
 mod people;
 mod pictures;
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 mod point;
 #[cfg(not(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 )))]
 mod point_nowhere;
@@ -211,7 +211,7 @@ impl TestGame {
                 .expect("attached tool")
                 .send(&response);
         }
-        #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+        #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
         self.answer_engine_shaders();
         let link = self.dev_link.as_mut().expect("attached tool");
         link.flush();
@@ -236,7 +236,7 @@ impl TestGame {
 
     /// Answer a request that was left for the host.
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn dev_answer(&mut self, id: u64, result: Result<Value>) {
@@ -251,7 +251,7 @@ impl TestGame {
     }
 
     /// Say that the host still works on a request, and on which part of it.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) fn dev_say(&mut self, id: u64, part: &str) {
         let tick = self.runtime.tick();
         if let Some(link) = &mut self.dev_link {
@@ -308,7 +308,7 @@ impl TestGame {
 
     /// Run the ticks an outstanding picture asked for, once its capture is armed, so the
     /// captured submission is the one whose host call committed them.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) fn run_picture_steps(&mut self, armed: Option<u64>) -> Result {
         let Some(link) = &mut self.dev_link else {
             return Ok(());
@@ -327,7 +327,7 @@ impl TestGame {
 
     /// Run the ticks a picture asked for before it is drawn at all, for one that shows what the ticks
     /// leave the walkers with in mind.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) fn step_for_minds(&mut self) -> Result {
         let link = self.dev_link.as_mut().filter(|link| link.picture.is_some());
         let steps = link.map_or(0, |link| std::mem::take(&mut link.picture_steps));
@@ -445,7 +445,7 @@ impl TestGame {
     }
 
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn publish_dev_picture(&mut self, id: u64, mut result: Result<Value>) {
@@ -484,7 +484,7 @@ impl TestGame {
         }
     }
 
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) fn dev_open_tools(&mut self) {
         if let Some(link) = &mut self.dev_link {
             link.send(&json!({"event": "open_tools"}));
@@ -492,7 +492,7 @@ impl TestGame {
     }
 
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn publish_dev_frame(&mut self, sample: &thrum_render::runtime::FrameSample) {
@@ -792,7 +792,7 @@ impl TestGame {
         }
     }
 
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_content(&mut self, id: u64) -> Result<Reply> {
         if self.hosted
             && let Some(link) = &mut self.dev_link
@@ -808,7 +808,7 @@ impl TestGame {
         }
     }
 
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_shader(&mut self, id: u64, shaders: BTreeMap<String, String>) -> Result<Reply> {
         if self.hosted
             && let Some(link) = &mut self.dev_link
@@ -825,7 +825,7 @@ impl TestGame {
     }
 
     /// Compile the saved shaders of the engine on another thread, so the game keeps running.
-    #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn dev_reload_engine_shaders(&mut self, id: u64) -> Result<Reply> {
         if self.hosted
             && let Some(link) = &mut self.dev_link
@@ -844,7 +844,7 @@ impl TestGame {
     }
 
     /// Answer a finished [`Self::dev_reload_engine_shaders`]. The next frame draws the result.
-    #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn answer_engine_shaders(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let Some(link) = &mut self.dev_link else {
@@ -878,7 +878,7 @@ impl TestGame {
         link.send(&response);
     }
 
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_effects(&mut self, effects: BTreeMap<String, Value>) -> Result<Reply> {
         let mut parsed = BTreeMap::new();
         for (name, value) in effects {
@@ -909,13 +909,13 @@ impl TestGame {
 
     fn dev_request(&mut self, id: u64, request: Request) -> Result<Reply> {
         match request {
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             Request::ReloadContent => self.dev_reload_content(id),
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             Request::ReloadShader { shaders } => self.dev_reload_shader(id, shaders),
-            #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             Request::ReloadEffects { effects } => self.dev_reload_effects(effects),
-            #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+            #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
             Request::ReloadEngineShaders => self.dev_reload_engine_shaders(id),
             Request::Picture { .. } => Err(Error::invalid(
                 "dev picture",
@@ -924,11 +924,7 @@ impl TestGame {
             Request::Pixel(pointed) => self.ask_pixel(id, &pointed),
             Request::WatchPointing => self.watch_pointing(id),
             Request::FrameCosts(asked) => self.dev_frame_costs(asked).map(Reply::Now),
-            #[cfg(all(
-                feature = "play",
-                feature = "ui",
-                any(target_os = "macos", target_arch = "wasm32")
-            ))]
+            #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
             Request::TraceInspect {
                 tick,
                 input,
@@ -936,11 +932,7 @@ impl TestGame {
             } => self
                 .inspect_input(tick, input.as_deref(), viewport)
                 .map(Reply::Now),
-            #[cfg(all(
-                feature = "play",
-                feature = "ui",
-                any(target_os = "macos", target_arch = "wasm32")
-            ))]
+            #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
             Request::TraceRange { tick, ticks } => self.inspect_range(tick, ticks).map(Reply::Now),
             #[cfg(feature = "dev")]
             Request::TraceRecording { tick, offset, from } => {
@@ -948,7 +940,7 @@ impl TestGame {
             }
             #[cfg(all(
                 feature = "dev",
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             Request::TracePrepare {
@@ -961,7 +953,7 @@ impl TestGame {
                 .map(Reply::Now),
             #[cfg(all(
                 feature = "dev",
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             Request::TraceCommit => self.commit_trace().map(Reply::Now),
@@ -997,13 +989,13 @@ impl TestGame {
             Request::Figure { entity, worst } => {
                 self.dev_figure(entity.as_deref(), worst).map(Reply::Now)
             }
-            #[cfg(all(feature = "sound", feature = "play"))]
+            #[cfg(all(feature = "sound", thrum_play))]
             Request::Listen {
                 seconds,
                 ticks,
                 only,
             } => self.dev_listen(seconds, ticks, only).map(Reply::Now),
-            #[cfg(all(feature = "sound", feature = "play"))]
+            #[cfg(all(feature = "sound", thrum_play))]
             Request::ListenTo { sound } => self.dev_listen_to(&sound).map(Reply::Now),
             Request::WatchMinds => Ok(self.watch(|link| &mut link.minds, id)),
             Request::Resource { name, field } => self
@@ -1226,7 +1218,7 @@ impl TestGame {
         Ok(())
     }
 
-    #[cfg(all(target_os = "macos", feature = "play", feature = "multiplayer"))]
+    #[cfg(all(target_os = "macos", thrum_play, feature = "multiplayer"))]
     pub(crate) fn in_match(&self) -> bool {
         !matches!(self.dev_access, Access::Solo)
     }
@@ -1355,14 +1347,14 @@ impl TestGame {
             .and_then(|link| link.adapter.as_ref())
         {
             status["adapter"] = adapter.clone();
-            #[cfg(all(feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
             if let Some(raw) = super::play::web::dev_string("thrumNavigation")
                 && let Ok(navigation) = serde_json::from_str::<Value>(&raw)
             {
                 status["navigation"] = navigation;
             }
         }
-        #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
         if let Some(stats) = self.dev_link.as_ref().and_then(|link| link.cooked.as_ref()) {
             let stats = stats.lock().expect("cooked asset stats");
             status["assets"] = json!({"generation":stats.drawn,"manifest":stats.drawn_manifest_hash.map(|hash|hash.to_string()),
@@ -1378,11 +1370,7 @@ impl TestGame {
             let (first, last) = self.retained_range().unzip();
             status["recording"] = json!({"root": if recording.starts_from_image(){"image"}else{"start"},
                 "first_tick":first,"latest_tick":last});
-            #[cfg(all(
-                feature = "play",
-                feature = "ui",
-                any(target_os = "macos", target_arch = "wasm32")
-            ))]
+            #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
             if self.dev_entry.is_some() {
                 status["recording"]["inspect"] = json!(true);
             }

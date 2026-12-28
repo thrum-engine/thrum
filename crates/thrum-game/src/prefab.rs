@@ -54,6 +54,7 @@ impl<N> fmt::Debug for Prefab<N> {
 impl<N: Data> Data for Prefab<N> {
     const SCHEMA: &'static str = "thrum::Prefab";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N::SCHEMA_ID]);
+    const SPATIAL: bool = N::SPATIAL;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N::SAVED_ID]);
 
@@ -1209,6 +1210,23 @@ pub(crate) struct Authored {
 }
 
 impl Authored {
+    #[cfg(not(thrum_flat))]
+    pub(crate) fn uses_column(&self, matches: impl Fn(Column) -> bool) -> bool {
+        let mut found = false;
+        let mut check = |column| found |= matches(column);
+        (self.required)(&mut check);
+        for change in &self.definition.changes {
+            check(match change {
+                Change::Set(field) => field.column(),
+                Change::Tweak(column, _) => *column,
+            });
+        }
+        for child in &self.definition.children {
+            child.spawn.columns(&mut check);
+        }
+        found
+    }
+
     pub(crate) fn new<N: Fields>(name: Prefab<N>, definition: PrefabDef) -> Self {
         Self {
             key: name.declaration.key,

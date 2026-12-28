@@ -1,13 +1,15 @@
 //! Where the labels over things are in one picture. A frame function names the thing, and the camera
 //! and every pose are final only when all of them have run.
 
+#[cfg(not(thrum_flat))]
+use crate::{Collider3d, Model, Transform3d, frame::shape::DEFAULT_VIEWPORT};
 use glam::Vec3 as Point;
 
 use crate::{
-    Collider2d, Collider3d, Entity, Model, Num, Shape2d, Transform2d, Transform3d,
+    Camera2d, Collider2d, Entity, Num, Shape2d, Transform2d,
     frame::{
         camera3d::{Room, View},
-        shape::{DEFAULT_VIEWPORT, ShapeView},
+        shape::ShapeView,
         spot::{Spot, Spot3d},
         standing::{Showing, Source},
         ui::{Over, Seen, Thing, key_id, toward},
@@ -55,9 +57,12 @@ impl TestGame {
         let before = std::mem::take(&mut interface.sighted);
         let screen = &self.screen;
         let state = &self.authority.state;
+        #[cfg(not(thrum_flat))]
         let extent = viewport.unwrap_or(DEFAULT_VIEWPORT);
+        #[cfg(not(thrum_flat))]
         let view = &self.views[state.scene];
         let sight = match screen.view3d {
+            #[cfg(not(thrum_flat))]
             Some(seen) if view.camera3d.is_some() => Sight::Deep {
                 view: seen,
                 extent,
@@ -67,7 +72,7 @@ impl TestGame {
                 },
             },
             _ => {
-                let camera = screen.value::<crate::Camera2d>().unwrap_or_default();
+                let camera = screen.value::<Camera2d>().unwrap_or_default();
                 Sight::Flat(ShapeView::from_camera(camera, viewport))
             }
         };
@@ -133,6 +138,7 @@ impl TestGame {
         let handle = self.there(showing, entity)?;
         // A page has only what pictures ask it for, and the world has every size.
         let standing = self.committed();
+        #[cfg(not(thrum_flat))]
         if let Some(stood) = showing.shown::<Transform3d>(handle, entity) {
             let [x, y, z] = stood.pose.position;
             let pose = standing.ends::<Transform3d>(handle, entity).now;

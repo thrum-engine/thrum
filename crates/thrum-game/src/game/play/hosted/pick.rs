@@ -73,7 +73,7 @@ pub(super) struct Names {
     ribbons: Vec<Named>,
     decals: Vec<Named>,
     /// The interface's rows, in the same way.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     interface: Vec<(usize, super::interface::Painted)>,
     lamps: Vec<Lamp>,
     /// The middle of a 2D picture in the world, and its pixels to a unit.
@@ -99,12 +99,12 @@ fn at_row<T>(runs: &[(usize, T)], row: u32) -> Option<&T> {
 impl Names {
     /// The rows of the interface that are the game's. After them come the marks that tools have in
     /// the window, which a question looks through.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn interface_rows(&self) -> Option<u32> {
         u32::try_from(self.interface.iter().map(|(rows, _)| rows).sum::<usize>()).ok()
     }
 
-    #[cfg(not(feature = "ui"))]
+    #[cfg(not(thrum_ui))]
     #[expect(
         clippy::unused_self,
         reason = "a game with an interface counts its rows"
@@ -185,7 +185,7 @@ impl Source {
             bursts: bursts.collect(),
             ribbons: ribbons.collect(),
             decals: decals.collect(),
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             interface: self.interface_of(game),
             lamps,
             view: picture.map(|picture| {
@@ -195,7 +195,7 @@ impl Source {
         })
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     fn interface_of(&self, game: &TestGame) -> Vec<(usize, super::interface::Painted)> {
         let Some(interface) = &self.interface else {
             return Vec::new();
@@ -550,7 +550,7 @@ impl Source {
     }
 
     /// Paint what is marked over the game's own interface.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(super) fn paint_marks(
         &self,
         paint: Option<thrum_ui::PaintList>,
@@ -785,7 +785,7 @@ fn drawn_told(game: &TestGame, named: Option<&Named>) -> Value {
     told
 }
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 fn interface_told(names: &Names, row: u32) -> Value {
     let Some(painted) = at_row(&names.interface, row) else {
         return json!({"kind": "interface"});
@@ -798,13 +798,13 @@ fn interface_told(names: &Names, row: u32) -> Value {
     told
 }
 
-#[cfg(not(feature = "ui"))]
+#[cfg(not(thrum_ui))]
 fn interface_told(_: &Names, _: u32) -> Value {
     json!({"kind": "interface"})
 }
 
 /// The rows of the interface that belong together with one.
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 fn interface_rows(names: &Names, row: u32) -> Vec<Thing> {
     let mut first = 0;
     for (rows, _) in &names.interface {
@@ -820,7 +820,7 @@ fn interface_rows(names: &Names, row: u32) -> Vec<Thing> {
     Vec::new()
 }
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 fn names_len(names: &Names, first: usize) -> usize {
     let mut at = 0;
     for (rows, _) in &names.interface {
@@ -832,7 +832,7 @@ fn names_len(names: &Names, first: usize) -> usize {
     0
 }
 
-#[cfg(not(feature = "ui"))]
+#[cfg(not(thrum_ui))]
 fn interface_rows(_: &Names, row: u32) -> Vec<Thing> {
     vec![Thing::Interface(row)]
 }
@@ -909,14 +909,14 @@ pub(super) fn takes(game: &mut TestGame, event: &DeviceEvent) -> bool {
                 game.point(None);
             }
         }
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         DeviceEvent::Interface(event) => return takes_interface(game, event),
         _ => return false,
     }
     true
 }
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 fn takes_interface(game: &mut TestGame, event: &thrum_ui::Event<thrum_app::KeyCode>) -> bool {
     use thrum_ui::{Contact, Event};
     let link = game.dev_link.as_mut().expect("a tool is attached");

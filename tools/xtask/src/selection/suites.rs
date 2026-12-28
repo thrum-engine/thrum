@@ -38,7 +38,10 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
     (
         "test_web_closure.py",
         Inputs {
-            paths: &["crates/thrum-engine/engine.rs", "crates/thrum-game/Cargo.toml"],
+            paths: &[
+                "crates/thrum-engine/engine.rs",
+                "crates/thrum-game/Cargo.toml",
+            ],
             packages: &[],
         },
     ),

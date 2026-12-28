@@ -19,7 +19,7 @@ use crate::{
 
 #[cfg(feature = "dev")]
 pub(super) mod carried;
-#[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 pub(super) mod kept;
 #[cfg(feature = "dev")]
 pub(super) mod live;
@@ -27,7 +27,7 @@ pub(super) mod sent;
 pub(super) use sent::Audience;
 #[cfg(all(
     feature = "dev",
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(super) mod trace;
@@ -39,7 +39,7 @@ const FORMAT: u32 = 1;
 const STREAM: &[u8] = b"THRUM RUN 1\n";
 
 #[cfg(any(
-    all(feature = "play", target_os = "macos"),
+    all(thrum_play, target_os = "macos"),
     all(feature = "dev", not(target_arch = "wasm32"))
 ))]
 pub(super) struct Stream {
@@ -48,7 +48,7 @@ pub(super) struct Stream {
 }
 
 #[cfg(any(
-    all(feature = "play", target_os = "macos"),
+    all(thrum_play, target_os = "macos"),
     all(feature = "dev", not(target_arch = "wasm32"))
 ))]
 impl Stream {
@@ -150,7 +150,7 @@ struct RecordedRun {
 
 impl RecordedRun {
     /// What a file of this run begins with.
-    #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+    #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn without_ticks(&self) -> Self {
         Self {
             format: self.format,
@@ -852,7 +852,7 @@ impl TestGame {
             self.edits += 1;
         }
         #[cfg(any(
-            all(feature = "play", target_os = "macos"),
+            all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
         if self.recorded_file.is_some() {
@@ -913,7 +913,7 @@ impl TestGame {
     }
 
     #[cfg(any(
-        all(feature = "play", target_os = "macos"),
+        all(thrum_play, target_os = "macos"),
         all(feature = "dev", not(target_arch = "wasm32"))
     ))]
     pub(super) fn record_to_file(&mut self, path: &Path) -> Result {
@@ -942,7 +942,7 @@ impl TestGame {
             tool_hold: self.screen.tool_hold,
         };
         #[cfg(any(
-            all(feature = "play", target_os = "macos"),
+            all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
         if let Some(stream) = &mut self.recorded_file {
@@ -972,7 +972,7 @@ impl TestGame {
         }
         #[cfg(feature = "dev")]
         self.rotate_history(observations);
-        #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+        #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
         self.keep_run();
     }
 }
@@ -1092,7 +1092,7 @@ impl Game {
 #[cfg_attr(
     not(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )),
     expect(

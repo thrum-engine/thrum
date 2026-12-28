@@ -116,7 +116,7 @@ impl TestGame {
             let why = "a match runs on every machine in it at once, so it can't go to another tick";
             return Err(Error::invalid("go", why));
         }
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         if self.recorded_file.is_some() {
             let why = "`thrum run --record <file>` writes one play from its start to its end. Open the game without it to go to another tick";
             return Err(Error::invalid("go", why));

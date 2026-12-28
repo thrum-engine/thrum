@@ -315,7 +315,7 @@ impl TestGame {
             .take_if(|mark| first.is_some_and(|first| first > mark.tick));
         // A stream still needs the ordinary capture path even if the image
         // was too large. Discard its in-memory mirror, never its writer.
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         if self.recording.is_none() && self.recorded_file.is_some() {
             self.recording = live.history.earlier.pop_back().map(|part| part.run);
             self.trace_live = None;

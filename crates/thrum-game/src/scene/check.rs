@@ -56,7 +56,11 @@ fn rules_and_signatures(scene: &Definition) -> Vec<(&'static str, &Signature)> {
     all
 }
 
-fn signatures(scene: &Definition) -> impl Iterator<Item = &Signature> {
+pub(super) fn uses_space3d(scene: &Definition) -> bool {
+    signatures(scene).any(Signature::uses_space3d)
+}
+
+pub(crate) fn signatures(scene: &Definition) -> impl Iterator<Item = &Signature> {
     rules_and_signatures(scene)
         .into_iter()
         .map(|(_, signature)| signature)

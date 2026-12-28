@@ -1,9 +1,11 @@
 //! The 3D shapes entities show, what they are made of, and one screen's changes to them.
+#[cfg(not(thrum_flat))]
+use crate::Collider3d;
 use std::{cell::RefCell, collections::HashMap, hash::BuildHasherDefault};
 
 use crate::{
-    Angle, Collider3d, Color, Component, Data, Entity, Num, Rot3, Seconds, ShaderInput, Tick,
-    Transform3d, Vec3, vec3,
+    Angle, Color, Component, Data, Entity, Num, Rot3, Seconds, ShaderInput, Tick, Transform3d,
+    Vec3, vec3,
 };
 
 use super::{
@@ -23,16 +25,18 @@ pub use asset::{ModelAsset, ModelClip, Play};
 pub(crate) use asset::{Played, PlayedPose, Playing};
 pub(crate) use shade::Shade;
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
+#[cfg(not(thrum_flat))]
 pub(crate) use shape::Shape;
 pub(crate) use shape::{Made, Stance};
 pub(crate) use surface::Cover;
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
+#[cfg(not(thrum_flat))]
 pub(crate) use surface::{Laid, Pattern, Under};
 
 #[derive(Data, Copy)]
@@ -327,6 +331,7 @@ impl Model {
     /// assert_eq!(model.collider(), Collider3d::cuboid(1, 1, 1).standing());
     /// let _crate = (Transform3d::at(0, 0, 0), model, model.collider());
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn collider(&self) -> Collider3d {
         let Vec3 { x, y, z } = self.size;
         if let Solid::Asset(asset) = self.solid

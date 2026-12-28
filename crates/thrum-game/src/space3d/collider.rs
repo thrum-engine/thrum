@@ -15,6 +15,7 @@ use crate::{
 pub(crate) const MAX_PARTS: usize = 8;
 
 #[derive(Data, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::__internal::space3d::Solid", "space3d::collider")]
 pub(crate) enum Solid {
     Sphere(Num),
@@ -28,6 +29,7 @@ pub(crate) enum Solid {
 
 /// One solid of a collider, placed about the entity.
 #[derive(Data, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::__internal::space3d::Part", "space3d::collider")]
 pub(crate) struct Part {
     pub(crate) solid: Solid,
@@ -205,6 +207,7 @@ const BEFORE_HULLS: u128 = {
 
 // Only the parts in use are written, so a plain collider costs a plain collider's bytes.
 impl Data for Parts {
+    const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::__internal::space3d::Parts";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[Part::SCHEMA_ID]);
     const FORMER_SCHEMA: &'static str = "thrum::space3d::Parts(u8, [Part])";
@@ -244,6 +247,7 @@ impl Data for Parts {
 /// It is centred on its entity until a call places it otherwise. The calls that place it act in
 /// the order they are written, each on the shape as it then stands.
 #[derive(crate::Component)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Collider3d", "space3d::collider")]
 /// ```
 /// use thrum::prelude::*;

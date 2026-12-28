@@ -37,12 +37,14 @@ use crate::{
 const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive history");
 
 mod assets;
+#[cfg(not(thrum_flat))]
 pub(crate) mod figures;
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
 pub use assets::__verify_cooked_music;
 mod bindings;
 mod camera;
+#[cfg(not(thrum_flat))]
 mod camera3d;
 mod checked;
 mod crew;
@@ -50,7 +52,7 @@ mod crew;
 pub(crate) mod dev;
 #[cfg(all(
     feature = "dev",
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_arch = "wasm32")
 ))]
 pub(crate) use dev::stopped::refusal;
@@ -83,17 +85,18 @@ mod playtest;
 pub use playtest::{Measured, Playtest, PlaytestNumber};
 pub(crate) mod recording;
 pub use recording::Recording;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 mod play;
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
+#[cfg(not(thrum_flat))]
 pub(crate) use play::hosted::drawn3d::{HOST_DRAWN3D, HostDrawn3d};
-#[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+#[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 pub(crate) use play::web::dev_string;
 pub(crate) mod reload;
-#[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 pub use play::{__dev_deliver_game, __dev_run_mac_host};
 pub(crate) mod restart;
 #[cfg(test)]
@@ -143,21 +146,22 @@ macro_rules! harness_example {
 /// Only declarations can reach the constructors. In particular a replacement
 /// library cannot change an already compiled game's drawing or movement.
 #[derive(Clone, Copy, Default)]
+#[cfg(not(thrum_flat))]
 struct Art {
     figures: Option<figures::host::Make>,
     cloths: Option<figures::cloths::Make>,
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     models: Option<play::hosted::props::Make>,
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     drawn: Option<HostDrawn3d>,
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     bank: Option<fn() -> thrum_render::cloud_sea::Bank>,
@@ -225,9 +229,10 @@ pub struct NewGame(Description);
 /// ```
 pub fn link_models() {
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
+    #[cfg(not(thrum_flat))]
     crate::library::register_art(&play::hosted::props::LINK);
 }
 
@@ -237,6 +242,7 @@ pub fn link_models() {
 /// thrum::__derive::link_figures();
 /// ```
 pub fn link_figures() {
+    #[cfg(not(thrum_flat))]
     crate::library::register_art(&figures::host::LINK);
 }
 
@@ -246,6 +252,7 @@ pub fn link_figures() {
 /// thrum::__derive::link_cloths();
 /// ```
 pub fn link_cloths() {
+    #[cfg(not(thrum_flat))]
     crate::library::register_art(&figures::cloths::LINK);
 }
 
@@ -343,25 +350,17 @@ impl Game {
     pub fn __face(&self) -> String {
         let description = &self.description;
         let theme = &description.theme;
-        let scenes = || description.scenes.iter().flatten().map(|(_, scene)| scene);
-        let weather = scenes().any(|scene| scene.declares_weather(&description.resources));
-        let water = description
-            .rules_module
-            .and_then(|rules| rules.water)
-            .unwrap_or_else(|| scenes().any(Definition::can_edit_level))
-            || description.content.iter().any(|source| source.water)
-            || crate::library::ids(description.library_set)
-                .iter()
-                .any(|id| (id.water)())
-            || scenes()
-                .flat_map(|scene| &scene.files)
-                .any(|file| file.declares_water());
+        let PageNeeds {
+            spatial,
+            weather,
+            water,
+        } = description.page_needs();
         serde_json::json!({
             "name": self.description.name,
             "panel": theme.panel.css(),
             "ink": theme.ink.css(),
             "accent": theme.accent.css(),
-            "is_3d": scenes().any(Definition::is_3d),
+            "is_3d": spatial,
             "uses_weather": weather,
             "uses_water": water,
         })
@@ -579,9 +578,14 @@ impl Game {
         let characters = scenes
             .iter()
             .try_for_each(|(_, scene)| crate::scene::check::kind::characters(scene));
+        #[cfg(not(thrum_flat))]
         let files = || scenes.iter().flat_map(|(_, scene)| &scene.files);
+        #[cfg(not(thrum_flat))]
         let shaped = |prefab: u128| files().any(|file| file.shapes(prefab));
+        #[cfg(thrum_flat)]
+        let shaped = |_: u128| false;
         let prefabs = Catalog::compile(prefabs, library_set, &shaped)?;
+        #[cfg(not(thrum_flat))]
         files().try_for_each(|file| file.check(&prefabs))?;
         let initial_values = std::iter::once(value.as_ref()).chain(
             resources
@@ -592,9 +596,9 @@ impl Game {
         );
         let compile_content = || {
             let embedded = rules_module.and_then(RulesModule::content);
-            #[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
             let live_content = dev_string("thrumContent");
-            #[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+            #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
             let embedded = embedded.or(live_content.as_deref());
             let embedded = embedded
                 .map(serde_json::from_str)
@@ -989,17 +993,19 @@ impl Game {
         if installed_image {
             sampler.resume(&authority.state.input);
         }
+        #[cfg(not(thrum_flat))]
         let linked = crate::library::constructors(library_set);
+        #[cfg(not(thrum_flat))]
         let art = Art {
             figures: linked.get(),
             cloths: linked.get(),
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             models: linked.get(),
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             drawn: frames
@@ -1007,7 +1013,7 @@ impl Game {
                 .find_map(|callbacks| ScreenState::draws3d(callbacks))
                 .map(|declaration| declaration.host),
             #[cfg(all(
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             bank: (!cfg!(thrum_flat)
@@ -1016,8 +1022,9 @@ impl Game {
             .then_some(thrum_render::cloud_sea::Bank::default),
         };
         let mut game = TestGame {
+            #[cfg(not(thrum_flat))]
             art,
-            #[cfg(any(feature = "ui", feature = "multiplayer"))]
+            #[cfg(any(thrum_ui, feature = "multiplayer"))]
             name,
             restart_warning: if installed_image {
                 None
@@ -1028,7 +1035,7 @@ impl Game {
             trace_live: None,
             #[cfg(all(
                 feature = "dev",
-                feature = "ui",
+                thrum_ui,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             trace_session: None,
@@ -1037,7 +1044,7 @@ impl Game {
             #[cfg(feature = "dev")]
             edits: 0,
             #[cfg(any(
-                all(feature = "play", target_os = "macos"),
+                all(thrum_play, target_os = "macos"),
                 all(feature = "dev", not(target_arch = "wasm32"))
             ))]
             recorded_file: None,
@@ -1074,7 +1081,7 @@ impl Game {
             },
             #[cfg(all(
                 feature = "dev",
-                feature = "play",
+                thrum_play,
                 any(target_os = "macos", target_arch = "wasm32")
             ))]
             dev_entry: rules_module.and_then(|m| m.entry),
@@ -1124,7 +1131,7 @@ impl Game {
             lobby_start,
             #[cfg(feature = "multiplayer")]
             lobby_selector,
-            #[cfg(all(feature = "multiplayer", feature = "play", target_os = "macos"))]
+            #[cfg(all(feature = "multiplayer", thrum_play, target_os = "macos"))]
             lobby_checkpoint,
             #[cfg(feature = "dev")]
             dev_link: None,
@@ -1143,6 +1150,7 @@ impl Game {
             #[cfg(feature = "dev")]
             dev_key,
         };
+        #[cfg(not(thrum_flat))]
         game.screen.figures.know(&assets, &game.art);
         game.screen.seats.seating = seating::Seating::new(local_players);
         #[cfg(feature = "multiplayer")]
@@ -1214,21 +1222,23 @@ fn register_picture_columns(
     ];
     // Only a game that steps them has a place for cars, for doors, which are heard shut, and for walkers, who
     // carry lamps.
+    #[cfg(not(thrum_flat))]
     let stepped = [
         Column::of::<crate::Car>(),
         Column::of::<crate::Door3d>(),
         Column::of::<crate::Walker3d>(),
     ];
+    #[cfg(not(thrum_flat))]
     let stepped = stepped.map(|column| (deep && registry.holds(column.key)).then_some(column));
-    let own = frame_columns
-        .into_iter()
-        .chain(model_columns(deep))
-        .chain(stepped.into_iter().flatten());
+    let own = frame_columns.into_iter().chain(model_columns(deep));
+    #[cfg(not(thrum_flat))]
+    let own = own.chain(stepped.into_iter().flatten());
     for column in own.chain(flat) {
         if !selected.contains(&column.key) {
             // A picture shows both between the last two ticks.
             let temporal = [
                 Column::of::<crate::Transform3d>().key,
+                #[cfg(not(thrum_flat))]
                 Column::of::<crate::Car>().key,
             ]
             .contains(&column.key);
@@ -1286,7 +1296,64 @@ impl NewGame {
     }
 }
 
+/// Keep the same simulation in the shipping page and on its native authority.
+/// A rule can read a 3D component in a game without a 3D camera.
+struct PageNeeds {
+    spatial: bool,
+    weather: bool,
+    water: bool,
+}
+
 impl Description {
+    fn page_needs(&self) -> PageNeeds {
+        let scenes = || self.scenes.iter().flatten().map(|(_, scene)| scene);
+        let weather = scenes().any(|scene| scene.declares_weather(&self.resources));
+        #[cfg(not(thrum_flat))]
+        let water = self
+            .rules_module
+            .and_then(|rules| rules.water)
+            .unwrap_or_else(|| scenes().any(Definition::can_edit_level))
+            || self.content.iter().any(|source| source.water)
+            || crate::library::ids(self.library_set)
+                .iter()
+                .any(|id| (id.water)());
+        #[cfg(not(thrum_flat))]
+        let water = water
+            || scenes()
+                .flat_map(|scene| &scene.files)
+                .any(|file| file.declares_water());
+        #[cfg(thrum_flat)]
+        let water = false;
+        let spatial = water || weather || scenes().any(Definition::needs_spatial);
+        #[cfg(not(thrum_flat))]
+        let spatial = spatial || self.spatial_values();
+        PageNeeds {
+            spatial,
+            weather,
+            water,
+        }
+    }
+
+    #[cfg(not(thrum_flat))]
+    fn spatial_values(&self) -> bool {
+        let column = |c: Column| c.spatial;
+        let resource = |v: &ValueRef| v.spatial();
+        self.columns.iter().copied().any(column)
+            || self.resources.iter().any(resource)
+            || self.prefabs.iter().any(|prefab| prefab.uses_column(column))
+            || self.scenes.iter().flatten().any(|(_, scene)| {
+                !scene.files.is_empty()
+                    || scene.resources.iter().any(resource)
+                    || scene
+                        .frames
+                        .iter()
+                        .flat_map(|frame| frame.columns.iter().copied())
+                        .any(column)
+                    || crate::scene::check::signatures(scene)
+                        .any(|rule| rule.columns().into_iter().any(|(c, _)| column(c)))
+            })
+    }
+
     fn scene<S: SceneType, M>(&mut self, description: impl SceneDescription<S, M>) {
         let mut scene = Scene::default();
         description.describe(&mut scene);
@@ -1537,16 +1604,17 @@ impl TestSetup {
     )
 )]
 pub struct TestGame {
+    #[cfg(not(thrum_flat))]
     art: Art,
     /// What a loading screen and a match's messages call the game.
-    #[cfg(any(feature = "ui", feature = "multiplayer"))]
+    #[cfg(any(thrum_ui, feature = "multiplayer"))]
     name: String,
     pub(crate) restart_warning: Option<String>,
     #[cfg(feature = "dev")]
     trace_live: Option<Box<recording::live::Live>>,
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     trace_session: Option<recording::trace::Session>,
@@ -1556,7 +1624,7 @@ pub struct TestGame {
     #[cfg(feature = "dev")]
     edits: u64,
     #[cfg(any(
-        all(feature = "play", target_os = "macos"),
+        all(thrum_play, target_os = "macos"),
         all(feature = "dev", not(target_arch = "wasm32"))
     ))]
     recorded_file: Option<recording::Stream>,
@@ -1590,7 +1658,7 @@ pub struct TestGame {
     initial_entry: Option<recording::Start>,
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     dev_entry: Option<fn() -> Game>,
@@ -1645,7 +1713,7 @@ pub struct TestGame {
     lobby_start: Option<ValueRef>,
     #[cfg(feature = "multiplayer")]
     lobby_selector: Option<multiplayer::lobby::SetupSelector>,
-    #[cfg(all(feature = "multiplayer", feature = "play", target_os = "macos"))]
+    #[cfg(all(feature = "multiplayer", thrum_play, target_os = "macos"))]
     lobby_checkpoint: Option<multiplayer::lobby::Continue>,
     #[cfg(feature = "dev")]
     dev_link: Option<Box<crate::dev::Connection>>,
@@ -1687,7 +1755,7 @@ impl TestGame {
     }
 
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn max_particle_capacity(&self) -> u32 {
@@ -1731,6 +1799,7 @@ impl TestGame {
     ///     .test().unwrap();
     /// assert_eq!(game.level3d().ground_height(3, 4), Some(Num::ZERO));
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn level3d(&self) -> crate::Level3d<'_> {
         let state = &self.authority.state;
         state.level3d.view(
@@ -1747,7 +1816,10 @@ impl TestGame {
     /// assert_eq!(game.level_builds(), 0);
     /// ```
     pub fn level_builds(&self) -> u64 {
-        self.candidate.level_cache.builds() + self.candidate.level3d_cache.builds()
+        let flat = self.candidate.level_cache.builds();
+        #[cfg(not(thrum_flat))]
+        let flat = flat + self.candidate.level3d_cache.builds();
+        flat
     }
 
     /// Read a record from the same immutable content a rule sees.
@@ -1833,14 +1905,15 @@ impl TestGame {
     /// A rule or transition refused the tick.
     pub fn step(&mut self) -> Result {
         // The picture may have asked too, since the last tick.
+        #[cfg(not(thrum_flat))]
         if let Some(fault) = self.authority.state.level3d.fault() {
             return Err(fault);
         }
-        #[cfg(all(feature = "dev", feature = "play"))]
+        #[cfg(all(feature = "dev", thrum_play))]
         self.finish_unseen_tick()?;
         self.candidate
             .discard_levels_before(self.history.oldest_tick());
-        #[cfg(all(feature = "dev", feature = "play"))]
+        #[cfg(all(feature = "dev", thrum_play))]
         let tool_stepped = self.inputs.time_step;
         #[cfg(feature = "dev")]
         let carried = self.admit_carried()?;
@@ -1930,7 +2003,7 @@ impl TestGame {
         #[cfg(feature = "dev")]
         if samples_dev_actions {
             self.count_dev_action_tick();
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             if let Some(link) = &mut self.dev_link
                 && (link.has_no_display() || self.screen.tool_hold.is_some() && tool_stepped)
             {
@@ -2198,6 +2271,7 @@ impl TestGame {
             self.show_confirmed_tick();
         } else {
             self.record_pose_cuts();
+            #[cfg(not(thrum_flat))]
             self.sample_figures();
             self.tell_the_scene_that_was_left();
             self.collect_frame_events();
@@ -2324,7 +2398,7 @@ impl TestGame {
     pub fn rewind(&mut self, ticks: usize) -> Result {
         self.storage.check_rewind()?;
         #[cfg(any(
-            all(feature = "play", target_os = "macos"),
+            all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
         if self.recorded_file.is_some() {
@@ -2374,8 +2448,10 @@ impl TestGame {
     /// # Panics
     /// Only if an internal space update panicked while holding its lock.
     pub fn space_index_builds(&self) -> u64 {
-        self.candidate.space.lock().expect("test space").builds()
-            + self.candidate.space3d.lock().expect("test space").builds()
+        let flat = self.candidate.space.lock().expect("test space").builds();
+        #[cfg(not(thrum_flat))]
+        let flat = flat + self.candidate.space3d.lock().expect("test space").builds();
+        flat
     }
 
     #[doc(hidden)]
@@ -2405,17 +2481,21 @@ impl TestGame {
     /// assert_eq!(game.space_layer_builds(Layer::new("walls")), 0);
     /// ```
     pub fn space_layer_builds(&self, layer: crate::Layer) -> u64 {
-        self.candidate
+        let flat = self
+            .candidate
             .space
             .lock()
             .expect("test space")
-            .layer_builds(layer)
+            .layer_builds(layer);
+        #[cfg(not(thrum_flat))]
+        let flat = flat
             + self
                 .candidate
                 .space3d
                 .lock()
                 .expect("test space")
-                .layer_builds(layer)
+                .layer_builds(layer);
+        flat
     }
 
     #[doc = harness_example!("Digest the committed world and its resources.", "let start = game.digest();", "game.set_resource(Score(2)).unwrap();", "assert_ne!(game.digest(), start);")]
@@ -2815,6 +2895,45 @@ mod tests {
         assert_eq!(face["is_3d"], true);
         assert_eq!(face["uses_weather"], weather);
         assert_eq!(face["uses_water"], water);
+    }
+
+    #[test]
+    fn the_export_keeps_three_dimensions_when_a_rule_uses_them_without_a_camera() {
+        #[derive(crate::Resource)]
+        struct Spawn {
+            active: Option<[crate::Body3d; 2]>,
+        }
+        fn count(_: crate::Query<'_, &crate::Body3d>) {}
+        fn stands(_: crate::Space3d<'_>) {}
+        let game = Game::new("Server").scene(|scene: &mut Scene| scene.rules(stands));
+        face(&game, false, false);
+        face(
+            &Game::new("Server").scene(|scene: &mut Scene| scene.rules(count)),
+            false,
+            false,
+        );
+        face(
+            &Game::new("Server")
+                .component::<crate::Collider3d>()
+                .scene(|_: &mut Scene| {}),
+            false,
+            false,
+        );
+        face(
+            &Game::new("River").scene(|scene: &mut Scene| scene.weather(Weather::fair())),
+            true,
+            false,
+        );
+        face(
+            &Game::new("Physics")
+                .resource(Spawn { active: None })
+                .scene(|_: &mut Scene| {}),
+            false,
+            false,
+        );
+        let flat = Game::new("Sprite").scene(|scene: &mut Scene| scene.rules(crate::physics::step));
+        let answer: serde_json::Value = serde_json::from_str(&flat.__face()).expect("game face");
+        assert_eq!(answer["is_3d"], false);
     }
 
     #[test]

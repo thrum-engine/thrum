@@ -104,14 +104,14 @@ pub(crate) struct ActiveStick {
 }
 
 /// Snapshot of drawn touch controls for `thrum-ui` rendering, in interface points.
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TouchOverlay {
     pub(crate) stick: Option<ActiveStick>,
     pub(crate) buttons: Vec<TouchButtonDraw>,
 }
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TouchButtonDraw {
     pub(crate) label: &'static str,
@@ -185,7 +185,7 @@ impl Default for TouchState {
 impl TouchState {
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn widget(&self, id: u64) -> Option<(&'static str, Option<&'static str>)> {
@@ -611,7 +611,7 @@ impl TouchState {
 
     /// The buttons as a touch screen of this many points shows them, whatever this one does.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn buttons_on(&self, viewport: [f32; 2]) -> Option<TouchOverlay> {
@@ -625,7 +625,7 @@ impl TouchState {
         other.overlay()
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(crate) fn overlay(&self) -> Option<TouchOverlay> {
         if !self.visible || (self.stick.is_none() && self.buttons.is_empty()) {
             return None;

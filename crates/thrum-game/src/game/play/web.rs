@@ -12,7 +12,7 @@ use web_sys::HtmlCanvasElement;
 use super::{Game, hosted::Hosted};
 use crate::{Error, Result};
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 mod reader;
 
 /// A page's game on its way to its first picture.
@@ -310,11 +310,11 @@ fn join_tools(
     paused: bool,
 ) -> std::result::Result<(), JsValue> {
     if game.playback.is_some() || game.replay_finished {
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if paused {
             game.park_trace(super::super::assets::Assets::load(module).map_err(js)?);
         }
-        #[cfg(not(feature = "ui"))]
+        #[cfg(not(thrum_ui))]
         let _ = module;
     } else if !live {
         game.retain_inputs().map_err(js)?;
@@ -366,7 +366,7 @@ fn is_touch_viewport(window: &web_sys::Window) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 fn read_safe_area(window: &web_sys::Window) -> [f64; 4] {
     let Ok(func) = Reflect::get(window, &"thrumSafeArea".into())
         .and_then(JsCast::dyn_into::<js_sys::Function>)
@@ -437,16 +437,16 @@ fn report_proof_assets(window: &web_sys::Window, head: thrum_asset::Head) {
 
 fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<Hosted>) {
     let page = Rc::new(RefCell::new(page));
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     reader::listen(canvas, &page);
-    #[cfg(not(feature = "ui"))]
+    #[cfg(not(thrum_ui))]
     let _ = canvas;
     let api = Object::new();
     let state = Rc::clone(&page);
     let frame = Closure::<dyn FnMut(f64) -> std::result::Result<bool, JsValue>>::new(move |now| {
         let mut game = state.borrow_mut();
         let before = game.shell.presented();
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if let Some(window) = web_sys::window() {
             if is_touch_viewport(&window) {
                 game.shell.host().world().set_touch_visible(true);
@@ -457,7 +457,7 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
         PageRuntime::frame(&mut *game, now)?;
         let drew = game.shell.presented() != before;
         drop(game);
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         reader::tell(&state);
         Ok(drew)
     });
@@ -558,7 +558,7 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
         state.borrow_mut().game.pointer_event(event);
     });
     set(&api, "pointer", &pointer.into_js_value());
-    #[cfg(all(feature = "ui", feature = "multiplayer"))]
+    #[cfg(all(thrum_ui, feature = "multiplayer"))]
     {
         let state = Rc::clone(&page);
         let paste = Closure::<dyn FnMut(String) -> bool>::new(move |text: String| {
@@ -580,7 +580,7 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
         });
         set(&api, "pasteTicket", &paste.into_js_value());
     }
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     {
         let state = Rc::clone(&page);
         let touch = Closure::<dyn FnMut(u32, u32, f64, f64)>::new(move |phase, id, x, y| {
@@ -666,7 +666,7 @@ fn publish_window(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
         thrum_app::Game::window_is(&mut state.borrow_mut().game, stands);
     });
     set(api, "fullScreen", &is.into_js_value());
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     {
         let state = Rc::clone(page);
         let wheel =
@@ -891,19 +891,19 @@ impl super::hosted::PadRoute for WebPad {
     }
 }
 
-#[cfg(all(feature = "ui", feature = "multiplayer"))]
+#[cfg(all(thrum_ui, feature = "multiplayer"))]
 thread_local! {
     static COPIED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether the last copy reached the browser's clipboard, once it has finished.
-#[cfg(all(feature = "ui", feature = "multiplayer"))]
+#[cfg(all(thrum_ui, feature = "multiplayer"))]
 pub(super) fn take_copy_result() -> Option<bool> {
     COPIED.with(std::cell::Cell::take)
 }
 
 /// Write text to the browser's clipboard through `navigator.clipboard.writeText`.
-#[cfg(all(feature = "ui", feature = "multiplayer"))]
+#[cfg(all(thrum_ui, feature = "multiplayer"))]
 pub(super) fn copy_text(text: &str) {
     use wasm_bindgen::JsCast as _;
     let write = || -> Option<js_sys::Promise> {

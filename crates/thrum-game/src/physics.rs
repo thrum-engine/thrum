@@ -1678,8 +1678,11 @@ impl<O> crate::rule::Invocation<O> {
     /// A game function with the same final word stays in its own random stream.
     pub(crate) fn name_sdk_step(&mut self) {
         self.bind_step(step, STEP_NAME);
+        #[cfg(not(thrum_flat))]
         self.bind_step(crate::physics3d::step, STEP3D_NAME);
+        #[cfg(not(thrum_flat))]
         self.bind_step(crate::walkers3d::step, WALKERS3D_NAME);
+        #[cfg(not(thrum_flat))]
         self.bind_step(crate::doors3d::step, crate::doors3d::STEP_NAME);
     }
 
@@ -1695,6 +1698,7 @@ pub(crate) fn is_step(rule: &str) -> bool {
     rule == STEP_NAME || rule == STEP3D_NAME
 }
 
+#[cfg(not(thrum_flat))]
 pub(crate) fn step_for(settings: TypeId) -> &'static str {
     if settings == TypeId::of::<crate::Physics3d>() {
         STEP3D_NAME
@@ -1704,11 +1708,27 @@ pub(crate) fn step_for(settings: TypeId) -> &'static str {
 }
 
 /// Whether a rule is one of the SDK's own that a scene names.
+#[cfg(not(thrum_flat))]
 pub(crate) fn is_own(rule: &str) -> bool {
     is_step(rule)
         || rule == WALKERS3D_NAME
         || rule == crate::doors3d::STEP_NAME
         || rule == BRING_NAME
+}
+
+#[cfg(thrum_flat)]
+pub(crate) fn step_for(_: TypeId) -> &'static str {
+    STEP_NAME
+}
+
+#[cfg(thrum_flat)]
+pub(crate) fn is_own(rule: &str) -> bool {
+    rule == STEP_NAME
+}
+
+#[cfg(thrum_flat)]
+pub(crate) fn step_defaults() -> [StepDefault; 1] {
+    [(STEP_NAME, || Arc::new(Physics2d::default()), PLACE)]
 }
 
 /// The rule that brings in what a level file holds.
@@ -1721,6 +1741,7 @@ const PLACE: &str =
 /// A step's settings are constructed only when the scene actually names it.
 type StepDefault = (&'static str, fn() -> crate::runtime::ValueRef, &'static str);
 
+#[cfg(not(thrum_flat))]
 pub(crate) fn step_defaults() -> [StepDefault; 4] {
     [
         (STEP_NAME, || Arc::new(Physics2d::default()), PLACE),

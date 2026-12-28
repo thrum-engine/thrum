@@ -132,9 +132,9 @@ pub(crate) fn quietly<O>(run: impl FnOnce() -> O) -> O {
 
 /// Call the game's own code, and turn a panic in it into an error.
 pub(crate) fn caught<O>(function: impl FnOnce() -> O) -> Result<O, Error> {
-    #[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
     let ran = dev::page::guard(function);
-    #[cfg(not(all(feature = "dev", feature = "play", target_arch = "wasm32")))]
+    #[cfg(not(all(feature = "dev", thrum_play, target_arch = "wasm32")))]
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(function));
     ran.map_err(|payload| panicked(payload.as_ref()))
 }
@@ -158,7 +158,7 @@ fn panicked(payload: &(dyn Any + Send)) -> Error {
         expect(unused_mut, reason = "only dev knows what it looked for")
     )]
     let mut cause = format!("panicked: {words}");
-    #[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+    #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
     if words == HUNG {
         return Error::refused(thrum_link::pulse::HANGS, "", words, thrum_link::pulse::LOOP);
     } else if words == STACK {
@@ -181,9 +181,9 @@ fn panicked(payload: &(dyn Any + Send)) -> Error {
 }
 
 /// What ended a rule that no panic did, which only a page finds out by itself.
-#[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+#[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 const HUNG: &str = "it did not come back for 5 s, so it was stopped";
-#[cfg(all(feature = "dev", feature = "play", target_arch = "wasm32"))]
+#[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 const STACK: &str = "it overflowed its stack";
 
 /// What the standard library says of an `unwrap` or an `expect` of nothing.

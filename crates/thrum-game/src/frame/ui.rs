@@ -38,7 +38,7 @@ pub use picture::{ImageView, SlotView};
 #[cfg(all(
     test,
     feature = "dev",
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) use style::drawn;
@@ -46,7 +46,7 @@ pub use style::{Align, Panel, ShownText, Size, Skin, Style};
 pub(crate) use style::{Look, Setting};
 pub use theme::Theme;
 #[cfg(all(
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) use theme::linear;
@@ -55,7 +55,7 @@ pub use value::{ChoiceView, SliderView, ToggleView};
 pub(crate) use value::{Edit, Works};
 pub use words::Words;
 #[cfg(all(
-    feature = "ui",
+    thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) use {
@@ -85,7 +85,7 @@ pub(crate) enum Place {
     Page,
     /// The engine's own, over everything while a scene's models load.
     #[cfg_attr(
-        all(feature = "play", not(feature = "ui")),
+        all(thrum_play, not(thrum_ui)),
         expect(dead_code, reason = "only a drawn interface covers the screen")
     )]
     Cover,
@@ -172,7 +172,7 @@ impl Element {
 
     /// Whether a picture of the game's is part of it.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn pictured(&self) -> bool {
@@ -565,7 +565,7 @@ impl Interface {
     }
 
     /// The title of the modal over the picture.
-    #[cfg(any(feature = "dev", feature = "ui"))]
+    #[cfg(any(feature = "dev", thrum_ui))]
     pub(crate) fn modal_title(&self) -> Option<&str> {
         let modal = |group: &&Group| group.place.exclusive();
         let group = self.submitted.iter().find(modal)?;
@@ -603,7 +603,7 @@ impl Interface {
 
     /// Whether what it waits for can be a button of the mouse, so that one presses nothing either.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has a pointer")
     )]
     pub(crate) fn waits_for_mouse(&self) -> bool {
@@ -622,7 +622,7 @@ impl Interface {
     /// Whether a direction moves the focus of an open menu by where things stand: in a plain column
     /// it goes down the list, and a value takes left and right for itself.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn goes_by_place(&self, key: crate::Key) -> bool {
@@ -641,7 +641,7 @@ impl Interface {
     /// Whether something of an open menu may stand beyond the picture, or did in the last one, so
     /// that only a layout says what of it can have the focus.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn strays(&self) -> bool {

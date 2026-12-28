@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use thrum_app::GameError;
 use thrum_render::runtime::{FrameError, FrameWorld as _};
 
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 use super::interface;
 use super::{Hosted, SceneState, World, clock_of, rejected};
 
@@ -39,20 +39,20 @@ impl Hosted {
             .take()
             .ok_or_else(|| rejected("game was already prepared"))?;
         let clock = clock_of(&game)?;
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         let interface = self
             .has_interface
             .then(|| interface::Display::new(&game.theme))
             .transpose()?
             .map(SceneState::new);
         let world = World {
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             interface,
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             window_interface: None,
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             pointer_position: [0.0; 2],
-            #[cfg(feature = "ui")]
+            #[cfg(thrum_ui)]
             pointer_buttons: [false; 3],
             scene_entry: self.scene_entry.take(),
             proof_input: None,
@@ -92,7 +92,7 @@ impl Unseen {
         let extent = self.extent.map(|axis| axis as f32);
         game.draw_sample(dt, Some(alpha), Some(extent))
             .map_err(|error| FrameError::Scene(error.to_string()))?;
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if let Some(interface) = &self.world.interface {
             // What the player's keys and mouse reach is where it was laid out.
             let mut interface = interface.borrow_mut();
@@ -101,7 +101,7 @@ impl Unseen {
             drop(interface.paint(self.extent, &draft.draft, None, |_| {}));
         }
         game.screen().__picture_submitted();
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         if let Some(interface) = &self.world.interface {
             let mut shown = game.screen.interface.borrow_mut();
             interface.borrow_mut().submitted(&mut shown, now);

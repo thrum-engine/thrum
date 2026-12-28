@@ -72,7 +72,7 @@ impl Recipe {
     /// The line that added a piece.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn made(&self, id: LevelPiece) -> Made {
@@ -108,7 +108,7 @@ impl Recipe {
     #[cfg(any(
         all(test, feature = "multiplayer"),
         all(
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )
     ))]
@@ -129,7 +129,7 @@ impl Recipe {
 #[cfg(any(
     all(test, feature = "multiplayer"),
     all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )
 ))]
@@ -142,7 +142,7 @@ pub(crate) struct DrawnLayer<'a> {
 #[cfg(any(
     all(test, feature = "multiplayer"),
     all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     )
 ))]
@@ -213,7 +213,7 @@ impl Recipe {
     }
 
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn describe_pieces(&self) -> Vec<String> {

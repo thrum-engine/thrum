@@ -51,7 +51,7 @@ pub(crate) fn refusal(id: u64, tick: u64, error: &Error) -> Value {
 
 impl Stopped {
     /// What stopped the program before this one, which its tool has told already.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) fn before(why: Value) -> Self {
         let told = match why {
             Value::Object(told) => told,

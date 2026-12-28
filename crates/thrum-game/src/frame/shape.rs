@@ -567,7 +567,7 @@ impl ScreenShapes {
     }
 
     #[cfg_attr(
-        not(feature = "play"),
+        not(thrum_play),
         expect(dead_code, reason = "the play host counts dropped draws")
     )]
     pub(crate) fn dropped_total(&self) -> u32 {

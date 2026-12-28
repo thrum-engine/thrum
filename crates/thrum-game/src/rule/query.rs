@@ -584,11 +584,14 @@ impl sealed::Filter for () {
 // scope until it has journaled all touched rows.
 fn buffers_writes<T: Component>() -> bool {
     let ty = TypeId::of::<T>();
+    #[cfg(not(thrum_flat))]
+    if ty == TypeId::of::<crate::Collider3d>() {
+        return true;
+    }
     ty == TypeId::of::<Transform2d>()
         || ty == TypeId::of::<Transform3d>()
         || T::rigid().is_some()
         || ty == TypeId::of::<crate::Collider2d>()
-        || ty == TypeId::of::<crate::Collider3d>()
 }
 
 #[expect(

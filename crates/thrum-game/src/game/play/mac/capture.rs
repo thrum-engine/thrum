@@ -304,7 +304,7 @@ pub(super) fn record(hosted: Hosted, film: Film<'_>) -> Result<(), Failure> {
         hosted.offscreen()
     };
     let mut offscreen = Offscreen::new(hosted, &device, &capabilities, &queue, extent)?;
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     if let Some(density) = film.density {
         offscreen.interface_output(thrum_app::OutputMetrics {
             extent,
@@ -312,7 +312,7 @@ pub(super) fn record(hosted: Hosted, film: Film<'_>) -> Result<(), Failure> {
             insets: [0.0; 4],
         })?;
     }
-    #[cfg(not(feature = "ui"))]
+    #[cfg(not(thrum_ui))]
     let _ = film.density;
     settle(&mut offscreen, Duration::ZERO)?;
     let first = offscreen.last_submission().map_or(0, |index| index + 1);

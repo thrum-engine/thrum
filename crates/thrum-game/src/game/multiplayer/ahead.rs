@@ -462,6 +462,7 @@ impl TestGame {
             let entry = self.authority.state.scene_entry;
             self.screen.prediction.whole.arrive(entry, &now);
         }
+        #[cfg(not(thrum_flat))]
         if self.screen.prediction.whole.reaches(tick) {
             self.sample_figures();
         }
@@ -503,11 +504,14 @@ impl TestGame {
     /// Give what the screen holds of a thing that a guess made to the number that the thing has now, and when ticks
     /// were played `again`, find where everybody's values are.
     fn recognize(&mut self, again: bool) {
+        #[cfg(thrum_flat)]
+        let _ = again;
         let near = told::near(self.authority.program.rate());
         let renumbered = self.screen.prediction.whole.births.recognize(near);
         if !renumbered.is_empty() {
             self.screen.renumber(&renumbered);
         }
+        #[cfg(not(thrum_flat))]
         if again {
             let rows = |entity: Entity| self.runtime.handle(entity.stable());
             self.screen.figures.find(&rows);

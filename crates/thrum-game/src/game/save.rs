@@ -26,7 +26,7 @@ enum Owner {
 }
 
 type ConfirmedValue = fn(&State, Player) -> Option<&dyn Value>;
-#[cfg(all(feature = "multiplayer", feature = "play"))]
+#[cfg(all(feature = "multiplayer", thrum_play))]
 type Bring = fn(&mut State, &dyn Value);
 type InitialValue = fn(
     Option<&SlotBytes>,
@@ -46,7 +46,7 @@ pub(super) struct Persisted {
     initial: InitialValue,
     confirmed: ConfirmedValue,
     /// Put the value of the player on this machine into their solo world.
-    #[cfg(all(feature = "multiplayer", feature = "play"))]
+    #[cfg(all(feature = "multiplayer", thrum_play))]
     bring: Bring,
     encode: fn(&dyn Value) -> Result<SlotBytes>,
     matches: fn(&SlotBytes, &crate::content::Catalog) -> bool,
@@ -86,7 +86,7 @@ impl Persisted {
             name: type_name::<T>(),
             initial,
             confirmed,
-            #[cfg(all(feature = "multiplayer", feature = "play"))]
+            #[cfg(all(feature = "multiplayer", thrum_play))]
             bring: if owner == Owner::Player {
                 |state, value| {
                     if let Some(profile) = state.resources.get_mut::<PerPlayer<T>>()
@@ -349,7 +349,7 @@ impl Storage {
     /// The slots for the next build of the running game to start on, with writes still on their way.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn hand_on(&self) -> Setup {
@@ -367,7 +367,7 @@ impl Storage {
     /// Go on telling what became of the writes the build before asked for.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn carry_on(&mut self, from: &mut Self) {
@@ -557,7 +557,7 @@ impl Storage {
     }
 
     /// Give a solo world from before a match the progress this player made in it, so no slot goes back.
-    #[cfg(all(feature = "multiplayer", feature = "play"))]
+    #[cfg(all(feature = "multiplayer", thrum_play))]
     pub(super) fn bring_progress(&mut self, state: &mut State) {
         for (entry, last) in self.persisted.iter().zip(&self.observed) {
             if let Some(last) = last {
@@ -1163,7 +1163,7 @@ impl TestGame {
         #[cfg(not(feature = "multiplayer"))]
         let serves = false;
         for notice in self.storage.notices.drain(..) {
-            if self.hosted || serves || cfg!(not(feature = "play")) {
+            if self.hosted || serves || cfg!(not(thrum_play)) {
                 crate::notice::say(&notice);
             }
             self.screen.diagnostics.push(notice);

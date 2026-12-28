@@ -60,7 +60,7 @@ impl Interface {
 
     /// The field the player writes in, and how many letters stand before the caret.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has a reader")
     )]
     pub(crate) fn writing(&self) -> Option<(u64, usize)> {
@@ -72,7 +72,7 @@ impl Interface {
     /// Take letters, a step back over one, or the way to an end of the line, for the field the player
     /// writes in. False if there is none. Whoever has a keyboard needs no pad's sheet of letters.
     #[cfg_attr(
-        not(feature = "ui"),
+        not(thrum_ui),
         expect(dead_code, reason = "only a laid-out interface has a keyboard")
     )]
     pub(crate) fn typed(&mut self, text: &str) -> bool {
@@ -114,7 +114,7 @@ impl Interface {
 
     /// Take what a reader or the system's own keyboard asks of a control.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn asked(&mut self, ask: thrum_ui::Ask) {

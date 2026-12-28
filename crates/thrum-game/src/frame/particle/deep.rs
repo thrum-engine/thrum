@@ -18,7 +18,7 @@ use super::{
 use crate::{
     Color, EffectAsset,
     frame::{
-        draw3d::roof::{Roofs, Sky},
+        draw3d::roof::Sky,
         look::opacity,
         sight::{Shapes, Sight},
         spot::{Spot3d, Spotted},
@@ -92,7 +92,7 @@ pub struct DrawnParticle3d {
 
 /// A particle of this picture with what its host draws it by.
 #[cfg_attr(
-    not(feature = "play"),
+    not(thrum_play),
     expect(dead_code, reason = "only a host draws particles")
 )]
 #[derive(Clone, Debug)]
@@ -216,7 +216,7 @@ pub(crate) struct Group {
     #[cfg_attr(
         not(all(
             feature = "dev",
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )),
         expect(dead_code, reason = "only a tool beside a drawn game asks")
@@ -457,7 +457,8 @@ pub(crate) struct Scene<'a> {
     /// How tall the sprites are, for a host that has read their sheets.
     pub(crate) shapes: &'a Shapes,
     /// What hides the sky, for a host that lights what it draws.
-    pub(crate) roofs: Option<&'a Roofs<'a>>,
+    #[cfg(not(thrum_flat))]
+    pub(crate) roofs: Option<&'a crate::frame::draw3d::roof::Roofs<'a>>,
 }
 
 impl ScreenParticles {
@@ -609,6 +610,7 @@ impl ScreenParticles {
         for (group, (sum, count)) in self.groups.iter_mut().zip(middles) {
             if count > 0.0 {
                 group.middle = (sum / count).to_array();
+                #[cfg(not(thrum_flat))]
                 group.sky.follow(group.middle, scene.dt, scene.roofs);
             }
         }

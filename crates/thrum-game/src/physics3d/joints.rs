@@ -514,6 +514,7 @@ macro_rules! joint {
         }
 
         impl Data for $name {
+            const SPATIAL: bool = true;
             const SCHEMA: &'static str = concat!("thrum::", stringify!($name));
             const FORMER_SCHEMA: &'static str = concat!(
                 "thrum::physics3d::", stringify!($name),
@@ -1082,6 +1083,7 @@ const SWAYING: N = N::literal(0.01);
 /// }
 /// ```
 #[derive(Event, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::Broke3d", "physics3d::joints")]
 pub struct Broke3d {
     /// The entity that has the joint.

@@ -60,7 +60,7 @@ pub(super) fn input(folder: &std::path::Path, events: &super::hosted::SharedInpu
         let Some((action, key)) = line.split_once(' ') else {
             continue;
         };
-        #[cfg(all(feature = "ui", feature = "multiplayer"))]
+        #[cfg(all(thrum_ui, feature = "multiplayer"))]
         if action == "paste" {
             events
                 .lock()

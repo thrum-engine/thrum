@@ -268,12 +268,12 @@ fn process() -> u32 {
 }
 
 /// How long the game's thread spent between pictures and receiving products, for a proof's tripwire.
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 use web_time::Instant;
 
 #[derive(Default)]
 struct Timing {
-    #[cfg(any(feature = "play", not(target_arch = "wasm32")))]
+    #[cfg(any(thrum_play, not(target_arch = "wasm32")))]
     last: Option<Instant>,
     /// The gaps between the last pictures, in milliseconds, each marked when it borders a picture
     /// that received products, so a proof can judge a load against the gaps around it.
@@ -289,7 +289,7 @@ struct Timing {
 
 #[derive(Clone, Copy)]
 #[cfg_attr(
-    all(target_arch = "wasm32", not(feature = "play")),
+    all(target_arch = "wasm32", not(thrum_play)),
     expect(dead_code, reason = "a page without play makes no pictures")
 )]
 struct Load {
@@ -316,7 +316,7 @@ impl Timing {
             .fold(0.0, f32::max)
     }
 
-    #[cfg(any(feature = "play", not(target_arch = "wasm32")))]
+    #[cfg(any(thrum_play, not(target_arch = "wasm32")))]
     fn picture(&mut self, start: Instant, received: f32, loaded: bool) {
         self.longest_receive = self.longest_receive.max(received);
         let gap = self
@@ -536,13 +536,13 @@ impl Output {
     }
 
     pub(crate) fn picture(&mut self, said: &Said<'_>) {
-        #[cfg(any(feature = "play", not(target_arch = "wasm32")))]
+        #[cfg(any(thrum_play, not(target_arch = "wasm32")))]
         let start = Instant::now();
         let loaded = self.receive();
-        #[cfg(any(feature = "play", not(target_arch = "wasm32")))]
+        #[cfg(any(thrum_play, not(target_arch = "wasm32")))]
         self.timing
             .picture(start, start.elapsed().as_secs_f32() * 1000.0, loaded);
-        #[cfg(not(any(feature = "play", not(target_arch = "wasm32"))))]
+        #[cfg(not(any(thrum_play, not(target_arch = "wasm32"))))]
         let _ = loaded;
         // The listener goes first: the mix judges each play by the one it has when the play comes.
         // Only a change is said: AUDIO smooths each one, and the same value again is no work.
@@ -960,7 +960,7 @@ fn whose(entity: Entity) -> Option<String> {
 
 /// Who hears the mix of a game on this machine.
 #[derive(Clone, Debug, Default)]
-#[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
 pub(crate) enum Hearer {
     /// Whoever sits at the machine, through its output device.
     #[default]
@@ -978,7 +978,7 @@ pub(crate) enum Hearer {
 
 /// The mix that a device plays, with one beside it that is kept while the tools are at the game.
 #[cfg(all(
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 fn and_kept(device: Box<dyn Backend>, keeps: bool) -> Box<dyn Backend> {
@@ -993,7 +993,7 @@ fn and_kept(device: Box<dyn Backend>, keeps: bool) -> Box<dyn Backend> {
 
 /// Give a live shell's screen its mix: the device its [`Hearer`] needs, and the catalog's products
 /// from the store. `rains` says that the game has weather, whose rain is heard with no recording.
-#[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
 pub(crate) fn attach(
     speaker: &mut super::Speaker,
     sounds: &[String],
@@ -1049,12 +1049,12 @@ fn bits<const N: usize>(values: &[f32; N]) -> [u32; N] {
 }
 
 /// Give a Chrome screen the page's mix and the catalog's products from the served store.
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(crate) fn attach(
     speaker: &mut super::Speaker,
     sounds: &[String],
     tracks: &[(String, Vec<String>)],
-    cooked: Option<&thrum_asset_gpu::CookedSource>,
+    cooked: Option<&thrum_render::products::CookedSource>,
     [deep, rains, keeps]: [bool; 3],
 ) {
     if sounds.is_empty() && tracks.is_empty() && !rains {
@@ -1062,7 +1062,9 @@ pub(crate) fn attach(
     }
     // A game with none of its own sounds has no store, and the rain needs none.
     let products: Box<dyn Products> = match cooked {
-        Some(thrum_asset_gpu::CookedSource::Remote(feed)) => Box::new(web::Feed::new(feed.clone())),
+        Some(thrum_render::products::CookedSource::Remote(feed)) => {
+            Box::new(web::Feed::new(feed.clone()))
+        }
         _ => Box::new(Given(Vec::new())),
     };
     let Some(mixer) = web::WebMixer::from_page() else {
@@ -1102,7 +1104,7 @@ mod mixer {
         Buffer(Box<Kept>),
         /// No device: the mix runs on the screen's clock.
         Unheard(Box<Kept>),
-        #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
         Apple(super::apple::Device),
     }
 
@@ -1296,7 +1298,7 @@ mod mixer {
         fn kept(&mut self) -> Option<&mut Kept> {
             match &mut self.sink {
                 Sink::Buffer(kept) | Sink::Unheard(kept) => Some(kept),
-                #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+                #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
                 Sink::Apple(_) => None,
             }
         }
@@ -1338,7 +1340,7 @@ mod mixer {
             });
             let kept = match &mut self.sink {
                 Sink::Buffer(kept) | Sink::Unheard(kept) => kept,
-                #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+                #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
                 Sink::Apple(_) => return,
             };
             for &(event, why) in &self.answers[first..] {
@@ -1377,7 +1379,7 @@ mod mixer {
 
         #[cfg(all(
             feature = "dev",
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios")
         ))]
         fn is_unheard(&self) -> bool {
@@ -1387,17 +1389,17 @@ mod mixer {
         fn wants_record(&self) -> bool {
             match &self.sink {
                 Sink::Buffer(_) | Sink::Unheard(_) => false,
-                #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+                #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
                 Sink::Apple(device) => device.tapped,
             }
         }
 
         fn set_record(&mut self, record: String) {
-            #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+            #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
             if let Sink::Apple(device) = &self.sink {
                 device.set_record(record);
             }
-            #[cfg(not(all(feature = "play", any(target_os = "macos", target_os = "ios"))))]
+            #[cfg(not(all(thrum_play, any(target_os = "macos", target_os = "ios"))))]
             drop(record);
         }
 
@@ -1405,7 +1407,7 @@ mod mixer {
             match &mut self.sink {
                 Sink::Buffer(kept) => Some(kept.mix(frames).to_vec()),
                 Sink::Unheard(_) => None,
-                #[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+                #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
                 Sink::Apple(_) => None,
             }
         }
@@ -1415,18 +1417,18 @@ mod mixer {
 mod kept;
 #[cfg(all(
     feature = "dev",
-    feature = "play",
+    thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 mod twin;
 
-#[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
 pub(crate) mod apple;
-#[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
 pub(crate) use apple::Tap;
-#[cfg(all(feature = "play", any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
 pub(crate) mod store;
-#[cfg(all(feature = "play", target_arch = "wasm32"))]
+#[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(crate) mod web;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1544,7 +1546,7 @@ mod tests {
     }
 
     /// A run without a window opens no device, and its mix keeps up with the screen's clock.
-    #[cfg(all(feature = "play", feature = "dev", target_os = "macos"))]
+    #[cfg(all(thrum_play, feature = "dev", target_os = "macos"))]
     #[test]
     fn a_mix_that_nobody_hears_runs_on_the_screens_clock() {
         use super::Backend;
@@ -1560,7 +1562,7 @@ mod tests {
     }
 
     /// The flag an iPhone's shell sets stops the output and starts it again.
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     #[test]
     fn an_app_off_the_screen_is_quiet_until_it_returns() {
         use std::sync::atomic::{AtomicBool, Ordering};

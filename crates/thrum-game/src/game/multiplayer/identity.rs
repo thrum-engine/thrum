@@ -16,13 +16,21 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
         env!("THRUM_SIMULATION_BUILD"),
         thrum_core::SIMULATION_BUILD,
         thrum_sim2d::SIMULATION_BUILD,
-        thrum_sim3d::SIMULATION_BUILD,
-        thrum_land::SIMULATION_BUILD,
-        thrum_dynamics3d::SIMULATION_BUILD,
         thrum_network::SIMULATION_BUILD,
         thrum_derive::simulation_build!(),
     ] {
         hash.field(build.as_bytes());
+    }
+    // A native 2D authority and its small browser guest run the same simulation.
+    #[cfg(not(thrum_flat))]
+    if description.page_needs().spatial {
+        for build in [
+            thrum_sim3d::SIMULATION_BUILD,
+            thrum_land::SIMULATION_BUILD,
+            thrum_dynamics3d::SIMULATION_BUILD,
+        ] {
+            hash.field(build.as_bytes());
+        }
     }
     hash.field(description.name.as_bytes());
     hash.field(&description.rate.to_le_bytes());
@@ -185,6 +193,7 @@ impl Identity {
             self.field(digest);
         }
         // What is solid, and what stands in a level, is read by the rules like a record.
+        #[cfg(not(thrum_flat))]
         if let Some(print) = crate::scenery::print() {
             self.field(&print.to_le_bytes());
         }
@@ -244,6 +253,7 @@ impl Identity {
         self.data(&scene.space_cell.as_ref().map(|size| size.0));
         self.number(scene.level_limit());
         self.data(&scene.ground.as_ref().and_then(|ground| ground.layer));
+        #[cfg(not(thrum_flat))]
         if let Some(land) = scene.ground.as_ref().and_then(crate::Ground::land) {
             // The rules' source, which this names already, holds the function of its heights.
             let (width, depth) = land.size();

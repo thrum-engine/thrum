@@ -37,6 +37,15 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
     const SCHEMA: &'static str;
 
+    /// A declaration that can only be compiled with the 3D simulation.
+    /// This capability follows fields independently of the schema and wire layout.
+    /// ```
+    /// use thrum::Data;
+    /// assert!(<Option<thrum::Body3d>>::SPATIAL);
+    /// ```
+    #[doc(hidden)]
+    const SPATIAL: bool = false;
+
     /// Fingerprint of the declaration and the resolved field schemas.
     /// ```
     /// use thrum::Data;
@@ -176,6 +185,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// use thrum::{Data, Level3d, Num};
     /// fn edited(mut score: Num, before: &Level3d<'_>, after: &Level3d<'_>) { score.level3d_changed(before, after); }
     /// ```
+    #[cfg(not(thrum_flat))]
     fn level3d_changed(&mut self, _before: &crate::Level3d<'_>, _after: &crate::Level3d<'_>) {}
 
     /// What a reload of the code hands over besides the world, so that the new code need not work it out
@@ -186,6 +196,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// use thrum::{Data, Level3d, Num};
     /// fn carried(level: &Level3d<'_>) -> bool { !Num::ONE.hand_over(level).is_empty() }
     /// ```
+    #[cfg(not(thrum_flat))]
     fn hand_over(&self, _level: &crate::Level3d<'_>) -> Vec<Vec<u8>> {
         Vec::new()
     }
@@ -672,6 +683,7 @@ impl SceneType for () {}
 impl<T: Data> Data for Option<T> {
     const SCHEMA: &'static str = "Option";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA_ID]);
+    const SPATIAL: bool = T::SPATIAL;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID]);
     const MAX_ENCODED_BYTES: usize = 1_usize.saturating_add(T::MAX_ENCODED_BYTES);
@@ -756,6 +768,7 @@ impl<T: Data> Data for Option<T> {
 impl<T: Data, const N: usize> Data for [T; N] {
     const SCHEMA: &'static str = "array";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SCHEMA_ID]);
+    const SPATIAL: bool = T::SPATIAL;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SAVED_ID]);
     const MAX_ENCODED_BYTES: usize = N.saturating_mul(T::MAX_ENCODED_BYTES);
@@ -839,6 +852,7 @@ macro_rules! tuple_data {
         impl<$($ty: Data),+> Data for ($($ty,)+) {
             const SCHEMA: &'static str = stringify!(($($ty,)+));
             const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SCHEMA_ID,)+]);
+            const SPATIAL: bool = false $(|| $ty::SPATIAL)+;
             const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::FORMER_SCHEMA_ID,)+]);
             const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_ID,)+]);
 

@@ -2,6 +2,7 @@ use std::{any::TypeId, marker::PhantomData, sync::Arc};
 
 use crate::{
     Error, PhaseType, Resource, Result, SceneType, Seconds,
+    frame::{FrameCallback, NeedKind},
     names::type_name,
     rule::{Invocation, ReadFunction, Rule, RuleShape, Rules, Scheduling},
     runtime::ValueRef,
@@ -92,6 +93,7 @@ pub(crate) struct Definition {
     pub(crate) tiles: Arc<crate::Tileset>,
     pub(crate) level_limit: Option<usize>,
     /// The level files it brings in.
+    #[cfg(not(thrum_flat))]
     pub(crate) files: Vec<&'static crate::level3d::Plan>,
     pub(crate) phase_values: Vec<ValueRef>,
     pub(crate) first_phase: Option<usize>,
@@ -107,7 +109,7 @@ pub(crate) struct Definition {
     pub(crate) players: bool,
     /// How people at one machine share the picture, if the scene says.
     pub(crate) split: Option<crate::Split>,
-    pub(crate) frames: Vec<crate::frame::FrameCallback>,
+    pub(crate) frames: Vec<FrameCallback>,
     pub(crate) accepts: std::collections::BTreeMap<TypeId, &'static str>,
     pub(crate) deals: Vec<crate::__derive::Deal>,
     pub(crate) shader: Option<ShaderAsset>,
@@ -175,6 +177,7 @@ impl Definition {
 
     /// Bring in a level file before any rule of the scene, as it is entered and whenever the world
     /// holds something else than the file does.
+    #[cfg(not(thrum_flat))]
     fn bring_in(
         &mut self,
         level: crate::LevelAsset,
@@ -233,6 +236,17 @@ impl Definition {
             || self.grade.is_some()
     }
 
+    pub(crate) fn needs_spatial(&self) -> bool {
+        self.is_3d()
+            || !self.models.is_empty()
+            || self
+                .frames
+                .iter()
+                .flat_map(|frame| &frame.needs)
+                .any(|need| need.kind == NeedKind::Deep)
+            || check::uses_space3d(self)
+    }
+
     pub(crate) fn declares_weather(&self, shared: &[ValueRef]) -> bool {
         self.resources
             .iter()
@@ -242,26 +256,23 @@ impl Definition {
 
     /// Hand-built games have no checked rule files. Preserve water for any
     /// declaration that can change the level, including inactive phases.
+    #[cfg(not(thrum_flat))]
     pub(crate) fn can_edit_level(&self) -> bool {
-        self.main
-            .iter()
-            .map(|(_, rule)| rule)
-            .chain(&self.enter)
-            .chain(&self.exit)
-            .chain(self.phases.iter().flat_map(PhaseDefinition::rules))
-            .any(|rule| crate::level3d::edits(&rule.invoke.signature))
+        check::signatures(self).any(crate::level3d::edits)
     }
 
     pub(crate) fn level_limit(&self) -> usize {
         // A level file has places of its own, whatever a maker puts in it.
-        let files = self.files.iter().map(|file| file.places());
-        self.level_limit.unwrap_or(256) + files.sum::<usize>()
+        let limit = self.level_limit.unwrap_or(256);
+        #[cfg(not(thrum_flat))]
+        let limit = limit + self.files.iter().map(|file| file.places()).sum::<usize>();
+        limit
     }
 
     /// The frame functions that take a value of the screen, by its type.
     #[cfg(feature = "dev")]
     pub(crate) fn setters(&self) -> Vec<(TypeId, &'static str)> {
-        let each = |frame: &crate::frame::FrameCallback| {
+        let each = |frame: &FrameCallback| {
             let name = frame.name;
             frame
                 .screen_types()
@@ -784,6 +795,7 @@ impl<S: SceneType> Scene<S> {
     /// use thrum::prelude::*;
     /// Scene::<()>::default().physics3d(Physics3d::gravity(vec3(0, -2, 0)).report_above(6));
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn physics3d(&mut self, physics: crate::Physics3d) {
         let physics: ValueRef = Arc::new(physics);
         self.definition
@@ -812,6 +824,7 @@ impl<S: SceneType> Scene<S> {
     /// use thrum::prelude::*;
     /// Scene::<()>::default().walkers3d(Walkers3d::default().in_full(800));
     /// ```
+    #[cfg(not(thrum_flat))]
     pub fn walkers3d(&mut self, walkers: crate::walkers3d::Walkers3d) {
         let walkers: ValueRef = Arc::new(walkers);
         self.definition.resources.retain(|known| {
@@ -849,6 +862,7 @@ impl<S: SceneType> Scene<S> {
     /// }
     /// ```
     #[cfg_attr(feature = "dev", track_caller)]
+    #[cfg(not(thrum_flat))]
     pub fn level(
         &mut self,
         level: crate::LevelAsset,

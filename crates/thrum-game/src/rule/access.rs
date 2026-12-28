@@ -50,6 +50,7 @@ pub struct Column {
     /// How this component's bodies are shaped, when it is a rigid body.
     pub(crate) rigid: Option<&'static crate::physics::Hooks>,
     pub(crate) stage: fn(usize) -> Box<dyn crate::prefab::staging::StagedColumn>,
+    pub(crate) spatial: bool,
     pub(crate) schema_name: &'static str,
     schema: fn(crate::ids::Epoch) -> ComponentSchemaId,
     #[cfg(feature = "dev")]
@@ -116,6 +117,7 @@ impl Column {
                 content.check_value(&next, || type_name::<T>().to_owned())?;
                 Ok(std::sync::Arc::new(crate::dev::SetComponent(next)))
             },
+            spatial: T::SPATIAL,
             schema_name: T::SCHEMA,
             schema: |epoch| {
                 ComponentSchemaId(match epoch {
@@ -523,10 +525,13 @@ impl Signature {
     }
 
     pub(crate) fn uses_space3d(&self) -> bool {
+        #[cfg(not(thrum_flat))]
+        if crate::level3d::edits(self) {
+            return true;
+        }
         self.0
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Space3d))
-            || crate::level3d::edits(self)
     }
 
     pub(crate) fn needs_entities(&self) -> bool {
@@ -681,6 +686,7 @@ impl Signature {
                     insert(Column::of::<Transform3d>(), false);
                 }
                 Parameter::Space3d => {
+                    #[cfg(not(thrum_flat))]
                     insert(Column::of::<crate::Collider3d>(), false);
                     insert(Column::of::<Transform3d>(), false);
                 }

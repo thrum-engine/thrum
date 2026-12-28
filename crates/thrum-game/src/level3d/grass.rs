@@ -6,6 +6,7 @@ use crate::{Color, Data, Num, num};
 
 /// What was said of the grass on a soil. Whatever was not is as meadow grass has it.
 #[derive(Data, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::__internal::level3d::Grass", "level3d::grass")]
 pub(crate) struct Grass {
     /// How tall it stands in metres, and zero for none.
@@ -16,6 +17,7 @@ pub(crate) struct Grass {
 }
 
 #[derive(Data, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::__internal::level3d::Flowers", "level3d::grass")]
 struct Flowers {
     colour: Color,
@@ -56,7 +58,7 @@ impl fmt::Display for Grass {
 }
 
 /// Grass as it is drawn.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grown {
     pub(crate) height: f32,
@@ -172,7 +174,7 @@ impl Soil {
     }
 
     /// The grass that stands on it.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn grown(&self) -> Option<Grown> {
         let height = self.grass_height()?;
         let said = self.grass;

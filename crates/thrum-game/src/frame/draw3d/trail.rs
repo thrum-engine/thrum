@@ -9,9 +9,10 @@ use glam::Vec3 as Point;
 
 use crate::{Color, Seconds, Spot3d, frame::particle::stream_id};
 
+#[cfg(not(thrum_flat))]
+use super::roof;
 use super::{
     Caller, Draw3d, Drawings, DrawnLineKind3d, Joint, Looks, Settling, drawings, finite, length,
-    roof,
 };
 
 /// The most points that the trails of a screen keep. The oldest gives way.
@@ -274,17 +275,17 @@ impl Drawings {
                 continue;
             };
             let id = trail_id(&asked, asked.spot.of(picture.showing));
-            let mut at = Point::from_array(place.at);
+            let at = Point::from_array(place.at);
             // A car stands on four wheels and the ground between them is no plane, so its marks
             // take the ground itself.
+            #[cfg(not(thrum_flat))]
             let ground = asked
                 .flat
                 .then(|| roof::ground(picture.level, at))
                 .flatten();
-            let mut up = place.turn.map_or(Point::Y, |turn| turn * Point::Y);
-            if let Some((on, out)) = ground {
-                (at, up) = (on, out);
-            }
+            let up = place.turn.map_or(Point::Y, |turn| turn * Point::Y);
+            #[cfg(not(thrum_flat))]
+            let (at, up) = ground.unwrap_or((at, up));
             let known = trails.all.iter_mut().find(|trail| trail.id == id);
             let to = Passed {
                 at,

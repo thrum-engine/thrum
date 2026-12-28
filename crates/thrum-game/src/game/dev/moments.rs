@@ -7,7 +7,7 @@ use crate::{Error, Result, TestGame};
 impl TestGame {
     /// Stand at another tick once the window is between two pictures.
     pub(super) fn dev_go(&mut self, id: u64, tick: u64) -> Result<Reply> {
-        #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
         if self.hosted
             && let Some(link) = &mut self.dev_link
             && link.pending_go.is_none()
@@ -24,17 +24,17 @@ impl TestGame {
 
     /// Tell the person at the screen something.
     pub(super) fn tell_person(&mut self, text: String) -> Value {
-        #[cfg(feature = "play")]
+        #[cfg(thrum_play)]
         if let Some(link) = &mut self.dev_link {
             link.pointing.say(text);
         }
-        #[cfg(not(feature = "play"))]
+        #[cfg(not(thrum_play))]
         let _ = text;
         json!({"said": self.hosted})
     }
 
     /// Have the tool keep what was just played, up to this tick. The person pressed the key for it.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(in crate::game) fn dev_keep_moment(&mut self) {
         let tick = self.runtime.tick();
         if let Some(link) = &mut self.dev_link {

@@ -376,7 +376,7 @@ impl Tileset {
     #[cfg(any(
         all(test, feature = "multiplayer"),
         all(
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )
     ))]

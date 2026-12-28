@@ -21,7 +21,7 @@ impl super::Game {
 
 impl TestGame {
     #[cfg(all(
-        feature = "play",
+        thrum_play,
         feature = "dev",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
@@ -144,7 +144,7 @@ impl TestGame {
     /// Take over the local settings of the build this one replaces, as they are now.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn carry_settings(&mut self, from: &mut Self) -> Result {
@@ -160,7 +160,7 @@ impl TestGame {
     /// The options of the running game, for the next build of it to begin with.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn options_now(&self) -> serde_json::Map<String, Json> {
@@ -283,7 +283,7 @@ impl TestGame {
         self.panel_edit_inner(key, value, None)
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(super) fn panel_edit_from_screen(&mut self, key: &str, value: &Json) -> Result {
         #[cfg(feature = "multiplayer")]
         {

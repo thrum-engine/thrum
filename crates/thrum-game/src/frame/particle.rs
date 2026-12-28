@@ -114,7 +114,7 @@ pub struct DrawnParticle {
 
 /// Which sprite frame or clip a settled particle draws, if not the SDK's soft dot.
 #[cfg_attr(
-    not(feature = "play"),
+    not(thrum_play),
     expect(dead_code, reason = "only the play host reads particle art")
 )]
 #[derive(Clone, Copy, Debug)]
@@ -624,7 +624,7 @@ impl ScreenParticles {
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         let started = std::time::Instant::now();
-        #[cfg(all(target_arch = "wasm32", any(feature = "dev", feature = "play")))]
+        #[cfg(all(target_arch = "wasm32", any(feature = "dev", thrum_play)))]
         let started = web_time::Instant::now();
 
         self.picture_counter = self.picture_counter.wrapping_add(1);
@@ -758,7 +758,7 @@ impl ScreenParticles {
 
         evaluate(self);
 
-        #[cfg(any(not(target_arch = "wasm32"), feature = "dev", feature = "play"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "dev", thrum_play))]
         #[expect(
             clippy::cast_possible_truncation,
             reason = "single-picture particle settle fits u64 nanoseconds"

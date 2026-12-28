@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// A cover this old says what it waits for. A shorter wait is one plain moment.
-#[cfg(feature = "ui")]
+#[cfg(thrum_ui)]
 const SAYS_SO: Duration = Duration::from_millis(250);
 
 /// A game waits this long for its models, and then goes on without them and says so.
@@ -342,7 +342,7 @@ impl Loading {
 
     /// What covers a scene that has yet to begin: the game's name and a bar, once the wait is long
     /// enough to be read.
-    #[cfg(feature = "ui")]
+    #[cfg(thrum_ui)]
     pub(super) fn cover(&self, name: &str) -> Option<crate::frame::ui::Group> {
         use crate::frame::ui::{Bar, Element, Group, Place, Rank};
         let since = self.since.filter(|_| self.opening)?;
@@ -475,7 +475,7 @@ mod tests {
     fn a_game_goes_on_without_what_will_not_come() -> Result {
         let game = game()?;
         let mut loading = loading(&game);
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         assert!(loading.cover("Three places").is_some());
         let trouble = Some("assets/cart is damaged".into());
         loading.see(
@@ -486,7 +486,7 @@ mod tests {
             },
         );
         assert!(!loading.opens() && !loading.waits());
-        #[cfg(feature = "ui")]
+        #[cfg(thrum_ui)]
         assert_eq!(loading.cover("Three places"), None);
         Ok(())
     }

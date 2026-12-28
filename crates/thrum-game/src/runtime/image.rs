@@ -193,6 +193,7 @@ impl super::State {
         self.resources.write_image(sink);
         self.tree.encode(sink);
         self.level.encode(&mut DataWriter::new(sink));
+        #[cfg(not(thrum_flat))]
         if self.space3d {
             self.level3d.recipe.write_image(&mut DataWriter::new(sink));
         }
@@ -267,7 +268,10 @@ impl super::State {
         let (layout, space_cell, away) = program
             .image_scene_layout(scene, &unseeded.resources)
             .ok_or(invalid)?;
+        #[cfg(not(thrum_flat))]
         let (space3d, floor) = program.space3d(scene);
+        #[cfg(thrum_flat)]
+        let space3d = program.has_space3d(scene);
         let names = &program.names().0;
         let scene_label = program.scene_label(scene);
         let scene_value = Some(SceneValue((names[scene].image)(
@@ -317,11 +321,13 @@ impl super::State {
             &program.content,
         )?);
         let level_built = level.rebuild(tiles, &program.content)?;
+        #[cfg(not(thrum_flat))]
         let level3d = if space3d {
             crate::level3d::Recipe::read_image(reader, limit)?
         } else {
             crate::level3d::Recipe::default()
         };
+        #[cfg(not(thrum_flat))]
         let level3d = level3d.hold(floor)?;
         let roster = crate::player::Roster::read(&mut crate::data::DataReader::new(reader))
             .map_err(|_| invalid)?;
@@ -369,6 +375,7 @@ impl super::State {
             level,
             level_built,
             space3d,
+            #[cfg(not(thrum_flat))]
             level3d,
             scene_entered,
             scene_entry,

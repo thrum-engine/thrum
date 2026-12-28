@@ -1,6 +1,6 @@
 //! Owns the match clock and carrier for a live shell. Rules remain in `MatchWorld`.
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 use std::collections::VecDeque;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::io::Write as _;
@@ -10,13 +10,13 @@ use std::{
 };
 
 use thrum_core::sim::RuleSetIdentity;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 use thrum_network::session::Playout;
 use thrum_network::session::Settings;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use thrum_network::session::{Host, World};
 use thrum_transport::Profile;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 use thrum_transport::Ticket;
 
 use super::{
@@ -27,23 +27,23 @@ use super::{
 use crate::input::frame::session::Wire;
 use crate::{Error, TestGame};
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 use crate::input::frame::session::Sample;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod contract;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod peer;
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 mod screen;
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(in crate::game) struct MatchTicket {
     carrier: Ticket,
     windowed: bool,
 }
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 impl MatchTicket {
     pub(in crate::game) fn read(value: &str) -> Result<Self> {
         let (mode, ticket) = value.split_once('/').ok_or_else(|| {
@@ -62,13 +62,13 @@ impl MatchTicket {
 }
 
 pub(in crate::game) enum RunningGame {
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     Solo(Box<TestGame>),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Listen(Box<Listen>),
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     Guest(Box<Guest>),
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     Switching,
 }
 
@@ -118,7 +118,7 @@ impl Opening {
     }
 }
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 pub(in crate::game) struct Guest {
     session: Option<super::prediction::Replica>,
     #[cfg(feature = "dev")]
@@ -135,11 +135,11 @@ pub(in crate::game) struct Guest {
 
 /// How long a lost player goes on asking a host that answers, after the match has given its seat up: a new
 /// one may be free.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 const ASK_ON_US: u64 = 30_000_000;
 
 /// How long it asks one that never answers, unless that one would keep the seat for longer.
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 const UNANSWERED_US: u64 = 20_000_000;
 
 impl Deref for RunningGame {
@@ -147,13 +147,13 @@ impl Deref for RunningGame {
 
     fn deref(&self) -> &TestGame {
         match self {
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Solo(game) => game,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Listen(host) => &host.session.world().game,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Guest(peer) => &peer.session().world().game,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Switching => unreachable!("match role is being replaced"),
         }
     }
@@ -162,13 +162,13 @@ impl Deref for RunningGame {
 impl DerefMut for RunningGame {
     fn deref_mut(&mut self) -> &mut TestGame {
         match self {
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Solo(game) => game,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Listen(host) => &mut host.session.world_mut().game,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Guest(peer) => &mut peer.session_mut().world_mut().game,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Switching => unreachable!("match role is being replaced"),
         }
     }
@@ -182,7 +182,7 @@ impl RunningGame {
         address: std::net::SocketAddr,
         windowed: bool,
     ) -> Result<Self> {
-        #[cfg(feature = "play")]
+        #[cfg(thrum_play)]
         if windowed && game.screen.session.home.is_none() {
             game.save_session_home(mode_identity(identity, true))?;
         }
@@ -224,7 +224,7 @@ impl RunningGame {
         })))
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     #[cfg_attr(
         target_os = "ios",
         expect(
@@ -242,7 +242,7 @@ impl RunningGame {
         Ok(Self::join_link(game, identity, ticket, link, 0))
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     fn join_link(
         mut game: TestGame,
         identity: RuleSetIdentity,
@@ -289,16 +289,16 @@ impl RunningGame {
 
     pub(in crate::game) fn advance_match(&mut self, now: Duration) -> Result<Option<u32>> {
         let now = micros(now);
-        #[cfg(feature = "play")]
+        #[cfg(thrum_play)]
         self.apply_screen_request(now)?;
         let before = self.committed_tick();
         match self {
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Solo(_) => return Ok(None),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Listen(host) => {
                 if host.carrier.failed() {
-                    #[cfg(all(feature = "play", target_os = "macos"))]
+                    #[cfg(all(thrum_play, target_os = "macos"))]
                     if host.windowed {
                         self.carrier_failed()?;
                         return Ok(None);
@@ -316,9 +316,9 @@ impl RunningGame {
                     return Err(error);
                 }
             }
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Guest(peer) => peer.advance(now)?,
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             Self::Switching => unreachable!("match role is being replaced"),
         }
         Ok(Some(
@@ -332,12 +332,12 @@ impl RunningGame {
             if matches!(host.session.state(), thrum_network::session::HostState::Ended(_)))
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(in crate::game) fn is_match(&self) -> bool {
         !matches!(self, Self::Solo(_))
     }
 
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(in crate::game) fn playout(&self, now: Duration) -> Option<Playout> {
         let now = micros(now);
         match self {
@@ -350,7 +350,7 @@ impl RunningGame {
     }
 }
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 fn guest_link(ticket: &Ticket) -> Result<thrum_transport::Link> {
     #[cfg(target_arch = "wasm32")]
     use thrum_transport::browser::connect;
@@ -359,7 +359,7 @@ fn guest_link(ticket: &Ticket) -> Result<thrum_transport::Link> {
     connect(ticket, Profile::default()).map_err(drive::link_error)
 }
 
-#[cfg(feature = "play")]
+#[cfg(thrum_play)]
 impl Guest {
     #[cfg(not(feature = "dev"))]
     pub(super) fn new(session: super::prediction::Replica, ticket: Ticket) -> Self {
@@ -777,7 +777,7 @@ impl Game {
     /// let sketch = thrum::Game::new("Room").scene(|_: &mut thrum::Scene| {});
     /// assert!(sketch.run().is_err());
     /// ```
-    #[cfg(not(feature = "play"))]
+    #[cfg(not(thrum_play))]
     pub fn run(self) -> Result {
         self.serve()
     }
@@ -859,11 +859,11 @@ impl Game {
                     writeln!(trace, "{row}").map_err(drive::link_error)?;
                 }
             }
-            #[cfg(feature = "play")]
+            #[cfg(thrum_play)]
             let RunningGame::Listen(host) = &mut running else {
                 unreachable!("a windowless match hosts until it ends")
             };
-            #[cfg(not(feature = "play"))]
+            #[cfg(not(thrum_play))]
             let RunningGame::Listen(host) = &mut running;
             if watch.exit(host, started.elapsed()) {
                 return failed.map_or(Ok(()), Err);

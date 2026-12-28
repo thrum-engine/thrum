@@ -7,11 +7,7 @@ use serde_json::{Value, json};
 mod history;
 mod moments;
 
-#[cfg(all(
-    feature = "play",
-    feature = "ui",
-    any(target_os = "macos", target_arch = "wasm32")
-))]
+#[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
 mod range;
 
 fn invalid_tick(tick: u64) -> Error {
@@ -30,7 +26,7 @@ pub(in crate::game) struct Live {
     history: history::History,
     transfer: Option<(u64, String)>,
     mark: Option<Mark>,
-    #[cfg(all(feature = "play", target_os = "macos"))]
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) kept: Option<super::kept::Kept>,
 }
 
@@ -57,7 +53,7 @@ fn unavailable() -> Error {
 
 impl TestGame {
     // Both the hosted timeline and the optional interface traces need this.
-    #[cfg(all(feature = "play", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(in crate::game) fn inspect_loaded<T>(
         &self,
         inspect: impl FnOnce(crate::Game) -> Result<T>,
@@ -83,7 +79,7 @@ impl TestGame {
         {
             return Err(Error::invalid("rewind", "a match cannot rewind"));
         }
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         if self.recorded_file.is_some() {
             return Err(Error::invalid("rewind", "cannot rewind a live recording"));
         }
@@ -194,7 +190,7 @@ impl TestGame {
         let live = self.trace_live.as_mut().expect("checked solo session");
         live.history.observations = observations;
         live.transfer = None;
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         {
             live.kept = None;
             self.keep_run();
@@ -220,18 +216,14 @@ impl TestGame {
             ..Live::default()
         }));
         self.know_the_turn();
-        #[cfg(all(feature = "play", target_os = "macos"))]
+        #[cfg(all(thrum_play, target_os = "macos"))]
         self.keep_run();
         Ok(())
     }
 
     /// Recreate the isolated playback with the *loaded* revision. No live
     /// scene, callback, device or tool subscription is handed to the replay.
-    #[cfg(all(
-        feature = "play",
-        feature = "ui",
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
+    #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
     pub(in crate::game) fn inspect_input(
         &self,
         tick: u64,
@@ -300,7 +292,7 @@ mod clock_control {
     // Keep an actual counter installed even when no profiler subscribes.
     // The last run is a positive control on the same rule and the same slot.
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     #[test]
@@ -355,7 +347,7 @@ mod clock_control {
 
 #[cfg(test)]
 mod active_assets {
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     #[test]
     fn one_input_range_matches_detailed_ticks_across_a_segment_boundary() -> crate::Result {
         use crate::{RulesModule, prelude::*};
@@ -445,7 +437,7 @@ mod active_assets {
         Ok(())
     }
 
-    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[cfg(all(thrum_ui, target_os = "macos"))]
     #[test]
     fn inspect_replays_the_running_catalog_after_a_refused_save() -> crate::Result {
         use crate::{Game, RulesModule, Scene};
@@ -559,7 +551,7 @@ mod retention {
     }
 
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     #[test]
@@ -611,7 +603,7 @@ mod retention {
     }
 
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     #[test]
@@ -712,7 +704,7 @@ mod retention {
     }
 
     #[cfg(all(
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     #[test]

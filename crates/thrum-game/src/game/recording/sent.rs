@@ -148,7 +148,7 @@ impl Recording {
 #[cfg_attr(
     not(any(
         test,
-        all(feature = "play", any(target_os = "macos", target_arch = "wasm32"))
+        all(thrum_play, any(target_os = "macos", target_arch = "wasm32"))
     )),
     expect(dead_code, reason = "only a game on a screen is watched")
 )]
@@ -189,7 +189,7 @@ impl TestGame {
 #[cfg_attr(
     not(any(
         test,
-        all(feature = "play", any(target_os = "macos", target_arch = "wasm32"))
+        all(thrum_play, any(target_os = "macos", target_arch = "wasm32"))
     )),
     expect(dead_code, reason = "only a game on a screen opens one")
 )]

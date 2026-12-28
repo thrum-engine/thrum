@@ -41,6 +41,7 @@ const CLEAR: Num = num(0.03);
 
 /// What somebody does with a shut door.
 #[derive(crate::Data, Copy, Eq)]
+#[thrum_spatial]
 #[thrum_schema("thrum::__internal::walkers3d::Does", "walkers3d::doors")]
 pub(super) enum Does {
     Opens,
@@ -53,6 +54,7 @@ pub(super) enum Does {
 
 /// How a walker is with doors, and the one he has to do with.
 #[derive(crate::Data, Copy)]
+#[thrum_spatial]
 #[thrum_schema("thrum::__internal::walkers3d::Hand", "walkers3d::doors")]
 pub(super) struct Hand {
     does: Does,

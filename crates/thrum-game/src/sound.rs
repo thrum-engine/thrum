@@ -18,7 +18,7 @@ use crate::{
 };
 
 mod acoustics;
-#[cfg(any(not(target_arch = "wasm32"), feature = "sound", feature = "play"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "sound", thrum_play))]
 /// A catalog's layer list against a cooked track's: a track with no list has one unnamed layer.
 pub(crate) fn layers_agree(catalog: &[String], cooked: &[String]) -> bool {
     if catalog.is_empty() {
@@ -960,7 +960,7 @@ pub(crate) struct EntityVoice {
 pub(crate) struct Surroundings<'a> {
     pub(crate) place: Place<'a>,
     #[cfg_attr(
-        all(feature = "play", not(feature = "sound")),
+        all(thrum_play, not(feature = "sound")),
         expect(dead_code, reason = "only a sound output sets its volumes")
     )]
     pub(crate) volumes: [f32; 3],
@@ -1019,7 +1019,7 @@ pub(crate) struct Speaker {
     /// Who hears this screen, for an output that a later change of the game brings.
     #[cfg(all(
         feature = "sound",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_os = "ios")
     ))]
     pub(crate) hearer: output::Hearer,
@@ -1110,7 +1110,7 @@ impl Speaker {
     /// Take over the mix of the game this one replaces, and what it said and counted.
     #[cfg(all(
         feature = "sound",
-        feature = "play",
+        thrum_play,
         feature = "dev",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
@@ -1146,7 +1146,7 @@ impl Speaker {
 
     #[cfg(all(
         feature = "dev",
-        feature = "ui",
+        thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn played(&self) -> impl Iterator<Item = &PlayedSound> {
@@ -1300,13 +1300,17 @@ impl Speaker {
         self.deep = around.place.level.is_some();
         self.walls.begin();
         self.gather_entities(world, page, place);
+        #[cfg(not(thrum_flat))]
         let shown = &self.shown;
+        #[cfg(not(thrum_flat))]
         self.walls
             .loops(around.place, around.dt, &mut self.entities, |entity| {
                 shown.get(&entity).is_some_and(|over| over.muffle.is_some())
             });
         let weather = world.resources.get::<crate::Weather>();
+        #[cfg(not(thrum_flat))]
         let held = crate::runtime::State::paused(world) && !self.stepped;
+        #[cfg(not(thrum_flat))]
         self.rain.hear(around.place, weather, held, around.dt);
         let mut said = std::mem::take(&mut self.said);
         said.clear();
@@ -1346,10 +1350,13 @@ impl Speaker {
                 entities: &loops,
                 music: (music.track, gains, music.fade),
                 ear: around.place.ear,
+                #[cfg(not(thrum_flat))]
                 echo: around
                     .place
                     .level
                     .and_then(|(_, acoustics)| acoustics.gives_back()),
+                #[cfg(thrum_flat)]
+                echo: None,
                 volumes: around.volumes,
                 seconds: around.seconds,
                 tick: page.id().tick,
@@ -1492,12 +1499,8 @@ impl Speaker {
             }
         }
         for queued in starting {
-            let Queued {
-                sound: mut play,
-                muffled,
-                line,
-                ..
-            } = queued;
+            let play = queued.sound;
+            let line = queued.line;
             let place = play.place();
             // The mix judges a play against this same listener, but only when it next pulls. A
             // place that is no number is within reach of nothing.
@@ -1515,11 +1518,17 @@ impl Speaker {
                 self.missed(&queued, Unheard::NoDevice);
                 continue;
             }
-            if let Some(place) = place
-                && !muffled
+            #[cfg(not(thrum_flat))]
+            let play = if let Some(place) = place
+                && !queued.muffled
             {
-                play.muffle = self.walls.play(around.place, place);
-            }
+                PlayedSound {
+                    muffle: self.walls.play(around.place, place),
+                    ..play
+                }
+            } else {
+                play
+            };
             self.next_event += 1;
             said.push((self.next_event, play, line));
             self.played.push((self.next_event, play));

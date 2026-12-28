@@ -629,7 +629,7 @@ impl Wood {
     }
 
     /// The shapes that it has besides, and where on the plant.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(crate) fn more(&self) -> &[(Model, Transform3d)] {
         &self.plants.more
     }

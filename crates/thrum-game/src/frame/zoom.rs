@@ -89,7 +89,7 @@ impl Zooms {
     /// Carry on from where another build of the same maps was.
     #[cfg(all(
         feature = "dev",
-        feature = "play",
+        thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(crate) fn carry_on(&mut self, from: &Self) {
@@ -130,19 +130,19 @@ impl Zooms {
 
 impl ScreenInput {
     /// Whether the game reads the wheel where the player is now, to zoom or as a button.
-    #[cfg(any(test, all(target_arch = "wasm32", feature = "ui")))]
+    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
     pub(crate) fn takes_wheel(&self) -> bool {
         self.reads(&[WHEEL, "Mouse::WHEEL_UP", "Mouse::WHEEL_DOWN"])
     }
 
     /// Whether a pinch changes something of the game where the player is now, as [`Self::pinch`] does.
-    #[cfg(any(test, all(target_arch = "wasm32", feature = "ui")))]
+    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
     pub(crate) fn takes_pinch(&self) -> bool {
         self.reads(&PINCHED)
     }
 
     /// Whether an action that the player can use now is bound to one of these.
-    #[cfg(any(test, all(target_arch = "wasm32", feature = "ui")))]
+    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
     fn reads(&self, any: &[&str]) -> bool {
         let remap = self.remap.borrow();
         self.maps.iter().any(|map| {

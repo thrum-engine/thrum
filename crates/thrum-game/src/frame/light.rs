@@ -301,7 +301,7 @@ impl LightLook {
     /// The renderer's scene-linear colour: the colour times the strength.
     #[cfg_attr(
         not(all(
-            feature = "play",
+            thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         )),
         expect(dead_code, reason = "only the play host draws lights")

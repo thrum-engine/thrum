@@ -61,11 +61,11 @@ pub(crate) struct ScreenSession {
     /// The token of the stay last kept in this machine's storage.
     pub(in crate::game) kept_token: Option<[u8; 16]>,
     /// The request to the match service in flight for this screen.
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(in crate::game) courier: Option<super::courier::Courier>,
     pub(in crate::game) ticket_copy: RefCell<Option<String>>,
     pub(in crate::game) ticket_copy_result: Option<bool>,
-    #[cfg(feature = "play")]
+    #[cfg(thrum_play)]
     pub(in crate::game) home: Option<(u64, Vec<u8>)>,
 }
 
