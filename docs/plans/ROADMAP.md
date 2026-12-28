@@ -160,7 +160,9 @@ left. To take one up:
 
 **Water** (`water`). In the last full run at 1920 × 1080 on High, 20 of 40 journeys met 30 frames/s at both the
 95th percentile and the slowest second. At the ledge those took 93.74 and 89.11 ms on a busy M3 Max, before the
-change to travel time over the lip.
+change to travel time over the lip. Since then, testing only the water that can reach the lens saved a median
+15.01 ms on the GPU at the ledge and 19.76 ms across the pool in paired runs. The low view beside the rock
+still takes about 80 ms.
 [Known faults](FAULTS.md#water) include sudden changes of flow through a reach, a sharp edge to the current
 where it meets a lake and missing reflections in puddles.
 [Time all 40 again](../CAPTURE.md#visual-battery) before raising the target.
