@@ -81,6 +81,11 @@ belongs to a context that is not open, such as play under a menu, is ignored as
 a key would be. Release a hold or steer that was ignored before you send it
 again.
 
+A solo world edit while the clock is held replaces the current world at the same tick. The picture's
+timeline changes and its first sample has no prior pose. A refusal leaves the timeline alone. An open
+recording file instead needs an input tick for replay, still with no change to game time. A carried turn
+admits the edit with its next input. In a match the host admits edits in order.
+
 A success reply has `id`, committed `tick` and `result`, with `null`
 for an acknowledgement. A refusal has `id`, `tick`, `error` and
 `error_code`. A request the game cannot read is refused under its own `id` with

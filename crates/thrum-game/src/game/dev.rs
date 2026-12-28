@@ -35,11 +35,10 @@ use crate::{
     Entity, Error, Result,
     dev::{
         self, ActionEdit, Address, Connection, EntityWatch, Envelope, Group, LinkedAction, Request,
-        WorldEdit,
     },
     prefab::Origin,
     rule::access::Column,
-    runtime::collect_entities,
+    runtime::{WorldEdit, collect_entities},
     settings::Owner,
 };
 
@@ -1739,7 +1738,20 @@ impl TestGame {
                 "an edit waits for the recorded turn's next tick; step it first",
             ));
         }
-        self.inputs.edit = Some(self.prepare_recorded_edit(&edit)?);
+        let prepared = self.prepare_recorded_edit(&edit)?;
+        // A live input log keeps the admitting tick so replay can apply the
+        // change at the same point. A carried turn waits for its own tick.
+        // Otherwise replace the paused world without sampling any devices.
+        #[cfg(not(target_arch = "wasm32"))]
+        let streaming = self.recorded_file.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let streaming = false;
+        if self.authority.state.paused() && !streaming && !self.carry_waits() && !self.is_carrying()
+        {
+            self.edit(crate::runtime::Operation::Edit(prepared))?;
+            return Ok(Value::Null);
+        }
+        self.inputs.edit = Some(prepared);
         if self.recording.is_some() {
             self.inputs.recorded_edit = Some(edit);
         }
@@ -1968,5 +1980,91 @@ impl crate::runtime::Authority {
         let slots = self.program.profile_slots();
         let profile = self.profile.get_or_insert_with(|| dev::Profile::new(slots));
         profile.active = true;
+    }
+}
+
+#[cfg(test)]
+mod paused_edit_tests {
+    use crate::{Game, Resource, Result, Scene};
+    #[derive(Resource)]
+    struct Score {
+        points: u32,
+    }
+    #[derive(Scene)]
+    struct Evening;
+
+    #[test]
+    fn manual_and_scene_edits_replace_the_held_page() -> Result {
+        let mut game = Game::new("Paused")
+            .resource(Score { points: 2 })
+            .scene(|_: &mut Scene| {})
+            .scene(|_: &mut Scene<Evening>| {})
+            .test()?;
+        game.step()?;
+        let tick = game.runtime.tick();
+        let start = game.runtime.timeline();
+        game.run(|mut score: crate::ResMut<'_, Score>| score.points += 7)?;
+        assert_eq!(game.runtime.tick(), tick);
+        assert_eq!(game.runtime.timeline(), start + 1);
+        assert!(game.runtime.has_current_publication());
+        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        assert!(game.rewind(1).is_err());
+        assert_eq!(game.resource::<Score>()?.points, 9);
+        game.go_to(Evening)?;
+        assert_eq!(game.runtime.timeline(), start + 2);
+        assert_eq!(game.runtime.tick(), tick);
+        assert!(game.runtime.has_current_publication());
+        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_structural_edit_on_a_held_page_removes_the_entity_once() -> Result {
+        #[derive(crate::Component)]
+        struct Chip(u32);
+        let mut game = Game::new("Paused")
+            .component::<Chip>()
+            .scene(|_: &mut Scene| {})
+            .test()?;
+        let pawn = game.spawn((Chip(3),))?;
+        game.dev_pause()?;
+        let edit = super::DevEdit::Despawn {
+            entity: format!("{:x}", pawn.0),
+        };
+        let tick = game.runtime.tick();
+        let start = game.runtime.timeline();
+        game.dev_admit(edit.clone())?;
+        assert!(!game.alive(pawn));
+        assert!(game.dev_admit(edit).is_err());
+        assert_eq!(game.runtime.tick(), tick);
+        assert_eq!(game.runtime.timeline(), start + 1);
+        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_can_replace_a_field_between_ticks_without_spending_an_input() -> Result {
+        let mut game = Game::new("Paused")
+            .resource(Score { points: 2 })
+            .scene(|_: &mut Scene| {})
+            .test()?;
+        game.dev_pause()?;
+        let tick = game.runtime.tick();
+        let start = game.runtime.timeline();
+        let change = |field: &str| super::DevEdit::Resource {
+            name: "Score".into(),
+            field: vec![field.into()],
+            value: 38.into(),
+        };
+        assert!(game.dev_admit(change("missing")).is_err());
+        assert_eq!(game.runtime.timeline(), start);
+        game.dev_admit(change("points"))?;
+        assert_eq!(game.resource::<Score>()?.points, 38);
+        assert_eq!(game.runtime.tick(), tick);
+        assert_eq!(game.runtime.timeline(), start + 1);
+        assert!(game.runtime.has_current_publication());
+        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        assert!(game.rewind(1).is_err());
+        Ok(())
     }
 }

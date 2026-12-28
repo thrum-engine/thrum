@@ -29,7 +29,7 @@ type PrepareComponentEdit = fn(
     thrum_core::Handle,
     &[String],
     &crate::dev::FieldValue,
-) -> Result<std::sync::Arc<dyn crate::dev::ComponentEdit>>;
+) -> Result<std::sync::Arc<dyn crate::runtime::ComponentEdit>>;
 
 #[derive(Clone, Copy)]
 #[doc(hidden)]
@@ -115,7 +115,7 @@ impl Column {
                 next.dev_edit(field, value)?;
                 crate::runtime::check_value(&next)?;
                 content.check_value(&next, || type_name::<T>().to_owned())?;
-                Ok(std::sync::Arc::new(crate::dev::SetComponent(next)))
+                Ok(std::sync::Arc::new(crate::runtime::SetComponent(next)))
             },
             spatial: T::SPATIAL,
             schema_name: T::SCHEMA,

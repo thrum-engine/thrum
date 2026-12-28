@@ -1448,8 +1448,12 @@ impl Program {
     }
 
     #[cfg(feature = "dev")]
-    fn admit_dev_edit(&self, call: &mut Call<'_, '_, '_>, edit: &crate::dev::WorldEdit) -> Result {
-        use crate::dev::WorldEdit;
+    fn admit_dev_edit(
+        &self,
+        call: &mut Call<'_, '_, '_>,
+        edit: &crate::runtime::WorldEdit,
+    ) -> Result {
+        use crate::runtime::WorldEdit;
 
         if let WorldEdit::Resource(value) = edit {
             let state = &mut call.candidate.state;
@@ -2033,6 +2037,17 @@ impl Program {
         }
     }
 
+    fn admit(&self, authority: &Authority, call: &mut Call<'_, '_, '_>) -> Result {
+        let mut operation = authority.operation.lock().expect("operation");
+        match &mut *operation {
+            Operation::Tick => self.start_tick(authority, call),
+            #[cfg(feature = "dev")]
+            Operation::Edit(edit) => self.admit_dev_edit(call, edit),
+            Operation::Manual(invocation) => self.invoke(invocation, Landing::Rules, call),
+            _ => Ok(()),
+        }
+    }
+
     fn execute(
         &self,
         authority: &Authority,
@@ -2046,18 +2061,7 @@ impl Program {
         let paused_rules = call.candidate.state.paused();
         let paused_admits = authority.inputs.admits_in_a_pause();
         match step {
-            Step::Manual => {
-                let mut operation = authority.operation.lock().expect("operation");
-                match &mut *operation {
-                    Operation::Tick => {
-                        self.start_tick(authority, call)?;
-                    }
-                    Operation::Manual(invocation) => {
-                        self.invoke(invocation, Landing::Rules, call)?;
-                    }
-                    _ => {}
-                }
-            }
+            Step::Manual => self.admit(authority, call)?,
             Step::Main(when_scene, when_phase, rule)
                 if *when_scene == scene && (when_phase.is_none() || *when_phase == phase) =>
             {
@@ -2175,7 +2179,7 @@ impl Program {
                     Operation::Tick if paused && !paused_admits => None,
                     Operation::Tick | Operation::Manual(_) => requests.next.take(),
                     #[cfg(feature = "dev")]
-                    Operation::Level(_) => None,
+                    Operation::Level(_) | Operation::Edit(_) => None,
                 };
                 if matches!(*operation, Operation::Tick)
                     && !paused

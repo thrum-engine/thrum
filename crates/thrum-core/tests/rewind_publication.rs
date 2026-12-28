@@ -258,3 +258,50 @@ fn correction_inside_deferred_publication() {
 fn correction_across_deferred_publication() {
     corrected(1, 6);
 }
+
+#[test]
+fn same_tick_edits_fork_the_timeline_without_an_interpolation_pair() {
+    let (mut runtime, mut game) = fixture();
+    runtime.step(&mut game, &mut ()).expect("tick");
+    let held = runtime.latest().expect("published");
+    let old_page = bytes(&held);
+    let at = runtime.timeline();
+    let handle = game.handles[0];
+    assert!(held.pair_valid(handle.slot));
+    let handles = std::mem::take(&mut game.handles);
+    assert!(
+        !runtime
+            .edit_current_if_changed(&mut game, &mut (), |_, ()| false)
+            .expect("no edits")
+    );
+    assert_eq!(runtime.timeline(), at);
+    assert!(runtime.has_current_publication());
+    game.handles = handles;
+    for offset in 1..=2 {
+        game.correction += 10;
+        runtime
+            .edit_current(&mut game, &mut ())
+            .expect("paused edit");
+        assert_eq!(runtime.tick(), held.id().tick);
+        assert_eq!(runtime.timeline(), at + offset);
+        assert_eq!(runtime.previous().map(|p| p.id()), None);
+        assert!(!runtime.has_current_publication());
+    }
+    assert!(runtime.publish_current_if_available(&mut game, &mut ()));
+    let edited = runtime.latest().unwrap();
+    assert_eq!(edited.patch_source(), Some((held.id(), at)));
+    assert_eq!(edited.previous_id(), None);
+    assert!(!edited.pair_valid(handle.slot));
+    assert_eq!(edited.component::<Position>(handle).map(|p| p.0), Some(37));
+    assert_eq!(edited.dirty().component::<Position>(), &[0, 1, 2]);
+    assert_eq!(bytes(&held), old_page);
+    runtime.step(&mut game, &mut ()).expect("resume");
+    let resumed = runtime.latest().unwrap();
+    assert!(resumed.pair_valid(handle.slot));
+    assert_eq!(
+        resumed.previous_component::<Position>(handle).map(|p| p.0),
+        Some(37)
+    );
+    assert_eq!(resumed.previous_id(), Some(edited.id()));
+    assert_eq!(resumed.timeline(), edited.timeline());
+}

@@ -2273,7 +2273,7 @@ impl TestGame {
             self.record_pose_cuts();
             #[cfg(not(thrum_flat))]
             self.sample_figures();
-            self.tell_the_scene_that_was_left();
+            self.tell_the_scene_that_was_left(None);
             self.collect_frame_events();
         }
         // The entry already published these. They return at the head of the
@@ -2816,6 +2816,9 @@ impl TestGame {
                 self.candidate.reserved_seats[seat] = true;
             }
         }
+        // The edit retires both pages. Keep the scene that was actually
+        // shown until its last events have been presented, even on go_to.
+        let departing = self.shown_scene.and_then(|_| self.runtime.latest());
         *self.authority.operation.get_mut().expect("operation") = operation;
         let result = self.runtime.edit_current_if_changed(
             &mut self.authority,
@@ -2830,7 +2833,7 @@ impl TestGame {
             *self.screen.requested_scene.get_mut() = None;
             self.screen.requested_pause.set(None);
             self.inputs.pause.clear();
-            self.tell_the_scene_that_was_left();
+            self.tell_the_scene_that_was_left(departing);
             self.collect_frame_events();
         }
         self.authority.events.collect(&mut self.candidate.events);
@@ -2838,6 +2841,9 @@ impl TestGame {
             self.record_pose_cuts();
             self.history = RuntimeHistory::new(&self.runtime, &self.authority, self.history_ticks);
             self.sync_input_state();
+            // The ring can be fully leased by readers. In that case the
+            // next draw seals the same baseline when a page becomes free.
+            self.publish_screen_page();
             self.restart_recording_after_change()?;
         }
         Ok(())

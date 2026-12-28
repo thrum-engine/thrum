@@ -1292,11 +1292,37 @@ impl Candidate {
     }
 }
 
+#[cfg(feature = "dev")]
+pub(crate) trait ComponentEdit: Send + Sync {
+    fn apply(&self, entity: Entity, changes: &mut crate::entity::Changes);
+}
+
+#[cfg(feature = "dev")]
+pub(crate) struct SetComponent<T>(pub(crate) T);
+
+#[cfg(feature = "dev")]
+impl<T: Data> ComponentEdit for SetComponent<T> {
+    fn apply(&self, entity: Entity, changes: &mut crate::entity::Changes) {
+        changes.dev_set(entity, self.0.clone());
+    }
+}
+
+#[cfg(feature = "dev")]
+#[derive(Clone)]
+pub(crate) enum WorldEdit {
+    Component(Entity, Arc<dyn ComponentEdit>),
+    Resource(ValueRef),
+    Spawn(Arc<crate::prefab::Prepared>),
+    Despawn(Entity),
+}
+
 pub(crate) enum Operation {
     Tick,
     Start(usize, ValueRef),
     Transition(Transition),
     Manual(crate::rule::Invocation<()>),
+    #[cfg(feature = "dev")]
+    Edit(WorldEdit),
     /// Build the level that entering the running scene makes, and refuse the rest: the world stays
     /// as it was.
     #[cfg(feature = "dev")]
@@ -1317,6 +1343,11 @@ impl TickGame for Authority {
     type Error = crate::Error;
     type Candidate = Candidate;
     type ParallelOutput = ();
+
+    #[cfg(feature = "dev")]
+    fn starts_timeline(&self) -> bool {
+        self.inputs.edit.is_some() && self.state.paused() && !self.inputs.time_step
+    }
 
     fn reset_candidate(&self, candidate: &mut Candidate) {
         candidate.attempt = candidate.attempt.wrapping_add(1);

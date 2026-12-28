@@ -13,7 +13,10 @@ use crate::{
 
 impl TestGame {
     /// Read the last events of a scene that this commit left, before the new one's are kept.
-    pub(super) fn tell_the_scene_that_was_left(&mut self) {
+    pub(super) fn tell_the_scene_that_was_left(
+        &mut self,
+        departing: Option<std::sync::Arc<thrum_core::sim::PublicationPage>>,
+    ) {
         if !matches!(self.candidate.transition, Some(Transition::Scene(..))) {
             return;
         }
@@ -48,7 +51,7 @@ impl TestGame {
         if !callbacks.iter().any(waits) {
             return;
         }
-        let page = [self.runtime.latest(), self.runtime.previous()]
+        let page = [departing, self.runtime.latest(), self.runtime.previous()]
             .into_iter()
             .flatten()
             .find(|page| page.id().tick == tick);

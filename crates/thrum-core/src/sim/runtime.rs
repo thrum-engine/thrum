@@ -502,6 +502,12 @@ pub trait TickGame {
     /// Private reusable output for one conflict-free parallel system callback.
     type ParallelOutput: Default + Send;
 
+    /// Whether this input replaces the displayed world at rest, as when a
+    /// paused edit travels in an input log. Ordinary ticks can interpolate.
+    fn starts_timeline(&self) -> bool {
+        false
+    }
+
     /// Reset reusable candidate work before the first registered callback.
     fn reset_candidate(&self, candidate: &mut Self::Candidate);
 
@@ -926,10 +932,18 @@ impl<G: TickGame> GameRuntime<G> {
         }
         self.tick = tick;
         self.revision = revision;
+        self.begin_timeline(timeline);
+        Ok(())
+    }
+
+    /// The last page still provides the exact diff, even when several edits
+    /// land before a reader releases a lease. Its poses have no adjacency to
+    /// the new branch. A deferred tick's preimages belong to the old branch.
+    fn begin_timeline(&mut self, timeline: u64) {
         self.timeline = timeline;
         self.structural_journal.clear();
+        self.publication_state = PublicationState::Skipped;
         self.pages.reset_timeline();
-        Ok(())
     }
 
     /// Current presentation branch generation.
@@ -1362,7 +1376,8 @@ impl<G: TickGame> GameRuntime<G> {
     }
 
     /// Resolve a registered setup or test edit at the current tick. The game
-    /// selects which callbacks apply. A successful edit starts a new revision.
+    /// selects which callbacks apply. A committed edit starts a new revision
+    /// and presentation timeline. A subsequent publication has no prior pose.
     ///
     /// # Errors
     /// The same preparation checks as a tick can refuse the edit.
@@ -1426,13 +1441,23 @@ impl<G: TickGame> GameRuntime<G> {
         self.pages.merge_changes();
     }
 
-    fn capture_committed(
+    fn seal_tick(
         &mut self,
         game: &mut G,
         candidate: &mut G::Candidate,
         undo: Option<&RuntimeUndo>,
         publication: PublicationMode,
+        timeline: u64,
     ) {
+        if self.timeline != timeline {
+            self.begin_timeline(timeline);
+            if publication != PublicationMode::Defer && self.pages.can_capture() {
+                self.capture_latest(game, candidate, FinalUndo::Deferred, true)
+                    .expect("unleased page remained available during exclusive tick");
+                self.publication_state = PublicationState::Current;
+            }
+            return;
+        }
         if publication == PublicationMode::Defer || !self.pages.can_capture() {
             self.publication_state = if let Some(record) = undo {
                 PublicationState::SkippedWithRecord(Arc::clone(&record.world))
@@ -1513,7 +1538,11 @@ impl<G: TickGame> GameRuntime<G> {
         })
     }
 
-    fn prepare_step(&self, advance: bool) -> Result<(u64, u64), TickError<G::Error>> {
+    fn prepare_step(
+        &self,
+        game: &G,
+        advance: bool,
+    ) -> Result<(u64, u64, u64), TickError<G::Error>> {
         self.assert_usable();
         let next = self
             .tick
@@ -1526,7 +1555,12 @@ impl<G: TickGame> GameRuntime<G> {
         if !self.initial_published {
             return Err(TickError::BaselineRequired);
         }
-        Ok((next, following_revision))
+        let continuous = advance && !game.starts_timeline();
+        let timeline = self
+            .timeline
+            .checked_add(u64::from(!continuous))
+            .ok_or(TickError::RevisionExhausted)?;
+        Ok((next, following_revision, timeline))
     }
 
     fn step_inner(
@@ -1541,7 +1575,7 @@ impl<G: TickGame> GameRuntime<G> {
     where
         G: Sync,
     {
-        let (next, following_revision) = self.prepare_step(advance)?;
+        let (next, following_revision, timeline) = self.prepare_step(game, advance)?;
         self.direct_dirty.clear();
         self.query_exclusions.clear();
         // When a caller reuses its deferred endpoint's record, stage the new
@@ -1740,7 +1774,7 @@ impl<G: TickGame> GameRuntime<G> {
         self.tick = next;
         self.revision = self.next_revision;
         self.next_revision = following_revision;
-        self.capture_committed(game, candidate, undo.as_deref(), publication);
+        self.seal_tick(game, candidate, undo.as_deref(), publication, timeline);
         self.poisoned = false;
         Ok(next)
     }

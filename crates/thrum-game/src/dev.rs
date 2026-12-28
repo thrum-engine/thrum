@@ -125,26 +125,6 @@ pub fn variants_shape(variants: Vec<FieldValue>) -> FieldValue {
     }
 }
 
-pub(crate) trait ComponentEdit: Send + Sync {
-    fn apply(&self, entity: crate::Entity, changes: &mut crate::entity::Changes);
-}
-
-pub(crate) struct SetComponent<T>(pub(crate) T);
-
-impl<T: crate::Data> ComponentEdit for SetComponent<T> {
-    fn apply(&self, entity: crate::Entity, changes: &mut crate::entity::Changes) {
-        changes.dev_set(entity, self.0.clone());
-    }
-}
-
-#[derive(Clone)]
-pub(crate) enum WorldEdit {
-    Component(crate::Entity, std::sync::Arc<dyn ComponentEdit>),
-    Resource(crate::runtime::ValueRef),
-    Spawn(std::sync::Arc<crate::prefab::Prepared>),
-    Despawn(crate::Entity),
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use std::time::Instant;
 #[cfg(target_arch = "wasm32")]

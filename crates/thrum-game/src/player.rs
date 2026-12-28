@@ -1129,7 +1129,7 @@ impl RosterChange {
 pub(crate) struct TickInputs {
     pub(crate) settings: Vec<crate::runtime::ValueRef>,
     #[cfg(feature = "dev")]
-    pub(crate) edit: Option<crate::dev::WorldEdit>,
+    pub(crate) edit: Option<crate::runtime::WorldEdit>,
     #[cfg(feature = "dev")]
     pub(crate) recorded_edit: Option<crate::game::recording::DevEdit>,
     #[cfg(feature = "dev")]
