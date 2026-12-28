@@ -120,6 +120,7 @@ static HOOKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 
 #[test]
 fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
+    let _reservation = crate::sim::runtime::crew::tests::reserve();
     crate::sim::before_frame_work(|| {
         let name = thread::current().name().unwrap_or_default().to_owned();
         HOOKED.lock().expect("hooked").push(name);
@@ -136,19 +137,20 @@ fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
         WorldLane::start_with_clock(task, 1, move || origin.elapsed(), || {}).expect("world lane");
     steps.send(Step::Publish(true)).expect("publication");
     poll_until(&mut lane, origin, 1);
-    crate::sim::Executor::of(2).with_crew(|_| ());
-
-    // Nobody waits for a helper, so it may come after all is done.
-    let hooked = until("a helper to run the hook", Duration::from_secs(1), || {
-        let hooked = HOOKED.lock().expect("hooked").clone();
-        let helped = hooked.iter().any(|name| name.starts_with("thrum helper"));
-        helped.then_some(hooked)
+    // Unblock the world even if a hook fails its assertion. Helpers that
+    // wake after a loan has ended rightly skip it, so keep the call open.
+    drop(steps);
+    let hooked = crate::sim::Executor::of(2).with_crew(|_| {
+        until("a helper to run the hook", Duration::from_secs(1), || {
+            let hooked = HOOKED.lock().expect("hooked").clone();
+            let helped = hooked.iter().any(|name| name.starts_with("thrum helper"));
+            helped.then_some(hooked)
+        })
     });
     assert!(
         hooked.iter().any(|name| name == "thrum-world"),
         "{hooked:?}"
     );
-    drop(steps);
 }
 
 #[test]

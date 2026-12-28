@@ -168,6 +168,9 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
     let mut peer = world(Role::Replica {
         windowed_host: true,
     });
+    peer.game
+        .runtime
+        .set_crew_policy(thrum_core::sim::CrewPolicy::Serial);
     peer.game.screen.set_value("replica-only screen state");
     let before = peer.digest();
     assert!(peer.restore(tick - 1, &bytes).is_err());
@@ -178,6 +181,10 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
     assert_eq!(peer.digest(), before);
     peer.identity = IDENTITY;
     peer.restore(tick, &bytes).unwrap();
+    assert_eq!(
+        peer.game.runtime.crew_policy(),
+        thrum_core::sim::CrewPolicy::Serial
+    );
 
     assert_eq!(peer.tick(), tick);
     assert_eq!(

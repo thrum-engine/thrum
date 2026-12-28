@@ -25,9 +25,6 @@ pub use crew::Crew;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(not(target_arch = "wasm32"))]
-use rayon::prelude::*;
-
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
@@ -114,9 +111,9 @@ impl RuntimeUndo {
 pub enum ExecutionMode {
     /// Run each job on the tick caller.
     Serial,
-    /// Permit Rayon dispatch under the game's measured work policy.
+    /// Permit worker dispatch under the game's measured work policy.
     Rayon,
-    /// Force native Rayon dispatch for correctness and crossover qualification.
+    /// Force native worker dispatch for correctness and crossover qualification.
     RayonForced,
 }
 
@@ -137,18 +134,65 @@ pub struct Executor {
     hands: Hands,
 }
 
-/// Who is in a crew.
+/// Which running game gets which helpers in a side-by-side comparison.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CrewSide {
+    /// The original game, including the odd hand if there is one.
+    First,
+    /// The running comparison. A saved picture needs no share.
+    Second,
+}
+
+/// The hands one world may borrow. The host chooses this before the first tick.
+/// The scheduler, clock and physical device are never inputs to rule code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CrewPolicy {
+    /// No helpers, including a trial already running alongside other trials.
+    Serial,
+    /// Interactive native play. Reserve two performance cores for the caller
+    /// and presentation. A pair of games splits the remaining cores.
+    Interactive {
+        /// Hardware performance cores, excluding efficiency cores.
+        performance_cores: usize,
+        /// Some only when another live game shares this device.
+        beside: Option<CrewSide>,
+    },
+    /// A fixed helper count for a workload or a conformance run.
+    Fixed(usize),
+}
+
+impl CrewPolicy {
+    /// (First helper, count). The pool has at most 63 helpers plus its caller.
+    fn share(self) -> (usize, usize) {
+        match self {
+            Self::Serial => (0, 0),
+            Self::Fixed(helpers) => (0, helpers.min(63)),
+            Self::Interactive {
+                performance_cores,
+                beside,
+            } => {
+                let helpers = performance_cores.saturating_sub(2).min(63);
+                let first = helpers.div_ceil(2);
+                match beside {
+                    None => (0, helpers),
+                    Some(CrewSide::First) => (0, first),
+                    Some(CrewSide::Second) => (first, helpers - first),
+                }
+            }
+        }
+    }
+
+    /// The number of additional threads this world requests.
+    #[must_use]
+    pub fn helpers(self) -> usize {
+        self.share().1
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Hands {
-    /// As many as the engine has found worth calling, or the caller alone if the mode is serial.
-    Usual,
-    /// So many.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(dead_code, reason = "a page has one, however many are asked for")
-    )]
-    Count(usize),
-    /// The caller alone, who takes shares in an order drawn with this seed.
+    World(CrewPolicy),
+    /// The caller alone, taking shares in an order drawn with this seed.
     Shuffled(u32),
 }
 
@@ -165,14 +209,35 @@ impl Executor {
     }
 
     fn in_mode(mode: ExecutionMode) -> Self {
+        // The lower-level test and workload interface uses four hands.
+        // Interactive games always supply the host's measured policy.
+        let policy = if mode == ExecutionMode::Serial {
+            CrewPolicy::Serial
+        } else {
+            CrewPolicy::Fixed(3)
+        };
         Self {
             mode,
-            hands: Hands::Usual,
+            hands: Hands::World(policy),
         }
     }
 
-    /// Dispatch whose crews have so many hands, the caller's among them. For measuring what each
-    /// brings, and for a test that none changes an answer.
+    /// Dispatch for one running world. Hardware is measured by the host.
+    #[must_use]
+    pub fn for_world(policy: CrewPolicy) -> Self {
+        let mode = if policy.helpers() == 0 || cfg!(target_arch = "wasm32") {
+            ExecutionMode::Serial
+        } else {
+            ExecutionMode::Rayon
+        };
+        Self {
+            mode,
+            hands: Hands::World(policy),
+        }
+    }
+
+    /// Dispatch with the given number of hands including the caller. For
+    /// measuring a crossover and verifying independence of scheduling.
     pub fn of(hands: usize) -> Self {
         let mode = if hands < 2 {
             ExecutionMode::Serial
@@ -181,7 +246,7 @@ impl Executor {
         };
         Self {
             mode,
-            hands: Hands::Count(hands),
+            hands: Hands::World(CrewPolicy::Fixed(hands.saturating_sub(1))),
         }
     }
 
@@ -197,18 +262,22 @@ impl Executor {
     /// Have a crew at hand while `work` runs: for work of many small stages, where calling helpers
     /// for each would take longer than the stage. A page has only the caller.
     pub fn with_crew<R>(self, work: impl FnOnce(&Crew) -> R) -> R {
-        if let Hands::Shuffled(seed) = self.hands {
-            return work(&Crew::shuffled(seed));
+        self.with_limit(usize::MAX, work)
+    }
+
+    fn with_limit<R>(self, helpers: usize, work: impl FnOnce(&Crew) -> R) -> R {
+        match self.hands {
+            Hands::Shuffled(seed) => work(&Crew::shuffled(seed)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Hands::World(policy) if helpers > 0 && self.mode != ExecutionMode::Serial => {
+                let (first, count) = policy.share();
+                crew::gather(first, count.min(helpers), work)
+            }
+            Hands::World(_) => {
+                let _ = helpers;
+                work(&Crew::alone())
+            }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.mode != ExecutionMode::Serial {
-            let helpers = match self.hands {
-                Hands::Count(hands) => hands - 1,
-                _ => crew::usual_helpers(),
-            };
-            return crew::gather(helpers, work);
-        }
-        work(&Crew::alone())
     }
 
     /// Active dispatch mode.
@@ -217,35 +286,50 @@ impl Executor {
     }
 
     /// Execute independent candidate jobs, never direct committed-world edits.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            clippy::unused_self,
-            reason = "the executor mode selects native Rayon; browser builds deliberately run every mode serially"
-        )
-    )]
     pub fn for_each_mut<T: Send>(self, jobs: &mut [T], run: impl Fn(&mut T) + Send + Sync) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.mode != ExecutionMode::Serial && jobs.len() > 1 {
-            jobs.par_iter_mut().for_each(run);
-            return;
-        }
-        jobs.iter_mut().for_each(run);
+        self.with_limit(jobs.len().saturating_sub(1), |crew| {
+            crew.each_mut(jobs, 1, |_, part| run(&mut part[0]));
+        });
     }
 
-    /// Execute borrowed, independent query rows with a crew. Small, contended and browser calls run
-    /// on the caller.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(clippy::unused_self, reason = "browser query rows run on the caller")
-    )]
+    /// Independent borrowed query rows, with a minimum of 64 rows per hand.
     pub fn for_each_query_row<T: Send>(self, rows: &mut [T], run: impl Fn(&mut T) + Send + Sync) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.mode() != ExecutionMode::Serial {
-            crew::each_row(rows, run);
+        const ROWS: usize = 64;
+        let helpers = (rows.len() / ROWS).saturating_sub(1);
+        if helpers == 0 || matches!(self.hands, Hands::World(CrewPolicy::Serial)) {
+            rows.iter_mut().for_each(run);
             return;
         }
-        rows.iter_mut().for_each(run);
+        self.with_limit(helpers, |crew| {
+            let most = rows.len().div_ceil(4 * crew.hands()).max(ROWS);
+            crew.each_mut(rows, most, |_, part| part.iter_mut().for_each(&run));
+        });
+    }
+
+    /// Zip disjoint borrowed chunks with ordinary safe slice iterators.
+    /// The local buffer bounds stack use and never allocates, even in a very
+    /// large world. Each borrowed slice is released before this call returns.
+    pub(super) fn chunks<T: Send>(
+        self,
+        count: usize,
+        mut jobs: impl Iterator<Item = T>,
+        run: impl Fn(&mut T) + Sync,
+    ) {
+        self.with_limit(count.saturating_sub(1), |crew| {
+            if crew.is_serial() {
+                jobs.for_each(|mut job| run(&mut job));
+                return;
+            }
+            let mut batch = smallvec::SmallVec::<[T; 32]>::new();
+            for job in &mut jobs {
+                batch.push(job);
+                if batch.len() == 32 {
+                    crew.each_mut(&mut batch, 1, |_, part| run(&mut part[0]));
+                    batch.clear();
+                }
+            }
+            crew.each_mut(&mut batch, 1, |_, part| run(&mut part[0]));
+        });
     }
 }
 
@@ -940,6 +1024,20 @@ impl<G: TickGame> GameRuntime<G> {
         self.executor = Executor::in_mode(mode);
     }
 
+    /// Install the host's policy before scene entry or image restoration.
+    pub fn set_crew_policy(&mut self, policy: CrewPolicy) {
+        self.executor = Executor::for_world(policy);
+    }
+
+    /// The policy retained when a world is replaced from a verified image.
+    #[must_use]
+    pub fn crew_policy(&self) -> CrewPolicy {
+        match self.executor.hands {
+            Hands::World(policy) => policy,
+            Hands::Shuffled(_) => CrewPolicy::Serial,
+        }
+    }
+
     /// Generation shared by checked handles and pages.
     pub fn epoch(&self) -> WorldEpoch {
         self.world.epoch()
@@ -1406,7 +1504,11 @@ impl<G: TickGame> GameRuntime<G> {
                 timeline,
                 final_undo,
                 events,
-                parallel,
+                if parallel {
+                    *executor
+                } else {
+                    Executor::serial()
+                },
             );
         })
     }
@@ -1655,7 +1757,7 @@ fn run_parallel_wave<G: TickGame + Sync>(
     candidate: &mut G::Candidate,
     edits: &mut Vec<Edit<G::Candidate>>,
 ) -> Result<(), TickError<G::Error>> {
-    wave.par_iter_mut().for_each(|bound| {
+    executor.for_each_mut(wave, |bound| {
         let Callback::Parallel(callback) = &bound.callback else {
             unreachable!("wave checked parallel")
         };
@@ -1752,7 +1854,7 @@ fn capture_publication_page(
     timeline: u64,
     final_undo: Option<&WorldUndo>,
     final_events: &[StructuralChange],
-    parallel: bool,
+    executor: Executor,
 ) {
     page.capture(
         world,
@@ -1765,7 +1867,7 @@ fn capture_publication_page(
             timeline,
             final_undo,
             final_events,
-            parallel,
+            executor,
         },
     );
 }
@@ -1961,7 +2063,7 @@ impl WorldTxn<'_> {
 
     /// Visit indexed rows except for selected logical slots in word-aligned
     /// storage chunks. Chunks are independent: under a non-serial executor
-    /// they run on the Rayon pool, and serial runs execute the same chunk code
+    /// they run on the world's crew, and serial runs execute the same chunk code
     /// on the caller in storage order. Callbacks share the context immutably
     /// and must not depend on row order. Other chunks may keep writing after
     /// one refuses; returning the earliest chunk's error refuses the tick, and
@@ -2003,7 +2105,7 @@ impl WorldTxn<'_> {
             query.first,
             query.second,
             &self.query_exclusions.words,
-            executor.mode != ExecutionMode::Serial,
+            executor,
             self.undo,
             self.dirty,
             context,

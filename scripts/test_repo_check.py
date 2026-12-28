@@ -442,6 +442,9 @@ class RepositoryChecks(unittest.TestCase):
                     return "\n".join(errors)
 
             self.assertEqual(check(full), "", name)
+            if package == "thrum-core":
+                for pool in ("rayon", "rayon-core"):
+                    self.assertIn(f"competing worker pool {pool}", check(full | {pool}))
             self.assertIn("thrum-extra", check(full | {"thrum-extra"}))
             self.assertIn("missing", check(full - {package}))
             if "wgpu" not in full:

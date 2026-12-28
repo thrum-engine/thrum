@@ -1767,6 +1767,7 @@ struct Level3dEdits(Option<Recipe>);
 /// let _scratch = <LevelMut3d as thrum::__derive::Param>::State::default();
 /// ```
 pub struct Level3dEditLoan {
+    executor: thrum_core::sim::Executor,
     edits: Level3dEdits,
     prior: Arc<Recipe>,
     limit: usize,
@@ -2020,6 +2021,7 @@ unsafe impl Param for LevelMut3d<'_> {
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         let candidate = context.candidate;
+        state.executor = context.executor;
         state.edits.0 = None;
         state.prior.clone_from(&candidate.state.level3d.recipe);
         state.limit = candidate.level_limit;
@@ -2055,7 +2057,13 @@ unsafe impl Param for LevelMut3d<'_> {
             candidate.notes.time(
                 Work::Load,
                 || noted::LEVEL.into(),
-                || candidate.level3d_cache.build(&recipe, &prior),
+                || {
+                    if let Some(terrain) = recipe.loaded() {
+                        terrain.check()?;
+                        terrain.land().prepare(state.executor);
+                    }
+                    candidate.level3d_cache.build(&recipe, &prior)
+                },
             )?
         };
         let recipe = Arc::new(recipe);

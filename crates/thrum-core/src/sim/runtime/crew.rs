@@ -15,10 +15,10 @@ use crate::profile::philox2x32_10;
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::sim) use pool::{each_row, gather, usual_helpers};
+pub(in crate::sim) use pool::gather;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::sim) mod tests;
 
 /// Whoever is at hand for the work of a tick, from [`Executor::with_crew`](super::Executor::with_crew).
 /// It belongs to the thread that asked for it.
@@ -30,7 +30,7 @@ enum Hands {
     /// Only that thread, in an order drawn anew each time. Holds the seed and how often it drew.
     Shuffled(u32, Cell<u64>),
     #[cfg(not(target_arch = "wasm32"))]
-    Pool(&'static pool::Pool, usize),
+    Pool(&'static pool::Loan, usize, usize),
 }
 
 impl Crew {
@@ -54,7 +54,7 @@ impl Crew {
     pub fn hands(&self) -> usize {
         match self.0 {
             #[cfg(not(target_arch = "wasm32"))]
-            Hands::Pool(_, helpers) => helpers + 1,
+            Hands::Pool(_, _, helpers) => helpers + 1,
             _ => 1,
         }
     }
@@ -66,7 +66,9 @@ impl Crew {
     pub fn share(&self, shares: usize, run: impl Fn(usize) + Sync) {
         match &self.0 {
             #[cfg(not(target_arch = "wasm32"))]
-            Hands::Pool(pool, helpers) if shares > 1 => pool.share(shares, *helpers, &run),
+            Hands::Pool(loan, first, helpers) if shares > 1 => {
+                loan.share(shares, *first, *helpers, &run);
+            }
             Hands::Shuffled(seed, drawn) => {
                 let mut order: Vec<_> = (0..shares).collect();
                 for left in (1..shares).rev() {

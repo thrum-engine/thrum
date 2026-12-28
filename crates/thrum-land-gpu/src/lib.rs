@@ -66,6 +66,7 @@ pub const GRASS: &str = "grass";
 
 /// The ground of a scene, drawn from pages.
 pub struct Ground {
+    executor: thrum_core::sim::Executor,
     feed: Feed,
     /// How much of the grass is drawn, by somebody's choice or the governor's.
     quality: QualitySettings,
@@ -91,6 +92,7 @@ type Run = std::ops::Range<u32>;
 
 /// One land on the device.
 struct Live {
+    executor: thrum_core::sim::Executor,
     shown: Shown,
     pages: Pages,
     soils: Soils,
@@ -114,6 +116,13 @@ struct Live {
 }
 
 impl Ground {
+    /// Share synchronous first-picture page work within this world's CPU budget.
+    #[must_use]
+    pub fn with_executor(mut self, executor: thrum_core::sim::Executor) -> Self {
+        self.executor = executor;
+        self
+    }
+
     /// Ground that draws what the feed shows.
     ///
     /// # Panics
@@ -121,6 +130,7 @@ impl Ground {
     #[must_use]
     pub fn new(feed: Feed) -> Self {
         Self {
+            executor: thrum_core::sim::Executor::serial(),
             feed,
             quality: grass_quality(100),
             kit: None,
@@ -170,6 +180,7 @@ impl Ground {
                 _ => Soils::new(kit, &shown.soils),
             };
             self.live = Some(Live {
+                executor: self.executor,
                 store: Store::new(kit, &shown.land, &soils),
                 pages: Pages::new(std::sync::Arc::clone(&shown.land)),
                 soils,
@@ -302,7 +313,7 @@ impl Live {
                     want.density = SHARP;
                 }
             }
-            self.take(kit, make_all(&self.shown.land, &wants));
+            self.take(kit, make_all(self.executor, &self.shown.land, &wants));
         }
         let budget = if patient { usize::MAX } else { PAINTED };
         let painting = self.pages.paint(budget);

@@ -7,7 +7,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     ptr::NonNull,
     sync::{
-        Condvar, Mutex, MutexGuard, PoisonError, TryLockError,
+        Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     thread,
@@ -15,15 +15,12 @@ use std::{
 
 use super::{Crew, Hands};
 
-/// How many help with a tick if nobody says how many.
-const USUAL_HELPERS: usize = 7;
-/// A claim carries its own helper limit. A thread descheduled between calls may
-/// resume after the next caller has requested a smaller crew.
-const SHARE_BITS: u32 = 29;
+// A delayed worker may have woken for another world. A claim carries
+// its exact range of eligible hands, even when both worlds change width.
+const SHARE_BITS: u32 = 26;
 const SHARE_MASK: u64 = (1 << SHARE_BITS) - 1;
-const MAX_HELPERS: usize = 63;
-/// The fewest rows of a query that are worth a share of their own.
-const ROWS: usize = 64;
+const HAND_BITS: u32 = 6;
+const HAND_MASK: u64 = (1 << HAND_BITS) - 1;
 /// How often somebody who waits looks before others get the processor.
 const LOOKS: u32 = 2_000;
 
@@ -40,10 +37,9 @@ struct Work {
 #[repr(align(128))]
 struct Alone<T>(T);
 
-pub(super) struct Pool {
-    /// Held by the thread whose crew this is.
-    taken: Mutex<()>,
-    /// Eligible helpers (6 bits), shares offered (29) and shares taken (29).
+/// A loan of disjoint work by one world. Both loans use the same helpers.
+pub(super) struct Loan {
+    /// First reserved hand (6 bits), end (6), shares offered (26) and taken (26).
     shares: Alone<AtomicU64>,
     /// How many shares helpers have done.
     done: Alone<AtomicU32>,
@@ -55,38 +51,49 @@ pub(super) struct Pool {
     panics: Mutex<Vec<Panic>>,
     /// The call that helpers are to stay for, or zero.
     open: Alone<AtomicU64>,
+}
+
+struct Pool {
+    loans: [Loan; 2],
     calls: Mutex<Calls>,
     called: Condvar,
 }
 
+#[derive(Clone, Copy)]
+struct Call {
+    number: u64,
+    first: usize,
+    end: usize,
+}
+
 struct Calls {
-    /// How many there have been.
     count: u64,
-    /// How many helpers the last one was for.
-    helpers: usize,
-    /// How many there are.
-    hired: usize,
+    active: [Option<Call>; 2],
+    hired: u64,
 }
 
 // SAFETY: `work` is the one part that is not for sharing by itself. Its field says who touches it, and
 // `shares` and `done` put the write before every read and every read before the next write.
 #[expect(unsafe_code, reason = "lend work to threads that outlive it")]
-unsafe impl Sync for Pool {}
+unsafe impl Sync for Loan {}
 
 static POOL: Pool = Pool {
-    taken: Mutex::new(()),
-    shares: Alone(AtomicU64::new(0)),
-    done: Alone(AtomicU32::new(0)),
-    work: UnsafeCell::new(Work {
-        lent: NonNull::dangling(),
-        run: |_, _| {},
-    }),
-    failed: AtomicBool::new(false),
-    panics: Mutex::new(Vec::new()),
-    open: Alone(AtomicU64::new(0)),
+    loans: [const {
+        Loan {
+            shares: Alone(AtomicU64::new(0)),
+            done: Alone(AtomicU32::new(0)),
+            work: UnsafeCell::new(Work {
+                lent: NonNull::dangling(),
+                run: |_, _| {},
+            }),
+            failed: AtomicBool::new(false),
+            panics: Mutex::new(Vec::new()),
+            open: Alone(AtomicU64::new(0)),
+        }
+    }; 2],
     calls: Mutex::new(Calls {
         count: 0,
-        helpers: 0,
+        active: [None; 2],
         hired: 0,
     }),
     called: Condvar::new(),
@@ -107,91 +114,95 @@ fn wait(looks: &mut u32) {
 }
 
 /// Lets the helpers go, whichever way the work ends.
-struct Close;
+struct Close(usize);
 
 impl Drop for Close {
     fn drop(&mut self) {
-        POOL.open.0.store(0, Ordering::Release);
+        let mut calls = lock(&POOL.calls);
+        POOL.loans[self.0].open.0.store(0, Ordering::Release);
+        calls.active[self.0] = None;
     }
 }
 
-/// Have helpers at hand while `work` runs. It runs alone if another crew is at work, such as the one
-/// whose share this is.
-pub(in crate::sim) fn gather<R>(helpers: usize, work: impl FnOnce(&Crew) -> R) -> R {
-    let helpers = helpers.min(MAX_HELPERS);
-    let taken = match POOL.taken.try_lock() {
-        Ok(taken) => taken,
-        Err(TryLockError::Poisoned(taken)) => taken.into_inner(),
-        Err(TryLockError::WouldBlock) => return work(&Crew::alone()),
-    };
+/// A world borrows its allotted hands for one call. A nested call on the same
+/// hands works alone. A game beside it can claim its own hands independently.
+pub(in crate::sim) fn gather<R>(first: usize, helpers: usize, work: impl FnOnce(&Crew) -> R) -> R {
     if helpers == 0 {
         return work(&Crew::alone());
     }
-    POOL.call(helpers);
-    let close = Close;
-    let made = work(&Crew(Hands::Pool(&POOL, helpers)));
+    let Some(close) = POOL.call(first, helpers) else {
+        return work(&Crew::alone());
+    };
+    let made = work(&Crew(Hands::Pool(&POOL.loans[close.0], first, helpers)));
     drop(close);
-    drop(taken);
     made
 }
 
-/// Run each row of a query once.
-pub(in crate::sim) fn each_row<T: Send>(rows: &mut [T], run: impl Fn(&mut T) + Send + Sync) {
-    let helpers = (rows.len() / ROWS).saturating_sub(1).min(usual_helpers());
-    if helpers == 0 {
-        rows.iter_mut().for_each(run);
-        return;
-    }
-    // A few shares each, so that a helper that comes late or has slow rows holds nobody up.
-    let most = rows.len().div_ceil(4 * (helpers + 1)).max(ROWS);
-    gather(helpers, |crew| {
-        crew.each_mut(rows, most, |_, rows| rows.iter_mut().for_each(&run));
-    });
-}
-
-/// As many as are worth calling on this computer.
-pub(in crate::sim) fn usual_helpers() -> usize {
-    thread::available_parallelism().map_or(0, |count| USUAL_HELPERS.min(count.get() - 1))
-}
-
 impl Pool {
-    fn call(&'static self, helpers: usize) {
+    fn call(&'static self, first: usize, helpers: usize) -> Option<Close> {
+        let end = first + helpers;
+        debug_assert!(end <= 63);
         let mut calls = lock(&self.calls);
-        while calls.hired < helpers {
-            let place = calls.hired;
+        if calls
+            .active
+            .iter()
+            .flatten()
+            .any(|call| call.first < end && first < call.end)
+        {
+            return None;
+        }
+        let slot = calls.active.iter().position(Option::is_none)?;
+        // A second process may only ever run the second side. Start
+        // exactly its own hands, even if the earlier indices are idle.
+        for place in first..end {
+            if calls.hired & (1 << place) != 0 {
+                continue;
+            }
             let helper = thread::Builder::new().name(format!("thrum helper {place}"));
-            // Without it the others do its shares.
             if helper.spawn(move || self.help(place)).is_err() {
                 break;
             }
-            calls.hired += 1;
+            calls.hired |= 1 << place;
         }
         calls.count += 1;
-        calls.helpers = helpers;
-        self.open.0.store(calls.count, Ordering::Release);
+        let number = calls.count;
+        calls.active[slot] = Some(Call { number, first, end });
+        self.loans[slot].open.0.store(number, Ordering::Release);
         self.called.notify_all();
+        Some(Close(slot))
     }
 
-    /// Come at each call that is for this many helpers, and take shares until it is over.
     fn help(&self, place: usize) {
         let mut answered = 0;
         loop {
             let mut calls = lock(&self.calls);
-            while calls.count == answered || calls.helpers <= place {
-                answered = calls.count;
+            let loan = loop {
+                if let Some((loan, number)) =
+                    calls
+                        .active
+                        .iter()
+                        .zip(&self.loans)
+                        .find_map(|(call, loan)| {
+                            let call = call.as_ref()?;
+                            (call.number != answered && (call.first..call.end).contains(&place))
+                                .then_some((loan, call.number))
+                        })
+                {
+                    answered = number;
+                    break loan;
+                }
                 calls = self
                     .called
                     .wait(calls)
                     .unwrap_or_else(PoisonError::into_inner);
-            }
-            answered = calls.count;
+            };
             drop(calls);
             crate::sim::frame_threads::starting();
             let mut looks = 0;
-            while self.open.0.load(Ordering::Acquire) == answered {
-                if let Some(share) = self.take(place + 1) {
-                    self.run(share);
-                    self.done.0.fetch_add(1, Ordering::Release);
+            while loan.open.0.load(Ordering::Acquire) == answered {
+                if let Some(share) = loan.take(place + 1) {
+                    loan.run(share);
+                    loan.done.0.fetch_add(1, Ordering::Release);
                     looks = 0;
                 } else {
                     wait(&mut looks);
@@ -199,15 +210,18 @@ impl Pool {
             }
         }
     }
+}
 
+impl Loan {
     /// Take a share that nobody has taken.
     fn take(&self, hand: usize) -> Option<usize> {
         let mut shares = self.shares.0.load(Ordering::Relaxed);
         loop {
-            let helpers = shares >> (2 * SHARE_BITS);
+            let first = shares >> (2 * SHARE_BITS + HAND_BITS);
+            let end = (shares >> (2 * SHARE_BITS)) & HAND_MASK;
             let count = (shares >> SHARE_BITS) & SHARE_MASK;
             let taken = shares & SHARE_MASK;
-            if hand as u64 > helpers || taken >= count {
+            if (hand != 0 && !(first < hand as u64 && hand as u64 <= end)) || taken >= count {
                 return None;
             }
             // Whatever the work was when this thread looked, it takes a share of the work there is.
@@ -240,9 +254,15 @@ impl Pool {
 
     /// Lend out some work, and return when all of it is done. Only for the thread that has taken this
     /// pool, which holds the one [`Crew`] that leads here.
-    pub(super) fn share<F: Fn(usize) + Sync>(&self, shares: usize, helpers: usize, run: &F) {
+    pub(super) fn share<F: Fn(usize) + Sync>(
+        &self,
+        shares: usize,
+        first: usize,
+        helpers: usize,
+        run: &F,
+    ) {
         fn run_share<F: Fn(usize)>(lent: NonNull<()>, share: usize) {
-            // SAFETY: `lent` is the `run` of `Pool::share`, which returns after the last share.
+            // SAFETY: `lent` is the `run` of `Loan::share`, which returns after the last share.
             #[expect(unsafe_code, reason = "find the lent work again")]
             let run = unsafe { lent.cast::<F>().as_ref() };
             run(share);
@@ -251,8 +271,10 @@ impl Pool {
             (0..shares).for_each(run);
             return;
         }
-        let count = u32::try_from(shares).expect("29 bits fit u32");
-        let offer = ((helpers as u64) << (2 * SHARE_BITS)) | (u64::from(count) << SHARE_BITS);
+        let count = u32::try_from(shares).expect("26 bits fit u32");
+        let offer = ((first as u64) << (2 * SHARE_BITS + HAND_BITS))
+            | (((first + helpers) as u64) << (2 * SHARE_BITS))
+            | (u64::from(count) << SHARE_BITS);
         let work = Work {
             lent: NonNull::from(run).cast(),
             run: run_share::<F>,

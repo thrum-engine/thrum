@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use thrum_core::profile::Number;
+use thrum_core::{profile::Number, sim::Executor};
 
 use crate::{
     TILE_CELLS, TILE_SIDE, index, n,
@@ -256,13 +256,21 @@ impl Land {
         (0..deep).flat_map(move |z| (0..wide).map(move |x| [x, z]))
     }
 
-    /// Make every tile there is not yet, on a few threads.
     pub(crate) fn make_tiles(&self) {
+        self.prepare(Executor::serial());
+    }
+
+    /// Fill the missing tiles for a level being loaded. Callers that only
+    /// ask for a region of a declared land leave the other tiles lazy.
+    pub fn prepare(&self, executor: Executor) {
+        if !self.by_tiles() {
+            return;
+        }
         let wide = self.cells[0].div_euclid(TILE_CELLS) + 1;
         let made = |&[x, z]: &[i32; 2]| self.tiles[index(z) * index(wide) + index(x)].get();
         let missing: Vec<_> = self.places().filter(|at| made(at).is_none()).collect();
         if !missing.is_empty() {
-            let _made = spread(missing.len(), |at| {
+            let _made = spread(executor, missing.len(), |at| {
                 let [x, z] = missing[at];
                 self.tile(x, z).range
             });

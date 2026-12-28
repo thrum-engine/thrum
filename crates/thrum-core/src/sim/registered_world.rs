@@ -20,7 +20,7 @@ use std::{
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
-    ComponentKey, ComponentRegistry, ComponentSchemaId,
+    ComponentKey, ComponentRegistry, ComponentSchemaId, ExecutionMode, Executor,
     column_store::{EntityBundle, StorageColumn, TypedStore},
     dense_directory::{DenseDirectory, RowSwap},
     schedule::SnapshotColumn,
@@ -29,27 +29,6 @@ use super::{
 
 fn tick_index(component: usize, slot: usize, capacity: usize) -> usize {
     component * capacity + slot
-}
-
-/// Run word-aligned kernel chunks in storage order on the caller.
-fn run_serial_chunks<T, O>(
-    values: &mut [Option<T>],
-    mut active: Option<&mut [u64]>,
-    outputs: &mut [O],
-    rows: usize,
-    run: &impl Fn(usize, &mut [Option<T>], &mut [u64], &mut O),
-) {
-    for (chunk, (values, output)) in values.chunks_mut(rows).zip(outputs).enumerate() {
-        let words = match active.as_deref_mut() {
-            Some(active) => {
-                let start = chunk * KERNEL_CHUNK_WORDS;
-                let end = (start + KERNEL_CHUNK_WORDS).min(active.len());
-                &mut active[start..end]
-            }
-            None => &mut [],
-        };
-        run(chunk, values, words, output);
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -653,7 +632,7 @@ pub(super) struct RegisteredWorld {
 }
 
 /// Storage words per chunk of a word-aligned in-place kernel (4,096 rows),
-/// sized so one Rayon task outweighs its dispatch on small row kernels.
+/// sized so one crew share outweighs its dispatch on small row kernels.
 pub(super) const KERNEL_CHUNK_WORDS: usize = 64;
 
 /// Outcome of one chunked in-place visit.
@@ -661,7 +640,7 @@ pub(super) const KERNEL_CHUNK_WORDS: usize = 64;
 pub struct ChunkedVisit {
     /// Rows whose visit reported a change.
     pub changed: usize,
-    /// Chunks dispatched to the Rayon pool; zero when the visit ran serially.
+    /// Chunks dispatched to the world's crew; zero when the visit ran serially.
     pub dispatched_chunks: usize,
 }
 
@@ -1721,7 +1700,7 @@ impl RegisteredWorld {
         first: usize,
         second: usize,
         excluded_words: &[u64],
-        parallel: bool,
+        executor: Executor,
         undo: &mut WorldUndo,
         dirty: &mut (impl TentativeDirty + Sync),
         context: &C,
@@ -1745,7 +1724,10 @@ impl RegisteredWorld {
         let last = active_words.iter().rposition(|word| *word != 0);
         let chunks = last.map_or(0, |last| (last + 1).div_ceil(KERNEL_CHUNK_WORDS));
         // Chunks run on the pool only under a parallel executor with more than one.
-        let dispatched_chunks = if parallel && chunks > 1 && cfg!(not(target_arch = "wasm32")) {
+        let dispatched_chunks = if executor.mode() != ExecutionMode::Serial
+            && chunks > 1
+            && cfg!(not(target_arch = "wasm32"))
+        {
             chunks
         } else {
             0
@@ -1857,46 +1839,19 @@ impl RegisteredWorld {
         // A panicking callback must not strand other chunks' writes: catch it,
         // merge every chunk's preimages so the tick abort restores them, then
         // resume. Each chunk records a preimage before visiting its row.
-        let dispatched = catch_unwind(AssertUnwindSafe(|| match parts.active {
-            Some((active, _)) => {
-                let active = &mut active[..(chunks * KERNEL_CHUNK_WORDS).min(words)];
-                #[cfg(not(target_arch = "wasm32"))]
-                if parallel && chunks > 1 {
-                    use rayon::prelude::*;
-                    values
-                        .par_chunks_mut(rows)
-                        .zip(active.par_chunks_mut(KERNEL_CHUNK_WORDS))
-                        .zip(used.par_iter_mut())
-                        .enumerate()
-                        .for_each(|(chunk, ((values, active), output))| {
-                            run(chunk, values, active, output);
-                        });
-                } else {
-                    run_serial_chunks(values, Some(active), used, rows, &run);
-                }
-                #[cfg(target_arch = "wasm32")]
-                run_serial_chunks(values, Some(active), used, rows, &run);
-            }
-            None => {
-                #[cfg(not(target_arch = "wasm32"))]
-                if parallel && chunks > 1 {
-                    use rayon::prelude::*;
-                    values
-                        .par_chunks_mut(rows)
-                        .zip(used.par_iter_mut())
-                        .enumerate()
-                        .for_each(|(chunk, (values, output))| {
-                            run(chunk, values, &mut [], output);
-                        });
-                } else {
-                    run_serial_chunks(values, None, used, rows, &run);
-                }
-                #[cfg(target_arch = "wasm32")]
-                run_serial_chunks(values, None, used, rows, &run);
+        let dispatched = catch_unwind(AssertUnwindSafe(|| {
+            let jobs = values.chunks_mut(rows).zip(used).enumerate();
+            if let Some((active, _)) = parts.active {
+                let jobs = jobs.zip(active.chunks_mut(KERNEL_CHUNK_WORDS));
+                executor.chunks(chunks, jobs, |((chunk, (values, output)), active)| {
+                    run(*chunk, values, active, output);
+                });
+            } else {
+                executor.chunks(chunks, jobs, |(chunk, (values, output))| {
+                    run(*chunk, values, &mut [], output);
+                });
             }
         }));
-        #[cfg(target_arch = "wasm32")]
-        let _ = parallel;
         let undo_column = undo.columns[first]
             .as_any_mut()
             .downcast_mut::<TypedUndo<T>>()
@@ -2410,7 +2365,7 @@ mod tests {
             height,
             drift,
             &[0],
-            false,
+            crate::sim::Executor::serial(),
             &mut undo,
             &mut marks,
             &(),

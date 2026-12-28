@@ -336,6 +336,8 @@ pub(crate) struct ReloadImage {
 /// Everything carried across a live code reload: the world image and the scene entry fallback.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct ReloadHandoff {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beside: Option<super::crew::Side>,
     pub(crate) image: ReloadImage,
     pub(crate) restart: Option<restart::Restart>,
     /// The 3D level that the standing one was last brought up to, as an image.
@@ -376,6 +378,7 @@ impl ReloadHandoff {
         seconds: f64,
     ) -> Self {
         Self {
+            beside: None,
             image,
             restart,
             level: None,
@@ -404,6 +407,7 @@ impl ReloadHandoff {
     pub(super) fn of_turn(mut image: ReloadImage, restart: Option<restart::Restart>) -> Self {
         image.made.before_reload();
         Self {
+            beside: None,
             image,
             restart: restart.map(restart::Restart::with_first_counts),
             level: None,
@@ -581,7 +585,17 @@ impl TestGame {
         }
         let image = self.world_image("code reload")?;
         let restart = restart::Restart::record_struct(self);
+        let beside = match self.runtime.crew_policy() {
+            thrum_core::sim::CrewPolicy::Interactive { beside, .. } => {
+                beside.map(|side| match side {
+                    thrum_core::sim::CrewSide::First => super::crew::Side::First,
+                    thrum_core::sim::CrewSide::Second => super::crew::Side::Second,
+                })
+            }
+            _ => None,
+        };
         Ok(ReloadHandoff {
+            beside,
             image,
             restart,
             level: None,
@@ -869,11 +883,15 @@ impl Game {
     }
 
     pub(crate) fn start_for_reload(
-        self,
+        mut self,
         handoff: ReloadHandoff,
     ) -> Result<(TestGame, ReloadOutcome)> {
         let first = (self.first)();
         let mut handoff = handoff;
+        if let Some(side) = handoff.beside {
+            self.crew
+                .get_or_insert_with(|| super::crew::interactive(Some(side)));
+        }
         let seconds = handoff.seconds;
         crate::walkers3d::take_over(std::mem::take(&mut handoff.made));
         #[cfg(feature = "dev")]

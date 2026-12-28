@@ -96,9 +96,9 @@ allowed_workspace_dependencies = []
 
 [packages.thrum-land-gpu]
 manifest = "crates/thrum-land-gpu/Cargo.toml"
-# The picture of thrum-land on the scene contribution seam; thrum-core and thrum-test-support only for tests.
-allowed_workspace_dependencies = ["thrum-asset", "thrum-land", "thrum-render"]
-dev_only_workspace_dependencies = ["thrum-core", "thrum-test-support"]
+# First-picture terrain work borrows the same bounded crew as the game.
+allowed_workspace_dependencies = ["thrum-asset", "thrum-core", "thrum-land", "thrum-render"]
+dev_only_workspace_dependencies = ["thrum-test-support"]
 
 [packages.thrum-deformables]
 manifest = "crates/thrum-deformables/Cargo.toml"
@@ -799,8 +799,8 @@ target_cost = "Test-only registry without formatting or logging features"
 [external_dependencies.rayon]
 requirement = "=1.12.0"
 license = "MIT OR Apache-2.0"
-purpose = "Native frame extraction, optional parallel registered simulation jobs and the river solve's rows"
-target_cost = "Native-only worker pool; the V1 simulation measures serial/Rayon crossover and the browser stays serial. Core-class affinity is selected by the platform runtime rather than assumed by a tick"
+purpose = "Cooker hashing and the river model's independent rows"
+target_cost = "Native-only pool for offline cooking and river products. Simulation ticks use the core crew."
 
 [external_dependencies.wasm-bindgen]
 requirement = "=0.2.129"

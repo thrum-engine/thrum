@@ -232,6 +232,9 @@ impl Game {
         test: &mut Playtest,
         settings: &Settings,
     ) -> Result<(TestGame, Option<Hands>)> {
+        // Each trial already occupies a worker. Install before both ordinary
+        // scene entry and playback so neither can wake another crew.
+        self.crew = Some(thrum_core::sim::CrewPolicy::Serial);
         let (changed, _) = self.with_settings(settings)?;
         let set = !changed.is_empty();
         self.description.resources.extend(changed);
@@ -497,4 +500,21 @@ pub(super) fn say(value: &impl serde::Serialize) {
 
 pub(super) fn unread(why: &serde_json::Error) -> Error {
     Error::invalid("playtest worker", why.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Game, Playtest, Settings};
+
+    #[test]
+    fn a_trial_borrows_no_helpers() {
+        let game = Game::new("one trial").scene(|_: &mut crate::Scene| {});
+        let (world, _) = game
+            .start_play(&mut Playtest::bare(17), &Settings::new())
+            .unwrap();
+        assert_eq!(
+            world.runtime.crew_policy(),
+            thrum_core::sim::CrewPolicy::Serial
+        );
+    }
 }

@@ -1,7 +1,7 @@
 use thrum_core::{
     WorldEpoch,
     profile::{StateBytes, StateDecodeError},
-    sim::{ExecutionMode, GameRuntime, InputFrame, RuleSetIdentity, RuntimeHistory},
+    sim::{GameRuntime, InputFrame, RuleSetIdentity, RuntimeHistory},
 };
 use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
 
@@ -484,6 +484,7 @@ impl MatchWorld {
         let mut runtime =
             GameRuntime::new_published_with_rule_boundaries(epoch, capacity, registry, systems)
                 .map_err(|why| Error::invalid("match baseline", why.to_string()))?;
+        runtime.set_crew_policy(game.runtime.crew_policy());
         let mut state = Baseline {
             identity: self.identity,
             expected: tick,
@@ -496,7 +497,6 @@ impl MatchWorld {
         // into it have been validated. Keep the existing compiled game,
         // local screen values, settings backend, slots and dev connection.
         adjust(&mut game.storage, &mut state);
-        runtime.set_execution_mode(ExecutionMode::Rayon);
         game.authority.program.bind(&runtime);
         game.authority.state = state;
         game.authority.events.clear();

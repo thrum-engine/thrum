@@ -311,11 +311,7 @@ impl Player {
         let asked = self.ask.goal.as_deref();
         let own = |asked: &&str| self.goals.iter().all(|(name, _)| name != asked);
         self.asked = asked.filter(own).map(Aim::read);
-        let (mut world, _) = game.start_play(&mut test, &self.ask.settings)?;
-        // There is a game on every core already.
-        world
-            .runtime
-            .set_execution_mode(thrum_core::sim::ExecutionMode::Serial);
+        let (world, _) = game.start_play(&mut test, &self.ask.settings)?;
         self.held.clear();
         Ok(world)
     }

@@ -145,7 +145,11 @@ mod tests {
             {
                 break;
             }
-            for (want, page) in crate::maker::make_all(&pages.land, &pages.wants) {
+            for (want, page) in crate::maker::make_all(
+                thrum_core::sim::Executor::serial(),
+                &pages.land,
+                &pages.wants,
+            ) {
                 pages.accept(want, page);
             }
             pages.paint(usize::MAX);

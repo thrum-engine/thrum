@@ -19,7 +19,6 @@ name = "it"
 path = "tests/it.rs"
 
 [dev-dependencies]
-thrum-core = { path = "../thrum-core" }
 thrum-test-support = { path = "../thrum-test-support", features = ["render"] }
 pollster = "1.0.1"
 
@@ -27,6 +26,7 @@ pollster = "1.0.1"
 wgpu = { version = "=30.0.1", default-features = false, features = ["metal"] }
 
 [dependencies]
+thrum-core = { version = "=0.1.0", path = "../thrum-core" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.33.12", default-features = false, features = ["std", "u32", "f64"] }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }

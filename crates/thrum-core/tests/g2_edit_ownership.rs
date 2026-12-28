@@ -297,17 +297,15 @@ fn final_preflight_checks_payload_type_and_handle_after_later_callback_changes()
 
 #[test]
 fn ordered_parallel_merge_cannot_append_another_systems_structural_edit() {
-    // Proves a route across threads, so it asks for its own width (GATE-TIME WP35).
-    crate::four_wide(|| {
-        for mode in [ExecutionMode::Serial, ExecutionMode::RayonForced] {
-            assert_refusal_and_retry(
-                Callbacks::Parallel,
-                mode,
-                Fault::WrongSystem,
-                EditError::WrongSystem,
-            );
-        }
-    });
+    let _reservation = crate::reserve();
+    for mode in [ExecutionMode::Serial, ExecutionMode::RayonForced] {
+        assert_refusal_and_retry(
+            Callbacks::Parallel,
+            mode,
+            Fault::WrongSystem,
+            EditError::WrongSystem,
+        );
+    }
 }
 
 #[test]

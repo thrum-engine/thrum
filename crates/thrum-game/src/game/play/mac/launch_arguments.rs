@@ -47,6 +47,7 @@ arguments! {
     "--thrum-entry-out" "<file>": "Keep the scene being played for the next start.";
     ["dev"] "--thrum-turn" "<file.run>": "Play a kept run's hands as a turn of this game, whatever its rules are.";
     ["dev"] "--thrum-dev-session" "<offscreen|mac-metal>": "Start paused for a tool.";
+    ["dev"] "--thrum-crew-side" "<first|second>": "Share the performance cores with another running version.";
     ["dev"] "--thrum-dev-link" "<address>": "Answer the tools that listen there.";
     ["dev"] "--thrum-keep" "<folder>": "Keep the run and the rule that runs there, and go on from them after a crash.";
     ["dev"] "--thrum-check-candidate" "<receipt>": "Start without a device, check and end.";

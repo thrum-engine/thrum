@@ -65,6 +65,7 @@ DEVICE_RUNTIME = {"wgpu", "wgpu-core", "wgpu-hal", "wgpu-types", "winit", "metal
                   "thrum-app", "thrum-asset-gpu", "thrum-render", "thrum-audio", "cpal", "rodio"}
 # label, package, features (None means the CLI including build and dev targets), expected workspace set
 FEATURE_TREES = (
+    ("core", "thrum-core", "", {"thrum-core"}),
     ("cli", "thrum-cli", None, TOOL),
     ("headless", "thrum-game", "", HEADLESS),
     ("multiplayer", "thrum-game", "multiplayer", MATCH),
@@ -94,6 +95,9 @@ def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False):
             errors.append(f"{label}: missing required package {name}")
         for name in sorted(actual - expected):
             errors.append(f"{label}: unexpected package {name}")
+        if package == "thrum-core":
+            for name in sorted(tree & {"rayon", "rayon-core"}):
+                errors.append(f"{label}: competing worker pool {name}")
         if "thrum-render" not in expected:
             for name in sorted(tree & DEVICE_RUNTIME):
                 errors.append(f"{label}: device dependency {name}")

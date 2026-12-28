@@ -47,7 +47,6 @@ KERNEL_PRIMITIVES = {
     "std::sync::Condvar", "std::sync::Mutex", "std::sync::OnceLock",
     "std::sync::atomic::AtomicBool", "std::sync::atomic::AtomicU32", "std::sync::atomic::AtomicU64",
     "std::thread::Builder", "std::thread::JoinHandle", "std::thread::yield_now",
-    "std::thread::available_parallelism",
 }
 KERNEL_FLAGS = ["-D", "unsafe_code", *[
     flag for lint in ("disallowed_methods", "disallowed_types", "disallowed_macros")

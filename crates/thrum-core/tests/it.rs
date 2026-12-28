@@ -28,13 +28,9 @@ mod world_image;
 mod world_image_untrusted;
 mod world_lifecycle;
 
-/// Runs `op` on a Rayon pool four threads wide. `./dev check` runs tests with the default pool one
-/// thread wide (GATE-TIME WP35), so a test that proves a route across threads asks for its width
-/// here and declares weight four in `.config/nextest.toml`.
-fn four_wide<R: Send>(op: impl FnOnce() -> R + Send) -> R {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .expect("four-wide test pool")
-        .install(op)
+// Tests that measure a crossover need exclusive use of the requested hands.
+fn reserve() -> std::sync::MutexGuard<'static, ()> {
+    static TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TEST.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

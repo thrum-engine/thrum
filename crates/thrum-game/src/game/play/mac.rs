@@ -173,6 +173,7 @@ fn play_alone(game: Game, options: &mut LaunchOptions, for_tool: bool) -> Result
 }
 
 fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
+    game.crew = Some(crate::game::crew::interactive(options.crew_side));
     let name = game.description.name.clone();
     #[cfg_attr(
         not(feature = "sound"),
@@ -496,6 +497,7 @@ enum Costs {
 
 #[derive(Default)]
 struct LaunchOptions {
+    crew_side: Option<crate::game::crew::Side>,
     #[cfg(feature = "multiplayer")]
     table: Option<TableMode>,
     /// Where to write what a player would hear.
@@ -677,6 +679,15 @@ impl LaunchOptions {
             "--thrum-dev-session" => {
                 options.dev_paused = true;
                 options.dev_offscreen = value == "offscreen";
+            }
+            #[cfg(feature = "dev")]
+            "--thrum-crew-side" => {
+                use crate::game::crew::Side;
+                options.crew_side = Some(match value.to_str() {
+                    Some("first") => Side::First,
+                    Some("second") => Side::Second,
+                    _ => return Err(Error::invalid(flag, "expected first or second")),
+                });
             }
             #[cfg(feature = "dev")]
             "--thrum-dev-link" => {
@@ -963,6 +974,7 @@ mod tests {
                 | "--thrum-sound-tap-seconds" => "2",
                 "--thrum-log" => "warn",
                 "--thrum-sound" => "on",
+                "--thrum-crew-side" => "second",
                 "--thrum-host" | "--thrum-dev-link" => "127.0.0.1:0",
                 "--thrum-check-candidate" => "{}",
                 // A ticket is read whole, so this one is refused as a ticket.

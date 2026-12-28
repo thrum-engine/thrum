@@ -310,7 +310,8 @@ impl Session<'_> {
             watch_readings(&turn.take, &mut watch)?;
         }
         let mut names = [first.name.clone(), String::new()];
-        let mut answer = self.start_side(input, &first, &mut names[0])?;
+        let share = second.as_ref().is_some_and(|side| !side.has_no_files());
+        let mut answer = self.start_side(input, &first, &mut names[0], share.then_some("first"))?;
         let Some(second) = second else {
             return Ok(answer);
         };
@@ -339,7 +340,7 @@ impl Session<'_> {
                 fields.remove("slots");
             }
             other
-                .start_side(&input, &second, &mut names[1])
+                .start_side(&input, &second, &mut names[1], Some("second"))
                 .map_err(|why| format!("the second version: {why}"))?;
             Other::Game(Box::new(other))
         };
@@ -365,7 +366,13 @@ impl Session<'_> {
     }
 
     /// Start one side from its files, in its turn's world and with its own settings.
-    fn start_side(&mut self, input: &Value, side: &Side, name: &mut String) -> Result<Value> {
+    fn start_side(
+        &mut self,
+        input: &Value,
+        side: &Side,
+        name: &mut String,
+        crew_side: Option<&'static str>,
+    ) -> Result<Value> {
         match &side.files {
             Source::Saved => {}
             Source::Take(files) => self.copy = Some(edition::Copy::of_files(self.game, files)?),
@@ -380,6 +387,7 @@ impl Session<'_> {
             }
         }
         let purpose = Purpose {
+            crew_side,
             turn: side.turn.as_ref().map(|turn| turn.recording.as_path()),
             ..Purpose::default()
         };

@@ -182,6 +182,7 @@ disallowed-methods = [
     { path = "std::thread::scope", reason = "profile: raw float method, clock, thread or environment read" },
     { path = "std::thread::sleep", reason = "profile: raw float method, clock, thread or environment read" },
     { path = "std::thread::current", reason = "profile: raw float method, clock, thread or environment read" },
+    { path = "std::thread::available_parallelism", reason = "profile: raw float method, clock, thread or environment read" },
     { path = "std::thread::park", reason = "profile: raw float method, clock, thread or environment read" },
     { path = "std::thread::park_timeout", reason = "profile: raw float method, clock, thread or environment read" },
     { path = "std::fs::read", reason = "profile: file access is outside the tick" },

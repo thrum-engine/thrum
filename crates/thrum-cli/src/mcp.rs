@@ -243,11 +243,36 @@ fn plays_with_the_players(input: &Value) -> bool {
 /// What a game is started for, beyond what a call can ask.
 #[derive(Default)]
 struct Purpose<'b> {
+    crew_side: Option<&'static str>,
     /// A recording to trace, and the running game whose build it may use.
     replay: Option<&'b Path>,
     owner: Option<&'b AgentGame>,
     /// A recorded turn to go on from.
     turn: Option<&'b Path>,
+}
+
+impl Purpose<'_> {
+    fn launch(&self, mode: Mode, input: &Value, web_debug_names: bool) -> GameCommand {
+        let mut command = GameCommand {
+            mode,
+            web_debug_names,
+            mcp: true,
+            json: true,
+            scene: input["scene"].as_str().map(str::to_owned),
+            ..GameCommand::default()
+        };
+        if let Some(side) = self.crew_side {
+            command
+                .game_args
+                .extend(["--thrum-crew-side".into(), side.into()]);
+        }
+        if let Some(scene) = &command.scene {
+            command
+                .game_args
+                .extend(["--thrum-scene".into(), scene.clone()]);
+        }
+        command
+    }
 }
 
 impl<'a> Session<'a> {
@@ -1206,19 +1231,7 @@ impl<'a> Session<'a> {
             "chrome-webgpu" => Mode::Web,
             _ => return Err("target must be offscreen, mac-metal, chrome-webgpu or attach".into()),
         };
-        let mut command = GameCommand {
-            mode,
-            web_debug_names: self.environment.web_debug_names,
-            mcp: true,
-            json: true,
-            scene: input["scene"].as_str().map(str::to_owned),
-            ..GameCommand::default()
-        };
-        if let Some(scene) = &command.scene {
-            command
-                .game_args
-                .extend(["--thrum-scene".into(), scene.clone()]);
-        }
+        let mut command = purpose.launch(mode, input, self.environment.web_debug_names);
         let hosting = input["host"].as_bool() == Some(true);
         let joining = input["join"].as_str();
         if hosting && joining.is_some() {

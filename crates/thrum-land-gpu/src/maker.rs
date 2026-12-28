@@ -12,8 +12,12 @@ pub(crate) struct Want {
 }
 
 /// Make pages and wait for them.
-pub(crate) fn make_all(land: &Land, wants: &[Want]) -> Vec<(Want, Page)> {
-    spread(wants.len(), |at| {
+pub(crate) fn make_all(
+    executor: thrum_core::sim::Executor,
+    land: &Land,
+    wants: &[Want],
+) -> Vec<(Want, Page)> {
+    spread(executor, wants.len(), |at| {
         (wants[at], land.page(wants[at].key, wants[at].density))
     })
 }
@@ -247,7 +251,11 @@ mod tests {
             made.iter().map(|(want, _)| *want).collect::<Vec<_>>(),
             [want(0), want(1)]
         );
-        let whole = make_all(&second, &[want(0), want(1)]);
+        let whole = make_all(
+            thrum_core::sim::Executor::of(2),
+            &second,
+            &[want(0), want(1)],
+        );
         for ((_, a), (_, b)) in made.iter().zip(whole.iter().rev()) {
             let same = a.key == b.key && a.heights == b.heights;
             assert!(same || a.key != b.key);

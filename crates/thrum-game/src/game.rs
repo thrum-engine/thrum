@@ -7,7 +7,7 @@ use std::{
 use thrum_core::{
     WorldEpoch,
     noted::Work,
-    sim::{ExecutionMode, GameRuntime, HistoryError, HistoryGame, RuntimeHistory},
+    sim::{CrewPolicy, GameRuntime, HistoryError, HistoryGame, RuntimeHistory},
 };
 
 use crate::{
@@ -41,6 +41,7 @@ mod bindings;
 mod camera;
 mod camera3d;
 mod checked;
+mod crew;
 #[cfg(feature = "dev")]
 pub(crate) mod dev;
 #[cfg(all(
@@ -182,6 +183,7 @@ struct Description {
 #[must_use]
 pub struct Game {
     description: Description,
+    crew: Option<CrewPolicy>,
     first: fn() -> ValueRef,
 }
 
@@ -795,7 +797,7 @@ impl Game {
                 "Correct the game description and retry.",
             )
         })?;
-        runtime.set_execution_mode(ExecutionMode::Rayon);
+        runtime.set_crew_policy(self.crew.unwrap_or_else(|| crew::interactive(None)));
         program.bind(&runtime);
         program.save_decoders = decoders;
         #[cfg(feature = "multiplayer")]
@@ -1210,6 +1212,7 @@ impl NewGame {
         self.0.scene(description);
         Game {
             description: self.0,
+            crew: None,
             first: || Arc::new(S::first_value()),
         }
     }

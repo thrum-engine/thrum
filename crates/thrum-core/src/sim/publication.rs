@@ -6,7 +6,7 @@ use std::{any::Any, mem::size_of};
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
-    ComponentKey, ComponentRegistry, DirtyPage, SnapshotId, StructuralChange,
+    ComponentKey, ComponentRegistry, DirtyPage, Executor, SnapshotId, StructuralChange,
     column_store::TypedStore,
     dense_directory::DenseDirectory,
     registered_world::{RegisteredWorld, WorldUndo},
@@ -39,12 +39,12 @@ pub(super) struct WarmColumnCapture<'a> {
     endpoint: &'a mut [u64],
     pair: &'a mut [u64],
     changed: &'a mut ChangedColumn,
-    /// Split the warm row loop into page-row chunks on the Rayon pool.
+    /// Split the warm row loop into page-row chunks on the world's crew.
     #[cfg_attr(
         target_arch = "wasm32",
         expect(dead_code, reason = "browser builds capture serially")
     )]
-    parallel: bool,
+    executor: Executor,
 }
 
 /// Page rows per parallel warm-capture chunk: 64 override words, so each
@@ -271,8 +271,6 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
         world: &TypedStore<T>,
         temporal: bool,
     ) {
-        use rayon::prelude::*;
-
         let rows = self.capacity;
         self.make_rows(rows);
         let chunks = rows.div_ceil(CAPTURE_CHUNK_ROWS);
@@ -375,22 +373,25 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
                 }
             }
         };
+        let current = current.chunks_mut(CAPTURE_CHUNK_ROWS);
+        let work_by_row = current.zip(work.iter_mut()).enumerate();
         match previous {
-            Some(previous) => current
-                .par_chunks_mut(CAPTURE_CHUNK_ROWS)
-                .zip(previous.par_chunks_mut(CAPTURE_CHUNK_ROWS))
-                .zip(override_words.par_chunks_mut(CAPTURE_CHUNK_ROWS / 64))
-                .zip(work.par_iter_mut())
-                .enumerate()
-                .for_each(|(chunk, (((current, previous), overrides), list))| {
-                    run(chunk, current, previous, overrides, list);
-                }),
-            None => current
-                .par_chunks_mut(CAPTURE_CHUNK_ROWS)
-                .zip(work.par_iter_mut())
-                .enumerate()
-                .for_each(|(chunk, (current, list))| {
-                    run(chunk, current, &mut [], &mut [], list);
+            Some(previous) => {
+                let jobs = work_by_row
+                    .zip(previous.chunks_mut(CAPTURE_CHUNK_ROWS))
+                    .zip(override_words.chunks_mut(CAPTURE_CHUNK_ROWS / 64));
+                capture.executor.chunks(
+                    chunks,
+                    jobs,
+                    |(((chunk, (current, list)), previous), overrides)| {
+                        run(*chunk, current, previous, overrides, list);
+                    },
+                );
+            }
+            None => capture
+                .executor
+                .chunks(chunks, work_by_row, |(chunk, (current, list))| {
+                    run(*chunk, current, &mut [], &mut [], list);
                 }),
         }
         let WarmColumnCapture {
@@ -476,7 +477,7 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if capture.parallel
+        if capture.executor.mode() != super::ExecutionMode::Serial
             && self.capacity > CAPTURE_CHUNK_ROWS
             && Self::parallel_worthwhile(&capture, temporal)
         {
@@ -979,8 +980,8 @@ pub(super) struct PublicationCapture<'a> {
     pub(super) timeline: u64,
     pub(super) final_undo: Option<&'a WorldUndo>,
     pub(super) final_events: &'a [StructuralChange],
-    /// Split the warm row loop across the Rayon pool.
-    pub(super) parallel: bool,
+    /// Split the warm row loop across the world's crew.
+    pub(super) executor: Executor,
 }
 
 impl PublicationPage {
@@ -1127,7 +1128,7 @@ impl PublicationPage {
         &self.events
     }
     /// Diagnostic, not page content: how many selected columns this page's
-    /// warm capture ran on the Rayon pool. Zero for cold, serial or browser
+    /// warm capture ran on the world's crew. Zero for cold, serial or browser
     /// captures.
     pub fn parallel_capture_columns(&self) -> usize {
         self.parallel_columns
@@ -1228,7 +1229,7 @@ impl PublicationPage {
             timeline,
             final_undo,
             final_events,
-            parallel,
+            executor,
         } = capture;
         if cold {
             self.columns.capture(world);
@@ -1326,7 +1327,7 @@ impl PublicationPage {
                         endpoint: &mut self.endpoint.columns[index].1,
                         pair: &mut self.pair.columns[index].1,
                         changed: &mut self.dirty.columns[index],
-                        parallel,
+                        executor,
                     }));
             }
         } else {

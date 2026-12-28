@@ -22,6 +22,7 @@ pub(super) use pictures::Cooked;
 /// What a scene's ground is made of, kept while it is shown.
 #[derive(Clone)]
 pub(super) struct Lands {
+    executor: thrum_core::sim::Executor,
     feed: Feed,
     shown: Option<Shown>,
     cooked: Cooked,
@@ -56,6 +57,7 @@ impl Lands {
     pub(super) fn of(game: &TestGame, cooked: Option<CookedSource>) -> Option<Self> {
         Self::needed(game).then(|| {
             let mut lands = Self {
+                executor: thrum_core::sim::Executor::for_world(game.runtime.crew_policy()),
                 feed: Feed::default(),
                 shown: None,
                 cooked: Cooked::new(cooked),
@@ -75,6 +77,7 @@ impl Lands {
             return Self::of(game, None);
         };
         let mut lands = last.clone();
+        lands.executor = thrum_core::sim::Executor::for_world(game.runtime.crew_policy());
         lands.grass_percent = grass_percent_for(game.look.weather);
         lands.follow(&game.authority.state.level3d);
         Some(lands)
@@ -96,7 +99,9 @@ impl Lands {
 
     /// What draws it, for the scene to take.
     pub(super) fn ground(&self) -> Ground {
-        Ground::new(self.feed.clone()).with_grass_percent(self.grass_percent)
+        Ground::new(self.feed.clone())
+            .with_executor(self.executor)
+            .with_grass_percent(self.grass_percent)
     }
 
     /// Show what the level stands on now, in the soils as they were last cooked.
