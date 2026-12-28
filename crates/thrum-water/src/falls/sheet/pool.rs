@@ -76,6 +76,7 @@ fn sources(
             v.discharge[1] = width / SPLASHES_PER_SEGMENT as f32;
             v.discharge[2] = (lane * COLUMNS + i) as f32;
             v.across_fraction[3] = film::POOL;
+            v.edge_receiver[3] = 0.;
             contacts.push(v);
         }
     }

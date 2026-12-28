@@ -2647,6 +2647,9 @@ impl SceneContribution for Water {
             if let Some(history) = &mut p.lens_history {
                 history.submitted(history_advanced);
             }
+            if let Some(sheet) = &mut p.sheet {
+                sheet.submitted(history_advanced);
+            }
             if let Some(glass) = &mut p.glass {
                 glass.submitted(history_advanced);
             }

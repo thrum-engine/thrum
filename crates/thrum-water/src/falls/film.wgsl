@@ -39,7 +39,10 @@ fn film_shade(input: SheetVertex) -> FallOutput {
     let distance = dot(width,width);
     let boundary = 0.74 + 0.38 * pulse + 0.34 * roll + 0.22 * grain;
     let contact = 1.0 - smoothstep(0.004, 0.038 + 0.12 * radius, abs(dot(delta,normal)));
-    let weight = contact * (1.0-smoothstep(0.01,boundary,distance));
+    // A footprint behind a thin edge cannot reflect the sky onto
+    // the visible face of the rock.
+    let eye = normalize(view.camera_xyz_time.xyz - point);
+    let weight = smoothstep(-0.02,0.12,dot(normal,eye)) * contact * (1.0-smoothstep(0.01,boundary,distance));
     if weight < 0.02 { discard; }
 
     // Even a thin, clear film reflects the sky. Use the local load
@@ -51,7 +54,6 @@ fn film_shade(input: SheetVertex) -> FallOutput {
     let filling = 1.0 - exp(-120.0 * depth);
     let bubbles = smoothstep(0.07,0.91,0.33 * churn + 0.15 * hit + 0.81 * pulse + 0.62 * roll + 0.82 * grain) * filling;
     let scattering = 1.0 - exp(-filling * (0.09 + 1.35 * bubbles));
-    let eye = normalize(view.camera_xyz_time.xyz - point);
     let face = normalize(normal + (0.48 + 0.61 * filling) * (across * (0.43 * roll + 0.37 * grain)
         + along * (0.62 * load + 0.4 * pulse + 0.3 * roll - 0.28 * grain)));
     let nv = clamp(dot(face,eye),0.0,1.0);
@@ -64,7 +66,7 @@ fn film_shade(input: SheetVertex) -> FallOutput {
     let colour = mix(vec3(0.018,0.082,0.096),vec3(0.79,0.88,0.91),bubbles);
     let bulk = (1.0 - fresnel) * scattering;
     let extinction = bulk + fresnel + 0.16 * (1.0 - fresnel - bulk);
-    let alpha = weight * extinction * 0.87 * wet;
+    let alpha = weight * extinction * 0.87 * wet * input.on_rock;
     if alpha < 0.006 { discard; }
     let glint = pow(max(dot(reflect(-light,face),eye),0.0),235.0) * (0.37 - 0.31 * bubbles);
     let radiance = (reflected * fresnel + glint * direct + bulk * diffuse * colour) / extinction;

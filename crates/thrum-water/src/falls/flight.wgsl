@@ -13,6 +13,26 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     return push * n * (1.0 - smoothstep(0.27, 0.36, d));
 }
 
+// A changing boundary carries the interval of live ages along the
+// arc. Intersect both the sheet and its drops with the same interval.
+fn release_span(code: f32, duration: f32) -> vec2f {
+    let slots = vec2f(vec2u(u32(code) & 4095u, u32(code) >> 12u));
+    return slots * ((duration + 2.0 * FALL_BLEND) / 4095.0) - FALL_BLEND;
+}
+
+fn release_share(code: f32, duration: f32, age: f32) -> f32 {
+    if code < 4096.0 { return 1.0; }
+    let times = release_span(code,duration);
+    let coverage = smoothstep(vec2f(age - FALL_BLEND),vec2f(age + FALL_BLEND),times);
+    return coverage.y - coverage.x;
+}
+
+// A partial interval uses the slot that holds air_growth on a steady arc.
+fn release_growth(code: f32, flux: f32, speed: f32) -> f32 {
+    if code < 4096.0 { return code; }
+    return 2.0 * 1.24 * 0.0197 * pow(max(0.0,flux),0.43) * speed;
+}
+
 // A leg is bounded by the two actual strikes. Subdivide its volume
 // into equal parcels, then use their flight time to distribute births.
 // v*t + g*t²/2 is written relative to the chord so even the last
@@ -25,8 +45,14 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     @location(3) support: vec4f,
     @location(4) end: vec4f,
 ) -> SheetVertex {
-    if support.w < -1.5 { return pool_vertex(ix,source,initial,flow,support.xyz); }
-    if support.w < 0.0 { return film_vertex(ix, source, initial, flow, support.xyz); }
+    if support.w < 0.0 {
+        var wet: SheetVertex;
+        if support.w < -1.5 { wet = pool_vertex(ix,source,initial,flow,support.xyz); }
+        else { wet = film_vertex(ix,source,initial,flow,support.xyz); }
+        if wet.across_fraction.y < -2.5 { wet.on_rock = 1.0 + end.w; }
+        else { wet.discharge.z *= 1.0 + end.w; }
+        return wet;
+    }
     let flux = vec4f(flow.xy, abs(flow.z), flow.w);
     if ix >= 6u * PARCELS { return fan_vertex(ix - 6u * PARCELS, source, initial, flux, support, end, flow.z < 0.0); }
     let slot = f32(ix / 6u);
@@ -46,7 +72,8 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let row = floor(released / f32(PARCELS));
     let id = vec2f(initial.w * 28.1 + row * 7.3, released - row * f32(PARCELS));
     let t = (fract(clock) + slot) * interval - noise_hash(id + 12.59) / f32(PARCELS);
-    if t <= 0.0 || t >= flux.y {
+    let presence = release_share(support.w,flux.y,t);
+    if t <= 0.0 || t >= flux.y || presence < 0.003 {
         var gone: SheetVertex;
         gone.clip = vec4f(0.0, 0.0, -1.0, 1.0);
         return gone;
@@ -90,7 +117,7 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let breakup = smoothstep(0.01, 0.33, run);
     let scatter = (0.43 + 0.56 * kick.y) * mix(0.69, 1.0, breakup);
     var place = centre + scatter * (lateral * across + lift * normal) + drift;
-    let core = clear_fraction(t, flux.x / flux.z, length(velocity), support.w);
+    let core = clear_fraction(t, flux.x / flux.z, length(velocity), release_growth(support.w,flux.x/flux.z,length(launch)));
     var separated = 1.0 - 0.69 * smoothstep(0.03,0.93,core);
     if first {
         let ratio = flux.x / max(1e-8, length(velocity) * flux.z * FALL_TEAR);
@@ -125,7 +152,7 @@ fn rock_push(code: f32, delta: vec3f, radius: f32) -> vec3f {
     let grain_area = 0.75 * volume / max(0.0015, 0.52 * grain);
     let optical_depth = grain_area / max(0.00001, 1.47 * width * lengthwise);
     let pulse_gain = mix(0.56, 1.43, group) * select(1.1, 1.63, first);
-    let alpha = pulse_gain * separated * smoothstep(0.006, 0.098, run)
+    let alpha = presence * pulse_gain * separated * smoothstep(0.006, 0.098, run)
         * (1.0 - exp(-optical_depth)) * (1.0 - 0.74 * cloud)
         * (1.0 - smoothstep(0.959, 1.0, phase));
     return SheetVertex(view.view_proj * vec4f(p, 1.0), vec4f(p, phase), vec4f(velocity, initial.w),

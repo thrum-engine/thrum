@@ -31,6 +31,16 @@ fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4
         return gone;
     }
     let grid = ix / 6u;
+    if support.w >= 4096.0 {
+        let times = release_span(support.w,flux.y);
+        let row = f32(grid / 4u);
+        let dt = flux.y / f32(FAN_ROWS);
+        if (row + 1.0) * dt <= times.x - FALL_BLEND || row * dt >= times.y + FALL_BLEND {
+            var gone: SheetVertex;
+            gone.clip = vec4f(0.0,0.0,-1.0,1.0);
+            return gone;
+        }
+    }
     let corner = array(0u,1u,2u,2u,1u,3u)[ix%6u];
     let x = 0.5 * f32((grid % 4u) + (corner & 1u)) - 1.0;
     let phase = f32((grid / 4u) + (corner >> 1u)) / f32(FAN_ROWS);
@@ -64,7 +74,7 @@ fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4
     let spreading = min(0.20, (0.17 * splay + 0.08) * age);
     let half_width = max(radius, 0.5 * flux.z + spreading - retreat);
     let thickness = area / max(0.0001, 2.0 * half_width);
-    let fraction = clear_fraction(age, flux.x / flux.z, speed, support.w);
+    let fraction = clear_fraction(age, flux.x / flux.z, speed, release_growth(support.w,flux.x/flux.z,length(launch)));
     let u = initial.w + x * 0.5 * flux.z;
     let birth = sheet_age(fall_frame.clock.x - source.w - age);
     let advance = vec2f(u, birth);
@@ -79,10 +89,11 @@ fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4
     let place = centre + constrain_fan(initial.xyz, flux.w, end.w, phase, delta, min(radius, 0.5 * thickness));
     return SheetVertex(view.view_proj * vec4f(place, 1.0), vec4f(place, source.w + age),
         vec4f(velocity,u), vec4f(half_width, thickness, fraction, radius),
-        vec4f(x,-4.0,0.0,phase),0.0,face,vec2f(time_left, age),velocity*fall_frame.clock.y,0.0);
+        vec4f(x,-4.0,0.0,phase),0.0,face,vec2f(time_left, age),velocity*fall_frame.clock.y,release_share(support.w,duration,phase*duration));
 }
 
 fn fan_shade(input: SheetVertex, footprint: vec2f, folded: vec3f) -> FallOutput {
+    if input.on_rock < 0.003 { discard; }
     let point = input.world_time.xyz;
     let x = input.across_fraction.x;
     let thickness = input.discharge.y;
@@ -136,7 +147,13 @@ fn fan_shade(input: SheetVertex, footprint: vec2f, folded: vec3f) -> FallOutput 
     let reflection = fresnel + paths * (1.0 - fresnel) * bounce * through;
     let bulk = paths * (1.0 - through) * (1.0 + bounce);
     let extent = reflection + bulk;
-    let alpha = density * extent;
+    let portion = density * extent;
+    // Share optical thickness across the overlap, keeping opaque
+    // returns on a steady route opaque.
+    var alpha = portion;
+    if input.on_rock < 1.0 {
+        alpha = 1.0 - pow(max(0.0001,1.0-portion),input.on_rock);
+    }
     if alpha < 0.01 { discard; }
     let sun = environment_sun_direction();
     let direct = fall_beam(point);

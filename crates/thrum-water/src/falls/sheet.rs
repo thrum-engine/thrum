@@ -16,6 +16,7 @@ use thrum_water_model::{Map, PathPoint};
 mod contact;
 mod film;
 mod pool;
+mod transit;
 pub(super) use contact::{Bends, route};
 
 pub(in crate::falls) const ROWS: usize = 32;
@@ -71,6 +72,7 @@ pub(crate) struct Sheet {
     pipelines: [thrum_render::runtime::RenderPipeline; 3],
     flights: Vec<Vertex>,
     hops: u32,
+    transit: transit::Transit,
     film: Vec<Vertex>,
     strikes: u32,
     stone: u32,
@@ -191,11 +193,12 @@ impl Sheet {
                 + "fn fall_foam(point: vec2<f32>) -> vec2<f32> { return foam_at(point, vec2(0.0)).xy; }",
         );
         let source = format!(
-            "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst PARCELS: u32 = {}u;\nconst FAN_ROWS: u32 = {}u;\nconst FALL_CAPILLARY: f32 = {:?};\n{visibility}\nfn fall_beam(point: vec3<f32>) -> vec3f {{ return sun_irradiance(point) * ({cloud} * point_sun_visibility(point)); }}\n{}\n{stocks}\n{}\n{}",
+            "{library}\n{}\nconst FALL_LOOP: f32 = {:?};\nconst FALL_CONTACT_DROPS: f32 = {}.0;\nconst FALL_TEAR: f32 = {:?};\nconst FALL_BLEND: f32 = {:?};\nconst PARCELS: u32 = {}u;\nconst FAN_ROWS: u32 = {}u;\nconst FALL_CAPILLARY: f32 = {:?};\n{visibility}\nfn fall_beam(point: vec3<f32>) -> vec3f {{ return sun_irradiance(point) * ({cloud} * point_sun_visibility(point)); }}\n{}\n{stocks}\n{}\n{}",
             crate::VIEW_RECORDS,
             thrum_sea_model::LOOP_SECONDS,
             COLUMNS,
             falls.profile.sheet.tear,
+            transit::BLEND,
             PARCELS,
             FAN_ROWS,
             thrum_water_model::CAPILLARY_COEFFICIENT,
@@ -311,6 +314,7 @@ impl Sheet {
             vertices: Vec::new(),
             flights: Vec::new(),
             hops: 0,
+            transit: transit::Transit::default(),
             film: Vec::new(),
             strikes: 0,
             stone: 0,
@@ -339,7 +343,11 @@ impl Sheet {
         let key = (map.query_revision(), spacing);
         self.next_levels.clear();
         self.next_levels.extend(falls.levels(map));
-        if self.key != Some(key) || self.levels != self.next_levels {
+        if self.key != Some(key)
+            || self.levels != self.next_levels
+            || self.transit.unsubmitted()
+            || (reset && self.transit.moving())
+        {
             std::mem::swap(&mut self.levels, &mut self.next_levels);
             self.vertices.clear();
             self.flights.clear();
@@ -371,6 +379,20 @@ impl Sheet {
                 ));
                 paths.push(segments);
             }
+        }
+        if rebuilt.is_some() || self.transit.moving() {
+            if falls.rocks.is_some() {
+                let capacity = usize::try_from(self.mesh.size() / size_of::<Vertex>() as u64)
+                    .expect("bounded fall buffer");
+                self.transit.record(
+                    now,
+                    reset,
+                    rebuilt.is_some(),
+                    capacity - self.vertices.len(),
+                    &mut self.flights,
+                    &mut self.film,
+                );
+            }
             (self.strikes, self.stone) = film::partition(&mut self.film);
             // Short hops between rock contacts fill a much smaller volume.
             // At PARCELS releases per second the first quarter of
@@ -378,9 +400,11 @@ impl Sheet {
             let hop = |v: &Vertex| v.discharge[1] < 0.175;
             self.flights.sort_by_key(|v| !hop(v));
             self.hops = u32::try_from(self.flights.partition_point(hop)).expect("bounded flights");
-            if !self.vertices.is_empty() {
+            if !self.vertices.is_empty() || !self.flights.is_empty() || !self.film.is_empty() {
                 let mesh = bytemuck::cast_slice(&self.vertices);
-                queue.write_buffer(&self.mesh, 0, mesh);
+                if rebuilt.is_some() && !mesh.is_empty() {
+                    queue.write_buffer(&self.mesh, 0, mesh);
+                }
                 if !self.flights.is_empty() {
                     queue.write_buffer(
                         &self.mesh,
@@ -416,6 +440,13 @@ impl Sheet {
         rebuilt
     }
 
+    pub(crate) fn submitted(&mut self, advance: bool) {
+        if !advance && self.transit.unsubmitted() {
+            self.key = None;
+        }
+        self.transit.submitted(advance);
+    }
+
     pub(crate) fn reflectors(&self) -> &[BodyBounds] {
         &self.reflectors
     }
@@ -427,7 +458,9 @@ impl Sheet {
         environment: &EnvironmentProducts,
         translucent: bool,
     ) {
-        if self.vertices.is_empty() {
+        if self.vertices.is_empty()
+            && (!translucent || (self.flights.is_empty() && self.stone == 0))
+        {
             return;
         }
         let count = u32::try_from(self.vertices.len()).expect("prepared waterfall vertex count");

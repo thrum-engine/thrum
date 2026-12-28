@@ -519,7 +519,16 @@ The display adjusts the end of an arc for the wave at the foot, within a quarter
 
 The same flights shed parcels, sized by the discharge per release. The release clock stays fixed as the river rises.
 Longer flights transfer volume to alternate releases before doubling the interval. Five local planes limit the fan and
-spray near rock. A change of stage replaces the paths, so the display assumes a steady flow for the duration of a flight.
+spray near rock. A wet footprint fades as its supporting face turns away from the viewer.
+
+When the river changes stage, the display keeps the departing water on the route it took over the rocks. Each route
+has an interval of release times. At a point reached after time `t`, the water comes from the interval containing
+`now - t`. Adjacent releases overlap over 80 ms in flight. Wet rock and pool spray use wider ramps. These widths
+approximate spreading. The initial curtain, pool forcing and wetness queries still use the current survey.
+The display samples changing runoff at up to 15 Hz and keeps up to 32 releases. Their combined records must fit
+the remaining prepared sheet space. At either bound the oldest retained flow supplies the far end of a long path.
+A cut starts at steady flow. Only a submitted frame that advances history changes the stored releases.
+
 The contact step count bounds the footprints. The last swept hit also fixes where a returning splash can start.
 A trapped column contributes no spray to the pool. At a split, each side gets its share of the strip, with both dense
 bursts and fine droplets. For discharge per width `q` and downward speed `v`, the scale of the boil is `sqrt(q v / g)`,
