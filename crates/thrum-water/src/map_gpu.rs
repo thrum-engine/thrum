@@ -33,6 +33,11 @@ pub(crate) struct WaveTracks {
 }
 
 impl WaveTracks {
+    pub(super) fn period_limit(&self, body: usize) -> f32 {
+        let [_, _, limit, mode] = self.records[body];
+        if mode < 0.0 { limit } else { 0.0 }
+    }
+
     pub(crate) fn query_track(
         &self,
         body: usize,

@@ -891,6 +891,7 @@ water-scene::it	current_ladder_gpu::rings_survive_blended_currents	ignored:works
 water-scene::it	falls_gpu::a_uniform_sampled_chart_uses_the_single_current_resources	workspace
 water-scene::it	falls_gpu::metal_map_agrees_with_the_model_down_the_rock_below_a_brink	workspace
 water-scene::it	falls_gpu::sheet_draws_before_the_gather_and_writes_temporal_inputs	workspace
+water-scene::it	falls_gpu::the_current_carries_whitewater_over_the_last_shelf	workspace
 water-scene::it	falls_gpu::the_metal_gather_reads_translucent_water_over_the_unchanged_opaque_depth	workspace
 water-scene::it	falls_gpu::thin_stream_reaches_the_brink_over_the_drawn_bed	workspace
 water-scene::it	floating_gpu::a_calm_fleet_drains_metal_answers_and_stays_at_rest	workspace

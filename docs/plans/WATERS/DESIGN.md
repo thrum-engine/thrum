@@ -525,6 +525,18 @@ at the time that water left the lip. Plunge power is spread over the receiving c
 shares are converted to their separate stocks. The surface groups the film and submerged bubbles into moving patches.
 The bubbles change the light transmitted by the water. Reflection still follows the local wave normal.
 
+The rolling approach starts in the last supported water of the upper reach. For each vertex on the shelf,
+follow its velocity back to that cross-section and read the foam there. Looking straight down instead can
+pick up air from the pool below. Carry the fresh film and submerged air into the roll with the same moving
+grain, renewal period and exposure limit as the river. Stop the bubble column at the local sheet thickness.
+This estimates the supply from the current stock at the head of the roll. It does not keep a second history
+of individual bubbles. Capillary slopes follow the release, even when the supply of foam is small.
+
+The two surfaces overlap. Where the roll is continuous, it writes depth like the solid core below it.
+The gather keeps the lower half of its reflection confidence for the approach and the upper half for
+airborne cores. Inside a registered source, when both hits lie in the same wet column, the river lets
+the approach supply the colour. Refracting a second time there cut black holes in the stream.
+
 A game can give `Water::set_fall_obstacles` the triangles of static ledges in world metres. A tree built once answers
 sweeps of the stored flight at 13 stations across each segment. At a hit the stream loses normal momentum, runs along the
 surface and falls under gravity to the next contact. The impact on the pool uses the remaining head and downward momentum
@@ -585,7 +597,8 @@ The solid sheet and the wet rock feed the gather. Draw the pool spray with other
 so a droplet in front of the wave remains visible while one behind it is hidden. Each of the 96 release sites per
 segment stores one instance. The GPU expands each into a group of four quads. Including spray, the capacity per segment
 is 2,628 records of 80 bytes in free fall and 6,732 with obstacles.
-A steady fall uploads 128 bytes for time, wind, solar radius and wave bands each frame. Depth and colour use the same departures.
+A steady fall uploads 144 bytes for time, the river's carriage clock, wind, solar radius and wave bands each frame.
+Depth and colour use the same departures.
 All the spray is drawn without particle readback.
 
 ### Optics

@@ -214,7 +214,9 @@ inside each interval, because a joined level doesn't have to rise steadily with 
 unsteady part, with its mean removed (`PlungeProfile`). Pressing the full weight on a pool would hold a permanent dent in it.
 
 **Water keeps its time of release.** `water/falls/sheet.rs` draws a film over the crest and a sheet
-that breaks into smaller streams. A depth pass covers the solid cores and a second pass adds colour.
+that breaks into smaller streams. The [roll over the shelf](../WATERS/DESIGN.md) takes its foam and
+entrained air from the last wet cross-section of the reach above. A depth pass covers the continuous
+part of the roll and the solid cores in free flight. A second pass adds colour.
 Both run before the surface gathers the scene, so the pool sees the fall. Where the sheet hits stone,
 successive paths keep their release times during gauge changes. Spray leaves the impact and pool
 after the surface writes depth. The breakup length, `6 × q^0.32` by default, makes a flood look clearer

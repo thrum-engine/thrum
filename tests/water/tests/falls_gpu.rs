@@ -294,6 +294,66 @@ fn thin_stream_reaches_the_brink_over_the_drawn_bed() {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn the_current_carries_whitewater_over_the_last_shelf() {
+    use support::{Fixture, island};
+    use thrum_app::sky::Camera;
+    use water_scene::{island::Wind, river};
+
+    let Some(gpu) = thrum_test_support::gpu("brink current", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    island::with_cooked_island("falls_gpu::the_current_carries_whitewater_over_the_last_shelf", || {
+        let scratch = thrum_test_support::Scratch::new("brink-current");
+        let run = river::build_fall(Wind::Trade, true, Some(scratch.path())).expect("spring");
+        // Look almost straight down. The last wet survey row ends at z = -27.5.
+        // In the centre the current crosses the next 1.25 m at about 1.7 m/s.
+        let camera = Camera::look_at([180.0, 19.5, -27.75], [180.0, 14.52, -27.76], 43.5);
+        let game = run.game.with_presentation_camera(move |_| camera);
+        let mut scene = Fixture::from_game(&gpu, [320, 128], game, run.report);
+        scene.parameters(r#"{"spring.stage":0.5}"#);
+        scene.warm_cooked_with_clock(|_| 0.0);
+        // At 33 pixels per metre a visible feature travels about two
+        // pixels downstream in 1/30 s. Compare the same water with the
+        // stationary ground and the opposite direction in each band.
+        let mut previous: Vec<u8> = Vec::new();
+        let mut errors = [[0_u64; 3]; 2];
+        let mut holes = 0;
+        for frame in 1..=42 {
+            scene.frame_without_timings(f64::from(frame) / 30.0);
+            if frame < 18 { continue; }
+            let image = scene.host.capture_pixels().expect("flow at the lip");
+            // A second water interface refracting through the same film
+            // used to cut pitch-black holes across the overlap in daylight.
+            for row in 60..80 {
+                for x in 64..256 {
+                    let i = (row * 320 + x) * 4;
+                    holes += usize::from(image[i..i+3].iter().all(|&channel| channel < 12));
+                }
+            }
+            if !previous.is_empty() {
+                for (band, rows) in [36..55, 79..98].into_iter().enumerate() {
+                    for y in rows {
+                        for x in 64..256 {
+                            let at = |row: usize| 4 * (320 * row + x) + 1;
+                            for (i, shifted) in [y - 2, y, y + 2].into_iter().enumerate() {
+                                errors[band][i] += u64::from(previous[at(y)].abs_diff(image[at(shifted)]));
+                            }
+                        }
+                    }
+                }
+            }
+            previous = image;
+        }
+        assert!(holes < 96, "{holes} black pixels in the handoff over 25 frames");
+        for (band, [up, still, down]) in ["reach", "shelf"].into_iter().zip(errors) {
+            eprintln!("{band} differences, upstream {up}, still {still}, downstream {down}");
+            assert!(10 * down < 9 * still.min(up), "motion stops at the {band}");
+        }
+    });
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn metal_map_agrees_with_the_model_down_the_rock_below_a_brink() {
     use thrum_fixtures::brink_receiver::{CENTRE, LEVEL, RISE, flanks, points, rock};
     const EPS_METRES: f64 = 0.000_04;

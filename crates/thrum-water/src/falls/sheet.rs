@@ -1,8 +1,9 @@
 use super::{Falls, Segment, active};
-use crate::optics::BodyBounds;
 use crate::{foam::Foam, interaction::Interaction};
+use crate::{map_gpu::WaveTracks, optics::BodyBounds};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec3, Vec4};
+use std::sync::Arc;
 use thrum_render::{
     atmosphere::EnvironmentProducts,
     binding,
@@ -33,6 +34,10 @@ const FLIGHTS_PER_SEGMENT: usize = COLUMNS * super::runoff::FLIGHTS;
 const VERTICES_PER_SEGMENT: usize = 12 * COLUMNS * (ROWS + 3);
 const SHEET_WGSL: &str = concat!(
     include_str!("../fresnel.wgsl"),
+    include_str!("../underwater/bubbles.wgsl"),
+    include_str!("../carriage/points.wgsl"),
+    include_str!("../foam/river_appearance.wgsl"),
+    include_str!("../foam/reflectance.wgsl"),
     include_str!("../surface/glitter.wgsl"),
     include_str!("pattern.wgsl"),
     "\n",
@@ -62,11 +67,13 @@ struct Vertex {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Clock {
     phase: [f32; 4],
+    carriage: [f32; 4],
     wind: [f32; 4],
     bands: [super::plunge::Band; 2],
 }
 
 pub(crate) struct Sheet {
+    tracks: Option<Arc<WaveTracks>>,
     mesh: wgpu::Buffer,
     clock: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -122,6 +129,7 @@ impl Sheet {
         environment: &EnvironmentProducts,
         library: &str,
         falls: &Falls,
+        tracks: Option<Arc<WaveTracks>>,
         interaction: Option<&Interaction>,
         foam: Option<&Foam>,
     ) -> Result<Self, String> {
@@ -309,6 +317,7 @@ impl Sheet {
             group,
             pipelines,
             hops: 0,
+            tracks,
             transit: transit::Transit::default(),
             strikes: 0,
             stone: 0,
@@ -327,7 +336,7 @@ impl Sheet {
         queue: &wgpu::Queue,
         falls: &Falls,
         map: &Map,
-        (now, previous): (f64, f64),
+        (now, previous, carriage): (f64, f64, [f32; 4]),
         (wind, solar_radius): ([f32; 2], f32),
         (restart, reset): (bool, bool),
     ) -> Option<Vec<Vec<Segment>>> {
@@ -348,6 +357,13 @@ impl Sheet {
             let paths = rebuilt.insert(Vec::new());
             let survey = survey.insert(transit::Survey::default());
             for segments in active(falls, map) {
+                let period = segments
+                    .iter()
+                    .find_map(|s| s.tongue)
+                    .and_then(|p| map.sample(p.place))
+                    .and_then(|water| self.tracks.as_ref().map(|t| t.period_limit(water.body)))
+                    .unwrap_or_default()
+                    .min(carriage[1]);
                 mesh(
                     survey,
                     paths.len(),
@@ -355,6 +371,7 @@ impl Sheet {
                     f64::from(spacing) * 0.001,
                     falls.profile.sheet,
                     falls.rocks.as_deref(),
+                    period,
                 );
                 paths.push(segments);
             }
@@ -396,6 +413,7 @@ impl Sheet {
             &self.clock,
             0,
             bytemuck::bytes_of(&Clock {
+                carriage,
                 phase: [
                     now.rem_euclid(thrum_sea_model::LOOP_SECONDS) as f32,
                     if reset {
@@ -677,6 +695,7 @@ fn mesh(
     spacing: f64,
     sheet: thrum_water_model::SheetProfile,
     rocks: Option<&super::rocks::Rocks>,
+    period: f32,
 ) {
     let rows = segments
         .iter()
@@ -691,7 +710,17 @@ fn mesh(
         rows
     };
     for (index, segment) in segments.iter().enumerate() {
-        let section = |t| segment.turn(curtain(strip(segments, index, sheet, t)));
+        let section = |t| {
+            let mut row = segment.turn(curtain(strip(segments, index, sheet, t)));
+            // There is no entrainment from free flight before launch.
+            // Carry the chart's period limit in its place until the vertex shader.
+            if t <= 0.0 {
+                for v in &mut row {
+                    v.discharge[1] = -period;
+                }
+            }
+            row
+        };
         let stations = || {
             [-0.65, -0.33, 0.0]
                 .into_iter()
@@ -878,5 +907,25 @@ fn stitch(vertices: &mut Vec<Vertex>, top: &[Vertex; COLUMNS + 1], bottom: &[Ver
         let [e, f] = upper.unwrap_or_else(|| middle(a, b));
         let [g, h] = lower.unwrap_or_else(|| middle(c, d));
         vertices.extend([a, e, c, e, g, c, f, b, h, b, d, h]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::plunge::Band, Clock};
+    use thrum_test_support::{record, records};
+
+    impl records::Kind for Band {
+        const KIND: Option<records::RecordScalar> = None;
+    }
+
+    #[test]
+    fn the_sheet_and_reach_share_the_carriage_clock() {
+        let source = records::declarations(include_str!("sheet.wgsl"));
+        records::named(
+            "waterfall sheet clock",
+            &source,
+            &[record!(Clock as "FallFrame", phase as "clock", carriage, wind, bands)],
+        );
     }
 }

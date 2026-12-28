@@ -89,7 +89,7 @@ fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4
     let place = centre + constrain_fan(initial.xyz, flux.w, end.w, phase, delta, min(radius, 0.5 * thickness));
     return SheetVertex(view.view_proj * vec4f(place, 1.0), vec4f(place, source.w + age),
         vec4f(velocity,u), vec4f(half_width, thickness, fraction, radius),
-        vec4f(x,-4.0,0.0,phase),0.0,face,vec2f(time_left, age),velocity*fall_frame.clock.y,release_share(support.w,duration,phase*duration));
+        vec4f(x,-4.0,0.0,phase),vec3f(0.0),face,vec2f(time_left, age),velocity*fall_frame.clock.y,release_share(support.w,duration,phase*duration));
 }
 
 fn fan_shade(input: SheetVertex, footprint: vec2f, folded: vec3f) -> FallOutput {

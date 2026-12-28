@@ -12,6 +12,7 @@ pub(super) const UNIFORM_CARRIAGE: &str = concat!(
     include_str!("carriage.wgsl"),
     include_str!("carriage/uniform_renewal.wgsl"),
     include_str!("carriage/tail.wgsl"),
+    include_str!("carriage/points.wgsl"),
 );
 
 pub(super) fn renewal_phase(point: glam::DVec2) -> (f64, glam::DVec2) {
@@ -41,6 +42,7 @@ pub(super) fn carriage_source(flow: bool) -> std::borrow::Cow<'static, str> {
             include_str!("carriage.wgsl"),
             include_str!("flow/bounded_renewal.wgsl"),
             include_str!("carriage/tail.wgsl"),
+            include_str!("carriage/points.wgsl"),
         ))
     .into()
 }

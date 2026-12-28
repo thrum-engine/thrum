@@ -172,7 +172,13 @@ pub(crate) fn source(suffix: &mut String, flow: bool, falls: bool, measure: bool
     if falls {
         // Keep a tolerance for rounding at a rock or the solid waterfall.
         suffix.push_str(
-            "    if opaque > 0.0 && distance(surface.world, view.camera_xyz_time.xyz) > opaque * 1.0005 + 0.01 { discard; }\n",
+            "    if opaque > 0.0 {
+        let path = opaque - distance(surface.world, view.camera_xyz_time.xyz);
+        if path < -opaque * 0.0005 - 0.01 { discard; }
+        // A roll and the top of its river are one surface. Skip the
+        // second interface when both fall inside the same wet column.
+        if range < 0.0 && path < row.level - row.bed && supported_fall(vec2u(input.clip.xy)) { discard; }
+    }\n",
         );
     }
     suffix.push_str(include_str!("map_gpu/river_depth_finish.wgsl"));

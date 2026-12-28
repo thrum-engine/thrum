@@ -252,7 +252,15 @@ mod tests {
         assert!(segments[0].bends.is_some() && segments[1].bends.is_none());
         for spacing in [0.1, 0.2, 0.45, 1.2] {
             let mut survey = super::super::transit::Survey::default();
-            super::super::mesh(&mut survey, 0, &segments, spacing, profile, Some(&rock));
+            super::super::mesh(
+                &mut survey,
+                0,
+                &segments,
+                spacing,
+                profile,
+                Some(&rock),
+                0.0,
+            );
             let mut transit = super::super::transit::Transit::default();
             transit.record(0., true, Some(survey), usize::MAX);
             let vertices = transit.vertices;

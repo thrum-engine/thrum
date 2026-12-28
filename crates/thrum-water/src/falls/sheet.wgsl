@@ -6,6 +6,7 @@ struct FallBand {
 
 struct FallFrame {
     clock: vec4f,
+    carriage: vec4f,
     wind: vec4f,
     bands: array<FallBand, 2>,
 }
@@ -16,8 +17,9 @@ struct SheetVertex {
     @location(0) world_time: vec4<f32>,
     @location(1) velocity_along: vec4<f32>,
     @location(2) discharge: vec4<f32>,
+    // The curtain uses y for the upstream period limit. Negative values select spray.
     @location(3) across_fraction: vec4<f32>,
-    @location(4) edge: f32,
+    @location(4) edge_foam: vec3f,
     @location(5) receiving: vec3<f32>,
     // Advected slope for sheets, time to and from contact for fans,
     // parcel size for drops, surface foam for the splash at the foot.
@@ -116,9 +118,20 @@ fn lip_roll(along: f32, departure: f32, station: f32, depth: f32, axis: vec2f) -
         receiving_level += height;
         receiving_motion = contact * (height - previous);
     }
+    // The rolling film covers a shelf after the river chart ends.
+    // Read the last supported water on this streamline, never the
+    // receiving pool underneath it. Time runs back to station -1.
+    var carried = vec2f(0.0);
+    if station < 0.0 && world_time.w < 0.0 {
+        let age = world_time.w / station * (1.0 + station);
+        carried = fall_foam(world_time.xz - velocity_along.xz * age);
+    }
     let world = vec4(position, world_time.w);
     return SheetVertex(view.view_proj * vec4(world.xyz, 1.0), world, velocity_along,
-        vec4f(discharge.xy, max(discharge.z, 0.0), discharge.w), across_fraction, edge_receiver.x, vec3(receiving_motion, position.y - receiving_level, edge_receiver.z),
+        vec4f(discharge.x, max(discharge.yz, vec2f(0.0)), discharge.w),
+        vec4f(across_fraction.x, max(-discharge.y, 0.0), across_fraction.zw),
+        vec3f(edge_receiver.x, carried),
+        vec3(receiving_motion, position.y - receiving_level, edge_receiver.z),
         slope, motion, edge_receiver.w);
 }
 
@@ -277,7 +290,7 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     }
     let rivulet = max(0.0, -turbulence + wave * 0.5);
     let gaps = 1.0 - smoothstep(0.55, 1.02, rivulet);
-    let edge = 1.0 - smoothstep(0.22, 1.0, input.edge + turbulence * 0.27);
+    let edge = 1.0 - smoothstep(0.22, 1.0, input.edge_foam.x + turbulence * 0.27);
     // Each arriving parcel turns over at a different height as it
     // meets the aerated cushion. Leave room for the returning spray.
     let plunge = (1.0 - exp(-31.0 * thickness)) * smoothstep(1.0, 6.0, -input.velocity_along.y);
@@ -306,12 +319,20 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     // it joins unrelated contact points and has no physical surface.
     let support = 1.0 - smoothstep(0.52, 1.0, input.on_rock);
     let coverage = cover * attached * (1.0 - 0.81 * detached) * support;
-    let core = coverage * density > 0.52 && fraction > -0.71;
+    // A continuous film above the ledge meets the chart in the
+    // same water. Let the gather identify it at that intersection.
+    let supported = fraction < 0.0 && coverage > 0.88 && coverage * density > 0.025;
+    let core = supported || (coverage * density > 0.52 && fraction > -0.71);
     if coverage < 0.008 || (solid && !core) { discard; }
     let width = mix(0.004, mix(0.035, 0.008, input.on_rock), free);
     let area = coverage * strand_clearance(input, width, core);
     if area < 0.008 { discard; }
-    if solid { return FallOutput(vec4(0.0, 0.0, 0.0, area * density), vec2(0.0), 0.0); }
+    if solid {
+        // Reserve the lower half of the source confidence for the
+        // supported water. The colour pass has the full opacity.
+        let confidence = min(area * density, select(1.0, 0.50, supported));
+        return FallOutput(vec4(0.0, 0.0, 0.0, confidence), vec2(0.0), 0.0);
+    }
 
     let across = vec3(input.across_fraction.x, 0.0, input.across_fraction.z);
     let velocity = input.velocity_along.xyz;
@@ -327,14 +348,30 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
         * (1.0 - smoothstep(0.003, 0.011, aa));
     let slope = across * (0.31 * ripple + 0.39 * capillary + 0.34 * parcel + 0.32 * wave - 0.18 * drift + 0.54 * fine + 1.2 * bevel)
         + tangent * (0.21 * sweep - 0.16 * wave + 0.31 * fine + 0.38 * ripple - 0.41 * capillary);
-    // A rough bed excites capillary waves across the flow as well
-    // as along it. Retain their metre scale as the current speeds up.
+    // The shallow current carries roughness as well as foam.
     var rough = vec3(0.0);
+    var cloud = 0.0;
+    var froth_cover = 0.0;
     if free < 1.0 {
-        let q = vec2(u, input.world_time.w * input.discharge.x);
-        let short = sheet_noise(vec2(q.x + 0.28 * q.y, birth), FALL_LOOP,
-            vec2(15.71, 19.3), vec2(16.7, 0.47));
-        let shear = foam_grain(q * 7.6 + vec2(4.3,1.2) + 0.53 * short).yz;
+        // The grain of a shallow rapid runs along the current.
+        // At launch a second of material stretches over v metres.
+        let trail = phase + vec2(0.16 * parcel + 0.025 * fine, 0.031 * sweep);
+        let eddy = sheet_noise(trail, FALL_LOOP, vec2(4.2, 4.5), vec2(16.7, 0.47)) - 0.5;
+        let short = sheet_sample(trail + vec2(0.096, 0.023) * eddy, FALL_LOOP,
+            vec2(13.6, 12.6), vec2(4.3, 1.2));
+        let shear = short.yz / vec2(13.6, 12.6);
+        if input.edge_foam.z > 0.0001 {
+            let span = input.across_fraction.y;
+            let source = vec4f(0.0, 0.0, span, -span);
+            let stock = input.edge_foam.yz;
+            let width = max(pixel.x, pixel.y * input.discharge.x);
+            let white = river_foam_cover(vec4f(stock, 0.0, 0.0), point, velocity.xz, source,
+                width, false, 0.0, fall_frame.carriage, min(fall_frame.clock.y, 1.0 / 30.0));
+            // The rock cuts short the same column of bubbles as in the reach.
+            let filling = 1.0 - exp(-thickness / AIR_SCALE);
+            cloud = bubble_return(AIR_OPACITY * min(1.0, stock.x * white.y) * filling);
+            froth_cover = white.x;
+        }
         let speed = smoothstep(0.13, 1.21, input.discharge.x);
         rough = (0.26 + 0.21 * speed + 0.21 * wave) * (across * shear.x + tangent * shear.y)
             * (1.0 - free) * (1.0 - smoothstep(0.046, 0.16, pixel.x));
@@ -367,7 +404,7 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     let through = (1.0 - reflection) * (1.0 - density);
     let coupling = mix(1.0 / (1.333 * 1.333), 1.0, free);
     let bed = mix(coupling, 1.0, input.on_rock);
-    let extinction = 1.0 - bed * through;
+    let extinction = 1.0 - (1.0 - froth_cover) * (1.0 - cloud) * bed * through;
     let alpha = area * extinction;
     if alpha < 0.008 { discard; }
     let sunlit = max(0.0, dot(face, sun));
@@ -377,8 +414,10 @@ fn curtain_shade(input: SheetVertex, solid: bool, look: vec3f, birth: f32, pixel
     let bubbles = scattered * vec3(0.73, 0.88, 0.96)
         * (0.93 + 0.38 * turbulence + 0.35 * fine + 0.31 * ripple + 0.26 * capillary);
     let body = mix(curtain, bubbles, aeration);
-    let radiance = (reflection * reflected + (1.0 - reflection) * density * body
-        + glint * (1.0 - aeration)) / extinction;
+    let sheet = reflection * reflected + (1.0 - reflection) * mix(density * body, lit, cloud)
+        + glint * (1.0 - aeration);
+    let foam = (diffuse + direct * sunlit) * froth(1.0);
+    let radiance = mix(sheet, foam, froth_cover) / extinction;
     let fog = environment_aerial(point, input.clip.xy * view_aux.viewport_inv_viewport.zw);
     let colour = (radiance * fog.transmission + fog.scatter) * environment_storage_scale();
     let motion = velocity * fall_frame.clock.y + input.motion + vec3(0.0, input.receiving.x, 0.0);

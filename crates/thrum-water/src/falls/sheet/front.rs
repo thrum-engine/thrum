@@ -13,7 +13,11 @@ pub(super) struct Curtain {
     pub rows: Vec<Row>,
 }
 
-fn at(a: Vertex, b: Vertex, t: f32) -> Vertex {
+fn at(mut a: Vertex, b: Vertex, t: f32) -> Vertex {
+    // When cutting below the lip, interpolate air from zero at launch.
+    if b.across_fraction[3] > 0.0 && t > 0.0 {
+        a.discharge[1] = a.discharge[1].max(0.0);
+    }
     section_vertex([a, b, b], 0.5 * t)
 }
 

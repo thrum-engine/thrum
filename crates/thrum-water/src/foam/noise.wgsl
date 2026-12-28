@@ -25,3 +25,21 @@ fn foam_grain(p:vec2<f32>)->vec3<f32>{
     return vec3(mix(mix(a,b,w.x),mix(c,e,w.x),w.y),
         d.x*mix(b-a,e-c,w.y),d.y*mix(c-a,e-b,w.x));
 }
+
+// Renew a reading's pattern only at its own wrap, when its weight is
+// zero. A steady obstruction then keeps shedding different foam shapes.
+fn foam_renewal(cycle: u32, salt: f32) -> vec2<f32> {
+    let seed = f32(cycle & 255u);
+    return 2.0 * vec2(noise_hash(vec2(seed, salt)),
+        noise_hash(vec2(seed, salt + 13.0))) - 1.0;
+}
+
+fn gaussian_lower_tail(x: f32) -> f32 {
+    return 0.5 * (1.0 + sign(x) * sqrt(1.0 - exp(-0.63662 * x * x)));
+}
+// Approximate the inverse of gaussian_lower_tail for a one-sided
+// interval, clipping only the two infinite tails.
+fn film_quantile(cover:f32)->f32 {
+    let c=2.*cover-1.;
+    return sign(c)*sqrt(-1.57079633*log(max(1.e-7,1.-c*c)));
+}

@@ -68,14 +68,6 @@ fn ranked_cover(stocks: vec4<f32>, point: vec2<f32>, footprint: f32) -> f32 {
     return mix(near, filtered, smoothstep(0.16, 1.0, footprint)) * smoothstep(0.008, 0.028, cover);
 }
 
-// Renew a reading's pattern only at its own wrap, when its weight is
-// zero. A steady obstruction then keeps shedding different foam shapes.
-fn foam_renewal(cycle: u32, salt: f32) -> vec2<f32> {
-    let seed = f32(cycle & 255u);
-    return 2.0 * vec2(noise_hash(vec2(seed, salt)),
-        noise_hash(vec2(seed, salt + 13.0))) - 1.0;
-}
-
 fn fresh_share(s:vec4<f32>)->f32 {
     return s.y/max(0.0001,s.y+s.z);
 }

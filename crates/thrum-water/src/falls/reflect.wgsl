@@ -3,6 +3,13 @@ fn fall_coverage(hit: GatherHit) -> f32 {
     return textureLoad(gathered_radiance, gather_texel(hit.pixel), 0).a;
 }
 
+// The depth-writing core is over half opaque once airborne.
+// Only a continuous supported film writes a lesser opacity.
+fn supported_fall(pixel: vec2u) -> bool {
+    let cover = textureLoad(gathered_radiance, gather_texel(pixel), 0).a;
+    return cover > 0.018 && cover < 0.51;
+}
+
 fn source_matches(hit: GatherHit, body: OpticsBody) -> bool {
     return body.low.w == 0.0 || fall_coverage(hit) > 0.018;
 }

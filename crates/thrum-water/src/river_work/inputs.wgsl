@@ -32,6 +32,8 @@ fn inland_weight(_point: vec2f, _id: u32) -> f32 { return 1.; }
 fn surface_pixel(p: vec2f, id: u32) -> SurfaceRow { return SurfaceRow(); }
 fn river_column_level(p: vec2f, s: f32, row: SurfaceRow, slack: f32) -> f32 { return row.level; }
 fn river_refinement(p: vec2f, id: u32, s: f32) -> f32 { return 1.; }
+fn supported_fall(pixel: vec2u) -> bool { return false; }
+fn gather_range(p: vec2u) -> f32 { return 0.; }
 fn gather_depth(p: vec2u) -> f32 { return 0.; }
 fn river_submerged(p: vec2i) -> bool { return false; }
 fn shade_water(v: VertexOut, row: SurfaceRow, a: bool, b: bool) -> Shaded { return Shaded(); }

@@ -1111,6 +1111,7 @@ pub(super) fn new(
                 &environment,
                 &library,
                 config,
+                map_gpu.as_ref().map(MapGpu::wave_tracks),
                 interaction.as_ref(),
                 foam.as_ref(),
             )

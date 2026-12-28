@@ -1872,13 +1872,14 @@ impl SceneContribution for Water {
             .map_or(0.0, |e| e.true_sun.angular_radius_radians);
         // The displayed sheet has already swept the scene's triangles.
         // Consume its paths for this tick only when the map inputs agree.
+        let carriage = records::carriage(now, self.profile.carriage_period);
         let mut paths = None;
         if let (Some(config), Some(sheet)) = (&self.falls, &mut p.sheet) {
             paths = sheet.record(
                 &p.queue,
                 config,
                 displayed_map,
-                (now, previous),
+                (now, previous, carriage),
                 (
                     live.as_ref().map_or_else(
                         || {
@@ -2089,7 +2090,7 @@ impl SceneContribution for Water {
             self.height_rms,
             self.layer_heights,
             self.profile.deep_scatter,
-            records::carriage(now, self.profile.carriage_period),
+            carriage,
         );
         parameters.overlay[0] = self.recorded_overlay;
         // The last lane travels with every surface view, including configurations

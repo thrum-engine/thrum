@@ -167,5 +167,5 @@ fn release_growth(code: f32, flux: f32, speed: f32) -> f32 {
         * (1.0 - smoothstep(0.959, 1.0, phase));
     return SheetVertex(view.view_proj * vec4f(p, 1.0), vec4f(p, phase), vec4f(velocity, initial.w),
         vec4f(kick, alpha, cloud), vec4f(corner.x, -2.0, corner.y, phase),
-        0.0, vec3f(0.0), vec2f(width,lengthwise), direction * fall_frame.clock.y, 0.0);
+        vec3f(0.0), vec3f(0.0), vec2f(width,lengthwise), direction * fall_frame.clock.y, 0.0);
 }

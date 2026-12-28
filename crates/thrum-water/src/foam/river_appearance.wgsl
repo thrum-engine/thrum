@@ -68,20 +68,21 @@ fn river_foam_grain(point: vec2<f32>, direction: vec2<f32>, fine: vec2<f32>) -> 
     return vec4(thread,cluster_field,pores,bubbles);
 }
 
-fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool, roll: f32) -> vec4<f32> {
+fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool, roll: f32,
+        carriage: vec4f, exposure: f32) -> vec4<f32> {
     let point = hit.xz;
     let cover = clamp(stocks.y + 0.16 * stocks.z, 0.0, 1.0);
     if cover < 0.0001 { return vec4(0.0, 1.0, 0.0, 0.0); }
 
     // Phase is continuous across the chart but varies from one part of a
     // trail to another. A reading changes its seed only at zero weight.
-    var span = water.carriage.y;
-    var clock = vec2(water.carriage.x, water.carriage.z);
+    var span = carriage.y;
+    var clock = vec2(carriage.x, carriage.z);
     if track.w < 0.0 {
         // Keep the distance a lace reading covers in a sheared current
         // within the chart's bound on spatial deformation.
         span = min(span, track.z);
-        let cycles = water.carriage.w / span;
+        let cycles = carriage.w / span;
         clock = vec2(fract(cycles), floor(cycles) % 256.0);
     }
     let phase = clock.x + 2.0 * foam_noise(point * 0.23 + vec2(27.0, 45.0));
@@ -135,7 +136,7 @@ fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: ve
     // locally moving features define the gaps and the bubble cloud.
     // The projected motion past the bubbles over a shutter interval
     // removes contrast first at the scale of individual bubbles.
-    let movement = water.crest_now.group.w * length(current);
+    let movement = exposure * length(current);
     let sweep_width = movement / max(0.01, distance(hit,view.camera_xyz_time.xyz));
     let crossing = smoothstep(0.04, 0.32, sweep_width);
     let travel = (0.25 + 0.5*crossing)*movement;

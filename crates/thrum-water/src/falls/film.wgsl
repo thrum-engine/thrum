@@ -10,7 +10,7 @@ fn film_vertex(ix: u32, source: vec4f, initial: vec4f, flow: vec4f, normal: vec3
     let corner = vec2f(f32(index & 1u),f32(index >> 1u)) * 2.0 - 1.0;
     let p = source.xyz + (x * corner.x + y * corner.y) * flow.x;
     return SheetVertex(view.view_proj * vec4f(p, 1.0), vec4f(p,source.w), initial, flow,
-        vec4f(corner.x,-3.0,corner.y,0.0), 0.0, normal, vec2f(0.0), source.xyz, 1.0);
+        vec4f(corner.x,-3.0,corner.y,0.0), vec3f(0.0), normal, vec2f(0.0), source.xyz, 1.0);
 }
 
 fn film_shade(input: SheetVertex) -> FallOutput {

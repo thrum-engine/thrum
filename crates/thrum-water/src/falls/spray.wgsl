@@ -70,7 +70,7 @@ fn rock_spray(ix: u32, source: vec4f, film: vec4f, flow: vec4f, normal: vec3f, a
     let density = wet * smoothstep(0.0,0.025,rise);
     return SheetVertex(view.view_proj * vec4f(point,1.0),vec4f(point,phase),film,
         vec4f(grain,kick,density,select(select(0.0,2.0,crown),1.0,mist)),
-        vec4f(corner.x,-1.0,corner.y,phase),0.0,vec3f(0.0),vec2f(0.0),travel.offset-travel.previous,0.0);
+        vec4f(corner.x,-1.0,corner.y,phase),vec3f(0.0),vec3f(0.0),vec2f(0.0),travel.offset-travel.previous,0.0);
 }
 
 fn pool_shift(height: f32, incoming: vec3f, flight: f32) -> vec3f {
@@ -178,5 +178,5 @@ fn pool_vertex(ix: u32, origin: vec4f, incident: vec4f, site: vec4f, span: vec3f
     let opacity = wet * min(2.4,optical * pulse) * smoothstep(0.0,0.035,displacement.y);
     return SheetVertex(view.view_proj * vec4f(point,1.0), vec4f(point,phase), incident,
         vec4f(grain,kick,opacity,select(select(0.0,2.0,crown),1.0,mist)),
-        vec4f(corner.x,-0.5,corner.y,phase),0.0,vec3f(0.0),fall_foam(origin.xz),motion,0.0);
+        vec4f(corner.x,-0.5,corner.y,phase),vec3f(0.0),vec3f(0.0),fall_foam(origin.xz),motion,0.0);
 }

@@ -1,13 +1,3 @@
-fn gaussian_lower_tail(x: f32) -> f32 {
-    return 0.5 * (1.0 + sign(x) * sqrt(1.0 - exp(-0.63662 * x * x)));
-}
-// Approximate the inverse of gaussian_lower_tail for a one-sided
-// interval, clipping only the two infinite tails.
-fn film_quantile(cover:f32)->f32 {
-    let c=2.*cover-1.;
-    return sign(c)*sqrt(-1.57079633*log(max(1.e-7,1.-c*c)));
-}
-
 // A breaking wave carries patches of air in the water and film on
 // its surface. Resolve the same large eddies in both. The smaller
 // bubbles along their edges contribute only to the film's fine detail.
