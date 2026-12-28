@@ -623,7 +623,7 @@ impl ScreenReflection {
     pub(super) fn new(pipelines: Pipelines) -> Self {
         let settings = QualitySettings::new(vec![QualityKnob {
             name: "reflection loads".into(),
-            effect: "Image loads one reflected ray may spend; fewer also leave out rough surfaces, and zero all of them",
+            effect: "Image loads per reflected ray. Fewer leave out rough surfaces. Zero skips reflections and their history",
             value: MARCH_BUDGET,
             range: 0..=MARCH_BUDGET,
             invalidation: QualityInvalidation::None,
@@ -686,7 +686,9 @@ impl ScreenReflection {
             pixel: [pixel_metres(kept, written[1]), 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&target.frame, 0, bytemuck::bytes_of(&frame));
-        self.pending = Some(Sample {
+        // A ray always reads the immediately preceding picture. When none will be kept,
+        // forget the old one only on submission. A discarded frame leaves it usable.
+        self.pending = (loads > 0).then(|| Sample {
             identity: Arc::clone(&target.identity),
             drawn,
             phase,
@@ -1026,6 +1028,10 @@ impl super::SceneContext<'_> {
         let Some(target) = self.target.screen_reflection.as_ref() else {
             return Err(RenderError::GraphPassMismatch);
         };
+        // A pass without work has no timestamps on Metal. Do not open it.
+        if reflections.pending.is_none() {
+            return Ok(());
+        }
         let mut pass = compiled
             .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
             .ok_or(RenderError::GraphPassMismatch)?;

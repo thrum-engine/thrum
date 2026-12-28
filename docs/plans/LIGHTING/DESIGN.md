@@ -253,6 +253,8 @@ roughness limit and where things moved.
 
 - **It marches in the light step and reads the last frame.** Resolving after the opaque pass would use this frame's
   picture, but it needs normals and roughness stored for every pixel, and there is no such target.
+- **At zero reflection loads the renderer keeps no picture.** After a submitted gap the first frame uses the sky
+  and records a fresh picture for the next one. A frame discarded before submission leaves the last picture intact.
 - **The kept picture carries depth and motion with it**, in eight bytes a pixel (`screen_reflection/kept.wgsl`): a
   32-bit depth, and a colour with a shared exponent beside how far the surface moved. A ray waits for memory more than it
   works, so half the bytes are worth more than fewer steps. The motion rejects a mover's old image, which otherwise

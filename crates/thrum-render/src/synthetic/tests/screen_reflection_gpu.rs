@@ -171,8 +171,15 @@ impl<'a> Draw<'a> {
         }
     }
 
-    fn frame(&mut self, capture: bool) -> Vec<u8> {
-        let generation = self.gpu.capabilities.generation();
+    fn set_loads(&mut self, value: u32) {
+        self.prepared
+            .set_part_quality("reflection loads", value)
+            .unwrap()
+            .unwrap();
+        self.prepared.commit_part_qualities();
+    }
+
+    fn prepare_frame(&mut self) {
         self.prepared
             .update_frame(
                 &self.gpu.queue,
@@ -182,6 +189,11 @@ impl<'a> Draw<'a> {
                 TEST_EXPOSURE,
             )
             .unwrap();
+    }
+
+    fn frame(&mut self, capture: bool) -> Vec<u8> {
+        self.prepare_frame();
+        let generation = self.gpu.capabilities.generation();
         let mut encoder = self
             .gpu
             .device
@@ -385,7 +397,32 @@ pub(super) fn run_all() {
             "first frame has no prior kept frame and must match Off"
         );
         // Frame 2 marches against Frame 1's kept colour and depth.
-        on.frame(true)
+        let mirrored = on.frame(true);
+        let budget = on.prepared.reflection_quality()[0].value;
+
+        // Preparing a frame without a copy and abandoning it leaves the kept frame alone.
+        on.set_loads(0);
+        on.prepare_frame();
+        on.set_loads(budget);
+        assert_eq!(
+            on.frame(true),
+            mirrored,
+            "dropped frame lost the reflection"
+        );
+
+        // A submitted gap leaves no picture to march against. Never reproject the one from
+        // before the gap through the previous frame's camera.
+        on.set_loads(0);
+        assert_eq!(on.frame(true), off_smooth_bytes);
+        assert_eq!(on.frame(true), off_smooth_bytes);
+        on.set_loads(budget);
+        assert_eq!(
+            on.frame(true),
+            off_smooth_bytes,
+            "stale reflection after a gap"
+        );
+        assert_eq!(on.frame(true), mirrored, "reflection failed to resume");
+        mirrored
     };
     let view = post_scene(0.04, true, ReflectionsRequest::Screen).view;
     let off_px = pixel_at(&off_smooth_bytes, &view, floor_below_post);
