@@ -154,8 +154,8 @@ impl Launch {
             let previous = fleet.current[i];
             fleet.previous[i] = previous;
             let launch = &mut fleet.current[i];
+            launch.propulsion = helm(launch, paired, seconds);
             if tick != 0 {
-                launch.propulsion = helm(launch, paired, seconds);
                 launch.advance(dt, |station, point| {
                     let xz = [point.x, point.z];
                     let mut surface = lake
@@ -167,7 +167,11 @@ impl Launch {
                     (surface, lake.bed().height(xz))
                 });
             }
-            let contact = foam_contact(launch);
+            let contact = if tick == 0 {
+                super::initial_contact(launch, lake, &self.field)
+            } else {
+                foam_contact(launch)
+            };
             contacts[i] = Some(contact);
             if let Some(sample) = lake.sample(contact.hull.place.map(f64::from)) {
                 self.entry[i].post(&self.waves, tick, dt, contact, sample.row.current);

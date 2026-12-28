@@ -615,6 +615,8 @@ thrum-water::it	foam_gpu::foam_cadence_defers_the_step_and_integrates_the_elapse
 thrum-water::it	foam_gpu::resizing_active_foam_recovers_both_endpoint_banks	workspace
 thrum-water::it	foam_gpu::the_impact_work_survives_splitting_and_changes_of_footprint	workspace
 thrum-water::it	foam_gpu::new_fine_cells_recover_an_older_coarse_wake	workspace
+thrum-water::it	foam_gpu::underway::a_hull_carried_with_the_stream_has_no_initial_wash	workspace
+thrum-water::it	foam_gpu::underway::wash_follows_the_initial_wet_course_once	workspace
 thrum-water::it	foam_gpu::wind_transport_and_shift_keep_the_interior_patch	workspace
 thrum-water::it	gains_gpu::gale_gains_preserve_the_exposed_sea_and_limit_each_layer_into_shallows	workspace
 thrum-water::it	hollows_gpu::hollows_match_at_five_fills	workspace

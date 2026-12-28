@@ -1,6 +1,8 @@
 //! Body-following interaction waves. The GPU owns height and potential, and the
 //! renderer and body query sample the same committed endpoint buffers.
 pub(crate) mod air;
+mod course;
+pub(crate) use course::course;
 mod crossing;
 mod entry;
 mod gpu;

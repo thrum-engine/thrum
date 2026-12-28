@@ -1,4 +1,6 @@
 //! Whitewater transport and endpoint transitions on the submitted Metal field.
+mod underway;
+
 use crate::interaction_fixture;
 
 use interaction_fixture::{Fixture, current, plane_beach, terrain};

@@ -459,6 +459,13 @@ because it blinks with the crest and leaves nothing behind.
   to aerate the wake. A deeper trough keeps more of that air below the surface. The shaft jet spends its own
   slip power on air. Only the exposed part of the propeller disk makes immediate froth. Submerged air rises
   over time. Skin friction leaves a slick where passing waves can roughen a clear reflection.
+- **Coming upon a powered hull already under way.** The first contact includes its immersed shape, drag and
+  shaft thrust even though no body has stepped yet. With interaction waves, integrate the same sources
+  over at most 3.6 seconds or 28 m of straight travel. Stop at a change of water body or a dry bed.
+  Check the width of the trail against land as well. Carry and age these bubbles once, at the local current
+  with wind drift and an estimate of diffusion. Both grids receive them. A held picture, camera cut or
+  edit to the spray budget adds nothing. Subsequent turns leave this trail behind like any other.
+  A departure from rest starts clear. The estimate cannot know an earlier turn.
 - A narrow hull wake can cover a fraction of a coarse cell. In the overlap, a coarse cell carrying a slick starts
   from the area average of the last submitted fine cells, with room for their transport stencil. As the view returns,
   fine cells entering the older trail inherit its coarse stocks. The transfer reads the previous bank both ways.

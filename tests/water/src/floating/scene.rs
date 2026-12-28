@@ -704,7 +704,15 @@ fn build_scene(
             fleet.observe.as_deref_mut(),
         );
         if let Some(foam) = &foam_input {
-            foam.post_contacts(number, active.iter().map(foam_contact));
+            if number == 0 {
+                let water = map.lock().expect("water");
+                foam.post_contacts(
+                    number,
+                    active.iter().map(|b| initial_contact(b, &water, &fallback)),
+                );
+            } else {
+                foam.post_contacts(number, active.iter().map(foam_contact));
+            }
         }
         let mut requests = active
             .iter()
@@ -928,6 +936,27 @@ fn keep_camera_above_swell(
             .map_or(0.0, |wave| wave.height.max(0.0) as f32);
     camera.position[1] += rise;
     camera.target[1] += rise;
+}
+
+// At tick zero no integration step has measured the wetted hull. Take the
+// same six readings without advancing the body, controls or reaction clock.
+fn initial_contact(
+    body: &Body,
+    map: &Map,
+    field: &thrum_water_model::Field,
+) -> thrum_water::foam::Contact {
+    if body.velocity == DVec3::ZERO || body.propulsion == DVec3::ZERO {
+        return foam_contact(body);
+    }
+    let mut placed = *body;
+    placed.advance(0., |_, p| {
+        let xz = [p.x, p.z];
+        (
+            map.surface(field, xz, 0.).unwrap_or_default(),
+            map.bed().height(xz),
+        )
+    });
+    foam_contact(&placed)
 }
 
 #[expect(

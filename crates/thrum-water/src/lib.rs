@@ -2039,6 +2039,7 @@ impl SceneContribution for Water {
                 .map_or(self.profile.waves.choppiness, |sample| sample.choppiness);
             self.invalid |= foam.record(
                 &p.queue,
+                displayed_map,
                 encoder,
                 frame,
                 long,

@@ -48,8 +48,10 @@ const ENTRY_POINTS: [&str; 4] = [
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Work {
     Idle,
-    /// Estimate pre-existing stocks at a running waterfall once per timeline.
-    Prime,
+    /// Estimate pre-existing stocks once per timeline.
+    Prime {
+        underway: bool,
+    },
     Step,
     /// Re-sample the stocks into a window of another size instead of stepping.
     Resample,
@@ -104,6 +106,40 @@ struct Settings {
     hold: [f32; 4],
 }
 
+impl Settings {
+    // Impacts are released only on a live Step. The first estimate can
+    // use their travel records without enlarging the uniform on every draw.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "inputs are GPU metres and seconds"
+    )]
+    fn underway(&mut self, map: &thrum_water_model::Map) -> bool {
+        const {
+            assert!(HULL_LIMIT <= IMPACT_LIMIT);
+        }
+        let mut active = false;
+        for (hull, course) in self.hulls[..self.banks[2] as usize]
+            .iter()
+            .zip(&mut self.tracks)
+        {
+            let [_, _, work, depth] = hull.extent_rate;
+            if work <= 0. || (depth <= 0. && hull.section[0] < 0.) {
+                continue;
+            }
+            let [x, z, ..] = hull.location_axis;
+            let [vx, vz, ..] = hull.velocity;
+            if let Some(path) =
+                crate::interaction::course(map, [x, z].map(f64::from), [vx, vz].map(f64::from))
+            {
+                let [u, v] = path.current;
+                *course = [u as f32, v as f32, path.seconds as f32, path.body as f32];
+                active = true;
+            }
+        }
+        active
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Endpoint {
     tick: u64,
@@ -138,6 +174,7 @@ pub(crate) struct Foam {
     group: wgpu::BindGroup,
     pipelines: [thrum_render::runtime::ComputePipeline; 4],
     prime_plunge: Option<thrum_render::runtime::ComputePipeline>,
+    prime_wash: Option<thrum_render::runtime::ComputePipeline>,
     prepare_shore_births: Option<thrum_render::runtime::ComputePipeline>,
     emit_spray: Option<thrum_render::runtime::ComputePipeline>,
     contact: Option<thrum_render::runtime::ComputePipeline>,
@@ -246,6 +283,29 @@ impl Foam {
             Self::JET_SAMPLES
         ) + include_str!("../column/records.wgsl")
             + include_str!("parcel.wgsl")
+    }
+
+    fn append_spray(
+        source: &mut String,
+        spray: bool,
+        shore_spray: bool,
+        shore_slots: u32,
+        contact_enabled: bool,
+    ) {
+        if spray && !shore_spray {
+            source.push_str(include_str!("spray.wgsl"));
+        }
+        if contact_enabled {
+            let first = if shore_spray {
+                shore_slots
+            } else {
+                Self::SPRAY_COUNT
+            };
+            writeln!(source, "\nconst CONTACT_START:u32={first}u;").expect("write contact start");
+            source.push_str(include_str!("bow.wgsl"));
+            source.push_str(include_str!("impact_launch.wgsl"));
+            source.push_str(include_str!("contact_spray.wgsl"));
+        }
     }
 
     fn shore_source(surf: Option<&SurfGpu>, shore_spray: bool) -> String {
@@ -489,20 +549,16 @@ impl Foam {
             + wave_birth_source(waves)
             + &transport_source(flow.is_some(), plunge_births.is_some())
             + include_str!("step.wgsl");
-        if spray && !shore_spray {
-            source.push_str(include_str!("spray.wgsl"));
+        if wake {
+            source.push_str(include_str!("underway.wgsl"));
         }
-        if contact_enabled {
-            let first = if shore_spray {
-                shore_slots
-            } else {
-                Self::SPRAY_COUNT
-            };
-            writeln!(source, "\nconst CONTACT_START:u32={first}u;").expect("write contact start");
-            source.push_str(include_str!("bow.wgsl"));
-            source.push_str(include_str!("impact_launch.wgsl"));
-            source.push_str(include_str!("contact_spray.wgsl"));
-        }
+        Self::append_spray(
+            &mut source,
+            spray,
+            shore_spray,
+            shore_slots,
+            contact_enabled,
+        );
         if let Some((profile, first)) = flow {
             source.push_str(&crate::flow::constants(profile, first));
             source.push_str(include_str!("flow.wgsl"));
@@ -536,6 +592,11 @@ impl Foam {
                 .and_then(|foam| foam.prime_plunge.clone())
                 .unwrap_or_else(|| pipeline("prime_plunge"))
         });
+        let prime_wash = wake.then(|| {
+            previous
+                .and_then(|foam| foam.prime_wash.clone())
+                .unwrap_or_else(|| pipeline("prime_wash"))
+        });
         let prepare_shore_births = surf.map(|_| pipeline("prepare_shore_births"));
         let contact = contact_enabled.then(|| pipeline("emit_contact_spray"));
         let emit_spray = (spray && !shore_spray).then(|| pipeline("emit_crest_spray"));
@@ -549,6 +610,7 @@ impl Foam {
             group,
             pipelines,
             prime_plunge,
+            prime_wash,
             prepare_shore_births,
             emit_spray,
             contact,
@@ -684,6 +746,7 @@ impl Foam {
     pub(crate) fn record(
         &mut self,
         queue: &wgpu::Queue,
+        map: &thrum_water_model::Map,
         encoder: &mut wgpu::CommandEncoder,
         frame: &ContributionFrame,
         long: &[thrum_sea_model::Component],
@@ -752,7 +815,7 @@ impl Foam {
                 encoder.clear_buffer(&self.stocks, 0, None);
                 report.resets += 1;
                 if new_timeline && self.prime_plunge.is_some() {
-                    self.work = Work::Prime;
+                    self.work = Work::Prime { underway: false };
                 }
                 [
                     Endpoint {
@@ -842,11 +905,15 @@ impl Foam {
         }
         let page = self.whitewater.input.0.lock().expect("foam hull input");
         // The attached part of the bow sheet follows a presented hull
-        // even while its foam banks hold. Only Step can admit births.
+        // even while its foam banks hold. Only Step can admit new births.
         if page.0 == time.tick {
             settings.banks[2] = u32::try_from(page.1.len()).expect("bounded foam sources");
             for (out, body) in settings.hulls.iter_mut().zip(&page.1) {
                 *out = body.into();
+            }
+            if new_timeline && !time.capture && self.prime_wash.is_some() && settings.underway(map)
+            {
+                self.work = Work::Prime { underway: true };
             }
         }
         let mut active_contact = false;
@@ -914,13 +981,19 @@ impl Foam {
         let groups = self.recorded.expect("foam step recorded").side.div_ceil(8);
         pass.set_bind_group(0, &self.group, &[]);
         let [prepare, step, held, resample] = &self.pipelines;
-        if matches!(self.work, Work::Prime | Work::Resample) {
-            let pipeline = if self.work == Work::Prime {
-                self.prime_plunge.as_ref().expect("prepared plunge")
-            } else {
-                resample
-            };
-            pass.set_pipeline(pipeline);
+        if let Work::Prime { underway } = self.work {
+            if let Some(pipeline) = &self.prime_plunge {
+                pass.set_pipeline(pipeline);
+                pass.dispatch_workgroups(groups, groups, 2);
+            }
+            if underway {
+                pass.set_pipeline(self.prime_wash.as_ref().expect("prepared wash"));
+                pass.dispatch_workgroups(groups, groups, 2);
+            }
+            return;
+        }
+        if self.work == Work::Resample {
+            pass.set_pipeline(resample);
             pass.dispatch_workgroups(groups, groups, 2);
             return;
         }
