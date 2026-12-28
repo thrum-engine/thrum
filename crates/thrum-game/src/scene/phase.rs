@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::{
     Error, PhaseClock, PhaseType, Result, SceneType, Seconds,
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    runtime::{Requests, Transition, ValuePool, ValueRef},
+    runtime::{Requests, SceneValues, Transition, ValueRef},
 };
 
 use super::{Landing, Names};
@@ -89,7 +89,7 @@ pub struct SceneRequests {
     names: Arc<Names>,
     scene: usize,
     value: Option<ValueRef>,
-    values: Arc<Mutex<ValuePool>>,
+    values: Arc<Mutex<SceneValues>>,
 }
 
 // SAFETY: This adapter only lends its own scratch and acquires no column loans.

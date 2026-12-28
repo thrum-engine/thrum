@@ -933,6 +933,7 @@ fn expand_data_with(
         #implementation
         impl #implementation_generics ::thrum::Data for #name #use_generics #requirements {
             const SPATIAL: bool = #spatial #(|| <#field_types as ::thrum::Data>::SPATIAL)*;
+            const TRACKS_PLAYERS: bool = false #(|| <#field_types as ::thrum::Data>::TRACKS_PLAYERS)*;
             const SCHEMA: &'static str = #schema;
             const FORMER_SCHEMA: &'static str = #former;
             const FORMER_SCHEMA_ID: u128 = ::thrum::__derive::schema_id(

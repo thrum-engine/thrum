@@ -16,8 +16,10 @@ use crate::{
 };
 
 pub(crate) mod image;
+#[cfg(test)]
+mod resource_tests;
 
-pub(crate) trait Value: Send + Sync {
+pub(crate) trait Value: Any + Send + Sync {
     fn id(&self) -> TypeId;
     fn describe(&self) -> String;
     #[cfg(feature = "dev")]
@@ -40,13 +42,15 @@ pub(crate) trait Value: Send + Sync {
     fn any(&self) -> &dyn Any;
     fn any_mut(&mut self) -> &mut dyn Any;
     fn copy_box(&self) -> Box<dyn Value>;
+    fn copy_arc(&self) -> ValueRef;
+    fn tracks_players(&self) -> bool;
     fn read_image_value(
         &self,
         reader: &mut thrum_core::profile::StateReader<'_>,
         content: &crate::content::Catalog,
         library_set: usize,
         owner: Option<String>,
-    ) -> std::result::Result<Box<dyn Value>, thrum_core::profile::StateDecodeError>;
+    ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError>;
     fn copy_to(&self, target: &mut dyn Value);
     fn encode_value(&self, digest: &mut Digest<'_>);
     fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128));
@@ -105,6 +109,12 @@ impl<T: Data> Value for T {
     fn any_mut(&mut self) -> &mut dyn Any {
         self
     }
+    fn copy_arc(&self) -> ValueRef {
+        Arc::new(self.clone())
+    }
+    fn tracks_players(&self) -> bool {
+        T::TRACKS_PLAYERS
+    }
     fn copy_box(&self) -> Box<dyn Value> {
         Box::new(self.clone())
     }
@@ -114,7 +124,7 @@ impl<T: Data> Value for T {
         content: &crate::content::Catalog,
         library_set: usize,
         owner: Option<String>,
-    ) -> std::result::Result<Box<dyn Value>, thrum_core::profile::StateDecodeError> {
+    ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError> {
         use thrum_core::profile::StateDecodeError;
         reader.charge_allocation(size_of::<T>())?;
         let value = T::read(&mut crate::data::DataReader::checking_for(
@@ -124,7 +134,7 @@ impl<T: Data> Value for T {
             owner,
         ))
         .map_err(|_| StateDecodeError::Invalid)?;
-        Ok(Box::new(value))
+        Ok(Arc::new(value))
     }
     fn copy_to(&self, target: &mut dyn Value) {
         target
@@ -186,15 +196,15 @@ pub(crate) type DecodeValue =
 pub(crate) type ValueRef = Arc<dyn Value>;
 
 #[derive(Default)]
-pub(crate) struct ValuePool(HashMap<TypeId, SceneValues>);
+pub(crate) struct SceneValues(HashMap<TypeId, SceneRing>);
 
 #[derive(Default)]
-struct SceneValues {
+struct SceneRing {
     entries: Vec<ValueRef>,
     next: usize,
 }
 
-impl ValuePool {
+impl SceneValues {
     pub(crate) fn store<T: Data>(&mut self, value: T) -> ValueRef {
         let pool = self.0.entry(TypeId::of::<T>()).or_default();
         for _ in 0..pool.entries.len() {
@@ -216,9 +226,75 @@ impl ValuePool {
 }
 
 pub(crate) struct ResourceSlot {
-    pub(crate) value: Box<dyn Value>,
+    pub(crate) value: ValueRef,
     pub(crate) local: bool,
     active: bool,
+    // History and readers carry the value alone. Only a writer needs a pool.
+    pool: Option<Box<ValuePool>>,
+}
+
+/// Values made by this writer and lent to older snapshots. A read-only slot
+/// never queues a borrowed value. Otherwise every copy of history would hold
+/// its own copy of the retirement ring and no allocation would become free.
+#[derive(Default)]
+struct ValuePool {
+    values: std::collections::VecDeque<ValueRef>,
+    owns_current: bool,
+}
+
+impl ValuePool {
+    fn copy(&mut self, value: &dyn Value) -> ValueRef {
+        // With ordered retirement the next free entry is at the front. A
+        // reader may have held that page while newer pages were returned.
+        let Some(index) = self.values.iter().position(|v| Arc::strong_count(v) == 1) else {
+            return value.copy_arc();
+        };
+        let mut next = self.values.remove(index).expect("retired value");
+        value.copy_to(Arc::get_mut(&mut next).expect("slot owns the only reference"));
+        next
+    }
+}
+
+impl ResourceSlot {
+    fn shared(value: ValueRef, local: bool) -> Self {
+        Self {
+            value,
+            local,
+            active: true,
+            pool: None,
+        }
+    }
+
+    fn share(&mut self, source: &ValueRef) {
+        self.active = true;
+        if Arc::ptr_eq(&self.value, source) {
+            return;
+        }
+        let old = std::mem::replace(&mut self.value, Arc::clone(source));
+        if let Some(pool) = &mut self.pool
+            && std::mem::take(&mut pool.owns_current)
+        {
+            pool.values.push_back(old);
+        }
+    }
+
+    /// Take a private value, optionally overwriting it in the same copy.
+    fn edit(&mut self, replace: Option<&dyn Value>) -> &mut dyn Value {
+        if Arc::strong_count(&self.value) == 1 {
+            let value = Arc::get_mut(&mut self.value).expect("private value");
+            if let Some(source) = replace {
+                source.copy_to(value);
+            }
+            return value;
+        }
+        let pool = self.pool.get_or_insert_with(Box::default);
+        let fresh = pool.copy(replace.unwrap_or(self.value.as_ref()));
+        let old = std::mem::replace(&mut self.value, fresh);
+        if std::mem::replace(&mut pool.owns_current, true) {
+            pool.values.push_back(old);
+        }
+        Arc::get_mut(&mut self.value).expect("unpublished value")
+    }
 }
 
 #[derive(Default)]
@@ -251,12 +327,37 @@ impl Clone for Resources {
         if self.1 != source.1 {
             *self = Self::new(source.1);
         }
+        // A running scene keeps its slot order. History copies and the
+        // candidate take this linear path, even with inactive local slots.
+        if self.0.len() == source.0.len()
+            && self
+                .0
+                .iter()
+                .zip(&source.0)
+                .all(|(a, b)| a.local == b.local && a.value.id() == b.value.id())
+        {
+            for (slot, from) in self.0.iter_mut().zip(&source.0) {
+                slot.share(&from.value);
+                slot.active = from.active;
+            }
+            return;
+        }
         for slot in &mut self.0 {
             slot.active = false;
         }
-        for slot in source.active() {
-            self.install(slot.value.as_ref(), slot.local);
+        for from in source.active() {
+            if let Some(slot) = self
+                .0
+                .iter_mut()
+                .find(|slot| slot.local == from.local && slot.value.id() == from.value.id())
+            {
+                slot.share(&from.value);
+            } else {
+                self.0
+                    .push(ResourceSlot::shared(Arc::clone(&from.value), from.local));
+            }
         }
+        self.sort_slots();
     }
 }
 
@@ -271,8 +372,9 @@ impl Resources {
 
     pub(crate) fn update_players(&mut self, roster: &crate::player::Roster, new_tick: bool) {
         for slot in &mut self.0 {
-            if slot.active {
-                slot.value.update_players(crate::Players(roster), new_tick);
+            if slot.active && slot.value.tracks_players() {
+                slot.edit(None)
+                    .update_players(crate::Players(roster), new_tick);
             }
         }
     }
@@ -285,7 +387,7 @@ impl Resources {
         after: &crate::Level3d<'_>,
     ) {
         for slot in self.0.iter_mut().filter(|slot| slot.active) {
-            slot.value.level3d_changed(before, after);
+            slot.edit(None).level3d_changed(before, after);
         }
     }
 
@@ -314,31 +416,42 @@ impl Resources {
             .find_map(|slot| slot.value.any().downcast_ref())
     }
 
+    pub(crate) fn shared<T: Data>(&self) -> Option<Arc<T>> {
+        let slot = self
+            .active()
+            .find(|slot| slot.value.id() == TypeId::of::<T>())?;
+        let any: Arc<dyn Any + Send + Sync> = Arc::<dyn Value>::clone(&slot.value);
+        any.downcast().ok()
+    }
+
     pub(crate) fn get_mut<T: Data>(&mut self) -> Option<&mut T> {
         self.0
             .iter_mut()
-            .filter(|slot| slot.active)
-            .find_map(|slot| slot.value.any_mut().downcast_mut())
+            .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
+            .and_then(|slot| slot.edit(None).any_mut().downcast_mut())
     }
 
     pub(crate) fn replace<T: Data>(&mut self, value: T) {
-        if let Some(current) = self
+        if let Some(slot) = self
             .0
             .iter_mut()
-            .filter(|slot| slot.active)
-            .find_map(|slot| slot.value.any_mut().downcast_mut::<T>())
+            .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
         {
-            *current = value;
+            if let Some(place) = Arc::get_mut(&mut slot.value) {
+                *place.any_mut().downcast_mut::<T>().expect("resource slot") = value;
+            } else {
+                slot.edit(Some(&value));
+            }
         }
     }
 
-    pub(crate) fn admit_setting(&mut self, value: &dyn Value) -> Result {
+    pub(crate) fn update(&mut self, value: &dyn Value) -> Result {
         let slot = self
             .0
             .iter_mut()
             .find(|slot| slot.active && slot.value.id() == value.id())
-            .ok_or_else(|| crate::Error::invalid(value.label(), "shared setting is not active"))?;
-        value.copy_to(slot.value.as_mut());
+            .ok_or_else(|| crate::Error::invalid(value.label(), "resource is not active"))?;
+        slot.edit(Some(value));
         Ok(())
     }
 
@@ -348,20 +461,20 @@ impl Resources {
             .iter_mut()
             .find(|slot| slot.value.id() == value.id() && slot.local == local)
         {
-            value.copy_to(slot.value.as_mut());
+            slot.edit(Some(value));
             slot.active = true;
         } else {
-            self.0.push(ResourceSlot {
-                value: value.copy_box(),
-                local,
-                active: true,
-            });
-            let epoch = self.epoch();
-            self.0.sort_unstable_by_key(|slot| {
-                let value = slot.value.as_ref();
-                (epoch.name(value), epoch.schema(value), !slot.local)
-            });
+            self.0.push(ResourceSlot::shared(value.copy_arc(), local));
+            self.sort_slots();
         }
+    }
+
+    fn sort_slots(&mut self) {
+        let epoch = self.epoch();
+        self.0.sort_unstable_by_key(|slot| {
+            let value = slot.value.as_ref();
+            (epoch.name(value), epoch.schema(value), !slot.local)
+        });
     }
 
     pub(crate) fn types(&self) -> Vec<TypeId> {
@@ -390,9 +503,11 @@ impl PartialEq for Resources {
     fn eq(&self, other: &Self) -> bool {
         let mut other = other.active();
         self.active().all(|slot| {
-            other
-                .next()
-                .is_some_and(|rhs| slot.local == rhs.local && slot.value.equals(rhs.value.as_ref()))
+            other.next().is_some_and(|rhs| {
+                slot.local == rhs.local
+                    && (Arc::ptr_eq(&slot.value, &rhs.value)
+                        || slot.value.equals(rhs.value.as_ref()))
+            })
         }) && other.next().is_none()
     }
 }
@@ -919,6 +1034,16 @@ impl State {
         }
     }
 
+    pub(crate) fn shared_resource<T: Data>(&self) -> Option<Arc<T>> {
+        if let Some(scene) = &self.scene_value
+            && scene.0.id() == TypeId::of::<T>()
+        {
+            let any: Arc<dyn Any + Send + Sync> = Arc::<dyn Value>::clone(&scene.0);
+            return any.downcast().ok();
+        }
+        self.resources.shared()
+    }
+
     pub(crate) fn resource<T: Data>(&self) -> Option<&T> {
         self.scene_value
             .as_ref()
@@ -1171,7 +1296,7 @@ pub(crate) struct Candidate {
     pub(crate) staging: Arc<Mutex<crate::prefab::staging::Staging>>,
     pub(crate) staged_spawns: bool,
     pub(crate) changes: Vec<Box<dyn crate::entity::QueuedComponent>>,
-    pub(crate) values: Arc<Mutex<ValuePool>>,
+    pub(crate) values: Arc<Mutex<SceneValues>>,
     pub(crate) edit_pool: Arc<Mutex<crate::entity::EditPool>>,
     pub(crate) player_edits: Vec<crate::player::PlayerEdit>,
     pub(crate) reserved_seats: [bool; crate::player::SEAT_COUNT],

@@ -158,6 +158,11 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
         crate::dev::short_type(crate::names::type_name::<Self>()).into()
     }
 
+    /// Whether this value contains seats that follow the current roster.
+    /// The derive propagates this bit through nested fields.
+    #[doc(hidden)]
+    const TRACKS_PLAYERS: bool = false;
+
     /// Synchronize seat-indexed resource fields with the current roster.
     #[doc(hidden)]
     ///
@@ -684,6 +689,7 @@ impl<T: Data> Data for Option<T> {
     const SCHEMA: &'static str = "Option";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA_ID]);
     const SPATIAL: bool = T::SPATIAL;
+    const TRACKS_PLAYERS: bool = T::TRACKS_PLAYERS;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID]);
     const MAX_ENCODED_BYTES: usize = 1_usize.saturating_add(T::MAX_ENCODED_BYTES);
@@ -769,6 +775,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
     const SCHEMA: &'static str = "array";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SCHEMA_ID]);
     const SPATIAL: bool = T::SPATIAL;
+    const TRACKS_PLAYERS: bool = T::TRACKS_PLAYERS;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SAVED_ID]);
     const MAX_ENCODED_BYTES: usize = N.saturating_mul(T::MAX_ENCODED_BYTES);
@@ -853,6 +860,7 @@ macro_rules! tuple_data {
             const SCHEMA: &'static str = stringify!(($($ty,)+));
             const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SCHEMA_ID,)+]);
             const SPATIAL: bool = false $(|| $ty::SPATIAL)+;
+            const TRACKS_PLAYERS: bool = false $(|| $ty::TRACKS_PLAYERS)+;
             const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::FORMER_SCHEMA_ID,)+]);
             const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_ID,)+]);
 

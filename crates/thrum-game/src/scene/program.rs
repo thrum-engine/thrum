@@ -1457,7 +1457,7 @@ impl Program {
 
         if let WorldEdit::Resource(value) = edit {
             let state = &mut call.candidate.state;
-            state.resources.admit_setting(value.as_ref())?;
+            state.resources.update(value.as_ref())?;
             crate::weather::enter(state, self.rate, false);
             return Ok(());
         }
@@ -1839,7 +1839,7 @@ impl Program {
             }
         }
         for setting in &authority.inputs.settings {
-            state.resources.admit_setting(setting.as_ref())?;
+            state.resources.update(setting.as_ref())?;
         }
         #[cfg(feature = "dev")]
         if authority.inputs.time_step

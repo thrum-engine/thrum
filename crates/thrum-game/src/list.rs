@@ -280,6 +280,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
     const SCHEMA: &'static str = "thrum::List";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA_ID, N as u128]);
     const SPATIAL: bool = T::SPATIAL;
+    const TRACKS_PLAYERS: bool = T::TRACKS_PLAYERS;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, N as u128]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID, N as u128]);
     const MAX_ENCODED_BYTES: usize = 8_usize.saturating_add(T::MAX_ENCODED_BYTES.saturating_mul(N));

@@ -546,68 +546,66 @@ pub(crate) fn provide_hint(kind: TypeId) -> &'static str {
     "Register it with scene.resource(..) or Game::resource(..)."
 }
 
-fn get_resource<T: Data>(value: Option<&T>, name: &str) -> Result<T> {
-    value.cloned().ok_or_else(|| {
-        Error::refused(
-            "T0201",
-            name,
-            format!("resource {} has no value in this scene", type_name::<T>()),
-            provide_hint(TypeId::of::<T>()),
-        )
-    })
+fn missing_resource<T: Data>(name: &str) -> Error {
+    Error::refused(
+        "T0201",
+        name,
+        format!("resource {} has no value in this scene", type_name::<T>()),
+        provide_hint(TypeId::of::<T>()),
+    )
 }
 
 // SAFETY: This parameter only lends its typed resource scratch.
 #[expect(unsafe_code, reason = "trusted SDK resource adapter")]
 unsafe impl<T: Data> Param for Res<'_, T> {
-    type State = Option<T>;
+    type State = Option<std::sync::Arc<T>>;
     type Item<'t> = Res<'t, T>;
     fn describe(name: &str, list: &mut ParameterList) {
         list.resource::<T>(name, false);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        *state = Some(get_resource(resource_now(context), context.name)?);
+        *state = Some(resource_now(context).ok_or_else(|| missing_resource::<T>(context.name))?);
         Ok(())
     }
     fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Res<'t, T> {
-        Res::new(state.as_ref().expect("resource was prepared"))
+        Res::new(state.as_deref().expect("resource was prepared"))
     }
 }
 
 impl<T: Data> ReadOnly for Res<'_, T> {}
 
-// SAFETY: This parameter only lends its typed resource scratch.
+// SAFETY: The loan is tied to the typed value held by this parameter.
 #[expect(unsafe_code, reason = "trusted SDK resource adapter")]
 unsafe impl<T: Data> Param for Option<Res<'_, T>> {
-    type State = Option<T>;
+    type State = Option<std::sync::Arc<T>>;
     type Item<'t> = Option<Res<'t, T>>;
     fn describe(name: &str, list: &mut ParameterList) {
         list.optional_resource::<T>(name, false);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        *state = resource_now(context).cloned();
+        *state = resource_now(context);
         Ok(())
     }
     fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Option<Res<'t, T>> {
-        state.as_ref().map(Res::new)
+        state.as_deref().map(Res::new)
     }
 }
 
 impl<T: Data> ReadOnly for Option<Res<'_, T>> {}
 
 /// The value a rule reads, if its scene or the match it is played ahead for has one.
-fn resource_now<'a, T: Data>(context: &ReadContext<'a>) -> Option<&'a T> {
-    let value = context.candidate.state.resource::<T>();
+fn resource_now<T: Data>(context: &ReadContext<'_>) -> Option<std::sync::Arc<T>> {
+    let value = context.candidate.state.shared_resource::<T>();
     #[cfg(feature = "multiplayer")]
     let value = value.or_else(|| {
         context
             .controller_resources
-            .and_then(crate::runtime::Resources::get::<T>)
+            .and_then(crate::runtime::Resources::shared::<T>)
     });
     value
 }
 
-// SAFETY: This parameter only lends its typed resource scratch.
+// SAFETY: The loan is tied to the typed value held by this parameter.
 #[expect(unsafe_code, reason = "trusted SDK resource adapter")]
 unsafe impl<T: crate::Resource> Param for ResMut<'_, T> {
     type State = Option<T>;
@@ -616,17 +614,20 @@ unsafe impl<T: crate::Resource> Param for ResMut<'_, T> {
         list.resource::<T>(name, true);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        *state = Some(get_resource(
-            context.candidate.state.resources.get::<T>(),
-            context.name,
-        )?);
+        let value = context
+            .candidate
+            .state
+            .resources
+            .get::<T>()
+            .ok_or_else(|| missing_resource::<T>(context.name))?;
+        prepare_copy(state, Some(value));
         Ok(())
     }
     fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> ResMut<'t, T> {
         ResMut(state.as_mut().expect("resource was prepared"))
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        put_back(state.take().expect("resource was prepared"), context)
+        put_back(state.as_mut().expect("resource was prepared"), context)
     }
 }
 
@@ -639,7 +640,7 @@ unsafe impl<T: crate::Resource> Param for Option<ResMut<'_, T>> {
         list.optional_resource::<T>(name, true);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        *state = context.candidate.state.resources.get::<T>().cloned();
+        prepare_copy(state, context.candidate.state.resources.get::<T>());
         Ok(())
     }
     fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Option<ResMut<'t, T>> {
@@ -647,15 +648,24 @@ unsafe impl<T: crate::Resource> Param for Option<ResMut<'_, T>> {
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
         state
-            .take()
+            .as_mut()
             .map_or(Ok(()), |value| put_back(value, context))
     }
 }
 
-/// Keep what a rule made of a resource.
-fn put_back<T: crate::Resource>(mut value: T, context: &mut Context<'_, '_>) -> Result {
-    crate::runtime::check_value(&value)?;
-    let any: &mut dyn std::any::Any = &mut value;
+fn prepare_copy<T: Data>(place: &mut Option<T>, value: Option<&T>) {
+    if let (Some(target), Some(source)) = (place.as_mut(), value) {
+        target.clone_from(source);
+    } else {
+        *place = value.cloned();
+    }
+}
+
+/// Keep what a rule made of a resource. Its scratch remains available for
+/// the next invocation, including the storage of any lists it contains.
+fn put_back<T: crate::Resource>(value: &mut T, context: &mut Context<'_, '_>) -> Result {
+    crate::runtime::check_value(value)?;
+    let any: &mut dyn std::any::Any = value;
     let resources = &context.candidate.state.resources;
     if let Some(physics) = any.downcast_mut::<crate::Physics2d>()
         && let Some(current) = resources.get::<crate::Physics2d>()
@@ -673,8 +683,7 @@ fn put_back<T: crate::Resource>(mut value: T, context: &mut Context<'_, '_>) -> 
     {
         weather.join(current.air());
     }
-    context.candidate.state.resources.replace(value);
-    Ok(())
+    context.candidate.state.resources.update(value)
 }
 
 /// Events sent by rules that finished earlier in this tick.

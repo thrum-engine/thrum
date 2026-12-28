@@ -762,6 +762,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     const SCHEMA: &'static str = "thrum::PerPlayer";
     const SCHEMA_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SCHEMA_ID, 2]);
     const SPATIAL: bool = T::SPATIAL;
+    const TRACKS_PLAYERS: bool = true;
     const FORMER_SCHEMA_ID: u128 =
         crate::__derive::schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, 2]);
     const SAVED_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_ID, 2]);

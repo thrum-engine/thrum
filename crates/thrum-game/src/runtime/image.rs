@@ -37,13 +37,10 @@ impl Resources {
                 return Err(StateDecodeError::Invalid);
             }
             let owner = Some(format!("resource {}", slot.value.label()));
-            active.push(ResourceSlot {
-                value: slot
-                    .value
-                    .read_image_value(reader, content, library_set, owner)?,
-                local: slot.local,
-                active: true,
-            });
+            let value = slot
+                .value
+                .read_image_value(reader, content, library_set, owner)?;
+            active.push(ResourceSlot::shared(value, slot.local));
         }
         Ok(Self(active, layout.epoch()))
     }
