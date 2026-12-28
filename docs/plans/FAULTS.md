@@ -61,7 +61,8 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 ## Water
 
 - At 5.67 s in `player.brink` the fast river turns into a smooth strip just before the drop. At 2.77 s in `player.spill`
-  the current stops at the first wet cells instead of spreading into the receiving pond. Seen.
+  the current stops at the first wet cells instead of spreading into the receiving pond. From above the fall
+  at low sun, the bubbles in its pool also thin out along a straight line at the lake. Seen.
 - The puddle reflects the posts but picks up little colour from the orange float in `player.ripples` at 5.5 s or the
   yellow boots in `player.tread` at 4 s. Seen.
 - At 5.13 s in `player.ledge` a rectangular fan of runoff slides over the rock. Some thin streams break into bright
