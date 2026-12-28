@@ -165,6 +165,15 @@ An engine crate depends only on what `.config/architecture.toml` allows. A fixtu
 that owns the data, behind its API, or in a registered dev-only crate (H02, M72, M73). Diagnostics for the engine belong
 to the engine, not to a game's public library (H20).
 
+## Runtime ownership
+
+`module-direction` and `module-cycle` follow grouped imports and re-exports in the game and renderer. Values go from
+definition to run to session to presentation to host. Device contracts support the graph, resource pools, lighting,
+features and host in that order. Name all fields in state codecs and capability declarations (`exhaustive-owner`).
+A presenter or bot takes the published data it needs (`live-authority`). Keep mutable state with its owner
+(`runtime-registry`), select shader functions by typed configuration (`shader-sniff`) and give a narrow
+`#[expect]` its reason (`lint-suppression`).
+
 ## Renderer layering
 
 Rule: `layering` counts what the frame runtime and the presenter name in the scene renderer (`synthetic`), and what the

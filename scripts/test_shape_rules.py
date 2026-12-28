@@ -474,6 +474,75 @@ test_role="fixtures"
         self.write(child, "// use crate::synthetic::Draw;")
         self.assertEqual(self.found("layering", child), [])
 
+    def test_runtime_layering_follows_use_trees_and_unedited_parents(self):
+        for package, lower, higher in [
+            ("game", "definition", "host"), ("game", "run", "presentation"),
+            ("game", "session", "host"), ("game", "support", "run"),
+            ("render", "resources", "runtime_host"), ("render", "abi", "lighting"),
+            ("render", "lighting", "features"), ("render", "graph", "resources"),
+        ]:
+            with self.subTest(package=package, layer=lower):
+                root = f"crates/thrum-{package}/src"
+                parent, leaf = f"{root}/{lower}.rs", f"{root}/{lower}/adapter.rs"
+                self.write(parent, "#[cfg(all(test, unix))] mod adapter;")
+                named = f"use crate::{{{higher}::{{One as Before, Two}}, {lower}::Data}};"
+                self.write(leaf, named)
+                self.assertEqual(self.found("module-direction", leaf), [])
+                self.write(parent, "mod adapter;")
+                for path in (parent, leaf):
+                    self.assertIn(f"{leaf}:1: module-direction:", "\n".join(self.found("module-direction", path)))
+                self.write(leaf, f'/* {named} */ const L: &str = "{named}";')
+                self.assertEqual(self.found("module-direction", parent), [])
+                self.write(leaf, f'fn draw() {{ super::super::{higher}::render(); }}')
+                self.assertTrue(self.found("module-direction", leaf))
+                self.write(leaf, "use crate::support::Token;")
+
+    def test_module_cycles_are_recomputed_for_one_side_and_resolve_reexports(self):
+        root = "crates/thrum-game/src"
+        a, b = f"{root}/run/a.rs", f"{root}/run/b.rs"
+        self.write(f"{root}/lib.rs", "pub use crate::run::b::Thing; pub use host::View;")
+        self.write(f"{root}/host.rs", "pub struct View;")
+        self.write(a, "use crate::Thing;")
+        self.write(b, "pub struct Thing;")
+        self.assertEqual(self.found("module-cycle", b), [])
+        self.write(b, "use super::a; pub struct Thing;")
+        for path in (a, b):
+            self.assertTrue(self.found("module-cycle", path))
+        self.write(a, "use crate::View;")
+        self.assertEqual(self.found("module-cycle", a), [])
+        self.assertTrue(self.found("module-direction", a))
+        self.write(a, "use crate::run::b::Thing;")
+        self.assertTrue(self.found("module-cycle", a))
+
+    def test_exhaustive_state_and_device_contracts(self):
+        path = "crates/thrum-game/src/run/codec.rs"
+        self.pair("exhaustive-owner", "impl AuthorityState { fn write_image(&self) { let Self { a, .. } = self; } }",
+                  "impl AuthorityState { fn write_image(&self) { let Self { a, b } = self; use_bytes(&a[..]); } }", path)
+        self.pair("exhaustive-owner", "let RosterState { seats, .. } = roster;",
+                  "let RosterState { seats, time } = roster;", path)
+        self.pair("exhaustive-owner", "FeatureCapabilities { rain: true, ..Default::default() }",
+                  "FeatureCapabilities { rain: true, sound: false }", "crates/thrum-render/src/features.rs")
+        self.pair("exhaustive-owner", "HostApp { ..old }", "HostApp { view, game }",
+                  "crates/thrum-app/src/lib.rs")
+
+    def test_no_live_authority_in_a_presenter_or_a_bot_turn(self):
+        for module in ("presentation", "host/extract", "game/play/hosted/solids/extract", "playtest/bot"):
+            self.pair("live-authority", "fn turn(game: &'a mut crate::TestGame) {}",
+                      "fn turn(view: &PublishedWorld) {}", f"crates/thrum-game/src/{module}.rs")
+        self.pair("live-authority", "fn show(g: &TestGame) {}", "fn show(g: &Snapshot) {}",
+                  "crates/thrum-game/src/presentation/screen.rs")
+
+    def test_runtime_registries_and_shader_sniffing(self):
+        for snippet in ("thread_local! { static S: Cell<u32> = 0; }",
+                        "static S: std::sync::OnceLock<Mutex<Map>> = OnceLock::new();",
+                        "static S: LazyLock<RwLock<Index>> = LazyLock::new(make);",
+                        "static mut S: u32 = 0;"):
+            self.pair("runtime-registry", snippet, 'static S: OnceLock<&str> = OnceLock::new();',
+                      "crates/thrum-game/src/run.rs")
+        self.pair("shader-sniff", 'let lit = shader_source.contains("fn light(");',
+                  'let lit = config.light; // shader_source.contains("fn a")',
+                  "crates/thrum-render/src/synthetic.rs")
+
     def test_layering_counts_scoped_use_trees_and_paths(self):
         source = """use crate::{
     synthetic::{First, Second},

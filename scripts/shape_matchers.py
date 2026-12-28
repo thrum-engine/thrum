@@ -9,8 +9,17 @@ from pathlib import Path
 import re
 import tomllib
 
+import rust_imports
+
 
 RULES = {
+    "module-direction": (1, "runtime-ownership", "move shared values down and pass the result to the higher layer"),
+    "module-cycle": (1, "runtime-ownership", "break the import cycle at the owner of the decision"),
+    "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),
+    "live-authority": (1, "runtime-ownership", "pass a published value or BotTurn to this reader"),
+    "runtime-registry": (1, "runtime-ownership", "keep mutable state with the run, viewer or device that owns it"),
+    "shader-sniff": (1, "runtime-ownership", "select shader modules from the scene's typed configuration"),
+    "lint-suppression": (1, "runtime-ownership", "use a narrow expect with a reason"),
     "test-crate-edges": (1, "tests", "use support only in dev-dependencies and fixtures normally only in the proving ground"),
     "string-errors": (5, "errors", "return a boundary error enum implementing Display and Error"),
     "game-names": (1, "crossing-crate-boundaries", "keep game package names, crate names and control keys at the game boundary"),
@@ -318,6 +327,101 @@ def requires_test(cfg):
     return False
 
 
+def production(code):
+    """Recognize test-only files, inline modules and out-of-line children using the same cfg semantics."""
+    header = re.match(r'(?:\s*#\s*!\s*\[[^\]]*\])+', code)
+    skip = bool(header and any(requires_test(cfg) for cfg in re.findall(CFG, header[0])))
+    if "cfg" not in code:
+        return skip, [], code
+    modules = [m for m in MODULE_ATTRIBUTES.finditer(code) if any(requires_test(c) for c in re.findall(CFG, m["attrs"]))]
+    if not modules:
+        return skip, [], code
+    stripped = without_test_modules(code, (m for m in modules if m["end"] == "{"))
+    children = [m["name"] for m in modules if m["end"] == ";" and stripped[m.start():m.end()].strip()]
+    return skip, children, stripped
+
+
+def import_syntax(text):
+    skip, children, code = production(mask(text, strings=True))
+    return skip, children, list(rust_imports.imports(code))
+
+
+def architecture_sites(root, paths, only):
+    for prefix in rust_imports.ROOTS:
+        if only is not None and not any(p.startswith(prefix) and p.endswith(".rs") for p in only):
+            continue
+        files = [p for p in paths if p.startswith(prefix) and p.endswith(".rs") and not test_file(p)
+                 and not p.startswith(prefix + "bin/")]
+        yield from rust_imports.scan(root, files, prefix, import_syntax, only is not None)
+
+
+OWNER = (r"AuthorityState|ScenePhaseState|RosterState|TransformHierarchy|EnvironmentState|OfferBook|RandomStreams|"
+         r"NavAuthorityState|FeatureCapabilities|HostApp")
+RECORD = re.compile(r"\b(?P<name>" + OWNER + r"|Self)\s*(?:<[^>{}]*>)?\s*\{")
+OWNER_IMPL = re.compile(r"\bimpl\b[^{};]*\b(?:" + OWNER + r")\b[^{};]*\{")
+BRACES = re.compile(r"[{}]")
+REST = re.compile(r"(?:\{|,)\s*(?P<rest>\.\.)(?!=)")
+RUNTIME = re.compile(r"crates/thrum-(?:game|core|render|app|animation|asset-gpu|audio|nav|npc|land|sim[23]d|dynamics3d|water|clouds)/src/")
+GLOBALS = re.compile(r"\bthread_local\s*!|\bstatic\s+(?:mut\b|(?P<name>\w+)\s*:[^=;]*(?:OnceLock|LazyLock)\s*<"
+                     r"[^=;]*\b(?:Mutex|RwLock|RefCell|Cell|UnsafeCell|DashMap|Registry)\b)")
+PRESENTER = re.compile(r"(?:^|/)(?:presentation|presenters?|host/(?:extract\w*|presentation)|"
+                       r"game/play/hosted/(?:solids|drawn3d|extraction|figures)|(?:game/)?playtest/(?:bot\w*|turns?))(?=[/.])")
+GAME_REF = re.compile(r"&\s*(?:'\w+\s*)?(?:mut\s+)?(?:(?:\w+)\s*::\s*)*TestGame\b")
+CONTAINS_FN = re.compile(r'\.\s*contains\s*\(\s*(?:r#*)?"\s*fn\s+')
+SUPPRESSION = re.compile(r"#\s*!?\s*\[\s*(?:cfg_attr\s*\([^]]*?,\s*)?(?P<kind>allow|expect)\s*\(")
+
+
+def end_brace(code, start):
+    depth = 1
+    for brace in BRACES.finditer(code, start):
+        depth += 1 if brace[0] == "{" else -1
+        if not depth:
+            return brace.end()
+    return len(code)
+
+
+def owner_sites(code, path):
+    if not (re.search(OWNER, code) or "/codec" in path or "/authority" in path):
+        return
+    methods = [(m.end(), end_brace(code, m.end())) for m in OWNER_IMPL.finditer(code)]
+    for hit in RECORD.finditer(code):
+        if hit["name"] == "Self" and not ("/codec" in path or "/authority" in path
+                                          or any(a <= hit.start() < b for a, b in methods)):
+            continue
+        if re.search(r"\b(?:impl|struct|trait|for)\s*$", code[max(0, hit.start() - 70):hit.start()]):
+            continue
+        start = hit.end() - 1
+        for match in REST.finditer(code, start, end_brace(code, hit.end())):
+            # A rest pattern or struct update belongs to this record only at the top level.
+            before = code[start + 1:match.start("rest")]
+            if all(before.count(a) == before.count(b) for a, b in ("{}", "[]", "()")):
+                yield "exhaustive-owner", match.start("rest")
+
+
+def owner_rules(relative, code, comments):
+    if not RUNTIME.match(relative) or test_file(relative):
+        return
+    skip, _, code = production(code)
+    if skip:
+        return
+    yield from owner_sites(code, relative)
+    if PRESENTER.search(relative):
+        for m in GAME_REF.finditer(code):
+            yield "live-authority", m.start()
+    for hit in GLOBALS.finditer(code):
+        if relative == "crates/thrum-game/src/library.rs" and hit["name"] == "REGISTRY":
+            continue  # Declaration collection under the loader's library_set, before Game::compile.
+        yield "runtime-registry", hit.start()
+    if "contains" in code:
+        for hit in CONTAINS_FN.finditer(comments):
+            if code[hit.start()] == ".":
+                yield "shader-sniff", hit.start()
+    for hit in SUPPRESSION.finditer(code):
+        stop = code.find("]", hit.end())
+        if hit["kind"] == "allow" or not re.search(r'\breason\s*=\s*"[^"\s]', comments[hit.end():stop]):
+            yield "lint-suppression", hit.start()
+
+
 def layering_sites(root, paths):
     """Count spelled-out dependencies in the frame runtime, presenter, graph and timing.
 
@@ -416,6 +520,7 @@ def rust_sites(root, relative, text, package, manifest, registry):
     """Yield (rule, byte offset) for each source site, once per rule."""
     comments = mask(text)
     code = mask(text, strings=True)
+    yield from owner_rules(relative, code, comments)
     # Reading every signature is slow, and few files name the type at all.
     if relative.startswith(("crates/", "examples/", "tests/")) \
             and not relative.startswith("crates/thrum-cli/") and STRING_ARGUMENT.search(code):

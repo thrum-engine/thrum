@@ -7,6 +7,7 @@
 """
 import argparse
 from collections import Counter
+from functools import lru_cache
 import io
 import json
 from pathlib import Path
@@ -16,7 +17,7 @@ import sys
 import tomllib
 import device_tests
 
-from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, dependency_sites, extra_test_binaries, game_names,
+from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, architecture_sites, dependency_sites, extra_test_binaries, game_names,
                             layering_sites, limit_exempt, line_of, mask, mixed_shader_operators, package_for,
                             read, rust_sites, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches)
 
@@ -35,10 +36,7 @@ def git(root, *args):
 
 def owns_history(root):
     # A linked worktree has a .git file. An exported tree or test fixture has neither form.
-    if not (root / ".git").exists():
-        return False
-    result = git(root, "rev-parse", "--show-toplevel")
-    return result.returncode == 0 and Path(result.stdout.strip()).resolve() == root.resolve()
+    return (root / ".git").exists()
 
 
 def files_in(root):
@@ -74,6 +72,8 @@ def inventory(root, only=None, known=None):
     game_name = game_names(root, registry, manifests)
     sites = {name: [] for name in RULES}
     refusals = []
+    for rule, path, line in architecture_sites(root, paths, only):
+        sites[rule].append((path, line))
     # Whether a child is test-only depends on its parent, which may be unchanged.
     if only is None or any(p.startswith(RENDER_SOURCE) and p.endswith(".rs") for p in only):
         sites["layering"] = list(layering_sites(root, paths))
@@ -188,15 +188,12 @@ def baseline_blobs(root, revisions):
         yield revision, json.loads(data)
 
 
-def history_errors(root, baseline, sites=None):
-    if not owns_history(root):
-        return [], "shape_rules: no Git history; tree counts only"
-    # Reject shallow history rather than silently lose a rule's accepted low mark.
-    if git(root, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        return ["shape_rules: fetch full history before checking the ratchet"], ""
-    revisions = git(root, "log", "--first-parent", "--format=%H", "HEAD", "--", BASELINE)
+@lru_cache(maxsize=8)
+def historical_lows(root, revision):
+    """Reuse only immutable, full first-parent walks. Never cache the tree or the current HEAD."""
+    revisions = git(root, "log", "--first-parent", "--format=%H", revision, "--", BASELINE)
     if revisions.returncode:
-        return [], "shape_rules: no committed baseline yet; registering rules"
+        raise ValueError(f"cannot read {BASELINE} history: {revisions.stderr.strip()}")
     lows = {}
     for revision, past in baseline_blobs(root, revisions.stdout.splitlines()):
         for rule, entry in past["rules"].items():
@@ -204,6 +201,19 @@ def history_errors(root, baseline, sites=None):
             total = sum(entry["files"].values())
             if key not in lows or total <= lows[key][0]:
                 lows[key] = (total, entry["files"], revision)
+    return lows
+
+
+def history_errors(root, baseline, sites=None):
+    if not owns_history(root):
+        return [], "shape_rules: no Git history; tree counts only"
+    # Reject shallow history rather than silently lose a rule's accepted low mark.
+    current = git(root, "rev-parse", "--is-shallow-repository", "--verify", "HEAD")
+    if current.stdout.splitlines()[:1] == ["true"]:
+        return ["shape_rules: fetch full history before checking the ratchet"], ""
+    if current.returncode:
+        return [], "shape_rules: no committed baseline yet; registering rules"
+    lows = historical_lows(root, current.stdout.splitlines()[-1])
     errors = []
     for rule, entry in baseline["rules"].items():
         low = lows.get((rule, entry["version"]))
