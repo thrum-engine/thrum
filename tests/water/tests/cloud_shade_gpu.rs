@@ -27,6 +27,40 @@ fn capture(gpu: &thrum_test_support::Gpu, tau: Option<f32>, optics: bool) -> Vec
 }
 
 thrum_test_support::macos_gpu_test! {
+fn haze_at_the_horizon_covers_the_wet_part_of_one_pixel() {
+    let Some(gpu) = thrum_test_support::gpu("water horizon", Some(wgpu::Backend::Metal)) else { return };
+    let fov = 1.15_f32;
+    let [width, height] = EXTENT.map(|n| n as usize);
+    let half = (0.5 * fov).tan() / height as f32;
+    // The central ray moves from 40 km to 2 km away. The wet part
+    // of the footprint changes by less than a tenth of a pixel.
+    let readings = [0.00005_f32, 0.001].map(|slope| {
+        let pitch = half.atan() - slope.atan();
+        let view = camera([0., 2., 0.], [0., 2. + pitch.tan() * 10., 10.], fov, 1. / 16384.);
+        let mut rig = Rig::new(&gpu, &view, sun(2., 0.000_03), &[], None);
+        let spectrum = thrum_sea_model::Spectrum {
+            long: Vec::new(),
+            cascades: [160., 37., 9.].map(|span| thrum_sea_model::Cascade::new(span, &[]).expect("no resolved swell")),
+            tail_slope_variance: 0.02,
+        };
+        let profile = thrum_water::Profile {
+            optics: Some(thrum_water::Optics::default()),
+            ..Default::default()
+        };
+        attach(&mut rig, support::optics::water_with_spectrum(None, profile, spectrum));
+        let (_, pixels) = rig.scene_colour();
+        let centre = height / 2 * width + width / 2;
+        let [sky, sea, near] = [centre - width, centre, centre + width].map(|i| pixels[i][1]);
+        eprintln!("{} m central ray, green radiance {sky} / {sea} / {near}", 2. / slope);
+        assert!(near > 0. && sky > 1.5 * near);
+        (sea - near) / (sky - near)
+    });
+    assert!(readings.iter().all(|v| (0.0..0.2).contains(v)), "unfiltered haze: {readings:?}");
+    assert!((readings[0] - readings[1]).abs() < 0.05, "horizon jumped: {readings:?}");
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn cloud_factor_is_linear_in_direct_sun_and_keeps_sky_light() {
     let Some(gpu) = thrum_test_support::gpu("water cloud factor", Some(wgpu::Backend::Metal)) else { return };
     let absent = capture(&gpu, None, true);

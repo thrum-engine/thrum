@@ -600,7 +600,11 @@ reflections at the screen's edge. A cube probe at the camera puts nearby banks i
 - Where the mirror cuts through a bank, a covered texel close to the waterline still stands for solid
   ground. Letting sky into the cut left short bright lines along a distant shore. A wave facing down
   reflects the neighbouring water. Approximate the second reflection in the mean plane. Near grazing,
-  the flatter view can still supply the part of the horizon hidden behind the bank. Open sky stays open.
+  the flatter view can still supply the part of the horizon hidden behind the bank. If the water is deep at
+  the sample, a solid neighbour at the waterline can still cover the missing fraction. Locate the neighbour
+  using the projected vertical at the reflected ray. A higher skyline stays open.
+- At sea the last mesh ring extends to infinity. A grazing ray can jump tens of kilometres under a small
+  change of pitch. The haze estimate uses the angular middle of the water in that pixel.
 - The camera and the water set a plane's height. A delayed read of the scene must not, or the reflection swims.
 
 ### Under water

@@ -867,6 +867,7 @@ water-scene::it	caustic_receivers_gpu::the_provider_moves_light_only_below_the_w
 water-scene::it	channel_gpu::post_foams_downstream_and_a_float_reaches_the_sea	workspace
 water-scene::it	channel_gpu::submitted_channel_depth_follows_the_chart_and_both_joins	workspace
 water-scene::it	cloud_shade_gpu::cloud_factor_is_linear_in_direct_sun_and_keeps_sky_light	workspace
+water-scene::it	cloud_shade_gpu::haze_at_the_horizon_covers_the_wet_part_of_one_pixel	workspace
 water-scene::it	cloud_shade_gpu::the_foam_residual_at_half_sun_keeps_its_sky_term	workspace
 water-scene::it	clouds_ground_gpu::the_island_ground_keeps_its_shore_and_takes_each_accepted_lake_stage	workspace
 water-scene::it	clouds_sea_gpu::a_launch_stirs_the_mist_and_its_light	workspace
