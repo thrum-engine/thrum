@@ -1,7 +1,7 @@
 //! What a body does over what its legs do (ANIMATION mechanism 8): a clip on the upper body or on
 //! all of it, an arm held in a pose, a chest that aims, a head that looks, and a flinch.
 //!
-//! [`Body`](crate::Body) poses the walk and knows nothing of this. [`Acts`] takes that pose, or any
+//! [`Body`](crate::Body) poses the walk and knows nothing of this. [`PoseTree`] takes that pose, or any
 //! other the caller has, and lays the rest over it. A change of what plays is inertialised as a
 //! change of gait is, and everything else is eased, so nothing jumps. Like a body it advances once
 //! for each published tick and is posed between the last two.
@@ -105,11 +105,6 @@ impl Asked {
         let act = self.act.as_ref();
         act.is_some_and(|act| act.whole && act.ends != Ends::Loops) || self.under != 0
     }
-}
-
-thread_local! {
-    /// The pose of a clip on its way into another, kept for the next.
-    static SCRATCH: std::cell::RefCell<Pose> = std::cell::RefCell::default();
 }
 
 /// Which end of the tick that has just passed.
@@ -297,19 +292,24 @@ struct Change {
     since: f32,
 }
 
-/// What one body does over its walk, advanced by published ticks.
+/// One pose decision per published tick. Falling and recovery supply the whole
+/// body. Otherwise a full-body clip replaces the gait, or an upper-body clip
+/// and hand targets layer over the walk. The blend remembers both sides of
+/// ownership changes. Cloth and attachments consume the result.
 #[derive(Clone, Debug)]
-pub struct Acts {
+pub struct PoseTree {
+    scratch: Pose,
     dt: f32,
     previous: State,
     current: State,
 }
 
-impl Acts {
+impl PoseTree {
     /// For a body whose ticks are `dt` seconds apart.
     #[must_use]
     pub fn new(dt: f32) -> Self {
         Self {
+            scratch: Pose::default(),
             dt,
             previous: State::default(),
             current: State::default(),
@@ -331,6 +331,7 @@ impl Acts {
         }
         state.take(locomotion, asked, dt);
         Self {
+            scratch: Pose::default(),
             dt,
             previous: state.clone(),
             current: state,
@@ -348,6 +349,13 @@ impl Acts {
     #[must_use]
     pub fn whole(&self) -> bool {
         self.previous.whole() || self.previous.under != 0
+    }
+
+    /// A frame clip may replace the normal walk. A fall or recovery owns the
+    /// joints across both sampled ends of the tick, even on the first frame.
+    #[must_use]
+    pub fn accepts_frame_clip(&self) -> bool {
+        self.previous.under == 0 && self.current.under == 0
     }
 
     /// What lies under it in the picture of this tick, by the name it was asked for.
@@ -405,7 +413,7 @@ impl Acts {
 
     /// The difference between what was shown until now and what is shown from now on.
     fn change(
-        &self,
+        &mut self,
         locomotion: &Locomotion,
         before: &State,
         next: &State,
@@ -415,13 +423,15 @@ impl Acts {
         let [old, old_before, new, new_before] = &mut poses;
         let dt = self.dt;
         body(before.under, End::End, old);
-        before.towards(next, 1.0).lay(locomotion, dt, old);
+        before
+            .towards(next, 1.0)
+            .lay(locomotion, dt, old, &mut self.scratch);
         body(before.under, End::Start, old_before);
-        before.lay(locomotion, 0.0, old_before);
+        before.lay(locomotion, 0.0, old_before, &mut self.scratch);
         let mut from = next.clone();
         from.change = None;
         body(next.under, End::End, new);
-        from.lay(locomotion, 0.0, new);
+        from.lay(locomotion, 0.0, new, &mut self.scratch);
         // What comes next, a tick sooner and eased as far as it was then.
         from.aim = before.aim;
         from.aims = before.aims;
@@ -430,7 +440,7 @@ impl Acts {
             own.share = was.share;
         }
         body(next.under, End::Start, new_before);
-        from.lay(locomotion, -dt, new_before);
+        from.lay(locomotion, -dt, new_before, &mut self.scratch);
         let whole = before.whole() || next.whole() || before.under != next.under;
         let plays = next.playing.as_ref().or(before.playing.as_ref());
         let blend = plays.map_or(BLEND, |on| on.act.blend);
@@ -450,12 +460,18 @@ impl Acts {
 
     /// Lay what the body does over `pose`, which is what lies under it at `alpha` between the last
     /// two ticks. The pose's matrices follow.
-    pub fn pose(&self, locomotion: &Locomotion, alpha: f32, flinches: &[Flinch], pose: &mut Pose) {
+    pub fn pose(
+        &mut self,
+        locomotion: &Locomotion,
+        alpha: f32,
+        flinches: &[Flinch],
+        pose: &mut Pose,
+    ) {
         if self.rests() && flinches.is_empty() {
             return;
         }
         let shown = self.previous.towards(&self.current, alpha);
-        shown.lay(locomotion, alpha * self.dt, pose);
+        shown.lay(locomotion, alpha * self.dt, pose, &mut self.scratch);
         if !shown.whole() && shown.under == 0 {
             for flinch in flinches {
                 bend(locomotion, *flinch, pose);
@@ -524,7 +540,7 @@ impl State {
     fn take(&mut self, locomotion: &Locomotion, asked: &Asked, dt: f32) {
         self.under = asked.under;
         let over = |act: &Act| act.ends == Ends::Leaves && act.seconds >= act.clip.duration();
-        let Some(act) = &asked.act else {
+        let Some(act) = asked.act.as_ref().filter(|_| self.under == 0) else {
             self.playing = None;
             return;
         };
@@ -586,15 +602,24 @@ impl State {
     }
 
     /// Lay the state over `pose`, `later` seconds after its tick.
-    fn lay(&self, locomotion: &Locomotion, later: f32, pose: &mut Pose) {
+    fn lay(&self, locomotion: &Locomotion, later: f32, pose: &mut Pose, own: &mut Pose) {
+        if self.under == 0 {
+            self.layer(locomotion, later, pose, own);
+        }
+        if let Some(change) = &self.change {
+            change.difference.apply(change.since + later, pose);
+        }
+        pose.globals(locomotion.parents());
+    }
+
+    fn layer(&self, locomotion: &Locomotion, later: f32, pose: &mut Pose, own: &mut Pose) {
         let parents = locomotion.parents();
         let parts = locomotion.acts();
-        let mut own = SCRATCH.take();
         let mut takes = [false; 2];
         if let Some(on) = &self.playing {
             let act = &on.act;
             let looping = act.ends == Ends::Loops;
-            sample(&act.clip, act.seconds + later * act.rate, looping, &mut own);
+            sample(&act.clip, act.seconds + later * act.rate, looping, own);
             own.globals(parents);
             if act.whole {
                 pose.rotations.clone_from(&own.rotations);
@@ -638,22 +663,11 @@ impl State {
                 turn(locomotion, joint as usize, at, own, pose);
             }
         }
-        self.arms(
-            locomotion,
-            later,
-            (yaw, pitch, aims),
-            takes,
-            (&mut own, pose),
-        );
-        SCRATCH.set(own);
+        self.arms(locomotion, later, (yaw, pitch, aims), takes, (own, pose));
         let [side, up] = [0, 1].map(|way: usize| self.look[way].value);
         if side.abs() + up.abs() > 1e-4 {
             crate::look::turn(locomotion, side, up, pose);
         }
-        if let Some(change) = &self.change {
-            change.difference.apply(change.since + later, pose);
-        }
-        pose.globals(parents);
     }
 
     /// Hold the arms in their poses, along the aim as far as the body aims.

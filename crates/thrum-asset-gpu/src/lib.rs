@@ -398,6 +398,7 @@ enum FoliageCoverageReplay {
 /// What to load and how fast to upload it. [`CookedConfig::new`] fills in the defaults.
 #[derive(Clone, Debug)]
 pub struct CookedConfig {
+    cache: Arc<thrum_animation::AssetCache>,
     /// Forward path requested for the main view.
     pub draw_path: CookedDrawPath,
     /// Diagnostic switch to draw every meshlet through the mesh stages.
@@ -479,6 +480,11 @@ pub struct CookedConfig {
 pub const DEFAULT_UPLOAD_BUDGET: u64 = 8 << 20;
 
 impl CookedConfig {
+    /// Share a host's device-independent CPU publications through scene and device replacements.
+    pub fn use_cache(&mut self, cache: Arc<thrum_animation::AssetCache>) {
+        self.cache = cache;
+    }
+
     /// Draw `meshes` from `source`, with no volume and the default upload budget, poll
     /// interval and texture profiles.
     pub fn new(source: impl Into<CookedSource>, meshes: Vec<MeshPlacement>) -> Self {
@@ -509,6 +515,7 @@ impl CookedConfig {
             sheet_leases: std::collections::BTreeSet::new(),
             font_leases: std::collections::BTreeSet::new(),
             font_scale: FontScale::default(),
+            cache: Arc::default(),
             source: source.into(),
             pinned: None,
             meshes,

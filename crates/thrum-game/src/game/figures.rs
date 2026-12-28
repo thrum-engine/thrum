@@ -9,10 +9,7 @@
 //!
 //! The host is code that a game without figures does not carry: the generated asset catalog names
 //! [`host::install`] when it has a model with gaits, and everything else goes through the `Host` trait.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{TestGame, TestScreen, assets::Assets};
 use crate::{
@@ -47,12 +44,16 @@ struct Models {
     /// Each model by its identity: its name, or why it cannot walk.
     known: BTreeMap<u128, Result<String, String>>,
     /// The cloths of those that have some.
+    #[cfg(not(target_arch = "wasm32"))]
     cloths: BTreeMap<u128, Vec<String>>,
     /// The clips of those that walk, by their names and identities.
     clips: BTreeMap<u128, Vec<(String, u128)>>,
     /// The identities of those clips, and of the stances and the places on the body.
     own: BTreeMap<u128, BTreeSet<u128>>,
-    store: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    store: Option<std::path::PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cache: std::sync::Arc<thrum_animation::AssetCache>,
 }
 
 impl Models {
@@ -64,6 +65,7 @@ impl Models {
             };
             (model.id, walks)
         });
+        #[cfg(not(target_arch = "wasm32"))]
         let cloths = assets
             .models
             .iter()
@@ -83,10 +85,14 @@ impl Models {
             known: known.collect(),
             clips: clips.collect(),
             own: own.collect(),
+            #[cfg(not(target_arch = "wasm32"))]
             cloths: cloths
                 .map(|model| (model.id, model.cloths.clone()))
                 .collect(),
+            #[cfg(not(target_arch = "wasm32"))]
             store: assets.store.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cache: std::sync::Arc::clone(&assets.cache),
         }
     }
 }

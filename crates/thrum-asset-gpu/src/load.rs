@@ -12,72 +12,29 @@ use web_time::Instant;
 
 use thrum_asset::layout::VertexAttributes;
 use thrum_asset::{
-    AssetError, ContentHash, FontProduct, Head, Ktx2, Ktx2Format, ManifestEntry, MeshProduct,
-    ProductBytes, ProductKind, Profile, RemoteGeneration, SheetProduct,
+    AssetError, ContentHash, FontProduct, Head, Ktx2, Ktx2Format, MeshProduct, ProductKind,
+    Products as Source, Profile, RemoteGeneration, SheetProduct,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use thrum_asset::{AssetStore, HeadWatcher, Manifest};
+use thrum_asset::{AssetStore, HeadWatcher};
 use thrum_core::noted::{self, Work};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::CookedSource;
 use crate::mesh_upload::MeshUpload;
 use crate::skin::resident::Resident as SkinResident;
-use thrum_animation::cloth::Garment;
-use thrum_asset::animation::{Clip, ClothRig, LocomotionSet, Skeleton, Skin, SkinnedProduct};
-
-type SkinHashes = Vec<ContentHash>;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::staging::Progress;
 use crate::staging::{Bytes, Filler, Records, StagedUpload, StagingPlan, StagingRing};
 use crate::{CookedConfig, CookedStats, PlacementProducts, wgpu_format};
+use thrum_animation::{RigCatalog, RigKey};
+use thrum_asset::animation::Skin;
 
 mod model;
 mod placement;
 
 pub(crate) use model::{ResidentMaterial, ResidentModel};
 use placement::{DetailUpload, OpenedLook, OpenedPlacement};
-
-/// Product bytes from a mapped store or a fetched generation.
-#[derive(Clone, Copy)]
-enum Source<'a> {
-    #[cfg(not(target_arch = "wasm32"))]
-    Store(&'a AssetStore, &'a Manifest),
-    Remote(&'a RemoteGeneration),
-}
-
-impl<'a> Source<'a> {
-    fn portable_hash(self, name: &str) -> Option<ContentHash> {
-        match self {
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Store(_, manifest) => manifest.resolve(name, &[Profile::Portable]),
-            Self::Remote(generation) => generation.manifest().resolve(name, &[Profile::Portable]),
-        }
-        .map(|entry| entry.product)
-    }
-    fn resolve(self, name: &str, preferences: &[Profile]) -> Option<ManifestEntry<'a>> {
-        match self {
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Store(_, manifest) => manifest.resolve(name, preferences),
-            Self::Remote(generation) => generation.resolve(name, preferences),
-        }
-    }
-
-    fn map(self, hash: &ContentHash) -> Result<ProductBytes, AssetError> {
-        match self {
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Store(store, _) => store.map(hash),
-            Self::Remote(generation) => generation
-                .product(hash)
-                .ok_or(AssetError::Malformed("product not fetched")),
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn store_manifest(store: &AssetStore, head: &Head) -> Result<Manifest, String> {
-    store.load_manifest(head).map_err(|error| error.to_string())
-}
 
 impl GpuMesh {
     pub(crate) fn ray_structure(&self) -> Option<&crate::ray_mesh::RayStructure> {
@@ -168,7 +125,7 @@ pub(crate) struct ResidentSet {
 
 #[derive(Clone)]
 pub(crate) struct ResidentSkin {
-    hashes: SkinHashes,
+    hashes: RigKey,
     products: PlacementProducts,
     pub(crate) skin: Arc<SkinResident>,
     pub(crate) look: ResidentLook,
@@ -485,7 +442,7 @@ pub(crate) struct Confirmed {
     fonts: HashMap<ContentHash, Arc<GpuTexture>>,
     row_base_colours: HashMap<ContentHash, RowBaseColour>,
     meshes: HashMap<ContentHash, Arc<GpuMesh>>,
-    skins: HashMap<SkinHashes, Arc<SkinResident>>,
+    skins: HashMap<RigKey, Arc<SkinResident>>,
     textures: HashMap<ContentHash, Arc<GpuTexture>>,
     details: HashMap<ContentHash, ResidentDetail>,
 }
@@ -643,9 +600,15 @@ impl Loader {
                     restore_demand = Some(demand.clone());
                 }
                 let store = watcher.store();
-                let prepared = store_manifest(store, &head).and_then(|manifest| {
-                    self.prepare(Source::Store(store, &manifest), &head, &demand, &confirmed)
-                });
+                let prepared = self
+                    .config
+                    .cache
+                    .publication(head)
+                    .manifest(store)
+                    .map_err(|error| error.to_string())
+                    .and_then(|manifest| {
+                        self.prepare(Source::Store(store, &manifest), &head, &demand, &confirmed)
+                    });
                 match prepared {
                     Ok((set, upload, filler)) => {
                         report(&self.stats, stop, |stats| {
@@ -1286,6 +1249,7 @@ impl Loader {
             }
         }
         set.skins = self.prepare_skins(
+            &self.config.cache.publication(*head),
             source,
             &skinned,
             confirmed,
@@ -1300,6 +1264,7 @@ impl Loader {
 
     fn prepare_skins(
         &self,
+        catalog: &RigCatalog,
         source: Source<'_>,
         skinned: &[&crate::SkinnedPlacement],
         confirmed: &Confirmed,
@@ -1308,80 +1273,38 @@ impl Loader {
         plan: &mut StagingPlan,
     ) -> Result<Vec<ResidentSkin>, String> {
         let mut placements = Vec::with_capacity(skinned.len());
-        let mut skins = HashMap::<SkinHashes, Arc<SkinResident>>::new();
-        let hash = |name: &str, kind, profiles: &[Profile]| {
-            let entry = source
-                .resolve(name, profiles)
-                .ok_or_else(|| self.unavailable("cooked skin", name, profiles).to_string())?;
-            if entry.kind == kind {
-                Ok(entry.product)
-            } else {
-                Err(format!(
-                    "cooked skin {name}: expected {kind:?}, found {:?}",
-                    entry.kind
-                ))
-            }
-        };
+        let mut skins = HashMap::<RigKey, Arc<SkinResident>>::new();
         for placement in skinned {
-            let portable = &[Profile::Portable];
-            let mut hashes = Vec::with_capacity(3 + placement.extra_clips.len());
-            hashes.push(hash(&placement.skeleton, ProductKind::Skeleton, portable)?);
-            hashes.push(hash(&placement.geometry.mesh, ProductKind::Skin, portable)?);
-            hashes.push(hash(&placement.clip, ProductKind::AnimationClip, portable)?);
-            for extra in &placement.extra_clips {
-                hashes.push(hash(extra, ProductKind::AnimationClip, portable)?);
-            }
-            let clips_end = hashes.len();
             let moved = placement.locomoted.as_ref().map(|locomoted| &locomoted.set);
-            if let Some(set) = moved.or(placement.gaits.as_ref()) {
-                hashes.push(hash(set, ProductKind::LocomotionSet, portable)?);
-            }
-            let cloths = hashes.len();
-            for cloth in &placement.cloths {
-                hashes.push(hash(cloth, ProductKind::ClothRig, portable)?);
-            }
+            let clips = std::iter::once(&placement.clip).chain(&placement.extra_clips);
+            let hashes = RigKey::resolve(
+                source,
+                &placement.skeleton,
+                &placement.geometry.mesh,
+                clips.map(String::as_str),
+                moved.or(placement.gaits.as_ref()).map(String::as_str),
+                placement.cloths.iter().map(String::as_str),
+            )
+            .map_err(|error| match error {
+                AssetError::Unavailable(missing) => self
+                    .unavailable(missing.reader, &missing.name, &missing.attempts)
+                    .to_string(),
+                error => error.to_string(),
+            })?;
             let resident = if let Some(resident) =
                 skins.get(&hashes).or_else(|| confirmed.skins.get(&hashes))
             {
                 Arc::clone(resident)
             } else {
-                let product = |h: &ContentHash| source.map(h);
-                let assembled = (|| {
-                    let skeleton = Skeleton::open(product(&hashes[0])?)?;
-                    let skin = Skin::open(product(&hashes[1])?)?;
-                    let mut clips = Vec::with_capacity(clips_end - 2);
-                    for clip_hash in &hashes[2..clips_end] {
-                        clips.push(Clip::open(product(clip_hash)?)?);
-                    }
-                    let garments = hashes[cloths..].iter().map(|cloth| {
-                        let rig = ClothRig::open(product(cloth)?)?;
-                        Garment::new(rig, &skeleton, &skin).map(Arc::new)
-                    });
-                    let garments = garments.collect::<Result<Vec<_>, _>>()?;
-                    let locomotion = hashes[clips_end..cloths]
-                        .first()
-                        .map(|set| {
-                            let set = Arc::new(LocomotionSet::open(product(set)?)?);
-                            thrum_animation::Locomotion::new(set, &skeleton).map(Arc::new)
-                        })
-                        .transpose()?;
-                    SkinnedProduct::with_clips(skeleton, skin, clips)
-                        .map(|p| (p, locomotion, garments))
-                })()
-                .map_err(|error| error.to_string())?;
-                let (assembled, locomotion, garments) = assembled;
-                Arc::new(SkinResident::stage(
-                    &self.device,
-                    plan,
-                    assembled,
-                    locomotion,
-                    garments,
-                )?)
+                let rig = catalog
+                    .rig(source, &hashes)
+                    .map_err(|error| error.to_string())?;
+                Arc::new(SkinResident::stage(&self.device, plan, &rig)?)
             };
             let (products, look) = self.prepare_skin_look(
                 source,
                 &placement.geometry,
-                hashes[1],
+                hashes.skin(),
                 resident.product.skin(),
                 confirmed,
                 textures,

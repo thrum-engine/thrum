@@ -34,6 +34,8 @@ pub(super) struct Assets {
     pub(super) clips: BTreeMap<u128, Clip>,
     pub(super) tiles: BTreeMap<String, BTreeMap<String, Tile>>,
     pub(super) store: Option<PathBuf>,
+    /// CPU products survive renderer and view replacements.
+    pub(super) cache: std::sync::Arc<thrum_animation::AssetCache>,
     /// The catalog's models, in the order the renderer is given them.
     pub(super) models: Vec<CatalogModel>,
     /// The catalog's cooked sounds, by name.
@@ -616,7 +618,7 @@ impl Assets {
                 .read_head()
                 .ok()
                 .flatten()
-                .and_then(|head| store.load_manifest(&head).ok())
+                .and_then(|head| self.cache.publication(head).manifest(&store).ok())
             else {
                 return Ok(());
             };

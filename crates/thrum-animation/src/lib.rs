@@ -23,6 +23,8 @@
 
 pub mod acts;
 mod body;
+mod catalog;
+pub use catalog::{AssetCache, Rig, RigCatalog, RigKey};
 pub mod cloth;
 mod face;
 pub mod fallen;

@@ -33,30 +33,7 @@ fn cook_human_rig() -> (Arc<Skeleton>, Locomotion) {
 }
 
 pub(crate) fn cook_rig(name: &str) -> (Arc<Skeleton>, Locomotion) {
-    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let root =
-        std::env::temp_dir().join(format!("thrum-anim-native-rig-{}-{id}", std::process::id()));
-    drop(fs::remove_dir_all(&root));
-    let source = root.join("src");
-    let store_dir = root.join("store");
-    fs::create_dir_all(&source).expect("create source dir");
-    for extension in ["thanim", "thloco"] {
-        let file = format!("{name}.{extension}");
-        fs::copy(clearing(&format!("assets/{file}")), source.join(file)).expect("copy rig");
-    }
-
-    let mut cooker = Cooker::open(CookConfig {
-        source,
-        store: store_dir.clone(),
-        profiles: vec![Profile::Portable],
-        quality: Quality::Fast,
-        durability: Durability::Process,
-    })
-    .expect("open cooker");
-    let report = cooker.cook_all().expect("cook clearing rig");
-    assert!(report.failed.is_empty(), "cook failed: {:?}", report.failed);
-
-    let store = AssetStore::new(&store_dir);
+    let (root, store) = cooked_store(name);
     let head = store.read_head().expect("head").expect("published head");
     let manifest = store.load_manifest(&head).expect("manifest");
     let skel_entry = manifest
@@ -305,4 +282,69 @@ fn chair_rise_activity_ends_in_standing_idle_without_joint_jump() {
         max_transition_jump < 0.005,
         "max transition jump {max_transition_jump:.6} m >= 5 mm"
     );
+}
+
+fn cooked_store(name: &str) -> (PathBuf, AssetStore) {
+    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let root =
+        std::env::temp_dir().join(format!("thrum-anim-native-rig-{}-{id}", std::process::id()));
+    drop(fs::remove_dir_all(&root));
+    let source = root.join("src");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&source).expect("create source dir");
+    for extension in ["thanim", "thloco"] {
+        let file = format!("{name}.{extension}");
+        fs::copy(clearing(&format!("assets/{file}")), source.join(file)).expect("copy rig");
+    }
+
+    let mut cooker = Cooker::open(CookConfig {
+        source,
+        store: store_dir.clone(),
+        profiles: vec![Profile::Portable],
+        quality: Quality::Fast,
+        durability: Durability::Process,
+    })
+    .expect("open cooker");
+    let report = cooker.cook_all().expect("cook clearing rig");
+    assert!(report.failed.is_empty(), "cook failed: {:?}", report.failed);
+
+    let store = AssetStore::new(&store_dir);
+    (root, store)
+}
+
+#[test]
+fn the_same_cpu_rig_survives_upload_and_device_replacement() {
+    use thrum_animation::{AssetCache, RigKey};
+    use thrum_asset::Products;
+
+    let (root, store) = cooked_store("human");
+    let head = store.read_head().unwrap().unwrap();
+    let cache = AssetCache::default();
+    let catalog = cache.publication(head);
+    let manifest = catalog.manifest(&store).unwrap();
+    let source = Products::Store(&store, &manifest);
+    let key = RigKey::resolve(
+        source,
+        "human/skeleton",
+        "human/skin",
+        ["human/clip"].into_iter(),
+        Some("human/locomotion"),
+        std::iter::empty(),
+    )
+    .unwrap();
+    let first = catalog.rig(source, &key).unwrap();
+    assert!(first.locomotion().is_some());
+    assert_eq!(first.product().clips().len(), 1);
+    // A replacement may have lost the network or disk. Keep no second path to the bytes.
+    fs::remove_dir_all(&root).expect("remove original publication");
+    drop(catalog);
+    let restored = cache.publication(head);
+    assert!(Arc::ptr_eq(&manifest, &restored.manifest(&store).unwrap()));
+    assert!(Arc::ptr_eq(&first, &restored.rig(source, &key).unwrap()));
+    let mut recreated = head;
+    recreated.epoch ^= 1;
+    let other = cache.publication(recreated);
+    assert!(!Arc::ptr_eq(&restored, &other));
+    assert!(other.manifest(&store).is_err());
+    assert!(Arc::ptr_eq(&first, &restored.rig(source, &key).unwrap()));
 }

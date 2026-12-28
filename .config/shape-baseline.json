@@ -845,7 +845,6 @@
     "runtime-registry": {
       "version": 1,
       "files": {
-        "crates/thrum-animation/src/acts.rs": 1,
         "crates/thrum-animation/src/ground.rs": 1,
         "crates/thrum-animation/src/sample.rs": 1,
         "crates/thrum-app/src/app/frame_class.rs": 1,

@@ -195,6 +195,61 @@ fn a_walker_hit_from_behind_falls_lies_still_gets_up_and_walks_on() -> Result {
     Ok(())
 }
 
+/// A model can loop a whole-body clip while its figure takes a hit. It must not
+/// keep waving upright after its physical body has landed, or stand before the rise.
+#[test]
+fn a_playing_clip_yields_to_the_fall_and_both_ends_of_recovery() -> Result {
+    const WAVE: ModelClip = ModelClip::new("person", "Wave", 1.9);
+    let mut plain = Hall::new()?;
+    let mut waving = Hall::new()?;
+    let model = waving.game.get::<Model>(waving.hero)?;
+    waving.game.set(waving.hero, model.playing(WAVE))?;
+    for hall in [&mut plain, &mut waving] {
+        hall.game.step()?;
+        hall.game.screen().picture(true)?;
+        hall.go(Vec2::ZERO, 20, |_| false)?;
+        strike(hall)?;
+        hall.go(Vec2::ZERO, 400, Ragdoll::is_still)?;
+        hall.go(Vec2::ZERO, 45, |_| false)?;
+    }
+    let same_limbs = |plain: &mut Hall, waving: &mut Hall| {
+        for (ground, playing) in plain.places().into_iter().zip(waving.places()) {
+            assert!(
+                apart(ground, playing) < 0.001,
+                "physical pose {ground:?}, with clip {playing:?}"
+            );
+        }
+    };
+    same_limbs(&mut plain, &mut waving);
+    for hall in [&mut plain, &mut waving] {
+        hall.game.set(
+            hall.hero,
+            Trip {
+                push: None,
+                rise: true,
+            },
+        )?;
+    }
+    for _ in 0..4 {
+        for hall in [&mut plain, &mut waving] {
+            hall.go(Vec2::ZERO, 32, |_| false)?;
+        }
+        same_limbs(&mut plain, &mut waving);
+    }
+    let mut separated = 0.0_f32;
+    for _ in 0..10 {
+        for hall in [&mut plain, &mut waving] {
+            hall.go(Vec2::ZERO, 12, |_| false)?;
+        }
+        separated = separated.max(apart(plain.places()[1], waving.places()[1]));
+    }
+    assert!(
+        separated > 0.02,
+        "the loop resumes after recovery, {separated}"
+    );
+    Ok(())
+}
+
 /// Struck from the side it lies across the way it went, and stands up another way. It gathers itself
 /// on the ground, and does not swing round over it.
 #[test]

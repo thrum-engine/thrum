@@ -88,11 +88,11 @@ impl Resident {
     pub(crate) fn stage(
         device: &wgpu::Device,
         plan: &mut StagingPlan,
-        product: SkinnedProduct,
-        locomotion: Option<Arc<thrum_animation::Locomotion>>,
-        garments: Vec<Arc<Garment>>,
+        rig: &thrum_animation::Rig,
     ) -> Result<Self, &'static str> {
-        let product = Arc::new(product);
+        let product = Arc::clone(rig.product());
+        let locomotion = rig.locomotion().cloned();
+        let garments = rig.garments().to_vec();
         let vertex_count =
             u32::try_from(product.skin().vertices().len()).map_err(|_| "skin vertex count")?;
         let count =

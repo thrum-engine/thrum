@@ -1,15 +1,13 @@
 //! One screen's bodies for its figures.
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    path::Path,
     sync::{Arc, OnceLock},
 };
 
 use glam::{Mat4, Quat, Vec3};
-use thrum_animation::acts::{Acts, Asked, End, Flinch};
+use thrum_animation::acts::{Asked, End, Flinch, PoseTree};
 use thrum_animation::cloth::{Garment, Stands};
 use thrum_animation::{Body, Foothold, Label, Locomotion, MidPose, Pose, Published, Support, Tier};
-use thrum_asset::animation::Clip;
 use thrum_core::Handle;
 
 #[cfg(feature = "dev")]
@@ -87,6 +85,7 @@ pub(super) trait Host: Send {
     )]
     fn gaits(&mut self, model: u128, cooked: Cooked);
     /// Read the gaits that nobody lent from the cooked store, once. `tell` says what cannot be.
+    #[cfg(not(target_arch = "wasm32"))]
     fn read_gaits(&mut self, models: &Models, tell: bool);
     /// The model whose gaits a figure still waits for.
     #[cfg_attr(
@@ -264,7 +263,7 @@ struct Walker {
     able: Arc<Able>,
     /// What it does besides going, as its rules have it and as its body does it.
     doing: Doing,
-    acts: Acts,
+    acts: PoseTree,
     falling: Falling,
     /// The tick of the world by which a character that runs ahead of it last fell.
     #[cfg(feature = "multiplayer")]
@@ -312,6 +311,7 @@ struct People {
     /// What the renderer lent last.
     lent: BTreeMap<u128, Arc<Locomotion>>,
     /// The windowless store has been read.
+    #[cfg(not(target_arch = "wasm32"))]
     read: bool,
     tick: Option<u64>,
     clock: Option<u64>,
@@ -474,7 +474,7 @@ impl Walker {
             worn: false,
             able: Arc::clone(able),
             doing: sample.doing,
-            acts: Acts::new(dt),
+            acts: PoseTree::new(dt),
             falling: Falling::default(),
             #[cfg(feature = "multiplayer")]
             fell: None,
@@ -488,7 +488,7 @@ impl Walker {
         walker.falling.take(&sample.fell, rig, front, dt);
         let asked = walker.asked(0.0);
         if !asked.rests() {
-            walker.acts = Acts::doing(rig, &asked, dt);
+            walker.acts = PoseTree::doing(rig, &asked, dt);
         }
         walker
     }
@@ -718,7 +718,7 @@ impl Walker {
 
     /// Whether the renderer plays its model's clip, which this has not.
     fn beyond(&self) -> bool {
-        self.doing.beyond(&self.able)
+        self.acts.accepts_frame_clip() && self.doing.beyond(&self.able)
     }
 
     fn swings(&self) -> bool {
@@ -853,8 +853,8 @@ impl Walker {
         self.tier = tier;
     }
 
-    /// Pose it `alpha` of the way through its last tick, unless a frame function `plays` a clip on
-    /// it. The blows are in the world.
+    /// Pose it `alpha` of the way through its last tick. Frame clips yield to a fall or recovery.
+    /// The blows are in the world.
     fn pose(
         &mut self,
         alpha: f32,
@@ -866,7 +866,7 @@ impl Walker {
         self.reach = 0.0;
         self.worn = false;
         self.joints.clear();
-        if plays || self.beyond() {
+        if (plays && self.acts.accepts_frame_clip()) || self.beyond() {
             return;
         }
         let facing = self.heading(alpha);
@@ -1383,38 +1383,15 @@ impl Host for People {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn read_gaits(&mut self, models: &Models, tell: bool) {
         if std::mem::replace(&mut self.read, true) {
             return;
         }
-        let Some(store) = &models.store else {
+        let Some(path) = &models.store else {
             return;
         };
-        for (id, name) in &models.known {
-            let Ok(name) = name else {
-                continue;
-            };
-            if self.gaits.contains_key(id) {
-                continue;
-            }
-            let cloths = models.cloths.get(id).map_or(&[][..], Vec::as_slice);
-            let clips = models.clips.get(id).map_or(&[][..], Vec::as_slice);
-            match open(store, name, cloths, clips) {
-                Ok((gaits, garments, own)) => {
-                    let able = Arc::new(Able::new(*id, &gaits, clips, &own));
-                    let cooked = Cooked {
-                        gaits,
-                        garments,
-                        able,
-                    };
-                    self.gaits.insert(*id, cooked);
-                }
-                Err(_) if !tell => {}
-                Err(why) => crate::notice::say(&format!(
-                    "Figure: the gaits of model {name:?} cannot be read from the cooked store: {why}. Run thrum check."
-                )),
-            }
-        }
+        self.read_batch(models, tell, || Batch::read(path, &models.cache));
     }
 
     fn drawn(&self, entity: Entity) -> Option<Drawn<'_>> {
@@ -1570,56 +1547,104 @@ impl Person {
     }
 }
 
-/// What a store has of a model: its gaits, its cloths and its clips.
-type Read = (Arc<Locomotion>, Vec<Arc<Garment>>, Vec<Arc<Clip>>);
-
-/// A browser's test has no disk to read gaits from.
-#[cfg(target_arch = "wasm32")]
-fn open(_: &Path, _: &str, _: &[String], _: &[(String, u128)]) -> Result<Read, String> {
-    Err("a browser has no store on disk".to_owned())
-}
-
-/// Read a model's gaits, cloths and clips, and the skeleton they are for, from a cooked store.
 #[cfg(not(target_arch = "wasm32"))]
-fn open(
-    store: &Path,
-    name: &str,
-    cloths: &[String],
-    clips: &[(String, u128)],
-) -> Result<Read, String> {
-    use thrum_asset::{
-        AssetStore, Profile,
-        animation::{ClothRig, LocomotionSet, Skeleton, Skin},
-    };
-    let store = AssetStore::new(store);
-    let words = |error: thrum_asset::AssetError| error.to_string();
-    let head = store.read_head().map_err(words)?;
-    let head = head.ok_or("nothing is cooked")?;
-    let manifest = store.load_manifest(&head).map_err(words)?;
-    let product = |part: &str| {
-        let part = format!("{name}#{part}");
-        let entry = manifest.resolve(&part, &[Profile::Portable]);
-        let entry = entry.ok_or_else(|| format!("{part} is not in it"))?;
-        store.map(&entry.product).map_err(words)
-    };
-    let skeleton = Skeleton::open(product("skeleton")?).map_err(words)?;
-    let set = LocomotionSet::open(product("figure")?).map_err(words)?;
-    let gaits = Locomotion::new(Arc::new(set), &skeleton).map_err(words)?;
-    let mut garments = Vec::new();
-    if !cloths.is_empty() {
-        let skin = Skin::open(product("skin")?).map_err(words)?;
-        for cloth in cloths {
-            let rig = ClothRig::open(product(&format!("cloth.{cloth}"))?).map_err(words)?;
-            let garment = Garment::new(rig, &skeleton, &skin).map_err(words)?;
-            garments.push(Arc::new(garment));
+impl People {
+    fn read_batch(
+        &mut self,
+        models: &Models,
+        tell: bool,
+        load: impl FnOnce() -> Result<Batch, String>,
+    ) {
+        let batch = std::cell::LazyCell::new(load);
+        for (id, name) in &models.known {
+            let Ok(name) = name else {
+                continue;
+            };
+            if self.gaits.contains_key(id) {
+                continue;
+            }
+            let cloths = models.cloths.get(id).map_or(&[][..], Vec::as_slice);
+            let clips = models.clips.get(id).map_or(&[][..], Vec::as_slice);
+            let found = batch
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|batch| batch.walking(name, cloths, clips));
+            match found {
+                Ok((rig, gaits)) => {
+                    let able = Arc::new(Able::new(*id, &gaits, clips, rig.product().clips()));
+                    let cooked = Cooked {
+                        gaits,
+                        garments: rig.garments().to_vec(),
+                        able,
+                    };
+                    self.gaits.insert(*id, cooked);
+                }
+                Err(_) if !tell => {}
+                Err(why) => crate::notice::say(&format!(
+                    "Figure: the gaits of model {name:?} cannot be read from the cooked store: {why}. Run thrum check."
+                )),
+            }
         }
     }
-    let clip = |(clip, _): &(String, u128)| {
-        let clip = Clip::open(product(&format!("clip.{clip}"))?).map_err(words)?;
-        Ok(Arc::new(clip))
-    };
-    let clips = clips.iter().map(clip).collect::<Result<_, String>>()?;
-    Ok((Arc::new(gaits), garments, clips))
+}
+
+/// Keep the HEAD selected by the first outstanding request for the entire batch.
+/// No request means no disk access. The browser receives the same rigs via the remote feed.
+#[cfg(not(target_arch = "wasm32"))]
+struct Batch {
+    store: thrum_asset::AssetStore,
+    manifest: Arc<thrum_asset::Manifest>,
+    catalog: Arc<thrum_animation::RigCatalog>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Batch {
+    fn read(path: &std::path::Path, cache: &thrum_animation::AssetCache) -> Result<Self, String> {
+        let store = thrum_asset::AssetStore::new(path);
+        let head = store
+            .read_head()
+            .map_err(|why| why.to_string())?
+            .ok_or("nothing is cooked")?;
+        let catalog = cache.publication(head);
+        let manifest = catalog.manifest(&store).map_err(|why| why.to_string())?;
+        Ok(Self {
+            store,
+            manifest,
+            catalog,
+        })
+    }
+
+    fn walking(
+        &self,
+        name: &str,
+        cloths: &[String],
+        clips: &[(String, u128)],
+    ) -> Result<(Arc<thrum_animation::Rig>, Arc<Locomotion>), String> {
+        let source = thrum_asset::Products::Store(&self.store, &self.manifest);
+        let clips: Vec<_> = clips
+            .iter()
+            .map(|(clip, _)| format!("{name}#clip.{clip}"))
+            .collect();
+        let cloths: Vec<_> = cloths
+            .iter()
+            .map(|cloth| format!("{name}#cloth.{cloth}"))
+            .collect();
+        let key = thrum_animation::RigKey::resolve(
+            source,
+            &format!("{name}#skeleton"),
+            &format!("{name}#skin"),
+            clips.iter().map(String::as_str),
+            Some(&format!("{name}#figure")),
+            cloths.iter().map(String::as_str),
+        )
+        .map_err(|why| why.to_string())?;
+        let rig = self
+            .catalog
+            .rig(source, &key)
+            .map_err(|why| why.to_string())?;
+        let gaits = rig.locomotion().cloned().ok_or("the rig has no gaits")?;
+        Ok((rig, gaits))
+    }
 }
 
 impl TestGame {
@@ -1696,6 +1721,7 @@ impl TestGame {
         };
         // The renderer lends its gaits from its second picture on. Until then, and in a test, they
         // come from the store.
+        #[cfg(not(target_arch = "wasm32"))]
         host.read_gaits(&self.screen.figures.models, !self.hosted);
         let mut turning = std::mem::take(&mut self.screen.looks.get_mut().turning);
         let seen = self.screen.view3d.zip(viewport.map(|[_, height]| height));
@@ -1716,5 +1742,29 @@ impl TestGame {
     fn standing_on<'a>(&'a self, page: &'a thrum_core::sim::PublicationPage) -> Standing<'a> {
         self.screen
             .standing(&self.authority.state, &self.runtime, Source::Page(page))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn one_manifest_for_a_hundred_models_even_when_the_store_is_unavailable() {
+        let mut models = Models::default();
+        let mut reads = 0;
+        let mut load = || {
+            reads += 1;
+            Err("missing publication".to_owned())
+        };
+        let mut people = People::default();
+        people.read_batch(&models, false, || {
+            panic!("an empty scene has no store work")
+        });
+        for id in 0..100 {
+            models.known.insert(id, Ok(format!("probe{id}")));
+        }
+        people.read_batch(&models, false, &mut load);
+        assert_eq!(reads, 1);
     }
 }
