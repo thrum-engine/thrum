@@ -1,14 +1,35 @@
 //! Which shaders have no loop that could run for ever.
 //!
 //! A loop without an end is undefined in Metal, which may then drop the code round it, so every loop
-//! gets a count of its own that ends it after 2^64 turns. That count costs a street a sixteenth of
-//! its picture. A loop that counts to a bound ends by itself, and needs none. What counts here is a
-//! `for` that steps a whole number of its own towards a bound, and a search of a ray query.
+//! gets a count of its own that ends it after 2^64 turns. A loop that counts to a bound ends by
+//! itself and can go without it. What counts here is a `for` that steps a whole number of its own
+//! towards a bound, and a search of a ray query.
 
 use wgpu::naga::{
     BinaryOperator, Block, Expression, Function, Handle, Literal, LocalVariable, Module, Range,
     RayQueryFunction, Statement,
 };
+
+/// Keep Metal's counts in the Mac light step that reads both probes and Sun maps.
+/// With this many nested searches the checked shader is faster on the M2 Pro.
+/// A change in the composition still has to prove termination to drop a single check.
+pub(crate) fn keep_counts(module: &Module) -> bool {
+    if cfg!(target_os = "macos") {
+        let mut probes = false;
+        let mut mapped_sun = false;
+        for (_, function) in module.functions.iter() {
+            match function.name.as_deref() {
+                Some("probe_irradiance") => probes = true,
+                Some("mapped_sun_visibility") => mapped_sun = true,
+                _ => {}
+            }
+        }
+        if probes && mapped_sun {
+            return true;
+        }
+    }
+    !all_end(module)
+}
 
 /// Whether every loop of the shader ends by itself.
 pub(crate) fn all_end(module: &Module) -> bool {

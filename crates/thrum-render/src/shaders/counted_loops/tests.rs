@@ -1,6 +1,18 @@
 use wgpu::naga::front::wgsl;
 
-use super::all_end;
+use super::{all_end, keep_counts};
+
+#[test]
+fn the_mac_keeps_counts_for_probes_with_sun_maps() {
+    let keeps = |source| keep_counts(&wgsl::parse_str(source).expect(source));
+    assert!(!keeps("fn probe_irradiance() {}"));
+    assert!(!keeps("fn mapped_sun_visibility() {}"));
+    assert_eq!(
+        keeps("fn mapped_sun_visibility() {} fn probe_irradiance() {}"),
+        cfg!(target_os = "macos")
+    );
+    assert!(keeps("fn other() { loop { break; } }"));
+}
 
 fn ends(body: &str) -> bool {
     let source = format!(

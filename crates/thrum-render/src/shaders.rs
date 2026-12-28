@@ -1113,7 +1113,7 @@ impl crate::runtime::DeviceSite {
             return wgpu::Device::create_shader_module(self, desc);
         };
         let mut checks = wgpu::ShaderRuntimeChecks::checked();
-        checks.force_loop_bounding = !counted_loops::all_end(&module);
+        checks.force_loop_bounding = counted_loops::keep_counts(&module);
         let barycentrics = self
             .features()
             .contains(wgpu::Features::SHADER_BARYCENTRICS);

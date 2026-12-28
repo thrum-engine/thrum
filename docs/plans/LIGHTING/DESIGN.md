@@ -134,6 +134,11 @@ probes, with the 2021 paper's probe relocation and scrolling grids.
   middle of a quad lies past it. The Sun's shadow is filtered by the same four. A call that shares may stand behind no
   branch that a single pixel decides, so such a branch asks `quad_any` first. A browser can't prove that and is told not
   to try (`for_browser` in `shaders.rs`).
+- **The Mac keeps Metal's loop counts in the light step with both probes and Sun maps**
+  (`shaders/counted_loops.rs`). The loops end by themselves, but removing the counts made this combination slower.
+  At 2316 × 1497 on an M2 Pro, with the governor's last settings, keeping them saved 1.04 ms in the room and
+  0.95 ms in the yard. All eight parts of each walk gained. Other shaders can still omit the counts after a
+  check of every loop.
 - **Every pixel follows its own ray to what it mirrors**, also where the surface blurs it. One ray for a quad took up to
   0.4 ms more at 2304 × 1490, not less. It met what lies close by from one of the four pixels and missed it from the next,
   so brushed metal pulsed as the ray went from pixel to pixel, and what a floor reflects ended in steps.

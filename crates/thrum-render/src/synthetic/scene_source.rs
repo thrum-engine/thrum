@@ -1365,6 +1365,10 @@ mod ambient_occlusion_selection {
                     crate::shaders::counted_loops::all_end(&module),
                     "a loop of the light step has to be counted: occlusion={occlusion:?} laid={laid}"
                 );
+                assert_eq!(
+                    crate::shaders::counted_loops::keep_counts(&module),
+                    cfg!(target_os = "macos")
+                );
                 wgpu::naga::valid::Validator::new(
                     wgpu::naga::valid::ValidationFlags::all(),
                     wgpu::naga::valid::Capabilities::all(),
