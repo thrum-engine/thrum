@@ -36,6 +36,13 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
         },
     ),
     (
+        "test_web_closure.py",
+        Inputs {
+            paths: &["crates/thrum-engine/engine.rs", "crates/thrum-game/Cargo.toml"],
+            packages: &[],
+        },
+    ),
+    (
         "test_shape_rules.py",
         Inputs {
             paths: &[".agents/skills/thrum-engineering/references/patterns.md"],
