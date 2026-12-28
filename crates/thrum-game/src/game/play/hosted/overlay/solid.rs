@@ -117,6 +117,10 @@ fn raised(at: Place, height: f32) -> Vec3 {
 
 /// A box with round corners that is painted over a picture, in its pixels.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(feature = "ui"),
+    expect(dead_code, reason = "the UI alone paints this measured stroke")
+)]
 pub(in crate::game::play::hosted) struct Stroke {
     pub(in crate::game::play::hosted) middle: [f32; 2],
     pub(in crate::game::play::hosted) size: [f32; 2],

@@ -254,11 +254,13 @@ impl ScreenReads {
     }
 
     /// Whether a local action read this key.
+    #[cfg(feature = "ui")]
     pub(crate) fn key(&self, name: &str) -> bool {
         Key::named(name).is_some_and(|key| self.keys.get() & 1 << key as usize != 0)
     }
 
     /// Whether a local action read one of these pad buttons, a bit for each.
+    #[cfg(feature = "ui")]
     pub(crate) fn buttons(&self, pressed: u16) -> bool {
         self.buttons.get() & pressed != 0
     }

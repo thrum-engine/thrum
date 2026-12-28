@@ -295,7 +295,8 @@ impl Hosted {
     ) -> crate::Result<Self> {
         game.hosted = true;
         game.authority.events.clear();
-        game.screen.figures.know(&assets);
+        let art = game.art;
+        game.screen.figures.know(&assets, &art);
         if !assets.effects.is_empty() {
             game.install_effects(assets.effects.clone());
         }

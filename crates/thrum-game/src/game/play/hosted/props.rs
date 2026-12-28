@@ -3,7 +3,7 @@
 //!
 //! The list is written once for each picture, after its frame functions. Only a game whose
 //! catalog has models names the code that draws it: the catalog's own source installs it.
-use std::{cell::RefCell, collections::BTreeSet, sync::OnceLock};
+use std::{cell::RefCell, collections::BTreeSet};
 
 use glam::{Mat3, Mat4, Vec3};
 use thrum_asset_gpu::{
@@ -40,13 +40,10 @@ pub(super) const fn piece_of(key: u64) -> Option<u64> {
 /// How much brighter than white a surface with a glow of one is.
 pub(super) const GLOW: f32 = 2.5;
 
-type Draw = fn(Vec<InstancedModel>) -> ModelInstances;
-static DRAW: OnceLock<Draw> = OnceLock::new();
-
-/// Have this program draw models. The generated catalog calls it when it has one.
-pub(crate) fn install() {
-    let _first = DRAW.set(ModelInstances::new);
-}
+/// The generated catalog links the device implementation for a model.
+#[derive(Clone, Copy)]
+pub(in crate::game) struct Make(fn(Vec<InstancedModel>) -> ModelInstances);
+pub(in crate::game) static LINK: Make = Make(ModelInstances::new);
 
 /// The copies of one picture and the joints of those that walk, kept from picture to picture.
 type Lists = (Vec<ModelInstance>, Vec<[[f32; 4]; 4]>);
@@ -61,8 +58,11 @@ pub(in crate::game::play) struct Props {
 
 impl Props {
     /// Prepare a list of the catalog's models, or `None` for a catalog without any.
-    pub(in crate::game::play) fn new(models: &[CatalogModel]) -> Option<Self> {
-        let draw = DRAW.get().filter(|_| !models.is_empty())?;
+    pub(in crate::game::play) fn new(
+        models: &[CatalogModel],
+        factory: Option<Make>,
+    ) -> Option<Self> {
+        let Make(draw) = factory.filter(|_| !models.is_empty())?;
         let models = models
             .iter()
             .map(|model| InstancedModel {

@@ -13,7 +13,10 @@ use thrum_core::{
 use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     Scene, SceneType, Seconds, Spawn,
-    frame::events::{EventRing, Keep},
+    frame::{
+        ScreenState,
+        events::{EventRing, Keep},
+    },
     names::type_name,
     player::{FIRST_SEATS, Roster, RosterChange, SEAT_COUNT, TickInputs},
     prefab::{Authored, Catalog, Fields},
@@ -136,6 +139,24 @@ macro_rules! harness_example {
     };
 }
 
+/// Only declarations can reach the constructors. In particular a replacement
+/// library cannot change an already compiled game's drawing or movement.
+#[derive(Clone, Copy, Default)]
+struct Art {
+    figures: Option<figures::host::Make>,
+    cloths: Option<figures::cloths::Make>,
+    #[cfg(all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    models: Option<play::hosted::props::Make>,
+    #[cfg(all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    drawn: Option<HostDrawn3d>,
+}
+
 struct Description {
     name: String,
     scenes: Vec<Result<(SceneNames, Definition)>>,
@@ -201,7 +222,7 @@ pub fn link_models() {
         feature = "play",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    play::hosted::props::install();
+    crate::library::register_art(&play::hosted::props::LINK);
 }
 
 /// Keep the walking of figures in this program. `__figures!` calls it at startup.
@@ -210,7 +231,7 @@ pub fn link_models() {
 /// thrum::__derive::link_figures();
 /// ```
 pub fn link_figures() {
-    figures::host::install();
+    crate::library::register_art(&figures::host::LINK);
 }
 
 /// Keep the swinging of cloths in this program. `__cloths!` calls it at startup.
@@ -219,7 +240,7 @@ pub fn link_figures() {
 /// thrum::__derive::link_cloths();
 /// ```
 pub fn link_cloths() {
-    figures::cloths::install();
+    crate::library::register_art(&figures::cloths::LINK);
 }
 
 /// A rules-module declaration or function supplying part of a game description.
@@ -725,9 +746,7 @@ impl Game {
         // The SDK registers the mix for every game with sound, and particle amount for games with effects.
         let mut local_settings = local_settings;
         let mix = crate::settings::Local::of::<crate::Mix>(For::Player);
-        if frames
-            .iter()
-            .any(|frames| crate::frame::ScreenState::makes_sound(frames))
+        if frames.iter().any(|frames| ScreenState::makes_sound(frames))
             && !local_settings.iter().any(|local| local.kind == mix.kind)
         {
             local_settings.push(mix);
@@ -961,7 +980,26 @@ impl Game {
         if installed_image {
             sampler.resume(&authority.state.input);
         }
+        let linked = crate::library::constructors(library_set);
+        let art = Art {
+            figures: linked.get(),
+            cloths: linked.get(),
+            #[cfg(all(
+                feature = "play",
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            models: linked.get(),
+            #[cfg(all(
+                feature = "play",
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            drawn: frames
+                .iter()
+                .find_map(|callbacks| ScreenState::draws3d(callbacks))
+                .map(|declaration| declaration.host),
+        };
         let mut game = TestGame {
+            art,
             #[cfg(any(feature = "ui", feature = "multiplayer"))]
             name,
             restart_warning: if installed_image {
@@ -1052,7 +1090,7 @@ impl Game {
             pads_made: 0,
             frames_events: events,
             hosted: false,
-            screen: crate::frame::ScreenState::default(),
+            screen: ScreenState::default(),
             local_settings,
             shared_settings,
             settings_storage: crate::settings::Storage::default(),
@@ -1088,7 +1126,7 @@ impl Game {
             #[cfg(feature = "dev")]
             dev_key,
         };
-        game.screen.figures.know(&assets);
+        game.screen.figures.know(&assets, &game.art);
         game.screen.seats.seating = seating::Seating::new(local_players);
         #[cfg(feature = "multiplayer")]
         {
@@ -1482,6 +1520,7 @@ impl TestSetup {
     )
 )]
 pub struct TestGame {
+    art: Art,
     /// What a loading screen and a match's messages call the game.
     #[cfg(any(feature = "ui", feature = "multiplayer"))]
     name: String,
@@ -1571,7 +1610,7 @@ pub struct TestGame {
     pads_made: u64,
     frames_events: Option<EventRing>,
     hosted: bool,
-    screen: crate::frame::ScreenState,
+    screen: ScreenState,
     local_settings: Vec<crate::settings::Local>,
     shared_settings: Vec<crate::settings::Shared>,
     settings_storage: crate::settings::Storage,

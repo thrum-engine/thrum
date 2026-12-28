@@ -8,7 +8,7 @@
 //! The rows of the picture and a test's readings then share that one pose.
 //!
 //! The host is code that a game without figures does not carry: the generated asset catalog names
-//! [`host::install`] when it has a model with gaits, and everything else goes through the `Host` trait.
+//! [`host::LINK`] when it has a model with gaits, and everything else goes through the `Host` trait.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{TestGame, TestScreen, assets::Assets};
@@ -41,6 +41,8 @@ pub(crate) struct Figures {
 /// What the asset catalog says of its models as figures.
 #[derive(Default)]
 struct Models {
+    host: Option<host::Make>,
+    tailor: Option<cloths::Make>,
     /// Each model by its identity: its name, or why it cannot walk.
     known: BTreeMap<u128, Result<String, String>>,
     /// The cloths of those that have some.
@@ -57,7 +59,7 @@ struct Models {
 }
 
 impl Models {
-    fn new(assets: &Assets) -> Self {
+    fn new(assets: &Assets, art: &super::Art) -> Self {
         let known = assets.models.iter().map(|model| {
             let walks = match &model.no_figure {
                 None => Ok(model.name.clone()),
@@ -82,6 +84,8 @@ impl Models {
             (model.id, all.map(|own| own.id).collect())
         });
         Self {
+            host: art.figures,
+            tailor: art.cloths,
             known: known.collect(),
             clips: clips.collect(),
             own: own.collect(),
@@ -98,9 +102,15 @@ impl Models {
 }
 
 impl Figures {
+    fn ensure_host(&mut self) {
+        if self.host.is_none() {
+            self.host = self.models.host.map(|make| (make.0)());
+        }
+    }
+
     /// Take the models of a game's catalog.
-    pub(super) fn know(&mut self, assets: &Assets) {
-        self.models = Models::new(assets);
+    pub(super) fn know(&mut self, assets: &Assets, art: &super::Art) {
+        self.models = Models::new(assets, art);
     }
 
     #[cfg(feature = "multiplayer")]
@@ -133,13 +143,12 @@ impl Figures {
         garments: Vec<std::sync::Arc<thrum_animation::cloth::Garment>>,
         clips: &[std::sync::Arc<thrum_asset::animation::Clip>],
     ) {
-        if self.host.is_none() {
-            self.host = host::make();
-        }
+        self.ensure_host();
         if let Some(host) = &mut self.host {
             let names = self.models.clips.get(&model).map_or(&[][..], Vec::as_slice);
             let able = acting::Able::new(model, &gaits, names, clips);
             let cooked = host::Cooked {
+                tailor: self.models.tailor,
                 gaits,
                 garments,
                 able: std::sync::Arc::new(able),
@@ -432,5 +441,34 @@ impl TestScreen<'_> {
     /// ```
     pub fn cloth(&mut self, entity: Entity, part: crate::ClothPart) -> Option<ClothLook> {
         self.0.screen.figures.host.as_mut()?.cloth(entity, part)
+    }
+}
+
+#[cfg(test)]
+mod registration {
+    use crate::{__derive::link_figures, __library_load_scope, Game, Scene, TestGame};
+
+    fn shows_figures(game: &mut TestGame) -> bool {
+        game.screen.figures.ensure_host();
+        game.screen.figures.host.is_some()
+    }
+
+    #[test]
+    fn a_rejected_library_cannot_enable_figures_in_a_neighbour() {
+        let open = || {
+            Game::new("Instruments")
+                .scene(|_: &mut Scene| {})
+                .test()
+                .expect("game")
+        };
+        let mut playing = __library_load_scope(open);
+        let mut changed = __library_load_scope(|| {
+            link_figures();
+            open()
+        });
+        assert!(shows_figures(&mut changed));
+        drop(changed);
+        assert!(!shows_figures(&mut playing));
+        assert!(!shows_figures(&mut __library_load_scope(open)));
     }
 }

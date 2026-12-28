@@ -238,7 +238,7 @@ fn a_picture_is_written_from_far_to_near_with_nothing_from_behind_the_eye() {
     let red = |quad: &Quad| quad.light[0] & 0xffff;
     assert!(red(&picture.quads[3]) > red(&picture.quads[1]));
     assert_eq!(picture.quads[3].light[0] >> 16, 0);
-    assert!(uses(&game).is_some());
+    assert!(used(&game));
 }
 
 /// The effects of one file of this text, named `dust`.

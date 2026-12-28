@@ -78,7 +78,7 @@ impl Hands {
 #[derive(Clone, Copy)]
 #[cfg_attr(
     not(all(feature = "play", feature = "ui")),
-    allow(dead_code, reason = "only a laid-out interface has places")
+    expect(dead_code, reason = "only a laid-out interface has places")
 )]
 pub(in crate::game) enum Spot {
     /// The control with this identity.

@@ -7,6 +7,7 @@
 //! in the process.
 
 use std::{
+    any::Any,
     cell::Cell,
     sync::{LazyLock, Mutex, PoisonError},
 };
@@ -17,6 +18,36 @@ use crate::{content::IdDeclaration, prefab::Declaration};
 struct Declarations {
     prefabs: Vec<&'static Declaration>,
     ids: Vec<&'static IdDeclaration>,
+    art: Constructors,
+}
+
+/// Different declarations make different types. The loader can store them
+/// without importing the optional drawing and animation implementations.
+/// Only the composition root reads these pointers, once per definition.
+#[derive(Clone, Default)]
+pub(crate) struct Constructors(Vec<&'static (dyn Any + Send + Sync)>);
+
+impl Constructors {
+    pub(crate) fn get<T: Copy + 'static>(&self) -> Option<T> {
+        self.0
+            .iter()
+            .find_map(|value| value.downcast_ref().copied())
+    }
+}
+
+/// A generated constructor may run before the entry point, while the
+/// dynamic loader is still attaching an untrusted replacement.
+pub(crate) fn register_art<T: Copy + Send + Sync + 'static>(factory: &'static T) {
+    let index = LOADING.with(Cell::get).unwrap_or(0);
+    let mut registry = lock_registry();
+    let constructors = &mut registry.sets[index].art;
+    if constructors.get::<T>().is_none() {
+        constructors.0.push(factory);
+    }
+}
+
+pub(crate) fn constructors(set: usize) -> Constructors {
+    lock_registry().sets[set].art.clone()
 }
 
 struct Registry {
@@ -137,6 +168,7 @@ pub fn __declarations_of<R>(module: &str, run: impl FnOnce() -> R) -> R {
     let mut registry = lock_registry();
     let linked = &registry.sets[current()];
     let own = Declarations {
+        art: linked.art.clone(),
         prefabs: linked
             .prefabs
             .iter()

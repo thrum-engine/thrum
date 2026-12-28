@@ -10,11 +10,19 @@ use std::{
     fmt,
     panic::Location,
     sync::{
-        Arc, Mutex, PoisonError,
+        Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
 
+#[cfg(any(
+    test,
+    all(
+        feature = "ui",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    )
+))]
+use std::sync::Arc;
 #[cfg(feature = "play")]
 use thrum_link::said::Quiet;
 use thrum_link::said::Said;
@@ -33,6 +41,13 @@ enum Ear {
     /// The game only repeats what was heard before.
     Nobody,
     /// A trace, which shows it with the tick.
+    #[cfg(any(
+        test,
+        all(
+            feature = "ui",
+            any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+        )
+    ))]
     Kept(Arc<Mutex<Vec<Said>>>),
 }
 
@@ -91,17 +106,14 @@ pub fn said(of: Option<Entity>, text: fmt::Arguments<'_>) {
         }
     }
     let line = made::is_the_games(place.file()).then(|| place.to_string());
-    hear(
-        &ear,
-        Said {
-            at: line,
-            tick: at.map(|at| at.tick),
-            rule: at.map(|at| at.name.to_owned()),
-            entity: of.map(|of| of.to_string()),
-            text: text.to_string(),
-            more: 0,
-        },
-    );
+    hear(&ear, || Said {
+        at: line,
+        tick: at.map(|at| at.tick),
+        rule: at.map(|at| at.name.to_owned()),
+        entity: of.map(|of| of.to_string()),
+        text: text.to_string(),
+        more: 0,
+    });
 }
 
 /// Say something about an entity from the engine, once for each line of the game that asks for it.
@@ -140,16 +152,13 @@ pub(super) fn ended(at: super::At, call: u64) {
     let ear = EAR.with_borrow(Ear::clone);
     for ((_, file, line, column), count) in counted {
         if count > MOST {
-            hear(
-                &ear,
-                Said {
-                    at: Some(format!("{file}:{line}:{column}")),
-                    tick: Some(at.tick),
-                    rule: Some(at.name.to_owned()),
-                    more: count - MOST,
-                    ..Said::default()
-                },
-            );
+            hear(&ear, || Said {
+                at: Some(format!("{file}:{line}:{column}")),
+                tick: Some(at.tick),
+                rule: Some(at.name.to_owned()),
+                more: count - MOST,
+                ..Said::default()
+            });
         }
     }
 }
@@ -165,7 +174,13 @@ pub(crate) fn is_quiet() -> bool {
 }
 
 /// Run something, and keep what the game says in it from everybody else.
-#[cfg(feature = "play")]
+#[cfg(any(
+    test,
+    all(
+        feature = "ui",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    )
+))]
 pub(crate) fn kept<O>(run: impl FnOnce() -> O) -> (O, Vec<Said>) {
     let kept = Arc::default();
     let ran = with_ear(Ear::Kept(Arc::clone(&kept)), run);
@@ -204,14 +219,21 @@ pub(crate) fn often() {
     OFTEN.store(true, Ordering::Relaxed);
 }
 
-fn hear(ear: &Ear, said: Said) {
+fn hear(ear: &Ear, said: impl FnOnce() -> Said) {
     match ear {
         Ear::Nobody => {}
+        #[cfg(any(
+            test,
+            all(
+                feature = "ui",
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            )
+        ))]
         Ear::Kept(kept) => kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(said),
-        Ear::Everyone => tell(&said),
+            .push(said()),
+        Ear::Everyone => tell(&said()),
     }
 }
 

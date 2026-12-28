@@ -135,7 +135,6 @@
       "files": {
         "crates/thrum-app/src/web_profile_choice.rs": 1,
         "crates/thrum-asset-gpu/src/lib.rs": 2,
-        "crates/thrum-game/src/game/dev/hands.rs": 1,
         "crates/thrum-game/src/game/play/hosted/draw_shapes_tests/proof.rs": 1,
         "crates/thrum-game/src/game/play/hosted/lights_tests/proof.rs": 1,
         "crates/thrum-game/src/game/play/hosted/particle_effects_tests/proof.rs": 1,
@@ -148,7 +147,7 @@
     "live-authority": {
       "version": 1,
       "files": {
-        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 5,
+        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 4,
         "crates/thrum-game/src/game/play/hosted/extraction.rs": 7,
         "crates/thrum-game/src/game/play/hosted/solids.rs": 16,
         "crates/thrum-game/src/game/play/hosted/solids/extract.rs": 2
@@ -275,7 +274,7 @@
         "crates/thrum-game/src/game/play/hosted.rs": 29,
         "crates/thrum-game/src/game/play/hosted/cloud_sea.rs": 2,
         "crates/thrum-game/src/game/play/hosted/content.rs": 10,
-        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 14,
+        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 13,
         "crates/thrum-game/src/game/play/hosted/drawn3d/pick.rs": 1,
         "crates/thrum-game/src/game/play/hosted/extraction.rs": 6,
         "crates/thrum-game/src/game/play/hosted/flat.rs": 6,
@@ -614,7 +613,7 @@
         "crates/thrum-game/src/frame/draw3d.rs": 2,
         "crates/thrum-game/src/frame/figure.rs": 5,
         "crates/thrum-game/src/frame/look.rs": 2,
-        "crates/thrum-game/src/game.rs": 53,
+        "crates/thrum-game/src/game.rs": 50,
         "crates/thrum-game/src/game/assets.rs": 6,
         "crates/thrum-game/src/game/bindings.rs": 5,
         "crates/thrum-game/src/game/checked.rs": 7,

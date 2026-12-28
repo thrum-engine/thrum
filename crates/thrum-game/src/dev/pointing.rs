@@ -41,6 +41,13 @@ pub(crate) struct Question {
 
 /// A thing with a frame round it in the window.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    all(
+        not(feature = "ui"),
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ),
+    expect(dead_code, reason = "the UI alone paints the label beside the pointer")
+)]
 pub(crate) struct Mark {
     /// Everything it is drawn as. Its frame goes round them all.
     pub(crate) things: Vec<Thing>,

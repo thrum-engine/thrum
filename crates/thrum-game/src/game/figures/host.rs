@@ -1,7 +1,7 @@
 //! One screen's bodies for its figures.
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 use glam::{Mat4, Quat, Vec3};
@@ -122,6 +122,7 @@ pub(super) struct Noted<'a> {
 /// What the cook made of one model that walks.
 #[derive(Clone)]
 pub(super) struct Cooked {
+    pub(super) tailor: Option<cloths::Make>,
     pub(super) gaits: Arc<Locomotion>,
     pub(super) garments: Vec<Arc<Garment>>,
     pub(super) able: Arc<Able>,
@@ -166,18 +167,10 @@ pub(crate) struct Picture<'a> {
     pub(crate) seen: Option<(View, f32)>,
 }
 
-type Make = fn() -> Box<dyn Host>;
-static HOST: OnceLock<Make> = OnceLock::new();
-
-/// Have this program walk its figures. The generated catalog calls it when it has a model that can.
-pub(in crate::game) fn install() {
-    let _first = HOST.set(|| Box::new(People::default()));
-}
-
-/// A host, in a program that walks its figures.
-pub(super) fn make() -> Option<Box<dyn Host>> {
-    HOST.get().map(|make| make())
-}
+/// A game with gait assets links this constructor at load time.
+#[derive(Clone, Copy)]
+pub(in crate::game) struct Make(pub(super) fn() -> Box<dyn Host>);
+pub(in crate::game) static LINK: Make = Make(|| Box::new(People::default()));
 
 /// Where a figure is at one tick and what bears it.
 #[derive(Clone, Copy)]
@@ -422,6 +415,7 @@ impl Place {
 impl Walker {
     fn new(
         Cooked {
+            tailor,
             gaits: rig,
             garments,
             able,
@@ -468,7 +462,7 @@ impl Walker {
             mid: MidPose::default(),
             pose: Pose::default(),
             joints: Vec::new(),
-            clothes: cloths::dress(garments, size(sample.build.placed)),
+            clothes: tailor.and_then(|make| make.dress(garments, size(sample.build.placed))),
             went: Vec3::ZERO,
             reach: 0.0,
             worn: false,
@@ -1573,6 +1567,7 @@ impl People {
                 Ok((rig, gaits)) => {
                     let able = Arc::new(Able::new(*id, &gaits, clips, rig.product().clips()));
                     let cooked = Cooked {
+                        tailor: models.tailor,
                         gaits,
                         garments: rig.garments().to_vec(),
                         able,
@@ -1661,7 +1656,7 @@ impl TestGame {
             if found.is_empty() {
                 return;
             }
-            figures.host = make();
+            figures.ensure_host();
         }
         let Some(mut host) = figures.host.take() else {
             return;

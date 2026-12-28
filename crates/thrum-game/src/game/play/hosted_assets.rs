@@ -41,7 +41,7 @@ impl AssetReader {
         };
         let props = source
             .as_ref()
-            .and_then(|_| Props::new(models))
+            .and_then(|_| Props::new(models, game.art.models))
             .map(Solid::new);
         let assets = if let Some(source) = source {
             let mut config = CookedConfig::new(source, Vec::new());

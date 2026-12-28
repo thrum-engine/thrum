@@ -25,7 +25,6 @@ use super::super::super::assets::{Assets, Frame};
 use crate::{
     TestGame,
     frame::{
-        ScreenState,
         camera3d::View,
         draw3d::{Drawings, Joint, ShownDecal, UsesDraw3d},
         light3d::LightLook3d,
@@ -87,20 +86,15 @@ pub(in crate::game::play) fn prepare(
     game: &TestGame,
     cooked: Option<&CookedAssets>,
 ) -> Option<Made> {
-    let uses = uses(game).filter(|_| game.is_3d())?;
+    let draw = game.art.drawn.filter(|_| game.is_3d())?;
     let particles = game.max_particle_capacity();
     let lease = cooked.map(CookedAssets::lease);
-    Some((uses.host.make)(lease, particles.saturating_add(LINES)))
-}
-
-fn uses(game: &TestGame) -> Option<UsesDraw3d> {
-    let mut scenes = game.frames.iter();
-    scenes.find_map(|callbacks| ScreenState::draws3d(callbacks))
+    Some((draw.make)(lease, particles.saturating_add(LINES)))
 }
 
 /// Whether a frame function of the game takes `Draw3d`.
 pub(in crate::game::play) fn used(game: &TestGame) -> bool {
-    uses(game).is_some()
+    game.art.drawn.is_some()
 }
 
 /// One particle, or one straight piece of a line. `drawn3d/quads.wgsl` declares the same.

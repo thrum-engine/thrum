@@ -6,7 +6,7 @@
 //!
 //! The kernel is code that a game without cloth does not carry: the generated asset catalog names
 //! [`install`] when a model has some, and a body reaches it through [`Clothes`].
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use thrum_animation::cloth::{Garment, Stands, Worn, put, went};
@@ -47,28 +47,27 @@ pub(super) trait Clothes: Send {
     fn look(&mut self, name: &str, at: Vec3) -> Option<ClothLook>;
 }
 
-type Make = fn(&[Arc<Garment>], f32) -> Option<Box<dyn Clothes>>;
-static TAILOR: OnceLock<Make> = OnceLock::new();
+type Dress = fn(&[Arc<Garment>], f32) -> Option<Box<dyn Clothes>>;
 
-/// Have this program move its cloths. The generated catalog calls it when a model has one.
-pub(in crate::game) fn install() {
-    let _first = TAILOR.set(|garments, size| {
-        let swinging = garments.iter().filter(|garment| garment.rig().swings());
-        let worn = swinging.map(|garment| Worn::new(garment, size));
-        let worn = worn.collect::<Result<Vec<_>, _>>().ok()?;
-        if worn.is_empty() {
-            return None;
-        }
-        Some(Box::new(Wardrobe(worn, Vec::new())))
-    });
+#[derive(Clone, Copy)]
+pub(in crate::game) struct Make(Dress);
+
+impl Make {
+    pub(super) fn dress(self, garments: &[Arc<Garment>], size: f32) -> Option<Box<dyn Clothes>> {
+        (self.0)(garments, size)
+    }
 }
 
-/// The cloths `garments` on a body whose model is drawn at `size` times its own, or `None` for a
-/// body without.
-pub(super) fn dress(garments: &[Arc<Garment>], size: f32) -> Option<Box<dyn Clothes>> {
-    let make = TAILOR.get().filter(|_| !garments.is_empty())?;
-    make(garments, size)
-}
+/// Only a catalog that declares cloth links the wardrobe.
+pub(in crate::game) static LINK: Make = Make(|garments, size| {
+    let swinging = garments.iter().filter(|garment| garment.rig().swings());
+    let worn = swinging.map(|garment| Worn::new(garment, size));
+    let worn = worn.collect::<Result<Vec<_>, _>>().ok()?;
+    if worn.is_empty() {
+        return None;
+    }
+    Some(Box::new(Wardrobe(worn, Vec::new())))
+});
 
 impl Clone for Box<dyn Clothes> {
     fn clone(&self) -> Self {
