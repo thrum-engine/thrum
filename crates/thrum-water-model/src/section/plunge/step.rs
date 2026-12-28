@@ -1,6 +1,11 @@
 //! Propagate one zero-mean pulse from the incident swell, switch equations
 //! at first contact, and sample the response for a travelling wave train.
-use super::{Contact, G, Node, Response, bore::Bore, impact, mesh, potential::Tank};
+use super::{
+    Contact, G, Node, Response,
+    bore::{Bore, Surface},
+    impact, mesh,
+    potential::Tank,
+};
 use crate::WaterError;
 use std::f64::consts::{PI, TAU};
 
@@ -83,7 +88,7 @@ pub(super) fn integrate(
         })
         .collect();
     let mut tank = Tank::new(bed, 18);
-    let mut bore: Option<Bore> = None;
+    let mut bore: Option<(Bore, Surface)> = None;
     let mut emitted = 0;
     let mut until_next = dt;
     let mut collision: Option<(f64, Contact)> = None;
@@ -97,14 +102,15 @@ pub(super) fn integrate(
         if i == steps * 4 {
             return Err(error());
         }
-        if let Some(flow) = bore.as_mut() {
+        if let Some((flow, surface)) = bore.as_mut() {
             // Account for any full samples emitted on the final
             // material trajectory. Advance only the remaining fraction.
             if emitted > 0 {
                 emitted -= 1;
                 continue;
             }
-            if !flow.advance(std::mem::replace(&mut until_next, dt)) {
+            let elapsed = std::mem::replace(&mut until_next, dt);
+            if !flow.advance(elapsed) {
                 return Err(error());
             }
             // Integrate in fixed horizontal coordinates. These rates
@@ -115,7 +121,7 @@ pub(super) fn integrate(
             }
             roller.resize(values.len(), [0.; 4]);
             roller.extend(flow.roller(core, dt));
-            water_motion(&mut values, &flow.profile(), core, step, dt);
+            water_motion(&mut values, &surface.profile(flow, elapsed), core, step, dt);
             continue;
         }
         let v = tank.solve(&top);
@@ -140,12 +146,9 @@ pub(super) fn integrate(
             hit.y += impact::travel(&mut top, &v, remaining);
             travel.match_strike(time, hit.x);
             collision = Some((time, hit));
-            bore = Some(Bore::project(
-                &top,
-                &impact::normals(&top, &v),
-                floors,
-                step,
-            ));
+            let flow = Bore::project(&top, &impact::normals(&top, &v), floors, step);
+            let surface = Surface::new(&flow, hit, &top, &v);
+            bore = Some((flow, surface));
             continue;
         }
         let half: Vec<_> = top

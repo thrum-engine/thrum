@@ -152,6 +152,10 @@ Surf is an option on the map (`SurfProfile`), for seas and basins only.
 - **One steady swell on one beach can have a real solution.** `BreakerSection::from_swell` solves a plunging wave and
   `from_beach` adds the run-up. They are prepared once and played by phase, so the draw and query see the same curling
   sheet. A baked simulation drawn on wave fronts lost, and so did a live wave solver round the camera.
+- **First contact traps a pocket of air.** The incoming contour supplies signed liquid area and flux to the bore.
+  The two material stations that meet bound a loop. The remaining air sets its size and position as the outer wave
+  advances. Its panels return to the outer surface over a gravity time. Otherwise the crest jumps when the last
+  column vents. The loop approximates a single pocket and the vertical correction keeps the signed water area fixed.
 - **The surf cache reads the shore tables once for the nodes in view** (`surf/cache.rs`). Reading them again in each draw
   was far too slow to ship.
 

@@ -2,7 +2,9 @@
 //! potential solution supplies a signed water column and a volume flux —
 //! overlapping parts of the lip subtract the air, not the overlying water.
 mod roller;
+mod surface;
 use super::{G, Node};
+pub(super) use surface::Surface;
 
 #[derive(Clone, Copy, Default, Debug)]
 struct Column {
@@ -10,9 +12,7 @@ struct Column {
     h: f64,
     q: f64,
     air: f64,
-    // Passive moments of the void, transported by the same face flux.
-    // Fraction of liquid underneath it, and relative downward speed.
-    below: f64,
+    // Relative closing speed carried with the venting void.
     closing: f64,
     churn: f64,
     // Moment of the unresolved energy in release position and age.
@@ -132,7 +132,6 @@ impl Bore {
                 continue;
             }
             c.air = (roof[i] - c.h - c.bed).max(0.);
-            c.below = c.air * ((bottom[i] - c.bed) / c.h.max(1.0e-6)).clamp(0., 1.);
             c.closing = c.air * (relative[i] - upper[i]).max(0.);
         }
         Self {
@@ -192,10 +191,7 @@ impl Bore {
                 let drift = f64::midpoint(a.u(), b.u());
                 let donor = if drift >= 0. { l } else { r };
                 let air = drift * donor.air;
-                let below = drift * donor.below;
                 let closing = drift * donor.closing;
-                self.next[i].below -= t * below;
-                self.next[i + 1].below += t * below;
                 self.next[i].closing -= t * closing;
                 self.next[i + 1].closing += t * closing;
                 self.next[i].air -= t * air;
@@ -224,7 +220,6 @@ impl Bore {
                 for (sum, m) in self.release.iter_mut().zip(moments) {
                     *sum += vent * m;
                 }
-                c.below *= a / a0;
                 c.closing = a * (speed + G * step);
                 c.air = a;
             }
@@ -233,82 +228,6 @@ impl Bore {
             dt -= step;
         }
         self.valid()
-    }
-    // Continue the wetted surface around the cavity. In the exposed
-    // envelope, the void adds vertical extent. The return branch subtracts
-    // it again in the signed water column. Re-sample by arclength to match
-    // the boundary elements without introducing a second sheet of water.
-    pub(super) fn profile(&self) -> Vec<Node> {
-        let n = self.cells.len();
-        let dx = self.dx;
-        let mut contour = Vec::with_capacity(n + 64);
-        let at = |i: usize| (i as f64 + 0.5) * dx;
-        let free = |i: usize| {
-            let c = self.cells[i];
-            Node::new(at(i), c.h + c.bed + c.air, c.u())
-        };
-        let inner = |i: usize, cover: bool| {
-            let c = self.cells[i];
-            let sub = (c.below / c.air.max(1.0e-12)).clamp(0., 1.) * c.h;
-            Node::new(at(i), c.bed + sub + if cover { c.air } else { 0. }, c.u())
-        };
-        let mut first = free(0);
-        first.x = 0.;
-        contour.push(first);
-        let mut i = 0;
-        while i < n {
-            let p = free(i);
-            contour.push(p);
-            // At most a single resolved overturn at contact. Recover a
-            // second pocket only if the transport has separated the two.
-            if self.cells[i].air > 0.25 * dx {
-                let left = i;
-                while i + 1 < n && self.cells[i + 1].air > 0.25 * dx {
-                    i += 1;
-                    contour.push(free(i));
-                }
-                if i > left && i + 1 < n {
-                    let mut nose = free(i + 1);
-                    nose.x -= 0.5 * dx;
-                    contour.push(nose);
-                    for j in (left..=i).rev() {
-                        contour.push(inner(j, true));
-                    }
-                    let mut turn = inner(left, false);
-                    turn.x -= 0.5 * dx;
-                    turn.y += 0.5 * self.cells[left].air;
-                    contour.push(turn);
-                    for j in left..=i {
-                        contour.push(inner(j, false));
-                    }
-                    contour.push(nose);
-                }
-            }
-            i += 1;
-        }
-        let mut last = free(n - 1);
-        last.x = dx * n as f64;
-        contour.push(last);
-        let span = contour.windows(2).map(|p| p[0].ds(p[1])).sum::<f64>();
-        let mut nodes = Vec::with_capacity(n + 1);
-        let mut j = 0;
-        let mut length = 0.;
-        for k in 0..=n {
-            let station = span * (k as f64 / n as f64);
-            while j + 2 < contour.len() {
-                let ds = contour[j].ds(contour[j + 1]);
-                if length + ds > station {
-                    break;
-                }
-                length += ds;
-                j += 1;
-            }
-            let a = contour[j];
-            let b = contour[j + 1];
-            let s = (station - length) / a.ds(b).max(1.0e-12);
-            nodes.push(a.add(b.add(a, -1.), s.clamp(0., 1.)));
-        }
-        nodes
     }
 }
 
@@ -340,6 +259,52 @@ mod tests {
         assert!((stored(&wave) - incoming).abs() < 1e-10);
         assert!(wave.cells.iter().all(|c| c.air < 1e-10));
     }
+    #[test]
+    fn closing_a_material_loop_keeps_the_signed_water_area() {
+        let top = [
+            (0., 0.),
+            (1., 0.),
+            (2., 1.5),
+            (4., 2.),
+            (6., 1.5),
+            (7., 0.),
+            (5., 1.1),
+            (4., 0.9),
+            (3., 0.4),
+            (4., 0.),
+            (6., 0.),
+            (8., 0.),
+            (12., 0.),
+        ]
+        .map(|(x, y)| Node::new(x, y, 0.));
+        let v = [Node::default(); 13];
+        let contact = super::super::Contact {
+            x: 7.,
+            y: 0.,
+            u: 5.,
+            drop: 2.,
+            span: 4.,
+            stations: [5., 11.],
+        };
+        let mut bore = Bore::project(&top, &[0.; 12], &[-4.; 12], 1.);
+        let mut surface = super::Surface::new(&bore, contact, &top, &v);
+        let target = Node::area(&top);
+        let air = bore.cells.iter().map(|c| c.air).sum::<f64>();
+        assert!(air > 0.);
+        let mut vented = 0.;
+        let mut last = Vec::new();
+        for _ in 0..120 {
+            assert!(bore.advance(0.025));
+            vented += bore.released()[0];
+            last = surface.profile(&bore, 0.025);
+            assert!((Node::area(&last) - target).abs() < 1e-10);
+            assert_eq!(last[0].x, 0.);
+            assert_eq!(last[12].x, 12.);
+        }
+        assert!((air - vented).abs() < 1e-10);
+        assert!(last.windows(2).all(|p| p[0].x < p[1].x));
+    }
+
     #[test]
     fn hydrostatic_pressure_holds_a_lake_above_an_uneven_bed() {
         let top = [Node::new(0., 0., 0.), Node::new(6., 0., 0.)];

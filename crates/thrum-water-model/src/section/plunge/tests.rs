@@ -20,6 +20,62 @@ fn section(bed: &Bed, wave: Component) -> BreakerSection {
     BreakerSection::from_swell(bed, 0., [0., 0.], [120., 0.], wave).expect("a wet transect")
 }
 
+// Compare like material stations across the whole closure, including
+// the interpolated subframes consumed by rendering and buoyancy.
+fn closure(run: &super::BreakerRun, dt: f64) {
+    let [hit, x, _, u, drop, span] = run.strike().unwrap();
+    let dx = run.grid().1;
+    let speed = u.hypot(drop);
+    let cross = |a: Node, b: Node, c: Node| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut previous = Vec::<Node>::new();
+    let mut checked = 0;
+    for (i, row) in run.rows().enumerate() {
+        let t = i as f64 * dt - hit;
+        if t < -dt || t > 2. * (span / G).sqrt() {
+            continue;
+        }
+        let current = row
+            .iter()
+            .enumerate()
+            .map(|(j, p)| Node::new(j as f64 * dx + p[0], p[1], p[2].hypot(p[3])))
+            .collect::<Vec<_>>();
+        let mut section = Vec::new();
+        for (&a, &b) in previous.iter().zip(&current) {
+            if (a.x - x).abs() <= 3. * span {
+                assert!(
+                    a.ds(b) < 1.7 * speed * dt,
+                    "panel moved {} m at {t} s",
+                    a.ds(b)
+                );
+                assert!(b.p < 1.6 * speed, "particle speed {} at {t} s", b.p);
+                section.push((a, b));
+            }
+        }
+        if !section.is_empty() {
+            for j in 1..=4 {
+                let q = section
+                    .iter()
+                    .map(|&(a, b)| a.add(b.add(a, -1.), f64::from(j) / 4.))
+                    .collect::<Vec<_>>();
+                for (k, ab) in q.windows(2).enumerate() {
+                    let [a, b] = [ab[0], ab[1]];
+                    for cd in q.windows(2).skip(k + 2) {
+                        let [c, d] = [cd[0], cd[1]];
+                        assert!(
+                            cross(a, b, c) * cross(a, b, d) >= -1e-14
+                                || cross(c, d, a) * cross(c, d, b) >= -1e-14,
+                            "free surface crossed after first contact at {t} s, subframe {j}, {a:?} {b:?} x {c:?} {d:?}"
+                        );
+                    }
+                }
+                checked += 1;
+            }
+        }
+        previous = current;
+    }
+    assert!(checked > 20);
+}
+
 #[test]
 fn a_swell_overturns_at_the_ledge_of_a_reef() {
     let (bed, wave) = reef();
@@ -60,6 +116,7 @@ fn a_swell_overturns_at_the_ledge_of_a_reef() {
     assert!(peak[0] > 0.01 && peak[1] > 0.);
     let mut vent = run.venting();
     let interval = TAU / wave.frequency() / (vent.len() - 1) as f64;
+    closure(run, interval);
     let first = vent.position(|q| q[0] > 0.).expect("cavity collapse");
     assert!((first as f64 * interval - event[0]).abs() < interval);
     let released = run.venting().map(|v| v[0] * interval).sum::<f64>();
