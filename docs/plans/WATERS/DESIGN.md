@@ -676,9 +676,15 @@ The height bound includes that distance and the swell displacement for the corre
 **Skipping the pass has to be proved.** `underwater.rs` works out a ceiling for all the water that could reach the near
 plane, and skips only if the lens is above it. A doubtful case then costs time and never a hole. A new source of height
 needs a term in that bound. A live wake near the lens always runs the cut. For a river the GPU compares the lens with
-both the displaced triangles and a bound on the refined water column. It adds the highest supporting wake nodes over
-the near plane to the column's wind, current and rain ceiling. Both clocks blend between two endpoints. If the bound
-is unavailable, the lens is wide or either surface might reach it, each pixel tests the complete cut as before.
+both the displaced triangles and a bound on the refined water column. On an untransformed river the column uses
+the near plane's world coordinates. Take all the bilinear bed taps there and the same possible owners and upstream
+or downstream joins as the shader. This keeps the open sea's waves out of an inland pool without losing them at a
+mouth. A hollow has its own lattice and stays in the test. The mesh still tests every displaced face, including
+a vertex carried in from outside that footprint.
+
+The GPU adds the highest supporting wake nodes over the near plane to the column's wind, current and rain
+ceiling. Both clocks blend between two endpoints. If the bound is unavailable, the lens is wide or either
+surface might reach it, each pixel tests the complete cut as before.
 
 The cut keeps a flag beside each coverage page. A face reaching the near plane, a possible intersection with a
 refined column or an overflowing list marks the current page. Two clear pages skip the per-pixel comparison of

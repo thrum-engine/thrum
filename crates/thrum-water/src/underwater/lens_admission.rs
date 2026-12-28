@@ -249,6 +249,8 @@ fn traverse(site: Site, raining: bool) {
     let (field, mut lens) = wind();
     let mut m = map(site);
     let mesh = mesh(site == Site::River);
+    let mut candidates = crate::map_gpu::Candidates::new(&m);
+    candidates.update(&m);
     let flow = Flow::new(&m);
     let mut seen = false;
     for tick in [7, 49, 116, 197, 239, 240, 258, 277, 293, 299, 301] {
@@ -297,7 +299,7 @@ fn traverse(site: Site, raining: bool) {
                 }
             }
             if site == Site::River {
-                let ceiling = lens.column_ceiling(&high, &m, &a);
+                let ceiling = lens.column_ceiling(&high, &m, &a, Some(&candidates));
                 assert!(ceiling >= shown, "column {shown} escaped {ceiling}");
                 assert!(ceiling < plane.lowest, "no clearance for a dry river view");
             }
@@ -404,4 +406,66 @@ fn a_remote_high_lake_does_not_submerge_a_sea_lens() {
         [2.0, 0.],
         [0.; 2]
     ));
+}
+
+#[test]
+fn the_column_uses_the_receivers_swell_only_if_the_river_joins_it() {
+    // At this height the river fits beneath the lens. Combining its
+    // level with the offshore wave envelope would force the full cut.
+    let river = map(Site::River);
+    let sea = Body {
+        name: "ocean".into(),
+        kind: BodyKind::Sea,
+        level: -5.,
+        ..river.body(0).expect("reference survey").clone()
+    };
+    let (_, lens) = wind();
+    let mesh = mesh(true);
+    let admission = Admission {
+        mesh: &mesh,
+        horizontal: lens.ambient_reach(0.),
+        transformed_ceiling: None,
+        live_ceiling: None,
+        wake: None,
+        rain: 0.,
+        flow: [0.; 2],
+        wind_current: true,
+        domain: ShortWaveDomain::Mapped,
+        level: 0.,
+    };
+    for joined in [false, true] {
+        let mut reach = river.body(0).unwrap().clone();
+        reach.gains = [0.; 4];
+        if let BodyKind::Chart(chart) = &mut reach.kind
+            && joined
+        {
+            chart.ends.push(thrum_water_model::End {
+                body: 0,
+                segment: [[-1., 29.], [1., 29.]],
+                length: 3.,
+                mouth: true,
+            });
+        }
+        let mut heights = river.bed().heights().to_vec();
+        let delta = 61 * WIDTH + 32;
+        heights[delta - 1..=delta + 1].fill(-6.);
+        let m = Map::prepare(
+            Bed::new([-32.; 2], 1., [WIDTH; 2], heights).unwrap(),
+            vec![sea.clone(), reach],
+            Profile {
+                margin_height: 0.8,
+                swash_ratio: 0.7,
+            },
+        )
+        .unwrap();
+        let mut candidates = crate::map_gpu::Candidates::new(&m);
+        let view = frame([0., 0.], 0.6);
+        let floor = Plane::new(&view).lowest;
+        assert!(lens.column_ceiling(&view, &m, &admission, None) >= floor);
+        assert!(lens.column_ceiling(&view, &m, &admission, Some(&candidates)) >= floor);
+        candidates.update(&m);
+        let ceiling = lens.column_ceiling(&view, &m, &admission, Some(&candidates));
+        assert!(ceiling >= m.sample([0., 0.]).unwrap().row.level);
+        assert_eq!(ceiling >= floor, joined, "ceiling {ceiling}, floor {floor}");
+    }
 }

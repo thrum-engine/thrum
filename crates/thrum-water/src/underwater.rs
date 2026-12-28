@@ -80,8 +80,10 @@ impl Underwater {
         frame: &ContributionFrame,
         map: &Map,
         admission: &Admission<'_>,
+        candidates: Option<&crate::map_gpu::Candidates>,
     ) -> f64 {
         if map.surf_profile().is_some()
+            || map.has_spillway()
             || admission.live_ceiling.is_some()
             || !admission.wind_current
             || !charts::present(map)
@@ -89,7 +91,13 @@ impl Underwater {
             return f64::INFINITY;
         }
         let (centre, radius) = Plane::new(frame).horizontal_box();
-        self.chart_ceiling(map, centre, radius, admission.flow)
+        // A non-breaking river samples the column at world coordinates.
+        // Match the exact bilinear lookup here. The GPU still tests every
+        // displaced triangle and the complete live wake independently.
+        let rows = candidates
+            .zip(short::bed_taps(map.bed(), centre, radius))
+            .map_or(u16::MAX, |(c, taps)| c.rows(taps));
+        self.chart_ceiling(map, centre, radius, admission.flow, rows)
             .map_or(f64::INFINITY, |level| level + admission.rain)
     }
 
@@ -135,7 +143,7 @@ impl Underwater {
                 return false;
             }
             return self
-                .chart_ceiling(map, centre, radius, admission.flow)
+                .chart_ceiling(map, centre, radius, admission.flow, u16::MAX)
                 .is_some_and(|roof| roof < plane.lowest);
         }
         if let Some(ceiling) = admission.live_ceiling {

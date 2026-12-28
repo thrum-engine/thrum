@@ -343,15 +343,16 @@ pub fn build_fall(
     build_selection(wind, draw_water, store, true, true, None)
 }
 
-/// The ordinary river selection with access to the submitted lens coverage.
+/// The river or falls selection with access to the submitted lens coverage.
 /// # Errors
 /// Propagates river preparation errors.
 pub fn observe_river(
     wind: Wind,
+    falls: bool,
     store: Option<&Path>,
     tap: thrum_water::LensTap,
 ) -> Result<Scene, Box<dyn Error>> {
-    build_selection(wind, true, store, true, false, Some(tap))
+    build_selection(wind, true, store, true, falls, Some(tap))
 }
 
 fn build_selection(
@@ -438,9 +439,11 @@ fn build_selection(
         water.observe_lens(tap);
         // Keep the inspection overlay available to exercise a combined
         // change of mirror, lens history and overlay dimensions.
-        let overlay = thrum_water::OverlaySelection::default();
-        overlay.set(thrum_water::FieldOverlay::Current);
-        water = water.with_field_overlay(overlay);
+        if !falls {
+            let overlay = thrum_water::OverlaySelection::default();
+            overlay.set(thrum_water::FieldOverlay::Current);
+            water = water.with_field_overlay(overlay);
+        }
     }
     let wake = falls.then(|| water.tap_interaction());
     let follow = fall

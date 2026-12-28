@@ -1795,21 +1795,21 @@ impl SceneContribution for Water {
         let surface_map = live_map.unwrap_or(&map);
         let row = reference_row(surface_map, self.body);
         let film = p.film_reader();
-        let (displayed_map, displayed_hollows, columns_changed) = match &mut p.map {
+        let displayed = match &mut p.map {
             Some(gpu) => {
-                let (displayed, hollow_levels, changed) =
-                    gpu.record(&p.queue, surface_map, frame.time, live_map.is_some());
+                let displayed = gpu.record(&p.queue, surface_map, frame.time, live_map.is_some());
                 if let Some(tiles) = &mut p.hollow_tiles {
-                    tiles.record(&p.queue, hollow_levels);
+                    tiles.record(&p.queue, displayed.hollows);
                     self.report
                         .lock()
                         .expect("water report")
                         .hollow_surface_vertices = tiles.index_count() / 6 * 4;
                 }
-                (displayed, hollow_levels, changed)
+                displayed
             }
-            None => (surface_map, &[][..], false),
+            None => map_gpu::Displayed::open(surface_map),
         };
+        let displayed_map = displayed.map;
         if let Some((mirrors, quality)) = p.mirrors.as_mut().zip(self.mirror_quality.as_ref()) {
             mirrors.record(
                 &p.queue,
@@ -1818,7 +1818,7 @@ impl SceneContribution for Water {
                 (
                     (!self.mapped).then_some(self.body),
                     p.wet_ground.as_ref().filter(|_| film.is_some()),
-                    displayed_hollows,
+                    displayed.hollows,
                 ),
                 &self.opaque,
                 (
@@ -1847,7 +1847,7 @@ impl SceneContribution for Water {
                 &p.queue,
                 frame,
                 self.mapped
-                    .then_some((displayed_map, columns_changed, &self.sheets)),
+                    .then_some((displayed_map, displayed.columns_changed, &self.sheets)),
                 row.level,
                 live.as_ref()
                     .map_or(self.spectrum.tail_slope_variance, |sample| {
@@ -1960,7 +1960,7 @@ impl SceneContribution for Water {
                     };
                     let admitted = water.admitted(frame, displayed_map, now, &admission);
                     let ceiling = if admitted {
-                        water.column_ceiling(frame, displayed_map, &admission)
+                        water.column_ceiling(frame, displayed_map, &admission, displayed.candidates)
                     } else {
                         f64::INFINITY
                     };

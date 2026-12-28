@@ -16,8 +16,8 @@ fn observe(gpu: &thrum_test_support::Gpu, river: bool) {
     };
     let tap = thrum_water::LensTap::default();
     let (game, report, map, xz) = if river {
-        let scene =
-            observe_river(Wind::Calm, Some(&river_store()), tap.clone()).expect("flow bands");
+        let scene = observe_river(Wind::Calm, false, Some(&river_store()), tap.clone())
+            .expect("flow bands");
         (scene.game, scene.report, scene.map, [180., -42.5])
     } else {
         let (game, report, map, _) = observe_rain(Wind::Calm, tap.clone()).expect("rain yard");
@@ -134,5 +134,69 @@ fn river_skips_and_splits(){
     let name="lens_admission_gpu::river_skips_and_splits";
     let Some(gpu)=thrum_test_support::gpu(name,Some(wgpu::Backend::Metal)) else{return;};
     with_cooked_island(name,||observe(&gpu,true));
+}
+}
+
+#[cfg(target_os = "macos")]
+fn cross_pool(gpu: &thrum_test_support::Gpu) {
+    use std::sync::{Arc, Mutex};
+    use thrum_app::sky::Camera;
+    use thrum_test_support::readback::{Mip, texture};
+    use water_scene::{island::Wind, river::observe_river};
+    let tap = thrum_water::LensTap::default();
+    let scene =
+        observe_river(Wind::Trade, true, Some(&river_store()), tap.clone()).expect("running fall");
+    let eye = Arc::new(Mutex::new(13.41_f32));
+    let height = Arc::clone(&eye);
+    let game = scene.game.with_presentation_camera(move |_| {
+        let y = *height.lock().unwrap();
+        Camera::look_at([183.32, y, -23.42], [183.32, y, -24.42], 74.)
+    });
+    let extent = [128, 80];
+    let mut f = Fixture::portable_from_game(gpu, extent, game, scene.report);
+    f.warm_cooked_with_clock(|_| 0.);
+    // The fall keeps a live wake in the field of view. A dry lens should
+    // receive the clear page, including on the way back out of the pool.
+    let mut split = false;
+    for (i, y) in [13.41, 12.12, 12.06, 12., 11.94, 11.88, 11.6, 13.41]
+        .into_iter()
+        .enumerate()
+    {
+        *eye.lock().unwrap() = y;
+        f.frame_without_timings(0.35 + f64::from(u32::try_from(i).unwrap()) / 30.);
+        let (image, layer) = tap.latest().expect("live plunge cut");
+        let bytes = texture(&f.device, &f.queue, &image, Mip::layer(0, layer), ..);
+        let width = image.width() as usize;
+        let mut wet = 0;
+        let mut clear = 0;
+        let [w, h] = extent.map(|v| v as usize);
+        for col in 0..w {
+            let mut covered = false;
+            for row in 0..h {
+                let start = 4 * (width * row + col);
+                let d = f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
+                assert!(d.is_finite());
+                clear += usize::from(d.to_bits() == (-1_f32).to_bits());
+                assert!(!covered || d > 0., "hole in column {col} at {y}");
+                covered = d > 0.;
+                wet += usize::from(covered);
+            }
+        }
+        if y > 13. {
+            assert_eq!(clear, w * h, "dry view kept the remote sea's crest");
+        }
+        if y < 11.7 {
+            assert_eq!(wet, w * h);
+        }
+        split |= (w * h / 5..4 * w * h / 5).contains(&wet);
+    }
+    assert!(split, "the pool never crossed the lens");
+}
+
+thrum_test_support::macos_gpu_test! {
+fn a_live_plunge_pool_clears_and_splits_the_lens(){
+    let name="lens_admission_gpu::a_live_plunge_pool_clears_and_splits_the_lens";
+    let Some(gpu)=thrum_test_support::gpu(name,Some(wgpu::Backend::Metal)) else{return;};
+    with_cooked_island(name,||cross_pool(&gpu));
 }
 }

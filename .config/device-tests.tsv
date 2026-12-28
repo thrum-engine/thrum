@@ -933,6 +933,7 @@ water-scene::it	inland_floating_gpu::query_current_carries_a_float_and_the_dry_b
 water-scene::it	knobs_gpu::gale_body_answers_match_checkpoint	workspace
 water-scene::it	knobs_gpu::gale_chop_reaches_the_height_sampled_at_a_floating_hull	workspace
 water-scene::it	knobs_gpu::preset_change_keeps_query_answers_and_wake	workspace
+water-scene::it	lens_admission_gpu::a_live_plunge_pool_clears_and_splits_the_lens	workspace
 water-scene::it	lens_admission_gpu::rain_on_lake_skips_and_splits	workspace
 water-scene::it	lens_admission_gpu::river_skips_and_splits	workspace
 water-scene::it	lens_gpu::lens_review::metal_admits_rain_rings_that_reach_a_dry_still_water_lens	workspace

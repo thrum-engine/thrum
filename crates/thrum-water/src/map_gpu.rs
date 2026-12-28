@@ -15,6 +15,7 @@ mod rivers;
 mod sills;
 mod spillway;
 use bounded_track::{BoundedTrack, uniform_current};
+pub(crate) use candidates::Candidates;
 use current_track::CurrentTrack;
 use hollows::HollowsGpu;
 use sills::SillOrder;
@@ -419,6 +420,25 @@ enum ColumnState {
     Pending,
 }
 
+/// Geometry, support and row masks from the same displayed gauge interval.
+pub(crate) struct Displayed<'a> {
+    pub map: &'a Map,
+    pub hollows: &'a [[u32; 2]],
+    pub columns_changed: bool,
+    pub candidates: Option<&'a Candidates>,
+}
+
+impl<'a> Displayed<'a> {
+    pub(crate) fn open(map: &'a Map) -> Self {
+        Self {
+            map,
+            hollows: &[],
+            columns_changed: false,
+            candidates: None,
+        }
+    }
+}
+
 /// Bed lattice and body records belonging to one device.
 pub struct MapGpu {
     pub(crate) texture: wgpu::Texture,
@@ -439,7 +459,7 @@ pub struct MapGpu {
     support: Vec<[f32; 4]>,
     sills: [Option<SillOrder>; BODY_LIMIT],
     spill_layer: Option<u32>,
-    candidates: Option<candidates::Candidates>,
+    candidates: Option<Candidates>,
     hollows: Option<HollowsGpu>,
     rivers: [Option<rivers::ChartLayers>; BODY_LIMIT],
     flow: bool,
@@ -921,8 +941,7 @@ impl MapGpu {
             support,
             sills: std::array::from_fn(|id| map.basin_sills(id).map(SillOrder::new)),
             spill_layer,
-            candidates: (flow || rivers.iter().any(Option::is_some))
-                .then(|| candidates::Candidates::new(map)),
+            candidates: (flow || rivers.iter().any(Option::is_some)).then(|| Candidates::new(map)),
             hollows,
             rivers,
             flow,
@@ -1148,7 +1167,7 @@ impl MapGpu {
         map: &'a Map,
         time: EffectTime,
         stages_sampled: bool,
-    ) -> (&'a Map, &'a [[u32; 2]], bool) {
+    ) -> Displayed<'a> {
         let frame = FrameStages::resolve(
             map,
             time,
@@ -1164,11 +1183,12 @@ impl MapGpu {
             self.columns = ColumnState::Pending;
         }
         self.recorded = Some(frame.recorded);
-        (
-            self.sampled_map.as_ref().unwrap_or(map),
-            self.hollow_levels(),
-            matches!(self.columns, ColumnState::Pending),
-        )
+        Displayed {
+            map: self.sampled_map.as_ref().unwrap_or(map),
+            hollows: self.hollow_levels(),
+            columns_changed: matches!(self.columns, ColumnState::Pending),
+            candidates: self.candidates.as_ref(),
+        }
     }
 
     pub(crate) fn record_query(&mut self, queue: &wgpu::Queue, map: &Map, frame: &Self) {

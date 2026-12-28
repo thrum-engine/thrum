@@ -5,7 +5,7 @@
 //! winner or replace the interpolated bed, margin, rank or wetting test.
 use super::{BODY_LIMIT, BodyKind, Map};
 
-pub(super) struct Candidates {
+pub(crate) struct Candidates {
     dependencies: [u16; BODY_LIMIT],
     footprint: Vec<u16>,
     masks: Vec<u16>,
@@ -15,7 +15,7 @@ pub(super) struct Candidates {
 }
 
 impl Candidates {
-    pub(super) fn new(map: &Map) -> Self {
+    pub(crate) fn new(map: &Map) -> Self {
         let mut dependencies = [0_u16; BODY_LIMIT];
         let mut footprint = vec![0; map.bed().heights().len()];
         for id in 0..BODY_LIMIT {
@@ -59,7 +59,7 @@ impl Candidates {
         clippy::cast_possible_truncation,
         reason = "bed texels are GPU metres and masks fit sixteen bits"
     )]
-    pub(super) fn update(&mut self, map: &Map) -> bool {
+    pub(crate) fn update(&mut self, map: &Map) -> bool {
         self.masks.copy_from_slice(&self.footprint);
         for id in 0..BODY_LIMIT {
             if self.dependencies[id] == 0 {
@@ -84,12 +84,7 @@ impl Candidates {
                 continue;
             }
             dirty = true;
-            let mut ids = mask;
-            let mut reachable = 0;
-            while ids != 0 {
-                reachable |= self.dependencies[ids.trailing_zeros() as usize];
-                ids &= ids - 1;
-            }
+            let reachable = required(&self.dependencies, mask);
             pixel[1] = f32::from(mask);
             pixel[2] = f32::from(reachable);
         }
@@ -99,9 +94,28 @@ impl Candidates {
         dirty
     }
 
+    /// The same set of rows the shader may read over these bed taps,
+    /// including every receiver that contributes through a join.
+    pub(crate) fn rows(&self, taps: impl Iterator<Item = usize>) -> u16 {
+        if !self.prepared {
+            return u16::MAX;
+        }
+        let mask = taps.fold(0, |mask, i| mask | self.masks[i]);
+        required(&self.dependencies, mask)
+    }
+
     pub(super) fn bed(&self) -> &[[f32; 4]] {
         &self.bed
     }
+}
+
+fn required(dependencies: &[u16; BODY_LIMIT], mut ids: u16) -> u16 {
+    let mut reachable = 0;
+    while ids != 0 {
+        reachable |= dependencies[ids.trailing_zeros() as usize];
+        ids &= ids - 1;
+    }
+    reachable
 }
 
 // Each block ORs the possible owners of a four-by-four square of bed

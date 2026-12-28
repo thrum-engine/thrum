@@ -43,12 +43,21 @@ impl Underwater {
         centre: [f64; 2],
         radius: [f64; 2],
         bands: [f64; 2],
+        rows: u16,
     ) -> Option<f64> {
         let mut level = f64::NEG_INFINITY;
         let mut flow = [0.0_f64; 2];
         let mut wind = [0.0_f64; 4];
         let mut magnitude = 1.0_f64;
         for (id, body) in (0..).map_while(|i| map.body(i).map(|body| (i, body))) {
+            // Hollows are sampled on a lattice of their own before the
+            // main bed, outside the chart candidate masks.
+            if id < u16::BITS as usize
+                && rows & (1 << id) == 0
+                && !matches!(body.kind, BodyKind::Hollows(_))
+            {
+                continue;
+            }
             for (bound, gain) in wind.iter_mut().zip(body.gains) {
                 *bound = bound.max(gain);
             }
