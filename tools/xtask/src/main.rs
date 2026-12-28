@@ -168,6 +168,13 @@ const WEB_LINT: &[WebLint] = &[
         features: None,
         default_features: true,
     },
+    // The coast includes generated declarations for both the rivers and the settled beach.
+    WebLint {
+        packages: &["water-scene"],
+        targets: "--lib",
+        features: None,
+        default_features: true,
+    },
     // The development page also supports material hook reload.
     WebLint {
         packages: &["v1-game", "thrum-app"],
@@ -589,6 +596,7 @@ mod tests {
             ("thrum-game", None),
             ("thrum-game", Some("multiplayer,dev")),
             ("thrum-audio", Some("mix-module")),
+            ("water-scene", None),
         ] {
             assert!(
                 super::WEB_LINT.iter().any(|lint| lint.packages == [package]

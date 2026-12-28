@@ -633,6 +633,9 @@ fn solve_beach(
     thrum_water_model::BreakerSection::from_beach(bed, 0.0, offshore, inshore, wave, profile)
 }
 
+#[cfg(target_arch = "wasm32")]
+include!(concat!(env!("OUT_DIR"), "/beach_package.rs"));
+
 /// A page goes on from the settled water that it was packed with, or its first picture would wait
 /// for seconds of surf.
 #[cfg(target_arch = "wasm32")]
@@ -640,7 +643,6 @@ fn solve_beach(
     bed: &Bed,
     wave: thrum_sea_model::Component,
 ) -> Result<thrum_water_model::BreakerSection, thrum_water_model::WaterError> {
-    include!(concat!(env!("OUT_DIR"), "/beach_package.rs"));
     let (offshore, inshore, profile) = STRAND;
     let beach = BEACH
         .map(thrum_water_model::SettledBeach::from_bytes)
