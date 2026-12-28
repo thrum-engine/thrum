@@ -2,8 +2,8 @@
 use super::Site;
 use std::f64::consts::TAU;
 use thrum_water_model::{
-    Bed, Body, BodyKind, Chart, ChartSamples, FlowBands, FlowBandsProfile, FlowSample, Gauge, Map,
-    Profile, River, RiverRouting, Stage, WaterError,
+    Bed, Body, BodyKind, Chart, ChartSamples, Chop, FlowBands, FlowBandsProfile, FlowSample, Gauge,
+    Map, Profile, River, RiverRouting, Stage, WaterError,
 };
 
 pub(super) const HALF_COAST: usize = 84;
@@ -185,7 +185,7 @@ pub(crate) fn terrain(site: Site) -> Result<Bed, WaterError> {
 
 // The independent survey fixture integrates a fixed flow across each cross-section.
 // A depth-weighted profile slows at the bed and at the wetted banks.
-fn survey(bed: &Bed, gauge: f64, rate: f64) -> FlowSample {
+fn survey(bed: &Bed, gauge: f64, rate: f64) -> Result<FlowSample, WaterError> {
     let (_, step, [width, _]) = bed.lattice();
     let mut sample = FlowSample {
         levels: Vec::new(),
@@ -213,10 +213,20 @@ fn survey(bed: &Bed, gauge: f64, rate: f64) -> FlowSample {
                 roughness * (0.57 + ledge * 0.27),
                 roughness * (0.55 + ledge * 0.41),
             ]);
-            sample.loss.push(ledge * roughness * 0.03);
         }
     }
-    sample
+    sample.estimate_loss(bed, 0.042, Chop::default())?;
+    add_breaking(bed, &mut sample);
+    Ok(sample)
+}
+
+fn add_breaking(bed: &Bed, sample: &mut FlowSample) {
+    let chop = Chop::default();
+    for (i, &height) in bed.heights().iter().enumerate() {
+        let [u, v] = sample.currents[i];
+        let depth = sample.levels[i] - height;
+        sample.gains[i] = chop.with_breaking(sample.gains[i], depth, u.hypot(v), sample.loss[i]);
+    }
 }
 
 fn channel(
@@ -229,7 +239,7 @@ fn channel(
     let Some(registered) = fixed else {
         return alder(bed, body, profile, store);
     };
-    let samples = vec![survey(&bed, 0.0, RATES[1])];
+    let samples = vec![survey(&bed, 0.0, RATES[1])?];
     let footprint = (0..bed.heights().len())
         .map(|i| {
             let [x, z] = bed.point(i);
@@ -313,6 +323,9 @@ fn alder(
                 gauges[i] = None;
             }
         }
+    }
+    for s in &mut flows.samples {
+        add_breaking(&bed, s);
     }
     body.kind = BodyKind::Chart(chart);
     let mut map = Map::prepare(bed, vec![body], profile)?;
@@ -467,7 +480,7 @@ mod tests {
                 // section where it is fed. Open water at both ends stops
                 // before the dry margin and the held receiver.
                 for (gauge, q) in [-0.22, 0.0, 0.31, 0.62, 0.95].into_iter().zip(RATES) {
-                    let survey = survey(bed, gauge, q);
+                    let survey = survey(bed, gauge, q).expect("fixed survey");
                     for z in 3..height - 3 {
                         if !(-38.0..=21.0).contains(&bed.point(z * width)[1]) {
                             continue;

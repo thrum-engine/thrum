@@ -2,8 +2,8 @@
 //! and numerical probes all use the same half-metre bed. This is a fixed
 //! survey fixture. Flood tests continue to use the routed Alder reach.
 use thrum_water_model::{
-    Bed, Body, BodyKind, Chart, ChartSamples, FlowBands, FlowBandsProfile, FlowSample, Gauge, Map,
-    Profile, River, Stage, WaterError, survey_current,
+    Bed, Body, BodyKind, Chart, ChartSamples, Chop, FlowBands, FlowBandsProfile, FlowSample, Gauge,
+    Map, Profile, River, Stage, WaterError, survey_current,
 };
 
 mod channel;
@@ -86,7 +86,7 @@ fn profile(bed: &Bed, reach: Reach, live: bool, stage: f64) -> Result<FlowSample
         levels: Vec::with_capacity(count),
         currents: Vec::with_capacity(count),
         gains: Vec::with_capacity(count),
-        loss: Vec::with_capacity(count),
+        loss: Vec::new(),
     };
     let mut depths = Vec::with_capacity(count);
     let mut spring = Vec::with_capacity(height);
@@ -107,30 +107,35 @@ fn profile(bed: &Bed, reach: Reach, live: bool, stage: f64) -> Result<FlowSample
         rate,
     )?;
     for (j, &amount) in spring.iter().enumerate() {
-        let lower = j.saturating_sub(1);
-        let upper = (j + 1).min(height - 1);
-        let dz = bed.point(upper * width)[1] - bed.point(lower * width)[1];
-        let grade = (sample.levels[lower * width] - sample.levels[upper * width]) / dz;
         for i in j * width..(j + 1) * width {
-            let d = depths[i];
             let current = if amount > 0. {
                 flow[i - first * width].map(|u| amount * u)
             } else {
                 [0.; 2]
             };
             sample.currents.push(current);
-            let [u, v] = current;
-            let speed = u.hypot(v);
-            let froude = speed / (9.81 * d.max(0.01)).sqrt();
-            // The survey supplies a bounded two-band response to local
-            // Froude number. The water owner applies its depth limiter.
-            sample.gains.push(if live {
-                [(1.26 * froude).min(1.), (1.70 * froude).min(1.)]
-            } else {
-                [0.; 2]
-            });
-            sample.loss.push((grade * v).max(0.) * d);
         }
+    }
+    sample.fit_pressure(bed)?;
+    let manning = match reach {
+        Reach::Bend => 0.040,
+        Reach::Gorge => 0.050,
+    };
+    let chop = Chop::default();
+    sample.estimate_loss(bed, manning, chop)?;
+    for (i, &height) in bed.heights().iter().enumerate() {
+        let d = sample.levels[i] - height;
+        let [u, v] = sample.currents[i];
+        let speed = u.hypot(v);
+        let froude = speed / (9.81 * d.max(0.01)).sqrt();
+        // Preserve the survey's background ripple spectrum. Add the
+        // roller only where the current dissipates energy.
+        let gains = [(1.26 * froude).min(1.), (1.70 * froude).min(1.)];
+        sample.gains.push(if live {
+            chop.with_breaking(gains, d, speed, sample.loss[i])
+        } else {
+            [0.; 2]
+        });
     }
     Ok(sample)
 }

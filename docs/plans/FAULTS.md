@@ -54,8 +54,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 
 ## Water
 
-- River Bend's rapids never whiten from their own flow: the loss there leaves out the weight of water, about 9,810, and foam
-  starts at 24 W/m² (`tests/water/src/shore/valley.rs`, and the same in `shore/bed.rs`). Read.
 - When a scene starts, each boat sends out a ring and bobs, because its pressure begins in one step on flat water. Start the
   wake from the still answer to the first pressures (the `reset` arm of `crates/thrum-water/src/interaction/gpu.rs`). Seen.
 - Leaves that settle on a lake come to rest as one thin arc about 9 m wide. Older.

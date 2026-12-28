@@ -2,6 +2,9 @@
 
 use crate::WaterError;
 
+mod loss;
+mod pressure;
+
 #[cfg(test)]
 mod tests;
 

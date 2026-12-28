@@ -13,6 +13,13 @@ fn prepare_transport(@builtin(global_invocation_id) id: vec3<u32>) {
     var movement = vec4(0.0);
     if row.body != NO_BODY {
         let depth = select(1e30, row.row.water.x - row.bed, row.has_bed);
+        // A river's exposed film breaks up as it ages, including in
+        // quiet reaches between rapids. Bulk air retains its own rise
+        // time and continues feeding new bubbles at the surface.
+        if map.flow_layers[row.body].x != 0u {
+            let survivor = exp(-dt / 2.54);
+            stocks = vec4(stocks.x, stocks.yzw * survivor);
+        }
         let raw_flow = map_flow(point, row.body);
         let flow = vec3(
             select(vec2(0.0), raw_flow.xy, map.flow_layers[0].y != 0u),

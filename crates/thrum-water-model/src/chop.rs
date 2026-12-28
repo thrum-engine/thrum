@@ -56,4 +56,29 @@ impl Chop {
         let h = self.heights(depth, speed, manning);
         [h[0] / self.band_rms[0], h[1] / self.band_rms[1]]
     }
+
+    /// Add roughness from breaking to the two gains already carried by
+    /// the current. Supply breaking power in W/m² (a flow sample's loss).
+    /// The flow bands carry the resulting displacement in the current's
+    /// frame, at simulation time and drawing time alike.
+    #[must_use]
+    pub fn with_breaking(&self, gains: [f64; 2], depth: f64, speed: f64, power: f64) -> [f64; 2] {
+        if depth <= 0. || power <= 0. {
+            return gains;
+        }
+        // A roller turns over in about one gravity time across its
+        // depth. Faster water leaves it sooner. Take 12% of the
+        // work in this interval as wave energy E = rho g <eta²>.
+        let residence = depth / ((crate::GRAVITY * depth).sqrt().max(speed));
+        let variance = 0.12 * residence * power / (crate::WATER_DENSITY * crate::GRAVITY);
+        let [a, b] = std::array::from_fn(|i| self.band_rms[i] * gains[i]);
+        let limit = self.depth_limit * depth * 0.25;
+        let extra = variance.min(limit * limit - a * a - b * b);
+        if extra <= 0. || self.band_rms[1] <= 0. {
+            return gains;
+        }
+        // A breaking bore rolls over on the scale of several depths.
+        // Leave the short ripples on it to skin friction.
+        [gains[0], (b * b + extra).sqrt() / self.band_rms[1]]
+    }
 }

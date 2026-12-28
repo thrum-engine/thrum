@@ -1,5 +1,82 @@
 use super::super::{Site, bed};
 use super::*;
+
+#[test]
+fn the_survey_puts_its_breaking_power_in_riffles_and_the_wake_of_the_shoal() {
+    use thrum_water_model::{GRAVITY, WATER_DENSITY};
+    for reach in [Reach::Bend, Reach::Gorge] {
+        let bed = bed::terrain(Site::Valley(reach)).expect("surveyed valley");
+        let (_, dx, _) = bed.lattice();
+        let [a, b] = match reach {
+            Reach::Gorge => [7.5, -36.],
+            Reach::Bend => [21., -27.],
+        };
+        for stage in [0., RISE] {
+            let flow = profile(&bed, reach, true, stage).expect("charted flow");
+            let mut peak = [0.0_f64; 3];
+            let mut area = [0.; 3];
+            let mut total = 0.;
+            for (i, &w) in flow.loss.iter().enumerate() {
+                assert!(w.is_finite() && w >= 0.);
+                if bed.heights()[i] >= flow.levels[i] {
+                    assert_eq!(w, 0.);
+                    continue;
+                }
+                let z = bed.point(i)[1];
+                total += w * dx * dx;
+                let section = if (z - a).abs() < 9. {
+                    0
+                } else if (z - b).abs() < 9. {
+                    1
+                } else if (z + 6.).abs() < 4. {
+                    2
+                } else {
+                    continue;
+                };
+                peak[section] = peak[section].max(w);
+                if w > 40. {
+                    area[section] += dx * dx;
+                }
+            }
+            // Each shoal breaks over more than a few isolated cells.
+            for riffle in 0..2 {
+                assert!(peak[riffle] > 1.5 * peak[2]);
+                assert!(area[riffle] > 30.);
+            }
+            let drop = reach.level(-104.) - reach.level(104.);
+            if reach == Reach::Gorge {
+                let mut high = 0.0_f64;
+                let mut low = 0.0_f64;
+                let mut rms = 0.0_f64;
+                let mut volume = 0.;
+                let [short, long] = FlowBandsProfile::default().rms;
+                for (i, &height) in flow.levels.iter().enumerate() {
+                    let z = bed.point(i)[1];
+                    let delta = height - reach.level(z) - stage;
+                    if height > bed.heights()[i] {
+                        volume += delta * dx * dx;
+                    }
+                    if !(1.0..=14.0).contains(&z) {
+                        continue;
+                    }
+                    high = high.max(delta);
+                    low = low.min(delta);
+                    let [a, b] = flow.gains[i];
+                    rms = rms.max((a * short).hypot(b * long));
+                }
+                assert!(volume.abs() < 1e-8);
+                assert!(high > 0.04 && low < -0.06);
+                assert!(rms > 0.09);
+            }
+            let available = WATER_DENSITY * GRAVITY * discharge(&bed, reach, stage) * drop;
+            assert!(
+                total < available,
+                "{reach:?} {stage}: {total} W > {available} W"
+            );
+        }
+    }
+}
+
 #[test]
 fn valley_replay_has_identical_wet_support_and_flux_in_each_arm() {
     for reach in [Reach::Bend, Reach::Gorge] {
@@ -77,6 +154,13 @@ fn valley_replay_has_identical_wet_support_and_flux_in_each_arm() {
         assert_eq!(gauge.gauges, vec![0., RISE]);
         let raised = &gauge.charts[0].samples[1];
         assert!(discharge(land, reach, RISE) > reach.discharge());
+        assert!(
+            raised
+                .levels
+                .iter()
+                .zip(&survey.levels)
+                .all(|(high, low)| high > low)
+        );
         assert!(gauge.charts[0].wetting[0].iter().any(Option::is_some));
         for j in 0..size[1] {
             let a = j * size[0];

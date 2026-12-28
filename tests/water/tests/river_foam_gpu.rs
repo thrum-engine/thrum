@@ -105,6 +105,21 @@ mod river_foam {
                     (measured - air).abs() < 0.00001,
                     "air at {p:?}: {measured} vs {air}"
                 );
+                if !enabled {
+                    // With births off, the only new fresh film comes from
+                    // rising air. Age the previous stock through this one
+                    // step, before advection. A river also sheds the
+                    // exposed film with a 2.54 s e-folding time.
+                    let [a, b, _, _] = stocks[previous + i as usize].map(f64::from);
+                    let fresh = (-dt / 6.).exp();
+                    let rise = a * ((-dt / 6.).exp() - (-dt / 2.4).exp()) / (1. - 2.4 / 6.);
+                    let expected = ((b * fresh) + 0.6 * rise) * (-dt / 2.54).exp();
+                    let film = f64::from(parcels[i as usize][0][1]);
+                    assert!(
+                        (film - expected).abs() < 0.00001,
+                        "freshwater at {p:?}: {film} vs {expected}"
+                    );
+                }
             }
             let stats = &mut stations[station];
             stats.cells += 1;
@@ -204,9 +219,17 @@ mod river_foam {
         assert!(current[4].births > 0.05 && current[5].births > 0.05 && current[6].births > 0.05);
         assert!(fading.iter().all(|station| station.births == 0.0));
         assert!(current.iter().all(|station| station.cells > 0));
+        // Compensate for surface bubbles popping in fresh water.
+        // The inflow must outpace decay at the transition. A second,
+        // formerly clear station has no local births at either time.
+        let surviving = (-((STEP * (68 - 24)).as_secs_f32()) / 2.54).exp();
         assert!(
-            fading[1].cover >= current[1].cover,
+            fading[1].cover > surviving * current[1].cover,
             "the transition receives transported foam even though births are off"
+        );
+        assert!(
+            current[2].cover < 1e-6 && fading[2].cover > 1e-5,
+            "foam must reach the quiet pool from upstream"
         );
         assert!(fading[4].cover < current[4].cover && fading[5].cover < current[5].cover);
     }

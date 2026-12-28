@@ -21,7 +21,7 @@ fn river_foam_grain(point: vec2<f32>, direction: vec2<f32>, fine: vec2<f32>) -> 
     return vec4(thread,cluster_field,pores,bubbles);
 }
 
-fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool) -> vec4<f32> {
+fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool, roll: f32) -> vec4<f32> {
     let cover = clamp(stocks.y + 0.16 * stocks.z, 0.0, 1.0);
     if cover < 0.0001 { return vec4(0.0, 1.0, 0.0, 0.0); }
 
@@ -78,19 +78,26 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
         let slope = 0.69 * small + 0.33 * (noise.xy - 0.5);
         return mix(vec4(raft, density, slope), vec4(threshold * 0.76, 1.0, 0.0, 0.0), distant);
     }
-    let amount = sqrt(cover);
-    let edges = noise.x + dot(noise.zw-0.5, fine*vec2(0.33,0.19));
-    let width = 0.032 + 0.119*amount;
-    let blur = clamp(1.75*footprint,0.014,0.095);
-    let threads = 1.0-smoothstep(width-blur,width+blur,abs(edges-0.48));
-    let rim=0.76 - 0.65*amount;
-    let groups = smoothstep(rim,rim+0.15+0.17*amount,noise.y+0.18*(noise.z-0.5)*fine.x);
-    // Smaller cells open first in older, less densely packed film.
-    let open = 0.40 + 0.15*clamp(stocks.z/max(0.001,stocks.y+stocks.z),0.0,1.0);
-    let pores = smoothstep(open-0.08,open+0.10,noise.z+0.32*(noise.w-0.5)*fine.y);
-    let packing = mix(0.68,0.14+0.86*pores,fine.x);
-    let resolved = amount * threads * groups * packing;
-    let average = 0.22 * cover;
-    let antialias = smoothstep(0.038,0.19,footprint);
-    return vec4(mix(resolved,average,antialias)*smoothstep(0.014,0.063,cover), 1.0, 0.0, 0.0);
+    // The white part of a rapid gathers on the high side of a wave.
+    // Use turbulent air for the mean area of fresh rafts. The same
+    // locally moving features define the gaps and the bubble cloud.
+    let small = fine * (noise.zw - 0.5);
+    let island = noise.y - 0.5;
+    let rim = noise.x - 0.5;
+    let small_edge = dot(small, vec2(0.39,0.17));
+    let rank = 3.35*island + 3.43*rim + 3.6*small_edge;
+    let blur = sqrt(0.049 + 0.49 * (1.-fine.x) + 2. * smoothstep(0.045,0.16,footprint));
+    let turbulence = 1. - exp(-AIR_OPACITY * stocks.x);
+    let area = cover * (0.11 + 0.33 * turbulence);
+    let shifted = film_quantile(area) + roll;
+    let cells = gaussian_lower_tail((shifted - rank) / blur);
+    let pores = clamp(0.70 + dot(vec2(0.48, 0.44), small), 0., 1.);
+    let threads = 1. - smoothstep(0.028,0.075,abs(rim + small_edge));
+    let film = mix(cells * pores, 1., 0.59 * threads * sqrt(area));
+    let packed = min(0.14 + 2.7 * stocks.x, 0.78);
+    let cloud = gaussian_lower_tail((film_quantile(packed) - rank) / (0.28 + 0.4*blur));
+    let density = 0.105 + 0.895 * cloud / packed;
+    let slope = 0.86*small + 0.38*vec2(island,rim);
+    let mean = vec4(area*0.8, 1., 0., 0.);
+    return mix(vec4(film,density,slope), mean,smoothstep(0.052,0.17,footprint));
 }

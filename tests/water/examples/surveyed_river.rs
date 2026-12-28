@@ -101,7 +101,7 @@ fn map(survey: &Survey, registered: bool) -> Result<Map, thrum_water_model::Wate
     };
     let depth = |i: usize| (survey.levels[i] - survey.bed[i]).max(0.);
     let count = survey.bed.len();
-    let sample = FlowSample {
+    let mut sample = FlowSample {
         levels: survey.levels.clone(),
         currents: survey.currents.clone(),
         // Ripple heights from each cell's depth and speed. Authored gains fit here too.
@@ -112,9 +112,13 @@ fn map(survey: &Survey, registered: bool) -> Result<Map, thrum_water_model::Wate
                     .map(|gain| gain * survey.boulders[i])
             })
             .collect(),
-        // Watts a square metre lost to breaking, which feeds foam. None in this survey.
-        loss: vec![0.; count],
+        loss: Vec::new(),
     };
+    sample.estimate_loss(&bed, survey.manning, chop)?;
+    for (i, gains) in sample.gains.iter_mut().enumerate() {
+        let [x, z] = sample.currents[i];
+        *gains = chop.with_breaking(*gains, depth(i), x.hypot(z), sample.loss[i]);
+    }
     // Cover the wet samples and the dry ring around them, so the banks hold the shoreline.
     let width = survey.size[0];
     let wet: Vec<_> = (0..count).filter(|&i| depth(i) > 0.).collect();

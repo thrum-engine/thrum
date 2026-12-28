@@ -99,9 +99,16 @@ gives the prescribed discharge even when several arms share it.
 
 For uniform roughness the fit minimises squared transport weighted by inverse conveyance
 (depth to the power −5/3). A straight channel then has the Manning distribution across its
-width. This estimate uses square cells, two closed side walls and open ends. It does not
-estimate stage, momentum loss or jumps. Cinder Reach and River Bend use this fit. The full
-shallow-water solve above still supplies rivers declared from a bed and sources.
+width. This estimate uses square cells, two closed side walls and open ends. Cinder Reach and
+River Bend use this fit. Rivers declared from a bed and sources still use the full shallow-water solve.
+
+A section survey can miss the rise where the current meets a rock. Before fitting its losses,
+`FlowSample::fit_pressure` optionally recovers those shorter changes in level. Across each wet
+face the target drop is the normal component of `(u · ∇)u` times spacing over gravity.
+A local least-squares fit balances that drop against the measured level over one depth.
+Each update moves water between two wet cells and leaves at least three quarters of each
+depth. Transport stays fixed. The fit preserves the volume of each connected reach and cannot
+flood a new cell. It cannot predict the location of a jump or the height of backwater.
 
 ### Several flows and one gauge
 
@@ -158,8 +165,21 @@ The solver keeps an energy account, and a cell's **loss** is the power that brea
 The first term is jumps, ledges and the wakes of rocks. The second is friction beyond what chop can hold, which whitens a
 steep chute. A chute of 12% carrying 0.15 m²/s loses about 66 W/m². Below 24 W/m² the surface stays dark, and from 40 W/m² it
 breaks fully (`CHART_LOSS_BREAKING`, `water/foam.rs`). To whiten a reach, reshape its bed. Raising the roughness everywhere
-hides the flow's direction and the banks. A hand-made chart must supply loss in the same units, `ρ g` included. Falls don't
-use the threshold, and `water/falls/plunge.rs` has its own copy of the birth rate, so tune both.
+hides the flow's direction and the banks. Falls supply power directly at their landing points.
+
+For surveyed flows `FlowSample::estimate_loss` uses the mean transport on each wet face and the
+drop of elevation plus kinetic head. It limits positive work to the net drop of each connected
+flow before reserving bed friction up to the chop limit. A spurious acceleration and deceleration
+in a level survey cannot supply power twice. The result includes `ρ g` and uses the solver's units.
+`Chop::with_breaking` adds a roller to the long band. It assigns 12% of the breaking power over one
+gravity time, or the time to travel one depth if shorter, to wave energy `ρ g × height variance`.
+This share is an estimate. The combined significant height can only grow to 60% of the depth.
+
+River foam follows the moving water. Patches gather on the high side of a wave, with denser air
+beneath them. The exposed film has a 2.54 s decay time in addition to the usual transfer from fresh
+to older foam. This freshwater estimate comes from the Monahan and Zietlow experiment described in
+[Bubbles Produced by Breaking Waves in Fresh and Salt Waters](https://journals.ametsoc.org/view/journals/phoc/30/7/1520-0485_2000_030_1809_bpbbwi_2.0.co_2.xml).
+The air below keeps its own rise time. The river chart provides the freshwater assumption.
 
 ### Rings on running water
 
@@ -187,11 +207,12 @@ inside each interval, because a joined level doesn't have to rise steadily with 
 **Births and rings differ.** Foam and air come from the whole power of the fall, `ρ g q z`. An impulse comes only from the
 unsteady part, with its mean removed (`PlungeProfile`). Pressing the full weight on a pool would hold a permanent dent in it.
 
-**The sheet is ribbons and strands, not a surface with a pattern.** `water/falls/sheet.rs` draws a film over the crest, joined
-ribbons while the water is thick, and round strands once it thins, with splash sprites at the foot. The first pass writes only
-depth and coverage, for the solid cores. The second blends in all the colour. Both run before the water gathers the scene, so
-the pool sees the fall. The pattern is fixed to the time a piece of water left the lip, so it stretches as the water speeds
-up. The breakup length, `6 × q^0.32` by default, makes a flood look clearer than a middling flow, so tune `SheetProfile` by eye.
+**Water keeps its time of release.** `water/falls/sheet.rs` draws a film over the crest and a sheet
+that breaks into smaller streams. A depth pass covers the solid cores and a second pass adds colour.
+Both run before the surface gathers the scene, so the pool sees the fall. Where the sheet hits stone,
+successive paths keep their release times during gauge changes. Spray leaves the impact and pool
+after the surface writes depth. The breakup length, `6 × q^0.32` by default, makes a flood look clearer
+than a middling flow.
 
 ## Numbers that must hold
 
@@ -228,9 +249,7 @@ The fall's sheet took the most attempts. Don't go back to these:
 - **Steady flows only.** There is no flood front, no travel time and no backwater from one routed river into another. When a
   closed river opens, it is wet along its whole length at once. No river takes rain or puddle overflow.
 - The solver is first order. A steep fast reach stands a few per cent too deep at 0.25 m cells.
-- **Falls are drawn only in `tests/water`.** They have no sound and no mist in the air.
-- `tests/water/src/shore/valley.rs` (River Bend and Cinder Reach) isn't solved. It writes levels and currents from a survey
-  function, and its loss leaves out `ρ g`, so it never foams from the flow. The one in `shore/bed.rs` is the same.
+- **Falls are drawn only in `tests/water`.** There is spray at contacts, but no sound or wind-carried fog bank.
 - The island's fall adds a closed sample by hand (`add_closed_spring_sample` in `tests/water/src/river/store.rs`). It isn't
   in the key, so delete the stored files after editing it.
 - `tests/v1-game` loads a solved river, but nothing there moves its gauge.

@@ -263,12 +263,20 @@ x changing fastest.
 | Flow-band gains | multiples of each band's own height | zero |
 | Loss | watts a square metre, which feeds foam | zero |
 
+Fill in missing observations **before** copying levels and currents into the chart.
+`survey_current` fits transport from depths and discharge. If your levels describe whole sections,
+`sample.fit_pressure(&bed)?` estimates local rises and dips where that current turns. Omit this step
+where you have measured those levels. Keep a solver's losses, or use
+`sample.estimate_loss(&bed, manning, chop)?` once at each surveyed gauge to estimate them.
+Both methods work on `FlowSample` during preparation.
+
 1. Prepare the `Map` with a `Chart` that covers the wet samples and a dry ring around them.
 2. Call `Map::set_flow_bands`, then `Map::add_river` with a `River` whose first `FlowSample` holds
    the same levels and currents as the chart. Use one gauge at `0.0` and a fixed `Gauge::Stage`.
    A sample that differs from the chart is refused and the map stays as it was.
 3. Take the gains from `thrum_water_model::Chop::gains`, which reads depth, speed and
-   Manning's roughness, or supply your own.
+   Manning's roughness, or supply your own. For a rough reach, pass each pair of gains to
+   `chop.with_breaking(gains, depth, speed, sample.loss[i])` to include waves raised by breaking.
 4. Call `Map::set_forcing`, then `Water::mapped`.
 
 **If the water has a current but no ripples**, ask the report about a wet point:
