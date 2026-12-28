@@ -383,7 +383,12 @@ fn apply_providers(source: String, cloud: bool, shadowed: SunShadows) -> String 
     let source = if shadowed == SunShadows::Enabled {
         source
     } else {
-        source.replace("sun_factor = sun_visibility(input,receiver);", "")
+        // The decision to look for a shadow reads snow cover from the same
+        // uniforms. Leave out the decision along with the lookup.
+        source.replace(
+            wgsl!(@bytes "synthetic/forward/default_sun.wgsl"),
+            "    var sun_factor = 1.0;\n    let submerged = false;\n",
+        )
     };
     if !cloud {
         return source;

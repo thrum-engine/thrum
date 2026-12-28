@@ -703,6 +703,12 @@ fn faces_sun(n: vec3<f32>, receiver: ShadowReceiver) -> bool {
 // yet a Sun below the horizon would ask for the longest searches.
 const SUN_UNSEEN: f32 = 1e-7;
 fn sun_counts(position: vec3<f32>) -> bool {
+    // A bright Sun at the eye is reason enough to look for a shadow. Only the material needs
+    // its actual strength here. At dusk a high receiver may still see it after the eye has lost
+    // it, so a dark reading cannot rule it out. Snow uses the shadow for sky fill as well.
+    if shadows.weather_surface.x == 0.0 && any(light.irradiance.rgb * scene_storage_scale() > vec3(SUN_UNSEEN)) {
+        return true;
+    }
     return any(sun_irradiance(position) * scene_storage_scale() > vec3(SUN_UNSEEN));
 }
 

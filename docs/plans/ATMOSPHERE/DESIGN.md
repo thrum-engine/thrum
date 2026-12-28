@@ -63,6 +63,10 @@ A contribution calls `SceneSurface::environment_products` and gets a layout, a b
   clear sunset in under a solid deck. `sky_cube_direction` (`atmosphere/chart_lighting.wgsl`) holds them above it.
 - Clouds lit at twilight use `environment_cloud_sun`, which fades the Sun as the planet covers its disc.
   `sun_irradiance` treats the Sun as a point and is exactly zero behind the planet.
+- A bright surface Sun at the camera is reason enough to look for a shadow. A dim one still needs the
+  test at the receiver, since a high ridge can see the Sun after the camera has lost it. Snow always
+  needs that test because its shadow also changes the sky fill. The material takes the strength of the
+  Sun at the receiver in every case.
 
 `atmosphere/products/tests` holds the lent functions to the stored products, with wrong lookups that must fail.
 `scripts/check_environment_browser.mjs` covers Chrome. No test holds the daytime sky to an independent reference.
