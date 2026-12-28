@@ -200,7 +200,16 @@ One visit with `--repeats 1` is diagnostic only. This estimates offscreen Metal 
 display swaps, Chrome or time to load. After a pass raise `--hz` by ten for the next round with a new output path.
 
 To check a gain use `--only turn --before tmp/water/base` on a new build with the same inputs.
-This runs [paired timing](PAIRED-TIMING.md) including its noise control. A whole-battery run can show where
+This runs [paired timing](PAIRED-TIMING.md) including its noise control.
+
+To estimate what drawing water adds to a frame, use `--only ledge --water-cost` with the same program in
+both arms. This works for water-scene journeys. It checks the first submission for a water surface only
+in the full arm, then alternates the same track with and without the water contributions, including local
+liquid at the dock. The CPU and GPU differences include changed workloads in the rest of the scene, such
+as reflections, visibility and the loss of water query replies. The world still ticks and the controls
+still run. This comparison measures the effect of enabling water, and cannot earn a budget pass.
+
+Use `python3 scripts/device_lock.py quiet --` for paired comparisons. A whole-battery run can show where
 time goes, but separate runs on a shared machine cannot establish a speedup.
 
 ## Weather passages

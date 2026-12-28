@@ -8,6 +8,20 @@ use std::sync::Mutex;
 use thrum_app::sky::{ControlId, Controls, Text};
 use thrum_water::quality::{Control, Preset, Resolved, Selection};
 
+/// Select the dry arm of a native cost comparison at launch.
+pub const COST_CONTROL_VARIABLE: &str = "THRUM_WATER_COST_CONTROL";
+
+static COST_CONTROL: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Omit water contributions for this replay process. Leave drivers and controls installed.
+pub fn omit_water_draw() {
+    COST_CONTROL.get_or_init(|| ());
+}
+
+pub(crate) fn water_control() -> bool {
+    COST_CONTROL.get().is_some()
+}
+
 static PROJECTION: Mutex<Option<thrum_water::CausticProjection>> = Mutex::new(None);
 
 /// Select the requested caustic projection before constructing the scene.

@@ -248,6 +248,9 @@ fn run_water(
 ) {
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os(thrum_app::sky::REPLAY_VARIABLE) {
+        if std::env::var_os(water_scene::quality::COST_CONTROL_VARIABLE).is_some_and(|v| v == "1") {
+            water_scene::quality::omit_water_draw();
+        }
         return thrum_app::sky::run_replay(config.name, game, std::path::Path::new(&path));
     }
     #[cfg(target_os = "macos")]

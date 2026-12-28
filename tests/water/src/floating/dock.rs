@@ -483,11 +483,15 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
             });
         }
     })
-    .with_sun_path(water.sun_path_provider())
     .with_contribution(Box::new(shore), || ContentStatus::Drawn(1))
-    .with_contribution(Box::new(draw), || ContentStatus::Drawn(1))
-    .with_contribution(Box::new(water), || ContentStatus::Drawn(1))
-    .with_contribution(Box::new(liquid), || ContentStatus::Drawn(1));
+    .with_contribution(Box::new(draw), || ContentStatus::Drawn(1));
+    let game = if crate::quality::water_control() {
+        game
+    } else {
+        game.with_sun_path(water.sun_path_provider())
+            .with_contribution(Box::new(water), || ContentStatus::Drawn(1))
+            .with_contribution(Box::new(liquid), || ContentStatus::Drawn(1))
+    };
     Ok((game, report))
 }
 

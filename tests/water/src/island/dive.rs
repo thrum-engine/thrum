@@ -440,7 +440,7 @@ fn build(
     } else {
         game
     };
-    let game = if draw_water {
+    let game = if draw_water && !crate::quality::water_control() {
         game.with_sun_path(water.sun_path_provider())
             .with_contribution(Box::new(water), || ContentStatus::Drawn(1))
     } else {

@@ -1050,7 +1050,7 @@ fn from_map(
     } else {
         (game, None)
     };
-    let game = if surface == valley::Surface::Off {
+    let game = if surface == valley::Surface::Off || crate::quality::water_control() {
         game
     } else {
         game.with_sun_path(water.sun_path_provider())

@@ -1451,7 +1451,7 @@ fn build_island(
     } else {
         game
     };
-    let game = if draw_water {
+    let game = if draw_water && !crate::quality::water_control() {
         game.with_contribution(Box::new(water), || ContentStatus::Drawn(1))
     } else {
         game

@@ -69,6 +69,25 @@ def launcher(folder, directory, plan, name):
                 command=command, variables=env, folder=str(ROOT))
 
 
+def control(plan, current):
+    """Same clock, terrain and actors, without the water draw. A control never earns a budget pass."""
+    if plan['game'] != 'water-scene':
+        raise ValueError(f"no matched control for {plan['passage']}")
+    return current | dict(name='no water draw',
+                          variables=current['variables'] | {'THRUM_WATER_COST_CONTROL': '1'})
+
+
+def check_control(dry, wet):
+    """Refuse an unsupported launcher or an earlier build that silently ignores the switch."""
+    def draws_water(frame):
+        return any(label.rsplit(': ', 1)[-1] in ('water surface', 'local water') for label in frame['passes'])
+
+    if draws_water(dry) or not draws_water(wet):
+        raise ValueError('expected water only in the full replay')
+    if any(dry[k] != wet[k] for k in ('pose', 'output', 'drawn')):
+        raise ValueError('control changed the clock or extent')
+
+
 def ask(process, request):
     process.stdin.write(json.dumps(request) + '\n')
     process.stdin.flush()
@@ -81,7 +100,7 @@ def ask(process, request):
     raise RuntimeError(f'missing reply to {request}')
 
 
-def take(program, request, count):
+def take(program, request, count, *, first_only=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith('THRUM_')}
     with subprocess.Popen(program['command'], cwd=ROOT, env=env | program['variables'],
                           text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
@@ -90,7 +109,7 @@ def take(program, request, count):
             if prepared['frames'] != count:
                 raise ValueError('length mismatch')
             frames = []
-            for index in range(count):
+            for index in range(1 if first_only else count):
                 frame = ask(process, {'draw': index})['finished']
                 if (frame['frame'] != index or frame['output'] != request['output']
                         or any(not math.isfinite(frame[k]) or frame[k] <= 0 for k in ('cpu_ms', 'gpu_ms'))):
@@ -144,10 +163,13 @@ def visit(args, shot):
     current = launcher(args.build, directory, plan, 'current')
     request = dict(walk=plan['passage'], output=plan['extent'], scale_percent=100,
                    frames=plan['frames'], measure_hz=args.hz)
-    if args.before:
+    if args.before or args.water_cost:
         if 'scene' in plan:
             raise ValueError('use paired_timing for SDK comparisons with its standard clock')
-        before = launcher(args.before, directory, plan, 'before')
+        before = control(plan, current) if args.water_cost else launcher(args.before, directory, plan, 'before')
+        if args.water_cost:
+            check_control(*(take(arm, request, plan['frames'], first_only=True)['frames'][0]
+                            for arm in (before, current)))
         benchmark = dict(versions=[before, current], walk=request, resolve_ms=0.25, seconds=180)
         report = paired_timing.run_pairs(args.build/'thrum-bench', benchmark, directory/'pairs')
         print(shot['id'], report['finding'], flush=True)
@@ -181,14 +203,17 @@ def main():
     parser.add_argument('--height', type=int, default=1080, choices=(540, 720, 1080, 1440))
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--only', action='append', choices=[s['id'] for s in schedule('water')])
-    parser.add_argument('--before', type=Path, help='alternate with an earlier build of the same selected track')
+    comparisons = parser.add_mutually_exclusive_group()
+    comparisons.add_argument('--before', type=Path, help='alternate with an earlier build of the same selected track')
+    comparisons.add_argument('--water-cost', action='store_true',
+                             help='pair a water-scene track with the same inputs and no water draw')
     args = parser.parse_args()
     args.build, args.output = args.build.resolve(), args.output.resolve()
     if not args.build.is_relative_to(ROOT/'tmp'):
         parser.error('keep the timing programs under tmp/')
     if args.before:
         args.before = args.before.resolve()
-    if not 1 <= args.hz <= 240 or not 1 <= args.repeats <= 20 or (args.before and not args.only):
+    if not 1 <= args.hz <= 240 or not 1 <= args.repeats <= 20 or ((args.before or args.water_cost) and not args.only):
         parser.error('use 1–240 Hz, 1–20 repetitions and select a journey for paired comparisons')
     if not (args.build/'commit').exists():
         build(args.build)

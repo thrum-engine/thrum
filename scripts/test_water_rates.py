@@ -26,6 +26,29 @@ class Budget(unittest.TestCase):
                     self.assertEqual(captured['edits'], track['edits'])
                     self.assertEqual(captured['route'], track['route'])
 
+    def test_control_keeps_every_input_and_refuses_an_unmatched_route(self):
+        for shot in rates.schedule('water'):
+            plan = rates.controls(shot, [1920, 1080], 30)
+            current = dict(name='current', variables={'THRUM_REQUIRE_GPU': '1'}, command=['game'])
+            if shot['passage'] not in rates.player_sdk.GAMES:
+                other = rates.control(plan, current)
+                self.assertEqual(other['variables'].pop('THRUM_WATER_COST_CONTROL'), '1')
+                self.assertEqual(other | {'name': 'current'}, current)
+            else:
+                with self.assertRaises(ValueError):
+                    rates.control(plan, current)
+
+    def test_control_must_omit_water_and_retain_the_clock_and_resolution(self):
+        dry = dict(pose=[0, 0], output=[1920, 1080], drawn=[1920, 1080], passes={'sky': [1, 2]})
+        wet = dry | dict(passes={'effect after 1: water surface': [2, 4]})
+        rates.check_control(dry, wet)
+        for wrong in (wet, dry | dict(pose=[1, 0]), dry | dict(drawn=[960, 540]),
+                      dry | dict(passes={'effect 2: local water': [3, 5]})):
+            with self.assertRaises(ValueError):
+                rates.check_control(wrong, wet)
+        with self.assertRaises(ValueError):
+            rates.check_control(dry, dry)
+
     def test_one_slow_visit_cannot_hide_a_repeatable_slowdown(self):
         fast = take([(3, 12)] * 300)
         delayed = take([(3, 12)] * 270 + [(55, 12)] * 30)
