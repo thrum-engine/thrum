@@ -16,7 +16,7 @@ pub(super) const DECKS: Scene = Scene {
     build,
     act,
     holds,
-    saves: [2, 107, 301],
+    ..Scene::PLAIN
 };
 
 const ICE: Material = Material {

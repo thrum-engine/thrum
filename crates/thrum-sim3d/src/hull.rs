@@ -70,62 +70,51 @@ impl Hull {
         }
     }
 
-    fn vertices(self) -> ([Vertex; 8], usize) {
-        let mut points = [Vertex::new(Vector3::ZERO); 8];
-        let count = match self {
-            Self::Point(point) => {
-                points[0] = Vertex::new(point);
-                1
-            }
-            Self::Segment(ends) => {
-                points[..2].copy_from_slice(&ends.map(Vertex::new));
-                2
-            }
-            Self::Box { center, half_edges } => {
-                for (index, point) in points.iter_mut().enumerate() {
-                    *point = Vertex::cuboid(center, half_edges, index);
-                }
-                8
-            }
-            Self::Triangle(corners) => {
-                points[..3].copy_from_slice(&corners);
-                3
-            }
-        };
-        (points, count)
-    }
-
-    fn edges(self) -> &'static [(usize, usize)] {
+    fn vertex_count(self) -> usize {
         match self {
-            Self::Point(_) => &[],
-            Self::Segment(_) => &[(0, 1)],
-            Self::Box { .. } => &[
-                (0, 1),
-                (2, 3),
-                (4, 5),
-                (6, 7),
-                (0, 2),
-                (1, 3),
-                (4, 6),
-                (5, 7),
-                (0, 4),
-                (1, 5),
-                (2, 6),
-                (3, 7),
-            ],
-            Self::Triangle(_) => &[(0, 1), (1, 2), (2, 0)],
+            Self::Point(_) => 1,
+            Self::Segment(_) => 2,
+            Self::Triangle(_) => 3,
+            Self::Box { .. } => 8,
         }
     }
 
-    fn edge(self, index: usize, vertices: &[Vertex; 8]) -> (Vertex, Vector3) {
-        let (start, end) = self.edges()[index];
-        let direction = match self {
+    fn vertex(self, index: usize) -> Vertex {
+        match self {
+            Self::Point(point) => Vertex::new(point),
+            Self::Segment(ends) => Vertex::new(ends[index]),
+            Self::Triangle(corners) => corners[index],
+            Self::Box { center, half_edges } => Vertex::cuboid(center, half_edges, index),
+        }
+    }
+
+    /// A vertex without what its rounding lost.
+    fn rough_vertex(self, index: usize) -> Vector3 {
+        let Self::Box { center, half_edges } = self else {
+            return self.vertex(index).point;
+        };
+        let [a, b, c] = signed_edges(half_edges, index);
+        center + a + b + c
+    }
+
+    /// Each direction that edges run in, and the vertices that those edges start at.
+    fn edges(self) -> &'static [&'static [usize]] {
+        match self {
+            Self::Point(_) => &[],
+            Self::Segment(_) => &[&[0]],
             // The four edges of each orientation use the supplied half-edge.
             // Subtracting rounded vertices can make parallel edges diverge.
-            Self::Box { half_edges, .. } => half_edges[index / 4] * n(2),
-            _ => vertices[end].difference(vertices[start]),
-        };
-        (vertices[start], direction)
+            Self::Box { .. } => &[&[0, 2, 4, 6], &[0, 1, 4, 5], &[0, 1, 2, 3]],
+            Self::Triangle(_) => &[&[0], &[1], &[2]],
+        }
+    }
+
+    /// An edge in a direction, as long as it is.
+    fn whole_edge(self, direction: usize) -> Vector3 {
+        match self {
+            Self::Box { half_edges, .. } => half_edges[direction] * n(2),
+            _ => self.edge_directions()[direction],
+        }
     }
 
     pub(crate) fn edge_directions(self) -> [Vector3; 3] {
@@ -206,11 +195,7 @@ impl Hull {
             }
             Self::Box { center, half_edges } => {
                 for (term, edge) in terms[1..].iter_mut().zip(half_edges) {
-                    *term = if dot_sum(axis, [edge]) >= Number::ZERO {
-                        edge
-                    } else {
-                        -edge
-                    };
+                    *term = if goes_along(axis, edge) { edge } else { -edge };
                 }
                 center
             }
@@ -233,25 +218,65 @@ impl Hull {
         }
     }
 
-    fn closest_to_point(self, vertex: Vertex) -> (Vector3, Vector3) {
+    /// The distance to a point as rounded numbers have it, or zero where that is dear to say.
+    fn rough_distance(self, point: Vector3) -> Number {
+        match self {
+            Self::Point(position) => (point - position).length(),
+            Self::Segment(ends) => (point - closest_on_segment(ends, point)).length(),
+            Self::Box { center, half_edges } => {
+                let from = point - center;
+                let mut square = Number::ZERO;
+                for edge in half_edges {
+                    let size = edge.dot(edge);
+                    // A subnormal denominator can only weaken this lower bound.
+                    if size >= Number::literal(f32::MIN_POSITIVE) {
+                        // The ratio may overflow when squared even for a short gap.
+                        // Restore the length scale before multiplying a second time.
+                        let past = (from.dot(edge) / size).abs() - Number::ONE;
+                        if past > Number::ZERO {
+                            square = square + (past * size) * past;
+                        }
+                    }
+                }
+                square.sqrt()
+            }
+            Self::Triangle(_) => Number::ZERO,
+        }
+    }
+
+    /// What `closest_to_point` asks about a box, each time the same: its axes, and each again as long
+    /// as sums along it are taken, with that length.
+    fn frame(self) -> Frame {
+        let Self::Box { half_edges, .. } = self else {
+            let none = BoxAxis {
+                direction: Vector3::ZERO,
+                edge: Vector3::ZERO,
+            };
+            return [(none, Vector3::ZERO, Number::ZERO); 3];
+        };
+        box_axes(half_edges).map(|axis| {
+            let scaled = axis.scaled_direction();
+            (axis, scaled, scaled.length())
+        })
+    }
+
+    fn closest_to_point(self, frame: &Frame, vertex: Vertex) -> (Vector3, Vector3) {
         let Vertex { point, residual } = vertex;
         let nearest = match self {
             Self::Point(position) => position,
             Self::Segment(ends) => closest_on_segment(ends, point),
-            Self::Box { center, half_edges } => {
+            Self::Box { center, .. } => {
                 // Keep the displacement in the box frame. Subtracting the
                 // two rounded world-frame points can erase it or turn it.
                 let mut delta = Vector3::ZERO;
-                for axis in box_axes(half_edges) {
+                for (axis, scaled, length) in frame {
                     let projected = (point - center).dot(axis.direction);
                     let face = if projected >= Number::ZERO {
                         axis.edge
                     } else {
                         -axis.edge
                     };
-                    let direction = axis.scaled_direction();
-                    let excess =
-                        dot_sum(direction, [point, residual, -center, -face]) / direction.length();
+                    let excess = dot_sum(*scaled, [point, residual, -center, -face]) / *length;
                     let outside = if projected >= Number::ZERO {
                         excess.max(Number::ZERO)
                     } else {
@@ -311,13 +336,7 @@ impl Vertex {
     }
 
     fn cuboid(center: Vector3, edges: [Vector3; 3], index: usize) -> Self {
-        let [a, b, c] = std::array::from_fn(|axis| {
-            if index & (1 << axis) == 0 {
-                -edges[axis]
-            } else {
-                edges[axis]
-            }
-        });
+        let [a, b, c] = signed_edges(edges, index);
         let coordinate = |center, a, b, c| {
             let (head, first) = two_sum(center, a);
             let (head, second) = two_sum(head, b);
@@ -334,6 +353,28 @@ impl Vertex {
     }
 }
 
+fn signed_edges(edges: [Vector3; 3], index: usize) -> [Vector3; 3] {
+    std::array::from_fn(|axis| {
+        if index & (1 << axis) == 0 {
+            -edges[axis]
+        } else {
+            edges[axis]
+        }
+    })
+}
+
+/// Whether an edge does not go against an axis.
+fn goes_along(axis: Vector3, edge: Vector3) -> bool {
+    let [x, y, z] = [axis.x * edge.x, axis.y * edge.y, axis.z * edge.z];
+    let along = x + y + z;
+    // Far more than its rounding could turn.
+    if along.abs() > (x.abs() + y.abs() + z.abs()) / n(1 << 20) {
+        debug_assert_eq!(along > Number::ZERO, dot_sum(axis, [edge]) >= Number::ZERO);
+        return along > Number::ZERO;
+    }
+    dot_sum(axis, [edge]) >= Number::ZERO
+}
+
 fn extreme_point<const N: usize>(points: [Vector3; N], axis: Vector3) -> Vector3 {
     let mut extreme = points[0];
     for point in points.into_iter().skip(1) {
@@ -344,6 +385,9 @@ fn extreme_point<const N: usize>(points: [Vector3; N], axis: Vector3) -> Vector3
     extreme
 }
 
+type Frame = [(BoxAxis, Vector3, Number); 3];
+
+#[derive(Clone, Copy)]
 pub(crate) struct BoxAxis {
     pub(crate) direction: Vector3,
     pub(crate) edge: Vector3,
@@ -481,39 +525,76 @@ impl Witness {
 /// between two edges. Edge endpoints are already covered by vertex projection.
 /// Keep the first witness on a tie: first-hull vertices, second-hull vertices,
 /// then edge pairs, all in stored order.
+///
+/// Whatever a rough look shows to be further off than the best so far is not
+/// worked out, since it cannot win.
 pub(crate) fn closest(first: Hull, second: Hull, separation: Option<(Vector3, Number)>) -> Witness {
-    let (first_points, first_count) = first.vertices();
-    let (second_points, second_count) = second.vertices();
-    let (point, delta) = second.closest_to_point(first_points[0]);
+    // Many times what rounding can take from a rough look.
+    let slack = first.projection_scale().max(second.projection_scale()) / n(1 << 14);
+    let frame = second.frame();
+    let (point, delta) = second.closest_to_point(&frame, first.vertex(0));
     let mut fallback = Witness::new(point, delta);
-    let mut nearest = None;
-    let mut consider = |point, delta| {
+    let mut nearest: Option<Witness> = None;
+    let consider = |nearest: &mut Option<Witness>, point, delta| {
         if separation.is_none_or(|(axis, gap)| axis.dot(delta) >= gap - gap / n(1 << 16)) {
             let candidate = Witness::new(point, delta);
-            if nearest.is_none_or(|best: Witness| candidate.distance < best.distance) {
-                nearest = Some(candidate);
+            if nearest.is_none_or(|best| candidate.distance < best.distance) {
+                *nearest = Some(candidate);
             }
         }
     };
-    consider(point, delta);
-    for &point in &first_points[1..first_count] {
-        let (nearest_point, delta) = second.closest_to_point(point);
+    let loses = |rough: Number, nearest: &Option<Witness>| {
+        nearest.is_some_and(|best| rough > best.distance + slack)
+    };
+    consider(&mut nearest, point, delta);
+    for index in 1..first.vertex_count() {
+        let look = || second.closest_to_point(&frame, first.vertex(index));
+        if loses(second.rough_distance(first.rough_vertex(index)), &nearest) {
+            debug_assert!(is_further(look(), nearest));
+            continue;
+        }
+        let (nearest_point, delta) = look();
         fallback.consider(nearest_point, delta);
-        consider(nearest_point, delta);
+        consider(&mut nearest, nearest_point, delta);
     }
     if !matches!(first, Hull::Point(_)) {
-        for &point in &second_points[..second_count] {
-            let (_, delta) = first.closest_to_point(point);
+        let frame = first.frame();
+        for index in 0..second.vertex_count() {
+            let look = || first.closest_to_point(&frame, second.vertex(index));
+            if loses(first.rough_distance(second.rough_vertex(index)), &nearest) {
+                debug_assert!(is_further(look(), nearest));
+                continue;
+            }
+            let point = second.vertex(index);
+            let (_, delta) = look();
             let point = point.point + point.residual;
             fallback.consider(point, -delta);
-            consider(point, -delta);
+            consider(&mut nearest, point, -delta);
         }
-        for first_edge in 0..first.edges().len() {
-            let (a, u) = first.edge(first_edge, &first_points);
-            for second_edge in 0..second.edges().len() {
-                let (c, v) = second.edge(second_edge, &second_points);
-                if let Some((point, delta)) = closest_inside_edges(a, u, c, v) {
-                    consider(point, delta);
+        for (along, starts) in first.edges().iter().enumerate() {
+            let first_edge = first.whole_edge(along);
+            let mut bridges = [None; 3];
+            for (bridge, across) in bridges.iter_mut().zip(0..second.edges().len()) {
+                *bridge = Bridge::new(first_edge, second.whole_edge(across));
+            }
+            if bridges.iter().all(Option::is_none) {
+                continue;
+            }
+            for &start in *starts {
+                let a = first.vertex(start);
+                for (bridge, starts) in bridges.iter().zip(second.edges()) {
+                    let Some(bridge) = bridge else {
+                        continue;
+                    };
+                    for &start in *starts {
+                        let look = || bridge.witness(a, second.vertex(start));
+                        let rough = bridge.rough_distance(a.point, second.rough_vertex(start));
+                        if loses(rough, &nearest) {
+                            debug_assert!(look().is_none_or(|found| is_further(found, nearest)));
+                        } else if let Some((point, delta)) = look() {
+                            consider(&mut nearest, point, delta);
+                        }
+                    }
                 }
             }
         }
@@ -525,37 +606,64 @@ pub(crate) fn closest(first: Hull, second: Hull, separation: Option<(Vector3, Nu
     })
 }
 
-fn closest_inside_edges(
-    a: Vertex,
-    first_edge: Vector3,
-    c: Vertex,
-    second_edge: Vector3,
-) -> Option<(Vector3, Vector3)> {
-    let u = first_edge.unit()?;
-    let v = second_edge.unit()?;
-    let cross_axis = cross(conditioned(first_edge), conditioned(second_edge));
-    let normal = cross_axis.unit()?;
-    let denominator = cross(u, v).dot(normal);
-    if denominator <= Number::ZERO {
-        return None;
+/// Whether what was passed over could indeed not have won.
+fn is_further((_, delta): (Vector3, Vector3), nearest: Option<Witness>) -> bool {
+    nearest.is_some_and(|best| delta.length() > best.distance)
+}
+
+/// The shortest way between two lines that are not parallel, for all edges that run along them.
+#[derive(Clone, Copy)]
+struct Bridge {
+    units: [Vector3; 2],
+    lengths: [Number; 2],
+    /// Across both edges, as long as their cross product.
+    axis: Vector3,
+    normal: Vector3,
+    denominator: Number,
+}
+
+impl Bridge {
+    fn new(first_edge: Vector3, second_edge: Vector3) -> Option<Self> {
+        let u = first_edge.unit()?;
+        let v = second_edge.unit()?;
+        let axis = cross(conditioned(first_edge), conditioned(second_edge));
+        let normal = axis.unit()?;
+        let denominator = cross(u, v).dot(normal);
+        (denominator > Number::ZERO).then(|| Self {
+            units: [u, v],
+            lengths: [first_edge.length(), second_edge.length()],
+            axis,
+            normal,
+            denominator,
+        })
     }
-    let between = (c.point - a.point) + (c.residual - a.residual);
-    let first = between.cross(v).dot(normal) / denominator;
-    let second = between.cross(u).dot(normal) / denominator;
-    if first > Number::ZERO
-        && first < first_edge.length()
-        && second > Number::ZERO
-        && second < second_edge.length()
-    {
+
+    /// The point on the second edge where the shortest way ends, and the way from there to the first,
+    /// if it ends inside both edges.
+    fn witness(&self, a: Vertex, c: Vertex) -> Option<(Vector3, Vector3)> {
+        let [u, v] = self.units;
+        let between = (c.point - a.point) + (c.residual - a.residual);
+        let first = between.cross(v).dot(self.normal) / self.denominator;
+        let second = between.cross(u).dot(self.normal) / self.denominator;
+        if first <= Number::ZERO
+            || first >= self.lengths[0]
+            || second <= Number::ZERO
+            || second >= self.lengths[1]
+        {
+            return None;
+        }
         // An interior edge pair differs only along its common normal.
         // Project the edge origins before adding the closest-point offsets.
-        let offset = dot_sum(cross_axis, [a.point, a.residual, -c.point, -c.residual]);
+        let offset = dot_sum(self.axis, [a.point, a.residual, -c.point, -c.residual]);
         Some((
             c.point + (c.residual + v * second),
-            normal * (offset / cross_axis.length()),
+            self.normal * (offset / self.axis.length()),
         ))
-    } else {
-        None
+    }
+
+    /// How far apart the two lines are, as rounded numbers have it.
+    fn rough_distance(&self, a: Vector3, c: Vector3) -> Number {
+        self.normal.dot(a - c).abs()
     }
 }
 
@@ -597,9 +705,10 @@ pub(crate) fn signed_overlap(first: Hull, second: Hull) -> Option<(Vector3, Numb
         return Some((perpendicular(line), Number::ZERO));
     };
 
-    if span
-        .iter()
-        .all(|edge| determinant(line, second_edge, *edge) == Number::ZERO)
+    if !span.iter().any(|edge| leaves(line, second_edge, *edge))
+        && span
+            .iter()
+            .all(|edge| determinant(line, second_edge, *edge) == Number::ZERO)
     {
         if determinant(line, second_edge, offset) != Number::ZERO {
             return None;
@@ -622,6 +731,22 @@ pub(crate) fn signed_overlap(first: Hull, second: Hull) -> Option<(Vector3, Numb
         }
     }
     best
+}
+
+/// Whether an edge certainly leaves the plane of two others. A false answer says nothing.
+fn leaves(a: Vector3, b: Vector3, edge: Vector3) -> bool {
+    let size = |v: Vector3| Vector3::new(v.x.abs(), v.y.abs(), v.z.abs());
+    let [across, within] = [a.cross(b), {
+        let (a, b) = (size(a), size(b));
+        Vector3::new(
+            a.y * b.z + a.z * b.y,
+            a.z * b.x + a.x * b.z,
+            a.x * b.y + a.y * b.x,
+        )
+    }];
+    let leaves = across.dot(edge).abs() > within.dot(size(edge)) / n(1 << 18);
+    debug_assert!(!leaves || determinant(a, b, edge) != Number::ZERO);
+    leaves
 }
 
 fn keep_shallower(

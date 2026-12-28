@@ -243,3 +243,47 @@ fn direction_turn_matches_axes_octants_and_an_off_axis_vector() {
     });
     assert!((turn - Number::literal(0.073_791_81)).abs() < Number::literal(0.000_000_1));
 }
+
+#[test]
+fn a_sum_of_products_rounds_once_or_not_at_all() {
+    let sum = |by: [f32; 3], rows: [[f32; 3]; 2]| {
+        sum_of_products(by.map(Number), rows.map(|row| row.map(Number)))
+    };
+    // What is left when the large ones cancel, which rounded numbers lose.
+    let left = sum([100.0, 1.0, 100.0], [[100.0, 0.01, -100.0], [0.0; 3]]);
+    assert_eq!(left, Some(Number(0.01)));
+    // Half way between two numbers, and a hair above it.
+    let half = f32::EPSILON / 2.0;
+    assert_eq!(sum([1.0; 3], [[1.0, half, 0.0], [0.0; 3]]), None);
+    let above = sum([1.0; 3], [[1.0, half, half / 1024.0], [0.0; 3]]);
+    assert_eq!(above, Some(Number(1.0 + f32::EPSILON)));
+    // Nothing is left, or too little to say.
+    assert_eq!(sum([1.0; 3], [[0.5, -0.5, 0.0], [0.0; 3]]), None);
+    assert_eq!(sum([1.0e-20; 3], [[1.0e-20, 0.0, 0.0], [0.0; 3]]), None);
+}
+
+#[test]
+fn a_sum_of_products_gives_the_nearest_number() {
+    let mut told = 0;
+    for case in 0..20_000_u64 {
+        // Whole numbers of up to 24 bits, so whole arithmetic has the sum exactly.
+        let draw = |at: u32| {
+            let bits = philox2x32_10(case, at);
+            let size = 1_i64 << (bits >> 59).min(24);
+            let whole = (bits & 0xff_ffff).cast_signed() % size;
+            if bits & (1 << 40) == 0 { whole } else { -whole }
+        };
+        let by = [0, 1, 2].map(draw);
+        let rows = [3, 6, 9, 12].map(|at| [at, at + 1, at + 2].map(draw));
+        let exact: i64 = rows
+            .iter()
+            .flat_map(|row| row.iter().zip(&by).map(|(a, b)| a * b))
+            .sum();
+        let number = |whole: i64| Number(whole as f32);
+        if let Some(sum) = sum_of_products(by.map(number), rows.map(|row| row.map(number))) {
+            assert_eq!(sum, number(exact), "case {case}");
+            told += 1;
+        }
+    }
+    assert!(told > 19_000, "it could tell only {told}");
+}

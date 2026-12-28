@@ -604,3 +604,24 @@ fn flipped_is_what_the_other_order_of_arguments_gives() {
     }
     assert_eq!(ba.flipped(), ab);
 }
+
+#[test]
+fn thin_box_keeps_the_nearer_capsule_end_in_both_orders() {
+    // Dividing the gap by the half-width gives a finite ratio whose square overflows.
+    let wall = Shape::Cuboid {
+        center: ORIGIN,
+        half_edges: [v(8.673_617_4e-19, 0., 0.), v(0., 64., 0.), v(0., 0., 64.)],
+    };
+    for radius in [N::ZERO, n(40.)] {
+        let rod = Shape::Capsule {
+            ends: [v(64., 0., 0.), v(32., 0., 0.)],
+            radius,
+        };
+        for (one, other) in [(wall, rod), (rod, wall)] {
+            assert_eq!(
+                distance(one, other).expect("valid shapes"),
+                (n(32.) - radius).max(N::ZERO)
+            );
+        }
+    }
+}

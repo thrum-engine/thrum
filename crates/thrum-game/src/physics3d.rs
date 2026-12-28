@@ -1121,6 +1121,7 @@ pub fn step(
     let settings = physics.settings(tick.dt().0);
     SCRATCH.with(|scratch| {
         let scratch = &mut *scratch.borrow_mut();
+        scratch.step.spread(joints.workers.0);
         scratch.hang(&bodies, &family);
         scratch
             .ragdolls

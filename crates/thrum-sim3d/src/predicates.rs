@@ -1,6 +1,6 @@
 // Use the rounding residual when a geometric predicate loses its leading bits.
 // All components, including the residuals, use the rules profile's Number.
-use thrum_core::profile::Number;
+use thrum_core::profile::{Number, sum_of_products};
 
 use crate::{Vector3, n};
 
@@ -8,8 +8,23 @@ mod affine;
 
 pub(crate) use self::affine::within as affine_within;
 
+#[inline]
 pub(crate) fn sum<const N: usize>(values: [Number; N]) -> Number {
-    sum_terms(&values, &mut [Number::ZERO; N])
+    let mut partials = [Number::ZERO; N];
+    if N > 4 {
+        return sum_terms(&values, &mut partials);
+    }
+    // For a few terms it costs less to keep the partials that are zero, which change no other.
+    for (count, value) in values.into_iter().enumerate() {
+        let mut high = value;
+        for partial in &mut partials[..count] {
+            (high, *partial) = two_sum(high, *partial);
+        }
+        partials[count] = high;
+    }
+    partials
+        .into_iter()
+        .fold(Number::ZERO, |total, part| total + part)
 }
 
 fn sum_terms(values: &[Number], partials: &mut [Number]) -> Number {
@@ -60,6 +75,15 @@ pub(crate) fn two_sum(a: Number, b: Number) -> (Number, Number) {
 
 /// Dot product of a sum of vectors, preserving cancellations between terms.
 pub(crate) fn dot_sum<const N: usize>(axis: Vector3, vectors: [Vector3; N]) -> Number {
+    let parts = |vector: Vector3| [vector.x, vector.y, vector.z];
+    if let Some(sum) = sum_of_products(parts(axis), vectors.map(parts)) {
+        debug_assert_eq!(sum, exact_dot_sum(axis, vectors));
+        return sum;
+    }
+    exact_dot_sum(axis, vectors)
+}
+
+fn exact_dot_sum<const N: usize>(axis: Vector3, vectors: [Vector3; N]) -> Number {
     let terms = dot_terms(axis, vectors);
     sum_terms(
         terms.as_flattened(),

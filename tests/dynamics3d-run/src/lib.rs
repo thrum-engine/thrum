@@ -30,7 +30,7 @@ use web_time::Instant;
 const WP3_TICKS: u32 = 600;
 const REWIND_ANCHOR_TICK: u32 = 100;
 /// Most bytes a saved scene may take.
-const WORLD_BYTES: usize = 1 << 18;
+const WORLD_BYTES: usize = 1 << 21;
 
 fn v(x: f32, y: f32, z: f32) -> Vector3 {
     Vector3::new(N::literal(x), N::literal(y), N::literal(z))
@@ -683,18 +683,18 @@ pub fn wp5_costs() -> String {
     run_wp5_costs()
 }
 
-/// Wasm export for `digests <scene>` (JSON-encoded string for `sim2d_browser.mjs`).
+/// Wasm export for `digests <scene> <hands>` (JSON-encoded string for `sim2d_browser.mjs`).
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 #[must_use]
-pub fn scene_digests(name: &str) -> String {
-    serde_json::to_string(&run_scene_digests(name)).expect("encode scene digests")
+pub fn scene_digests(name: &str, hands: &str) -> String {
+    serde_json::to_string(&run_scene_digests(name, hands)).expect("encode scene digests")
 }
 
-/// Wasm export for `costs <scene>` (JSON array string for `sim2d_browser.mjs`).
+/// Wasm export for `costs <scene> <hands>` (JSON array string for `sim2d_browser.mjs`).
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 #[must_use]
-pub fn scene_costs(name: &str) -> String {
-    run_scene_costs(name)
+pub fn scene_costs(name: &str, hands: &str) -> String {
+    run_scene_costs(name, hands)
 }

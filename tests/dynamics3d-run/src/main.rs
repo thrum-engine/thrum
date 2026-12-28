@@ -4,14 +4,15 @@ use std::io::{self, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
-    let (command, scene) = (arguments.next(), arguments.next());
+    let (command, scene, hands) = (arguments.next(), arguments.next(), arguments.next());
     if let (Some(command @ ("digests" | "costs")), Some(scene)) =
         (command.as_deref(), scene.as_deref())
     {
+        let hands = hands.as_deref().unwrap_or("1");
         let output = if command == "digests" {
-            dynamics3d_run::run_scene_digests(scene)
+            dynamics3d_run::run_scene_digests(scene, hands)
         } else {
-            dynamics3d_run::run_scene_costs(scene) + "\n"
+            dynamics3d_run::run_scene_costs(scene, hands) + "\n"
         };
         io::stdout().lock().write_all(output.as_bytes())?;
         return Ok(());

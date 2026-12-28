@@ -5,7 +5,9 @@ mod decks;
 mod driven;
 mod fallen;
 mod joined;
+mod yards;
 
+use std::cell::RefCell;
 use std::fmt::Write;
 use std::hint::black_box;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,11 +20,12 @@ use thrum_core::{
         Digest, Number as N, StateBytes, StateDecode, StateEncode, StateReader, Vector,
         normalize_turn, rotate_vector,
     },
+    sim::Executor,
 };
 use thrum_dynamics3d::{
     Body, BodyEntry, BodyShape, BodyStep, Car, CarEntry, ContactEvent, Contacts, FixedLevel,
-    Heightfield, Joined, Joint, JointEntry, LevelInput, Mass, Material, PieceBuilder, Settings,
-    Turn, Vector3, limbs::LimbState,
+    Heightfield, Joined, Joint, JointEntry, LevelInput, Mass, Material, Phase, PieceBuilder,
+    Settings, Turn, Vector3, limbs::LimbState,
 };
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
@@ -48,26 +51,39 @@ struct Scene {
     holds: fn(&World) -> bool,
     /// Ticks that a save is taken before.
     saves: [u32; 3],
+    /// Whether nothing may sleep, for a scene that says what so many awake bodies cost.
+    awake: bool,
 }
 
-const SCENES: [Scene; 8] = [
+impl Scene {
+    /// Bodies on nothing, left to themselves, for a scene to fill in.
+    const PLAIN: Self = Self {
+        name: "",
+        level: || FixedLevel::assemble(&[]),
+        materials: &[],
+        build: |_| {},
+        act: |_, _| {},
+        holds: |_| true,
+        saves: [2, 107, 301],
+        awake: false,
+    };
+}
+
+const SCENES: [Scene; 13] = [
     Scene {
         name: "land",
         level: land_level,
-        materials: &[],
         build: |world| land_bodies().into_iter().for_each(|body| world.add(body)),
         act: land_act,
         holds: |world| world.bodies.iter().all(|car| car.body.position.y > n(-1.0)),
-        saves: [2, 107, 301],
+        ..Scene::PLAIN
     },
     Scene {
         name: "room",
         level: room_level,
-        materials: &[],
         build: |world| room_bodies().into_iter().for_each(|body| world.add(body)),
-        act: |_, _| {},
         holds: room_holds,
-        saves: [2, 107, 301],
+        ..Scene::PLAIN
     },
     joined::DOOR,
     joined::CHAINS,
@@ -75,6 +91,11 @@ const SCENES: [Scene; 8] = [
     driven::CARS,
     decks::DECKS,
     fallen::FALLS,
+    yards::FREE,
+    yards::STACKED,
+    yards::MIXED,
+    yards::PILE,
+    yards::TOWN,
 ];
 
 #[derive(Default)]
@@ -165,24 +186,31 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(scene: Scene, level: &'a FixedLevel, world: World) -> Self {
+    fn new(scene: Scene, level: &'a FixedLevel, world: World, executor: Executor) -> Self {
+        let mut step = BodyStep::new();
+        step.spread(executor);
         Self {
             scene,
             level,
             settings: Settings {
                 report_threshold: n(2.0),
+                sleep_delay: if scene.awake {
+                    n(1.0e6)
+                } else {
+                    Settings::default().sleep_delay
+                },
                 ..Settings::default()
             },
-            step: BodyStep::new(),
+            step,
             events: Vec::new(),
             world,
         }
     }
 
-    fn from_start(scene: Scene, level: &'a FixedLevel) -> Self {
+    fn from_start(scene: Scene, level: &'a FixedLevel, executor: Executor) -> Self {
         let mut world = World::default();
         (scene.build)(&mut world);
-        Self::new(scene, level, world)
+        Self::new(scene, level, world, executor)
     }
 
     fn advance(&mut self, tick: u32) {
@@ -222,6 +250,14 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Who runs a scene's steps: so many hands, or `shuffled`, one hand that takes shares in any order.
+fn executor(hands: &str) -> Executor {
+    if hands == "shuffled" {
+        return Executor::shuffled(1);
+    }
+    Executor::of(hands.parse().expect("how many hands, or `shuffled`"))
+}
+
 fn scene(name: &str) -> Scene {
     *SCENES
         .iter()
@@ -229,16 +265,16 @@ fn scene(name: &str) -> Scene {
         .unwrap_or_else(|| panic!("no scene is called {name}"))
 }
 
-/// Run a scene for 600 ticks and emit one digest row a tick.
+/// Run a scene for 600 ticks with so many hands, or `shuffled`, and emit one digest row a tick.
 ///
 /// # Panics
 /// If there is no such scene, a step fails, the scene does not hold, or a rewind or a restored
 /// save parts from the straight run.
 #[must_use]
-pub fn run_scene_digests(name: &str) -> String {
-    let scene = scene(name);
+pub fn run_scene_digests(name: &str, hands: &str) -> String {
+    let (scene, executor) = (scene(name), executor(hands));
     let level = (scene.level)();
-    let mut run = Run::from_start(scene, &level);
+    let mut run = Run::from_start(scene, &level, executor);
     let (mut digests, mut saves) = (Vec::new(), Vec::new());
     let (mut awake, mut slept) = (0, 0);
     for tick in 1..=TICKS {
@@ -251,7 +287,7 @@ pub fn run_scene_digests(name: &str) -> String {
         slept += run.step.stats().slept;
     }
     for (from, save) in &saves {
-        let mut again = Run::new(scene, &level, run.world.restored(save));
+        let mut again = Run::new(scene, &level, run.world.restored(save), executor);
         for tick in *from..=TICKS {
             let want = digests[(tick - 1) as usize];
             assert_eq!(again.tick(tick), want, "{name} from {from}: tick {tick}");
@@ -277,17 +313,60 @@ pub fn run_scene_digests(name: &str) -> String {
     out
 }
 
-fn measure(scene: Scene) -> Value {
+thread_local! {
+    /// What each phase of the running tick took, in milliseconds, and when the last one ended.
+    static PHASES: RefCell<([f64; Phase::ALL.len()], Instant)> =
+        RefCell::new(([0.0; Phase::ALL.len()], Instant::now()));
+}
+
+/// Start the clock of a tick's phases, and return what those of the last tick took.
+fn next_phases() -> [f64; Phase::ALL.len()] {
+    PHASES.with(|phases| phases.replace(([0.0; Phase::ALL.len()], Instant::now())).0)
+}
+
+fn phase_ended(phase: Phase) {
+    PHASES.with(|phases| {
+        let (took, since) = &mut *phases.borrow_mut();
+        let now = Instant::now();
+        took[phase as usize] += now.duration_since(*since).as_secs_f64() * 1000.0;
+        *since = now;
+    });
+}
+
+fn middle(times: &mut [f64]) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+/// Each tick keeps its fastest run of several, and the row says the middle and the worst of those.
+fn measure(scene: Scene, executor: Executor) -> Value {
     let level = (scene.level)();
-    let mut fastest = vec![f64::MAX; TICKS as usize];
+    let mut fastest = vec![(f64::MAX, [0.0; Phase::ALL.len()]); TICKS as usize];
+    let mut counts = [0; 4];
     let (mut bodies, mut joints, mut cars) = (0, 0, 0);
     for _ in 0..REPEATS {
-        let mut run = Run::from_start(scene, &level);
+        let mut run = Run::from_start(scene, &level, executor);
+        run.step.watch(phase_ended);
+        counts = [0; 4];
         for (tick, fastest) in (1..).zip(&mut fastest) {
+            next_phases();
             let start = Instant::now();
             run.advance(tick);
-            *fastest = fastest.min(start.elapsed().as_secs_f64() * 1000.0);
+            let took = start.elapsed().as_secs_f64() * 1000.0;
+            if took < fastest.0 {
+                *fastest = (took, next_phases());
+            }
             black_box(&run.world.bodies);
+            let stats = run.step.stats();
+            let done = [
+                stats.awake,
+                stats.pairs,
+                stats.active_constraints,
+                stats.solved,
+            ];
+            for (count, done) in counts.iter_mut().zip(done) {
+                *count += done;
+            }
         }
         let world = &run.world;
         let limbs = world.people.len() * fallen::COUNT;
@@ -297,30 +376,46 @@ fn measure(scene: Scene) -> Value {
     }
     let worst = (1..)
         .zip(&fastest)
-        .max_by(|a, b| a.1.total_cmp(b.1))
+        .max_by(|a: &(u32, _), b| a.1.0.total_cmp(&b.1.0))
+        .map(|(tick, took)| (tick, took.0))
         .expect("a tick");
-    let worst = (worst.0, *worst.1);
-    fastest.sort_by(f64::total_cmp);
+    let phases: Vec<_> = Phase::ALL
+        .iter()
+        .map(|&phase| {
+            let mut took: Vec<_> = fastest
+                .iter()
+                .map(|(_, took)| took[phase as usize])
+                .collect();
+            json!([format!("{phase:?}"), middle(&mut took)])
+        })
+        .collect();
+    let mut ticks: Vec<_> = fastest.iter().map(|&(took, _)| took).collect();
+    let [awake, pairs, contacts, points] = counts.map(|count| count / TICKS as usize);
     json!({
         "scenario": scene.name,
         "bodies": bodies,
         "joints": joints,
         "cars": cars,
+        "mean_awake": awake,
+        "mean_pairs": pairs,
+        "mean_contacts": contacts,
+        "mean_points": points,
         "timed_ticks": TICKS,
         "repeats": REPEATS,
-        "median_ms": fastest[fastest.len() / 2],
+        "median_ms": middle(&mut ticks),
         "worst_ms": worst.1,
         "worst_tick": worst.0,
+        "median_phases_ms": phases,
     })
 }
 
-/// What a tick of a scene costs.
+/// What a tick of a scene costs with so many hands.
 ///
 /// # Panics
 /// If there is no such scene, a step fails or the JSON serialization fails.
 #[must_use]
-pub fn run_scene_costs(name: &str) -> String {
-    serde_json::to_string(&[measure(scene(name))]).expect("serialize cost rows")
+pub fn run_scene_costs(name: &str, hands: &str) -> String {
+    serde_json::to_string(&[measure(scene(name), executor(hands))]).expect("serialize cost rows")
 }
 
 fn n(x: f32) -> N {

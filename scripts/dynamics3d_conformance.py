@@ -26,9 +26,14 @@ WP5_DIGESTS = FIXTURES / "wp5-digests.txt"
 CARGO = ["rustup", "run", CHANNEL, "cargo"]
 TRIPLES = {"chrome-webgpu": "wasm32-unknown-unknown", "ios-sim": "aarch64-apple-ios-sim"}
 TARGETS = ("mac-metal", *TRIPLES)
+# The five worlds that say what a tick costs (tests/dynamics3d-run/src/scenes/yards.rs).
+YARDS = ("free", "stacked", "mixed", "pile", "town")
 # The worlds of tests/dynamics3d-run/src/scenes.rs. Each checks its own saves and rewind.
-SCENES = ("land", "room", "door", "chains", "crane", "cars", "decks", "falls")
+SCENES = ("land", "room", "door", "chains", "crane", "cars", "decks", "falls", *YARDS)
 CASES = ("wp3", "wp4", "wp5", *SCENES)
+# Who runs a scene's steps: one hand, ten, which a page has no threads for, and one that takes every share of the work
+# in an order drawn anew each time. All must give the kept digests.
+HANDS = ("1", "10", "shuffled")
 WP5_WITNESS_KEYS = ("slept", "woke", "most_asleep", "quiet_stack_ticks", "restores")
 WP4_WITNESS_KEYS = (
     "box_contacts",
@@ -69,10 +74,10 @@ def build(target, profile):
     return directory / ("dynamics3d_run.wasm" if target == "chrome-webgpu" else "dynamics3d-run")
 
 
-def request(case, what):
+def request(case, what, hands="1"):
     """How the runner is asked for a case's vectors, digests or costs: its arguments, and in Chrome its call."""
     if case in SCENES:
-        return [what, case], {"method": f"scene_{what}", "args": [case]}
+        return [what, case, hands], {"method": f"scene_{what}", "args": [case, hands]}
     return [f"{case}-{what}"], {"method": f"{case}_{what}", "args": []}
 
 
@@ -191,6 +196,7 @@ def run_conformance(case, target):
     expected_digests = dig_path.read_text()
     witness_counts = parse_witness(case, expected_digests)
     profiles = ("release", "debug") if target == "mac-metal" else ("release",)
+    hands = HANDS if case in SCENES else HANDS[:1]
     runs = []
     SCRATCH.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
@@ -198,22 +204,32 @@ def run_conformance(case, target):
         for profile in profiles:
             artifact = build(target, profile)
             if target == "chrome-webgpu":
-                wanted = ("vectors", "digests") if vec_path else ("digests",)
-                results, details = execute_chrome(artifact, scratch, [request(case, what)[1] for what in wanted])
-                actual_vectors, actual_digests = results[0] if vec_path else "", results[-1]
+                calls = [request(case, "vectors")[1]] if vec_path else []
+                calls += [request(case, "digests", count)[1] for count in hands]
+                results, details = execute_chrome(artifact, scratch, calls)
+                if len(results) != len(calls):
+                    raise ValueError(f"{case}: Chrome answered {len(results)} of {len(calls)} requests")
+                actual_vectors = results[0] if vec_path else ""
+                every_digests = results[-len(hands):]
             else:
                 actual_vectors, details_v = "", {}
                 if vec_path:
                     actual_vectors, details_v = execute_native_or_sim(target, artifact, request(case, "vectors")[0])
-                actual_digests, details_d = execute_native_or_sim(target, artifact, request(case, "digests")[0])
+                every_digests = []
+                for count in hands:
+                    found, details_d = execute_native_or_sim(target, artifact, request(case, "digests", count)[0])
+                    every_digests.append(found)
                 details = details_d or details_v
             if vec_path:
                 compare_lines(vec_kind, expected_vectors, actual_vectors)
-            compare_lines(dig_kind, expected_digests, actual_digests)
+            for count, found in zip(hands, every_digests, strict=True):
+                compare_lines(f"{dig_kind} with hands {count}", expected_digests, found)
+            actual_digests = every_digests[0]
             parse_witness(case, actual_digests)
             runs.append({
                 "target": target,
                 "profile": profile,
+                "hands": hands,
                 "result": "pass",
                 "vector_rows": len(actual_vectors.splitlines()),
                 "digest_rows": len(actual_digests.splitlines()),

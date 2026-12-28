@@ -20,6 +20,7 @@ use super::{
     BodyEntry, BodyStep, Settings, StepError,
     islands::join,
     solver::{Constraint, Motion, Rates},
+    wide::Wide,
 };
 use crate::{BodyKind, Contacts, Joint, JointEntry, JointId, joint::Aim};
 
@@ -76,6 +77,8 @@ pub(super) struct Joints {
     pub(super) apart: Vec<(usize, usize)>,
     /// Whether each body, by rank, is held by a joint at work. The world is past the last.
     joined: Vec<bool>,
+    /// The contacts of those bodies, by their place in the tick's list.
+    pressed: Vec<usize>,
     /// How much more each body, by rank, resists turning in this tick, and how much it should.
     braced: Vec<N>,
     needed: Vec<N>,
@@ -138,7 +141,7 @@ impl Joints {
         &mut self,
         motions: &mut [Motion],
         rates: &Rates,
-        contacts: &mut [Constraint],
+        (contacts, wide): (&[Constraint], &mut Wide),
         bias: bool,
     ) {
         if self.live.is_empty() {
@@ -157,7 +160,7 @@ impl Joints {
             if again == AGAIN {
                 break;
             }
-            let strained = again == 0 && self.brace_further(motions, rates, contacts);
+            let strained = again == 0 && self.brace_further(motions, rates, (contacts, wide));
             open.retain(|&group| {
                 let places = self.matrix.places(group);
                 let changed = strained && self.ready_strained(places.clone(), motions, rates)
@@ -204,7 +207,13 @@ impl Joints {
     ///
     /// A light link under a great pull swings faster than a sub-step can follow, and would soon
     /// throw its chain apart. Twice what keeps it in step is enough.
-    fn need(&mut self, contacts: &[Constraint], rates: &Rates, solved: bool) {
+    fn need(
+        &mut self,
+        contacts: &[Constraint],
+        press: impl Fn(usize, usize) -> N,
+        rates: &Rates,
+        solved: bool,
+    ) {
         self.needed.clear();
         self.needed.resize(self.joined.len(), N::ZERO);
         let twice = rates.h * N::from_i32(2);
@@ -227,40 +236,38 @@ impl Joints {
                 self.needed[rank] = self.needed[rank] + arm * turns;
             }
         }
-        for contact in contacts {
-            for (rank, turns) in contact.presses() {
-                if self.joined[rank] {
-                    self.needed[rank] = self.needed[rank] + turns * twice;
+        for &at in &self.pressed {
+            let contact = &contacts[at];
+            for point in 0..contact.points().len() {
+                let push = press(at, point);
+                for (rank, arm) in contact.arms(point) {
+                    if self.joined[rank] {
+                        self.needed[rank] = self.needed[rank] + arm * push * twice;
+                    }
                 }
             }
         }
     }
 
     /// Brace the bodies for what the last tick ended with.
-    pub(super) fn brace(
-        &mut self,
-        motions: &mut [Motion],
-        rates: &Rates,
-        contacts: &mut [Constraint],
-    ) {
+    pub(super) fn brace(&mut self, motions: &mut [Motion], rates: &Rates, contacts: &[Constraint]) {
         if self.live.is_empty() {
             return;
         }
-        self.need(contacts, rates, false);
+        self.pressed.clear();
+        let joined = &self.joined;
+        let holds = |contact: &Constraint| {
+            let (a, b) = contact.ranks();
+            joined[a] || joined[b]
+        };
+        let held = contacts.iter().enumerate();
+        self.pressed
+            .extend(held.filter(|(_, contact)| holds(contact)).map(|(at, _)| at));
+        let kept = |contact: usize, point: usize| contacts[contact].points()[point].normal_impulse;
+        self.need(contacts, kept, rates, false);
         std::mem::swap(&mut self.braced, &mut self.needed);
         for (motion, &braced) in motions.iter_mut().zip(&self.braced) {
             motion.brace(braced);
-        }
-        self.brace_contacts(motions, contacts);
-    }
-
-    /// Write the contacts of the joined bodies again for how they now resist turning.
-    fn brace_contacts(&self, motions: &[Motion], contacts: &mut [Constraint]) {
-        for contact in contacts {
-            let (a, b) = contact.ranks();
-            if self.joined[a] || self.joined[b] {
-                contact.brace(motions);
-            }
         }
     }
 
@@ -271,9 +278,9 @@ impl Joints {
         &mut self,
         motions: &mut [Motion],
         rates: &Rates,
-        contacts: &mut [Constraint],
+        (contacts, wide): (&[Constraint], &mut Wide),
     ) -> bool {
-        self.need(contacts, rates, true);
+        self.need(contacts, |at, point| wide.press(at, point), rates, true);
         self.strained.clear();
         let bodies = motions.iter_mut().zip(&mut self.braced).zip(&self.needed);
         for ((motion, braced), &needed) in bodies {
@@ -286,7 +293,7 @@ impl Joints {
         }
         let any = self.strained.contains(&true);
         if any {
-            self.brace_contacts(motions, contacts);
+            wide.brace(&self.joined, motions);
         }
         any
     }

@@ -34,10 +34,12 @@ mod walkable;
 #[cfg(feature = "dev")]
 pub(crate) mod words;
 
+#[doc(hidden)]
+pub use crate::rule::workers::Workers;
 pub use ground::WalkersGround3d;
 pub(crate) use ground::take_over;
 pub use senses::{Noises3d, Noticed3d, Senses3d};
-pub use walkable::{Walkable3d, WalkableLoan, Workers};
+pub use walkable::{Walkable3d, WalkableLoan};
 
 use doors::{Doors, Gates, Hand};
 use ground::On;

@@ -2,9 +2,11 @@
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
+mod lanes;
 mod reader;
 mod runs;
 mod turn;
+pub use lanes::{Four, Mask};
 pub use reader::{StateDecodeError, StateReader};
 pub(crate) use runs::{Countdown, Repeated};
 pub use turn::{
@@ -124,6 +126,38 @@ impl Neg for Number {
     fn neg(self) -> Self {
         Self(-self.0)
     }
+}
+
+/// The products of every row with `by`, all added up and rounded once at the end, or `None` where
+/// binary64 cannot tell which way that rounds. An exact sum gives the same bits, at many times the cost.
+///
+/// A product of two numbers fits a binary64, and so nearly does their sum: what its rounding may
+/// have lost is worked out along with it. The sum is only given if it rounds alike at both ends of that.
+#[inline]
+pub fn sum_of_products<const WIDE: usize, const ROWS: usize>(
+    by: [Number; WIDE],
+    rows: [[Number; WIDE]; ROWS],
+) -> Option<Number> {
+    let by = by.map(|number| f64::from(number.0));
+    let (mut sums, mut sizes) = ([0.0_f64; WIDE], [0.0_f64; WIDE]);
+    for row in rows {
+        for (at, number) in row.into_iter().enumerate() {
+            let product = by[at] * f64::from(number.0);
+            sums[at] += product;
+            sizes[at] += product.abs();
+        }
+    }
+    let sum = sums.into_iter().fold(0.0, |all, one| all + one);
+    let size = sizes.into_iter().fold(0.0, |all, one| all + one);
+    // Below this the least bits of a number are further apart than its size says.
+    if sum.abs() < 1.0e-30 {
+        return None;
+    }
+    // More than its additions may lose, and a hair for a sum that ends half way between two numbers.
+    let lost = size * ((WIDE * ROWS) as f64 * f64::EPSILON) + sum.abs() * (f64::EPSILON * 4096.0);
+    #[expect(clippy::cast_possible_truncation, reason = "this is the one rounding")]
+    let (low, high) = ((sum - lost) as f32, (sum + lost) as f32);
+    (low.to_bits() == high.to_bits()).then_some(Number(low))
 }
 
 /// Two profile numbers, in game-selected planar coordinates.

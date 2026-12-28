@@ -14,7 +14,7 @@ use crate::{
     QueryError, Shape, Vector3,
     hull::{closest_on_segment, perpendicular},
     n,
-    pair::pair,
+    pair::{near_pair, pair},
     tree::Bounds,
 };
 
@@ -598,10 +598,9 @@ fn capsule_cuboid(
     half_edges: [Vector3; 3],
     margin: Number,
 ) -> ContactManifold {
-    let p = pair(cap_shape, box_shape);
-    if p.gap > margin {
+    let Some(p) = near_pair(cap_shape, box_shape, margin) else {
         return ContactManifold::default();
-    }
+    };
     let half = Number::ONE / n(2);
     let normal = -p.normal;
     let signed_sep = if p.gap > Number::ZERO {
