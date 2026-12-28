@@ -1,6 +1,7 @@
 """Count recurring code shapes and hold their first-parent historical low marks.
 
     python3 scripts/shape_rules.py check       every rule, over the repository
+    python3 scripts/shape_rules.py check --only PATH...  the same checks as a changed-file run
     python3 scripts/shape_rules.py tighten     record lower counts; it never grants a higher one
     python3 scripts/shape_rules.py inventory   print the counts
 """
@@ -15,7 +16,7 @@ import sys
 import tomllib
 import device_tests
 
-from shape_matchers import (CODE, NEXTEST, RULES, SOURCE_SUFFIXES, dependency_sites, extra_test_binaries, game_names,
+from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, dependency_sites, extra_test_binaries, game_names,
                             layering_sites, limit_exempt, line_of, mask, mixed_shader_operators, package_for,
                             read, rust_sites, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches)
 
@@ -33,6 +34,9 @@ def git(root, *args):
 
 
 def owns_history(root):
+    # A linked worktree has a .git file. An exported tree or test fixture has neither form.
+    if not (root / ".git").exists():
+        return False
     result = git(root, "rev-parse", "--show-toplevel")
     return result.returncode == 0 and Path(result.stdout.strip()).resolve() == root.resolve()
 
@@ -58,10 +62,10 @@ def manifests_in(root, paths):
     return found
 
 
-def inventory(root, only=None):
+def inventory(root, only=None, known=None):
     """The counts of every rule and their sites. `only` looks at those files alone, and leaves out the
     rules that need the whole repository."""
-    paths = everything = files_in(root)
+    paths = everything = files_in(root) if known is None else known
     manifests = manifests_in(root, paths)
     registry_path = root / ".config/architecture.toml"
     registry = tomllib.loads(registry_path.read_text()) if registry_path.exists() else {}
@@ -70,8 +74,10 @@ def inventory(root, only=None):
     game_name = game_names(root, registry, manifests)
     sites = {name: [] for name in RULES}
     refusals = []
-    if only is None:
+    # Whether a child is test-only depends on its parent, which may be unchanged.
+    if only is None or any(p.startswith(RENDER_SOURCE) and p.endswith(".rs") for p in only):
         sites["layering"] = list(layering_sites(root, paths))
+    if only is None:
         sites["script-caller"] = [(p, 1) for p in uncalled_scripts(root, paths)]
         sites["bench-runner"] = list(unrun_benches(root, paths, manifests))
         sites["test-binary"] = extra_test_binaries(root, paths, manifests)
@@ -305,9 +311,9 @@ def save_baseline(path, value):
     path.write_text("\n".join(lines) + "\n")
 
 
-def check_files(root, files):
+def check_files(root, files, known=None):
     """The faults in `files` alone: a refusal, or a rule with more sites in a file than its baseline."""
-    current, sites = inventory(root, files)
+    current, sites = inventory(root, files, known)
     baseline = json.loads((root / BASELINE).read_text())["rules"]
     errors = [f"{path}:{line}: {rule}: {why}; {guidance(rule)}" for path, line, rule, why in sites["refused"]]
     for rule, entry in current["rules"].items():
@@ -360,15 +366,19 @@ def check(root, rule=None, tighten=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["check", "tighten", "inventory"])
-    parser.add_argument("--rule", choices=sorted(RULES))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--rule", choices=sorted(RULES))
+    scope.add_argument("--only", nargs="+", metavar="PATH")
     args = parser.parse_args()
     # Match include paths relative to ROOT, independent of the invoking directory.
     import os
     os.chdir(ROOT)
+    if args.only and args.command != "check":
+        parser.error("--only is for check. A baseline needs the whole tree.")
     if args.command == "inventory":
         print(json.dumps(inventory(ROOT)[0], indent=2))
         return 0
-    errors = check(ROOT, args.rule, args.command == "tighten")
+    errors = check_files(ROOT, args.only) if args.only else check(ROOT, args.rule, args.command == "tighten")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

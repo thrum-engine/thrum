@@ -461,6 +461,19 @@ test_role="fixtures"
         self.write(path, baseline)
         self.assertIn(f"{path}:1: layering:", self.refused("layering"))
 
+    def test_quick_layering_reads_unchanged_parents_and_children(self):
+        parent = "crates/thrum-render/src/graph.rs"
+        child = "crates/thrum-render/src/graph/checks.rs"
+        self.write(child, "use crate::{synthetic::Draw, atmosphere::Sky};")
+        self.write(parent, "#[cfg(test)] mod checks;")
+        self.assertEqual(self.found("layering", child), [])
+        self.write(parent, "mod checks;")
+        for changed in (parent, child):
+            with self.subTest(changed=changed):
+                self.assertIn(f"{child}:1: layering:", "\n".join(self.found("layering", changed)))
+        self.write(child, "// use crate::synthetic::Draw;")
+        self.assertEqual(self.found("layering", child), [])
+
     def test_layering_counts_scoped_use_trees_and_paths(self):
         source = """use crate::{
     synthetic::{First, Second},

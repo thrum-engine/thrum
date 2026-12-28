@@ -26,8 +26,14 @@ jobs:
           rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim x86_64-pc-windows-msvc
       - name: Fetch what the checks read without a network
         run: ./dev cargo fetch --locked
+      - name: Exercise repository and source guard refusal cases
+        run: |
+          python3 scripts/test_repo_check.py
+          python3 scripts/test_shape_rules.py
       - name: Read the documents, the links and the crates' boundaries
         run: ./dev check-docs
+      - name: Prove the feature-off library cases ran in isolation
+        run: python3 scripts/repo_check.py --isolated-tests
   # The whole check compiles every crate, which is much for a small machine. Start it by hand until it has proved itself.
   check:
     if: github.event_name == 'workflow_dispatch'

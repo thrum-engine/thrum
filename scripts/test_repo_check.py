@@ -353,10 +353,51 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(repo_check.check_packages(root, metadata, policy), [])
             packages[0]["dependencies"] = [{"name": "tools", "rename": "innocent_alias", "path": str(root / "tools"), "kind": "build", "target": 'cfg(windows)'}]
             self.assertIn("forbidden workspace dependency: core -> tools", repo_check.check_packages(root, metadata, policy))
-            policy["packages"]["core"]["allowed_workspace_dependencies"] = ["tools"]
-            self.assertEqual(repo_check.check_packages(root, metadata, policy), [])
+            rule = policy["packages"]["core"]
+            def check():
+                return repo_check.check_packages(root, metadata, policy)
+            rule["allowed_workspace_dependencies"] = ["tools"]
+            self.assertTrue(any("unregistered build dependency" in e for e in check()))
+            rule["allowed_workspace_dependencies"] = []
+            rule["build_workspace_dependencies"] = ["tools"]
+            self.assertEqual(check(), [])
+            edge = packages[0]["dependencies"][0]
+            packages[0]["dependencies"].append(dict(edge, kind=None))
+            self.assertTrue(any("forbidden workspace dependency" in e for e in check()))
+            rule["allowed_workspace_dependencies"] = ["tools"]
+            self.assertEqual(check(), [])
+            packages[0]["dependencies"].pop()
+            self.assertTrue(any("unused normal" in e for e in check()))
+            del rule["build_workspace_dependencies"]
+            rule["dev_only_workspace_dependencies"] = ["tools"]
+            self.assertTrue(any("both lists" in e for e in check()))
+            rule["allowed_workspace_dependencies"] = []
+            edge["kind"] = "dev"
+            self.assertEqual(check(), [])
+            for kind in (None, "build"):
+                with self.subTest(kind=kind):
+                    packages[0]["dependencies"] = [edge, dict(edge, kind=kind)]
+                    self.assertIn(f"test-only workspace dependency: core -> tools ({kind or 'normal'} on cfg(windows))", check())
             del policy["packages"]["tools"]
             self.assertTrue(any("registry mismatch" in e for e in repo_check.check_packages(root, metadata, policy)))
+
+    def test_isolated_feature_case_must_execute_exactly_once(self):
+        cases = [("a-package", "play", "tests::visible")]
+        ok = "test tests::visible ... ok\n"
+        for code, output, passes in [
+            (0, ok, True), (0, ok * 2, False), (1, ok, False),
+            (0, "running 0 tests\n", False), (0, "test tests::visible ... ignored\n", False),
+            (0, "test other::tests::visible ... ok\n", False),
+        ]:
+            with self.subTest(output=output), patch("repo_check.subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], code, output, "")
+                self.assertEqual(not repo_check.isolated_tests(".", cases), passes)
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("--package"):args.index("--")],
+                                 ["--package", "a-package", "--lib", "--no-default-features",
+                                  "--features", "play", "tests::visible"])
+                self.assertIn("--exact", args)
+                self.assertNotIn("--workspace", args)
 
     def test_workspace_registry_refuses_game_declaration(self):
         with tempfile.TemporaryDirectory() as directory:

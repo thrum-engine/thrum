@@ -5,6 +5,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
 
     python3 scripts/repo_check.py                 every check, over the repository
     python3 scripts/repo_check.py --only PATH...  what can be judged from those files alone, in seconds
+    python3 scripts/repo_check.py --isolated-tests  prove named feature-off cases outside the unified build
 """
 import ast
 from functools import cache
@@ -222,10 +223,16 @@ def check_packages(root, metadata, policy):
         for key in ("version", "edition", "rust-version", "publish"):
             if manifest["package"].get(key) != {"workspace": True}:
                 errors.append(f"{name} must inherit package.{key}")
-        allowed = set(entry["allowed_workspace_dependencies"])
+        normal = set(entry["allowed_workspace_dependencies"])
+        build = set(entry.get("build_workspace_dependencies", []))
+        dev_only = set(entry.get("dev_only_workspace_dependencies", []))
+        overlap = dev_only & (normal | build)
+        if overlap:
+            errors.append(f"{name}: workspace dependencies in both lists: {sorted(overlap)}")
+        allowed = normal | build | dev_only
         if allowed - packages.keys():
             errors.append(f"unknown dependency in policy for {name}: {sorted(allowed - packages.keys())}")
-        actual_edges = set()
+        actual_edges = {"normal": set(), "dev": set(), "build": set()}
         # Cargo metadata preserves every declared dependency, including dev/build/target/rename.
         for dep in package["dependencies"]:
             dep_path = dep.get("path")
@@ -234,9 +241,18 @@ def check_packages(root, metadata, policy):
                 if dependency is None:
                     errors.append(f"{name}: path dependency outside registered workspace: {dep_path}")
                 else:
-                    actual_edges.add(dependency)
-                    if dependency not in allowed:
+                    kind = dep.get("kind") or "normal"
+                    if kind not in actual_edges:
+                        errors.append(f"unknown workspace edge kind {kind}: {name} -> {dependency}")
+                        continue
+                    actual_edges[kind].add(dependency)
+                    target = dep.get("target") or "all targets"
+                    if dependency in dev_only and kind != "dev":
+                        errors.append(f"test-only workspace dependency: {name} -> {dependency} ({kind} on {target})")
+                    elif dependency not in allowed or (kind != "build" and dependency not in normal | dev_only):
                         errors.append(f"forbidden workspace dependency: {name} -> {dependency}")
+                    elif kind == "build" and dependency not in build:
+                        errors.append(f"unregistered build dependency: {name} -> {dependency} on {target}")
             else:
                 dependency = dep["name"]
                 used_external.add(dependency)
@@ -261,8 +277,9 @@ def check_packages(root, metadata, policy):
                         errors.append(problem)
                 elif dep.get("req") != declared.get("requirement") or not str(dep.get("req", "")).startswith("="):
                     errors.append(f"external dependency must use declared exact version: {dependency}")
-        if allowed - actual_edges:
-            errors.append(f"unused workspace dependency policy for {name}: {sorted(allowed - actual_edges)}")
+        for kind, permitted in (("normal", normal), ("build", build), ("dev", dev_only)):
+            if stale := permitted - actual_edges[kind]:
+                errors.append(f"unused {kind} workspace dependency policy for {name}: {sorted(stale)}")
     if external.keys() - used_external:
         errors.append(f"unused external dependency policy: {sorted(external.keys() - used_external)}")
     return errors
@@ -957,8 +974,8 @@ def markdown_files(root):
     return sorted(result)
 
 
-def tracked_scripts():
-    return [ROOT / path for path in shape_rules.files_in(ROOT)
+def tracked_scripts(known=None):
+    return [ROOT / path for path in (shape_rules.files_in(ROOT) if known is None else known)
             if path.startswith("scripts/") and path.endswith(".py") and (ROOT / path).is_file()]
 
 
@@ -991,17 +1008,19 @@ def only(paths):
     A path may be of a file the change deleted."""
     files = [path for path in paths if (ROOT / path).is_file()]
     markdown = [ROOT / path for path in files if path.endswith(".md")]
-    errors, _ = check_links(ROOT, markdown, shape_rules.files_in(ROOT))
-    errors += shape_rules.check_files(ROOT, paths)
+    known = shape_rules.files_in(ROOT)
+    errors = check_links(ROOT, markdown, known)[0] if markdown else []
+    errors += shape_rules.check_files(ROOT, paths, known)
     errors += check_skills(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
-    errors += check_script_imports(ROOT, tracked_scripts())
+    if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):
+        errors += check_script_imports(ROOT, tracked_scripts(known))
     errors += ported.check(ROOT)
     rust = [ROOT / path for path in files if path.endswith(".rs") and path.startswith(RUST_ROOTS)]
     errors += check_rust_layout(ROOT, rust)[0]
     if maturity_ledger.LEDGER in files:
         errors += maturity_ledger.check(ROOT)
-    if any(path.endswith(("Cargo.toml", "Cargo.lock", "architecture.toml")) for path in files):
+    if any(path.endswith(("Cargo.toml", "Cargo.lock", "architecture.toml")) for path in paths):
         errors += check_crate_policy(ROOT)[0]
     if any(path.endswith(dev_features.INPUTS) for path in files):
         errors += dev_features.check(ROOT, *workspace_metadata(ROOT))
@@ -1014,6 +1033,31 @@ def only(paths):
     return errors
 
 
+# Cargo unifies dependencies of selected packages. A --workspace pass can silently compile a case out.
+ISOLATED_TESTS = (
+    ("thrum-game", "play,ui,sound", "game::play::hosted::outdoors::tests::a_game_with_weather_says_which_feature_draws_it"),
+)
+
+
+def isolated_tests(root, cases=ISOLATED_TESTS):
+    """Run one library with only the requested features and verify the exact libtest verdict."""
+    errors = []
+    for package, features, case in cases:
+        args = ["./dev", "cargo", "test", "--offline", "--locked", "--color", "never",
+                "--package", package, "--lib", "--no-default-features"]
+        if features:
+            args += ["--features", features]
+        args += [case, "--", "--exact", "--format", "pretty"]
+        result = subprocess.run(args, cwd=root, text=True, capture_output=True)
+        passed = result.stdout.splitlines().count(f"test {case} ... ok")
+        if result.returncode or passed != 1:
+            errors.append(f"{' '.join(args)}: expected one passing {case}, found {passed}\n"
+                          f"{result.stderr}{result.stdout}")
+        else:
+            print(f"{package} ({features or 'no features'}): {case} passed once")
+    return errors
+
+
 def report(errors):
     if errors:
         print("\n".join(sorted(set(errors))), file=sys.stderr)
@@ -1021,6 +1065,8 @@ def report(errors):
 
 
 def main():
+    if sys.argv[1:] == ["--isolated-tests"]:
+        return int(report(isolated_tests(ROOT)))
     if sys.argv[1:2] == ["--only"]:
         paths = sys.argv[2:]
         if report(only(paths)):

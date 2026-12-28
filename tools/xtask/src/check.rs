@@ -357,7 +357,11 @@ fn run_step(
             }
             ran.and(cpu_tests::run_feature_lines(
                 record, root, graph, names, depth,
-            ))
+            ))?;
+            if all {
+                python_cpu_only(&["scripts/repo_check.py", "--isolated-tests"])?;
+            }
+            Ok(())
         }
         Step::DocTests => doc_tests::run(graph, chosen.packages.as_ref()),
     }

@@ -249,6 +249,18 @@ fn steps(
         record.step("Clippy", |_| check::clippy_selected(&scope.packages))?;
         tests(record, root, graph, scope)?;
     }
+    if paths.iter().any(|path| {
+        matches!(
+            path.as_str(),
+            "crates/thrum-game/Cargo.toml"
+                | "tools/dev-features/Cargo.toml"
+                | "crates/thrum-game/src/game/play/hosted/outdoors.rs"
+        )
+    }) {
+        record.step("isolated feature tests", |_| {
+            python_cpu_only(&["scripts/repo_check.py", "--isolated-tests"])
+        })?;
+    }
     if !matches!(&scope.suites, suites::Selection::Suites(names) if names.is_empty()) {
         record.step("script suites", |_| {
             script_suites::run(&scope.suites, false)
