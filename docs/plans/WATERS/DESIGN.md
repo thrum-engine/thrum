@@ -591,6 +591,12 @@ plane (`underwater/cut_gpu.rs`). The waterline across the lens is then the surfa
 camera's centre is under lost. So did a simpler height function for the lens, which left a wedge where the two differed.
 **Never give the lens its own idea of the surface.**
 
+On a river, three intervals span the distance to the near plane. The next intervals widen
+quadratically until they meet the ordinary grid. A vertex can move ten cells. The cut therefore
+takes indices from that far away, but the waves at those vertices are read after the move.
+The radial stretch stays below two and even a diagonal then spans less than three cells.
+The height bound includes that distance and the swell displacement for the corrected column.
+
 **Skipping the pass has to be proved.** `underwater.rs` works out a ceiling for all the water that could reach the near
 plane, and skips only if the lens is above it. A doubtful case then costs time and never a hole. A new source of height
 needs a term in that bound. A live wake near the lens always runs the cut. For a river the GPU compares the lens with

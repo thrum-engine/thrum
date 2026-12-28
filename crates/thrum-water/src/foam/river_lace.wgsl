@@ -1,5 +1,5 @@
     if map.flow_layers[row.body].x != 0u {
-        let rough = river_foam_cover(sample.stocks, point.xz, row.current, row.track, footprint, false,
+        let rough = river_foam_cover(sample.stocks, point, row.current, row.track, footprint, false,
             clamp(9. * (point.y - row.level), -1.0, 1.0));
         lace = rough.x;
         *grain += vec4(rough.zw, rough.z + rough.w, 0.) * (1. - wet);

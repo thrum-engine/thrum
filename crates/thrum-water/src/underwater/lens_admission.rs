@@ -197,18 +197,18 @@ fn frame([x, z]: [f32; 2], height: f32) -> ContributionFrame {
     }
 }
 
-fn mesh() -> RestMesh {
+fn mesh(river: bool) -> RestMesh {
     let mut mesh = RestMesh::default();
     mesh.grid(
         [-128; 2],
         [128; 2],
-        0.25,
+        if river { 0.5 } else { 0.25 },
         crate::prepare::RingHole::default(),
-        true,
+        !river,
         Vertices::Indexed {
             first: 0,
             surf_diagonal: false,
-            lens_reach: 0.0,
+            lens_reach: if river { 5.0 } else { 0.0 },
         },
     );
     mesh
@@ -248,7 +248,7 @@ fn rain_bound(m: &Map, t: f64) -> f64 {
 fn traverse(site: Site, raining: bool) {
     let (field, mut lens) = wind();
     let mut m = map(site);
-    let mesh = mesh();
+    let mesh = mesh(site == Site::River);
     let flow = Flow::new(&m);
     let mut seen = false;
     for tick in [7, 49, 116, 197, 239, 240, 258, 277, 293, 299, 301] {

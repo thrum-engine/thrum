@@ -18,15 +18,18 @@
             let offset = rest - centre + drift;
             let cells = length(offset) / vertex.z;
             let above = abs(row.level + swell.y - eye.y);
-            let scale = clamp(near / ((limit - 1.0) * vertex.z), 0.02, 1.0);
+            let scale = clamp(near / (RIVER_LENS_CORE * vertex.z), 0.02, 1.0);
             lens_near = near;
-            // Round the corner of min(cells, limit) over one cell
-            // either side. The radial map stays increasing and never
-            // pulls a vertex farther than the CPU's support allowance.
-            let turn = max(0.0, 1.0 - abs(cells - limit));
-            let pull = min(cells, limit) - 0.25 * turn * turn;
+            // Keep the near cut at full resolution, then grow cell
+            // widths quadratically until they meet the regular grid.
+            // Integrating 1 - t² gives 2/3 of the transition width.
+            // This caps the pull at limit cells, with no abrupt step
+            // from the core straight to the half-metre triangles.
+            let span = 1.5 * (limit - RIVER_LENS_CORE);
+            let t = clamp((cells - RIVER_LENS_CORE) / span, 0.0, 1.0);
+            let pull = min(cells, RIVER_LENS_CORE) + span * t * (1.0 - t*t / 3.0);
             let gain = (1.0 - smoothstep(0.10, 0.36, above))
-                * (1.0 - smoothstep(limit + 1.0, 3.0 * limit, cells));
+                * (1.0 - smoothstep(RIVER_LENS_CORE + span, 3.0 * limit, cells));
             rest -= offset * ((1.0 - scale) * gain * pull / max(cells, 0.00001));
         }
     }

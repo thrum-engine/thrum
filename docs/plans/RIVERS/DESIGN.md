@@ -181,6 +181,12 @@ to older foam. This freshwater estimate comes from the Monahan and Zietlow exper
 [Bubbles Produced by Breaking Waves in Fresh and Salt Waters](https://journals.ametsoc.org/view/journals/phoc/30/7/1520-0485_2000_030_1809_bpbbwi_2.0.co_2.xml).
 The air below keeps its own rise time. The river chart provides the freshwater assumption.
 
+Where a pixel resolves millimetres, the same two moving samples place individual bubble rims
+and openings. They turn with the local flow texture. Faster currents travel farther during an
+exposure, so they lose contrast first in the smallest bubbles. Close to the eye a patch can
+traverse much of the view in that interval. Its film and air then approach the local average.
+This filter uses water speed and viewing distance as an estimate of apparent travel.
+
 ### Rings on running water
 
 One mean current for a whole window left rings from a pool and a riffle 3.25 m out of place after five seconds. So each

@@ -11,7 +11,7 @@
             // A wake cell can fill the lens. Resolve its corner over two
             // focused node intervals before both the raster and lens cut.
             if distance < 2.5 * lens_near {
-                let radius = 2.0 * lens_near / (RIVER_LENS_CELLS - 1.0);
+                let radius = 2.0 * lens_near / RIVER_LENS_CORE;
                 let weight = 1.0 - smoothstep(1.35 * lens_near, 2.5 * lens_near, distance);
                 height += weight * wake_lens_bias(world.xz, radius);
             }

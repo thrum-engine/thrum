@@ -112,6 +112,7 @@ impl RestMesh {
         &self,
         [low, high]: [[f64; 2]; 2],
         anchor: [f64; 2],
+        horizontal: f64,
     ) -> Option<[[f64; 2]; 2]> {
         let mut bounds: Option<[[f64; 2]; 2]> = None;
         for grid in &self.0 {
@@ -120,9 +121,30 @@ impl RestMesh {
             };
             let origin = grid.world_origin(anchor);
             for [first, last] in grid.sections(cells) {
-                let lo =
-                    std::array::from_fn(|axis| first[axis].mul_add(grid.spacing, origin[axis]));
-                let hi = std::array::from_fn(|axis| last[axis].mul_add(grid.spacing, origin[axis]));
+                let [lo, hi] = if matches!(grid.vertices, Vertices::Indexed { lens_reach, .. } if lens_reach > 0.)
+                {
+                    // The lens list needs the original vertex indices,
+                    // but the waves are read *after* river_lens_rest.
+                    // The radial map contracts inside the transition.
+                    // Outside, the pull of at most L cells fades over
+                    // >= 1.5 L cells of smoothstep. Its radial stretch
+                    // is <= 2 and its azimuthal stretch <= 1. Thus even
+                    // the longer diagonal spans under three cells.
+                    // Allow a second horizontal displacement for the
+                    // column correction sampled at the displaced node.
+                    let extent: [f64; 2] = std::array::from_fn(|i| {
+                        let scale = low[i].abs().max(high[i].abs()).max(origin[i].abs()).max(1.);
+                        3. * grid.spacing + horizontal + 32. * f64::from(f32::EPSILON) * scale
+                    });
+                    [
+                        std::array::from_fn(|i| low[i] - extent[i]),
+                        std::array::from_fn(|i| high[i] + extent[i]),
+                    ]
+                } else {
+                    [first, last].map(|cell| {
+                        std::array::from_fn(|axis| cell[axis].mul_add(grid.spacing, origin[axis]))
+                    })
+                };
                 bounds = Some(bounds.map_or([lo, hi], |[prior_lo, prior_hi]| {
                     [
                         std::array::from_fn(|axis| prior_lo[axis].min(lo[axis])),
@@ -340,16 +362,17 @@ mod tests {
         );
         mesh.grid([0; 2], [16; 2], 4.0, RingHole::default(), false, vertices);
         assert_eq!(
-            mesh.bounds([[101.14, -44.0], [101.20, -43.94]], [101.0, -44.0]),
+            mesh.bounds([[101.14, -44.0], [101.20, -43.94]], [101.0, -44.0], 0.),
             Some([[101.0, -44.25], [101.25, -43.75]])
         );
         assert_eq!(
-            mesh.bounds([[108.9, -44.1], [109.1, -43.9]], [101.0, -44.0]),
+            mesh.bounds([[108.9, -44.1], [109.1, -43.9]], [101.0, -44.0], 0.),
             Some([[108.75, -44.5], [109.5, -43.5]])
         );
+    }
 
-        // A river can pull otherwise distant rest vertices into the cut.
-        // Admission and the uploaded list must include the same cells.
+    #[test]
+    fn river_cut_pulls_distant_indices_but_samples_the_waves_near_the_eye() {
         let mut river = RestMesh::default();
         river.grid(
             [-8; 2],
@@ -364,10 +387,14 @@ mod tests {
             },
         );
         let lens = [[0.1, -0.3], [0.2, -0.2]];
-        assert_eq!(
-            river.bounds(lens, [0.0; 2]),
-            Some([[-2.0, -2.5], [2.5, 2.0]])
-        );
+        // Include the furthest focused diagonal and the swell offset
+        // in either direction, without paying for the whole grid.
+        let [lo, hi] = river.bounds(lens, [0.0; 2], 0.125).expect("focused river");
+        for i in 0..2 {
+            assert!((1.625..1.626).contains(&(lens[0][i] - lo[i])));
+            assert!((1.625..1.626).contains(&(hi[i] - lens[1][i])));
+        }
+        // The list sent to the GPU must still address the outer cells.
         let cells = river.cells(lens, [0.0; 2], None).collect::<Vec<_>>();
         assert_eq!(cells.len(), 9 * 9);
         assert_eq!(cells[0][0], 3 * 17 + 4);

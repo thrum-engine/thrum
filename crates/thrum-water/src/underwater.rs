@@ -359,6 +359,7 @@ impl Plane {
                 std::array::from_fn(|axis| centre[axis] + reach[axis]),
             ],
             anchor,
+            horizontal,
         )
     }
 }

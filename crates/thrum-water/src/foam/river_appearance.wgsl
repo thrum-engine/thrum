@@ -1,3 +1,50 @@
+// The dark centre of a bubble transmits light. Its steeper sides
+// reflect the sky. Rims stay inside each site's footprint.
+fn river_window(at: vec2f, radius: f32, width: f32) -> vec4f {
+    let t = length(at);
+    let edge = min(0.06, 0.024 + 0.5 * width);
+    let window = 1. - smoothstep(0.78 * radius - edge, 0.78 * radius + edge, t);
+    let outer = 1. - smoothstep(radius - edge, radius + edge, t);
+    return vec4(window, outer - window, at * (outer / radius));
+}
+
+fn river_cluster(p: vec2f, width: f32) -> vec4f {
+    let cell = floor(p);
+    var shape = vec3(0., 0., 1.);
+    var gap = 1.;
+    // Each of the four surrounding sites can move by 0.43 of a cell.
+    // Even the largest rim then stops short of the next cell's edge.
+    for (var i = 0u; i < 4u; i++) {
+        let corner = vec2f(f32(i & 1u), f32(i >> 1u));
+        let z = cell + corner;
+        var seed = fract(z.xyx * vec3(0.1031, 0.1030, 0.0973));
+        seed += dot(seed, seed.yzx + 33.33);
+        let sample = fract((seed.xxy + seed.yzz) * seed.zyx);
+        let at = fract(p) - corner - 0.86 * (sample.xy - 0.5);
+        let radius = 0.08 + 0.39 * sample.z*sample.z;
+        let edge = length(at) - radius;
+        if edge < gap {
+            shape = vec3(at, radius);
+            gap = edge;
+        }
+    }
+    if gap >= 0.06 { return vec4(0.); }
+    return river_window(shape.xy, shape.z, width);
+}
+
+fn river_windows(p: vec2f, eddy: vec2f, width: f32) -> vec4f {
+    // Two sizes centred on roughly 5 and 1.5 mm diameter. Thin
+    // clusters open holes first. Both read the carried eddy field.
+    let swirl = mat2x2(vec2(0.6,0.8),vec2(-0.8,0.6));
+    let large = river_cluster(95. * (swirl * p) + vec2(0.65, 1.8)*eddy, width * 95.);
+    let a = vec4(large.xy, transpose(swirl) * large.zw) * smoothstep(0.10, 0.38, eddy.y);
+    if width >= 0.0025 { return a; }
+    let rot = mat2x2(vec2(0.96,0.28),vec2(-0.28,0.96));
+    let q = 298. * (rot * p) + vec2(1.7,-2.4)*eddy;
+    let b = river_cluster(q, width * 298.) * (0.32 + 0.68 * smoothstep(0.11, 0.69, eddy.x));
+    return a + vec4(b.xy, transpose(rot) * b.zw) * (1.-a.x-a.y)*(1.-smoothstep(0.0007,0.0025,width));
+}
+
 // Only the small convolution kernel rotates with the current. Rotating
 // the whole coordinate would drag remote water through the bend.
 fn river_foam_grain(point: vec2<f32>, direction: vec2<f32>, fine: vec2<f32>) -> vec4<f32> {
@@ -21,7 +68,8 @@ fn river_foam_grain(point: vec2<f32>, direction: vec2<f32>, fine: vec2<f32>) -> 
     return vec4(thread,cluster_field,pores,bubbles);
 }
 
-fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool, roll: f32) -> vec4<f32> {
+fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: vec4<f32>, footprint: f32, plunge: bool, roll: f32) -> vec4<f32> {
+    let point = hit.xz;
     let cover = clamp(stocks.y + 0.16 * stocks.z, 0.0, 1.0);
     if cover < 0.0001 { return vec4(0.0, 1.0, 0.0, 0.0); }
 
@@ -42,8 +90,10 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
     let other = cycle + u32(fract(phase) >= 0.5);
     let direction = current / max(0.05, length(current));
     let fine = 1.0-smoothstep(vec2(0.009,0.003),vec2(0.044,0.014),vec2(footprint));
-    let a = river_foam_grain(reading.first + foam_renewal(cycle, 11.0), direction, fine);
-    let b = river_foam_grain(reading.second + foam_renewal(other, 32.0), direction, fine);
+    let u = reading.first + foam_renewal(cycle, 11.0);
+    let v = reading.second + foam_renewal(other, 32.0);
+    let a = river_foam_grain(u, direction, fine);
+    let b = river_foam_grain(v, direction, fine);
     // Renew the noise before taking the thread and opening contours.
     // Blending finished strands instead makes both sets turn translucent.
     let weights = vec2(reading.weight, 1.0 - reading.weight);
@@ -52,8 +102,6 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
         // A plunge folds foam into winding rafts with open water
         // between. Compare coverage with a rank on moving material,
         // keeping finer grains only while a pixel still resolves them.
-        let u = reading.first + foam_renewal(cycle, 11.0);
-        let v = reading.second + foam_renewal(other, 32.0);
         let swirl = mix(foam_noise(1.39*v), foam_noise(1.39*u), reading.weight) - 0.5;
         let eddy = swirl * inverseSqrt(dot(weights, weights));
         let threshold = 1.0 - exp(-0.74 * (stocks.y + 0.20 * stocks.z));
@@ -81,23 +129,40 @@ fn river_foam_cover(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, tra
     // The white part of a rapid gathers on the high side of a wave.
     // Use turbulent air for the mean area of fresh rafts. The same
     // locally moving features define the gaps and the bubble cloud.
-    let small = fine * (noise.zw - 0.5);
-    let island = noise.y - 0.5;
-    let rim = noise.x - 0.5;
-    let small_edge = dot(small, vec2(0.39,0.17));
-    let rank = 3.35*island + 3.43*rim + 3.6*small_edge;
-    let blur = sqrt(0.049 + 0.49 * (1.-fine.x) + 2. * smoothstep(0.045,0.16,footprint));
+    // The projected motion past the bubbles over a shutter interval
+    // removes contrast first at the scale of individual bubbles.
+    let movement = water.crest_now.group.w * length(current);
+    let sweep_width = movement / max(0.01, distance(hit,view.camera_xyz_time.xyz));
+    let crossing = smoothstep(0.04, 0.32, sweep_width);
+    let travel = (0.25 + 0.5*crossing)*movement;
+    let sweep = vec4(3.5, 11.6, 38., 121.) * travel;
+    let retained = inverseSqrt(1. + 0.54 * sweep*sweep);
+    let small = fine * (noise.zw - 0.5) * retained.zw;
+    let island = (noise.y - 0.5) * (1. - 0.70*crossing);
+    let rim = (noise.x - 0.5) * (1. - 0.68*crossing);
+    let small_edge = dot(small, vec2(0.52,0.44));
+    let rank = 2.78*island*retained.x + 3.54*rim*retained.y + 4.1*small_edge;
+    let bubble = 1. - smoothstep(0.0015,0.0044,footprint);
+    var relief = vec4(0.);
+    if bubble>0. {
+        let q = river_windows(u, a.xy, footprint);
+        let p = river_windows(v, b.xy, footprint);
+        relief = mix(p, q, reading.weight) * (bubble * sqrt(retained.y));
+    }
+    let blur = sqrt(0.0625 + 0.35*(1.-bubble) + 0.48*(1.-fine.x) +
+        0.31*(1.-retained.w) + 0.47*crossing + 2. * smoothstep(0.045,0.16,footprint));
     let turbulence = 1. - exp(-AIR_OPACITY * stocks.x);
     let area = cover * (0.11 + 0.33 * turbulence);
-    let shifted = film_quantile(area) + roll;
+    let shifted = film_quantile(area) + (1.-0.45*crossing)*roll;
     let cells = gaussian_lower_tail((shifted - rank) / blur);
     let pores = clamp(0.70 + dot(vec2(0.48, 0.44), small), 0., 1.);
     let threads = 1. - smoothstep(0.028,0.075,abs(rim + small_edge));
-    let film = mix(cells * pores, 1., 0.59 * threads * sqrt(area));
+    let solid = mix(cells * pores, 1., 0.40 * threads * sqrt(area) * retained.y * (1. - 0.7*crossing));
+    let film = mix(solid * (1. - 0.92*relief.x), 1., relief.y * sqrt(cells));
     let packed = min(0.14 + 2.7 * stocks.x, 0.78);
     let cloud = gaussian_lower_tail((film_quantile(packed) - rank) / (0.28 + 0.4*blur));
-    let density = 0.105 + 0.895 * cloud / packed;
-    let slope = 0.86*small + 0.38*vec2(island,rim);
+    let density = 1. + 0.895 * (cloud / packed - 1.) * (1. - 0.57 * crossing);
+    let slope = 0.86*small + 0.38*vec2(island,rim) + relief.zw;
     let mean = vec4(area*0.8, 1., 0., 0.);
     return mix(vec4(film,density,slope), mean,smoothstep(0.052,0.17,footprint));
 }

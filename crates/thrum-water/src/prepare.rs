@@ -1492,7 +1492,7 @@ fn pattern_entry(view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
 
 // The sampled river grid moves at most this many cells towards the lens.
 // Keep the boundary, span support and rest-cell admission conservative.
-const RIVER_LENS_CELLS: i32 = 4;
+const RIVER_LENS_CELLS: i32 = 10;
 const UNUSED_UNDERSIDE: &str = "
     const RIVER_LENS = false;
     fn river_submerged(_pixel: vec2<i32>) -> bool {return false;}
@@ -1631,7 +1631,7 @@ fn surface_pipelines(
         let sea_receives_river = map.is_some_and(MapGpu::sea_receives_river);
         writeln!(
             &mut suffix,
-            "\nconst SEA_RECEIVES_RIVER: bool = {sea_receives_river};\nconst RIVER_LENS_CELLS = {RIVER_LENS_CELLS}.0;"
+            "\nconst SEA_RECEIVES_RIVER: bool = {sea_receives_river};\nconst RIVER_LENS_CELLS = {RIVER_LENS_CELLS}.0;\nconst RIVER_LENS_CORE = 3.0;"
         )
         .expect("write shader source");
         suffix.push_str(concat!(
