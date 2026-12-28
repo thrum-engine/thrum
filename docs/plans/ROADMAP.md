@@ -39,7 +39,8 @@ against it in one table, and the website shows the same.*
 - **The [water battery](../CAPTURE.md#visual-battery) follows 40 journeys on Metal and in Chrome.** A boat pitches as it
   crosses another boat's wake. A solid opens a cavity, throws a return jet and leaves bubbles rising below. A spill takes
   time to reach the next basin. A breaking crest traps air and throws spray where it lands. Close a waterfall at
-  the brink and the last water still strikes the ledge and drives the pool below.
+  the brink and the last water still strikes the ledge and drives the pool below. Come upon a running fall
+  and the current already carries foam away from its foot.
 - **Somebody new can make a 3D game in an hour or two.** Two agents that had never seen Thrum, with only the installed tool
   and its book, each went from an empty folder to a finished game on a Mac that other builds kept busy. The first made a
   marble course in 36 minutes, with rigid bodies, sound, checkpoints and a saved best time. The second made a
@@ -159,7 +160,7 @@ left. To take one up:
 95th percentile and the slowest second. At the ledge those took 93.74 and 89.11 ms on a busy M3 Max, before the
 change to travel time over the lip.
 [Known faults](FAULTS.md#water) include the join between a river and a fall, missing reflections in puddles and the
-first seconds of foam below a fall. [Time all 40 again](../CAPTURE.md#visual-battery) before raising the target.
+first seconds of a moving boat's wake. [Time all 40 again](../CAPTURE.md#visual-battery) before raising the target.
 
 ## Now
 

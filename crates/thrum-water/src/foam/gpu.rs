@@ -48,6 +48,8 @@ const ENTRY_POINTS: [&str; 4] = [
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Work {
     Idle,
+    /// Estimate pre-existing stocks at a running waterfall once per timeline.
+    Prime,
     Step,
     /// Re-sample the stocks into a window of another size instead of stepping.
     Resample,
@@ -135,6 +137,7 @@ pub(crate) struct Foam {
     plunge_births: Option<wgpu::Buffer>,
     group: wgpu::BindGroup,
     pipelines: [thrum_render::runtime::ComputePipeline; 4],
+    prime_plunge: Option<thrum_render::runtime::ComputePipeline>,
     prepare_shore_births: Option<thrum_render::runtime::ComputePipeline>,
     emit_spray: Option<thrum_render::runtime::ComputePipeline>,
     contact: Option<thrum_render::runtime::ComputePipeline>,
@@ -185,8 +188,13 @@ fn transport_source(river: bool, plunge: bool) -> String {
         )
     };
     if plunge {
+        let river_film = if river {
+            "map.flow_layers[body].x != 0u"
+        } else {
+            "false"
+        };
         format!(
-            "const PLUNGE_BINDING: u32 = {PLUNGE_BINDING}u;\n{}{prepare}            stocks = add_births(stocks, rates + plunge_births(point, spacing), dt);\n{finish}",
+            "const PLUNGE_BINDING: u32 = {PLUNGE_BINDING}u;\nfn river_film(body: u32) -> bool {{ return {river_film}; }}\n{}{prepare}            stocks = add_births(stocks, rates + plunge_births(point, spacing), dt);\n{finish}",
             include_str!("plunge.wgsl")
         )
     } else {
@@ -322,6 +330,27 @@ impl Foam {
         SPRAY_RECORD_BYTES * u64::from(count)
     }
 
+    fn plunge_buffer(
+        device: &DeviceSite,
+        capacity: usize,
+        previous: Option<&Self>,
+    ) -> wgpu::Buffer {
+        // A spray edit replaces the storage tail. A steady fall has
+        // no reason to upload the same sources again on the next step.
+        let bytes = (16 + capacity * size_of::<crate::falls::Source>()) as u64;
+        if let Some(births) = previous.and_then(|foam| foam.plunge_births.as_ref())
+            && births.size() == bytes
+        {
+            return births.clone();
+        }
+        buffer(
+            device,
+            "plunge birth sources",
+            bytes,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        )
+    }
+
     pub(crate) fn new(
         device: &DeviceSite,
         whitewater: Whitewater,
@@ -369,14 +398,8 @@ impl Foam {
                 Usage::STORAGE,
             )
         });
-        let plunge_births = plunge_capacity.map(|capacity| {
-            buffer(
-                device,
-                "plunge birth sources",
-                (16 + capacity * size_of::<crate::falls::Source>()) as u64,
-                Usage::STORAGE | Usage::COPY_DST,
-            )
-        });
+        let plunge_births =
+            plunge_capacity.map(|capacity| Self::plunge_buffer(device, capacity, previous));
         let mut entries: Vec<_> = field_layout
             .iter()
             .map(|&entry| {
@@ -508,6 +531,11 @@ impl Foam {
         // use the same layout and read the selected mode from the settings.
         let pipelines =
             previous.map_or_else(|| ENTRY_POINTS.map(pipeline), |foam| foam.pipelines.clone());
+        let prime_plunge = plunge_births.as_ref().map(|_| {
+            previous
+                .and_then(|foam| foam.prime_plunge.clone())
+                .unwrap_or_else(|| pipeline("prime_plunge"))
+        });
         let prepare_shore_births = surf.map(|_| pipeline("prepare_shore_births"));
         let contact = contact_enabled.then(|| pipeline("emit_contact_spray"));
         let emit_spray = (spray && !shore_spray).then(|| pipeline("emit_crest_spray"));
@@ -520,6 +548,7 @@ impl Foam {
             plunge_births,
             group,
             pipelines,
+            prime_plunge,
             prepare_shore_births,
             emit_spray,
             contact,
@@ -681,13 +710,14 @@ impl Foam {
         };
         settings.window[0] = side;
         settings.window[2] = self.splash_duration.to_bits();
-        let restart = previous.is_none_or(|old| {
+        let new_timeline = previous.is_none_or(|old| {
             old.time.epoch != time.epoch
                 || old.time.timeline != time.timeline
                 || old.time.tick_duration != time.tick_duration
                 || old.time.tick > time.tick
-                || old.generation != frame.generation
         });
+        let restart =
+            new_timeline || previous.is_some_and(|old| old.generation != frame.generation);
         // Only the level size changed: keep the stocks the two windows share.
         let resized = !restart && previous.is_some_and(|old| old.side != side);
         let reset = restart || resized;
@@ -721,6 +751,9 @@ impl Foam {
             } else if reset {
                 encoder.clear_buffer(&self.stocks, 0, None);
                 report.resets += 1;
+                if new_timeline && self.prime_plunge.is_some() {
+                    self.work = Work::Prime;
+                }
                 [
                     Endpoint {
                         bank: 1 - next.bank,
@@ -881,8 +914,13 @@ impl Foam {
         let groups = self.recorded.expect("foam step recorded").side.div_ceil(8);
         pass.set_bind_group(0, &self.group, &[]);
         let [prepare, step, held, resample] = &self.pipelines;
-        if self.work == Work::Resample {
-            pass.set_pipeline(resample);
+        if matches!(self.work, Work::Prime | Work::Resample) {
+            let pipeline = if self.work == Work::Prime {
+                self.prime_plunge.as_ref().expect("prepared plunge")
+            } else {
+                resample
+            };
+            pass.set_pipeline(pipeline);
             pass.dispatch_workgroups(groups, groups, 2);
             return;
         }

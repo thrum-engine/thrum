@@ -34,6 +34,9 @@ check against today's code. One change may settle more than one report.
 
 ## Light and sky
 
+- On an M3 Max, `./dev pictures doorway gunsmoke template-first-person clearing` differs from six references
+  at `fbb78c0`. The room in `doorway` is much darker on both recipes, by 43 of 255 on average.
+  The other four differences are smaller. Measured.
 - Two atmosphere reference pictures differ on the M2 Pro with macOS 27.2.1, also at `8d79207`.
   `above_ground_bytes_preserved` reads 9119 where the fixture has 9117 at h3 pitch0 (4,10,1).
   `light_modes_match_the_pre_split_pixels` first differs at byte 2245. Measured.
@@ -61,7 +64,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
   the current stops at the first wet cells instead of spreading into the receiving pond. Seen.
 - The puddle reflects the posts but picks up little colour from the orange float in `player.ripples` at 5.5 s or the
   yellow boots in `player.tread` at 4 s. Seen.
-- `player.fall` and `player.plume` open with the falls already running. The pool takes seconds to gather foam. Seen.
 - At 5.13 s in `player.ledge` a rectangular fan of runoff slides over the rock. Some thin streams break into bright
   beads and lose their splash at the pool. Seen.
 - The reef breaker has an even rim at 8.33 s in `player.break`. A few dark pixels blink at the far bank in

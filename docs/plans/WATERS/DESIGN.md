@@ -410,6 +410,13 @@ falls, impacts and a river's own losses. Then it ages and travels. Foam drawn fr
 because it blinks with the crest and leaves nothing behind.
 
 - A river's loss is a power per square metre. It feeds foam at `CHART_LOSS_BIRTH_RATE`.
+- The first view of a running fall has a history of arrivals in its pool. At the start of a timeline,
+  `foam/plunge.wgsl` estimates this once on both levels. Integrate the last three air rise times (7.2 s)
+  in eight intervals, shortest near the strike. Spread the bounded Gaussian supply with the local current,
+  wind drift and a fixed estimate of mixing. The film and air age separately as in transport. Keep only
+  wet cells on the body that receives the fall. This assumes steady discharge and locally uniform drift.
+  It advances no clock and gives no impulse. A camera cut keeps the stocks. A stream opened during play
+  has to reach the pool before it feeds either level.
 - `Mailbox::post_impact` takes the downward impulse for the waves and the kinetic energy lost to water in joules.
   Split a stream by the mass that lands during each tick. The two transport levels spread the same work around the
   cavity at their own spacing. `post_impulse` estimates work from a hemisphere of water when only momentum is known.

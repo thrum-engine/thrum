@@ -975,6 +975,7 @@ water-scene::it	mirror_units_gpu::low_exposure_roof_shadow_in_mist_with_twice_th
 water-scene::it	mirror_views_gpu::two_viewports_draw_and_keep_level_identity	workspace
 water-scene::it	optics_once_gpu::gather_applies_exposure_and_aerial_transport_once	workspace
 water-scene::it	plunge_gpu::a_rising_stream_digs_and_returns_a_wave_across_the_pool	workspace
+water-scene::it	plunge_gpu::a_running_fall_opens_with_foam_carried_down_the_receiving_stream	workspace
 water-scene::it	plunge_gpu::a_falling_sheet_throws_water_over_the_moving_pool	workspace
 water-scene::it	plunge_gpu::running_lip_feeds_the_pool_and_the_dry_sample_feeds_nothing	workspace
 water-scene::it	portable_ground_band_gpu::water_fits_the_portable_binding_budget_under_ground_weather	workspace

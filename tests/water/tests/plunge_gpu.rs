@@ -175,3 +175,63 @@ fn a_rising_stream_digs_and_returns_a_wave_across_the_pool() {
     });
 }
 }
+
+thrum_test_support::macos_gpu_test! {
+fn a_running_fall_opens_with_foam_carried_down_the_receiving_stream() {
+    use support::fall;
+    use thrum_app::sky::Camera;
+
+    let Some(gpu) = thrum_test_support::gpu("running plunge", Some(wgpu::Backend::Metal)) else {
+        return;
+    };
+    let camera = Camera::look_at([0.0, 7.4, 4.0], [0.0, 0.0, 3.0], 55.0);
+    let fall::Scene { game, report, foam, .. } = fall::scene(1.0, true, true, camera);
+    let mut scene = support::Fixture::from_game(&gpu, [20, 12], game, report);
+    let foam = foam.expect("stocks");
+    scene.frame_without_timings(0.);
+    let opening = foam.latest().expect("opening pool");
+    assert_eq!(opening.report.ticks, [0; 2]);
+    let cells = support::foam_stocks(&scene, &opening);
+    // A held tick after a camera cut must neither clear nor add to
+    // either bank. There is still no elapsed simulation time.
+    scene.host.invalidate_history();
+    scene.frame_without_timings(0.);
+    let held = foam.latest().expect("held pool");
+    assert_eq!(held.report.resets, opening.report.resets);
+    let unchanged = support::foam_stocks(&scene, &held);
+    assert_eq!(cells.len(), unchanged.len());
+    assert!(cells.iter().zip(unchanged).all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits)));
+    let plane = (opening.side * opening.side) as usize;
+    for (level, spacing) in opening.spacing.into_iter().enumerate() {
+        let start = (opening.banks[1] * 2 + level) * plane;
+        let [x0, z0] = opening.origins[1][level];
+        let mut air = 0.0_f32;
+        let mut film = 0.0_f32;
+        let mut carried = 0.0_f32;
+        let mut against = 0.0_f32;
+        for (i, &q) in cells[start..][..plane].iter().enumerate() {
+            if q.map(f32::to_bits) == [0; 4] { continue; }
+            let x = x0 + (f32::from(u16::try_from(i % opening.side as usize).unwrap()) + 0.5) * spacing;
+            let z = z0 + (f32::from(u16::try_from(i / opening.side as usize).unwrap()) + 0.5) * spacing;
+            assert!(q.into_iter().all(|v| (0.0..=1.0).contains(&v)) && q[1] + q[2] <= 1.00001);
+            // The higher stream and the dry cliff face have no arrivals.
+            assert!(z >= -0.5 && x.abs() < 5.5 && z < 10.5, "unexpected film at {x}, {z}");
+            if x.abs() < 1.5 {
+                // A 2 m/s launch from 3 m hits at z = 1.56 m. The
+                // receiving current runs towards increasing z at 0.8 m/s.
+                if (1.0..2.2).contains(&z) {
+                    air = air.max(q[0]);
+                    film = film.max(q[1]);
+                } else if (2.5..3.5).contains(&z) {
+                    carried = carried.max(q[1] + q[2]);
+                } else if z < 0.6 {
+                    against = against.max(q[1] + q[2]);
+                }
+            }
+        }
+        eprintln!("opening {spacing} m cells: air {air}, film {film}, downstream {carried}, upstream {against}");
+        assert!(air > 0.005 && film > 0.02);
+        assert!(carried > 0.02 && carried > 2. * against);
+    }
+}
+}
