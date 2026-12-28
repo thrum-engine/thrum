@@ -70,6 +70,7 @@ pub use governor::GovernorFrame;
 use interface::prepare_interface;
 pub use preparation_inputs::PipelineInput;
 mod native_provider;
+mod observer;
 mod pipeline;
 mod preparation;
 mod presentation;

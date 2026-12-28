@@ -156,9 +156,14 @@ fn resident_observer_uses_the_tick_due_time_to_select_its_pair() {
         TICK,
     );
     let origin = Instant::now().checked_sub(TICK).expect("test clock origin");
-    let (mut lane, controls) = WorldLane::start(world, (), origin, move || {
-        let _ = wakes.send(());
-    })
+    let (mut lane, controls) = WorldLane::start_with_clock(
+        world,
+        (),
+        move || origin.elapsed(),
+        move || {
+            let _ = wakes.send(());
+        },
+    )
     .expect("resident world");
     let timeout = Duration::from_secs(2);
     let anchor = samples.recv_timeout(timeout).expect("driver observation");

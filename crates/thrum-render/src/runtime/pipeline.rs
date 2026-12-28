@@ -2,14 +2,22 @@
 
 use std::borrow::Cow;
 
-use thrum_core::noted::{self, Work};
+use thrum_core::noted::{Notes, Work};
 
 use super::DeviceSite;
 
-/// Say how long a pipeline took to somebody who wonders why a picture came late.
-fn build<T>(label: wgpu::Label<'_>, run: impl FnOnce() -> T) -> T {
-    let name = || Cow::Owned(label.unwrap_or("a pipeline without a name").to_owned());
-    noted::time(Work::Shader, name, run)
+impl DeviceSite {
+    /// Route pipeline timings to this run across device replacements.
+    pub fn follow(&self, run: &Notes) {
+        self.observer().follow(run);
+    }
+
+    /// Say how long a pipeline took to somebody who wonders why a picture came late.
+    fn build<T>(&self, label: wgpu::Label<'_>, run: impl FnOnce() -> T) -> T {
+        let name = || Cow::Owned(label.unwrap_or("a pipeline without a name").to_owned());
+        let notes = self.observer().current();
+        notes.time(Work::Shader, name, run)
+    }
 }
 
 /// A render pipeline made by [`DeviceSite::render`] or [`DeviceSite::mesh`]. It is wgpu's own type
@@ -31,7 +39,7 @@ impl DeviceSite {
     /// Create a render pipeline, and record it where this build counts creations.
     #[inline]
     pub fn render(&self, desc: &wgpu::RenderPipelineDescriptor<'_>) -> RenderPipeline {
-        let pipeline = build(desc.label, || self.create_render(desc));
+        let pipeline = self.build(desc.label, || self.create_render(desc));
         #[cfg(live_shaders)]
         let pipeline = crate::live_shaders::render(self, desc, pipeline);
         pipeline
@@ -40,7 +48,7 @@ impl DeviceSite {
     /// Create a compute pipeline, and record it where this build counts creations.
     #[inline]
     pub fn compute(&self, desc: &wgpu::ComputePipelineDescriptor<'_>) -> ComputePipeline {
-        let pipeline = build(desc.label, || self.create_compute(desc));
+        let pipeline = self.build(desc.label, || self.create_compute(desc));
         #[cfg(live_shaders)]
         let pipeline = crate::live_shaders::compute(self, desc, pipeline);
         pipeline
@@ -49,7 +57,7 @@ impl DeviceSite {
     /// Create a mesh pipeline, and record it where this build counts creations.
     #[inline]
     pub fn mesh(&self, desc: &wgpu::MeshPipelineDescriptor<'_>) -> RenderPipeline {
-        let pipeline = build(desc.label, || self.create_mesh(desc));
+        let pipeline = self.build(desc.label, || self.create_mesh(desc));
         #[cfg(live_shaders)]
         let pipeline = crate::live_shaders::mesh(self, desc, pipeline);
         pipeline

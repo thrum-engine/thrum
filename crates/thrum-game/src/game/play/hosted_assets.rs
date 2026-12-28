@@ -45,6 +45,7 @@ impl AssetReader {
             .map(Solid::new);
         let assets = if let Some(source) = source {
             let mut config = CookedConfig::new(source, Vec::new());
+            config.notes.clone_from(&game.screen.notes);
             config.use_cache(std::sync::Arc::clone(&catalog.cache));
             config.instances = props.as_deref().map(Props::list);
             for name in &catalog.sheets {

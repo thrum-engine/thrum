@@ -143,7 +143,8 @@ fn fixture(fail_tick: Option<u64>, publication_busy: bool, backlog: Backlog) -> 
         max_ticks_per_call: NonZeroU32::new(1).expect("cap"),
         max_queued_ticks: NonZeroU32::new(8).expect("queue"),
     };
-    let mut world = ClockedWorld::new(game, config, Duration::ZERO).expect("clock");
+    let mut world =
+        ClockedWorld::new(game, config, Duration::ZERO, || Duration::ZERO).expect("clock");
     let mut origin_offset = Duration::from_millis(350);
     if !matches!(backlog, Backlog::Active) {
         world.game_mut().gated_ticks = 0;
@@ -170,9 +171,14 @@ fn fixture(fail_tick: Option<u64>, publication_busy: bool, backlog: Backlog) -> 
         world.game_mut().gated_ticks = 3;
     }
     let origin = Instant::now().checked_sub(origin_offset).expect("origin");
-    let (lane, controls) = WorldLane::start(world, 0, origin, move || {
-        let _ = notify.send(());
-    })
+    let (lane, controls) = WorldLane::start_with_clock(
+        world,
+        0,
+        move || origin.elapsed(),
+        move || {
+            let _ = notify.send(());
+        },
+    )
     .expect("lane");
     Fixture {
         lane,
@@ -626,7 +632,16 @@ fn shutdown_with_a_pending_request_is_observable_without_waiting_for_task() {
         clock: TickClock::new(ClockConfig::default(), Duration::ZERO).expect("clock"),
         applied_control: Arc::new(AtomicU32::new(0)),
     };
-    let (lane, controls) = WorldLane::start(task, 0, Instant::now(), || {}).expect("lane");
+    let (lane, controls) = WorldLane::start_with_clock(
+        task,
+        0,
+        {
+            let opened = Instant::now();
+            move || opened.elapsed()
+        },
+        || {},
+    )
+    .expect("lane");
     controls
         .request_lifecycle(WorldLifecycle::Pause)
         .expect("pending pause");

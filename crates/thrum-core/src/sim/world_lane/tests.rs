@@ -132,7 +132,8 @@ fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
         clock: TickClock::new(ClockConfig::default(), Duration::ZERO).expect("clock"),
         applied_control: Arc::new(AtomicU32::new(0)),
     };
-    let (mut lane, _controls) = WorldLane::start(task, 1, origin, || {}).expect("world lane");
+    let (mut lane, _controls) =
+        WorldLane::start_with_clock(task, 1, move || origin.elapsed(), || {}).expect("world lane");
     steps.send(Step::Publish(true)).expect("publication");
     poll_until(&mut lane, origin, 1);
     crate::sim::Executor::of(2).with_crew(|_| ());
@@ -161,7 +162,8 @@ fn stale_page_never_borrows_newer_tick_and_progress_is_consumed_once() {
         clock: TickClock::new(ClockConfig::default(), Duration::ZERO).expect("clock"),
         applied_control: Arc::clone(&applied_control),
     };
-    let (mut lane, controls) = WorldLane::start(task, 1, origin, || {}).expect("world lane");
+    let (mut lane, controls) =
+        WorldLane::start_with_clock(task, 1, move || origin.elapsed(), || {}).expect("world lane");
     assert_eq!(
         applied_control.load(Ordering::Acquire),
         1,
@@ -216,9 +218,17 @@ fn panicking_owner_wakes_health_only_observer_and_stops_controls() {
         clock: TickClock::new(ClockConfig::default(), Duration::ZERO).expect("clock"),
         applied_control: Arc::new(AtomicU32::new(0)),
     };
-    let (lane, controls) = WorldLane::start(task, 0, Instant::now(), move || {
-        let _ = wakes.try_send(());
-    })
+    let (lane, controls) = WorldLane::start_with_clock(
+        task,
+        0,
+        {
+            let opened = Instant::now();
+            move || opened.elapsed()
+        },
+        move || {
+            let _ = wakes.try_send(());
+        },
+    )
     .expect("world lane");
     controls
         .request_lifecycle(super::WorldLifecycle::Pause)
@@ -254,11 +264,19 @@ fn panicking_wake_stops_owner_without_retrying_callback_during_unwind() {
         clock: TickClock::new(ClockConfig::default(), Duration::ZERO).expect("clock"),
         applied_control: Arc::new(AtomicU32::new(0)),
     };
-    let (lane, controls) = WorldLane::start(task, 0, Instant::now(), move || {
-        count.fetch_add(1, Ordering::AcqRel);
-        let _ = wakes.try_send(());
-        panic!("a failed observer must not abort the process");
-    })
+    let (lane, controls) = WorldLane::start_with_clock(
+        task,
+        0,
+        {
+            let opened = Instant::now();
+            move || opened.elapsed()
+        },
+        move || {
+            count.fetch_add(1, Ordering::AcqRel);
+            let _ = wakes.try_send(());
+            panic!("a failed observer must not abort the process");
+        },
+    )
     .expect("world lane");
     steps.send(Step::Publish(true)).expect("one update");
     notified

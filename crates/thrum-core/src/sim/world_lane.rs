@@ -7,7 +7,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Condvar, Mutex, TryLockError},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::{ClockSample, WorldEpoch};
@@ -325,23 +325,10 @@ pub struct WorldLane<T: WorldTask> {
 }
 
 impl<T: WorldTask> WorldLane<T> {
-    /// Consume one task and start its autonomous deadline-driven world owner.
-    /// # Errors
-    /// Returns a setup, initial-publication or OS thread failure.
-    pub fn start(
-        task: T,
-        initial_control: T::Control,
-        origin: Instant,
-        wake: impl Fn() + Send + 'static,
-    ) -> Result<(Self, WorldLaneControls<T>), WorldLaneFault> {
-        Self::start_with_clock(task, initial_control, move || origin.elapsed(), wake)
-    }
-
-    /// Start the same owner with a caller-supplied monotonic clock for qualification.
+    /// Consume one task and start its owner with the host's monotonic clock.
     /// Render observations must use that clock's time domain.
     /// # Errors
     /// Returns a setup, initial-publication or OS thread failure.
-    #[doc(hidden)]
     pub fn start_with_clock(
         mut task: T,
         initial_control: T::Control,

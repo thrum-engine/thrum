@@ -156,8 +156,15 @@ fn lane_start_preserves_validation_apply_and_initial_causes() {
         (254, None, Failure::Apply),
         (0, Some(Failure::Initial), Failure::Initial),
     ] {
-        let Err(fault) = WorldLane::start(Task::new(failure), control, Instant::now(), || {})
-        else {
+        let Err(fault) = WorldLane::start_with_clock(
+            Task::new(failure),
+            control,
+            {
+                let opened = Instant::now();
+                move || opened.elapsed()
+            },
+            || {},
+        ) else {
             panic!("startup must refuse");
         };
         if expected == Failure::Validate {
@@ -169,7 +176,15 @@ fn lane_start_preserves_validation_apply_and_initial_causes() {
     }
     let mut task = Task::new(None);
     task.publish = false;
-    let Err(fault) = WorldLane::start(task, 0, Instant::now(), || {}) else {
+    let Err(fault) = WorldLane::start_with_clock(
+        task,
+        0,
+        {
+            let opened = Instant::now();
+            move || opened.elapsed()
+        },
+        || {},
+    ) else {
         panic!("initial publication required");
     };
     assert!(matches!(fault, WorldLaneFault::MissingPublication));
@@ -183,8 +198,16 @@ fn lane_start_preserves_validation_apply_and_initial_causes() {
 fn lane_mailbox_and_worker_keep_causes_after_the_owner_is_dropped() {
     for worker_failure in [Failure::Apply, Failure::Advance] {
         let stage = (worker_failure == Failure::Advance).then_some(Failure::Advance);
-        let (lane, controls) =
-            WorldLane::start(Task::new(stage), 0, Instant::now(), || {}).expect("start");
+        let (lane, controls) = WorldLane::start_with_clock(
+            Task::new(stage),
+            0,
+            {
+                let opened = Instant::now();
+                move || opened.elapsed()
+            },
+            || {},
+        )
+        .expect("start");
         let validation = controls.set(255).expect_err("invalid mailbox input");
         assert!(matches!(validation, WorldLaneFault::InvalidControl(_)));
         assert_source(&validation, Failure::Validate);
@@ -201,9 +224,16 @@ fn lane_mailbox_and_worker_keep_causes_after_the_owner_is_dropped() {
 
 #[test]
 fn lifecycle_refusal_keeps_its_cause_without_stopping_the_lane() {
-    let (lane, controls) =
-        WorldLane::start(Task::new(Some(Failure::Resume)), 0, Instant::now(), || {})
-            .expect("start");
+    let (lane, controls) = WorldLane::start_with_clock(
+        Task::new(Some(Failure::Resume)),
+        0,
+        {
+            let opened = Instant::now();
+            move || opened.elapsed()
+        },
+        || {},
+    )
+    .expect("start");
     controls
         .request_lifecycle(WorldLifecycle::Resume)
         .expect("request resume");

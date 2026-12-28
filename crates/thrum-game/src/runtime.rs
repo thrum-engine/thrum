@@ -1054,6 +1054,7 @@ pub(crate) type LiveDirectory = Arc<Vec<(Entity, Handle)>>;
     reason = "each flag records an independent fact about the tick being built"
 )]
 pub(crate) struct Candidate {
+    pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<crate::scene::RuleTrace>>,
     pub(crate) attempt: u64,

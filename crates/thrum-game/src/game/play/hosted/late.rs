@@ -75,6 +75,8 @@ impl World {
         game.authority.time_rules();
         let program = &game.authority.program;
         let late = &mut link.late;
+        late.follow(&game.screen.notes);
+        game.candidate.notes.clone_from(&game.screen.notes);
         if let Some(frames) = &self.dev_frames {
             let mut done = frames.done.lock().expect("done pictures");
             for (submission, stages) in done.stages.drain(..) {
@@ -111,10 +113,12 @@ impl World {
 
 impl Source {
     /// Before the game is called, a saved change can be brought in.
-    pub(super) fn late_arrives(&self) {
-        if let Some(late) = late(&mut self.game.borrow_mut()) {
+    pub(super) fn late_arrives(&self) -> noted::Notes {
+        let mut game = self.game.borrow_mut();
+        if let Some(late) = late(&mut game) {
             late.arrive();
         }
+        game.screen.notes.clone()
     }
 
     pub(super) fn late_drew(&self, start: Instant) {
@@ -132,6 +136,10 @@ impl DevFrames {
 }
 
 /// What a tool has the game do, by name.
-pub(super) fn for_a_tool<T>(what: &'static str, run: impl FnOnce() -> T) -> T {
-    noted::time(Work::Tool, || what.into(), run)
+pub(super) fn for_a_tool<T>(
+    notes: &noted::Notes,
+    what: &'static str,
+    run: impl FnOnce() -> T,
+) -> T {
+    notes.time(Work::Tool, || what.into(), run)
 }

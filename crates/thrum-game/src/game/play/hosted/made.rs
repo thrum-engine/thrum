@@ -92,6 +92,7 @@ pub(super) struct Shelf {
 }
 
 struct Held {
+    notes: noted::Notes,
     places: HashMap<(u128, Near), Place>,
     /// The fewest corners of a mesh that no room was left for a short while ago. Nothing larger is tried.
     short: usize,
@@ -142,7 +143,7 @@ impl Held {
         if let Some(corners) = self.corners.get(&key) {
             return *corners;
         }
-        let mesh = surface(made.0, near);
+        let mesh = surface(&self.notes, made.0, near);
         let corners = mesh.vertices.len();
         self.corners.insert(key, corners);
         self.last = Some((key, mesh));
@@ -152,7 +153,7 @@ impl Held {
     fn built(&mut self, made: Made, near: Near) -> SyntheticMesh {
         let last = self.last.take();
         let same = last.filter(|(key, _)| *key == (made.0.id(), near));
-        same.map_or_else(|| surface(made.0, near), |(_, mesh)| mesh)
+        same.map_or_else(|| surface(&self.notes, made.0, near), |(_, mesh)| mesh)
     }
 
     /// Give up every mesh that is not in use, so that their room is in one piece.
@@ -205,6 +206,10 @@ impl Held {
 }
 
 impl Shelf {
+    pub(super) fn follow(&self, notes: &noted::Notes) {
+        self.held.borrow_mut().notes.clone_from(notes);
+    }
+
     /// Places beside a scene's `others`, before the scene is prepared with them.
     pub(super) fn new(meshes: MeshRows, binding: u64, others: &[SyntheticMesh]) -> Self {
         // A device that binds little keeps half of what the other meshes leave for replacing those.
@@ -225,6 +230,7 @@ impl Shelf {
             meshes: meshes.with_shelf(PLACES, vertices, indices),
             binding,
             held: RefCell::new(Held {
+                notes: noted::Notes::default(),
                 places: HashMap::new(),
                 short: usize::MAX,
                 corners: HashMap::new(),
@@ -325,7 +331,9 @@ impl Shelf {
         let width = match held.widths.entry(made.0.id()) {
             Entry::Occupied(width) => *width.get(),
             Entry::Vacant(place) => {
-                let plainest = MeshRowGeometry::new(surface(made.0, Near(1)), self.binding).ok()?;
+                let plainest =
+                    MeshRowGeometry::new(surface(&held.notes, made.0, Near(1)), self.binding)
+                        .ok()?;
                 *place.insert(plainest.cast_width())
             }
         };
@@ -378,13 +386,13 @@ impl Shelf {
 /// The mesh of a shape that is drawn many times over, such as a tree of a wood.
 #[cfg(feature = "outdoors")]
 pub(super) fn planted(made: Made) -> SyntheticMesh {
-    surface(made.0, Near(4))
+    surface_of(made.0, Near(4))
 }
 
 /// A made shape that fills one metre on each axis, as every mesh of a model does.
-fn surface(shape: &Shape, near: Near) -> SyntheticMesh {
+fn surface(notes: &noted::Notes, shape: &Shape, near: Near) -> SyntheticMesh {
     let name = || "a shape made in code, for its first picture".into();
-    noted::time(Work::Load, name, || surface_of(shape, near))
+    notes.time(Work::Load, name, || surface_of(shape, near))
 }
 
 fn surface_of(shape: &Shape, near: Near) -> SyntheticMesh {

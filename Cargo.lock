@@ -4015,7 +4015,6 @@ dependencies = [
  "smallvec",
  "thrum-build-id",
  "thrum-test-support",
- "web-time",
 ]
 
 [[package]]
@@ -4782,6 +4781,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "wgpu",
 ]
 

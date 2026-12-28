@@ -2052,7 +2052,7 @@ unsafe impl Param for LevelMut3d<'_> {
         let built = if recipe.pieces == held.pieces {
             Arc::clone(&prior)
         } else {
-            noted::time(
+            candidate.notes.time(
                 Work::Load,
                 || noted::LEVEL.into(),
                 || candidate.level3d_cache.build(&recipe, &prior),

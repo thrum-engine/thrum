@@ -94,7 +94,11 @@ fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
     let native = &["thrum-link", "thrum-playtest"][..];
     for (mode, native, page) in [
         (&[][..], native, &drawing_page[..]),
-        (&["--no-default-features"][..], native, &["thrum-link"][..]),
+        (
+            &["--no-default-features"][..],
+            native,
+            &["thrum-link", "web-time"][..],
+        ),
     ] {
         for (target, added) in [
             ("aarch64-apple-darwin", native),
@@ -112,8 +116,8 @@ fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
         }
     }
 
-    // The browser clock is already transitive through thrum-core. The headless
-    // SDK itself only names it directly when profiling is compiled in.
+    // The headless SDK names a browser clock only for profiling. The
+    // simulation itself never opens a platform clock.
     let mut args = vec![
         "--target",
         "wasm32-unknown-unknown",

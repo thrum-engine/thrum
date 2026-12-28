@@ -1,10 +1,6 @@
 //! One fixed-step clock around a game-owned authority and its optional outputs.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Instant;
 use std::{error::Error, fmt, time::Duration};
-#[cfg(target_arch = "wasm32")]
-use web_time::Instant;
 
 use crate::{ClockConfig, ClockError, ClockSample, ClockState, TickClock, WorldEpoch};
 
@@ -163,22 +159,27 @@ pub struct ClockedWorld<G: WorldGame> {
     game: G,
     overload: Option<u64>,
     tick_work_slice: Option<Duration>,
+    work_clock: Box<dyn Fn() -> Duration + Send + Sync>,
 }
 
 impl<G: WorldGame> ClockedWorld<G> {
     /// Begin the game's fixed clock at the platform's monotonic origin.
+    /// The caller's work clock measures completed ticks for reporting and yielding.
+    /// Only `advance`'s argument admits game time.
     /// # Errors
     /// Refuses an invalid clock configuration without stepping the game.
     pub fn new(
         game: G,
         config: ClockConfig,
         origin: Duration,
+        work_clock: impl Fn() -> Duration + Send + Sync + 'static,
     ) -> Result<Self, ClockedWorldError<G::Error>> {
         Ok(Self {
             clock: TickClock::new(config, origin).map_err(ClockedWorldError::Clock)?,
             game,
             overload: None,
             tick_work_slice: None,
+            work_clock: Box::new(work_clock),
         })
     }
 
@@ -272,9 +273,9 @@ impl<G: WorldGame> ClockedWorld<G> {
         let report = self
             .clock
             .advance_controlled(now, u32::MAX, || {
-                let start = Instant::now();
+                let start = (self.work_clock)();
                 let step = game.step();
-                tick_cpu += start.elapsed();
+                tick_cpu = tick_cpu.saturating_add((self.work_clock)().saturating_sub(start));
                 let step = step?;
                 projected_changes = projected_changes.saturating_add(step.projected_changes);
                 skipped_publications =

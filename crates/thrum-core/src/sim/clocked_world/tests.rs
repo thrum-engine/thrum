@@ -113,7 +113,7 @@ fn config(cap: u32) -> ClockConfig {
 }
 
 fn world(game: Game, cap: u32) -> ClockedWorld<Game> {
-    ClockedWorld::new(game, config(cap), Duration::ZERO).expect("clocked game")
+    ClockedWorld::new(game, config(cap), Duration::ZERO, || Duration::ZERO).expect("clocked game")
 }
 
 #[test]
@@ -367,7 +367,8 @@ fn resident_lane_adopts_the_existing_clock_and_phase() {
     let origin = Instant::now()
         .checked_sub(Duration::from_millis(25))
         .expect("existing monotonic origin");
-    let (lane, controls) = WorldLane::start(world, 1, origin, || {}).expect("resident clock");
+    let (lane, controls) = WorldLane::start_with_clock(world, 1, move || origin.elapsed(), || {})
+        .expect("resident clock");
     // Before the first poll, the reader's sample time is zero. Sampling an
     // absolute 25 ms target checks its adopted phase without racing the owner.
     assert!((lane.presentation_alpha_at(Duration::from_millis(25)) - expected).abs() < 0.000_001);
@@ -391,7 +392,9 @@ fn paused_adoption_drains_only_the_already_accepted_backlog() {
     let origin = Instant::now()
         .checked_sub(Duration::from_millis(350))
         .expect("same time origin");
-    let (mut lane, _controls) = WorldLane::start(world, 0, origin, || {}).expect("paused adoption");
+    let (mut lane, _controls) =
+        WorldLane::start_with_clock(world, 0, move || origin.elapsed(), || {})
+            .expect("paused adoption");
     let deadline = Instant::now() + Duration::from_secs(1);
     let progress = loop {
         let progress = lane.poll(origin.elapsed()).expect("paused world progress");
@@ -439,7 +442,9 @@ fn first_overload_survives_native_adoption_and_clears_only_after_resume() {
     let origin = Instant::now()
         .checked_sub(Duration::from_secs(2))
         .expect("overloaded monotonic origin");
-    let (mut lane, controls) = WorldLane::start(world, 0, origin, || {}).expect("overloaded lane");
+    let (mut lane, controls) =
+        WorldLane::start_with_clock(world, 0, move || origin.elapsed(), || {})
+            .expect("overloaded lane");
     assert_eq!(
         lane.poll(Duration::from_secs(2))
             .expect("overload progress")
@@ -452,8 +457,10 @@ fn first_overload_survives_native_adoption_and_clears_only_after_resume() {
     ));
     drop(lane);
 
-    let mut world =
-        ClockedWorld::new(Game::default(), config(2), Duration::ZERO).expect("second world");
+    let mut world = ClockedWorld::new(Game::default(), config(2), Duration::ZERO, || {
+        Duration::ZERO
+    })
+    .expect("second world");
     world.advance(Duration::from_secs(2)).expect("overload");
     world.pause();
     assert!(matches!(
@@ -502,4 +509,23 @@ fn task_lifecycle_is_idempotent_without_weakening_the_strict_clock_api() {
             .tick,
         1
     );
+}
+
+#[test]
+fn the_host_work_clock_only_decides_when_to_yield() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let now = AtomicU64::default();
+    let mut measured = ClockedWorld::new(Game::default(), config(4), Duration::ZERO, move || {
+        Duration::from_millis(now.fetch_add(3, Ordering::Relaxed))
+    })
+    .unwrap()
+    .with_tick_work_slice(Duration::from_millis(5));
+    let due = Duration::from_millis(400);
+    let first = measured.advance(due).unwrap();
+    assert_eq!((first.completed_ticks, first.queued_ticks), (2, 2));
+    assert_eq!(first.tick_cpu, Duration::from_millis(6));
+    let second = measured.advance(due).unwrap();
+    assert_eq!((second.completed_ticks, second.queued_ticks), (2, 0));
+    let mut uninterrupted = world(Game::default(), 4);
+    assert_eq!(second.tick, uninterrupted.advance(due).unwrap().tick);
 }

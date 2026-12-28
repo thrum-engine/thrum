@@ -54,7 +54,7 @@ use std::{
 };
 
 #[cfg(feature = "dev")]
-use thrum_core::noted::{self, Work};
+use thrum_core::noted::Work;
 
 use events::{EventCounts, EventRing, at_the_end};
 
@@ -1192,6 +1192,7 @@ functions!((A a 0), (A a 0, B b 1), (A a 0, B b 1, C c 2),
 
 #[derive(Default)]
 pub(crate) struct ScreenState {
+    pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<HandlerTrace>>,
     values: Values,
@@ -1617,7 +1618,7 @@ impl ScreenState {
             let at = At::picture(callback.name, page.id().tick);
             let call = || (callback.call)(&context, &mut callback.cursor);
             #[cfg(feature = "dev")]
-            let call = || noted::time(Work::Frame, || callback.name.into(), call);
+            let call = || self.notes.time(Work::Frame, || callback.name.into(), call);
             let ran = crate::fault::run(at, call).flatten();
             #[cfg(feature = "sound")]
             if let Some(sounded) = &mut self.sounded

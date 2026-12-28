@@ -1398,7 +1398,9 @@ unsafe impl Param for LevelMut2d<'_> {
                     &candidate.content,
                 )
             };
-            let built = noted::time(Work::Load, || noted::LEVEL.into(), build)?;
+            let built = candidate
+                .notes
+                .time(Work::Load, || noted::LEVEL.into(), build)?;
             if !Arc::ptr_eq(&built, &candidate.state.level_built.0) {
                 if candidate.state.level.used() {
                     candidate

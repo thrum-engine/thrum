@@ -6,7 +6,7 @@ use std::{
 
 use thrum_core::{
     WorldEpoch,
-    noted::{self, Work},
+    noted::Work,
     sim::{ExecutionMode, GameRuntime, HistoryError, HistoryGame, RuntimeHistory},
 };
 
@@ -830,6 +830,7 @@ impl Game {
             inputs: TickInputs::default(),
         };
         let mut candidate = Candidate {
+            notes: thrum_core::noted::Notes::default(),
             #[cfg(feature = "multiplayer")]
             seat_limit: multiplayer.as_ref().map(Multiplayer::seat_limit),
             ..Candidate::default()
@@ -1892,7 +1893,10 @@ impl TestGame {
         if let Some(input) = recorded {
             // A tool goes back to any tick by it, and every ten seconds it holds the whole world.
             let name = || "the recording that only a tool has".into();
-            noted::time(Work::Load, name, || self.record_commit(input));
+            self.screen
+                .notes
+                .clone()
+                .time(Work::Load, name, || self.record_commit(input));
         }
         #[cfg(feature = "sound")]
         self.hear_tick()?;

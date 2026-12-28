@@ -17,7 +17,7 @@ use thrum_asset::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use thrum_asset::{AssetStore, HeadWatcher};
-use thrum_core::noted::{self, Work};
+use thrum_core::noted::Work;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::CookedSource;
@@ -692,7 +692,7 @@ impl Loader {
         }
         let seen = Instant::now();
         let prepare = || self.prepare(Source::Remote(generation), &head, demand, confirmed);
-        match noted::time(
+        match self.config.notes.time(
             Work::Load,
             || "models and pictures that arrived".into(),
             prepare,

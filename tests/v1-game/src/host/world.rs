@@ -494,8 +494,14 @@ impl WorldDriver {
             #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
             menu: None,
         };
-        let world = ClockedWorld::new(game, ClockConfig::default(), Duration::ZERO)
-            .map_err(|error| error.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let origin = std::time::Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let origin = web_time::Instant::now();
+        let world = ClockedWorld::new(game, ClockConfig::default(), Duration::ZERO, move || {
+            origin.elapsed()
+        })
+        .map_err(|error| error.to_string())?;
         // Give slow ticks one chance to finish, then preserve the rest of the display callback.
         #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
         let world = world.with_tick_work_slice(Duration::from_millis(2));

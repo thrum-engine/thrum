@@ -7,15 +7,21 @@
 #[derive(Clone, Debug)]
 pub struct DeviceSite(
     wgpu::Device,
+    super::observer::Observer,
     #[cfg(native_pinned_metal)]
     Option<std::sync::Arc<crate::capabilities::metallib::PipelinePreparation>>,
 );
 
 impl DeviceSite {
+    pub(super) fn observer(&self) -> &super::observer::Observer {
+        &self.1
+    }
+
     #[inline]
     pub(crate) fn mint(device: &wgpu::Device, _generation: u64) -> Self {
         Self(
             device.clone(),
+            super::observer::Observer::default(),
             #[cfg(native_pinned_metal)]
             None,
         )
@@ -27,6 +33,7 @@ impl DeviceSite {
     pub fn untracked(device: wgpu::Device) -> Self {
         Self(
             device,
+            super::observer::Observer::default(),
             #[cfg(native_pinned_metal)]
             None,
         )
@@ -37,14 +44,14 @@ impl DeviceSite {
         &mut self,
         preparation: Option<crate::capabilities::metallib::PipelinePreparation>,
     ) {
-        self.1 = preparation.map(std::sync::Arc::new);
+        self.2 = preparation.map(std::sync::Arc::new);
     }
 
     #[cfg(native_pinned_metal)]
     pub(crate) fn metal_preparation(
         &self,
     ) -> Option<&crate::capabilities::metallib::PipelinePreparation> {
-        self.1.as_deref()
+        self.2.as_deref()
     }
 
     /// `create_render_pipeline`.
@@ -55,7 +62,7 @@ impl DeviceSite {
     ) -> wgpu::RenderPipeline {
         let create = || self.0.create_render_pipeline(desc);
         #[cfg(native_pinned_metal)]
-        if let Some(metal) = &self.1 {
+        if let Some(metal) = &self.2 {
             return metal.render(&self.0, desc, |desc| self.0.create_render_pipeline(desc));
         }
         create()
@@ -69,7 +76,7 @@ impl DeviceSite {
     ) -> wgpu::ComputePipeline {
         let create = || self.0.create_compute_pipeline(desc);
         #[cfg(native_pinned_metal)]
-        if let Some(metal) = &self.1 {
+        if let Some(metal) = &self.2 {
             return metal.compute(&self.0, desc, |desc| self.0.create_compute_pipeline(desc));
         }
         create()
@@ -82,7 +89,7 @@ impl DeviceSite {
     ) -> wgpu::RenderPipeline {
         let create = || self.0.create_mesh_pipeline(desc);
         #[cfg(native_pinned_metal)]
-        if let Some(metal) = &self.1 {
+        if let Some(metal) = &self.2 {
             return metal.mesh(&self.0, desc, |desc| self.0.create_mesh_pipeline(desc));
         }
         create()
@@ -90,7 +97,7 @@ impl DeviceSite {
 
     #[cfg(native_pinned_metal)]
     pub(crate) fn pipeline_worker_scope(&self) -> Option<(CreationPhase, &'static str)> {
-        self.1
+        self.2
             .as_ref()?
             .parallel()
             .then_some((CreationPhase::Build, "pipeline preparation"))

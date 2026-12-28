@@ -113,6 +113,7 @@ struct Slow {
 /// What a game remembers of its pictures.
 #[derive(Default)]
 pub(crate) struct Late {
+    notes: noted::Notes,
     began: Option<Instant>,
     arrived: Option<Instant>,
     /// Room for what comes from [`noted`], which goes to the picture that is being made.
@@ -149,11 +150,16 @@ fn ms(micros: u32) -> f64 {
 }
 
 impl Late {
+    /// A new screen, including one installed by a successful reload, owns its own observations.
+    pub(crate) fn follow(&mut self, notes: &noted::Notes) {
+        self.notes.clone_from(notes);
+    }
+
     /// A call of the game begins at this time of its display, which ends the picture before. `name` gives the
     /// name of a rule.
     pub(crate) fn begin(&mut self, now: Duration, display: bool, name: impl Fn(usize) -> String) {
         let start = Instant::now();
-        noted::listen(true);
+        self.notes.listen(move || start.elapsed());
         self.began.get_or_insert(start);
         if self.open.began.is_some() {
             self.close(now, display, name);
@@ -202,7 +208,7 @@ impl Late {
     ) {
         self.open.tick = tick;
         self.open.rules.extend(rules);
-        noted::take(&mut self.later);
+        self.notes.take(&mut self.later);
         let loads = self.later.iter().filter(|note| note.work == Work::Load);
         self.open.loads += loads.map(|note| note.took).sum::<Duration>();
         self.open.notes.append(&mut self.later);
@@ -223,7 +229,7 @@ impl Late {
             self.submitted = submission;
             self.open.busy = start.duration_since(began);
             self.open.submission = submission;
-            noted::take(&mut self.later);
+            self.notes.take(&mut self.later);
             self.open.notes.append(&mut self.later);
         }
         self.own += start.elapsed();

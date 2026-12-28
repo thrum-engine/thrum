@@ -104,10 +104,10 @@ fn a_late_picture_names_what_was_built_and_made_for_it() {
         ),
     ] {
         let mut played = Played::steady();
-        played.picture(Duration::from_millis(100), |_| {
+        played.picture(Duration::from_millis(100), |late| {
             // A browser says that a shader is built at once, and builds it while the next picture waits.
             let took = if work == Work::Shader { 1 } else { 70 };
-            noted::say(work, name, Duration::from_millis(took));
+            late.notes.say(work, name, Duration::from_millis(took));
         });
         assert_eq!(worst(&played.told()), told_as);
     }
@@ -116,8 +116,9 @@ fn a_late_picture_names_what_was_built_and_made_for_it() {
 #[test]
 fn what_the_next_picture_waits_for_after_a_level_changed_names_the_level() {
     let mut played = Played::steady();
-    played.picture(PACE_60, |_| {
-        noted::say(Work::Load, noted::LEVEL, Duration::from_millis(1));
+    played.picture(PACE_60, |late| {
+        late.notes
+            .say(Work::Load, noted::LEVEL, Duration::from_millis(1));
     });
     played.picture(Duration::from_millis(60), |_| {});
     played.late.measured(
@@ -137,8 +138,9 @@ fn what_the_next_picture_waits_for_after_a_level_changed_names_the_level() {
 #[test]
 fn a_page_that_stands_shortly_after_a_shader_was_new_names_it() {
     let mut played = Played::steady();
-    played.picture(PACE_60, |_| {
-        noted::say(Work::Shader, "glass", Duration::from_millis(1));
+    played.picture(PACE_60, |late| {
+        late.notes
+            .say(Work::Shader, "glass", Duration::from_millis(1));
     });
     played.picture(PACE_60, |_| {});
     played.picture(Duration::from_millis(60), |_| {});

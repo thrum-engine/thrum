@@ -399,6 +399,8 @@ enum FoliageCoverageReplay {
 #[derive(Clone, Debug)]
 pub struct CookedConfig {
     cache: Arc<thrum_animation::AssetCache>,
+    /// Optional per-run observer for remote product loads.
+    pub notes: thrum_core::noted::Notes,
     /// Forward path requested for the main view.
     pub draw_path: CookedDrawPath,
     /// Diagnostic switch to draw every meshlet through the mesh stages.
@@ -516,6 +518,7 @@ impl CookedConfig {
             font_leases: std::collections::BTreeSet::new(),
             font_scale: FontScale::default(),
             cache: Arc::default(),
+            notes: thrum_core::noted::Notes::default(),
             source: source.into(),
             pinned: None,
             meshes,

@@ -162,6 +162,7 @@ async fn host(test_gpu: &thrum_test_support::Gpu, cap: u32) -> FrameHost<World, 
                     ..ClockConfig::default()
                 },
                 Duration::ZERO,
+                || Duration::ZERO,
             )
             .expect("clock"),
             publication_calls: 0,

@@ -56,7 +56,8 @@ type World = ClockedWorld<Game>;
 #[test]
 fn clocked_world_rewind_changes_tick_but_keeps_due_time() {
     let start = Duration::from_millis(7300);
-    let mut world = ClockedWorld::new(Game(100), ClockConfig::default(), start).expect("world");
+    let mut world = ClockedWorld::new(Game(100), ClockConfig::default(), start, || Duration::ZERO)
+        .expect("world");
     world
         .advance(start + Duration::from_millis(50))
         .expect("three ticks");
@@ -193,18 +194,26 @@ impl LaneRun {
         let host_origin = Instant::now();
         let clock = ClockInput::Stepped(Duration::ZERO);
         let task = SteppedWorld {
-            world: World::new(Game(0), ClockConfig::default(), Duration::ZERO).expect("world"),
+            world: World::new(Game(0), ClockConfig::default(), Duration::ZERO, || {
+                Duration::ZERO
+            })
+            .expect("world"),
             clock,
             samples,
         };
-        let (lane, controls) = WorldLane::start(task, clock, host_origin, move || {
-            // The wake comes after the lane stores the update. Keep the worker
-            // off the mailbox until the observation has polled it.
-            let (release, parked) = mpsc::channel();
-            if notify.send(release).is_ok() {
-                let _ = parked.recv();
-            }
-        })
+        let (lane, controls) = WorldLane::start_with_clock(
+            task,
+            clock,
+            move || host_origin.elapsed(),
+            move || {
+                // The wake comes after the lane stores the update. Keep the worker
+                // off the mailbox until the observation has polled it.
+                let (release, parked) = mpsc::channel();
+                if notify.send(release).is_ok() {
+                    let _ = parked.recv();
+                }
+            },
+        )
         .expect("lane");
         Self {
             wakes,

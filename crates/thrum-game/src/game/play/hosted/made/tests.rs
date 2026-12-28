@@ -14,7 +14,8 @@ fn made(model: &Model) -> Made {
 fn a_shape_gets_more_triangles_the_nearer_it_is_seen_and_one_mesh_for_each_distance() {
     let shelf = shelf();
     let cup = made(&Model::cylinder(0.04, 0.09).hollow(0.004));
-    let [far, near] = [Near(3), Near(6)].map(|near| surface(cup.0, near).indices.len());
+    let [far, near] =
+        [Near(3), Near(6)].map(|near| surface(&noted::Notes::default(), cup.0, near).indices.len());
     assert!(near > 2 * far, "{near} {far}");
     let first = shelf.mesh(cup, Near(3), For::Tick);
     assert_eq!(first as usize, Mesh::ALL.len(), "after the scene's own");
@@ -191,7 +192,7 @@ fn a_mesh_fills_its_metre_and_its_rows_stretch_gives_true_normals() {
     ] {
         let shape = made(&model).0;
         let size = Vec3::from_array(shape.size().f32());
-        let mesh = surface(shape, Near::LEVEL);
+        let mesh = surface(&noted::Notes::default(), shape, Near::LEVEL);
         assert_eq!(
             super::super::meshes::tests::open_edges(&mesh),
             0,

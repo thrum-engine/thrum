@@ -365,6 +365,7 @@ pub struct DeviceSite(Arc<SiteCore>);
 
 #[derive(Clone)]
 struct SiteCore {
+    observer: super::observer::Observer,
     device: wgpu::Device,
     #[cfg(native_pinned_metal)]
     metal: Option<Arc<crate::capabilities::metallib::PipelinePreparation>>,
@@ -373,6 +374,10 @@ struct SiteCore {
 }
 
 impl DeviceSite {
+    pub(super) fn observer(&self) -> &super::observer::Observer {
+        &self.0.observer
+    }
+
     /// The tracked site of a newly captured device generation.
     #[cfg_attr(
         target_arch = "wasm32",
@@ -383,6 +388,7 @@ impl DeviceSite {
     )]
     pub(crate) fn mint(device: &wgpu::Device, generation: u64) -> Self {
         Self(Arc::new(SiteCore {
+            observer: super::observer::Observer::default(),
             device: device.clone(),
             ledger: Some(CreationLedger::start(device, generation)),
             #[cfg(native_pinned_metal)]
@@ -403,6 +409,7 @@ impl DeviceSite {
     #[must_use]
     pub fn untracked(device: wgpu::Device) -> Self {
         Self(Arc::new(SiteCore {
+            observer: super::observer::Observer::default(),
             device,
             ledger: None,
             #[cfg(native_pinned_metal)]

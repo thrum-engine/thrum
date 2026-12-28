@@ -99,6 +99,7 @@ impl ControllerRules {
     pub(crate) fn step(&self, snapshot: &mut Snapshot) -> Result {
         let state = std::mem::take(&mut snapshot.state);
         let mut candidate = Candidate {
+            notes: thrum_core::noted::Notes::default(),
             state,
             content: Arc::clone(&self.content),
             control_emissions: Some(Vec::new()),

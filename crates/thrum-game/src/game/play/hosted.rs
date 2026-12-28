@@ -881,8 +881,9 @@ impl Game for Hosted {
     fn apply(host: &mut FrameHost<World, Source>, edits: ScreenEdits) -> Result<(), GameError> {
         #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
         {
-            host.source().late_arrives();
-            late::for_a_tool("go to a tick or a saved change", || {
+            let notes = host.source().late_arrives();
+            host.device_capabilities().site().follow(&notes);
+            late::for_a_tool(&notes, "go to a tick or a saved change", || {
                 content::apply(host);
                 moments::apply(host);
                 shaders::apply(host);
@@ -1638,7 +1639,7 @@ impl FrameWorld for World {
         #[cfg(feature = "dev")]
         if let Some(frames) = &self.dev_frames {
             #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-            late::for_a_tool("answer it", || {
+            late::for_a_tool(&game.screen.notes.clone(), "answer it", || {
                 tools::hear(frames, self.overlay.as_ref(), self.loading.as_ref(), game)
             })?;
             #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]

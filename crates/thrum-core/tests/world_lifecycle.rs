@@ -73,9 +73,14 @@ impl WorldGame for Counter {
 }
 
 fn world() -> ClockedWorld<Counter> {
-    ClockedWorld::new(Counter::default(), ClockConfig::default(), Duration::ZERO)
-        .expect("clocked world")
-        .with_tick_work_slice(Duration::ZERO)
+    ClockedWorld::new(
+        Counter::default(),
+        ClockConfig::default(),
+        Duration::ZERO,
+        || Duration::ZERO,
+    )
+    .expect("clocked world")
+    .with_tick_work_slice(Duration::ZERO)
 }
 
 #[test]
@@ -152,9 +157,14 @@ fn threaded_overload_round_trip_through_the_lane() {
     let origin = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .expect("backdated clock origin");
-    let (_lane, controls) = WorldLane::start(world(), (), origin, move || {
-        let _ = send.send(());
-    })
+    let (_lane, controls) = WorldLane::start_with_clock(
+        world(),
+        (),
+        move || origin.elapsed(),
+        move || {
+            let _ = send.send(());
+        },
+    )
     .expect("start resident world");
     let until = Instant::now() + Duration::from_secs(5);
     let wait = || {

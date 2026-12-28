@@ -502,6 +502,7 @@ impl MatchWorld {
         game.authority.events.clear();
         game.authority.inputs = TickInputs::default();
         game.candidate = Candidate {
+            notes: thrum_core::noted::Notes::default(),
             attempt: game.candidate.attempt,
             control_emissions: game.candidate.control_emissions.take(),
             newborns: game.candidate.newborns.take(),

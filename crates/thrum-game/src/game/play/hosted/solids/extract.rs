@@ -31,6 +31,7 @@ impl Solids {
         let new_tree = retained.tree_stamp != state.tree.stamp();
         retained.tree_stamp = state.tree.stamp();
         retained.ground[0] = retained.ground[1];
+        retained.level.shelf().follow(&game.screen.notes);
         retained.level.shelf().begin(state.scene_entry);
         let relaid = retained
             .level
