@@ -277,8 +277,11 @@ lamp costs nothing beyond it. There are no area lamps.
 The view is cut into 32 × 18 × 16 cells, and a fragment reads only the lamps of its own cell, 256 at most. When more
 reach a cell the strongest stay and the rest are counted as dropped. Up to 4 lamps are sorted on the GPU, more on the
 CPU, with a limit of 4,096 (`synthetic/cluster.rs`). In perspective, when all the lamps can fit in one cell, the CPU
-marks the columns, rows and depth slices each lamp reaches. It intersects those three sets for each cell and writes
-the indices in lamp order. Consecutive cells with the same set share the list.
+marks the columns and rows each lamp reaches in each depth slice. A lamp may cover the whole picture near the eye
+and just a few cells further away. At each slice the CPU projects a box as wide as the widest part of the sphere in
+that slice, with room for camera jitter. A lamp in the player's hand keeps its original box because it may also
+shine from a second position. Each cell takes the intersection of its row and column in lamp order. Consecutive
+cells with the same set share the list.
 `local_radiance` in `synthetic.wgsl` shades them, and the traced
 and translucent variants edit its text. The 32 that matter most cast shadows from
 [a small map each](../RAY-TRACING/DESIGN.md#lamps-a-small-map-each), which the standard look asks for. What a probe's ray
