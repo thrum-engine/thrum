@@ -96,6 +96,10 @@ against it in one table, and the website shows the same.*
   `./dev slow` runs the rest.
 - **A game's window keeps its rate beside a build.** With the Mac at a load of 100, the slowest twentieth of frames took
   8 to 17 ms to prepare instead of 102 to 124 ms.
+- **Standing models and lights cost less in 3D.** The game carries unchanged models from tick to tick. The renderer
+  keeps ray structures and lamp shadows where it can, and tests fewer lamps at each surface. On an M2 Pro the yard,
+  town, street and room each submitted all 1,440 pictures in a 12 s off-screen test at 120 Hz, with a 1600×900
+  window, 67 % render scale and the governor's last settings. [Full screen still costs too much](#3-the-full-rate-for-a-game-somebody-makes).
 - **Thrum is public and has a website,** https://thrum-engine.github.io, built from [site/](../../site/README.md): seven games
   and a scene that run in the page, why we build this, how far it is, a log and the book. A stranger who follows the README
   has a game running after about eight minutes, nearly all of it compiling. The first visit to a scene with water is slow:
@@ -176,10 +180,10 @@ slices land, and then the design goes.
 
 ### 3. The full rate, for a game somebody makes
 
-*Ambition 4. With everything on, a yard takes this Mac's own full screen 7.7 ms, a town 8.9, a street 11.5 and a room 12.7,
-drawn at two thirds of its size, where 120 pictures a second leave 8.3. With all given up that may be, the yard kept 120 for
-20 seconds, off-screen on a quiet Mac, with 4 pictures of 2,400 late. The other three are too slow for it and should settle at
-an even 60. No minute of any has been timed on the panel itself ([where the time goes](APPLE-PRESENTATION/DESIGN.md#full-screen-runs-at-the-panels-own-rate)).*
+*Ambition 4. At 120 Hz a picture has 8.33 ms. The M3 Max came close in the yard on 26 December, with 4 of 2,400
+refreshes missed off-screen. On the M2 Pro even the yard takes more than that budget at the lowest full-screen
+output of 2316×1497. The graphics chip still sets the pace in all four scenes. No minute of any has been timed
+on the panel itself ([where the time goes](APPLE-PRESENTATION/DESIGN.md#full-screen-runs-at-the-panels-own-rate)).*
 
 | Change | What it gives |
 |---|---|

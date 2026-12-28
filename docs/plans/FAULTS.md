@@ -34,6 +34,9 @@ check against today's code. One change may settle more than one report.
 
 ## Light and sky
 
+- Two atmosphere reference pictures differ on the M2 Pro with macOS 27.2.1, also at `8d79207`.
+  `above_ground_bytes_preserved` reads 9119 where the fixture has 9117 at h3 pitch0 (4,10,1).
+  `light_modes_match_the_pre_split_pixels` first differs at byte 2245. Measured.
 - A scene with no weather is far too bright after the game has been in a scene with `Weather::storm()`: 37 of 255 off, and
   still so 150 pictures later. Go from the first to the second and back to see it. Measured.
 - A cut under a storm sky takes 62 ms, where it took 31 before clouds were lit whole in their first picture. What the view sees

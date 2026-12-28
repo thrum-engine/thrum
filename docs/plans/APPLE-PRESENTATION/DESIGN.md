@@ -247,7 +247,7 @@ the graphics chip is still too slow for half a second, the output comes down to 
 There an M3 Max takes these milliseconds for a picture with the standard look, at 2304×1490 (26 December 2026, in turns,
 nothing else drawing). A 120 Hz panel leaves 8.33, and the governor aims at 7.08.
 
-| Scene | Before quads shared their work | Now | Everything given up |
+| Scene | Before quads shared their work | 26 December | Everything given up |
 |---|---|---|---|
 | Yard | 12.6 | 7.7 | 7.0 |
 | Town of 5,000 solids | 14.1 | 8.9 | 8.0 |
@@ -261,6 +261,22 @@ full screen or the display is left, because new targets take a moment to build a
 owner's floor for the output scale is 67 %. v1-game's `THRUM_MAC_OUTPUT_SCALE` and `THRUM_MAC_FRAME_RATE` force either. A 2D
 view always uses 100 %. Below 100 % the interface is drawn at the output size too, and pointer positions, which are in
 backing pixels, must go through `map_picture_point` (`app/app/interface.rs`).
+
+On 28 December 2026 an M2 Pro with 19 GPU cores ran the same moving cameras off-screen. The comparison with
+`8d79207` alternated builds for 160 matched pictures per scene, with the governor held at its last settings on both.
+The 3456×2234 panel gives a 2316×1497 output at 67 %. Drawing every pixel of that output takes the portable temporal
+path. These are medians in milliseconds. The CPU and GPU overlap.
+
+| Scene | GPU before | GPU after | CPU before | CPU after |
+|---|---:|---:|---:|---:|
+| Yard | 22.16 | 15.03 | 1.50 | 1.45 |
+| Town of 5,000 solids | 26.25 | 16.05 | 3.97 | 2.44 |
+| Street of 12 lamps | 26.98 | 17.76 | 1.82 | 1.68 |
+| Room of four lamps | 34.19 | 22.77 | 1.61 | 1.48 |
+
+The window has a different cost. At 1600×900 output with 67 % render scale, MetalFX and the same governor settings,
+each scene submitted 1,440 pictures for 1,440 refreshes after a two-second warm-up. These 12 s runs measured the
+off-screen submission loop just before the last sunlight change. They cannot say when the panel displayed a picture.
 
 ### Extended range
 
@@ -347,5 +363,5 @@ rail at half scale and a slow pan over foliage. `node scripts/check_v1_browser.m
   shimmer at 50 %.
 - Nothing here has run on a real iPhone. Its shell now sends the governor the screen's refresh and the phone's heat.
 - Only v1-game passes a store of cooked pipelines (`Config::metal_preparation`). Games made with the SDK compile from WGSL.
-- Full screen at 120 Hz is reached by the yard alone, and only timed off-screen. Nobody has yet watched a panel for a
+- The yard came close to 120 Hz at full-screen size on the M3 Max, timed off-screen. Nobody has yet watched a panel for a
   minute with `--thrum-full-screen 60`. [The roadmap](../ROADMAP.md) says when it matters.
