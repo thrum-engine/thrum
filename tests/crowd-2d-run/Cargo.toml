@@ -18,7 +18,7 @@ workspace = true
 
 [dependencies]
 crowd-2d = { path = "../crowd-2d" }
-thrum-core = { path = "../../crates/thrum-core", features = ["conformance-control"] }
+thrum-core = { path = "../../crates/thrum-core" }
 thrum-network = { path = "../../crates/thrum-network" }
 serde_json = "=1.0.154"
 

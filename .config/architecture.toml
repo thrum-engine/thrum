@@ -44,6 +44,8 @@ manifest = "crates/thrum-core/Cargo.toml"
 allowed_workspace_dependencies = []
 build_workspace_dependencies = ["thrum-build-id"]
 dev_only_workspace_dependencies = ["thrum-test-support"]
+profile_base = true
+profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.rs", environment_declaration = 'pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");', build_dependency = "thrum-build-id", dev_dependency = "thrum-test-support", reason = "The build script, env! declaration and build dependency fingerprint the crate for match identity. The dev dependency supplies the test-only counting allocator." }
 
 [packages.thrum-game]
 manifest = "crates/thrum-game/Cargo.toml"
@@ -80,6 +82,8 @@ manifest = "crates/thrum-land/Cargo.toml"
 # The ground as numbers: noise, heights and soils by tiles, and what a picture of them is painted from; no GPU.
 allowed_workspace_dependencies = ["thrum-core"]
 build_workspace_dependencies = ["thrum-build-id"]
+profile_base = true
+profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.rs", environment_declaration = 'pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");', build_dependency = "thrum-build-id", reason = "The build script, env! declaration and build dependency fingerprint the crate for match identity." }
 
 [packages.thrum-shader-check]
 manifest = "crates/thrum-shader-check/Cargo.toml"
@@ -592,7 +596,7 @@ allowed_workspace_dependencies = ["thrum-cli"]
 manifest = "tools/dev-features/Cargo.toml"
 # Turns on what the workspace's own builds need, so that each crate is compiled once (scripts/dev_features.py).
 features_only = true
-allowed_workspace_dependencies = ["bodies-sdk", "bodies3d-sdk", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-build-id", "thrum-cli", "thrum-cook", "thrum-core", "thrum-game", "thrum-link", "thrum-render", "thrum-test-support", "thrum-transport", "v1-game", "walkers3d-sdk"]
+allowed_workspace_dependencies = ["bodies-sdk", "bodies3d-sdk", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-build-id", "thrum-cli", "thrum-cook", "thrum-game", "thrum-link", "thrum-render", "thrum-test-support", "thrum-transport", "v1-game", "walkers3d-sdk"]
 
 [packages.v1-game]
 manifest = "tests/v1-game/Cargo.toml"

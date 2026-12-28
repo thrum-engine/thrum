@@ -11,8 +11,7 @@ use changes::{DigestParts, Looked, Trail};
 
 use std::{
     any::Any,
-    collections::hash_map::RandomState,
-    hash::{BuildHasher, Hash, Hasher},
+    hash::{DefaultHasher, Hash, Hasher},
     marker::PhantomData,
     mem::size_of,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
@@ -437,7 +436,6 @@ impl Slot {
 struct IdIndex {
     buckets: Vec<Option<(StableId, u32)>>,
     mask: usize,
-    hash: RandomState,
 }
 
 impl IdIndex {
@@ -450,12 +448,14 @@ impl IdIndex {
         Self {
             buckets: vec![None; count],
             mask: count - 1,
-            hash: RandomState::new(),
         }
     }
 
     fn home(&self, id: StableId) -> usize {
-        usize::try_from(self.hash.hash_one(id) & u64::try_from(self.mask).expect("mask fits u64"))
+        // This is a private lookup hint. Neither bucket layout nor hash values go on the wire.
+        let mut hash = DefaultHasher::new();
+        id.hash(&mut hash);
+        usize::try_from(hash.finish() & u64::try_from(self.mask).expect("mask fits u64"))
             .expect("masked hash fits usize")
     }
 

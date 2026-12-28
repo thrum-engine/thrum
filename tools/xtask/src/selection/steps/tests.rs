@@ -187,8 +187,8 @@ fn step_selection_runs_every_step_when_the_change_cannot_be_computed() {
 #[test]
 fn step_selection_reads_the_registered_rule_packages() {
     let text = "[packages.a]\nmanifest = \"a/Cargo.toml\"\nrule_package = true # yes\n\n\
-                [packages.b]\nrule_package = false\n[packages.c]\nrule_package=true\n[other]\nrule_package = true\n";
-    assert_eq!(super::rule_packages(text), ["a", "c"]);
+                [packages.b]\nrule_package = false\n[packages.c]\nrule_package=true\n[packages.d]\nprofile_base = true\n[other]\nrule_package = true\n";
+    assert_eq!(super::rule_packages(text), ["a", "c", "d"]);
 }
 
 #[test]

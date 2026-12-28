@@ -1,39 +1,34 @@
-//! Work that a few threads share, where there are any.
+//! Independent products, joined in cell order.
 
-/// Make `count` things on up to eight threads and wait for them. They come back in no order.
-#[cfg(not(target_arch = "wasm32"))]
+use thrum_core::sim::Executor;
+
+/// Make `count` things with the engine's worker pool, in index order on return.
+///
+/// # Panics
+/// A maker panicked. The other shares finish before the panic propagates.
 pub fn spread<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
-    let threads = threads.min(count).clamp(1, 8);
-    let work = || {
-        let mut made = Vec::new();
-        loop {
-            let at = next.fetch_add(1, Ordering::Relaxed);
-            if at >= count {
-                return made;
-            }
-            made.push(make(at));
-        }
-    };
-    std::thread::scope(|scope| {
-        let others: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
-        let mut made = work();
-        for other in others {
-            match other.join() {
-                Ok(more) => made.extend(more),
-                // A game's own function of heights may panic. It does so here as it would in a rule.
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        made
-    })
+    if count < 2 {
+        return (0..count).map(make).collect();
+    }
+    let mut made: Vec<Option<T>> = std::iter::repeat_with(|| None).take(count).collect();
+    Executor::of(count.min(8)).with_crew(|crew| {
+        crew.each_mut(&mut made, 1, |at, slot| slot[0] = Some(make(at)));
+    });
+    made.into_iter()
+        .map(|one| one.expect("every cell filled once"))
+        .collect()
 }
 
-/// Make `count` things one after another.
-#[cfg(target_arch = "wasm32")]
-pub fn spread<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    (0..count).map(make).collect()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_order_cannot_reorder_the_products() {
+        for count in [0, 1, 2, 17, 100] {
+            let actual = spread(count, |at| (at, at * at));
+            let expected: Vec<_> = (0..count).map(|at| (at, at * at)).collect();
+            assert_eq!(actual, expected);
+        }
+    }
 }

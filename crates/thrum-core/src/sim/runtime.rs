@@ -8,7 +8,7 @@ use dirty::DirectDirty;
 pub use image::{RuleSetIdentity, WorldImageError};
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     error::Error,
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -876,7 +876,7 @@ impl<G: TickGame> GameRuntime<G> {
             systems.iter().map(|system| system.spec.clone()).collect(),
         )
         .map_err(RuntimeError::Schedule)?;
-        let mut callbacks_by_id: HashMap<_, _> = systems
+        let mut callbacks_by_id: BTreeMap<_, _> = systems
             .into_iter()
             .map(|system| (system.spec.id, system.callback))
             .collect();

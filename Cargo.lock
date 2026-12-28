@@ -913,7 +913,6 @@ dependencies = [
  "thrum-build-id",
  "thrum-cli",
  "thrum-cook",
- "thrum-core",
  "thrum-game",
  "thrum-link",
  "thrum-render",

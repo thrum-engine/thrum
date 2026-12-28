@@ -48,13 +48,15 @@ pub fn to_bytes(heights: &[Number]) -> Vec<u8> {
 #[inline(never)]
 #[must_use]
 pub fn from_bytes(bytes: &[u8]) -> Option<Vec<Number>> {
-    let (heights, rest) = bytes.as_chunks();
-    let height = |&bits: &[u8; 4]| {
-        let height = f32::from_le_bytes(bits);
-        height.is_finite().then(|| Number::literal(height))
-    };
-    rest.is_empty()
-        .then(|| heights.iter().map(height).collect())?
+    use thrum_core::profile::{StateDecode, StateReader};
+
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut reader = StateReader::new(bytes, bytes.len()).ok()?;
+    (0..bytes.len() / 4)
+        .map(|_| Number::decode(&mut reader).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -75,7 +77,14 @@ mod tests {
 
         assert_eq!(from_bytes(&to_bytes(&heights)).unwrap(), heights.as_ref());
         assert_eq!(from_bytes(&[0; 7]), None);
-        assert_eq!(from_bytes(&f32::NAN.to_le_bytes()), None);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(
+                from_bytes(&Number::literal(bad).to_bits().to_le_bytes()),
+                None
+            );
+        }
+        let zeros = to_bytes(&[n(0), -n(0)]);
+        assert_eq!(to_bytes(&from_bytes(&zeros).unwrap()), zeros);
 
         // Names go on from one another, and tell a zero from another by its sign.
         assert_eq!(

@@ -14,9 +14,6 @@ autotests = false
 [lints]
 workspace = true
 
-[features]
-conformance-control = []
-
 [dependencies]
 smallvec = "1.16.4"
 

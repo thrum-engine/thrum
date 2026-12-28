@@ -153,12 +153,15 @@ mod tests {
         }
         let map = Map::from_png(&file).unwrap();
         assert_eq!((map.size(), map.grey()), ([2, 2], &[255, 0, 0, 128][..]));
-        let at = |x: f32, z: f32| {
-            let at = map.at([Number::literal(x), Number::literal(z)]);
-            f32::from_bits(at.to_bits())
-        };
-        assert_eq!([at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0)], [1.0, 0.0, 0.0]);
-        assert!((at(0.5, 0.25) - 0.5).abs() < 1e-6, "between two pixels");
+        let at = |x: f32, z: f32| map.at([Number::literal(x), Number::literal(z)]);
+        assert_eq!(
+            [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0)],
+            [n(1), n(0), n(0)]
+        );
+        assert!(
+            (at(0.5, 0.25) - Number::literal(0.5)).abs() < Number::literal(1e-6),
+            "between two pixels"
+        );
         assert!(matches!(
             Map::from_png(b"no picture"),
             Err(MapError::Png(_))

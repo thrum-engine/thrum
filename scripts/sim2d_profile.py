@@ -9,6 +9,8 @@ import re
 import subprocess
 import tempfile
 import tomllib
+import rust_imports
+import shape_matchers
 from sdk_surface import ENGINE
 from rust_compiler import CHANNEL
 
@@ -34,6 +36,91 @@ def profile_packages(registry):
             if entry.get("rule_package") or entry.get("profile_base")}
 
 
+TIER_2A = frozenset({"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",
+                     "thrum-land", "thrum-nav", "thrum-npc"})
+KERNEL_PRIMITIVES = {
+    # Number's portable binary32 primitives and clock admission's binary64 scale.
+    *(f"f32::{name}" for name in ("abs", "ceil", "clamp", "floor", "from_bits", "is_finite",
+                                  "is_nan", "next_down", "next_up", "round", "sqrt", "to_bits", "trunc")),
+    *(f"f64::{name}" for name in ("abs", "clamp", "is_finite", "round")),
+    # Worker dispatch, once-initialized layouts and disjoint publication leases.
+    "std::sync::Condvar", "std::sync::Mutex", "std::sync::OnceLock",
+    "std::sync::atomic::AtomicBool", "std::sync::atomic::AtomicU32", "std::sync::atomic::AtomicU64",
+    "std::thread::Builder", "std::thread::JoinHandle", "std::thread::yield_now",
+    "std::thread::available_parallelism",
+}
+KERNEL_FLAGS = ["-D", "unsafe_code", *[
+    flag for lint in ("disallowed_methods", "disallowed_types", "disallowed_macros")
+    for flag in ["-F", f"clippy::{lint}"]
+]]
+
+
+def coverage_errors(registry):
+    covered = profile_packages(registry)
+    return [f"{name}: Tier 2A simulation packages must run the determinism profile"
+            for name in sorted(TIER_2A) if name not in covered or covered[name].get("rules_module")]
+
+
+def kernel_profile(allowed=KERNEL_PRIMITIVES):
+    """Derive the kernel's configuration by name. Newly banned operations stay banned."""
+    def keep(line):
+        match = re.search(r'path = "([^"]+)"', line)
+        return not match or match[1] not in allowed
+    return "".join(line for line in PROFILE.read_text().splitlines(keepends=True) if keep(line))
+
+
+def profile_config(directory, package):
+    # The kernel also owns standalone host drivers for the clock and a stdin
+    # fuzz target. Scope its Clippy configuration to the kernel library build.
+    if package == "thrum-core":
+        return PROFILE.parent / "kernel/clippy.toml"
+    return directory / "clippy.toml"
+
+
+def profile_text(package):
+    if package == "thrum-core":
+        return kernel_profile()
+    if package == "thrum-land":
+        # Lazy, immutable height tiles. These are populated once for each Land.
+        return kernel_profile({"std::sync::OnceLock"})
+    return PROFILE.read_text()
+
+
+# Clippy resolves aliases in every real build. Also reject imports in inactive
+# cfg branches, grouped uses and fully qualified paths on the changed-file path.
+SIMULATION_PATH = re.compile(
+    r"\buse\s+(?P<tree>[^;]+);|"
+    r"\b(?:std|web_time|web_sys|js_sys|wgpu|winit|metal|objc2|libc|windows|thrum_render)"
+    r"(?:\s*::\s*(?:r#)?\w+)+"
+)
+DEVICE_CRATES = frozenset({"web_time", "web_sys", "js_sys", "wgpu", "winit", "metal", "objc2",
+                           "libc", "windows", "thrum_render"})
+
+
+def simulation_faults(source):
+    code = shape_matchers.without_test_modules(shape_matchers.mask(source, strings=True))
+    faults = set()
+    for hit in SIMULATION_PATH.finditer(code):
+        for parts, _ in rust_imports.tree(hit["tree"] or hit[0]):
+            if (parts[0] in DEVICE_CRATES
+                    or parts[:2] in {("std", item) for item in ("env", "os", "net", "fs", "process")}
+                    or parts[:3] in {("std", "time", "Instant"), ("std", "time", "SystemTime"),
+                                     ("std", "collections", "HashMap"), ("std", "collections", "HashSet")}):
+                faults.add("outside deterministic simulation: " + "::".join(parts))
+    return sorted(faults)
+
+
+def simulation_source_errors(root, paths):
+    errors = []
+    for path in paths:
+        parts = Path(path).parts
+        if (len(parts) < 4 or parts[0] != "crates" or parts[1] not in TIER_2A or parts[2] != "src"
+                or not parts[-1].endswith(".rs") or shape_matchers.test_file(path)):
+            continue
+        errors += [f"{path}: {error}" for error in simulation_faults((root / path).read_text())]
+    return errors
+
+
 def package_configuration_errors(entry, allowed):
     manifest = ROOT / entry["manifest"]
     module = entry.get("rules_module", False)
@@ -52,9 +139,11 @@ SDK_RULE_PARAMETER_LINT = re.compile(
 def configuration_errors(directory, manifest, allowed, sdk_module=False, exemptions=None):
     exemptions = exemptions or {}
     errors = []
-    config = directory / "clippy.toml"
-    if not config.exists() or config.read_bytes() != PROFILE.read_bytes():
-        errors.append("missing profile configuration: clippy.toml must match .config/sim2d-profile/clippy.toml")
+    package = manifest.get("package", {}).get("name")
+    config = profile_config(directory, package)
+    kernel = package == "thrum-core"
+    if not config.exists() or config.read_text() != profile_text(package):
+        errors.append("missing profile configuration: run python3 scripts/sim2d_profile.py sync")
     paths = directory.rglob("*.rs")
     if sdk_module:
         paths = (path for path in paths if path.name == "rules.rs"
@@ -64,8 +153,16 @@ def configuration_errors(directory, manifest, allowed, sdk_module=False, exempti
         if sdk_module:
             source = SDK_RULE_PARAMETER_LINT.sub("", source)
         # Refuse suppression even through cfg_attr, and compiler/environment macros.
-        if re.search(r"#\s*!?\s*\[[^\]]*\b(?:allow|expect)\s*\(", source):
+        # Core implements Number, SIMD, worker dispatch and column storage. Its
+        # reviewed casts and unsafe primitives still have the workspace deny lint.
+        attribute = (r"#\s*!?\s*\[[^\]]*\b(?:allow|expect)\s*\(")
+        if kernel:
+            attribute += r"[^\]]*\b(?:disallowed_\w+|float_arithmetic)\b"
+        if re.search(attribute, source):
             errors.append(f"suppressed lint: {path.name}")
+        if (package in TIER_2A and path.is_relative_to(directory / "src")
+                and not shape_matchers.test_file(path.relative_to(directory))):
+            errors.extend(f"{path.name}: {error}" for error in simulation_faults(source))
         if path.relative_to(directory).as_posix() == exemptions.get("environment_source"):
             declaration = exemptions["environment_declaration"]
             if source.splitlines().count(declaration) == 1:
@@ -92,6 +189,11 @@ def configuration_errors(directory, manifest, allowed, sdk_module=False, exempti
                     (kind == "build-dependencies" and name == exemptions.get("build_dependency"))
                     or (kind == "dev-dependencies" and name == exemptions.get("dev_dependency"))
                 )
+                if package == "thrum-land" and kind == "dependencies" and name == "png":
+                    exempt_dependency = True
+                if kernel and ((kind == "dependencies" and name in {"smallvec", "rayon"})
+                               or (kind == "dev-dependencies" and name == "divan")):
+                    exempt_dependency = True
                 if name not in allowed and not exempt_dependency:
                     errors.append(f"outside dependency: {name}")
                 if isinstance(spec, dict) and spec.get("features"):
@@ -105,17 +207,20 @@ def clippy(manifest, target, profile, build_directory=None, *, members=()):
     # Match ./dev when a standalone compiler or Clippy is ahead of the rustup shims.
     environment = dict(os.environ, RUSTC=str(rustc), RUSTC_WRAPPER="",
                        PATH=os.pathsep.join([str(rustc.parent), os.environ["PATH"]]),
-                       CLIPPY_CONF_DIR=str(manifest.parent))
+                       CLIPPY_CONF_DIR=str(profile_config(manifest.parent, next(iter(members), None)).parent))
     if build_directory is not None:
         environment["CARGO_TARGET_DIR"] = str(build_directory)
     triple = "host-tuple" if target == "native" else target
     selection = ["--manifest-path", str(manifest)]
     if members:
         selection = ["--locked", *(arg for member in members for arg in ("-p", member))]
+    # Core implements arithmetic itself. Its simulation module forbids raw
+    # arithmetic, and the crate forbids non-portable float methods everywhere.
+    kernel = list(members) == ["thrum-core"]
     result = subprocess.run(["rustup", "run", CHANNEL, "cargo", "clippy", "--offline",
                              *selection, "--target", triple, "--profile", profile,
-                             "--all-targets", "--no-deps", "--",
-                             *PROFILE_LINT_FLAGS],
+                             "--lib" if kernel else "--all-targets", "--no-deps", "--",
+                             *(KERNEL_FLAGS if kernel else PROFILE_LINT_FLAGS)],
                             cwd=ROOT, env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return result.returncode, result.stdout
 
@@ -131,6 +236,9 @@ def validated():
         errors = package_configuration_errors(entry, allowed)
         if errors:
             raise RuntimeError(f"{name}: " + "; ".join(errors))
+    missing = coverage_errors(registry)
+    if missing:
+        raise RuntimeError("; ".join(missing))
     return checked
 
 
@@ -206,10 +314,12 @@ def check():
             games[name] = directory
             continue
         for build in builds_that_differ(directory):
-            groups.setdefault(build, []).append(name)
+            # Cargo applies one Clippy configuration to one command.
+            group = name if name in {"thrum-core", "thrum-land"} else "rules"
+            groups.setdefault((*build, group), []).append(name)
     lint_rules_modules(games)
     results += [{"package": name, "target": "native", "profile": "dev", "result": "pass"} for name in games]
-    for (target, profile), members in groups.items():
+    for (target, profile, _group), members in groups.items():
         code, output = clippy(ROOT / checked[members[0]]["manifest"], target, profile, members=members)
         if code:
             raise RuntimeError(f"{', '.join(members)} [{target}, {profile}]: profile Clippy failed\n{output}")
@@ -274,8 +384,12 @@ def main():
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.action == "sync":
-        for entry in profile_packages(packages()).values():
-            (ROOT / entry["manifest"]).with_name("clippy.toml").write_bytes(PROFILE.read_bytes())
+        for name, entry in profile_packages(packages()).items():
+            config = profile_config((ROOT / entry["manifest"]).parent, name)
+            config.parent.mkdir(parents=True, exist_ok=True)
+            contents = profile_text(name)
+            if not config.exists() or config.read_text() != contents:
+                config.write_text(contents)
         return
     rows = {"check": check, "controls": controls}[args.action]()
     record = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),

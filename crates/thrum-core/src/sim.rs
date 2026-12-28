@@ -1,6 +1,8 @@
 //! Registered game simulation: checked identity, schedule access, one committed
 //! tick and immutable endpoint leases. Concrete fields and rules belong to games.
 
+#![cfg_attr(not(test), forbid(clippy::float_arithmetic))]
+
 mod clocked_world;
 mod column_store;
 mod dense_directory;

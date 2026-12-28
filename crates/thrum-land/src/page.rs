@@ -51,11 +51,9 @@ impl PageKey {
 pub struct Page {
     /// Which square it is.
     pub key: PageKey,
-    /// Heights at the page's stride, row by row, [`Self::SIDE`] a side: [`Self::EDGE`] before its
+    /// Binary32 height bits at the page's stride, row by row, [`Self::SIDE`] a side: [`Self::EDGE`] before its
     /// first corner and as many after its last.
-    pub heights: Vec<f32>,
-    /// The lowest and the highest of them.
-    pub range: [f32; 2],
+    pub heights: Vec<u32>,
     /// The soils at each corner of its cells, packed ([`Mix::packed`](crate::Mix::packed)), row by
     /// row. A page of the finest level alone has them.
     pub soils: Vec<u32>,
@@ -72,7 +70,7 @@ pub struct Texel {
     /// The unit normal's x in the low and z in the high 16 bits, as signed fractions of 32,767.
     pub normal: u32,
     /// The ground's height in metres, by which a cliff's soil is laid on its side.
-    pub height: f32,
+    pub height: Number,
 }
 
 /// What a page's picture is painted from.
@@ -93,10 +91,6 @@ impl Paint {
     pub const fn side(density: i32) -> i32 {
         (TILE_CELLS + 2 * Self::EDGE) * density
     }
-}
-
-fn float(value: Number) -> f32 {
-    f32::from_bits(value.to_bits())
 }
 
 fn normal([dx, dz]: [Number; 2]) -> u32 {
@@ -121,7 +115,7 @@ pub struct PageWork {
     density: i32,
     /// Tiles to make before anything is read from them.
     tiles: Vec<[i32; 2]>,
-    heights: Vec<f32>,
+    heights: Vec<u32>,
     soils: Vec<u32>,
     texels: Vec<Texel>,
 }
@@ -187,14 +181,9 @@ impl PageWork {
     #[must_use]
     pub fn finish(mut self, land: &Land) -> Page {
         while !self.step(land) {}
-        let range = self.heights.iter().fold(
-            [f32::INFINITY, f32::NEG_INFINITY],
-            |[low, high], &height| [low.min(height), high.max(height)],
-        );
         Page {
             key: self.key,
             heights: self.heights,
-            range,
             soils: self.soils,
             paint: (!self.texels.is_empty()).then(|| Paint {
                 side: Paint::side(self.density),
@@ -227,13 +216,16 @@ impl Land {
         PageWork::new(self, key, density).finish(self)
     }
 
-    fn page_heights(&self, key: PageKey) -> Vec<f32> {
+    fn page_heights(&self, key: PageKey) -> Vec<u32> {
         let (stride, [west, north]) = (key.stride(), key.corner());
         let along = -Page::EDGE..=TILE_CELLS + Page::EDGE;
         along
             .clone()
             .flat_map(|row| along.clone().map(move |column| (column, row)))
-            .map(|(column, row)| float(self.height(west + column * stride, north + row * stride)))
+            .map(|(column, row)| {
+                self.height(west + column * stride, north + row * stride)
+                    .to_bits()
+            })
             .collect()
     }
 
@@ -267,7 +259,7 @@ impl Land {
                 texels.push(Texel {
                     soils: self.mix_at(middle, height, slope).packed(),
                     normal: normal(slope),
-                    height: float(height),
+                    height,
                 });
             }
             above = under;
@@ -318,7 +310,7 @@ impl Land {
                 texels.push(Texel {
                     soils: self.mix_at(middle, height, slope).packed(),
                     normal: normal(slope),
-                    height: float(height),
+                    height,
                 });
             }
         }
@@ -408,9 +400,12 @@ mod tests {
                 // A slope of a half leans the normal back along x.
                 let open = paint.texels[index((paint.side + 1) * 10 * density)];
                 let leans = (open.normal & 0xffff) as u16;
-                let expected = -0.5 / 1.25_f32.sqrt() * 32_767.0;
-                let off = f32::from(leans.cast_signed()) - expected;
-                assert!(off.abs() < 1.0 && open.normal >> 16 == 0, "{open:?}");
+                let expected = Number::literal(-0.5) / Number::literal(1.25).sqrt() * n(32_767);
+                let off = n(i32::from(leans.cast_signed())) - expected;
+                assert!(
+                    off.abs() < Number::ONE && open.normal >> 16 == 0,
+                    "{open:?}"
+                );
                 assert_eq!(open.soils, 0, "level enough for the first soil");
             }
         }

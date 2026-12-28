@@ -3,8 +3,13 @@ mod costs;
 pub use costs::{costs, measure_trace};
 use crowd_2d::{Simulation, run_trace};
 use serde_json::{Value, json};
-use thrum_core::{profile::platform_sine_control, sim::InputFrame};
+use thrum_core::{profile::Number, sim::InputFrame};
 use thrum_network::input_batch::{self, ActionView, ActionWire, EncodeRecord, InputCodecError};
+
+// Only the conformance runner may inject this negative control.
+fn platform_sine_control(value: Number) -> Number {
+    Number::literal(f32::from_bits(value.to_bits()).sin())
+}
 
 struct NoActions;
 impl ActionWire<()> for NoActions {

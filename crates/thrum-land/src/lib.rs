@@ -34,14 +34,8 @@ pub const TILE_CELLS: i32 = 64;
 /// Heights along a side of a [`Tile`], both edges included.
 pub const TILE_SIDE: i32 = TILE_CELLS + 1;
 
-const fn n(value: i32) -> Number {
-    // Every whole number here is far inside what a binary32 holds exactly.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "grid indices are far below 2^24"
-    )]
-    let value = value as f32;
-    Number::literal(value)
+fn n(value: i32) -> Number {
+    Number::from_i32(value)
 }
 
 /// A grid index that is known not to be negative.

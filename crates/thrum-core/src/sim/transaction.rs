@@ -1,7 +1,7 @@
 //! Typed candidate edits. The engine preflights every operation and bundle
 //! before it changes committed storage, then applies the checked batch once.
 
-use std::{any::Any, collections::HashSet};
+use std::{any::Any, collections::BTreeSet};
 
 use crate::{Handle, StableId};
 
@@ -398,7 +398,7 @@ pub(super) struct EditScratch {
     components: usize,
     builders: Vec<EntityBundle>,
     builders_used: usize,
-    spawn_ids: HashSet<StableId>,
+    spawn_ids: BTreeSet<StableId>,
     undo_counts: Vec<usize>,
 }
 
@@ -412,7 +412,7 @@ impl EditScratch {
             components,
             builders: Vec::new(),
             builders_used: 0,
-            spawn_ids: HashSet::new(),
+            spawn_ids: BTreeSet::new(),
             undo_counts: vec![0; components],
         }
     }

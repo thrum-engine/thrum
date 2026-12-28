@@ -294,7 +294,7 @@ impl GuardReads {
     }
 }
 
-/// The packages `.config/architecture.toml` registers with `rule_package = true`.
+/// The packages `.config/architecture.toml` registers as rule code or as the base of its profile.
 pub(crate) fn rule_packages(text: &str) -> Vec<String> {
     let mut current: Option<&str> = None;
     let mut found = Vec::new();
@@ -305,7 +305,7 @@ pub(crate) fn rule_packages(text: &str) -> Vec<String> {
                 .strip_prefix("packages.")
                 .map(|name| name.trim_matches('"'));
         } else if let (Some(name), Some((key, value))) = (current, line.split_once('='))
-            && key.trim() == "rule_package"
+            && matches!(key.trim(), "rule_package" | "profile_base")
             && value.trim() == "true"
         {
             found.push(name.to_owned());

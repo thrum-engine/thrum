@@ -1047,6 +1047,7 @@ def check_crate_policy(root):
     """The faults of the workspace's crates: their edges, versions, releases and what the games ship."""
     policy = tomllib.loads((root / ".config/architecture.toml").read_text(encoding="utf-8"))
     errors = []
+    errors += sim2d_profile.coverage_errors(policy["packages"])
     profile_packages = sim2d_profile.profile_packages(policy["packages"])
     allowed = {"thrum-core", *profile_packages}
     for name, entry in profile_packages.items():
@@ -1067,6 +1068,7 @@ def only(paths):
     known = shape_rules.files_in(ROOT)
     errors = check_links(ROOT, markdown, known)[0] if markdown else []
     errors += shape_rules.check_files(ROOT, paths, known)
+    errors += sim2d_profile.simulation_source_errors(ROOT, files)
     errors += check_skills(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):

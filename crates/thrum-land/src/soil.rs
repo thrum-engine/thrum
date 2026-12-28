@@ -288,15 +288,18 @@ mod tests {
     fn patches_cover_the_share_they_are_asked_for() {
         for asked in [0.1_f32, 0.3, 0.5, 0.85] {
             let patches = Patches::new(n(40), Number::literal(asked));
-            let mut covered = 0.0;
+            let mut covered = Number::ZERO;
             for z in 0..400 {
                 for x in 0..400 {
                     let share = patches.share(3, n(x * 11), n(z * 11));
-                    covered += f32::from_bits(share.to_bits());
+                    covered = covered + share;
                 }
             }
-            let got = covered / 160_000.0;
-            assert!((got - asked).abs() < 0.03, "{got} for {asked}");
+            let got = covered / n(160_000);
+            assert!(
+                (got - Number::literal(asked)).abs() < Number::literal(0.03),
+                "{got:?} for {asked}"
+            );
         }
         let none = Patches::new(n(40), Number::ZERO);
         assert_eq!(none.share(1, n(5), n(6)), Number::ZERO);

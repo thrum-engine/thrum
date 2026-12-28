@@ -17,6 +17,40 @@ import sim2d_profile
 
 
 class RuleProfile(unittest.TestCase):
+    def test_every_engine_simulation_package_is_guarded(self):
+        required = {"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",
+                    "thrum-land", "thrum-nav", "thrum-npc"}
+        registry = sim2d_profile.packages()
+        self.assertLessEqual(required, sim2d_profile.profile_packages(registry).keys())
+        self.assertEqual([], sim2d_profile.coverage_errors(registry))
+        for name in sorted(required):
+            altered = copy.deepcopy(registry)
+            for flag in ("rule_package", "profile_base"):
+                altered[name].pop(flag, None)
+            self.assertIn(name, " ".join(sim2d_profile.coverage_errors(altered)))
+
+    def test_the_kernel_has_no_permission_for_game_time_hash_tables_or_transcendentals(self):
+        profile = tomllib.loads(sim2d_profile.kernel_profile())
+        forbidden = {row["path"] for group, rows in profile.items()
+                     if group.startswith("disallowed-") for row in rows}
+        for path in ("std::time::Instant", "std::time::SystemTime", "std::env::var",
+                     "std::collections::HashMap", "std::collections::HashSet", "std::thread_local",
+                     "std::process::Command", "std::fs::File", "std::net::TcpStream",
+                     "f32::powf", "f64::sin", "f32::exp", "f32::mul_add"):
+            self.assertIn(path, forbidden)
+        self.assertNotIn("f32::sqrt", forbidden)
+        self.assertNotIn("std::sync::Mutex", forbidden)
+
+    def test_simulation_refuses_os_and_device_imports_even_behind_cfg(self):
+        for source in ("use wgpu as graphics;", "use std::{mem, os::unix::fs};",
+                       "use metal::Device;", "use web_time::Instant as Mark;",
+                       "use std::fs;", "use winit::window::Window;", "use std::net::{IpAddr};",
+                       "use web_sys as browser;", "use std::time::{Duration, SystemTime};",
+                       "use std::collections::{BTreeMap, HashMap as Unordered};"):
+            self.assertTrue(sim2d_profile.simulation_faults("#[cfg(windows)]\n" + source), source)
+        self.assertFalse(sim2d_profile.simulation_faults(
+            'use std::time::Duration; // wgpu::Device\nconst NAME: &str = "std::fs";'))
+
     def test_each_package_is_linted_once_for_each_build_its_source_can_tell_apart(self):
         sources = {
             "base": "",

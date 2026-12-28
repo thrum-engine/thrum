@@ -430,8 +430,6 @@ impl fmt::Debug for Land {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicI32, Ordering};
-
     use super::*;
     use crate::Noise;
 
@@ -453,22 +451,24 @@ mod tests {
 
     #[test]
     fn two_lands_are_told_apart_by_a_few_heights_or_by_one() {
-        let asked = Arc::new(AtomicI32::new(0));
-        let slope = |bump: i32, asked: &Arc<AtomicI32>| {
-            let asked = Arc::clone(asked);
+        let slope = |bump: i32| {
             shaped(256, move |x, z| {
-                asked.fetch_add(1, Ordering::Relaxed);
                 // One height of all of them, on none of the few.
                 let here = x == n(-3) && z == n(5);
                 x * Number::literal(0.5) + if here { n(bump) } else { Number::ZERO }
             })
         };
-        assert!(slope(0, &asked).same_heights(&slope(0, &asked)));
-        assert!(!slope(0, &asked).same_heights(&slope(1, &asked)));
-        asked.store(0, Ordering::Relaxed);
+        assert!(slope(0).same_heights(&slope(0)));
+        assert!(!slope(0).same_heights(&slope(1)));
+        let called = Arc::new(OnceLock::new());
+        let mark = Arc::clone(&called);
+        let once = shaped(256, move |x, _| {
+            mark.set(()).expect("one point suffices");
+            x * Number::literal(0.5)
+        });
         let level = shaped(256, |_, _| n(400));
-        assert!(!slope(0, &asked).same_heights(&level));
-        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert!(!once.same_heights(&level));
+        assert_eq!(called.get(), Some(&()));
     }
 
     #[test]
@@ -509,14 +509,20 @@ mod tests {
         };
         assert_eq!(at, [n(3), n(-63)]);
 
-        let asked = AtomicI32::new(0);
-        let fickle = shaped(256, move |x, _| {
-            x + n(asked.fetch_add(1, Ordering::Relaxed) / 5_000)
+        // A debug build asks tile 5 twice. Give its first corner two answers.
+        let first = OnceLock::new();
+        let fickle = shaped(256, move |x, z| {
+            if [x, z] == [n(-128), n(-64)] && first.set(()).is_err() {
+                x + Number::ONE
+            } else {
+                x
+            }
         });
-        for tile in 0..16 {
-            fickle.tile(tile % 4, tile / 4);
-        }
-        assert!(matches!(fickle.fault(), Some(Fault::TwoAnswers { .. })));
+        fickle.tile(0, 1);
+        assert_eq!(
+            matches!(fickle.fault(), Some(Fault::TwoAnswers { .. })),
+            cfg!(debug_assertions)
+        );
     }
 
     #[test]

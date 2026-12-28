@@ -636,23 +636,28 @@ fn quarter(patch: &Patch) -> usize {
 
 /// The most height between an odd vertex and the even one it slides onto, in each quarter of a page
 /// with its edges.
-fn slides(heights: &[f32]) -> [f32; 4] {
+fn slides(heights: &[u32]) -> [f32; 4] {
     let side = usize::try_from(Page::SIDE).unwrap_or(0);
     let [patch, edge] = [PATCH, Page::EDGE].map(|cells| cells.unsigned_abs() as usize);
     std::array::from_fn(|quarter| {
         let along = |high: usize| (0..=patch).map(move |at| edge + high * patch + at);
         let rows = along(quarter >> 1).flat_map(|z| along(quarter & 1).map(move |x| (x, z)));
-        rows.map(|(x, z)| (heights[z * side + x] - heights[(z & !1) * side + (x & !1)]).abs())
-            .fold(0.0, f32::max)
+        rows.map(|(x, z)| {
+            (f32::from_bits(heights[z * side + x])
+                - f32::from_bits(heights[(z & !1) * side + (x & !1)]))
+            .abs()
+        })
+        .fold(0.0, f32::max)
     })
 }
 
 /// The lowest and highest height in each quarter of a page, its edges and one row beyond included.
-fn quarters(heights: &[f32]) -> [[f32; 2]; 4] {
+fn quarters(heights: &[u32]) -> [[f32; 2]; 4] {
     let side = usize::try_from(Page::SIDE).unwrap_or(0);
     let half = side / 2;
     let mut ranges = [[f32::INFINITY, f32::NEG_INFINITY]; 4];
-    for (at, &height) in heights.iter().enumerate() {
+    for (at, &bits) in heights.iter().enumerate() {
+        let height = f32::from_bits(bits);
         let (x, z) = (at % side, at / side);
         for (quarter, range) in ranges.iter_mut().enumerate() {
             let within = |at: usize, high: bool| if high { at + 1 >= half } else { at <= half };
@@ -685,8 +690,7 @@ mod tests {
         };
         Page {
             key: want.key,
-            heights: vec![0.0; side * side],
-            range: [0.0; 2],
+            heights: vec![0; side * side],
             soils: Vec::new(),
             paint: (want.key.level > 0).then_some(paint),
         }

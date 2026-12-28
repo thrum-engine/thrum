@@ -526,13 +526,6 @@ pub fn random(seed: u64, tick: u64, entity: u128, stream: u32) -> Number {
     random_fraction(random_u64(seed, tick, entity, stream))
 }
 
-/// Deliberately platform-dependent operation for the conformance negative control.
-/// Available only to diagnostic runners. Rule packages must never enable this feature.
-#[cfg(feature = "conformance-control")]
-pub fn platform_sine_control(value: Number) -> Number {
-    Number(value.0.sin())
-}
-
 /// Fixed arithmetic and input-conversion conformance fixture. Values are returned as canonical words
 /// solely for these fixed operands. NaNs are normalized because their payload
 /// and sign are outside the profile's observables.
