@@ -32,6 +32,7 @@ sha2 = "0.10.9"
 serde_json = "1.0.154"
 toml_edit = "0.25.17"
 thrum-build-id = { version = "=0.1.0", path = "../thrum-build-id", features = ["rules"] }
+thrum-app-web = { version = "=0.1.0", path = "../thrum-app/web" }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset", features = ["audio-products"] }
 thrum-cook = { version = "=0.1.0", path = "../thrum-cook" }
 thrum-hearing = { version = "=0.1.0", path = "../thrum-hearing" }

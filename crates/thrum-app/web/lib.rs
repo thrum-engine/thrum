@@ -3,6 +3,10 @@
 //! The files of a release page, as `thrum-cook release-folder` writes them. They live with `thrum-app`'s other page files, in a
 //! package of their own so that the cooker carries them without the engine's renderer.
 
+/// UIKit bootstrap shared by simulator qualification, `thrum run` and Xcode exports.
+/// The application supplies its entry point after this bridge.
+pub const IOS_BOOTSTRAP: &str = include_str!("ios/main.swift");
+
 /// The page itself, with a `%NAME%` place for each value a folder fills in.
 pub const INDEX_HTML: &str = include_str!("release/index.html");
 

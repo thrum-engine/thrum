@@ -22,7 +22,6 @@ use crate::{
 
 use super::{Edits, Session};
 
-const IOS_MAIN_SWIFT: &str = include_str!("../../support/ios-main.swift");
 const MIN_IOS: &str = "18.0";
 
 #[derive(Default)]
@@ -116,7 +115,14 @@ pub(crate) fn export_staticlib(
 }
 
 /// The iPhone shell's Swift entry point, which an exported Xcode project compiles.
-pub(crate) const MAIN_SWIFT: &str = IOS_MAIN_SWIFT;
+pub(crate) fn main_swift() -> String {
+    [
+        thrum_app_web::IOS_BOOTSTRAP,
+        include_str!("../../support/ios-main.swift"),
+    ]
+    .concat()
+}
+
 /// The oldest iOS a game runs on.
 pub(crate) const MINIMUM_IOS: &str = MIN_IOS;
 
@@ -350,7 +356,7 @@ fn package_ios_app(pkg_name: &str, staticlib: &Path, work: &Path) -> Result<(Pat
     );
     fs::write(app.join("Info.plist"), plist)?;
     let swift_main = work.join("main.swift");
-    fs::write(&swift_main, IOS_MAIN_SWIFT)?;
+    fs::write(&swift_main, main_swift())?;
 
     let swift_out = Command::new("xcrun")
         .args([
@@ -631,6 +637,20 @@ fn report_warning(entry: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cli_appends_one_game_entry_to_the_simulator_bridge() {
+        let main = super::main_swift();
+        assert!(main.starts_with(thrum_app_web::IOS_BOOTSTRAP));
+        for marker in [
+            "MobileApplication.start()",
+            "struct MobileApplication:",
+            "thrum_ios_request_orientation",
+            "protocol ThrumMobileApplication",
+        ] {
+            assert_eq!(main.matches(marker).count(), 1, "{marker}");
+        }
+    }
+
     #[test]
     fn c_objects_take_the_exports_path_remaps_in_order() {
         let remaps = [

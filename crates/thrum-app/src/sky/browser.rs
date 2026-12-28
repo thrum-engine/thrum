@@ -1,7 +1,6 @@
 //! Kit-owned bindings. A scene registers its ordinary builder through `run`.
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use thrum_asset::{BrowserFetch, DevClient};
 use thrum_asset_gpu::RemoteFeed;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -9,7 +8,7 @@ use web_sys::HtmlCanvasElement;
 use super::{SkyBuildError, SkyGame, StillWorld};
 use crate::{
     Config, GameError, InlineWorld,
-    web::{ControlTiming, DeviceOptions, PageGame, PageRuntime, read_exported_store},
+    web::{ControlTiming, DeviceOptions, LiveStore, PageGame, PageRuntime, read_exported_store},
 };
 use thrum_render::capabilities::FIRST_DEVICE_GENERATION;
 
@@ -73,22 +72,17 @@ pub async fn create_scene(
     canvas: HtmlCanvasElement,
     origin: String,
 ) -> Result<BrowserScene, JsValue> {
-    let mut client = DevClient::new(BrowserFetch, &origin).map_err(js)?;
-    let generation = client
-        .poll()
+    let (mut client, feed, _) = LiveStore::open(&origin)
         .await
-        .map_err(|error| js(asset_error(&origin, error)))?
-        .ok_or_else(|| js("asset store has no publication; cook the scene's assets and restart ./dev starter --web"))?;
-    let feed = RemoteFeed::new(generation);
-    use_store(feed.clone());
+        .map_err(|error| js(asset_error(&origin, error)))?;
+    use_store(feed);
     let scene = prepare(canvas, DeviceOptions::default()).await?;
     let polling_error = Rc::clone(&scene.transport_error);
     // The client lives in this detached loop, with exactly one outstanding long poll.
     wasm_bindgen_futures::spawn_local(async move {
         loop {
             match client.poll().await {
-                Ok(Some(generation)) => feed.publish(generation),
-                Ok(None) => {}
+                Ok(_) => {}
                 Err(error) => {
                     *polling_error.borrow_mut() = Some(format!(
                         "{}; check the store URL and restart the scene command",

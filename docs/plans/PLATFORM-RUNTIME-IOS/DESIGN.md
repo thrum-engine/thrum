@@ -12,14 +12,14 @@ opened.
 
 | Owner | What it holds | Where |
 |---|---|---|
-| UIKit's main thread | The winit loop, the window, touches, app lifecycle, the display link, the newest display target | `src/ios.rs`, `ios/main.swift` |
+| UIKit's main thread | The winit loop, the window, touches, app lifecycle, the display link, the newest display target | `src/ios.rs`, `web/ios/main.swift` |
 | Render owner | The device, renderer and surface configuration; every acquire, submit and present | `src/ios/render.rs` |
 | World lane | The world, when the game gives it a thread. An SDK game doesn't: its world steps on the render owner | `thrum_core::sim`, `src/inline_lifecycle.rs` |
 
 A game implements `MobileGame` in `src/ios/game.rs`, a separate trait from the `Game` the Mac and browser share. An SDK
 game never sees it: `crates/thrum-game/src/game/play/ios.rs` implements it for them all.
 
-`ios/main.swift` does what winit 0.30 can't: it joins the window to a UIKit scene, runs the `CADisplayLink`, and removes
+`web/ios/main.swift` does what winit 0.30 can't: it joins the window to a UIKit scene, runs the `CADisplayLink`, and removes
 old windows. winit doesn't close a window when it is dropped, and the drawing layer outlives it, so the bridge detaches
 both.
 
@@ -98,8 +98,10 @@ its interface, which also draws its touch buttons.
 `Info.plist` must name `ThrumSceneDelegate`, or no window joins a scene. It must set
 `CADisableMinimumFrameDurationOnPhone`, or iOS caps the app at 60 Hz.
 
-The SDK carries its own copy of the Swift bridge, `crates/thrum-cli/support/ios-main.swift`, with the application part
-added. Change both.
+Both builds compile [the same bridge](../../../crates/thrum-app/web/ios/main.swift). The simulator uses that file
+directly. The CLI reads it from the text-only `thrum-app-web` package and appends the
+[game entry point](../../../crates/thrum-cli/support/ios-main.swift) for both `run` and `export`. The repository
+check covers both consumers whenever either changes.
 
 ## Proving it
 

@@ -38,7 +38,7 @@ sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 SDKROOT="$sdk" CLANG_MODULE_CACHE_PATH="$output/module-cache" SWIFT_MODULE_CACHE_PATH="$output/module-cache" \
 xcrun swiftc -target "arm64-apple-ios${min_ios}-simulator" -sdk "$sdk" \
     -module-cache-path "$output/module-cache" \
-    ${swift_defines[@]+"${swift_defines[@]}"} crates/thrum-app/ios/main.swift "$source/application.swift" \
+    ${swift_defines[@]+"${swift_defines[@]}"} crates/thrum-app/web/ios/main.swift "$source/application.swift" \
     "$cargo_target/aarch64-apple-ios-sim/release/lib${package//-/_}.a" \
     -framework UIKit -framework Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework QuartzCore -framework Metal \

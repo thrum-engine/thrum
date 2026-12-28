@@ -589,7 +589,8 @@ allowed_workspace_dependencies = ["thrum-transport"]
 
 [packages.thrum-cli]
 manifest = "crates/thrum-cli/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-asset", "thrum-build-id", "thrum-cook", "thrum-hearing", "thrum-land", "thrum-link", "thrum-playtest", "thrum-review", "thrum-shader-check"]
+# The text-only platform package carries the one Swift bootstrap without any GPU dependency.
+allowed_workspace_dependencies = ["thrum-app-web", "thrum-asset", "thrum-build-id", "thrum-cook", "thrum-hearing", "thrum-land", "thrum-link", "thrum-playtest", "thrum-review", "thrum-shader-check"]
 dev_only_workspace_dependencies = ["thrum-game", "thrum-test-support"]
 
 [packages.xtask]

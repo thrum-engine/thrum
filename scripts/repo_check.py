@@ -471,6 +471,38 @@ def check_sdk_headless_closure(root, channel):
             for name in sorted(present & SDK_HEADLESS_FORBIDDEN_PACKAGES)]
 
 
+def check_platform_sources(root):
+    """The simulator and CLI carry one bridge. Only the app shell fetches a web store."""
+    def source(name):
+        path = root / "crates" / name
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    errors = []
+    common = "thrum-app/web/ios/main.swift"
+    swift = source(common)
+    entry = source("thrum-cli/support/ios-main.swift")
+    if swift.count("MobileApplication.start()") != 1 or "protocol ThrumMobileApplication" not in swift:
+        errors.append(f"{common}: expected the shared mobile bootstrap")
+    if "protocol ThrumMobileApplication" in entry or "MobileApplication.start()" in entry or "struct MobileApplication:" not in entry:
+        errors.append("ios-main.swift must supply just the game entry and orientation hook")
+    if f"crates/{common}" not in source("thrum-app/ios/build-simulator.sh"):
+        errors.append("the simulator must compile the shared Swift source")
+    if 'include_str!("ios/main.swift")' not in source("thrum-app/web/lib.rs"):
+        errors.append("the platform source package must embed the simulator bootstrap")
+    if "thrum_app_web::IOS_BOOTSTRAP" not in source("thrum-cli/src/launch/ios.rs"):
+        errors.append("the CLI must use the shared Swift bootstrap")
+    if "main_swift()" not in source("thrum-cli/src/export/ios.rs"):
+        errors.append("an Xcode export must use the same Swift source as a simulator launch")
+    adapter = source("thrum-app/src/web/store.rs")
+    if adapter.count('"http://exported.store"') != 1 or adapter.count("DevClient::new(BrowserFetch") != 1:
+        errors.append("thrum-app/src/web/store.rs must own both store transports")
+    for path in ("thrum-game/src/game/play/web.rs", "thrum-app/src/sky/browser.rs"):
+        text = source(path)
+        if any(needle in text for needle in ('"http://exported.store"', "struct ExportedStore", "DevClient::new(BrowserFetch")):
+            errors.append(f"{path}: use the app shell's store adapter")
+    return errors
+
+
 def check_skills(root):
     errors = []
     for path in (root / ".agents/skills").glob("*/SKILL.md"):
@@ -1084,6 +1116,7 @@ def only(paths):
     errors += shape_rules.check_files(ROOT, paths, known)
     errors += sim2d_profile.simulation_source_errors(ROOT, files)
     errors += check_skills(ROOT)
+    errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):
         errors += check_script_imports(ROOT, tracked_scripts(known))
@@ -1166,6 +1199,7 @@ def main():
     errors, links = check_links(ROOT, files)
     errors += shape_rules.check(ROOT)
     errors += check_skills(ROOT)
+    errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, shape_rules.files_in(ROOT))
     errors += check_script_imports(ROOT, tracked_scripts())
     errors += check_engine_names(ROOT)

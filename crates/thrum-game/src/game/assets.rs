@@ -568,17 +568,19 @@ impl Assets {
         if cooked && !available(self.store.as_ref()) {
             return Err(missing_store());
         }
-        self.verify_music()
+        #[cfg(not(target_arch = "wasm32"))]
+        self.verify_music()?;
+        Ok(())
     }
 
     /// A store cooked with other layers than the game was built with would route a layer's
     /// volume to the wrong recording, so the game does not start.
-    pub(crate) fn verify_music(&self) -> Result {
-        #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn verify_music(&self) -> Result {
         if let Some(path) = &self.store
             && !self.tracks.is_empty()
         {
-            use thrum_asset::{AssetStore, Profile, audio::MusicProduct};
+            use thrum_asset::AssetStore;
             let store = AssetStore::new(path);
             // Resolve every layer list from one published manifest, even if a cook publishes during verification.
             let Some(manifest) = store
@@ -589,26 +591,34 @@ impl Assets {
             else {
                 return Ok(());
             };
-            for (track, layers) in &self.tracks {
-                let Some(entry) = manifest.resolve(track, &[Profile::Portable]) else {
-                    continue;
-                };
-                let Ok(bytes) = store.map(&entry.product) else {
-                    continue;
-                };
-                let Ok(music) = MusicProduct::open(&bytes) else {
-                    continue;
-                };
-                let cooked: Vec<_> = music
-                    .layout()
-                    .layer_names(&bytes)
-                    .into_iter()
-                    .flatten()
-                    .map(str::to_owned)
-                    .collect();
-                if !crate::sound::layers_agree(layers, &cooked) {
-                    return Err(other_layers(track, layers, &cooked));
-                }
+            return self.verify_tracks(thrum_asset::Products::Store(&store, &manifest));
+        }
+        Ok(())
+    }
+
+    /// The published catalog and music layer order must agree also on a fetched page.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "play"))]
+    pub(super) fn verify_tracks(&self, products: thrum_asset::Products<'_>) -> Result {
+        use thrum_asset::{Profile, audio::MusicProduct};
+        for (track, layers) in &self.tracks {
+            let Some(entry) = products.resolve(track, &[Profile::Portable]) else {
+                continue;
+            };
+            let Ok(bytes) = products.map(&entry.product) else {
+                continue;
+            };
+            let Ok(music) = MusicProduct::open(&bytes) else {
+                continue;
+            };
+            let cooked: Vec<_> = music
+                .layout()
+                .layer_names(&bytes)
+                .into_iter()
+                .flatten()
+                .map(str::to_owned)
+                .collect();
+            if !crate::sound::layers_agree(layers, &cooked) {
+                return Err(other_layers(track, layers, &cooked));
             }
         }
         Ok(())
@@ -717,12 +727,13 @@ fn missing_store() -> Error {
 /// # Errors
 /// T0615 names the track, the catalog's list, the store's list and the command that cooks it again.
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn __verify_cooked_music(catalog: &str, store: &std::path::Path) -> Result {
     Assets::read(catalog, Some(store.to_path_buf()))?.verify_music()
 }
 
 /// T0615: the cooked store's track has other layers than the catalog the game was built with.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "play"))]
 pub(crate) fn other_layers(track: &str, catalog: &[String], store: &[String]) -> Error {
     Error::refused(
         "T0615",

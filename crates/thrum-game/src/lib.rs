@@ -59,6 +59,7 @@ mod sound;
 #[doc(hidden)]
 pub use dev::costs as __frame_costs;
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub use game::__verify_cooked_music;
 #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
 #[doc(hidden)]

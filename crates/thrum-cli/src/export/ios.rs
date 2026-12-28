@@ -11,7 +11,7 @@ use super::{Plan, bundle_identifier, licences};
 use crate::{
     Result,
     args::ExportTarget,
-    launch::ios::{IosBuild, MAIN_SWIFT, MINIMUM_IOS, export_staticlib},
+    launch::ios::{IosBuild, MINIMUM_IOS, export_staticlib, main_swift},
     rules::text,
 };
 
@@ -57,7 +57,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path) -> Result<Value> {
     }
     let sources = folder.join(&name);
     fs::create_dir_all(&sources)?;
-    fs::write(sources.join("main.swift"), MAIN_SWIFT)?;
+    fs::write(sources.join("main.swift"), main_swift())?;
     fs::write(sources.join("Info.plist"), INFO_PLIST)?;
     // The engine finds its store in the app's own folder, as `sdk/<package>`.
     let store_bytes = plan.native_store(&sources)?;

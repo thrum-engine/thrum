@@ -39,6 +39,7 @@ const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive hi
 mod assets;
 pub(crate) mod figures;
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub use assets::__verify_cooked_music;
 mod bindings;
 mod camera;

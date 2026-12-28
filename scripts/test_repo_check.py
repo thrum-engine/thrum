@@ -16,6 +16,26 @@ import repo_check
 import sim2d_profile
 
 
+class PlatformSources(unittest.TestCase):
+    def test_an_edit_to_either_consumer_checks_the_other(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(repo_check.check_platform_sources(root), [])
+        paths = {
+            "thrum-app/ios/build-simulator.sh": "new/bridge.swift",
+            "thrum-cli/support/ios-main.swift": "protocol ThrumMobileApplication {}",
+            "thrum-cli/src/launch/ios.rs": "static OTHER_SOURCE: &str = unrelated;",
+            "thrum-cli/src/export/ios.rs": "fs::write(out, OTHER_SOURCE)",
+            "thrum-game/src/game/play/web.rs": "struct ExportedStore {}",
+            "thrum-app/src/sky/browser.rs": "DevClient::new(BrowserFetch, origin)",
+        }
+        original = Path.read_text
+        for path, replacement in paths.items():
+            def changed(file, *args, **kwargs):
+                return replacement if file == root / "crates" / path else original(file, *args, **kwargs)
+            with self.subTest(path=path), patch.object(Path, "read_text", changed):
+                self.assertEqual(len(repo_check.check_platform_sources(root)), 1)
+
+
 class RuleProfile(unittest.TestCase):
     def test_every_engine_simulation_package_is_guarded(self):
         required = {"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",

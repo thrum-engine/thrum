@@ -49,7 +49,7 @@ mod recovery;
 mod store;
 pub use crate::web_profile_choice::DeviceProfiles;
 use crate::web_profile_choice::ProfileState;
-pub use store::read_exported_store;
+pub use store::{LiveStore, read_exported_store, read_page_store};
 
 /// Frame samples kept per device generation, the size of one report.
 pub const SAMPLES: usize = 600;

@@ -3,12 +3,9 @@ use std::{cell::RefCell, pin::Pin, rc::Rc};
 use js_sys::{Object, Reflect, Uint8Array};
 use thrum_app::{
     Game as _, PointerEvent,
-    web::{ControlTiming, DeviceOptions, PageGame, PageRuntime},
+    web::{ControlTiming, DeviceOptions, LiveStore, PageGame, PageRuntime, read_page_store},
 };
-use thrum_asset::{
-    AssetError, BrowserFetch, BrowserTransportError, DevClient, FetchReply, ProductBytes,
-};
-use thrum_asset_gpu::{CookedSource, RemoteFeed};
+use thrum_render::products::CookedSource;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
@@ -216,6 +213,13 @@ pub(super) fn launch(game: Game) -> Result {
             }
 
             let source = cooked_source(&window).await?;
+            if let Some(CookedSource::Remote(feed)) = &source
+                && let Some(generation) = feed.generation()
+            {
+                assets
+                    .verify_tracks(thrum_asset::Products::Remote(&generation))
+                    .map_err(js)?;
+            }
             let mut warning = reload_warning.or_else(|| game.restart_warning.clone());
             #[cfg(feature = "multiplayer")]
             let mut hosted = if let Some(ticket) = match_join {
@@ -337,70 +341,15 @@ async fn cooked_source(
 ) -> std::result::Result<Option<CookedSource>, JsValue> {
     let store = Reflect::get(window, &JsValue::from_str("thrumStore"))?.as_string();
     if let Some(store) = store {
-        let mut client = DevClient::new(BrowserFetch, &store).map_err(js)?;
-        let first = client
-            .poll()
-            .await
-            .map_err(js)?
-            .ok_or_else(|| js("no cooked store publication"))?;
-        report_proof_assets(window, first.head());
-        let feed = RemoteFeed::new(first);
-        poll_assets(window, client, feed.clone())?;
+        let (client, feed, head) = LiveStore::open(&store).await.map_err(js)?;
+        report_proof_assets(window, head);
+        poll_assets(window, client)?;
         return Ok(Some(CookedSource::Remote(feed)));
     }
     let exported = Reflect::get(window, &JsValue::from_str("thrumExportedStore"))?;
     match exported.dyn_into::<js_sys::Function>() {
-        Ok(take) => Ok(Some(ExportedStore { take }.read().await?)),
+        Ok(take) => Ok(Some(CookedSource::Remote(read_page_store(take).await?))),
         Err(_) => Ok(None),
-    }
-}
-
-/// The cooked store of an exported web game: `store/head` and `store/cas/<hash>`, static files in
-/// the folder beside the page. The page fetches them, because it shows how far they are and says
-/// which one is missing.
-struct ExportedStore {
-    /// Gives the bytes of the file at a path in the store.
-    take: js_sys::Function,
-}
-
-impl ExportedStore {
-    /// The origin the store client is given. The page knows where the folder is served.
-    const ORIGIN: &str = "http://exported.store";
-
-    /// An exported page's cooked store, a folder beside it that never changes, read once.
-    async fn read(self) -> std::result::Result<CookedSource, JsValue> {
-        let mut client = DevClient::new(self, Self::ORIGIN).map_err(js)?;
-        let first = client
-            .poll()
-            .await
-            .map_err(|error| match error {
-                // The page's own words for a file it could not have.
-                AssetError::BrowserTransport(BrowserTransportError::Rejected(why)) => why,
-                error => js(error),
-            })?
-            .ok_or_else(|| js("the exported page's cooked store has no publication"))?;
-        Ok(CookedSource::Remote(RemoteFeed::new(first)))
-    }
-}
-
-impl thrum_asset::Fetch for ExportedStore {
-    fn get(
-        &self,
-        url: &str,
-    ) -> impl Future<Output = std::result::Result<FetchReply, AssetError>> + use<> {
-        let path = url.strip_prefix(Self::ORIGIN).unwrap_or(url);
-        // The page starts the request now; the future only waits for it.
-        let started = self.take.call1(&JsValue::UNDEFINED, &path.into());
-        async move {
-            let refused = |why| AssetError::BrowserTransport(BrowserTransportError::Rejected(why));
-            let started: js_sys::Promise = started.map_err(refused)?.unchecked_into();
-            let buffer = wasm_bindgen_futures::JsFuture::from(started)
-                .await
-                .map_err(refused)?;
-            let bytes = Uint8Array::new(&buffer);
-            let body = ProductBytes::fill(bytes.length() as usize, |body| bytes.copy_to(body));
-            Ok(FetchReply { status: 200, body })
-        }
     }
 }
 
@@ -444,11 +393,7 @@ fn set(object: &JsValue, key: &str, value: &JsValue) {
     drop(Reflect::set(object, &JsValue::from_str(key), value));
 }
 
-fn poll_assets(
-    window: &web_sys::Window,
-    client: DevClient<BrowserFetch>,
-    feed: RemoteFeed,
-) -> std::result::Result<(), JsValue> {
+fn poll_assets(window: &web_sys::Window, client: LiveStore) -> std::result::Result<(), JsValue> {
     let client = Rc::new(RefCell::new(Some(client)));
     let page = window.clone();
     let timer = Closure::<dyn FnMut()>::new(move || {
@@ -456,12 +401,9 @@ fn poll_assets(
             return;
         };
         let client = Rc::clone(&client);
-        let feed = feed.clone();
         let page = page.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            if let Ok(Some(next)) = active.poll().await {
-                let head = next.head();
-                feed.publish(next);
+            if let Ok(Some(head)) = active.poll().await {
                 report_proof_assets(&page, head);
             }
             client.replace(Some(active));
