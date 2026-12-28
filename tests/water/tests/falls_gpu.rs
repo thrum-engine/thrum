@@ -82,11 +82,19 @@ fn sheet_draws_before_the_gather_and_writes_temporal_inputs() {
     for tick in 10..=12 {
         fixture.frame_without_timings((fall::STEP * tick).as_secs_f64());
     }
-    let trickle = fixture.witness();
-    let thin = trickle.iter().zip(&raised)
+    let gaps = |image: &[[f32; 4]]| image.iter().zip(&raised)
         .filter(|(trickle, flood)| flood[0] > 0.28 && trickle[1] < flood[1] - 0.001)
         .count();
-    eprintln!("Metal flood pixels that open into gaps at the lowest running sample {thin}");
+    // At 33 ms the change is still close to the lip. Allow the last
+    // high water to clear the 2.67 m drop before measuring the trickle.
+    let early = gaps(&fixture.witness());
+    for tick in 13..=60 {
+        fixture.frame_without_timings((fall::STEP * tick).as_secs_f64());
+    }
+    let trickle = fixture.witness();
+    let thin = gaps(&trickle);
+    eprintln!("Metal flood pixels that open into gaps after 33 and 833 ms {early} / {thin}");
+    assert!(early * 2 < thin, "the foot must keep carrying the water released before the change");
     assert!(thin > 40, "the trickle leaves gaps in the flood's sheet");
     let row = |time| pixel(matrix.project_point3(path(time)), extent)[1] * extent[0] as usize;
     let moving_strands = &trickle[row(0.27)..row(0.64)];
@@ -136,7 +144,8 @@ fn the_metal_gather_reads_translucent_water_over_the_unchanged_opaque_depth() {
     }
     let dry = input(&fixture);
     map.lock().expect("fall map").set_gauge(0, 0.5).expect("running trickle");
-    for tick in 5..10 {
+    // The thin sheet has to reach the gather's view of the foot.
+    for tick in 5..=55 {
         fixture.frame_without_timings((fall::STEP * tick).as_secs_f64());
     }
     let wet = input(&fixture);

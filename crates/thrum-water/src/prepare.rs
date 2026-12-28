@@ -845,13 +845,7 @@ pub(super) fn new(
     } else {
         None
     };
-    let plunge_capacity = falls.map(|config| {
-        config
-            .records
-            .iter()
-            .map(|(_, record)| record.segment_capacity())
-            .sum::<usize>()
-    });
+    let plunge_capacity = falls.map(falls::Plunges::capacity);
     let projection = surface
         .wetness
         .filter(|wet| wet.uses(super::wet_ground::SOURCE));

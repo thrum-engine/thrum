@@ -5,6 +5,11 @@ use super::Vertex;
 // flights (nonnegative), and pool impacts in the shared instance layout.
 pub(super) const POOL: f32 = -2.0;
 
+pub(super) fn strike(v: &Vertex) -> bool {
+    let [_, depth, _, incoming] = v.discharge;
+    incoming > 0.82 && depth > 0.0004
+}
+
 // Draw rock strikes with their returning spray, then the remaining
 // wet footprints and lastly the pool. Return the two exclusive ends.
 pub(super) fn partition(film: &mut [Vertex]) -> (u32, u32) {
@@ -13,9 +18,9 @@ pub(super) fn partition(film: &mut [Vertex]) -> (u32, u32) {
         if film[i].across_fraction[3] < -1.5 {
             continue;
         }
-        let [_, depth, _, incoming] = film[i].discharge;
+
         film.swap(i, stone);
-        if incoming > 0.82 && depth > 0.0004 {
+        if strike(&film[stone]) {
             film.swap(stone, strikes);
             strikes += 1;
         }

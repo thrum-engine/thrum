@@ -251,16 +251,11 @@ mod tests {
         route(&mut segments, &rock, profile);
         assert!(segments[0].bends.is_some() && segments[1].bends.is_none());
         for spacing in [0.1, 0.2, 0.45, 1.2] {
-            let mut vertices = Vec::new();
-            super::super::mesh(
-                &mut vertices,
-                &mut Vec::new(),
-                &mut Vec::new(),
-                &segments,
-                spacing,
-                profile,
-                Some(&rock),
-            );
+            let mut survey = super::super::transit::Survey::default();
+            super::super::mesh(&mut survey, 0, &segments, spacing, profile, Some(&rock));
+            let mut transit = super::super::transit::Transit::default();
+            transit.record(0., true, Some(survey), usize::MAX);
+            let vertices = transit.vertices;
             // Each station on the join must have a vertex on both
             // sides. The GPU moves it by the same departure time.
             let mut edges = [Vec::new(), Vec::new()];

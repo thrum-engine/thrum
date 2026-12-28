@@ -25,7 +25,7 @@ fn landing_delay(height: f32, incoming: f32, duration: f32) -> f32 {
 // Begin at the same swept hit as the wet film, with the tangential
 // velocity left after impact. Retraction rounds off the free edges.
 fn fan_vertex(ix: u32, source: vec4f, initial: vec4f, flux: vec4f, support: vec4f, end: vec4f, pool: bool) -> SheetVertex {
-    if support.w <= 0.0 {
+    if source.w == 0.0 {
         var gone: SheetVertex;
         gone.clip = vec4f(0.0, 0.0, -1.0, 1.0);
         return gone;

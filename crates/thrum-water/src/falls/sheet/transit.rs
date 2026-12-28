@@ -1,60 +1,66 @@
-//! Runoff already in flight must finish its own trajectory when the
-//! incoming river changes. Keep the routes with their release intervals.
-//! The current survey still owns the main curtain and the pool boundary.
-use super::Vertex;
-use std::collections::VecDeque;
-use std::sync::Arc;
+//! Render each portion of a changing flow at the age it has reached.
+//! The resident mesh is reused with no history work at steady flow.
+use super::{Vertex, front::Curtain};
+use crate::falls::release::{Ages, Releases};
+use crate::optics::BodyBounds;
+use glam::Vec3;
 
-// Sample the changing boundary at most 15 times per second. Contacts move
-// for the full travel time of their water, including between surveys.
-const INTERVAL: f64 = 1.0 / 15.0;
-const LIMIT: usize = 32;
-// Half the overlap of two water releases, in seconds. A wet footprint
-// drains more slowly. Both ramps partition unity at a steady discharge.
+// A fan needs a short feather along its travel direction. Rock film
+// drains for longer. Each burst of spray follows its own ballistic age.
 pub(super) const BLEND: f32 = 0.040;
-const STONE: f32 = 0.107;
-const POOL: f32 = 0.061;
+const STONE: f32 = 0.214;
+const SPRAY_LIFE: f32 = 1.35;
 const RADIX: f32 = 4096.0;
 
-#[derive(Clone)]
-struct Release {
-    since: f64,
-    delay: f32,
-    routes: Arc<[Vertex]>,
+#[derive(Default)]
+pub(super) struct Survey {
+    pub curtains: Vec<Curtain>,
+    pub flights: Vec<Vertex>,
+    pub contacts: Vec<Vertex>,
 }
 
-fn pool(v: &Vertex) -> bool {
-    v.across_fraction[3] < -1.5
+fn spray(v: &Vertex) -> bool {
+    v.across_fraction[3] < -1.5 || super::film::strike(v)
 }
 
-fn carried(v: &Vertex) -> bool {
-    // At the lip the solid sheet still sets the path. Only a landing
-    // with an incoming flight from a rock travels with the runoff.
-    let support = v.across_fraction;
-    support[3] != 0.0 && (!pool(v) || support[1] > 0.0)
-}
-
-fn span(v: &Vertex) -> f32 {
-    if v.across_fraction[3] > 0.0 {
-        v.discharge[1] + BLEND
-    } else if pool(v) {
-        POOL
-    } else {
-        STONE
+impl Survey {
+    fn release(self) -> (Self, f64, usize) {
+        let flight = self
+            .flights
+            .iter()
+            .map(|v| v.world_time[3] + v.discharge[1] + 2. * BLEND);
+        let contact = self.contacts.iter().map(|v| {
+            let tail = if spray(v) { SPRAY_LIFE } else { STONE };
+            v.world_time[3] + tail
+        });
+        let sheet = self
+            .curtains
+            .iter()
+            .filter_map(|c| c.rows.last())
+            .flatten()
+            .map(|v| v.world_time[3]);
+        let delay = flight.chain(contact).chain(sheet).fold(0., f32::max);
+        let stored = self.flights.len()
+            + self.contacts.len()
+            + self
+                .curtains
+                .iter()
+                .map(|c| c.rows.len() * (super::COLUMNS + 1))
+                .sum::<usize>();
+        (self, f64::from(delay), stored)
     }
 }
 
-// Two 12-bit ends fit exactly in a float. Reserve zero for a free
-// path and small positive values for steady aeration. A clipped flight
-// reconstructs growth from its discharge and launch speed instead.
+// Two twelve-bit endpoints fit exactly in a shader float. Offsetting
+// the sampling window puts the whole feather behind the leading drop.
 fn clip(v: &mut Vertex, youngest: f32, oldest: f32) -> bool {
     let duration = v.discharge[1];
-    if youngest >= duration + BLEND || oldest <= -BLEND {
+    if youngest >= duration + 2.0 * BLEND || oldest <= 0.0 {
         return false;
     }
-    if youngest > -BLEND || oldest < duration + BLEND {
+    if youngest > 0.0 || oldest < duration + 2.0 * BLEND {
         let encode = |t: f32| {
-            let f = ((t + BLEND) / (duration + 2.0 * BLEND)).clamp(0.0, 1.0);
+            let f = (t / (duration + 2.0 * BLEND)).clamp(0.0, 1.0);
             ((RADIX - 1.0) * f).round()
         };
         let begin = encode(youngest);
@@ -67,127 +73,132 @@ fn clip(v: &mut Vertex, youngest: f32, oldest: f32) -> bool {
     true
 }
 
-fn cover(v: &mut Vertex, youngest: f32, oldest: f32) -> bool {
-    let width = span(v);
-    let ramp = |t: f32| {
-        let x = (0.5 + t / (2.0 * width)).clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
-    let share = ramp(oldest) - ramp(youngest);
-    v.edge_receiver[3] = share - 1.0;
-    share > 0.001
-}
-
-#[derive(Clone, Default)]
-struct History {
-    releases: VecDeque<Release>,
-    count: usize,
-}
-
-impl History {
-    fn prune(&mut self, now: f64, capacity: usize) {
-        while self.releases.len() > 1 {
-            let first = &self.releases[0];
-            let next = &self.releases[1];
-            if self.releases.len() <= LIMIT
-                && self.count <= capacity
-                // A dry or short path preceding a long one still holds
-                // its place until the far end of the new route fills.
-                && now < next.since + f64::from(first.delay.max(next.delay))
-            {
-                break;
-            }
-            self.count -= self
-                .releases
-                .pop_front()
-                .expect("oldest release")
-                .routes
-                .len();
-        }
-        // On startup, or at the storage bound, continue the oldest
-        // available flow backwards to supply the far end of a long drop.
-        if let Some(first) = self.releases.front_mut() {
-            first.since = f64::NEG_INFINITY;
-        }
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "flight times in shader seconds"
+)]
+fn cover(v: &mut Vertex, ages: Ages) -> bool {
+    let travel = f64::from(v.world_time[3]);
+    let begin = (ages.youngest - travel).clamp(0., f64::from(SPRAY_LIFE)) as f32;
+    let end = (ages.oldest - travel).clamp(0., f64::from(SPRAY_LIFE)) as f32;
+    if end <= begin {
+        return false;
     }
-
-    fn keep(&mut self, now: f64, air: &[Vertex], contacts: &[Vertex]) {
-        // Several edits in one interval can replace a pending release,
-        // never a path that has already started down the rock.
-        if let Some(pending) = self.releases.pop_back_if(|p| p.since >= now - 1e-8) {
-            self.count -= pending.routes.len();
-        }
-        let since = self
-            .releases
-            .back()
-            .map_or(f64::NEG_INFINITY, |last| now.max(last.since + INTERVAL));
-        let routes: Arc<[Vertex]> = air
-            .iter()
-            .chain(contacts)
-            .copied()
-            .filter(carried)
-            .collect();
-        let delay = routes
-            .iter()
-            .map(|v| v.world_time[3] + span(v))
-            .fold(0.0, f32::max);
-        self.count += routes.len();
-        self.releases.push_back(Release {
-            since,
-            delay,
-            routes,
-        });
-    }
-
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "relative flight ages, clamped to the stored duration"
-    )]
-    fn sample(&self, now: f64, air: &mut Vec<Vertex>, contacts: &mut Vec<Vertex>) {
-        let mut youngest = f32::NEG_INFINITY;
-        for release in self.releases.iter().rev() {
-            let oldest = (now - release.since) as f32;
-            for &route in release.routes.iter() {
-                let mut v = route;
-                let start = v.world_time[3];
-                if v.across_fraction[3] > 0.0 {
-                    if clip(&mut v, youngest - start, oldest - start) {
-                        air.push(v);
-                    }
-                } else if cover(&mut v, youngest - start, oldest - start) {
-                    contacts.push(v);
-                }
-            }
-            youngest = oldest;
-        }
-    }
+    // A hit is an emitter, not a stationary spray. Keep its launch
+    // window so drops in flight survive a cut in the supply.
+    let share = ages.share(travel, f64::from(STONE)) as f32;
+    v.edge_receiver = [begin, end, 0., share - 1.];
+    share > 0.001 || spray(v)
 }
 
 #[derive(Default)]
 pub(super) struct Transit {
-    accepted: History,
-    recorded: Option<History>,
+    history: Releases<Survey>,
+    pub vertices: Vec<Vertex>,
+    pub flights: Vec<Vertex>,
+    pub film: Vec<Vertex>,
+    bounds: Vec<(Vec3, Vec3)>,
+    pub reflectors: Vec<BodyBounds>,
 }
 
 impl Transit {
     pub(super) fn unsubmitted(&self) -> bool {
-        self.recorded.is_some()
+        self.history.unsubmitted()
     }
 
     pub(super) fn submitted(&mut self, advance: bool) {
-        if let Some(history) = self.recorded.take()
-            && advance
-        {
-            self.accepted = history;
-        }
+        self.history.submitted(advance);
     }
 
     pub(super) fn moving(&self) -> bool {
-        self.accepted.releases.len() > 1
+        self.history.moving()
     }
 
     pub(super) fn record(
         &mut self,
+        now: f64,
+        reset: bool,
+        changed: Option<Survey>,
+        capacity: usize,
+    ) {
+        // Compact stations cost much less than expanded triangles. Limit
+        // the retained CPU history and the submitted draw independently.
+        self.history.record(
+            now,
+            reset,
+            changed.map(Survey::release),
+            capacity.saturating_mul(4),
+        );
+        loop {
+            self.sample(now);
+            if self.vertices.len() + self.flights.len() + self.film.len() <= capacity {
+                break;
+            }
+            assert!(
+                self.history.coarsen(),
+                "a single survey fits the prepared fall buffer"
+            );
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "relative ages in shader seconds"
+    )]
+    fn sample(&mut self, now: f64) {
+        self.vertices.clear();
+        self.flights.clear();
+        self.film.clear();
+        self.bounds.clear();
+        self.reflectors.clear();
+        let history: Vec<_> = self.history.samples(now).collect();
+        for (index, &(ages, paths)) in history.iter().enumerate() {
+            for curtain in &paths.curtains {
+                let first = self.vertices.len();
+                curtain.draw(&mut self.vertices, now, &history, index);
+                if self.bounds.len() <= curtain.group {
+                    self.bounds.resize(
+                        curtain.group + 1,
+                        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                    );
+                }
+                let (low, high) = &mut self.bounds[curtain.group];
+                for v in &self.vertices[first..] {
+                    let p = Vec3::from_slice(&v.world_time);
+                    *low = low.min(p);
+                    *high = high.max(p);
+                }
+            }
+            for mut v in paths.flights.iter().copied() {
+                let start = v.world_time[3];
+                if clip(
+                    &mut v,
+                    ages.youngest as f32 - start,
+                    ages.oldest as f32 - start,
+                ) {
+                    self.flights.push(v);
+                }
+            }
+            for mut v in paths.contacts.iter().copied() {
+                if cover(&mut v, ages) {
+                    self.film.push(v);
+                }
+            }
+        }
+        let drift = Vec3::new(0.22, 0.42, 0.22);
+        self.reflectors
+            .extend(self.bounds.iter().filter_map(|&(low, high)| {
+                BodyBounds::fall((low - drift).to_array(), (high + drift).to_array())
+            }));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    fn sample(
+        state: &mut Transit,
         now: f64,
         reset: bool,
         changed: bool,
@@ -195,30 +206,15 @@ impl Transit {
         air: &mut Vec<Vertex>,
         contacts: &mut Vec<Vertex>,
     ) {
-        let mut history = if reset {
-            History::default()
-        } else {
-            self.accepted.clone()
-        };
-        if changed {
-            history.keep(now, air, contacts);
-        }
-        if history.releases.len() > 1 {
-            air.retain(|v| !carried(v));
-            contacts.retain(|v| !carried(v));
-            // Even counting complete paths before clipping, stay within
-            // the existing space for the prepared sheet and its contacts.
-            history.prune(now, capacity - air.len() - contacts.len());
-            history.sample(now, air, contacts);
-        }
-        self.recorded = Some(history);
+        let input = changed.then(|| Survey {
+            flights: std::mem::take(air),
+            contacts: std::mem::take(contacts),
+            ..Survey::default()
+        });
+        state.record(now, reset, input, capacity);
+        air.clone_from(&state.flights);
+        contacts.clone_from(&state.film);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bytemuck::Zeroable;
 
     fn launch(lane: f32, start: f32) -> Vertex {
         let mut v = Vertex::zeroed();
@@ -246,13 +242,13 @@ mod tests {
         let mut history = Transit::default();
         let mut air = vec![launch(-1., 0.4)];
         let mut wet = vec![];
-        history.record(0., true, true, 4, &mut air, &mut wet);
+        sample(&mut history, 0., true, true, 4, &mut air, &mut wet);
         history.submitted(true);
         air = vec![launch(1., 0.4)];
-        history.record(1., false, true, 4, &mut air, &mut wet);
+        sample(&mut history, 1., false, true, 4, &mut air, &mut wet);
         history.submitted(true);
         assert!(air.len() == 1 && air[0].world_time[0] < 0.);
-        history.record(1.7, false, false, 4, &mut air, &mut wet);
+        sample(&mut history, 1.7, false, false, 4, &mut air, &mut wet);
         history.submitted(true);
         assert_eq!(air.len(), 2);
         for v in &air {
@@ -269,7 +265,7 @@ mod tests {
             let sum = air.iter().map(|v| share(v, age)).sum::<f32>();
             assert!((1. - sum).abs() < 0.0001);
         }
-        history.record(2.1, false, false, 4, &mut air, &mut wet);
+        sample(&mut history, 2.1, false, false, 4, &mut air, &mut wet);
         history.submitted(true);
         assert!(!history.moving());
         assert!(air.len() == 1 && air[0].world_time[0] > 0.);
@@ -283,21 +279,21 @@ mod tests {
         let mut wet = vec![];
         at.across_fraction[3] = -1.;
         wet.push(at);
-        state.record(0., true, true, 4, &mut air, &mut wet);
+        sample(&mut state, 0., true, true, 4, &mut air, &mut wet);
         state.submitted(true);
         wet.clear();
-        state.record(1., false, true, 4, &mut air, &mut wet);
+        sample(&mut state, 1., false, true, 4, &mut air, &mut wet);
         state.submitted(false);
         assert!(!state.moving());
         wet.clear();
-        state.record(2., false, true, 4, &mut air, &mut wet);
+        sample(&mut state, 2., false, true, 4, &mut air, &mut wet);
         state.submitted(true);
         assert_eq!(wet.len(), 1);
-        state.record(2.5, false, false, 4, &mut air, &mut wet);
+        sample(&mut state, 2.607, false, false, 4, &mut air, &mut wet);
         assert_eq!(wet.len(), 1);
         assert!((wet[0].edge_receiver[3] + 0.5).abs() < 0.001);
         state.submitted(true);
-        state.record(2.7, false, false, 4, &mut air, &mut wet);
+        sample(&mut state, 2.73, false, false, 4, &mut air, &mut wet);
         assert!(wet.is_empty());
     }
 
@@ -306,20 +302,60 @@ mod tests {
         let mut state = Transit::default();
         let mut air = vec![];
         let mut contacts = vec![];
-        state.record(0., true, true, 4, &mut air, &mut contacts);
+        sample(&mut state, 0., true, true, 4, &mut air, &mut contacts);
         state.submitted(true);
         air.push(launch(1., 0.4));
-        state.record(1., false, true, 4, &mut air, &mut contacts);
+        sample(&mut state, 1., false, true, 4, &mut air, &mut contacts);
         assert!(air.is_empty());
         state.submitted(true);
-        state.record(1.7, false, false, 4, &mut air, &mut contacts);
+        sample(&mut state, 1.7, false, false, 4, &mut air, &mut contacts);
         assert_eq!(air.len(), 1);
         assert!(share(&air[0], 0.2) > 0.99 && share(&air[0], 0.4) < 0.01);
         state.submitted(true);
-        state.record(2.1, false, false, 4, &mut air, &mut contacts);
+        sample(&mut state, 2.1, false, false, 4, &mut air, &mut contacts);
         assert!(share(&air[0], 0.55) > 0.99);
         state.submitted(true);
         assert!(!state.moving());
+    }
+
+    #[test]
+    fn a_short_direct_pulse_reaches_the_water_before_its_spray() {
+        let mut state = Transit::default();
+        let mut free = launch(0., 0.);
+        free.across_fraction[3] = 0.;
+        let mut contact = launch(0., 0.6);
+        contact.across_fraction[3] = super::super::film::POOL;
+        let mut air = Vec::new();
+        let mut wet = Vec::new();
+        sample(&mut state, 0., true, true, 6, &mut air, &mut wet);
+        state.submitted(true);
+        air.push(free);
+        wet.push(contact);
+        sample(&mut state, 1., false, true, 6, &mut air, &mut wet);
+        assert!(air.is_empty() && wet.is_empty());
+        state.submitted(true);
+        sample(&mut state, 1.25, false, true, 6, &mut air, &mut wet);
+        state.submitted(true);
+        assert!(wet.is_empty());
+        assert_eq!(air.len(), 1);
+        assert!(share(&air[0], 0.1) > 0.99 && share(&air[0], 0.3) < 0.001);
+        sample(&mut state, 1.59, false, false, 6, &mut air, &mut wet);
+        assert!(wet.is_empty());
+        state.submitted(true);
+        sample(&mut state, 1.67, false, false, 6, &mut air, &mut wet);
+        assert_eq!(wet.len(), 1);
+        assert!(wet[0].edge_receiver[0] == 0. && (wet[0].edge_receiver[1] - 0.07).abs() < 0.001);
+        state.submitted(true);
+        sample(&mut state, 2.1, false, false, 6, &mut air, &mut wet);
+        assert!(air.is_empty());
+        assert_eq!(wet.len(), 1);
+        assert!(
+            (wet[0].edge_receiver[0] - 0.25).abs() < 0.001
+                && (wet[0].edge_receiver[1] - 0.5).abs() < 0.001
+        );
+        state.submitted(true);
+        sample(&mut state, 3.3, false, false, 6, &mut air, &mut wet);
+        assert!(air.is_empty() && wet.is_empty());
     }
 
     #[test]
@@ -332,14 +368,22 @@ mod tests {
         for i in 0..500_u16 {
             air.clear();
             air.extend([immediate, launch(f32::from(i), 1.)]);
-            state.record(f64::from(i) / 120., false, true, 9, &mut air, &mut contacts);
+            sample(
+                &mut state,
+                f64::from(i) / 120.,
+                false,
+                true,
+                9,
+                &mut air,
+                &mut contacts,
+            );
             state.submitted(true);
-            assert!(air.len() <= 9 && state.accepted.count <= 8);
-            assert_eq!(air.iter().filter(|v| !carried(v)).count(), 1);
+            assert!(air.len() <= 9);
+            assert!(air.iter().any(|v| v.world_time[3] == 0.));
         }
         assert!(state.moving());
         air.clear();
-        state.record(0., true, true, 9, &mut air, &mut contacts);
+        sample(&mut state, 0., true, true, 9, &mut air, &mut contacts);
         state.submitted(true);
         assert!(air.is_empty() && !state.moving());
     }

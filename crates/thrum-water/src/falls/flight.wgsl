@@ -46,11 +46,10 @@ fn release_growth(code: f32, flux: f32, speed: f32) -> f32 {
     @location(4) end: vec4f,
 ) -> SheetVertex {
     if support.w < 0.0 {
-        var wet: SheetVertex;
-        if support.w < -1.5 { wet = pool_vertex(ix,source,initial,flow,support.xyz); }
-        else { wet = film_vertex(ix,source,initial,flow,support.xyz); }
-        if wet.across_fraction.y < -2.5 { wet.on_rock = 1.0 + end.w; }
-        else { wet.discharge.z *= 1.0 + end.w; }
+        if support.w < -1.5 { return pool_vertex(ix,source,initial,flow,support.xyz,end.xy); }
+        if ix >= 6u { return rock_spray(ix - 6u,source,initial,flow,support.xyz,end.xy); }
+        var wet = film_vertex(ix,source,initial,flow,support.xyz);
+        wet.on_rock = 1.0 + end.w;
         return wet;
     }
     let flux = vec4f(flow.xy, abs(flow.z), flow.w);
@@ -82,7 +81,7 @@ fn release_growth(code: f32, flux: f32, speed: f32) -> f32 {
     let kick = vec2f(noise_hash(id), noise_hash(id + 16.8));
     let spin = vec2f(noise_hash(id + 53.8), noise_hash(id + 5.7));
     let chord = end.xyz - source.xyz;
-    let first = support.w == 0.0;
+    let first = source.w == 0.0;
     // A stored path may have slid down the surveyed face. Its travel
     // time can be longer than a free fall from the same height. Bound
     // the curvature so that no parcel is launched above the ledge.

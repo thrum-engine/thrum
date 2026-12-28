@@ -6,6 +6,7 @@ use thrum_water_model::{
 };
 
 mod plunge;
+mod release;
 mod rocks;
 mod runoff;
 mod sheet;

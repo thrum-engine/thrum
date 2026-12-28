@@ -1744,14 +1744,18 @@ impl SceneContribution for Water {
             && self
                 .previous
                 .is_some_and(|p| frame.time.tick.saturating_sub(p.endpoint.tick) > 8);
+        // A camera cut resets motion vectors. Water already in flight
+        // belongs to the world clock and continues across that cut.
+        let restart = self.previous.is_none_or(|p| {
+            frame.time.epoch != p.endpoint.epoch
+                || frame.time.timeline != p.endpoint.timeline
+                || frame.time.tick_duration != p.endpoint.tick_duration
+                || frame.time.tick < p.endpoint.tick
+        });
         self.invalid = frame.history_reset
             || gale_hitch
-            || self.previous.is_none_or(|p| {
-                frame.time.epoch != p.endpoint.epoch
-                    || frame.time.timeline != p.endpoint.timeline
-                    || frame.time.tick < p.endpoint.tick
-                    || now < p.seconds
-            });
+            || restart
+            || now < self.previous.map_or(now, |p| p.seconds);
         let cache_levels = self.cache_quality.knobs()[0].value;
         let cache_changed = self.submitted_cache_levels != cache_levels;
         let mesh_density = self.cache_quality.knobs()[3].value;
@@ -1888,7 +1892,7 @@ impl SceneContribution for Water {
                     ),
                     solar_radius,
                 ),
-                self.invalid || frame.time.capture,
+                (restart, self.invalid || frame.time.capture),
             );
         }
         if !frame.time.capture
@@ -1896,13 +1900,14 @@ impl SceneContribution for Water {
             && plunges.record(
                 config,
                 &map,
-                frame.time.tick_duration,
+                frame.time,
+                restart,
                 p.interaction.is_some(),
                 paths.filter(|_| config.same_paths(displayed_map, &map)),
             )
             && let Some(foam) = &p.foam
         {
-            foam.write_plunges(&p.queue, &plunges.births);
+            foam.write_plunges(&p.queue, frame.time, plunges);
         }
         if let Some(interaction) = &mut p.interaction {
             interaction.record(&p.queue, encoder, frame, &map, p.plunges.as_ref());
@@ -2648,6 +2653,9 @@ impl SceneContribution for Water {
             }
             if let Some(sheet) = &mut p.sheet {
                 sheet.submitted(history_advanced);
+            }
+            if let Some(plunges) = &mut p.plunges {
+                plunges.submitted(history_advanced);
             }
             if let Some(glass) = &mut p.glass {
                 glass.submitted(history_advanced);

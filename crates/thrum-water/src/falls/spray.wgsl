@@ -30,7 +30,7 @@ fn spray_clock(interval: f32, phase: f32) -> vec2f {
 
 // The contact stores the tangential velocity left on the rock and
 // the lost normal speed. Each burst leaves in that local frame.
-fn rock_spray(ix: u32, source: vec4f, film: vec4f, flow: vec4f, normal: vec3f) -> SheetVertex {
+fn rock_spray(ix: u32, source: vec4f, film: vec4f, flow: vec4f, normal: vec3f, ages: vec2f) -> SheetVertex {
     var gone: SheetVertex;
     gone.clip = vec4f(0.0,0.0,-1.0,1.0);
     let speed = flow.w;
@@ -44,6 +44,7 @@ fn rock_spray(ix: u32, source: vec4f, film: vec4f, flow: vec4f, normal: vec3f) -
     let interval = select(mix(0.41,0.82,size),mix(0.88,1.34,size),mist);
     let clock = spray_clock(interval,noise_hash(seed + 3.0));
     let t = clock.x;
+    if t < ages.x || t >= ages.y { return gone; }
     let grain = noise_hash(seed + vec2f(17.0,clock.y));
     let kick = noise_hash(seed + vec2f(clock.y,32.0));
     let wave = fall_packet(film.w,sheet_age(fall_frame.clock.x - source.w - t));
@@ -80,7 +81,7 @@ fn pool_shift(height: f32, incoming: vec3f, flight: f32) -> vec3f {
 // A strip carries downwards momentum rho q v per metre of lip.
 // Equate that to rho g h^2 for the scale of the returning boil.
 // A few sites carry a lobe of many drops, the rest its satellite drops.
-fn pool_vertex(ix: u32, origin: vec4f, incident: vec4f, site: vec4f, span: vec3f) -> SheetVertex {
+fn pool_vertex(ix: u32, origin: vec4f, incident: vec4f, site: vec4f, span: vec3f, ages: vec2f) -> SheetVertex {
     var gone: SheetVertex;
     gone.clip = vec4f(0.0,0.0,-1.0,1.0);
     let primary = ix < 6u;
@@ -98,6 +99,7 @@ fn pool_vertex(ix: u32, origin: vec4f, incident: vec4f, site: vec4f, span: vec3f
     let interval = select(mix(0.62,0.91,offset),mix(0.94,1.24,offset),mist);
     let clock = spray_clock(interval,noise_hash(seed) - sibling * 0.024);
     let t = clock.x;
+    if t < ages.x || t >= ages.y { return gone; }
     let cycle = clock.y;
     let id = seed + vec2f(cycle * 0.71,cycle * 1.21);
     let spray = id + sibling * 34.18;

@@ -37,7 +37,7 @@ const FINE_TICKS: u64 = 2;
 const GRAVITY: f32 = 9.81;
 /// Density of the fluid carrying interaction waves, in kilograms per cubic metre.
 pub const DENSITY: f32 = 1025.0;
-const MAX_TICKS: u64 = 8;
+pub(super) const MAX_TICKS: u64 = 8;
 
 /// Registered budget for interaction wave sources and regional solves.
 #[derive(Clone, Copy, Debug)]

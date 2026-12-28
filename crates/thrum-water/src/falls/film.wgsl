@@ -2,7 +2,6 @@
 // underlying point comes from actual scene depth, even on a convex edge.
 // No straight chord between two contacts is visible through the air.
 fn film_vertex(ix: u32, source: vec4f, initial: vec4f, flow: vec4f, normal: vec3f) -> SheetVertex {
-    if ix >= 6u { return rock_spray(ix - 6u,source,initial,flow,normal); }
     let v = normalize(view.camera_xyz_time.xyz - source.xyz);
     let helper = select(vec3f(0.0,1.0,0.0), vec3f(1.0,0.0,0.0), abs(v.y)>0.98);
     let x = normalize(cross(v, helper));

@@ -616,8 +616,19 @@ impl Foam {
         )
     }
 
-    pub(crate) fn write_plunges(&self, queue: &wgpu::Queue, rows: &[crate::falls::Source]) {
+    pub(crate) fn write_plunges(
+        &self,
+        queue: &wgpu::Queue,
+        time: EffectTime,
+        plunges: &mut crate::falls::Plunges,
+    ) {
         if let Some(buffer) = &self.plunge_births {
+            // The interval must agree with the transport step, including
+            // skipped draw frames, reduced quality and dropped ticks.
+            let ticks = self.committed.map_or(0, |f| {
+                time.tick.saturating_sub(f.endpoints[1].tick).min(MAX_TICKS)
+            });
+            let rows = plunges.receive(time.tick, ticks as f64 * time.tick_duration.as_secs_f64());
             let count = u32::try_from(rows.len()).expect("prepared plunge count");
             queue.write_buffer(buffer, 0, bytemuck::bytes_of(&[count, 0, 0, 0]));
             if !rows.is_empty() {

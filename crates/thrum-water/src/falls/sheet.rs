@@ -15,6 +15,7 @@ use thrum_water_model::{Map, PathPoint};
 
 mod contact;
 mod film;
+mod front;
 mod pool;
 mod transit;
 pub(super) use contact::{Bends, route};
@@ -70,14 +71,10 @@ pub(crate) struct Sheet {
     clock: wgpu::Buffer,
     group: wgpu::BindGroup,
     pipelines: [thrum_render::runtime::RenderPipeline; 3],
-    flights: Vec<Vertex>,
     hops: u32,
     transit: transit::Transit,
-    film: Vec<Vertex>,
     strikes: u32,
     stone: u32,
-    vertices: Vec<Vertex>,
-    reflectors: Vec<BodyBounds>,
     key: Option<([u64; 2], u32)>,
     levels: Vec<u64>,
     next_levels: Vec<u64>,
@@ -311,14 +308,10 @@ impl Sheet {
             clock,
             group,
             pipelines,
-            vertices: Vec::new(),
-            flights: Vec::new(),
             hops: 0,
             transit: transit::Transit::default(),
-            film: Vec::new(),
             strikes: 0,
             stone: 0,
-            reflectors: Vec::new(),
             key: None,
             levels: Vec::new(),
             next_levels: Vec::new(),
@@ -336,9 +329,10 @@ impl Sheet {
         map: &Map,
         (now, previous): (f64, f64),
         (wind, solar_radius): ([f32; 2], f32),
-        reset: bool,
+        (restart, reset): (bool, bool),
     ) -> Option<Vec<Vec<Segment>>> {
         let mut rebuilt = None;
+        let mut survey = None;
         let spacing = falls.quality.knobs()[0].value;
         let key = (map.query_revision(), spacing);
         self.next_levels.clear();
@@ -346,75 +340,57 @@ impl Sheet {
         if self.key != Some(key)
             || self.levels != self.next_levels
             || self.transit.unsubmitted()
-            || (reset && self.transit.moving())
+            || (restart && self.transit.moving())
         {
             std::mem::swap(&mut self.levels, &mut self.next_levels);
-            self.vertices.clear();
-            self.flights.clear();
-            self.film.clear();
-            self.reflectors.clear();
             let paths = rebuilt.insert(Vec::new());
+            let survey = survey.insert(transit::Survey::default());
             for segments in active(falls, map) {
-                let first = self.vertices.len();
                 mesh(
-                    &mut self.vertices,
-                    &mut self.flights,
-                    &mut self.film,
+                    survey,
+                    paths.len(),
                     &segments,
                     f64::from(spacing) * 0.001,
                     falls.profile.sheet,
                     falls.rocks.as_deref(),
                 );
-                let points = self.vertices[first..]
-                    .iter()
-                    .map(|vertex| Vec3::from_slice(&vertex.world_time));
-                let (low, high) = points.fold(
-                    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-                    |(low, high), point| (low.min(point), high.max(point)),
-                );
-                let drift = Vec3::new(0.22, 0.42, 0.22);
-                self.reflectors.extend(BodyBounds::fall(
-                    (low - drift).to_array(),
-                    (high + drift).to_array(),
-                ));
                 paths.push(segments);
             }
         }
         if rebuilt.is_some() || self.transit.moving() {
-            if falls.rocks.is_some() {
-                let capacity = usize::try_from(self.mesh.size() / size_of::<Vertex>() as u64)
-                    .expect("bounded fall buffer");
-                self.transit.record(
-                    now,
-                    reset,
-                    rebuilt.is_some(),
-                    capacity - self.vertices.len(),
-                    &mut self.flights,
-                    &mut self.film,
-                );
-            }
-            (self.strikes, self.stone) = film::partition(&mut self.film);
+            let capacity = usize::try_from(self.mesh.size() / size_of::<Vertex>() as u64)
+                .expect("bounded fall buffer");
+            self.transit.record(now, restart, survey, capacity);
+            (self.strikes, self.stone) = film::partition(&mut self.transit.film);
             // Short hops between rock contacts fill a much smaller volume.
             // At PARCELS releases per second the first quarter of
             // the slots can cover any flight under a quarter second.
             let hop = |v: &Vertex| v.discharge[1] < 0.175;
-            self.flights.sort_by_key(|v| !hop(v));
-            self.hops = u32::try_from(self.flights.partition_point(hop)).expect("bounded flights");
-            if !self.vertices.is_empty() || !self.flights.is_empty() || !self.film.is_empty() {
-                let mesh = bytemuck::cast_slice(&self.vertices);
-                if rebuilt.is_some() && !mesh.is_empty() {
+            self.transit.flights.sort_by_key(|v| !hop(v));
+            self.hops =
+                u32::try_from(self.transit.flights.partition_point(hop)).expect("bounded flights");
+            if !self.transit.vertices.is_empty()
+                || !self.transit.flights.is_empty()
+                || !self.transit.film.is_empty()
+            {
+                let mesh = bytemuck::cast_slice(&self.transit.vertices);
+                if !mesh.is_empty() {
                     queue.write_buffer(&self.mesh, 0, mesh);
                 }
-                if !self.flights.is_empty() {
+                if !self.transit.flights.is_empty() {
                     queue.write_buffer(
                         &self.mesh,
                         mesh.len() as u64,
-                        bytemuck::cast_slice(&self.flights),
+                        bytemuck::cast_slice(&self.transit.flights),
                     );
                 }
-                if !self.film.is_empty() {
-                    let offset = mesh.len() + self.flights.len() * size_of::<Vertex>();
-                    queue.write_buffer(&self.mesh, offset as u64, bytemuck::cast_slice(&self.film));
+                if !self.transit.film.is_empty() {
+                    let offset = mesh.len() + self.transit.flights.len() * size_of::<Vertex>();
+                    queue.write_buffer(
+                        &self.mesh,
+                        offset as u64,
+                        bytemuck::cast_slice(&self.transit.film),
+                    );
                 }
             }
             self.key = Some(key);
@@ -448,7 +424,7 @@ impl Sheet {
     }
 
     pub(crate) fn reflectors(&self) -> &[BodyBounds] {
-        &self.reflectors
+        &self.transit.reflectors
     }
 
     pub(crate) fn draw(
@@ -458,12 +434,13 @@ impl Sheet {
         environment: &EnvironmentProducts,
         translucent: bool,
     ) {
-        if self.vertices.is_empty()
-            && (!translucent || (self.flights.is_empty() && self.stone == 0))
+        if self.transit.vertices.is_empty()
+            && (!translucent || (self.transit.flights.is_empty() && self.stone == 0))
         {
             return;
         }
-        let count = u32::try_from(self.vertices.len()).expect("prepared waterfall vertex count");
+        let count =
+            u32::try_from(self.transit.vertices.len()).expect("prepared waterfall vertex count");
         pass.set_bind_group(
             2,
             environment
@@ -476,7 +453,8 @@ impl Sheet {
         pass.set_pipeline(&self.pipelines[usize::from(translucent)]);
         pass.draw(0..count, 0..1);
         if translucent && self.stone > 0 {
-            let first = (u64::from(count) + self.flights.len() as u64) * size_of::<Vertex>() as u64;
+            let first =
+                (u64::from(count) + self.transit.flights.len() as u64) * size_of::<Vertex>() as u64;
             pass.set_vertex_buffer(0, self.mesh.slice(first..));
             pass.set_pipeline(&self.pipelines[2]);
             if self.strikes > 0 {
@@ -486,11 +464,11 @@ impl Sheet {
                 pass.draw(0..6, self.strikes..self.stone);
             }
         }
-        if translucent && !self.flights.is_empty() {
+        if translucent && !self.transit.flights.is_empty() {
             let first = u64::from(count) * size_of::<Vertex>() as u64;
             pass.set_vertex_buffer(0, self.mesh.slice(first..));
             pass.set_pipeline(&self.pipelines[2]);
-            let legs = u32::try_from(self.flights.len()).expect("bounded detached flow");
+            let legs = u32::try_from(self.transit.flights.len()).expect("bounded detached flow");
             let first = 6 * PARCELS;
             pass.draw(first..first + 6 * 4 * FAN_ROWS, 0..legs);
             if self.hops > 0 {
@@ -510,11 +488,12 @@ impl Sheet {
         frame: &ContributionFrame,
         environment: &EnvironmentProducts,
     ) {
-        let contacts = u32::try_from(self.film.len()).expect("bounded film contacts");
+        let contacts = u32::try_from(self.transit.film.len()).expect("bounded film contacts");
         if self.stone == contacts {
             return;
         }
-        let first = (self.vertices.len() + self.flights.len()) * size_of::<Vertex>();
+        let first =
+            (self.transit.vertices.len() + self.transit.flights.len()) * size_of::<Vertex>();
         pass.set_pipeline(&self.pipelines[2]);
         pass.set_bind_group(
             2,
@@ -695,9 +674,8 @@ fn strip(
     reason = "row counts are clamped to the prepared vertex capacity and output uses shader metres"
 )]
 fn mesh(
-    vertices: &mut Vec<Vertex>,
-    flights: &mut Vec<Vertex>,
-    film: &mut Vec<Vertex>,
+    survey: &mut transit::Survey,
+    group: usize,
     segments: &[Segment],
     spacing: f64,
     sheet: thrum_water_model::SheetProfile,
@@ -724,7 +702,8 @@ fn mesh(
         };
         // Keep every segment connected as it thins, even when its
         // neighbour is already a trickle. Only local coverage changes.
-        let mut top = section(-1.0);
+        let mut stations_in_flight = Vec::with_capacity(rows + 4);
+        stations_in_flight.push(section(-1.0));
         for fraction in stations() {
             let mut bottom = section(fraction);
             if fraction > 0.0
@@ -735,11 +714,16 @@ fn mesh(
                     vertex.shelter(rocks);
                 }
             }
-            stitch(vertices, &top, &bottom);
-            top = bottom;
+            stations_in_flight.push(bottom);
         }
+        let top = *stations_in_flight.last().expect("at least the lip");
+        survey.curtains.push(front::Curtain {
+            id: segment.data.id,
+            group,
+            rows: stations_in_flight,
+        });
         if segment.plunge.is_some() {
-            pool::record(film, top, segment);
+            pool::record(&mut survey.contacts, top, segment);
         }
         let lip = curtain(strip(segments, index, sheet, 0.0));
         let width = (lip[1].velocity_along[3] - lip[0].velocity_along[3]).abs();
@@ -767,12 +751,12 @@ fn mesh(
                 };
                 let mut free = detached(vertex, width, &flight, rocks);
                 free.across_fraction[3] = 0.0;
-                flights.push(free);
+                survey.flights.push(free);
             }
             if let Some(runoff) = path {
-                film::record(film, vertex, width, runoff);
+                film::record(&mut survey.contacts, vertex, width, runoff);
                 for flight in &runoff.flights {
-                    flights.push(detached(vertex, width, flight, rocks));
+                    survey.flights.push(detached(vertex, width, flight, rocks));
                 }
             }
         }
