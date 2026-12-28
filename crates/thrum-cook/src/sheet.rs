@@ -49,11 +49,7 @@ pub(crate) fn is_description(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == "sheet.json") || is_sdk_description(path)
 }
 
-pub(crate) fn is_sdk_description(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(".sheet.ron"))
-}
+pub(crate) use thrum_schema::sheet::is_sheet as is_sdk_description;
 
 pub(crate) fn is_png(path: &Path) -> bool {
     path.extension()

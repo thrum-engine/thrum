@@ -53,7 +53,7 @@ pub(super) struct Assets {
 
 /// One catalog record, told apart by its key: a serde untagged enum would lose a sheet's numbered cells.
 enum Record {
-    Sheet(SheetDescription),
+    Sheet(SheetRecord),
     Sound {
         sound: String,
     },
@@ -170,11 +170,7 @@ struct ShaderRecord {
     wgsl: String,
 }
 
-#[derive(Deserialize)]
-struct EffectRecord {
-    effect: String,
-    spec: crate::frame::particle::EffectSpec,
-}
+use thrum_schema::{effect::EffectRecord, sheet::SheetRecord};
 
 #[derive(Deserialize)]
 struct SoundRecord {
@@ -265,35 +261,6 @@ impl Clip {
 pub(super) struct Tile {
     pub(super) fill: Frame,
     pub(super) top: Option<Frame>,
-}
-
-#[derive(Deserialize)]
-struct SheetDescription {
-    #[cfg(all(
-        feature = "dev",
-        feature = "ui",
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    metrics: Option<FrameMetrics>,
-    sheet: String,
-    #[serde(default)]
-    product: Option<String>,
-    frames: Vec<String>,
-    clips: BTreeMap<String, ClipDescription>,
-    tiles: BTreeMap<String, TileDescription>,
-    cells: BTreeMap<u32, String>,
-}
-
-#[derive(Deserialize)]
-struct ClipDescription {
-    frames: Vec<String>,
-    fps: f32,
-}
-
-#[derive(Deserialize)]
-struct TileDescription {
-    fill: u32,
-    top: Option<u32>,
 }
 
 impl Assets {

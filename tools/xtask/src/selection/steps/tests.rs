@@ -251,6 +251,7 @@ fn a_guard_follows_only_the_features_it_builds_with() {
         "crates/thrum-game/src/lib.rs",
         "crates/thrum-asset/src/lib.rs",
         "crates/thrum-animation/src/lib.rs",
+        "crates/thrum-schema/src/lib.rs",
         "crates/thrum-shader-check/src/lib.rs",
         "crates/thrum-core/src/lib.rs",
         "crates/thrum-sim2d/src/lib.rs",

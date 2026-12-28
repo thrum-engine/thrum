@@ -3,7 +3,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use thrum_schema::{
+    Diagnostic, at, distance,
+    sheet::{self, Kind, Sheet, SheetRecord, load},
+};
 
 use super::{
     Description, Frame, PreparedSheet, Sampling, default_page_size, frame_rect, invalid, pages,
@@ -13,153 +16,13 @@ use crate::{CookError, fs};
 mod effect;
 pub(crate) mod model;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-pub(crate) enum Kind {
-    #[default]
-    #[serde(alias = "pixel")]
-    Pixel,
-    #[serde(alias = "smooth")]
-    Smooth,
-}
-
-impl Kind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pixel => "pixel",
-            Self::Smooth => "smooth",
+impl From<Kind> for Sampling {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Pixel => Self::Pixel,
+            Kind::Smooth => Self::Smooth,
         }
     }
-
-    pub(super) const fn sampling(self) -> Sampling {
-        match self {
-            Self::Pixel => Sampling::Pixel,
-            Self::Smooth => Sampling::Smooth,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default, Deserialize)]
-enum Origin {
-    #[default]
-    Center,
-    BottomCenter,
-    TopLeft,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename = "Clip", deny_unknown_fields)]
-struct Clip {
-    frames: Vec<String>,
-    fps: f32,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename = "Tile", deny_unknown_fields)]
-struct Tile {
-    fill: u32,
-    #[serde(default, deserialize_with = "read_top")]
-    top: Option<u32>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename = "Sheet", deny_unknown_fields)]
-struct Sheet {
-    grid: (u32, u32),
-    #[serde(default, deserialize_with = "read_unit")]
-    unit: Option<f32>,
-    #[serde(default)]
-    kind: Kind,
-    #[serde(default)]
-    origin: Origin,
-    #[serde(default)]
-    frames: Vec<String>,
-    #[serde(default)]
-    clips: BTreeMap<String, Clip>,
-    #[serde(default)]
-    tiles: BTreeMap<String, Tile>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename = "Sheet")]
-struct SheetSpans<'a> {
-    #[serde(borrow)]
-    clips: BTreeMap<String, ClipSpans<'a>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename = "Clip")]
-struct ClipSpans<'a> {
-    #[serde(borrow)]
-    frames: Vec<&'a ron::value::RawValue>,
-}
-
-fn read_unit<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<f32>, D::Error> {
-    f32::deserialize(decoder).map(Some)
-}
-
-fn read_top<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u32>, D::Error> {
-    u32::deserialize(decoder).map(Some)
-}
-
-impl Sheet {
-    fn metrics(&self) -> ([f32; 2], [f32; 2], f32) {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "PNG dimensions fit texture coordinates"
-        )]
-        let [width, height] = [self.grid.0, self.grid.1].map(|value| value as f32);
-        let pivot = match self.origin {
-            Origin::Center => [width / 2.0, height / 2.0],
-            Origin::BottomCenter => [width / 2.0, height],
-            Origin::TopLeft => [0.0, 0.0],
-        };
-        ([width, height], pivot, self.unit.unwrap_or(width))
-    }
-
-    fn image_name(description: &Path) -> Option<String> {
-        Some(format!(
-            "{}.png",
-            description
-                .file_name()?
-                .to_str()?
-                .strip_suffix(".sheet.ron")?
-        ))
-    }
-
-    fn frame_names(&self) -> BTreeMap<u32, String> {
-        let mut names: BTreeMap<_, _> = self
-            .frames
-            .iter()
-            .enumerate()
-            .map(|(index, name)| {
-                (
-                    u32::try_from(index).expect("finite sheet frame list"),
-                    name.clone(),
-                )
-            })
-            .collect();
-        for tile in self.tiles.values() {
-            for index in [Some(tile.fill), tile.top].into_iter().flatten() {
-                names
-                    .entry(index)
-                    .or_insert_with(|| format!("tile.{index}"));
-            }
-        }
-        names
-    }
-}
-
-#[derive(Serialize)]
-struct Record {
-    metrics: ([f32; 2], [f32; 2], f32),
-    sheet: String,
-    product: String,
-    kind: &'static str,
-    unit: f32,
-    frames: Vec<String>,
-    clips: BTreeMap<String, Clip>,
-    tiles: BTreeMap<String, Tile>,
-    cells: BTreeMap<u32, String>,
 }
 
 /// One validated SDK sheet ready to be grouped and planned by the cooker.
@@ -234,7 +97,7 @@ pub(crate) fn plan_groups<'a>(sheets: &'a [ParsedSheet], byte_limit: u64) -> Vec
             let member_sizes = member.frame_sizes();
             let candidate_overflows = !current.is_empty()
                 && pages::measure_mip0_bytes(
-                    kind.sampling(),
+                    kind.into(),
                     page_size,
                     current_sizes.iter().chain(&member_sizes).copied(),
                 )
@@ -262,156 +125,6 @@ pub(crate) fn plan_groups<'a>(sheets: &'a [ParsedSheet], byte_limit: u64) -> Vec
 
 fn group_product_name(kind: Kind, unit_bits: u32, part: u32) -> String {
     format!("__sdk_sheets/{}_{unit_bits:08x}_{part}", kind.as_str())
-}
-
-#[derive(Debug, Serialize)]
-struct Diagnostic {
-    code: &'static str,
-    file: String,
-    line: usize,
-    column: usize,
-    message: String,
-    suggested_fix: Option<String>,
-}
-
-impl std::fmt::Display for Diagnostic {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            out,
-            "{}:{}:{}: {}: {}",
-            self.file, self.line, self.column, self.code, self.message
-        )?;
-        if let Some(fix) = &self.suggested_fix {
-            write!(out, ". Use {fix:?}.")?;
-        }
-        Ok(())
-    }
-}
-
-fn load(path: &Path, text: &str) -> Result<Sheet, Diagnostic> {
-    let sheet: Sheet =
-        ron::from_str(text).map_err(|error: ron::error::SpannedError| Diagnostic {
-            code: "T0610",
-            file: path.display().to_string(),
-            line: error.span.start.line,
-            column: error.span.start.col,
-            message: error.code.to_string(),
-            suggested_fix: None,
-        })?;
-    let mut names = BTreeSet::new();
-    for frame in sheet.frame_names().into_values() {
-        if frame.is_empty() || !names.insert(frame) {
-            return Err(at(
-                path,
-                text,
-                "",
-                "sheet frame names must be nonempty and unique".into(),
-                None,
-            ));
-        }
-    }
-    if sheet.grid.0 == 0
-        || sheet.grid.1 == 0
-        || sheet
-            .unit
-            .is_some_and(|unit| !unit.is_finite() || unit <= 0.0)
-    {
-        return Err(at(
-            path,
-            text,
-            "grid",
-            "grid and unit must be positive".into(),
-            None,
-        ));
-    }
-    for (name, clip) in &sheet.clips {
-        if clip.frames.is_empty() || !clip.fps.is_finite() || clip.fps <= 0.0 {
-            return Err(at(
-                path,
-                text,
-                name,
-                format!("clip {name:?} needs frames and a positive frame rate"),
-                None,
-            ));
-        }
-        for (index, frame) in clip.frames.iter().enumerate() {
-            if !names.contains(frame) {
-                let fix = names
-                    .iter()
-                    .min_by_key(|name| distance(frame, name))
-                    .cloned();
-                return Err(at_offset(
-                    path,
-                    text,
-                    clip_frame_offset(text, name, index).unwrap_or(0),
-                    format!("clip {name:?} names missing frame {frame:?}"),
-                    fix,
-                ));
-            }
-        }
-    }
-    Ok(sheet)
-}
-
-fn at(
-    path: &Path,
-    text: &str,
-    token: &str,
-    message: String,
-    suggested_fix: Option<String>,
-) -> Diagnostic {
-    let needle = format!("\"{token}\"");
-    at_offset(
-        path,
-        text,
-        text.find(&needle).unwrap_or(0),
-        message,
-        suggested_fix,
-    )
-}
-
-fn clip_frame_offset(text: &str, clip: &str, index: usize) -> Option<usize> {
-    // On the error path, keep the parser's exact borrowed spelling of the
-    // entry. The decoded name may also occur in a comment, key or other list.
-    let spans: SheetSpans<'_> = ron::from_str(text).ok()?;
-    let entry = spans.clips.get(clip)?.frames.get(index)?.trim().get_ron();
-    entry.as_ptr().addr().checked_sub(text.as_ptr().addr())
-}
-
-fn at_offset(
-    path: &Path,
-    text: &str,
-    offset: usize,
-    message: String,
-    suggested_fix: Option<String>,
-) -> Diagnostic {
-    let prefix = &text[..offset];
-    Diagnostic {
-        code: "T0611",
-        file: path.display().to_string(),
-        line: prefix.lines().count() + usize::from(prefix.is_empty() || prefix.ends_with('\n')),
-        column: prefix
-            .rsplit('\n')
-            .next()
-            .map_or(1, |line| line.chars().count() + 1),
-        message,
-        suggested_fix,
-    }
-}
-
-fn distance(from: &str, to: &str) -> usize {
-    let target: Vec<_> = to.chars().collect();
-    let mut row: Vec<_> = (0..=target.len()).collect();
-    for (i, from) in from.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, &to) in target.iter().enumerate() {
-            let old = row[j + 1];
-            row[j + 1] = (diagonal + usize::from(from != to)).min(old.min(row[j]) + 1);
-            diagonal = old;
-        }
-    }
-    row[target.len()]
 }
 
 pub(super) fn prepare<'a>(
@@ -446,7 +159,7 @@ pub(super) fn prepare<'a>(
     let names = sheet.frame_names();
     let (_, pivot, density) = sheet.metrics();
     let description = Description {
-        kind: sheet.kind.sampling(),
+        kind: sheet.kind.into(),
         density,
         page_size: default_page_size(),
         grids: BTreeMap::new(),
@@ -542,7 +255,7 @@ pub(crate) fn prepare_group(
             }
         } else {
             kind = Some(sheet.kind);
-            description.kind = sheet.kind.sampling();
+            description.kind = sheet.kind.into();
         }
         if let Some(expected) = density {
             if expected != unit.to_bits() {
@@ -660,9 +373,8 @@ pub(crate) fn catalog_with_limit(
                     Err(error) => return Ok((serde_json::to_string(&error)?, false)),
                 };
                 let folder = path.parent().expect("asset folder").strip_prefix(root)?;
-                let sheet_name = folder
-                    .to_string_lossy()
-                    .replace(std::path::MAIN_SEPARATOR, "/");
+                let sheet_name =
+                    sheet::logical_name(root, &path).ok_or("sheet outside asset root")?;
                 let rel_ron = path.strip_prefix(root)?.to_path_buf();
                 let image_name = Sheet::image_name(&path).expect("SDK description extension");
                 let rel_png = folder.join(image_name);
@@ -684,39 +396,21 @@ pub(crate) fn catalog_with_limit(
             product_by_sheet.insert(member.name.clone(), group.product.clone());
         }
     }
-    let mut records: Vec<Record> = parsed_sheets
+    let mut records: Vec<SheetRecord> = parsed_sheets
         .into_iter()
         .map(|entry| {
-            let metrics = entry.sheet.metrics();
-            let cells = entry.sheet.frame_names();
             let product = product_by_sheet
                 .remove(&entry.name)
                 .unwrap_or_else(|| entry.name.clone());
-            Record {
-                metrics,
-                kind: entry.sheet.kind.as_str(),
-                unit: metrics.2,
-                sheet: entry.name,
-                product,
-                cells,
-                frames: entry.sheet.frames,
-                clips: entry.sheet.clips,
-                tiles: entry.sheet.tiles,
-            }
+            entry.sheet.catalog(entry.name, product)
         })
         .collect();
     records.sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
-    let mut known_frames = BTreeSet::new();
-    let mut known_clips = BTreeSet::new();
+    let mut names = thrum_schema::effect::Names::default();
     for record in &records {
-        for frame in &record.frames {
-            known_frames.insert(format!("{}/{frame}", record.sheet));
-        }
-        for clip in record.clips.keys() {
-            known_clips.insert(format!("{}/{clip}", record.sheet));
-        }
+        names.add_sheet(&record.sheet, &record.frames, record.clips.keys());
     }
-    let effect_records = match effect::records(root, effects, &known_frames, &known_clips)? {
+    let effect_records = match effect::records(root, effects, &names)? {
         Ok(effects) => effects,
         Err(error) => return Ok((serde_json::to_string(&error)?, false)),
     };

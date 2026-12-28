@@ -247,7 +247,12 @@ fn saved(text: &str) -> crate::Result<BTreeMap<u128, crate::frame::particle::Eff
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("thrum-saved-effect-{}-{next}", std::process::id());
     let folder = std::env::temp_dir().join(name);
-    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::create_dir_all(folder.join("marks")).expect("a folder");
+    std::fs::write(
+        folder.join("marks/marks.sheet.ron"),
+        r#"Sheet(grid: (32, 128), frames: ["tall"])"#,
+    )
+    .expect("the frame used by the effect");
     std::fs::write(folder.join("dust.effect.ron"), text).expect("a file");
     let read = crate::frame::particle::load_effects_from_dir(&folder);
     std::fs::remove_dir_all(&folder).expect("the folder goes");

@@ -36,6 +36,7 @@ packed = ["dep:miniz_oxide"]
 play = ["thrum-link?/picture", "dep:thrum-app", "thrum-app/gamepad", "dep:thrum-asset-gpu", "dep:thrum-land-gpu", "dep:thrum-nav-overlay", "dep:thrum-render", "dep:bytemuck", "dep:wgpu", "dep:pollster", "dep:image", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:web-time"]
 
 [dependencies]
+thrum-schema = { version = "=0.1.0", path = "../thrum-schema" }
 thrum-shader-check = { version = "=0.1.0", path = "../thrum-shader-check" }
 thrum-animation = { version = "=0.1.0", path = "../thrum-animation" }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset", features = ["audio-products"] }

@@ -691,7 +691,8 @@ impl Game {
         let assets = self
             .description
             .rules_module
-            .and_then(|module| assets::Assets::load(module).ok())
+            .map(assets::Assets::load)
+            .transpose()?
             .unwrap_or_default();
         #[cfg_attr(
             target_arch = "wasm32",
@@ -703,11 +704,7 @@ impl Game {
             && let Ok(root) = std::env::current_dir()
         {
             let assets_dir = root.join("assets");
-            if assets_dir.is_dir()
-                && let Ok(loaded) = crate::frame::particle::load_effects_from_dir(&assets_dir)
-            {
-                effects = loaded;
-            }
+            effects = crate::frame::particle::load_effects_from_dir(&assets_dir)?;
         }
         // The SDK registers the mix for every game with sound, and particle amount for games with effects.
         let mut local_settings = local_settings;

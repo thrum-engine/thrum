@@ -238,3 +238,122 @@ fn a_3d_effect_file_has_fields_of_its_own() {
         );
     }
 }
+
+impl Scratch {
+    fn headless(&self) -> Result<(), thrum::Error> {
+        thrum::Game::new("source sheets")
+            .scene(|_: &mut thrum::Scene| {})
+            .test_setup()
+            .__effects_dir(self.0.join("assets"))
+            .start()
+            .map(drop)
+    }
+
+    fn same_refusal(&self, source: &str, field: &str) {
+        let (raw, accepted) =
+            thrum_cook::sdk_catalog(&self.0.join("assets")).expect("read the scratch catalog");
+        assert!(!accepted, "cook accepted {source}");
+        let issue: serde_json::Value = serde_json::from_str(&raw).expect("a JSON diagnostic");
+        let message = issue["message"].as_str().expect("diagnostic message");
+        let error = self.headless().expect_err(source);
+        assert_eq!(
+            error.code(),
+            issue["code"].as_str().expect("diagnostic code"),
+            "{source}: {error}"
+        );
+        let site = format!(
+            "{}:{}:{}",
+            issue["file"].as_str().expect("source file"),
+            issue["line"],
+            issue["column"]
+        );
+        let error = error.to_string();
+        for part in [field, &site, message] {
+            assert!(error.contains(part), "{source}: no {part:?} in {error}");
+        }
+    }
+}
+
+#[test]
+fn the_cooker_and_the_headless_loader_refuse_the_same_effect_at_the_same_field() {
+    let scratch = Scratch::new();
+    scratch.write("fx/fx.sheet.ron", r#"Sheet(grid: (8, 8), frames: ["spark", "smoke"], clips: {"puff": Clip(frames: ["smoke"], fps: 8.0)})"#);
+    let path = "effects/smoke.effect.ron";
+    for (text, field) in [
+        ("Effect3d(stretch: 0.1, flat: true)", "flat"),
+        ("Effect(life: (0.8, 0.2))", "life"),
+        ("Effect(size: [])", "size"),
+        ("Effect(life: (0.1, 0.2, 0.3))", "(min, max) tuple"),
+        ("Effect3d(from: Disc(-1.0))", "from"),
+        ("Effect3d(cones: 400.0)", "cone"),
+        ("Effect(\n rate: NaN)", "rate"),
+        ("Effect3d(\n cone: 400.0)", "cone"),
+        (r#"Effect(sprite: Frame("fx/spak"))"#, "fx/spark"),
+        (r#"Effect3d(sprite: Clip("fx/puf"))"#, "fx/puff"),
+        ("Effect(sprite: Frames([]))", "sprite"),
+    ] {
+        scratch.write(path, text);
+        scratch.same_refusal(text, field);
+    }
+    for text in [
+        "Effect(life: (0.1, 0.5), count: 2, size: [(1.0, 0.0), (0.0, 1.0)])",
+        r#"Effect(sprite: Frame("fx/spark"))"#,
+        r#"// campfire
+        /* early */Effect3d(sprite: Clip("fx/puff"), count: 2, glow: 1.0)"#,
+    ] {
+        scratch.write(path, text);
+        scratch.catalog().expect("a valid catalog");
+        scratch.headless().expect("a valid headless game");
+    }
+}
+
+#[test]
+fn the_cooker_and_the_headless_loader_check_sheet_names_and_misnamed_effects() {
+    let scratch = Scratch::new();
+    let sheet = "fx/ui.sheet.ron";
+    for (text, field) in [
+        ("Sheet(grid: (0, 8))", "grid"),
+        (r#"Sheet(grid: (8, 8), frames: ["a", "a"])"#, "unique"),
+        (
+            r#"Sheet(grid: (8, 8), frames: ["run"], clips: {"go": Clip(frames:["rn"],fps:8.0)})"#,
+            "run",
+        ),
+    ] {
+        scratch.write(sheet, text);
+        scratch.same_refusal(text, field);
+    }
+    scratch.write(sheet, "Sheet(grid: (8, 8))");
+    scratch.write("effects/lamp.effects.ron", "Effect(count: 2)");
+    scratch.same_refusal("wrong extension", "lamp.effect.ron");
+}
+
+#[test]
+fn ordinary_startup_reports_a_bad_source_effect_even_without_an_explicit_directory() {
+    const CHILD: &str = "THRUM_CHECK_FALLBACK";
+    if std::env::var_os(CHILD).is_some() {
+        let game = thrum::Game::new("ordinary startup")
+            .scene(|_: &mut thrum::Scene| {})
+            .test();
+        let refusal = game.err().expect("bad effect must refuse ordinary startup");
+        assert_eq!(refusal.code(), "T0611");
+        assert!(refusal.to_string().contains("stretch"));
+        println!("verified automatic refusal");
+        return;
+    }
+    let scratch = Scratch::new();
+    scratch.write(
+        "effects/bad.effect.ron",
+        "Effect3d(stretch: 1.0, flat: true)",
+    );
+    let child = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .env(CHILD,"1")
+        .current_dir(&scratch.0)
+        .args(["--exact","effect_files_cli::ordinary_startup_reports_a_bad_source_effect_even_without_an_explicit_directory","--nocapture"])
+        .output().expect("start the isolated game");
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(String::from_utf8_lossy(&child.stdout).contains("verified automatic refusal"));
+}

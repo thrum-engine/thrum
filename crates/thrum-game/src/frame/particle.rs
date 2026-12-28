@@ -12,12 +12,13 @@ use crate::{Color, EffectAsset, Vec2, data::schema_id, made::Made};
 use super::look::{Looks, opacity};
 
 pub(crate) mod deep;
+#[cfg(not(target_arch = "wasm32"))]
 mod spec;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use spec::load_effects_from_dir;
-use spec::{DeepSpec, EmitFrom, EmitFrom3d, Range};
-pub(crate) use spec::{EffectSpec, EffectSprite, Look3d};
+use thrum_schema::effect::{DeepSpec, EmitFrom, EmitFrom3d, Range};
+pub(crate) use thrum_schema::effect::{EffectSpec, EffectSprite, Look3d};
 
 /// Default maximum number of live particles in a scene.
 pub(crate) const DEFAULT_MAX_PARTICLES: usize = 4_096;

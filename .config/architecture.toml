@@ -49,7 +49,7 @@ profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.
 
 [packages.thrum-game]
 manifest = "crates/thrum-game/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-audio", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-derive", "thrum-dynamics3d", "thrum-hearing", "thrum-land", "thrum-land-gpu", "thrum-link", "thrum-nav", "thrum-nav-overlay", "thrum-network", "thrum-npc", "thrum-playtest", "thrum-render", "thrum-scenery", "thrum-sea-model", "thrum-shader-check", "thrum-sim2d", "thrum-sim3d", "thrum-transport", "thrum-ui", "thrum-water", "thrum-water-model"]
+allowed_workspace_dependencies = ["thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-audio", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-derive", "thrum-dynamics3d", "thrum-hearing", "thrum-land", "thrum-land-gpu", "thrum-link", "thrum-nav", "thrum-nav-overlay", "thrum-network", "thrum-npc", "thrum-playtest", "thrum-render", "thrum-scenery", "thrum-schema", "thrum-sea-model", "thrum-shader-check", "thrum-sim2d", "thrum-sim3d", "thrum-transport", "thrum-ui", "thrum-water", "thrum-water-model"]
 build_workspace_dependencies = ["thrum-build-id"]
 dev_only_workspace_dependencies = ["thrum-named", "thrum-test-support"]
 
@@ -84,6 +84,10 @@ allowed_workspace_dependencies = ["thrum-core"]
 build_workspace_dependencies = ["thrum-build-id"]
 profile_base = true
 profile_exemptions = { build_script = "build.rs", environment_source = "src/lib.rs", environment_declaration = 'pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");', build_dependency = "thrum-build-id", reason = "The build script, env! declaration and build dependency fingerprint the crate for match identity." }
+
+[packages.thrum-schema]
+manifest = "crates/thrum-schema/Cargo.toml"
+allowed_workspace_dependencies = []
 
 [packages.thrum-shader-check]
 manifest = "crates/thrum-shader-check/Cargo.toml"
@@ -524,7 +528,7 @@ manifest = "crates/thrum-cook/Cargo.toml"
 # thrum-nav for the nav cook (NAVIGATION mechanism 8); thrum-sim3d and thrum-nav-fixtures only for its tests.
 # thrum-audio only for its tests, which play a cooked track through AUDIO's buffer mix.
 # thrum-animation hangs a model's cloak on its idle and its gaits, as a game then does.
-allowed_workspace_dependencies = ["thrum-animation", "thrum-app-web", "thrum-asset", "thrum-core", "thrum-nav", "thrum-scenery", "thrum-sim3d"]
+allowed_workspace_dependencies = ["thrum-animation", "thrum-app-web", "thrum-asset", "thrum-core", "thrum-nav", "thrum-scenery", "thrum-schema", "thrum-sim3d"]
 dev_only_workspace_dependencies = ["thrum-asset-gpu", "thrum-audio", "thrum-nav-fixtures", "thrum-render", "thrum-test-support"]
 
 [packages.thrum-lightbake]

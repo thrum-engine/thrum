@@ -172,6 +172,7 @@ fn a_game_without_default_features_has_no_pad_dependency() {
             "thrum-animation",
             "thrum-deformables",
             "thrum-audio-format",
+            "thrum-schema",
             "thrum-shader-check",
         ] {
             assert!(packages.contains(reader), "{target}: {headless}");

@@ -54,7 +54,7 @@ SDK_HEADLESS_FORBIDDEN_PACKAGES = {
 HEADLESS = frozenset("""
     thrum-animation thrum-asset thrum-audio-format thrum-build-id thrum-controls thrum-core
     thrum-deformables thrum-derive thrum-dynamics3d thrum-game thrum-land thrum-nav thrum-npc
-    thrum-scenery thrum-shader-check thrum-sim2d thrum-sim3d
+    thrum-scenery thrum-schema thrum-shader-check thrum-sim2d thrum-sim3d
 """.split())
 MATCH = HEADLESS | {"thrum-network", "thrum-transport"}
 TOOL = MATCH | {"thrum-app-web", "thrum-cli", "thrum-cook", "thrum-hearing", "thrum-link",
