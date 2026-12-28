@@ -130,6 +130,72 @@ fn a_launch_rides_the_crossing_wake() {
 }
 
 thrum_test_support::macos_gpu_test! {
+fn a_submerged_body_leaves_rising_air_between_the_bed_and_the_surface() {
+    let name = "wake_scene_gpu::a_submerged_body_leaves_rising_air_between_the_bed_and_the_surface";
+    support::island::with_cooked_island(name, || {
+        let Some(gpu) = thrum_test_support::gpu("air after entry", Some(wgpu::Backend::Metal)) else {
+            return;
+        };
+        let scene = build_wake(
+            Wind::Calm,
+            true,
+            0.0,
+            0.0,
+            WakeDemo {
+                view: water_scene::floating::WakeView::Shore,
+                stone: Some(water_scene::floating::StoneStart::Deep),
+                ..WakeDemo::default()
+            },
+        )
+        .expect("drop offshore");
+        let mut host = support::Fixture::from_game(&gpu, [480, 270], scene.game, scene.report);
+        host.frame_without_timings(0.);
+        let mut tick = 0;
+        let mut at = |to: u32| {
+            while tick < to {
+                tick = (tick + 6).min(to);
+                host.frame_without_timings(f64::from(tick) * 0.016_666_667);
+            }
+            host.image()
+        };
+        let still = at(39);
+        // Three clear-water strips between the underside of the wave and
+        // the moving patch of light on the bed. The object has cleared the
+        // strips even in the first sample. Look for an attached cavity,
+        // followed by a column that drains from the bottom up.
+        let samples = [73, 84, 105, 156, 217, 295, 371, 508].map(|tick| {
+            let wet = at(tick);
+            let strip = |top: usize, left: usize, right: usize| {
+                (top..top + 20)
+                    .map(|y| {
+                        (left..right)
+                            .filter(|x| {
+                                let i = 4 * (480 * y + x);
+                                (0..3).any(|c| wet[i + c].abs_diff(still[i + c]) > 12)
+                            })
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            let column = [80, 100, 120].map(|y| strip(y, 210, 270));
+            let outside = strip(100, 175, 206);
+            (column, outside)
+        });
+        eprintln!("Metal air after entry, top to bottom and outside {samples:?}");
+        let column = samples.map(|(pixels, _)| pixels);
+        assert!(column[0].iter().all(|n| *n > 140));
+        for (bands, outside) in &samples[1..=4] {
+            assert!(bands.iter().all(|n| *n > 35));
+            assert!(*outside < 10);
+        }
+        assert!(column[5][0] > 2 * column[5][2] && column[5][0] > 100);
+        assert!(column[6][0] > 20 && column[6][2] < 20);
+        assert!(column[7].iter().all(|n| *n < 10));
+    });
+}
+}
+
+thrum_test_support::macos_gpu_test! {
 fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
     let Some(gpu) = thrum_test_support::gpu("cavity collapse", Some(wgpu::Backend::Metal)) else {
         return;

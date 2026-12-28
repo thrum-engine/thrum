@@ -30,16 +30,14 @@ impl Jet {
         let entry = kick.impulse;
         let r = f64::from(kick.cavity);
         // Same launch as foam/impact_launch.wgsl and foam/cavity.wgsl.
-        let mass = (0.5 * entry.vertical / kick.work_j * entry.vertical)
-            .min(WATER_DENSITY * 2. * PI / 3. * entry.radius.max(0.02).powi(3));
-        let launch = (kick.work_j / mass.max(0.0001)).sqrt().min(8.);
+        let launch = kick.launch_speed(entry.vertical);
         let time = (r / GRAVITY).sqrt();
         let wet = smooth((r - 0.009) / 0.036) * smooth((launch / (GRAVITY * time) - 1.) / 1.45);
         if wet < 0.004 {
             return None;
         }
         let head = (0.67 * launch).min(3.65 * GRAVITY * time);
-        let delay = 1.86 * time;
+        let delay = kick.seal_time();
         let rate = (1.4 * GRAVITY).max(head / (2.9 * time));
         let emission = head / rate;
         let flight = 2. * head / GRAVITY;

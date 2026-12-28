@@ -258,8 +258,13 @@ impl Mailbox {
                     kick.spray_path = Some(path);
                 }
                 let kind = if compact && aperture > 0. {
+                    kick.air =
+                        super::air::Intake::Pocket(super::air::Descent::new(entry, load.time));
                     Collision::Sphere(aperture)
                 } else {
+                    if aperture == 0. && entry.cavity_radius(PI) > 0. {
+                        kick.air = super::air::Intake::Wetted;
+                    }
                     Collision::Oblique([-jx, -jz])
                 };
                 self.collide(kick, kind);

@@ -371,6 +371,7 @@ impl Settings {
                     view: WakeView::named(view.as_deref().unwrap_or_default()),
                     stone: match get(STONE).as_deref() {
                         Some("1") => Some(StoneStart::Drop),
+                        Some("deep") => Some(StoneStart::Deep),
                         Some("ready") => Some(StoneStart::Ready),
                         Some("ballast") => Some(StoneStart::Ballast),
                         _ => None,
@@ -566,6 +567,10 @@ mod tests {
         assert_eq!(
             floating("?wake=calm&stone=ready").wake.expect("wake").stone,
             Some(StoneStart::Ready)
+        );
+        assert_eq!(
+            floating("?wake=calm&stone=deep").wake.expect("wake").stone,
+            Some(StoneStart::Deep)
         );
         assert_eq!(
             floating("?wake=calm&stone=ballast")

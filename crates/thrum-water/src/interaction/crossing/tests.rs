@@ -105,6 +105,33 @@ fn one_crossing_returns_the_same_pressure_position_time_and_work_at_every_cadenc
 }
 
 #[test]
+fn wetting_closes_the_path_for_air_without_erasing_the_reaction() {
+    let entry = crossing(0., [0., -4., 0.]);
+    let first = |angle| {
+        let sender = Mailbox::new(Limits::default(), false, None);
+        sender.post_entry(1, 21, 0., 1. / 60., &entry, angle);
+        let pages = sender.pages.lock().unwrap();
+        let hit = pages.impulses.values().next().unwrap().impulses[0];
+        let total: f64 = pages
+            .impulses
+            .values()
+            .map(|p| p.impulses[0].impulse.vertical)
+            .sum();
+        (hit, total)
+    };
+    let (wet, a) = first(0.);
+    let (open, b) = first(PI);
+    near(a, b);
+    near(wet.work_j, open.work_j);
+    assert!(a > 0. && wet.work_j > 0.);
+    assert!(matches!(wet.air, crate::interaction::air::Intake::Wetted));
+    assert!(matches!(
+        open.air,
+        crate::interaction::air::Intake::Pocket(_)
+    ));
+}
+
+#[test]
 fn one_plunge_reserves_the_column_from_the_same_load_and_bad_clocks_post_nothing() {
     let sender = Mailbox::new(Limits::default(), false, None);
     let entry = crossing(0., [0., -9., 0.]);

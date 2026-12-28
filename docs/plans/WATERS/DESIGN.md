@@ -419,6 +419,18 @@ because it blinks with the crest and leaves nothing behind.
   as it stretches. For a resolved flight the interaction solver reserves the returning share of the impulse,
   then integrates the arriving column between ticks. Only a submitted, admitted entry can leave a later
   pressure pulse. The tip lands last. Compressed air is not simulated.
+- A wet lens draws recent impacts after the free surface has set depth. `interaction/air.rs` keeps
+  up to sixteen admitted contacts. These are parts of the air stock seen close up. They add no
+  second source to the transport grid. Limit each volume by the work to lift it and the available
+  swept volume. Recheck depth and water body as the plume moves with the sampled current.
+  A resolved compact opening follows the solid. Between immersion and pinch-off, continue
+  its motion with quadratic drag fitted to the entry. A wetted crossing can rule out the pocket.
+  Other contacts use the normal part of the launch speed and the spray footprint.
+  In `underwater/impact.wgsl` the two lips separate as the return jet starts. Individual bubbles use
+  the [Wellek aspect ratio](https://pure.tue.nl/ws/files/2968170/693280.pdf#page=165) and a rise
+  speed from gravity and surface tension. The shape during collapse, the spread around the path
+  and the split into bubble sizes are estimates. Plunging surf already integrates the unresolved
+  cloud along the wet ray. Elsewhere each cluster scatters its remaining volume over its footprint.
 - A driven bow turns a surface layer out and up. Estimate where it returns from the entry shape, relative
   velocity and yaw. Integrate the vertical work across the bow, capped at a third of drag power. The lower
   sheet supplies the mean trajectory. Air breakup shortens its coherent reach. This is a steady estimate of

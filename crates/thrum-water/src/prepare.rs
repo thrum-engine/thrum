@@ -126,6 +126,7 @@ pub(super) struct UnderwaterPipelines {
     pub(super) surface: thrum_render::runtime::RenderPipeline,
     pub(super) river: Option<thrum_render::runtime::RenderPipeline>,
     pub(super) through_lens: thrum_render::runtime::RenderPipeline,
+    pub(super) plumes: Option<thrum_render::runtime::RenderPipeline>,
     pub(super) lens_medium: thrum_render::runtime::RenderPipeline,
 }
 
@@ -804,6 +805,7 @@ pub(super) fn new(
                 previous_interaction.unwrap_or_default(),
                 map_gpu.as_ref().is_some_and(MapGpu::has_rivers)
                     && map_gpu::varying_river_current(map),
+                profile.underwater,
             )
         })
     });
@@ -1841,6 +1843,11 @@ fn surface_pipelines(
             + include_str!("underwater/bed.wgsl")
             + sheet
             + include_str!("underwater.wgsl")
+            + if interaction.is_some() {
+                include_str!("underwater/impact.wgsl")
+            } else {
+                ""
+            }
             + include_str!("underwater/lens_input.wgsl")
             + include_str!("underwater/history.wgsl")
             + lens
@@ -1854,6 +1861,9 @@ fn surface_pipelines(
         surface: create_pipeline(surface, layout, environment, shader, sheet),
         river: has_rivers.then(|| create_pipeline(surface, layout, environment, shader, river)),
         through_lens: create_pipeline(surface, layout, environment, shader, SurfaceDraw::Lens),
+        plumes: interaction
+            .is_some()
+            .then(|| create_pipeline(surface, layout, environment, shader, SurfaceDraw::Entrained)),
         lens_medium: create_pipeline(
             surface,
             layout,

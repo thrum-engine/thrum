@@ -253,6 +253,8 @@ ROUTES = {
                    lambda _: {'stone.view': 1}),
     'player.subentry': ('water', 'wake=calm&location=lake&stone=1&view=shore',
                         lambda _: {'stone.view': 4}),
+    'player.descent': ('water', 'wake=calm&location=lake&stone=deep&view=shore',
+                       lambda _: {'stone.view': 4}),
     'player.glance': ('water', 'wake=calm&location=lake&stone=ready&view=shore',
                       lambda t: {'stone.view': 5, 'stone.skip': 2.4 <= t < 2.7}),
     'player.skipping': ('water', 'wake=calm&location=lake&stone=ready&view=shore',

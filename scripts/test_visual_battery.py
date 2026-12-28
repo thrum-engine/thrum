@@ -229,6 +229,10 @@ class Review(unittest.TestCase):
                 self.assertEqual(track['edits'][0]['stone.view'], 4)
                 self.assertIn('stone=1', track['route'])
                 self.assertFalse(any('stone.skip' in edit for edit in track['edits']))
+            if shot['id'] == 'descent':
+                self.assertEqual(track['edits'][0], {'stone.view': 4})
+                self.assertIn('stone=deep', track['route'])
+                self.assertGreaterEqual(shot['seconds'], 9)
             if shot['id'] == 'ballast':
                 self.assertIn('stone=ballast', track['route'])
                 self.assertEqual(track['edits'][0], {'stone.view': 6})

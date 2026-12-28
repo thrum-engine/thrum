@@ -142,6 +142,15 @@ contact motion to seed transported foam. The
 [floating scene](../tests/water/src/floating/scene.rs) uses all three inputs with the
 game's own body integration.
 
+For a solid crossing the surface, call `Mailbox::post_entry` once with the crossing from
+`WaterEntry` and the advancing contact angle in radians. A fast entry that carries air
+below the surface can produce a delayed jet. With `Profile::underwater`, the lens also
+shows the opening pinching shut and the trapped air rising in the local current. The
+opening follows the solved motion, then estimates drag from the crossing until closure.
+Depth and the available work limit the air. Surface skims spread it along their track.
+The lens keeps up to 16 recent strikes. Bubbles are visual and exert no extra load.
+Compare the same entry in [shallow and deep water](../tests/water/src/floating/stone.rs).
+
 ## Pour through an opening
 
 The [dock](../tests/water/src/floating/dock.rs) and [stream drawing](../tests/water/src/floating/draw/streams.rs)

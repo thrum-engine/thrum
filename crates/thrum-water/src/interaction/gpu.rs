@@ -78,6 +78,27 @@ pub(crate) struct SampleSettings {
     fine_bases: [u32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Display {
+    waves: SampleSettings,
+    air: super::air::Plumes,
+}
+
+impl Display {
+    fn allocate(device: &DeviceSite, underwater: bool) -> wgpu::Buffer {
+        use wgpu::BufferUsages as Usage;
+        let mut usage = Usage::UNIFORM | Usage::STORAGE | Usage::COPY_DST;
+        let size = if underwater {
+            usage |= Usage::VERTEX;
+            size_of::<Display>()
+        } else {
+            size_of::<SampleSettings>()
+        };
+        buffer(device, "interaction sample settings", size as u64, usage)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Endpoint {
     origins: [[i32; 2]; 3],
@@ -131,7 +152,9 @@ struct Dispatch {
 
 enum Cause {
     Pressure(usize),
-    Impact(Kick),
+    // Index into the locked mailbox page at Source::tick. Candidate
+    // projections never need their own copies of the contact paths.
+    Impact(usize),
     Plunge,
     Entry,
 }
@@ -183,6 +206,8 @@ pub(crate) struct Interaction {
     committed_pressures: [Vec<Pressure>; 2],
     recorded_pressures: Vec<Pressure>,
     impacts: Vec<Kick>,
+    air: Option<super::air::Suspension>,
+    air_count: u32,
     returns: Returns,
 }
 
@@ -428,6 +453,7 @@ impl Interaction {
         mailbox: Mailbox,
         initial_report: Report,
         varying_current: bool,
+        underwater: bool,
     ) -> Self {
         use wgpu::BufferUsages as Usage;
         let stride =
@@ -476,12 +502,7 @@ impl Interaction {
             transform_bytes,
             Usage::STORAGE,
         );
-        let sample = buffer(
-            device,
-            "interaction sample settings",
-            size_of::<SampleSettings>() as u64,
-            Usage::UNIFORM | Usage::STORAGE | Usage::COPY_DST,
-        );
+        let sample = Display::allocate(device, underwater);
         let cells = buffer(
             device,
             "interaction window cells",
@@ -634,6 +655,8 @@ impl Interaction {
             committed_pressures: Default::default(),
             recorded_pressures: Vec::new(),
             impacts: Vec::new(),
+            air: underwater.then(super::air::Suspension::default),
+            air_count: 0,
             returns: Returns::default(),
         }
     }
@@ -658,6 +681,7 @@ impl Interaction {
         self.dispatches.clear();
         self.recorded_pressures.clear();
         self.impacts.clear();
+        self.air_count = 0;
         self.recorded_sample = SampleSettings::zeroed();
         if let Some(accepted) = &self.accepted_sample {
             queue.write_buffer(&self.history_sample, 0, bytemuck::bytes_of(accepted));
@@ -674,7 +698,7 @@ impl Interaction {
         let time = frame.time;
         if time.capture {
             if let Some(committed) = self.committed {
-                self.write_sample(queue, &committed, time);
+                self.write_sample(queue, &committed, time, map);
             }
             return;
         }
@@ -686,7 +710,7 @@ impl Interaction {
                 || frame.generation != old.generation
         });
         if !reset && let Some(old) = self.committed.filter(|old| old.time.tick == time.tick) {
-            self.write_sample(queue, &old, time);
+            self.write_sample(queue, &old, time, map);
             return;
         }
         let mailbox = self.mailbox.clone();
@@ -1027,7 +1051,7 @@ impl Interaction {
                             cause: if couple.is_some() {
                                 Cause::Entry
                             } else if i < game_count {
-                                Cause::Impact(kick)
+                                Cause::Impact(i)
                             } else {
                                 Cause::Plunge
                             },
@@ -1122,13 +1146,11 @@ impl Interaction {
                             // Only the admitted near solve owns a game's
                             // impact. Neither the long split nor a fine
                             // substep may generate a second burst.
-                            Cause::Impact(hit)
-                                if level == NEAR
-                                    && depths != 0
-                                    && hit.impulse.vertical > 0.0
-                                    && hit.work_j > 0.0 =>
-                            {
-                                self.impacts.push(hit);
+                            Cause::Impact(index) if level == NEAR && depths != 0 => {
+                                let hit = pages.impulses[&source.tick].impulses[index];
+                                if hit.impulse.vertical > 0. && hit.work_j > 0. {
+                                    self.impacts.push(hit);
+                                }
                             }
                             Cause::Impact(_) | Cause::Plunge | Cause::Entry => {}
                         }
@@ -1271,8 +1293,22 @@ impl Interaction {
             direction,
             report,
         };
+        if let Some(air) = &mut self.air {
+            air.record(map, time, reset, &self.impacts);
+        }
         self.recorded = Some(recorded);
-        self.write_sample(queue, &recorded, time);
+        self.write_sample(queue, &recorded, time, map);
+    }
+
+    // The sample buffer's wave prefix stays identical for every
+    // consumer. The wet lens alone sees the tail as vertex instances.
+    pub(crate) fn plumes(&self) -> Option<(wgpu::BufferSlice<'_>, u32)> {
+        (self.air_count > 0).then(|| {
+            (
+                self.sample.slice(size_of::<SampleSettings>() as u64..),
+                self.air_count,
+            )
+        })
     }
 
     pub(crate) fn impacts(&self) -> &[Kick] {
@@ -1361,6 +1397,9 @@ impl Interaction {
     pub(crate) fn submit(&mut self) -> Option<Report> {
         self.accepted_sample = Some(self.recorded_sample);
         if let Some(mut new) = self.recorded.take() {
+            if let Some(air) = &mut self.air {
+                air.submit();
+            }
             let reseek = self.committed.is_some_and(|old| {
                 old.time.epoch != new.time.epoch
                     || old.time.timeline != new.time.timeline
@@ -1449,10 +1488,21 @@ impl Interaction {
         })
     }
 
-    fn write_sample(&mut self, queue: &wgpu::Queue, frame: &Frame, time: EffectTime) {
-        let settings = self.sample_settings(frame, time, false);
-        self.recorded_sample = settings;
-        queue.write_buffer(&self.sample, 0, bytemuck::bytes_of(&settings));
+    fn write_sample(&mut self, queue: &wgpu::Queue, frame: &Frame, time: EffectTime, map: &Map) {
+        self.recorded_sample = self.sample_settings(frame, time, false);
+        let recorded = self.recorded.is_some();
+        let Some(air) = self.air.as_ref().filter(|a| !a.empty(recorded)) else {
+            queue.write_buffer(&self.sample, 0, bytemuck::bytes_of(&self.recorded_sample));
+            return;
+        };
+        let mut display = Display {
+            waves: self.recorded_sample,
+            air: super::air::Plumes::zeroed(),
+        };
+        let count = air.sample(map, time, recorded, &mut display.air);
+        self.air_count = u32::try_from(count).expect("bounded impact count");
+        let used = size_of::<SampleSettings>() + count * super::air::STRIDE;
+        queue.write_buffer(&self.sample, 0, &bytemuck::bytes_of(&display)[..used]);
     }
 
     fn sample_settings(&self, frame: &Frame, time: EffectTime, query: bool) -> SampleSettings {

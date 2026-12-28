@@ -96,7 +96,8 @@ Each falling drop adds its volume and momentum to the round tank model. The gaug
 
 The lake course sends solids through the same pressure solver. **Skip a flat stone** (`stone.skip`) releases
 a thin tilted ellipsoid. Motion, pressure and buoyancy determine whether it clears the water again. The
-heavy sphere can entrain air and raise a delayed jet. Use `stone=ballast` for four sealed 40 cm boxes.
+heavy sphere can entrain air and raise a delayed jet. Use `stone=deep` for the same drop farther offshore,
+where the bed leaves room to see the pocket separate. Use `stone=ballast` for four sealed 40 cm boxes.
 From left to right their masses are 16, 32, 48 and 86.4 kg. In deep still water the first three displace
 10, 20 and 30 cm of their height, and the last sinks. `WaterHull` supplies the force and torque on
 each box. The 3D solver handles rotation around the ballast and contact with the other boxes and the

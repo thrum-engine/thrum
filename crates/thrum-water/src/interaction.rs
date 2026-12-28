@@ -1,5 +1,6 @@
 //! Body-following interaction waves. The GPU owns height and potential, and the
 //! renderer and body query sample the same committed endpoint buffers.
+pub(crate) mod air;
 mod crossing;
 mod entry;
 mod gpu;
@@ -130,6 +131,7 @@ pub(crate) struct Kick {
     couple: Option<[f32; 2]>,
     footprint: Option<crossing::Footprint>,
     spray_vertical: f64,
+    air: air::Intake,
     volume: f64,
     spray_path: Option<SprayPath>,
     horizontal: [f64; 2],
@@ -146,6 +148,7 @@ impl Kick {
             couple: None,
             footprint: None,
             spray_vertical: impulse.vertical,
+            air: air::Intake::Splash,
             volume: 0.,
             spray_path: None,
             horizontal: [0.; 2],
@@ -153,6 +156,19 @@ impl Kick {
             remaining: None,
             work_j,
         }
+    }
+
+    // The column above the water and the moving air below it both
+    // use this onset. Match foam/cavity.wgsl at the resolved opening.
+    fn seal_time(&self) -> f64 {
+        1.86 * (f64::from(self.cavity) / thrum_water_model::GRAVITY).sqrt()
+    }
+
+    fn launch_speed(&self, momentum: f64) -> f64 {
+        let displaced = thrum_water_model::WATER_DENSITY * std::f64::consts::TAU / 3.
+            * self.impulse.radius.max(0.02).powi(3);
+        let mass = (0.5 * momentum / self.work_j * momentum).min(displaced);
+        (self.work_j / mass.max(0.0001)).sqrt().min(8.)
     }
 
     pub(crate) fn spray_path(self) -> SprayPath {

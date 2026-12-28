@@ -2455,13 +2455,9 @@ impl SceneContribution for Water {
                 pass.draw(0..3, 0..1);
                 return;
             }
-            if let Some(under) = under
-                && p.gather.as_ref().is_some_and(|gather| gather.under)
-            {
-                pass.set_pipeline(&under.through_lens);
-                let header = p.lens_cut.as_ref().expect("prepared lens").output();
-                pass.set_vertex_buffer(0, header.slice(..8));
-                pass.draw(0..3, 0..1);
+            let wet = under.filter(|_| p.gather.as_ref().is_some_and(|g| g.under));
+            if let Some(lens) = wet {
+                lens.draw_medium(pass, p);
                 pass.set_pipeline(surface);
             }
             pass.set_vertex_buffer(0, p.mesh.slice(..));
@@ -2521,6 +2517,9 @@ impl SceneContribution for Water {
                 }
                 pass.set_index_buffer(tiles.buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..tiles.index_count(), 0, 0..1);
+            }
+            if let Some(lens) = wet {
+                lens.draw_plumes(pass, p);
             }
         }
     }

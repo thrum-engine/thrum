@@ -326,7 +326,7 @@ fn build_scene(
         let mut limits = Limits::default();
         limits.bodies = demo.body_capacity.unwrap_or(limits.bodies);
         profile.interaction = Some(limits);
-        profile.ripple_focus = demo.stone.map(|_| super::stone::FOCUS);
+        profile.ripple_focus = demo.stone.map(StoneStart::focus);
     }
     let fallback = fallback(&spectrum, profile.waves.choppiness)?;
     let whitewater = demo.is_some_and(|demo| demo.whitewater != WhitewaterDemo::Off);
@@ -452,7 +452,12 @@ fn build_scene(
     let release = Arc::clone(&release_stone);
     let skip_stone = Arc::new(AtomicBool::new(false));
     let skip = Arc::clone(&skip_stone);
-    let throws = demo.filter(|d| matches!(d.stone, Some(StoneStart::Drop | StoneStart::Ready)));
+    let throws = demo.filter(|d| {
+        matches!(
+            d.stone,
+            Some(StoneStart::Drop | StoneStart::Deep | StoneStart::Ready)
+        )
+    });
     let skip_control = throws
         .map(|_| controls.toggle("stone.skip", "Skip a flat stone", false))
         .transpose()?;
@@ -468,10 +473,10 @@ fn build_scene(
                     "Bank/drop/rings/overhead/below/skip/ballast",
                     0.0..=6.0,
                 )
-                .default(if d.stone == Some(StoneStart::Ballast) {
-                    6.
-                } else {
-                    0.
+                .default(match d.stone {
+                    Some(StoneStart::Ballast) => 6.,
+                    Some(StoneStart::Deep) => 4.,
+                    _ => 0.,
                 })
                 .step(1.)
                 .add()
@@ -631,6 +636,14 @@ fn build_scene(
             camera = Camera::look_at([185.6, 15.2, 36.8], [184.5, 12.0, 28.56], 40.);
         } else if stone > 0.5 {
             camera = Camera::look_at([184.35, 12.88, 31.4], [184., 12.64, 28.], 51.);
+        }
+        if demo.is_some_and(|d| d.stone == Some(StoneStart::Deep)) && stone > 0.5 {
+            if (3.5..=4.5).contains(&stone) {
+                camera = Camera::look_at([183.40, 11.18, 14.05], [184., 10.96, 17.], 54.);
+            } else {
+                camera.position[2] -= super::stone::OFFSHORE;
+                camera.target[2] -= super::stone::OFFSHORE;
+            }
         }
         if vista < 40.0 {
             camera.position[1] += vista - 40.0;

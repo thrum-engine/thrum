@@ -1044,6 +1044,7 @@ water-scene::it	under_sun_path_gpu::the_refracted_shadow_agrees_outside_the_wind
 water-scene::it	wake_scene_gpu::a_launch_rides_the_crossing_wake	workspace
 water-scene::it	wake_scene_gpu::a_launch_takes_up_trim_without_dropping_its_stern	workspace
 water-scene::it	wake_scene_gpu::a_sinking_sphere_raises_a_delayed_column_then_clears_the_air	workspace
+water-scene::it	wake_scene_gpu::a_submerged_body_leaves_rising_air_between_the_bed_and_the_surface	workspace
 water-scene::it	wake_scene_gpu::float_twenty_metres_off_track_responds_to_the_public_query	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_and_refuses_reactions_by_capacity	ignored:workspace, long:water-scene:it::wake_scene_gpu:release
 water-scene::it	wake_scene_gpu::moored_craft_keeps_its_draft_when_only_one_level_admits_pressure	ignored:workspace, long:water-scene:it::wake_scene_gpu:release

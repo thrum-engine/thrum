@@ -82,6 +82,8 @@ WATER = [
      'Follow the hollow inside the crown, the rising column, the leading drop and the return to the lake.'),
     ('subentry', 'Under the impact', 'player.subentry', 5, 1,
      'Watch the same entry from the lake bed. Follow the air cavity, the shadow and the stone coming to rest.'),
+    ('descent', 'Below the shallow shelf', 'player.descent', 9, 1,
+     'Follow the pocket down in two metres of water. Watch the neck close and the last bubbles rise after impact.'),
     ('glance', 'Along the contact', 'player.glance', 4, 1,
      'Look along the surface. Follow the moving depression and the two thin sheets that lift beside it.'),
     ('skipping', 'Across a still lake', 'player.skipping', 12, 1,

@@ -24,6 +24,31 @@ pub(super) enum SurfaceDraw<'a> {
     RainStreaks,
     Lens,
     LensMedium,
+    Entrained,
+}
+
+impl super::UnderwaterPipelines {
+    pub(crate) fn draw_medium(&self, pass: &mut wgpu::RenderPass<'_>, field: &super::Prepared) {
+        pass.set_pipeline(&self.through_lens);
+        let header = field.lens_cut.as_ref().expect("prepared lens").output();
+        pass.set_vertex_buffer(0, header.slice(..8));
+        pass.draw(0..3, 0..1);
+    }
+
+    /// The medium goes down first. Only after the interface writes
+    /// depth can it hide bubbles beyond the end of the wet ray.
+    pub(crate) fn draw_plumes(&self, pass: &mut wgpu::RenderPass<'_>, field: &super::Prepared) {
+        if let Some(pipeline) = &self.plumes
+            && let Some((instances, count)) = field
+                .interaction
+                .as_ref()
+                .and_then(super::Interaction::plumes)
+        {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, instances);
+            pass.draw(0..crate::interaction::air::VERTICES, 0..count);
+        }
+    }
 }
 
 pub(super) fn create_pipeline(
@@ -61,6 +86,7 @@ pub(super) fn create_pipeline(
             "lens_image_vertex",
             "underwater_fragment",
         ),
+        SurfaceDraw::Entrained => (declaration(true), "air_vertex", "air_fragment"),
         SurfaceDraw::LensMedium => (
             History::compare_pass(),
             "lens_medium_vertex",
@@ -73,6 +99,7 @@ pub(super) fn create_pipeline(
     let spray = matches!(draw, SurfaceDraw::Spray | SurfaceDraw::RainStreaks);
     let underwater = matches!(draw, SurfaceDraw::Lens);
     let lens_medium = matches!(draw, SurfaceDraw::LensMedium);
+    let air = matches!(draw, SurfaceDraw::Entrained);
     let mapped = matches!(
         draw,
         SurfaceDraw::Sheet { mapped: true, .. }
@@ -110,10 +137,10 @@ pub(super) fn create_pipeline(
             Some(wgpu::ColorTargetState {
                 format: *f,
                 blend: match i {
-                    0 if mapped || underwater || overlay || spray => {
+                    0 if mapped || underwater || overlay || spray || air => {
                         Some(wgpu::BlendState::ALPHA_BLENDING)
                     }
-                    2 if film || underwater || spray || lens_medium => {
+                    2 if film || underwater || spray || lens_medium || air => {
                         let max = wgpu::BlendComponent {
                             src_factor: wgpu::BlendFactor::One,
                             dst_factor: wgpu::BlendFactor::One,
@@ -127,7 +154,7 @@ pub(super) fn create_pipeline(
                     _ => None,
                 },
                 write_mask: if depth_only
-                    || (film || underwater || spray) && i == 1
+                    || (film || underwater || spray || air) && i == 1
                     || lens_medium && i < 2
                 {
                     wgpu::ColorWrites::empty()
@@ -156,6 +183,17 @@ pub(super) fn create_pipeline(
                         shader_location: 0,
                     }],
                 })]
+            } else if air {
+                const INSTANCES: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
+                    [Some(wgpu::VertexBufferLayout {
+                        array_stride: crate::interaction::air::STRIDE as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x4, 1 => Float32x4, 2 => Float32x4,
+                            3 => Float32x4, 4 => Float32x4,
+                        ],
+                    })];
+                &INSTANCES
             } else if film || spray {
                 &[]
             } else {
@@ -177,7 +215,7 @@ pub(super) fn create_pipeline(
         depth_stencil: (!film && !overlay && !spray && !lens_medium).then_some(
             wgpu::DepthStencilState {
                 format: surface.depth_format,
-                depth_write_enabled: Some(!underwater),
+                depth_write_enabled: Some(!underwater && !air),
                 depth_compare: Some(if underwater {
                     wgpu::CompareFunction::Always
                 } else {

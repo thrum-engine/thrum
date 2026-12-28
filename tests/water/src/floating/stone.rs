@@ -6,7 +6,8 @@ use std::sync::Arc;
 use thrum_water::query::{BodyAnswers, BodyQuery, QueryPoint};
 use thrum_water_model::{GRAVITY, Surface, TranslatingSolid, WaterEntry};
 const COLUMN: [f64; 2] = [184.0, 28.0];
-pub(super) const FOCUS: [f64; 2] = [COLUMN[0] + 0.5, COLUMN[1] + 0.5];
+const FOCUS: [f64; 2] = [COLUMN[0] + 0.5, COLUMN[1] + 0.5];
+pub(super) const OFFSHORE: f32 = 11.;
 const ID: u32 = 9;
 const DENSITY: f64 = 2700.0;
 const MASS: f64 = 1250.0 / GRAVITY;
@@ -30,10 +31,26 @@ pub(super) struct Strike {
 pub enum StoneStart {
     /// Release a heavy sphere on the opening tick.
     Drop,
+    /// Repeat the drop far enough from the bank for the full descent.
+    Deep,
     /// Start with undisturbed water and wait for a throw.
     Ready,
     /// Drop four equally sized boxes with increasing ballast.
     Ballast,
+}
+
+impl StoneStart {
+    pub(super) fn focus(self) -> [f64; 2] {
+        [FOCUS[0], self.channel() + 0.5]
+    }
+
+    fn channel(self) -> f64 {
+        if self == Self::Deep {
+            COLUMN[1] - f64::from(OFFSHORE)
+        } else {
+            COLUMN[1]
+        }
+    }
 }
 
 pub(super) struct Pose {
@@ -56,7 +73,9 @@ impl Stones {
         Self {
             start,
             items: match start {
-                StoneStart::Drop => vec![Stone::launch(0, 0, level, false, 0)],
+                StoneStart::Drop | StoneStart::Deep => {
+                    vec![Stone::launch(start, 0, 0, level, false, 0)]
+                }
                 StoneStart::Ready | StoneStart::Ballast => Vec::new(),
             },
             cargo: None,
@@ -102,8 +121,14 @@ impl Stones {
         let slot = |i| (i + usize::from(self.start == StoneStart::Ready)) % CAPACITY;
         let n = self.items.len();
         if n < CAPACITY {
-            self.items
-                .push(Stone::launch(slot(n), tick, self.level, flat, 0));
+            self.items.push(Stone::launch(
+                self.start,
+                slot(n),
+                tick,
+                self.level,
+                flat,
+                0,
+            ));
         } else if let Some((i, old)) = self
             .items
             .iter_mut()
@@ -113,6 +138,7 @@ impl Stones {
         {
             // Only reuse a resting slot. Its last query can still be in flight.
             *old = Stone::launch(
+                self.start,
                 slot(i),
                 tick,
                 self.level,
@@ -136,7 +162,9 @@ impl Stones {
         }
         if tick == 0 {
             self.items.clear();
-            if self.start == StoneStart::Drop || buttons.iter().any(|&pressed| pressed) {
+            if matches!(self.start, StoneStart::Drop | StoneStart::Deep)
+                || buttons.iter().any(|&pressed| pressed)
+            {
                 self.throw(tick, buttons[1]);
             }
         } else {
@@ -188,7 +216,14 @@ pub(super) struct Stone {
 }
 
 impl Stone {
-    fn launch(slot: usize, born: u64, level: f64, flat: bool, generation: u32) -> Self {
+    fn launch(
+        start: StoneStart,
+        slot: usize,
+        born: u64,
+        level: f64,
+        flat: bool,
+        generation: u32,
+    ) -> Self {
         let id = ID + u32::try_from(slot).expect("stone capacity");
         let (x, bottom, velocity) = if flat {
             (COLUMN[0] - 8., level + 0.48, [10.1, 1.65, 0.])
@@ -199,7 +234,7 @@ impl Stone {
                 [0.; 3],
             )
         };
-        let z = COLUMN[1] + LANES[slot];
+        let z = start.channel() + LANES[slot];
         let r = Self::axes(flat);
         let mass = 4. * std::f64::consts::PI / 3. * r.element_product() * DENSITY;
         // A fast spin holds the tilt over the short passage. The geometry
