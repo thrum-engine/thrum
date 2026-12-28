@@ -41,7 +41,7 @@ fn find() -> Result<()> {
     let game = Game::with(&out)?;
     let fit = Fit {
         target: said("TARGET")?,
-        // `thrum export --web` knows when a game has 2D scenes alone, and answers in this script's place.
+        // `thrum export --web` selects its engine from the checked declarations and answers in this script's place.
         stage: if said("PROFILE")? == "release" {
             Stage::Shipping
         } else {

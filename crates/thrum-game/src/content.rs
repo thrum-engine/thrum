@@ -173,6 +173,7 @@ pub struct IdDeclaration {
     location: &'static str,
     constant: &'static str,
     kind: fn() -> TypeId,
+    pub(crate) water: fn() -> bool,
 }
 
 impl IdDeclaration {
@@ -198,6 +199,7 @@ impl IdDeclaration {
             location,
             constant,
             kind: TypeId::of::<T>,
+            water: || T::declares_water(&mut Vec::new()),
         }
     }
 
@@ -687,6 +689,7 @@ pub(crate) fn missing(kind: &str, name: &str, nearest: Option<&str>) -> String {
 }
 
 pub(crate) struct Source {
+    pub(crate) water: bool,
     folder: PathBuf,
     #[cfg(all(target_os = "macos", feature = "play", feature = "dev"))]
     trace_records: Option<Arc<BTreeMap<String, String>>>,
@@ -710,6 +713,7 @@ impl Source {
             #[cfg(all(target_os = "macos", feature = "play", feature = "dev"))]
             trace_records: None,
             load: load::<T>,
+            water: T::declares_water(&mut Vec::new()),
             id: TypeId::of::<T>(),
             name: type_name::<T>(),
             #[cfg(feature = "multiplayer")]

@@ -2060,13 +2060,13 @@ impl SceneSource<Arc<PublicationPage>> for Source {
                 let mut game = self.game.borrow_mut();
                 solids.follow_shades(self.assets.shades.surfaces.as_ref());
                 let report = solids.extract(into, page, &game);
-                let water = self
-                    .outdoors
-                    .as_ref()
-                    .and_then(outdoors::Outdoors::take_notice);
-                game.storage
-                    .notices
-                    .extend(solids.take_notice().into_iter().chain(water));
+                game.storage.notices.extend(solids.take_notice());
+                #[cfg(any(feature = "weather", feature = "water"))]
+                game.storage.notices.extend(
+                    self.outdoors
+                        .as_ref()
+                        .and_then(outdoors::Outdoors::take_notice),
+                );
                 report
             })
     }
@@ -2380,7 +2380,7 @@ mod hands_tests;
 mod kept_tests;
 #[cfg(test)]
 mod lens_tests;
-#[cfg(all(test, feature = "dev", feature = "outdoors"))]
+#[cfg(all(test, feature = "dev", feature = "weather"))]
 mod light_saves_tests;
 #[cfg(test)]
 mod lights_tests;

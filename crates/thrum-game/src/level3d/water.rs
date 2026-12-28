@@ -367,6 +367,10 @@ impl Water {
 }
 
 impl ContentField for Water {
+    fn declares_water(_: &mut Vec<std::any::TypeId>) -> bool {
+        true
+    }
+
     fn sample() -> Option<String> {
         Some("Lake(at: (0.0, 60.0))".into())
     }

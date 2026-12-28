@@ -143,11 +143,24 @@ const WEB_LINT: &[WebLint] = &[
         features: Some("multiplayer,dev"),
         default_features: true,
     },
+    // A checked page may need either, both or neither. Compile each set on its own.
+    WebLint {
+        packages: &["thrum-game"],
+        targets: "--lib",
+        features: Some("multiplayer,weather"),
+        default_features: true,
+    },
+    WebLint {
+        packages: &["thrum-game"],
+        targets: "--lib",
+        features: Some("multiplayer,water"),
+        default_features: true,
+    },
     // The page of a game with a sky, which plays alone.
     WebLint {
         packages: &["thrum-game"],
         targets: "--lib",
-        features: Some("dev,outdoors"),
+        features: Some("dev,weather,water"),
         default_features: true,
     },
     WebLint {
@@ -218,8 +231,8 @@ pub(crate) fn check_windows() -> TaskResult {
 /// `./dev check` compiles neither, so a fault in either showed only when somebody made a release.
 pub(crate) fn check_phone() -> TaskResult {
     for features in [
-        "multiplayer,play,ui,sound,outdoors,dev",
-        "multiplayer,play,ui,sound,outdoors",
+        "multiplayer,play,ui,sound,weather,water,dev",
+        "multiplayer,play,ui,sound,weather,water",
     ] {
         cargo(&[
             "check",

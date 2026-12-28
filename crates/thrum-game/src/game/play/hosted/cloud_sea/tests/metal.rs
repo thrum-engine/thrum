@@ -53,7 +53,7 @@ fn pillar(scene: &mut Scene) {
 
 /// An open sky under scattered clouds and, after a second and a half, under a closed deck. In each the
 /// camera looks level first and then down.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 fn weathered() -> Game {
     Game::new("Weather").scene(|scene: &mut Scene| {
         scene.sky(Sky::clear().sun(50.0, 140.0).open());
@@ -91,7 +91,7 @@ impl Shown {
     }
 
     /// The mean of a whole row.
-    #[cfg(feature = "outdoors")]
+    #[cfg(feature = "weather")]
     fn row(&self, y: usize) -> [f32; 3] {
         let across = EXTENT[0] as usize;
         let row = &self.0[y * across..(y + 1) * across];
@@ -155,7 +155,7 @@ impl Drawn {
 
 /// An open sky has no line at its horizon under a weather either, and under a closed deck what is
 /// below is as grey as what is above.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 pub(super) fn weather_below_the_horizon() -> Outcome {
     let mut drawn = Drawn::new(weathered())?;
     for name in ["fair", "overcast"] {

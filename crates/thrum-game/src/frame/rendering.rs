@@ -159,7 +159,7 @@ pub enum WeatherDetail {
 
 impl WeatherDetail {
     /// Numeric tier index from 0 (`Low`) to 3 (`Ultra`).
-    #[cfg(feature = "outdoors")]
+    #[cfg(feature = "weather")]
     pub(crate) const fn tier(self) -> u8 {
         match self {
             Self::Low => 0,

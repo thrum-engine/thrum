@@ -141,6 +141,15 @@ fn each_kind_of_build_has_an_engine_of_its_own() {
     let page = engine.set("wasm32-unknown-unknown", Stage::Shipping);
     let flat = engine.set("wasm32-unknown-unknown", Stage::ShippingFlat);
     assert_ne!(page.folder, flat.folder);
+    let mut folders = std::collections::BTreeSet::from([page.folder.clone(), flat.folder.clone()]);
+    for stage in [
+        Stage::ShippingIndoor,
+        Stage::ShippingWeather,
+        Stage::ShippingWater,
+    ] {
+        let set = engine.set("wasm32-unknown-unknown", stage);
+        assert!(folders.insert(set.folder));
+    }
     // Cargo is not told what leaves the 3D renderer out, so it must not find the crates of the other.
     let own = page.folder.ancestors().nth(2).unwrap();
     for work in ["cargo", "cargo-flat"] {

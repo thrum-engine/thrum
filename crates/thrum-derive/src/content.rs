@@ -23,6 +23,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
             })?;
         }
     }
+    let mut types = Vec::new();
     let mut bind = Vec::new();
     let mut references = Vec::new();
     let sample = match &input.data {
@@ -35,6 +36,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     };
     let decode = match &input.data {
         Data::Struct(data) => {
+            types.extend(super::types(&data.fields));
             let shape = shape(&data.fields);
             let members = super::members(&data.fields);
             for member in &members {
@@ -63,6 +65,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
             let mut reference_arms = Vec::new();
             for (index, variant) in data.variants.iter().enumerate() {
                 let variant_name = &variant.ident;
+                types.extend(super::types(&variant.fields));
                 let shape = shape(&variant.fields);
                 let label = variant_name.to_string();
                 variants.push(quote!((#label, #shape)));
@@ -123,6 +126,17 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     });
     Ok(quote! {
         impl ::thrum::__derive::ContentField for #name {
+            fn declares_water(path: &mut ::std::vec::Vec<::core::any::TypeId>) -> bool {
+                let id = ::core::any::TypeId::of::<Self>();
+                if path.contains(&id) {
+                    return false;
+                }
+                path.push(id);
+                let found = false #(|| <#types as ::thrum::__derive::ContentField>::declares_water(path))*;
+                path.pop();
+                found
+            }
+
             fn decode(input: ::thrum::__derive::ContentInput<'_>) -> ::thrum::Result<Self> {
                 #decode
             }

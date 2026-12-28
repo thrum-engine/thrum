@@ -58,9 +58,8 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
         scene.rain = Some(solids.standing());
     }
     source.assets.shades.prepare(&mut scene);
-    let outdoors = outdoors::prepare(&source.game.borrow_mut(), &mut scene)?;
-    let (outdoors, parts) = outdoors.unzip();
-    source.outdoors = outdoors;
+    let (outdoors, parts) = outdoors::prepare(&source.game.borrow_mut(), &mut scene)?;
+    source.outdoors = Some(outdoors);
     let mut host = FrameHost::new_preparing(
         gpu.capabilities,
         gpu.queue,
@@ -75,7 +74,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     if governed {
         device_picture::govern(&look, reconstruction, &mut host)?;
     }
-    Ok((host, parts))
+    Ok((host, Some(parts)))
 }
 
 /// The governor's answers that an agent reads.
@@ -272,6 +271,7 @@ impl Source {
         solids.show_grass(&self.game.borrow_mut(), source, alpha);
         let mut frame = solids.frame(&self.game.borrow_mut(), extent)?;
         frame.view = frame.view.with_picture_seconds(seconds);
+        #[cfg(feature = "weather")]
         if let Some(outdoors) = &self.outdoors {
             let moment = (source, alpha);
             frame.view = outdoors.rain(&self.game.borrow_mut(), moment, &frame.view)?;

@@ -194,7 +194,7 @@ fn check_anywhere(device: &OpenedDevice, output: &Path) -> Outcome {
 }
 
 /// A saved rule goes on under the same sky: the next picture is the last one, a tick later.
-#[cfg(all(feature = "outdoors", feature = "dev"))]
+#[cfg(all(feature = "weather", feature = "dev"))]
 fn check_saved_rule(mut host: Host, saved: Game, output: &Path) -> Outcome {
     let before = picture(&mut host, 140, output, "before_a_save")?;
     let (next, kept) = {
@@ -213,7 +213,7 @@ fn check_saved_rule(mut host: Host, saved: Game, output: &Path) -> Outcome {
 }
 
 /// With the Sun low, a storm still shows its sky and the ground, and neither is white.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 fn check_storm_at_dusk(device: &OpenedDevice, output: &Path) -> Outcome {
     let game = Game::new("Dusk").scene(|scene: &mut Scene| {
         scene.sky(Sky::clear().sun(4.0, 190.0));
@@ -236,7 +236,7 @@ fn check_storm_at_dusk(device: &OpenedDevice, output: &Path) -> Outcome {
 
 /// Under a thunderhead a closed sky is darker than without it, down to the horizon, and no colour comes
 /// into it there. The camera opens for the dark ground, and the deck further off once turned white.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 fn check_thunderhead(device: &OpenedDevice, output: &Path) -> Outcome {
     let seen = |weather: Weather, name: &str| -> Outcome<[[f32; 3]; 3]> {
         let game = Game::new("Omen").scene(move |scene: &mut Scene| {
@@ -289,7 +289,7 @@ fn check_thunderhead(device: &OpenedDevice, output: &Path) -> Outcome {
 }
 
 /// A storm closes the sky over a scene, and a scene without weather in the same game stays clear.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 pub(super) fn check_weather(device: &OpenedDevice, output: &Path) -> Outcome {
     #[derive(Scene, Default)]
     struct Moor;

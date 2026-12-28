@@ -314,13 +314,29 @@ impl Game {
     /// ```
     #[doc(hidden)]
     pub fn __face(&self) -> String {
-        let theme = &self.description.theme;
+        let description = &self.description;
+        let theme = &description.theme;
+        let scenes = || description.scenes.iter().flatten().map(|(_, scene)| scene);
+        let weather = scenes().any(|scene| scene.declares_weather(&description.resources));
+        let water = description
+            .rules_module
+            .and_then(|rules| rules.water)
+            .unwrap_or_else(|| scenes().any(Definition::can_edit_level))
+            || description.content.iter().any(|source| source.water)
+            || crate::library::ids(description.library_set)
+                .iter()
+                .any(|id| (id.water)())
+            || scenes()
+                .flat_map(|scene| &scene.files)
+                .any(|file| file.declares_water());
         serde_json::json!({
             "name": self.description.name,
             "panel": theme.panel.css(),
             "ink": theme.ink.css(),
             "accent": theme.accent.css(),
-            "is_3d": self.description.scenes.iter().flatten().any(|(_, scene)| scene.is_3d()),
+            "is_3d": scenes().any(Definition::is_3d),
+            "uses_weather": weather,
+            "uses_water": water,
         })
         .to_string()
     }
@@ -2735,6 +2751,58 @@ impl HistoryGame for Authority {
 
 #[cfg(test)]
 mod tests {
+    use crate::{Content, Game, LevelMut3d, Scene, Sky, Water, Weather};
+
+    fn face(game: &Game, weather: bool, water: bool) {
+        let face: serde_json::Value = serde_json::from_str(&game.__face()).expect("game face");
+        assert_eq!(face["is_3d"], true);
+        assert_eq!(face["uses_weather"], weather);
+        assert_eq!(face["uses_water"], water);
+    }
+
+    #[test]
+    fn the_face_covers_inactive_scenes_and_never_plays_a_level_to_choose_its_renderer() {
+        #[derive(Scene)]
+        struct Storm;
+        fn fill(mut level: LevelMut3d<'_>) {
+            level.pour(Water::lake((4, 2)));
+            panic!("export ran a rule");
+        }
+        let fixed = |scene: &mut Scene| scene.sky(Sky::clear().over_clouds(5.0));
+        face(&Game::new("Cloud sea").scene(fixed), false, false);
+        face(
+            &Game::new("Weather")
+                .scene(fixed)
+                .scene(|scene: &mut Scene<Storm>| {
+                    scene.sky(Sky::clear());
+                    scene.weather(Weather::fair());
+                }),
+            true,
+            false,
+        );
+        face(
+            &Game::new("Pond").scene(|scene: &mut Scene| {
+                fixed(scene);
+                scene.on_enter(fill);
+            }),
+            false,
+            true,
+        );
+    }
+
+    #[test]
+    fn a_water_content_field_is_a_declaration_even_without_a_pour_call_or_content_files() {
+        #[derive(Content)]
+        enum Feature {
+            Dry,
+            Stream(Option<Vec<(Water, u32)>>),
+        }
+        let game = Game::new("Content")
+            .content::<Feature>("features")
+            .scene(|scene: &mut Scene| scene.sky(Sky::clear()));
+        face(&game, false, true);
+    }
+
     impl super::TestGame {
         pub(crate) fn stored_paths(&self) -> usize {
             self.candidate

@@ -487,21 +487,17 @@ fn seen(x: f32, y: f32, z: f32) -> [u32; 2] {
     [160.0 + x * scale, 90.0 - (y - 1.0) * scale].map(|axis| axis as u32)
 }
 
-#[cfg(feature = "outdoors")]
-const PLANTED: u32 = here!() + 4;
-#[cfg(feature = "outdoors")]
+const PLANTED: u32 = here!() + 3;
 fn plant(mut level: LevelMut3d<'_>) {
     level.load(&Terrain::flat(64), LAID);
     level.plant(Plants::of(Model::cone(2, 6)).apart(12));
 }
-#[cfg(feature = "outdoors")]
 fn plant_a_file(mut level: LevelMut3d<'_>) {
     level.load(&Terrain::flat(64), LAID);
     level.plant(Plants::of(Model::new(POST_FILE).height(6)).apart(12));
 }
 
 /// A tree of a wood is named by the line that planted it, whether a shape or a maker's own file.
-#[cfg(feature = "outdoors")]
 pub(super) fn wood() -> Outcome {
     // A game's generated catalog does this when it lists a model.
     crate::__derive::link_models();
@@ -520,7 +516,6 @@ pub(super) fn wood() -> Outcome {
     names_a_tree(files, "asset", "looks/post", PLANTED + 5)
 }
 
-#[cfg(feature = "outdoors")]
 fn names_a_tree(game: Game, of: &str, name: &str, line: u32) -> Outcome {
     let game = game.test()?;
     let near = |at: &&Transform3d| at.position.x.f32().hypot(at.position.z.f32());

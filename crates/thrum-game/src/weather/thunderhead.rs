@@ -102,7 +102,7 @@ impl Called {
     }
 
     /// The cloud that a picture shows.
-    #[cfg(feature = "outdoors")]
+    #[cfg(feature = "weather")]
     pub(super) fn drawn(&self, air: &Air) -> thrum_cloud_model::Tower {
         let (grown, faded) = self.life(air);
         let [x, z] = self.heading.map(|axis| f64::from(axis.float()));

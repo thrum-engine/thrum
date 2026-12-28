@@ -61,6 +61,9 @@ TOOL = MATCH | {"thrum-app-web", "thrum-cli", "thrum-cook", "thrum-hearing", "th
                 "thrum-playtest", "thrum-review", "thrum-test-support"}
 INDOOR = MATCH | {"thrum-app", "thrum-asset-gpu", "thrum-audio", "thrum-hearing",
                   "thrum-land-gpu", "thrum-nav-overlay", "thrum-render", "thrum-ui"}
+WEATHER = {"thrum-cloud-model", "thrum-clouds"}
+# The spectrum samples rain forcing, which uses the CPU cloud field. The cloud drawer is optional.
+WATER = {"thrum-cloud-model", "thrum-rain-model", "thrum-sea", "thrum-sea-model", "thrum-water", "thrum-water-model"}
 DEVICE_RUNTIME = {"wgpu", "wgpu-core", "wgpu-hal", "wgpu-types", "winit", "metal", "raw-window-handle",
                   "thrum-app", "thrum-asset-gpu", "thrum-render", "thrum-audio", "cpal", "rodio"}
 # label, package, features (None means the CLI including build and dev targets), expected workspace set
@@ -70,6 +73,9 @@ FEATURE_TREES = (
     ("headless", "thrum-game", "", HEADLESS),
     ("multiplayer", "thrum-game", "multiplayer", MATCH),
     ("indoor", "thrum-game", "play,ui,sound,multiplayer", INDOOR),
+    ("weather", "thrum-game", "play,ui,sound,multiplayer,weather", INDOOR | WEATHER),
+    ("water", "thrum-game", "play,ui,sound,multiplayer,water", INDOOR | WATER),
+    ("weather-water", "thrum-game", "play,ui,sound,multiplayer,weather,water", INDOOR | WEATHER | WATER),
 )
 
 
@@ -1108,7 +1114,10 @@ ISOLATED_TESTS = (
     ("thrum-cli", "", "sound_catalog::a_store_cooked_with_other_layers_refuses_startup"),
     ("thrum-cli", "", "figures::a_person_turns_hard_and_never_skates"),
     ("thrum-cli", "", "cloth::the_cloak_stays_out_of_the_legs"),
-    ("thrum-game", "play,ui,sound", "game::play::hosted::outdoors::tests::a_game_with_weather_says_which_feature_draws_it"),
+    ("thrum-cli", "", "effect_files_cli::the_cooker_and_the_headless_loader_refuse_the_same_effect_at_the_same_field"),
+    ("thrum-game", "play,ui,sound", "game::play::hosted::outdoors::tests::drawing_a_wood_needs_only_play"),
+    ("thrum-game", "water", "game::play::hosted::outdoors::tests::a_game_with_weather_says_which_feature_draws_it"),
+    ("thrum-game", "weather", "game::play::hosted::outdoors::tests::a_game_with_water_says_which_feature_draws_it"),
 )
 
 

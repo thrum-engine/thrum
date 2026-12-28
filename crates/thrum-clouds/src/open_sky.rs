@@ -49,6 +49,38 @@ impl Default for OpenSky {
 }
 
 impl OpenSky {
+    /// The part of a thunderhead's shade on a deck that the camera does not open for, in stops.
+    const KEPT_DARK: f64 = 0.4;
+
+    /// How many stops darker than the light at this eye a picture is, for the shade of a thunderhead.
+    ///
+    /// The camera reads the light where it stands. It would open for the shade until the deck further off,
+    /// which has more light, was white.
+    #[must_use]
+    pub fn exposure_reduction(
+        tower: Option<thrum_cloud_model::Tower>,
+        travel: [f64; 2],
+        kind: f64,
+        coverage: f64,
+        eye: [f32; 3],
+    ) -> f32 {
+        let Some(tower) = tower else {
+            return 0.0;
+        };
+        let [x, y, z] = eye.map(f64::from);
+        let [east, south] = [0, 1].map(|axis| tower.centre[axis] + travel[axis]);
+        let left = tower
+            .shade(y - OpenSky::LOWEST_BASE)
+            .leaves((east - x).hypot(south - z));
+        // Separate heaps are no deck to shade, and below this coverage there is none.
+        let deck = (OpenSky::BANKS - kind) / (OpenSky::BANKS - OpenSky::OVERCAST);
+        let closed = (coverage - 0.55) / 0.35;
+        let stops = -left.log2() * deck.clamp(0.0, 1.0) * closed.clamp(0.0, 1.0);
+        #[expect(clippy::cast_possible_truncation, reason = "a stop or two")]
+        let kept = (Self::KEPT_DARK * stops) as f32;
+        kept
+    }
+
     /// The kind of weather whose deck brings a storm.
     pub const STORM: f64 = 0.0;
     /// The kind of weather that is one closed deck.

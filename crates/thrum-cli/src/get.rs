@@ -72,7 +72,7 @@ pub(crate) fn the_rest(cargo: &Cargo<'_>, of: Wanted) -> Result<()> {
     let missing = |name: &str| {
         release.part(name).is_some() && !release.folder.join("parts").join(name).is_dir()
     };
-    let mut sets = of.sets(None).into_iter();
+    let mut sets = of.sets().into_iter();
     if sets.any(|(target, stage)| missing(&engine::name(target, stage))) {
         let tool = cargo.engine.started_as()?;
         engine::behind(&tool, &["get", of.word()], cargo.directory)?;
@@ -100,20 +100,17 @@ impl Wanted {
         }
     }
 
-    /// The compiled engines, the one for making a game first. A page for players leaves out what draws
-    /// 3D scenes when its game is known to have none.
-    fn sets(self, flat: Option<bool>) -> Vec<(&'static str, Stage)> {
+    /// The compiled engines. The making set can load any scene on the next save.
+    fn sets(self) -> Vec<(&'static str, Stage)> {
         match self {
-            Self::Web => {
-                let mut sets = vec![(PAGE, Stage::Making)];
-                if flat != Some(true) {
-                    sets.push((PAGE, Stage::Shipping));
-                }
-                if flat != Some(false) {
-                    sets.push((PAGE, Stage::ShippingFlat));
-                }
-                sets
-            }
+            Self::Web => vec![
+                (PAGE, Stage::Making),
+                (PAGE, Stage::Shipping),
+                (PAGE, Stage::ShippingFlat),
+                (PAGE, Stage::ShippingIndoor),
+                (PAGE, Stage::ShippingWeather),
+                (PAGE, Stage::ShippingWater),
+            ],
             Self::Ios => vec![
                 (SIMULATOR, Stage::Making),
                 (SIMULATOR, Stage::Shipping),
@@ -214,7 +211,7 @@ fn get(context: &mut CliContext<'_>, asked: Asked) -> Result<ExitCode> {
             folders.push(part(release, &name)?);
         }
         for wanted in &asked.wanted {
-            for (target, stage) in wanted.sets(None) {
+            for (target, stage) in wanted.sets() {
                 folders.push(part(release, &engine::name(target, stage))?);
             }
         }
@@ -284,7 +281,7 @@ fn for_a_game(
             for target in wanted.targets() {
                 targets::have(&cargo.compiler, target)?;
             }
-            for (target, stage) in wanted.sets(None) {
+            for (target, stage) in wanted.sets() {
                 have(Some(target), stage)?;
             }
         }

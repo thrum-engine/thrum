@@ -36,6 +36,22 @@ use crate::{
 /// later export of the same game may replace.
 const RECORD: &str = ".thrum-export.json";
 
+/// A probe from an older SDK can say nothing about either feature. Keep the
+/// complete set for unknown answers, even for games which start in an empty menu.
+fn shipping_page(face: &Value) -> Stage {
+    match (
+        face["is_3d"].as_bool(),
+        face["uses_weather"].as_bool(),
+        face["uses_water"].as_bool(),
+    ) {
+        (Some(false), _, _) => Stage::ShippingFlat,
+        (Some(true), Some(false), Some(false)) => Stage::ShippingIndoor,
+        (Some(true), Some(true), Some(false)) => Stage::ShippingWeather,
+        (Some(true), Some(false), Some(true)) => Stage::ShippingWater,
+        _ => Stage::Shipping,
+    }
+}
+
 /// Build one target and return what was made with the folder that holds it.
 pub(crate) fn run(
     directory: &Path,
@@ -119,17 +135,8 @@ pub(crate) fn run(
         ExportTarget::Web => Some(rules::face(&cargo, &output)?),
         _ => None,
     };
-    let flat = face.as_ref().is_some_and(|face| face["is_3d"] == false);
-    let graph = if web {
-        let stage = if flat {
-            Stage::ShippingFlat
-        } else {
-            Stage::Shipping
-        };
-        Graph::of(&cargo, stage)?
-    } else {
-        None
-    };
+    let stage = face.as_ref().map_or(Stage::Shipping, shipping_page);
+    let graph = if web { Graph::of(&cargo, stage)? } else { None };
     let plan = Plan {
         cargo: &cargo,
         copy: graph
@@ -137,7 +144,7 @@ pub(crate) fn run(
             .map(|graph| graph.cargo(&cargo))
             .transpose()?,
         digest: &digest,
-        flat,
+        stage,
         remaps: remaps(&cargo, environment)?,
         catalog: output.join("catalog.json"),
     };
@@ -172,9 +179,8 @@ pub(super) struct Plan<'a> {
     /// The copy of the game that its page is compiled from, where the game needs one.
     copy: Option<Cargo<'a>>,
     pub(super) digest: &'a str,
-    /// The game has 2D scenes alone and players fetch it, so its program leaves out what draws 3D
-    /// ones (`thrum_render::solid`).
-    pub(super) flat: bool,
+    /// One choice governs the build, licence list and sound module.
+    stage: Stage,
     /// Compiler options that rewrite this machine's paths in what the build embeds.
     pub(super) remaps: Vec<String>,
     /// The catalog the engine finds beside its cooked store.
@@ -184,11 +190,7 @@ pub(super) struct Plan<'a> {
 impl<'a> Plan<'a> {
     /// Which compiled engine the export's builds use.
     pub(super) fn stage(&self) -> Stage {
-        if self.flat {
-            Stage::ShippingFlat
-        } else {
-            Stage::Shipping
-        }
+        self.stage
     }
 
     /// What Cargo compiles: the game, or its copy with the engine's source.
@@ -242,7 +244,7 @@ impl<'a> Plan<'a> {
         let here = target != ExportTarget::Server || cfg!(target_os = "linux");
         if cargo.engine_source()?.is_none() {
             build.args(build_features(target));
-            if self.flat {
+            if self.stage == Stage::ShippingFlat {
                 flags.extend(["--cfg".into(), "thrum_flat".into()]);
             }
         } else if here {
@@ -645,6 +647,32 @@ impl Drop for Staging {
     fn drop(&mut self) {
         if !self.1 {
             drop(fs::remove_dir_all(&self.0));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stage, json, shipping_page};
+
+    #[test]
+    fn page_sets_include_every_declared_feature_and_cover_an_older_probe() {
+        for (weather, water, expected) in [
+            (false, false, Stage::ShippingIndoor),
+            (true, false, Stage::ShippingWeather),
+            (false, true, Stage::ShippingWater),
+            (true, true, Stage::Shipping),
+        ] {
+            let face = json!({"is_3d":true,"uses_weather":weather,"uses_water":water});
+            assert!(shipping_page(&face) == expected, "{face}");
+        }
+        assert!(shipping_page(&json!({"is_3d": false})) == Stage::ShippingFlat);
+        for old in [
+            json!({}),
+            json!({"is_3d": true}),
+            json!({"is_3d": true,"uses_water": false}),
+        ] {
+            assert!(shipping_page(&old) == Stage::Shipping);
         }
     }
 }

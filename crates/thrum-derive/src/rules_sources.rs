@@ -48,6 +48,7 @@ pub(super) fn local(module: &Ident) -> TokenStream {
         quote!((
             ::core::option::Option::None,
             ::core::option::Option::None,
+            ::core::option::Option::None,
             ::core::option::Option::None
         ))
     })
@@ -196,10 +197,32 @@ fn collect(
     Ok(())
 }
 
+/// The checked rules supply the complete set of files. A write to the level
+/// can be spelled as a method, a qualified function or a value passed to a
+/// helper. Inspect compiler tokens, including macro arguments, without running
+/// those rules. Keep the renderer for unreadable or further included source.
+fn declares_water(input: TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+    input.into_iter().any(|token| match token {
+        TokenTree::Group(group) => declares_water(group.stream()),
+        TokenTree::Ident(name) => matches!(
+            name.to_string().trim_start_matches("r#"),
+            "pour" | "Water" | "include"
+        ),
+        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+    })
+}
+
 fn fingerprint(files: &BTreeMap<String, Vec<u8>>, tracked: &[PathBuf]) -> TokenStream {
     proc_macro2::fallback::force();
     let thrum_build_id::rules::Fingerprint { source, tokens } =
         thrum_build_id::rules::fingerprint(PROFILE, files);
+    let water = files.values().any(|file| {
+        std::str::from_utf8(file)
+            .ok()
+            .and_then(|code| code.parse().ok())
+            .is_none_or(declares_water)
+    });
     proc_macro2::fallback::unforce();
     let tracked = tracked.iter().map(|path| path.to_string_lossy());
     // Only the CLI's selected dev game has a required game() entry.
@@ -234,6 +257,27 @@ fn fingerprint(files: &BTreeMap<String, Vec<u8>>, tracked: &[PathBuf]) -> TokenS
         const _: ::core::option::Option<&str> = ::core::option_env!("THRUM_DEV_GAME_ENTRY");
         const _: ::core::option::Option<&str> = ::core::option_env!("THRUM_DEV_WEB_LIBRARY");
         #(const _: &[u8] = ::core::include_bytes!(#tracked);)*
-        (::core::option::Option::Some(#source),::core::option::Option::Some(#tokens),#entry)
+        (::core::option::Option::Some(#source),::core::option::Option::Some(#tokens),#entry,::core::option::Option::Some(#water))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::declares_water;
+
+    #[test]
+    fn declarations_include_nested_rules_and_aliases_without_treating_comments_as_code() {
+        for code in [
+            "mod side { fn later() { level.pour(lake) } }",
+            "use thrum::Water as W;",
+            "let write = LevelMut3d::r#pour;",
+            "map!(|ground| ground.pour(content.lake))",
+            "include!(\"rules.rs\");",
+        ] {
+            assert!(declares_water(code.parse().expect("Rust tokens")), "{code}");
+        }
+        let dry = r#"fn walls(level: LevelMut3d) { level.plant(oak); say("Water"); } // .pour(...)
+        "#;
+        assert!(!declares_water(dry.parse().expect("Rust tokens")));
+    }
 }

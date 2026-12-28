@@ -25,7 +25,9 @@ RENDER = (
     "runtime_host runtime present frame governor contribution extract apple_tile registry_audit",
 )
 ROOTS = {"crates/thrum-game/src/": GAME, "crates/thrum-render/src/": RENDER}
-PATHS = re.compile(r"\buse\s+(?=[\w:{])(?P<tree>[^;]+);|\b(?:super|crate|self)(?:\s*::\s*(?:r#)?\w+)+")
+# A restricted visibility names an ancestor, without reading anything from it.
+PATHS = re.compile(r"(?P<scope>\bpub\s*\(\s*in\s+(?:crate|super|self)(?:\s*::\s*(?:r#)?\w+)*\s*\))|"
+                   r"\buse\s+(?=[\w:{])(?P<tree>[^;]+);|\b(?:super|crate|self)(?:\s*::\s*(?:r#)?\w+)+")
 TOKEN = re.compile(r"(?:r#)?(\w+)|([{},*])")
 EXPORT = re.compile(r"\bpub(?:\s*\([^)]*\))?\s*$")
 
@@ -55,6 +57,8 @@ def tree(text):
 def imports(code):
     """Record all paths before resolving any, so the file order and an unchanged re-export cannot hide an edge."""
     for match in PATHS.finditer(code):
+        if match["scope"]:
+            continue
         reexport = match["tree"] and EXPORT.search(code, max(0, match.start() - 72), match.start())
         line = code.count("\n", 0, match.start()) + 1
         for parts, alias in tree(match["tree"] or match[0]):

@@ -19,9 +19,10 @@ test = false
 
 [features]
 # The window and capture, for `cargo play`. The rules run without them.
-default = ["play", "outdoors"]
+default = ["play", "weather", "water"]
 play = ["thrum/play"]
-outdoors = ["thrum/outdoors"]
+weather = ["thrum/weather"]
+water = ["thrum/water"]
 
 [dependencies]
 thrum = { package = "thrum-game", path = "../../crates/thrum-game", default-features = false }

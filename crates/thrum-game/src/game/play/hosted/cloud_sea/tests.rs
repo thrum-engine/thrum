@@ -105,7 +105,7 @@ fn the_sky_goes_on_below_and_clouds_swallow_a_pillar() -> metal::Outcome {
     metal::below_the_horizon()
 }
 
-#[cfg(all(target_os = "macos", feature = "outdoors"))]
+#[cfg(all(target_os = "macos", feature = "weather"))]
 #[test]
 fn an_open_sky_has_no_line_at_its_horizon_under_a_weather() -> metal::Outcome {
     metal::weather_below_the_horizon()

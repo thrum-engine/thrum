@@ -120,7 +120,7 @@ impl Scratch {
         );
         root.write(
             "engine/crates/thrum-game/Cargo.toml",
-            "[package]\nname = \"thrum-game\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nname = \"thrum_game\"\n[features]\nmultiplayer = []\nplay = []\nui = []\nsound = []\noutdoors = []\npinned-metal = []\ndev = []\n[dependencies]\nmarks = { path = \"../marks\" }\nknots = { path = \"../../knots\" }\n",
+            "[package]\nname = \"thrum-game\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nname = \"thrum_game\"\n[features]\nmultiplayer = []\nplay = []\nui = []\nsound = []\nweather = []\nwater = []\npinned-metal = []\ndev = []\n[dependencies]\nmarks = { path = \"../marks\" }\nknots = { path = \"../../knots\" }\n",
         );
         let library = "pub use marks::Mark;\npub trait Marked {\n    const NAME: &str;\n}\npub fn tide(metres: u8) -> String {\n    format!(\"high water at {}\", knots::count(metres))\n}\n// As in the engine's calls to a Mac, a panic may cross this one.\npub fn sound(horn: extern \"C-unwind\" fn()) {\n    horn();\n}\n";
         root.write(LIBRARY, library);

@@ -136,10 +136,8 @@ pub(super) fn install_program(
                 && solids.draws(&new_test_game)
         })
         && source.drawn3d.is_some() == drawn3d::used(&new_test_game)
-        && source.outdoors.as_ref().map_or_else(
-            || source.solids.is_none() || !new_test_game.has_weather(),
-            |outdoors| outdoors.draws(&new_test_game),
-        )
+        && (source.solids.is_none()
+            || outdoors::Outdoors::draws(source.outdoors.as_ref(), &new_test_game))
         // The maps of the clouds turn with the ticks, and a save can change a paused game's sky.
         && source.game.borrow_mut().weather() == new_test_game.weather()
         && u32::try_from(source.game.borrow_mut().runtime.read().capacity()) == Ok(new_capacity)
@@ -208,7 +206,9 @@ pub(super) fn install_program(
             scene.rain = Some(solids.standing());
         }
         reader.shades.prepare(&mut scene);
-        (outside, parts) = outdoors::prepare(&new_test_game, &mut scene)?.unzip();
+        let (drawing, places) = outdoors::prepare(&new_test_game, &mut scene)?;
+        outside = Some(drawing);
+        parts = Some(places);
         scene3d = Some(scene);
     }
     let over = super::overlay::over(&new_test_game, host.world_mut());

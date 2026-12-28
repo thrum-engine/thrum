@@ -86,6 +86,12 @@ pub(crate) enum Stage {
     /// The people who will fetch it as a page, when the game has 2D scenes alone. The engine then leaves
     /// out what draws 3D ones, which they would fetch for nothing.
     ShippingFlat,
+    /// Base 3D, including woods and a sea of cloud below the player.
+    ShippingIndoor,
+    /// A sky with weather, without the level water renderer.
+    ShippingWeather,
+    /// Level water drawn under a fixed sky.
+    ShippingWater,
 }
 
 /// What a set of compiled crates has to agree with a build about.
@@ -131,7 +137,11 @@ impl Fit {
     /// leaves it out goes to the compiler and not to Cargo, which would take a crate of one for the other's.
     pub(crate) fn work(&self) -> &'static str {
         match self.stage {
-            Stage::Making | Stage::Shipping => "cargo",
+            Stage::Making
+            | Stage::Shipping
+            | Stage::ShippingIndoor
+            | Stage::ShippingWeather
+            | Stage::ShippingWater => "cargo",
             Stage::ShippingFlat => "cargo-flat",
         }
     }
@@ -165,9 +175,11 @@ impl Fit {
         let mut features = vec!["multiplayer"];
         if draws.iter().any(|system| self.target.contains(system)) {
             features.extend(["play", "ui", "sound", "pinned-metal"]);
-            // Only a 3D scene has weather.
-            if self.stage != Stage::ShippingFlat {
-                features.push("outdoors");
+            match self.stage {
+                Stage::Making | Stage::Shipping => features.extend(["weather", "water"]),
+                Stage::ShippingFlat | Stage::ShippingIndoor => {}
+                Stage::ShippingWeather => features.push("weather"),
+                Stage::ShippingWater => features.push("water"),
             }
         }
         if !self.ships() {
@@ -188,6 +200,9 @@ pub(crate) fn name(target: &str, stage: Stage) -> String {
         Stage::Making => "dev",
         Stage::Shipping => "ship",
         Stage::ShippingFlat => "ship-flat",
+        Stage::ShippingIndoor => "ship-indoor",
+        Stage::ShippingWeather => "ship-weather",
+        Stage::ShippingWater => "ship-water",
     };
     format!("{target}-{kind}")
 }

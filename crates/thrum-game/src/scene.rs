@@ -190,6 +190,25 @@ impl Definition {
             || self.grade.is_some()
     }
 
+    pub(crate) fn declares_weather(&self, shared: &[ValueRef]) -> bool {
+        self.resources
+            .iter()
+            .chain(shared)
+            .any(|value| value.any().is::<crate::Weather>())
+    }
+
+    /// Hand-built games have no checked rule files. Preserve water for any
+    /// declaration that can change the level, including inactive phases.
+    pub(crate) fn can_edit_level(&self) -> bool {
+        self.main
+            .iter()
+            .map(|(_, rule)| rule)
+            .chain(&self.enter)
+            .chain(&self.exit)
+            .chain(self.phases.iter().flat_map(PhaseDefinition::rules))
+            .any(|rule| crate::level3d::edits(&rule.invoke.signature))
+    }
+
     pub(crate) fn level_limit(&self) -> usize {
         // A level file has places of its own, whatever a maker puts in it.
         let files = self.files.iter().map(|file| file.places());

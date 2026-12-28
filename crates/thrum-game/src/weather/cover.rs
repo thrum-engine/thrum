@@ -40,7 +40,7 @@ pub(super) fn covering(kind: Num, share: Num) -> Num {
 
 /// What each coverage of the model covers, as a part of the most that the kind can: a storm's deck,
 /// an overcast one, one that breaks into banks, and banks.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 const FILLED: [(f32, [f32; 4]); 15] = [
     (0.0, [0.0, 0.0, 0.0, 0.0]),
     (0.2, [0.0, 0.0, 0.03, 0.05]),
@@ -59,11 +59,11 @@ const FILLED: [(f32, [f32; 4]); 15] = [
     (1.0, [1.0, 1.0, 1.0, 1.0]),
 ];
 /// The kinds that these columns were measured at.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 const COLUMNS: [f32; 4] = [0.0, 0.333, 0.45, 0.667];
 
 /// The coverage of the cloud model that covers this share of the sky with this kind of cloud.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 pub(super) fn coverage(kind: Num, share: Num) -> Num {
     let part = (share / most(kind)).min(Num::ONE);
     let filled = FILLED.map(|(coverage, columns)| {

@@ -451,6 +451,24 @@ class RepositoryChecks(unittest.TestCase):
                 for offender in ("wgpu", "wgpu-hal", "winit", "cpal", "thrum-audio", "thrum-render"):
                     self.assertIn(f"device dependency {offender}", check(full | {offender}))
 
+    def test_independent_web_profiles_are_present_and_disjoint(self):
+        profiles = {label: (set(features.split(",")), set(packages))
+                    for label, _, features, packages in repo_check.FEATURE_TREES if features}
+        base, packages = profiles["indoor"]
+        self.assertTrue({"weather", "water", "outdoors"}.isdisjoint(base))
+        self.assertTrue({"thrum-water", "thrum-clouds", "thrum-rain-model"}.isdisjoint(packages))
+        for label, feature, only, absent in [
+            ("weather", "weather", "thrum-clouds", "thrum-water"),
+            ("water", "water", "thrum-water", "thrum-clouds"),
+        ]:
+            features, closed = profiles[label]
+            self.assertEqual(features, base | {feature})
+            self.assertIn(only, closed)
+            self.assertNotIn(absent, closed)
+        for group in [0, 1]:
+            self.assertEqual(profiles["weather-water"][group],
+                             profiles["weather"][group] | profiles["water"][group])
+
     def test_isolated_feature_case_must_execute_exactly_once(self):
         cases = [("a-package", "play", "tests::visible")]
         ok = "test tests::visible ... ok\n"

@@ -991,7 +991,7 @@ impl Weather {
     }
 
     /// Whether it rains, snows, blows dust, has fog, lightning, snowpack, or will by the end of a turn.
-    #[cfg(any(feature = "outdoors", feature = "sound"))]
+    #[cfg(any(feature = "weather", feature = "sound"))]
     pub(crate) fn may_rain(&self) -> bool {
         self.from.rain.max(self.to.rain) > Num::ZERO
             || self.from.snow.max(self.to.snow) > Num::ZERO
@@ -1004,7 +1004,7 @@ impl Weather {
     }
 
     /// The sky a picture shows. A paused game shows its last tick, and the clouds stand still.
-    #[cfg(feature = "outdoors")]
+    #[cfg(feature = "weather")]
     pub(crate) fn shown(&self, paused: bool) -> Shown {
         let now = self.now();
         let number = |value: Num| f64::from(value.float());
@@ -1077,7 +1077,7 @@ impl Weather {
 }
 
 /// The clouds of one tick, in the numbers that draw them.
-#[cfg(feature = "outdoors")]
+#[cfg(feature = "weather")]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Shown {
     /// The coverage of the cloud model, which is not the share of the sky.

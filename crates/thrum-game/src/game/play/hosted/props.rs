@@ -85,7 +85,6 @@ impl Props {
     }
 
     /// The place of a planted model in the list, and what stands it on a plant's foot.
-    #[cfg(feature = "outdoors")]
     pub(super) fn stands(&self, model: &Model, models: &[CatalogModel]) -> Option<(usize, Mat4)> {
         let Solid::Asset(asset) = model.solid else {
             return None;

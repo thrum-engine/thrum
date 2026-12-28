@@ -247,6 +247,7 @@ impl LevelFile<'_> {
     ) -> Self {
         let give = Arc::new(give);
         self.says().properties.push(Property {
+            water: V::declares_water(&mut Vec::new()),
             name: name.to_owned(),
             component: crate::names::type_name::<T>(),
             check: |value| read::<V>(value).map(|_| ()),
@@ -311,6 +312,7 @@ type Given = Box<dyn FieldTweak + Send + Sync>;
 
 /// A property that a component takes.
 struct Property {
+    water: bool,
     name: String,
     component: &'static str,
     /// Whether the type that takes it can read a value.
@@ -420,6 +422,10 @@ impl Plan {
         let print = self.sorted(&says, &level).print;
         says.known = Some((Arc::downgrade(&level), print));
         print
+    }
+
+    pub(crate) fn declares_water(&self) -> bool {
+        self.says().properties.iter().any(|property| property.water)
     }
 
     /// How many pieces a scene keeps room for: those the file has, and more, so that few saves of it

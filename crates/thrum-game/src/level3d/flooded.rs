@@ -35,7 +35,7 @@ pub(crate) struct Lattice {
     /// The surface over each height, and beside the water the surface next to it. NaN elsewhere.
     pub(crate) level: Vec<f32>,
     #[cfg_attr(
-        not(feature = "outdoors"),
+        not(feature = "water"),
         expect(dead_code, reason = "only what draws the water reads it")
     )]
     pub(crate) wet: Vec<bool>,
@@ -43,13 +43,13 @@ pub(crate) struct Lattice {
     pub(crate) flow: Vec<[f32; 2]>,
     /// The slope of the surface, along the current.
     #[cfg_attr(
-        not(feature = "outdoors"),
+        not(feature = "water"),
         expect(dead_code, reason = "only what draws the water reads it")
     )]
     pub(crate) slope: Vec<f32>,
     /// The most metres of open water the wind has.
     #[cfg_attr(
-        not(feature = "outdoors"),
+        not(feature = "water"),
         expect(dead_code, reason = "only what draws the water reads it")
     )]
     pub(crate) breadth: f32,
@@ -109,7 +109,7 @@ impl Flooded {
     }
 
     #[cfg_attr(
-        not(feature = "outdoors"),
+        not(feature = "water"),
         expect(dead_code, reason = "only what draws the water asks for it")
     )]
     pub(crate) fn lattice(&self) -> &Lattice {

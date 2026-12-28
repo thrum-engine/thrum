@@ -410,9 +410,12 @@ class Release:
     def features(self, name):
         """What an engine in the downloads was compiled with, which its own list of crates says for the Mac."""
         kind = name.removeprefix(f"thrum-{self.version}-").removesuffix(".tar.zst")
-        target, _, stage = re.fullmatch(r"(.+?)-((dev|ship|ship-flat))", kind).groups()
+        target, stage = re.fullmatch(r"(.+?)-(dev|ship(?:-flat|-indoor|-weather|-water)?)", kind).groups()
         features = ["multiplayer", "play", "ui", "sound", "pinned-metal"]
-        features += [] if stage == "ship-flat" else ["outdoors"]
+        if stage in ("dev", "ship", "ship-weather"):
+            features.append("weather")
+        if stage in ("dev", "ship", "ship-water"):
+            features.append("water")
         features += ["dev"] if stage == "dev" else []
         return ["--no-default-features", "--features", ",".join(features)], target
 

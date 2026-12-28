@@ -19,6 +19,16 @@ use super::{Catalog, ContentInput, ContentShape, ContentType, Id};
 /// assert_eq!(value, 7);
 /// ```
 pub trait ContentField: Send + Sync + Sized + 'static {
+    /// A declaration can hold water even before its first record is read.
+    ///
+    /// ```
+    /// use thrum::__derive::ContentField;
+    /// assert!(Option::<thrum::Water>::declares_water(&mut Vec::new()));
+    /// ```
+    fn declares_water(_: &mut Vec<TypeId>) -> bool {
+        false
+    }
+
     ///
     /// ```
     /// use thrum::__derive::{ContentField, ContentInput};
@@ -470,6 +480,10 @@ impl<const N: usize> ContentField for Text<N> {
 }
 
 impl<T: ContentField> ContentField for Option<T> {
+    fn declares_water(path: &mut Vec<TypeId>) -> bool {
+        T::declares_water(path)
+    }
+
     fn sample() -> Option<String> {
         Some(T::sample().map_or("None".into(), |some| format!("Some({some})")))
     }
@@ -486,6 +500,10 @@ impl<T: ContentField> ContentField for Option<T> {
 }
 
 impl<T: ContentField> ContentField for Vec<T> {
+    fn declares_water(path: &mut Vec<TypeId>) -> bool {
+        T::declares_water(path)
+    }
+
     fn sample() -> Option<String> {
         Some(format!("[{}]", T::sample().unwrap_or_default()))
     }
@@ -505,6 +523,10 @@ impl<T: ContentField> ContentField for Vec<T> {
 }
 
 impl<T: ContentField, const N: usize> ContentField for [T; N] {
+    fn declares_water(path: &mut Vec<TypeId>) -> bool {
+        T::declares_water(path)
+    }
+
     fn sample() -> Option<String> {
         Some(format!("[{}]", vec![T::sample()?; N].join(", ")))
     }
@@ -526,6 +548,10 @@ impl<T: ContentField, const N: usize> ContentField for [T; N] {
 macro_rules! tuple_fields {
     ($($($ty:ident $index:tt),+);+ $(;)?) => {$(
         impl<$($ty: ContentField),+> ContentField for ($($ty,)+) {
+            fn declares_water(path: &mut Vec<TypeId>) -> bool {
+                false $(|| $ty::declares_water(path))+
+            }
+
             fn sample() -> Option<String> {
                 Some(format!("({})", [$($ty::sample()?),+].join(", ")))
             }
@@ -626,6 +652,10 @@ impl ContentField for Tilemap {
 }
 
 impl<T: ContentField, const N: usize> ContentField for crate::List<T, N> {
+    fn declares_water(path: &mut Vec<TypeId>) -> bool {
+        T::declares_water(path)
+    }
+
     fn sample() -> Option<String> {
         Some("[]".into())
     }

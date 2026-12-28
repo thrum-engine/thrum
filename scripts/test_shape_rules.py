@@ -497,6 +497,17 @@ test_role="fixtures"
                 self.assertTrue(self.found("module-direction", leaf))
                 self.write(leaf, "use crate::support::Token;")
 
+    def test_restricted_visibility_is_not_a_back_edge_to_every_ancestor(self):
+        outer = "crates/thrum-game/src/run.rs"
+        inner = "crates/thrum-game/src/run/codec/read.rs"
+        self.write(outer, "use self::codec::read::take;")
+        for ancestor in ("super::super", "crate::run"):
+            restricted = f"pub(in {ancestor}) fn take()"
+            self.write(inner, restricted + " {}")
+            self.assertEqual(self.found("module-cycle", inner), [])
+            self.write(inner, restricted + " { super::super::callback(); }")
+            self.assertTrue(self.found("module-cycle", outer))
+
     def test_module_cycles_are_recomputed_for_one_side_and_resolve_reexports(self):
         root = "crates/thrum-game/src"
         a, b = f"{root}/run/a.rs", f"{root}/run/b.rs"

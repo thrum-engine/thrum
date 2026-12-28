@@ -1,30 +1,25 @@
-//! What a 3D game draws of its weather, its water and its woods, beside its solids.
-//!
-//! Drawing takes the `outdoors` feature. A game's engine has it, but for the page of a game with 2D
-//! scenes alone. A program that compiles the engine with itself, such as one of this repository's
-//! examples, turns it on, or is refused with the line to write when a 3D scene has any of them.
+//! Base 3D draws the woods. Weather and water can each be left out of a page.
+//! Their places are chosen when preparing the scene, including for a player who
+//! joins from an image and never ran the rules that poured its lakes.
 
 use thrum_app::GameError;
 use thrum_render::{
-    contribution::{SceneContribution, SceneContributions},
-    runtime::{FrameHost, FrameWorld, SceneSource},
+    contribution::{SceneContribution, SceneContributions, ScenePlace},
+    extract::SourceTick,
+    runtime::{FrameError, FrameHost, FrameWorld, SceneSource},
+    synthetic::SyntheticScene,
 };
 
-#[cfg(feature = "outdoors")]
-mod clouds;
-#[cfg(feature = "outdoors")]
-mod rain;
-#[cfg(feature = "outdoors")]
-mod water;
-#[cfg(feature = "outdoors")]
-mod wood;
-#[cfg(feature = "outdoors")]
-pub(super) use clouds::darker;
-#[cfg(feature = "outdoors")]
-pub(super) use drawn::{Outdoors, Parts, prepare};
+use super::super::hosted_assets::AssetReader;
+use crate::TestGame;
 
-#[cfg(not(feature = "outdoors"))]
-pub(super) use missing::{Outdoors, Parts, darker, prepare};
+#[cfg(feature = "weather")]
+mod clouds;
+#[cfg(feature = "weather")]
+mod rain;
+#[cfg(feature = "water")]
+mod water;
+mod wood;
 
 /// What is drawn beside the rows of a scene that is no weather, no water and no wood.
 pub(super) struct Made {
@@ -55,34 +50,29 @@ pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
         .into_iter()
         .chain(shapes.map(member));
     let mut members: Vec<_> = beside.chain(made.hills.map(member)).collect();
-    #[cfg(feature = "outdoors")]
-    if let Some(Parts {
-        wood,
-        water,
-        sky,
-        rain,
-    }) = parts
-    {
+    if let Some(parts) = parts {
         // A wood hides much of the ground, which is then never lit.
         let mut list = SceneContributions::new(Vec::new());
-        list.push_place(wood);
+        list.push_place(parts.wood);
         for part in members {
             list.push(part);
         }
-        list.push_place(water);
+        #[cfg(feature = "water")]
+        list.push_place(parts.water);
+        #[cfg(feature = "weather")]
+        if let Some(shade) = parts.sky {
+            list.push(member(shade));
+        }
         let [below, drawn, over] = late;
-        for part in sky.map(member).into_iter().chain(below).chain(drawn) {
+        for part in below.into_iter().chain(drawn) {
             list.push(part);
         }
-        list.push_place(rain);
+        #[cfg(feature = "weather")]
+        list.push_place(parts.rain);
         if let Some(over) = over {
             list.push(over);
         }
         return Ok(host.set_scene_contribution(Box::new(list))?);
-    }
-    #[cfg(not(feature = "outdoors"))]
-    if let Some(none) = parts {
-        match none {}
     }
     members.extend(late.into_iter().flatten());
     match members.len() {
@@ -97,208 +87,203 @@ fn member(part: impl SceneContribution + 'static) -> Box<dyn SceneContribution> 
     Box::new(part)
 }
 
-#[cfg(feature = "outdoors")]
-mod drawn {
-    use thrum_app::GameError;
-    use thrum_render::{
-        contribution::ScenePlace,
-        extract::SourceTick,
-        runtime::FrameError,
-        synthetic::{SyntheticScene, SyntheticView},
-    };
-
-    use super::{
-        super::super::hosted_assets::AssetReader, clouds::Clouds, rain::Rains, water::Lakes,
-        wood::Woods,
-    };
-    use crate::TestGame;
-
-    /// What brings each picture's weather, water and woods to the parts that draw them.
-    pub(in super::super) struct Outdoors {
-        clouds: Option<Clouds>,
-        lakes: Lakes,
-        woods: Woods,
-        rains: Rains,
-    }
-
-    /// The parts that draw, for the scene to hold.
-    pub(in super::super) struct Parts {
-        pub(super) wood: ScenePlace,
-        pub(super) water: ScenePlace,
-        pub(super) sky: Option<thrum_clouds::Shade>,
-        pub(super) rain: ScenePlace,
-    }
-
-    /// Make the clouds, the water and the woods of a game's 3D scenes.
-    pub(in super::super) fn prepare(
-        game: &TestGame,
-        scene: &mut SyntheticScene,
-    ) -> Result<Option<(Outdoors, Parts)>, GameError> {
-        let (clouds, sky) = super::clouds::prepare(game, scene)?.unzip();
-        let (lakes, water) = super::water::prepare(game, scene)?;
-        let (woods, wood) = super::wood::prepare(game);
-        let (rains, rain) = super::rain::prepare(game);
-        let outdoors = Outdoors {
-            clouds,
-            lakes,
-            woods,
-            rains,
-        };
-        let parts = Parts {
-            wood,
-            water,
-            sky,
-            rain,
-        };
-        Ok(Some((outdoors, parts)))
-    }
-
-    impl Outdoors {
-        /// Bring the sky, the water and the woods to the moment that a picture shows.
-        pub(in super::super) fn show(
-            &self,
-            game: &TestGame,
-            assets: &AssetReader,
-            (source, alpha): (SourceTick, f32),
-        ) -> Result<(), FrameError> {
-            if let Some(clouds) = &self.clouds {
-                clouds.show(game, source.tick)?;
-            }
-            self.lakes.show(game);
-            self.woods.show(game, assets, source, alpha);
-            Ok(())
-        }
-
-        /// Let the weather rain on a picture that this view sees.
-        pub(in super::super) fn rain(
-            &self,
-            game: &TestGame,
-            moment: (SourceTick, f32),
-            view: &SyntheticView,
-        ) -> Result<SyntheticView, FrameError> {
-            self.rains.over(game, moment, view)
-        }
-
-        /// Whether the parts that stand can draw this game's weather too.
-        #[cfg(all(feature = "dev", target_os = "macos"))]
-        pub(in super::super) fn draws(&self, game: &TestGame) -> bool {
-            self.clouds.is_some() == game.has_weather()
-        }
-
-        pub(in super::super) fn take_notice(&self) -> Option<String> {
-            let clouds = self.clouds.as_ref().and_then(Clouds::take_notice);
-            clouds.or_else(|| self.lakes.take_notice())
-        }
-    }
+/// The publishers run each frame. The scene holds the matching places.
+pub(super) struct Outdoors {
+    woods: wood::Woods,
+    #[cfg(feature = "water")]
+    lakes: water::Lakes,
+    #[cfg(feature = "weather")]
+    clouds: Option<clouds::Clouds>,
+    #[cfg(feature = "weather")]
+    rains: rain::Rains,
 }
 
-#[cfg(not(feature = "outdoors"))]
-mod missing {
-    use thrum_app::GameError;
-    use thrum_render::{
-        extract::SourceTick,
-        runtime::FrameError,
-        synthetic::{SyntheticScene, SyntheticView},
-    };
+pub(super) struct Parts {
+    wood: ScenePlace,
+    #[cfg(feature = "water")]
+    water: ScenePlace,
+    #[cfg(feature = "weather")]
+    sky: Option<thrum_clouds::Shade>,
+    #[cfg(feature = "weather")]
+    rain: ScenePlace,
+}
 
-    use super::super::super::hosted_assets::AssetReader;
-    use crate::TestGame;
-
-    /// No thunderhead is drawn, so none darkens a picture.
-    pub(in super::super) fn darker(_: &TestGame, _: [f32; 3]) -> f32 {
-        0.0
-    }
-
-    pub(in super::super) enum Outdoors {}
-    pub(in super::super) enum Parts {}
-
-    pub(in super::super) fn prepare(
-        game: &TestGame,
-        _: &mut SyntheticScene,
-    ) -> Result<Option<(Outdoors, Parts)>, GameError> {
-        let (named, has) = if game.has_weather() {
-            ("scene.weather", "a 3D scene has weather")
-        } else if game.authority.state.level3d.flooded().is_some() {
-            ("level.pour", "a level has water")
-        } else if game.authority.state.level3d.woods().next().is_some() {
-            ("level.plant", "a level has plants")
-        } else {
-            return Ok(None);
-        };
-        let refused = crate::Error::refused(
+/// Test the state too. A scene or an incoming image may add a lake after startup.
+#[cfg(not(all(feature = "weather", feature = "water")))]
+fn missing(game: &TestGame) -> Result<(), String> {
+    let refusal = |name, feature| {
+        crate::Error::refused(
             "T0623",
-            named,
-            format!("{has}, and this program's engine has no part that draws it"),
-            "Depend on the one crate thrum, or turn on the outdoors feature of thrum-game.",
-        );
-        Err(GameError::Rejected(refused.to_string()))
+            name,
+            format!("this 3D scene needs {feature}, and this engine has no part that draws it"),
+            format!(
+                "Depend on the one crate thrum, or turn on the {feature} feature of thrum-game."
+            ),
+        )
+        .to_string()
+    };
+    #[cfg(not(feature = "weather"))]
+    if game.has_weather() {
+        return Err(refusal("scene.weather", "weather"));
+    }
+    #[cfg(not(feature = "water"))]
+    if game.authority.state.level3d.flooded().is_some() {
+        return Err(refusal("level.pour", "water"));
+    }
+    Ok(())
+}
+
+pub(super) fn prepare(
+    game: &TestGame,
+    scene: &mut SyntheticScene,
+) -> Result<(Outdoors, Parts), GameError> {
+    #[cfg(not(all(feature = "weather", feature = "water")))]
+    missing(game).map_err(GameError::Rejected)?;
+    #[cfg(not(any(feature = "weather", feature = "water")))]
+    let _ = scene;
+    #[cfg(feature = "weather")]
+    let (clouds, sky) = clouds::prepare(game, scene)?.unzip();
+    #[cfg(feature = "water")]
+    let (lakes, water) = water::prepare(game, scene)?;
+    let (woods, wood) = wood::prepare(game);
+    #[cfg(feature = "weather")]
+    let (rains, rain) = rain::prepare(game);
+    Ok((
+        Outdoors {
+            woods,
+            #[cfg(feature = "water")]
+            lakes,
+            #[cfg(feature = "weather")]
+            clouds,
+            #[cfg(feature = "weather")]
+            rains,
+        },
+        Parts {
+            wood,
+            #[cfg(feature = "water")]
+            water,
+            #[cfg(feature = "weather")]
+            sky,
+            #[cfg(feature = "weather")]
+            rain,
+        },
+    ))
+}
+
+impl Outdoors {
+    pub(super) fn show(
+        &self,
+        game: &TestGame,
+        assets: &AssetReader,
+        (source, alpha): (SourceTick, f32),
+    ) -> Result<(), FrameError> {
+        #[cfg(not(all(feature = "weather", feature = "water")))]
+        missing(game).map_err(FrameError::Scene)?;
+        #[cfg(feature = "weather")]
+        if let Some(clouds) = &self.clouds {
+            clouds.show(game, source.tick)?;
+        }
+        #[cfg(feature = "water")]
+        self.lakes.show(game);
+        self.woods.show(game, assets, source, alpha);
+        Ok(())
     }
 
-    impl Outdoors {
-        pub(in super::super) fn show(
-            &self,
-            _: &TestGame,
-            _: &AssetReader,
-            _: (SourceTick, f32),
-        ) -> Result<(), FrameError> {
-            match *self {}
-        }
+    #[cfg(feature = "weather")]
+    pub(super) fn rain(
+        &self,
+        game: &TestGame,
+        moment: (SourceTick, f32),
+        view: &thrum_render::synthetic::SyntheticView,
+    ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
+        self.rains.over(game, moment, view)
+    }
 
-        pub(in super::super) fn rain(
-            &self,
-            _: &TestGame,
-            _: (SourceTick, f32),
-            _: &SyntheticView,
-        ) -> Result<SyntheticView, FrameError> {
-            match *self {}
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    pub(super) fn draws(outside: Option<&Self>, game: &TestGame) -> bool {
+        #[cfg(not(all(feature = "weather", feature = "water")))]
+        if missing(game).is_err() {
+            return false;
         }
+        #[cfg(feature = "weather")]
+        return outside.is_some_and(|drawing| drawing.clouds.is_some() == game.has_weather());
+        #[cfg(not(feature = "weather"))]
+        outside.is_some()
+    }
 
-        #[cfg(all(feature = "dev", target_os = "macos"))]
-        pub(in super::super) fn draws(&self, _: &TestGame) -> bool {
-            match *self {}
+    #[cfg(any(feature = "weather", feature = "water"))]
+    pub(super) fn take_notice(&self) -> Option<String> {
+        #[cfg(feature = "weather")]
+        if let Some(notice) = self.clouds.as_ref().and_then(clouds::Clouds::take_notice) {
+            return Some(notice);
         }
-
-        pub(in super::super) fn take_notice(&self) -> Option<String> {
-            match *self {}
-        }
+        #[cfg(feature = "water")]
+        return self.lakes.take_notice();
+        #[cfg(not(feature = "water"))]
+        None
     }
 }
 
-#[cfg(all(test, not(feature = "outdoors")))]
+#[cfg(test)]
 mod tests {
     use thrum_render::synthetic::SyntheticScene;
 
-    use crate::{Game, Layer, LevelMut3d, Model, Plants, Scene, Terrain, Water, Weather};
+    #[cfg(not(feature = "water"))]
+    use crate::Water;
+    #[cfg(not(feature = "weather"))]
+    use crate::Weather;
+    use crate::{Game, Layer, LevelMut3d, Model, Plants, Scene, Terrain};
 
     #[test]
-    fn a_game_with_weather_says_which_feature_draws_it() {
-        let mut empty = SyntheticScene::grid(1).expect("a scene");
-        let plain = Game::new("Plain").scene(|_: &mut Scene| {}).test();
-        assert!(super::prepare(&plain.expect("a game"), &mut empty).is_ok());
-        let sky = |scene: &mut Scene| scene.weather(Weather::fair());
-        let pond = |scene: &mut Scene| {
-            scene.on_enter(|mut level: LevelMut3d<'_>| {
-                level.load(&Terrain::flat(64), Layer::new("ground"));
-                level.pour(Water::lake((0, 0)).dug(12, 2));
-            });
-        };
-        let wood = |scene: &mut Scene| {
-            scene.on_enter(|mut level: LevelMut3d<'_>| {
-                level.load(&Terrain::flat(64), Layer::new("ground"));
-                level.plant(Plants::of(Model::cone(2, 7)).apart(20));
-            });
-        };
-        for (game, named) in [
-            (Game::new("Wood").scene(wood), "level.plant"),
-            (Game::new("Sky").scene(sky), "scene.weather"),
-            (Game::new("Pond").scene(pond), "level.pour"),
-        ] {
-            let game = game.test().expect("a game");
-            let refused = super::prepare(&game, &mut empty).err().expect("a refusal");
-            let words = refused.to_string();
-            for part in ["T0623", named, "outdoors feature"] {
-                assert!(words.contains(part), "{words}");
-            }
+    fn drawing_a_wood_needs_only_play() {
+        let mut scene = SyntheticScene::grid(1).expect("a scene");
+        let game = Game::new("Wood")
+            .scene(|scene: &mut Scene| {
+                scene.on_enter(|mut level: LevelMut3d<'_>| {
+                    level.load(&Terrain::flat(64), Layer::new("ground"));
+                    level.plant(Plants::of(Model::cone(2, 7)).apart(20));
+                });
+            })
+            .test()
+            .expect("a game");
+        super::prepare(&game, &mut scene).expect("a wood");
+    }
+
+    #[cfg(not(all(feature = "weather", feature = "water")))]
+    fn missing(game: Game, name: &str, feature: &str) {
+        let mut scene = SyntheticScene::grid(1).expect("a scene");
+        let game = game.test().expect("a game");
+        let words = super::prepare(&game, &mut scene)
+            .err()
+            .expect("a refusal")
+            .to_string();
+        for part in ["T0623", name, feature] {
+            assert!(words.contains(part), "{words}");
         }
+    }
+
+    #[cfg(not(feature = "weather"))]
+    #[test]
+    fn a_game_with_weather_says_which_feature_draws_it() {
+        missing(
+            Game::new("Sky").scene(|scene: &mut Scene| scene.weather(Weather::fair())),
+            "scene.weather",
+            "weather feature",
+        );
+    }
+
+    #[cfg(not(feature = "water"))]
+    #[test]
+    fn a_game_with_water_says_which_feature_draws_it() {
+        missing(
+            Game::new("Pond").scene(|scene: &mut Scene| {
+                scene.on_enter(|mut level: LevelMut3d<'_>| {
+                    level.load(&Terrain::flat(64), Layer::new("ground"));
+                    level.pour(Water::lake((0, 0)).dug(12, 2));
+                });
+            }),
+            "level.pour",
+            "water feature",
+        );
     }
 }

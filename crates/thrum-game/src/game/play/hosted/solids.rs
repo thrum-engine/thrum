@@ -945,7 +945,19 @@ impl Solids {
                 });
         let lens = game.screen.value::<crate::Lens>().filter(|_| shown);
         let lens = lens.unwrap_or_default();
-        let shade = super::outdoors::darker(game, view.eye);
+        #[cfg(feature = "weather")]
+        let shade = game.weather().map_or(0.0, |weather| {
+            let shown = weather.shown(game.authority.state.rules_wait());
+            thrum_clouds::OpenSky::exposure_reduction(
+                shown.tower,
+                shown.travel,
+                shown.kind,
+                shown.coverage,
+                view.eye,
+            )
+        });
+        #[cfg(not(feature = "weather"))]
+        let shade = 0.0;
         let exposure = game.look.exposure + brighter + lens.stops() - shade;
         let mut seen = device_picture::meter_daylight(&seen, exposure, DARKEST_EV)?
             .with_lens(lens.picture(view.bend, game.screen.seconds_f64))?;

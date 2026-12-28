@@ -17,6 +17,7 @@ pub struct RulesModule {
     defining_crate: Option<&'static str>,
     digest: Option<&'static str>,
     pass_digest: Option<&'static str>,
+    pub(super) water: Option<bool>,
     #[cfg(all(
         feature = "dev",
         feature = "play",
@@ -57,6 +58,7 @@ impl RulesModule {
             defining_crate: None,
             digest,
             pass_digest: digest,
+            water: None,
             #[cfg(all(
                 feature = "dev",
                 feature = "play",
@@ -91,6 +93,7 @@ impl RulesModule {
             defining_crate: Some(defining_crate),
             digest,
             pass_digest: digest,
+            water: None,
             #[cfg(all(
                 feature = "dev",
                 feature = "play",
@@ -130,6 +133,19 @@ impl RulesModule {
         )))]
         let _ = entry;
         self.pass_digest = digest;
+        self
+    }
+
+    /// Record the declaration beside the checked rules fingerprint.
+    ///
+    /// ```
+    /// let rules = thrum::RulesModule::declared(module_path!(), "crate::rules", None, None, (None, None, "demo", None));
+    /// let _ = rules.__with_water(None);
+    /// ```
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __with_water(mut self, water: Option<bool>) -> Self {
+        self.water = water;
         self
     }
 
@@ -222,14 +238,14 @@ macro_rules! rules_module {
     (crate::rules) => {{
         use crate::rules as _;
         $crate::__derive::name_layers($crate::__derive::layer_names!());
-        let (source, tokens, entry) = $crate::__derive::rules_sources!(rules);
+        let (source, tokens, entry, water) = $crate::__derive::rules_sources!(rules);
         $crate::RulesModule::declared(
             module_path!(),
             "crate::rules",
             source,
             option_env!("THRUM_CHECKED_RULES_DIGEST"),
             (option_env!("THRUM_SDK_CATALOG_JSON"), option_env!("THRUM_SDK_CONTENT_JSON"), match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")),
-        ).__with_pass_digest(tokens,entry)
+        ).__with_pass_digest(tokens,entry).__with_water(water)
     }};
     (crate::$($module:ident)::+) => {{
         use crate::$($module)::+ as _;
@@ -239,12 +255,12 @@ macro_rules! rules_module {
     ($dependency:ident) => {{
         use ::$dependency as _;
         $crate::__derive::name_layers($crate::__derive::layer_names!());
-        let (name, (source,tokens,entry)) = $crate::__derive::rules_dependency!($dependency);
+        let (name, (source,tokens,entry,water)) = $crate::__derive::rules_dependency!($dependency);
         $crate::RulesModule::dependency(
             stringify!($dependency),
             (name,source),
             option_env!("THRUM_CHECKED_RULES_DIGEST"),
             (option_env!("THRUM_SDK_CATALOG_JSON"), option_env!("THRUM_SDK_CONTENT_JSON"), match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")),
-        ).__with_pass_digest(tokens,entry)
+        ).__with_pass_digest(tokens,entry).__with_water(water)
     }};
 }

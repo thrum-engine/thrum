@@ -422,7 +422,7 @@ fn a_save_brings_back_its_clouds_gusts_and_wet_ground() -> Result {
         let now = restored.resource::<Weather>()?;
         assert_eq!(now, was);
         assert_eq!(now.wind_at(vec3(5, 0, 5)), was.wind_at(vec3(5, 0, 5)));
-        #[cfg(feature = "outdoors")]
+        #[cfg(feature = "weather")]
         assert_eq!(now.shown(false), was.shown(false));
     }
     fresh.step_for(seconds(1))?;
