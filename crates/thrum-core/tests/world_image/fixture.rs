@@ -63,6 +63,13 @@ fn step(
     edits: &mut EditWriter<'_, ()>,
 ) -> Result<(), RegisteredWorldError> {
     if tick == 1 {
+        // A temporary population can end in one tick. Returning these slots
+        // in ascending order makes the next spawn reuse the highest one.
+        let mut high = 4;
+        while let Some(live) = world.live_at_slot(high) {
+            edits.push(Edit::despawn(&game.structure, live.handle()));
+            high += 1;
+        }
         for slot in [1, 0] {
             let handle = world.live_at_slot(slot).expect("seeded body").handle();
             edits.push(Edit::despawn(&game.structure, handle));
@@ -79,6 +86,10 @@ fn step(
 }
 
 pub(crate) fn runtime(epoch: u128, seed: bool) -> (GameRuntime<Rules>, Rules) {
+    sized(epoch, seed, 6)
+}
+
+pub(crate) fn sized(epoch: u128, seed: bool, capacity: usize) -> (GameRuntime<Rules>, Rules) {
     let mut registry = ComponentRegistry::default();
     let indexed = registry
         .register_indexed_profile::<i32>(ComponentSchemaId(104), |value| *value > 0)
@@ -92,7 +103,7 @@ pub(crate) fn runtime(epoch: u128, seed: bool) -> (GameRuntime<Rules>, Rules) {
     let system = SystemId(1);
     let mut world = GameRuntime::new_published(
         WorldEpoch(epoch),
-        6,
+        capacity,
         registry,
         vec![RegisteredSystem::new(
             SystemSpec {

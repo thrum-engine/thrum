@@ -136,3 +136,111 @@ fn canonical_fields_and_fresh_runtime_round_trip() {
     assert_eq!(digest(&authority, &rules), digest(&restored, &game));
     assert_eq!(image(&authority, &rules), image(&restored, &game));
 }
+
+#[test]
+fn a_late_join_after_a_spike_keeps_retired_generations_and_the_spawn_stack() {
+    const CAPACITY: usize = 1_025;
+    const BUDGET: usize = 2 * 1_024 * 1_024;
+    let (mut host, mut rules) = fixture::sized(10, true, CAPACITY);
+    for slot in 4..CAPACITY {
+        host.seed(StableId(1_000 + slot as u128), |writer| {
+            writer.add(1_i32)?;
+            Ok(())
+        })
+        .expect("temporary entity");
+    }
+    host.publish_initial(&mut rules, &mut ());
+    let old = host.read().live_at_slot(1_024).expect("temporary").handle();
+    host.step(&mut rules, &mut ()).expect("retire");
+    let bytes = image(&host, &rules);
+    println!("{} slots after retirement, {} bytes", CAPACITY, bytes.len());
+
+    let (mut guest, mut replica) = fixture::sized(11, false, CAPACITY);
+    guest
+        .restore_world_image(IDENTITY, &mut replica.resource, &bytes, BUDGET)
+        .expect("late join");
+    assert_eq!(image(&guest, &replica), bytes);
+    assert_eq!(digest(&guest, &replica), digest(&host, &rules));
+    guest.publish_initial(&mut replica, &mut ());
+    guest.step(&mut replica, &mut ()).expect("guest reuses");
+    host.step(&mut rules, &mut ()).expect("host reuses");
+    assert_eq!(digest(&guest, &replica), digest(&host, &rules));
+    for world in [&host, &guest] {
+        let read = world.read();
+        let new = read.live_at_slot(old.slot).expect("highest slot next");
+        assert_eq!(new.stable_id(), StableId(60));
+        assert_eq!(new.handle().generation, old.generation + 1);
+    }
+    assert!(
+        bytes.len() < CAPACITY * 33,
+        "a run of retired metadata still costs a full slot array"
+    );
+}
+
+#[test]
+fn the_next_world_image_can_reuse_a_destination_after_overflow() {
+    use thrum_core::profile::StateBytes;
+    let (host, rules, _) = source();
+    let expected = image(&host, &rules);
+    let mut buffer = StateBytes::new(expected.len());
+    assert!(
+        host.write_world_image_with(IDENTITY, &mut buffer, |sink| {
+            use thrum_core::profile::StateEncode;
+            rules.resource.encode(sink);
+            10_u64.encode(sink);
+        })
+        .is_err()
+    );
+    host.write_bounded_world_image(IDENTITY, &rules.resource, &mut buffer)
+        .expect("retry");
+    assert_eq!(buffer.into_bytes().expect("fits"), expected);
+}
+
+#[test]
+fn runs_cannot_overflow_the_capacity_or_escape_the_decode_budget() {
+    const CAPACITY: usize = 260;
+    const BUDGET: usize = 256 * 1_024;
+    const VACANT: usize = 48 + 8 + 8;
+    const LENGTH: usize = VACANT + 1 + 8;
+    const FREE: usize = LENGTH + 4 + 8;
+    const TICKS: usize = FREE + 8 + 4 + 1 + 2 * (8 + 8 * CAPACITY) + 8 + 16;
+    const GAP: usize = TICKS + 4 + 8;
+    let (host, rules) = fixture::sized(2, false, CAPACITY);
+    let valid = image(&host, &rules);
+    assert_eq!(&valid[..8], b"THRWIMR1");
+    assert_eq!(valid[GAP], u8::MAX);
+    let (mut guest, mut replica) = fixture::sized(3, false, CAPACITY);
+    let before = digest(&guest, &replica);
+    let mut refuse = |bytes: &[u8], limit| {
+        let (result, work) = thrum_test_support::allocations::count(|| {
+            guest.restore_world_image(IDENTITY, &mut replica.resource, bytes, limit)
+        });
+        assert!(result.is_err());
+        assert!(usize::try_from(work.bytes).unwrap() <= limit);
+        assert_eq!(digest(&guest, &replica), before);
+    };
+    refuse(&valid, valid.len());
+    for (offset, number) in [
+        (LENGTH, 0),
+        (LENGTH, u32::MAX),
+        (FREE + 8, u32::MAX),
+        (TICKS, 0),
+        (TICKS, u32::MAX),
+        (GAP + 1, 0),
+        (GAP + 1, 254),
+        (GAP + 1, 261),
+    ] {
+        let mut corrupt = valid.clone();
+        corrupt[offset..offset + 4].copy_from_slice(&number.to_le_bytes());
+        refuse(&corrupt, BUDGET);
+    }
+    for end in (48..valid.len()).step_by(13).chain([valid.len() - 1]) {
+        let mut cut = valid[..end].to_vec();
+        cut[40..48].copy_from_slice(&((end - 48) as u64).to_le_bytes());
+        refuse(&cut, BUDGET);
+    }
+    guest
+        .restore_world_image(IDENTITY, &mut replica.resource, &valid, BUDGET)
+        .expect("still fresh");
+    assert_eq!(digest(&guest, &replica), digest(&host, &rules));
+}

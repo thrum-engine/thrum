@@ -151,18 +151,16 @@ impl ComponentRegistry {
                 Ok(())
             },
             storage_bytes: TypedStore::<T>::allocation_bytes,
-            encode: |world, component, digest| {
-                use crate::profile::StateEncode;
+            encode: |world, component, digest, encoding| {
                 let column = world.column_at::<T>(component);
-                // A slot without the component is one zero byte.
+                // A gap is raw zeroes in the digest and a length on the run wire.
                 let mut absent = 0;
                 world.visit_present(component, |slot, row| {
-                    digest.zeros(slot - absent);
+                    encoding.gap(digest, slot - absent, true);
                     absent = slot + 1;
-                    true.encode(digest);
                     column.get(row).expect("present value").encode(digest);
                 });
-                digest.zeros(world.capacity() - absent);
+                encoding.gap(digest, world.capacity() - absent, false);
             },
             finite: |world, component, slot| {
                 world
@@ -590,7 +588,7 @@ use std::{
 
 use super::{
     column_store::{Pending, PendingValue, StorageColumn, TypedStore},
-    column_world::ColumnWorld,
+    column_world::{ColumnWorld, Encoding},
     dense_directory::DenseDirectory,
 };
 
@@ -681,7 +679,7 @@ impl<T: Send + Sync + 'static> SnapshotColumn for TypedColumn<T> {
 
 pub(super) struct ProfileComponent {
     pub(super) valid: fn(&dyn Any) -> bool,
-    pub(super) encode: fn(&ColumnWorld, usize, &mut crate::profile::Digest<'_>),
+    pub(super) encode: fn(&ColumnWorld, usize, &mut crate::profile::Digest<'_>, Encoding),
     pub(super) decode: DecodeProfileValue,
     pub(super) storage_bytes: fn(usize, bool) -> Option<usize>,
     /// Whether a slot's value, if it has one, holds only finite numbers.

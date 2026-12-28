@@ -3,7 +3,9 @@ use crate::sim::ComponentSchemaId;
 
 use super::{GameRuntime, TickGame};
 
+use crate::sim::column_world::Encoding;
 const MAGIC: [u8; 8] = *b"THRWIMG1";
+const RUNS: [u8; 8] = *b"THRWIMR1";
 const LENGTH_AT: usize = 40;
 const HEADER_BYTES: usize = 48;
 
@@ -110,6 +112,7 @@ impl<G: TickGame> GameRuntime<G> {
         self.assert_usable();
         self.world.image_schema().map_err(WorldImageError::Schema)?;
         output.bytes.clear();
+        output.overflowed = false;
         self.encode_world_image(identity, output, encode)
     }
 
@@ -119,12 +122,16 @@ impl<G: TickGame> GameRuntime<G> {
         output: &mut StateBytes,
         encode: impl FnOnce(&mut Digest<'_>),
     ) -> Result<(), WorldImageError> {
-        output.append(&MAGIC);
+        let encoding = self.world.image_encoding();
+        output.append(match encoding {
+            Encoding::Canonical => &MAGIC,
+            Encoding::Runs => &RUNS,
+        });
         output.append(&identity.0);
         output.append(&0_u64.to_le_bytes());
         let mut sink = Digest::record(output);
         self.tick.encode(&mut sink);
-        self.world.encode_image(&mut sink);
+        self.world.encode_image(&mut sink, encoding);
         encode(&mut sink);
         if output.overflowed {
             return Err(WorldImageError::Size);
@@ -190,9 +197,11 @@ impl<G: TickGame> GameRuntime<G> {
             return Err(WorldImageError::Destination);
         }
         let mut reader = StateReader::new(bytes, byte_limit)?;
-        if reader.read::<8>()? != MAGIC {
-            return Err(StateDecodeError::Invalid.into());
-        }
+        let encoding = match reader.read::<8>()? {
+            MAGIC => Encoding::Canonical,
+            RUNS => Encoding::Runs,
+            _ => return Err(StateDecodeError::Invalid.into()),
+        };
         if reader.read::<32>()? != identity.0 {
             return Err(WorldImageError::RuleSet);
         }
@@ -201,7 +210,7 @@ impl<G: TickGame> GameRuntime<G> {
             return Err(StateDecodeError::Invalid.into());
         }
         let tick = u64::decode(&mut reader)?;
-        let world = self.world.decode_image(&mut reader, tick)?;
+        let world = self.world.decode_image(&mut reader, tick, encoding)?;
         let decoded_resources = decode(tick, &mut reader)?;
         if !reader.is_finished() {
             return Err(StateDecodeError::Invalid.into());

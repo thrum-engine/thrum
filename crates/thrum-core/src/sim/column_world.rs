@@ -5,6 +5,8 @@ mod changes;
 #[cfg(test)]
 mod digest_tests;
 mod image;
+mod runs;
+pub(super) use runs::Encoding;
 
 pub use changes::{ChangePoint, ChangedSlots};
 use changes::{DigestParts, Looked, Trail};
@@ -722,7 +724,7 @@ impl ColumnWorld {
         partial: &mut impl FnMut(ComponentSchemaId, u64),
     ) -> Result<(), ComponentSchemaId> {
         use crate::profile::StateEncode;
-        self.encode_metadata(digest);
+        self.encode_metadata(digest, Encoding::Canonical);
         let check = self.digest_parts.check_this_one();
         if check {
             self.check_unused();
@@ -753,26 +755,39 @@ impl ColumnWorld {
         Ok(())
     }
 
-    fn encode_metadata(&self, digest: &mut crate::profile::Digest<'_>) {
+    fn encode_metadata(&self, digest: &mut crate::profile::Digest<'_>, encoding: Encoding) {
         use crate::profile::StateEncode;
         u64::try_from(self.slots.len())
             .expect("capacity fits u64")
             .encode(digest);
         let (used, unused) = self.slots.split_at(self.ever_used_slots);
         self.looked.at(used.len());
-        for slot in used {
-            slot.encode(digest);
+        match encoding {
+            Encoding::Canonical => {
+                for slot in used {
+                    slot.encode(digest);
+                }
+                self.digest_parts.unused_slot.append(digest, unused.len());
+                self.encode_free_list(digest);
+            }
+            Encoding::Runs => {
+                self.write_runs(digest);
+                self.write_free_stack(digest);
+            }
         }
-        self.digest_parts.unused_slot.append(digest, unused.len());
-        self.encode_free_list(digest);
         // The identity index is canonicalized by logical slot, independently of
         // randomized bucket layout. Encode actual lookups to catch a broken index.
         for slot in used {
+            if encoding == Encoding::Runs && slot.stable.is_none() {
+                continue;
+            }
             let found = slot.stable.and_then(|id| self.ids.get(id));
             found.is_some().encode(digest);
             found.unwrap_or(0).encode(digest);
         }
-        digest.zeros(unused.len() * (size_of::<u8>() + size_of::<u32>()));
+        if encoding == Encoding::Canonical {
+            digest.zeros(unused.len() * (size_of::<u8>() + size_of::<u32>()));
+        }
         self.directory.is_some().encode(digest);
         if let Some(directory) = &self.directory {
             directory.encode(digest);
@@ -795,7 +810,7 @@ impl ColumnWorld {
 
     fn digest_column(&self, component: usize) -> Result<u64, ComponentSchemaId> {
         let mut digest = crate::profile::Digest::default();
-        self.encode_column(component, &mut digest)?;
+        self.encode_column(component, &mut digest, Encoding::Canonical)?;
         Ok(digest.finish())
     }
 
@@ -803,17 +818,24 @@ impl ColumnWorld {
         &self,
         component: usize,
         sink: &mut crate::profile::Digest<'_>,
+        encoding: Encoding,
     ) -> Result<(), ComponentSchemaId> {
         use crate::profile::StateEncode;
         let entry = &self.registry.entries[component];
         let profile = entry.profile.as_ref().ok_or(entry.schema)?;
         entry.schema.0.encode(sink);
         let first = tick_index(component, 0, self.capacity());
-        for tick in &self.change_ticks[first..first + self.ever_used_slots] {
-            tick.encode(sink);
+        let ticks = &self.change_ticks[first..first + self.ever_used_slots];
+        match encoding {
+            Encoding::Canonical => {
+                for tick in ticks {
+                    tick.encode(sink);
+                }
+                sink.zeros((self.capacity() - self.ever_used_slots) * size_of::<u64>());
+            }
+            Encoding::Runs => runs::write_ticks(ticks, self.capacity(), sink),
         }
-        sink.zeros((self.capacity() - self.ever_used_slots) * size_of::<u64>());
-        (profile.encode)(self, component, sink);
+        (profile.encode)(self, component, sink, encoding);
         Ok(())
     }
 

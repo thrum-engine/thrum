@@ -1,6 +1,8 @@
 use crate::profile::{Digest, StateDecode, StateDecodeError as DecodeError, StateReader};
 
-use super::{ColumnWorld, DenseDirectory, IdIndex, Slot, StableId, StorageColumn, tick_index};
+use super::{
+    ColumnWorld, DenseDirectory, Encoding, IdIndex, Slot, StableId, StorageColumn, runs, tick_index,
+};
 use crate::sim::{ComponentSchemaId, WorldImageError};
 
 pub(in crate::sim) struct DecodedWorld {
@@ -29,10 +31,10 @@ impl ColumnWorld {
             .try_for_each(|entry| entry.profile.as_ref().map(|_| ()).ok_or(entry.schema))
     }
 
-    pub(in crate::sim) fn encode_image(&self, sink: &mut Digest<'_>) {
-        self.encode_metadata(sink);
+    pub(in crate::sim) fn encode_image(&self, sink: &mut Digest<'_>, encoding: Encoding) {
+        self.encode_metadata(sink, encoding);
         for &index in &self.schema_order {
-            self.encode_column(index, sink)
+            self.encode_column(index, sink, encoding)
                 .expect("checked image schema");
         }
     }
@@ -41,12 +43,13 @@ impl ColumnWorld {
         &self,
         reader: &mut StateReader<'_>,
         tick: u64,
+        encoding: Encoding,
     ) -> Result<DecodedWorld, WorldImageError> {
         let capacity = self.capacity();
         if u64::decode(reader)? != u64::try_from(capacity).expect("world capacity fits u64") {
             return Err(DecodeError::Invalid.into());
         }
-        if capacity > reader.remaining() / 33 {
+        if encoding == Encoding::Canonical && capacity > reader.remaining() / 33 {
             return Err(DecodeError::Truncated.into());
         }
         charge::<Slot>(reader, capacity)?;
@@ -60,16 +63,16 @@ impl ColumnWorld {
             columns: Vec::new(),
             change_ticks: Vec::new(),
         };
-        world.decode_slots(reader, tick, capacity)?;
-        world.decode_free(reader)?;
-        world.decode_identity_index(reader)?;
+        world.decode_slots(reader, tick, capacity, encoding)?;
+        world.decode_free(reader, encoding)?;
+        world.decode_identity_index(reader, encoding)?;
         if bool::decode(reader)? != self.directory.is_some() {
             return Err(DecodeError::Invalid.into());
         }
         if self.directory.is_some() {
             world.directory = Some(DenseDirectory::decode(reader, capacity)?);
         }
-        self.decode_columns(reader, tick, &mut world)?;
+        self.decode_columns(reader, tick, &mut world, encoding)?;
         world.validate_directory(self.activity_component)?;
         Ok(world)
     }
@@ -95,6 +98,7 @@ impl ColumnWorld {
         reader: &mut StateReader<'_>,
         tick: u64,
         decoded: &mut DecodedWorld,
+        encoding: Encoding,
     ) -> Result<(), WorldImageError> {
         let count = self.component_count();
         let capacity = self.capacity();
@@ -124,23 +128,26 @@ impl ColumnWorld {
                 return Err(DecodeError::Invalid.into());
             }
             let start = tick_index(index, 0, capacity);
-            for changed in &mut decoded.change_ticks[start..start + capacity] {
-                *changed = u64::decode(reader)?;
-                if *changed > tick {
+            encoding.read_ticks(
+                reader,
+                &mut decoded.change_ticks[start..start + capacity],
+                tick,
+            )?;
+            let mut slot = 0;
+            while slot < capacity {
+                slot += encoding.skip(reader, capacity - slot)?;
+                if slot == capacity {
+                    break;
+                }
+                if decoded.slots[slot].stable.is_none() {
                     return Err(DecodeError::Invalid.into());
                 }
-            }
-            for (slot, state) in decoded.slots.iter().enumerate() {
-                if bool::decode(reader)? {
-                    if state.stable.is_none() {
-                        return Err(DecodeError::Invalid.into());
-                    }
-                    let row = decoded
-                        .directory
-                        .as_ref()
-                        .map_or(slot, |directory| directory.row_of(slot));
-                    (profile.decode)(decoded.columns[index].as_mut(), row, reader)?;
-                }
+                let row = decoded
+                    .directory
+                    .as_ref()
+                    .map_or(slot, |directory| directory.row_of(slot));
+                (profile.decode)(decoded.columns[index].as_mut(), row, reader)?;
+                slot += 1;
             }
         }
         Ok(())
@@ -172,11 +179,17 @@ impl DecodedWorld {
         reader: &mut StateReader<'_>,
         tick: u64,
         capacity: usize,
+        encoding: Encoding,
     ) -> Result<(), DecodeError> {
-        for index in 0..capacity {
+        while self.slots.len() < capacity {
+            let index = self.slots.len();
             let live = bool::decode(reader)?;
             let generation = u64::decode(reader)?;
-            let id = StableId(u128::decode(reader)?);
+            let (id, count) = if !live && encoding == Encoding::Runs {
+                (StableId(0), runs::read_count(reader, capacity - index)?)
+            } else {
+                (StableId(u128::decode(reader)?), 1)
+            };
             let structural_tick = u64::decode(reader)?;
             if generation == 0 || structural_tick > tick || (!live && id.0 != 0) {
                 return Err(DecodeError::Invalid);
@@ -189,16 +202,23 @@ impl DecodedWorld {
                     .insert(id, u32::try_from(index).expect("world capacity fits u32"));
                 self.live += 1;
             }
-            self.slots.push(Slot {
-                generation,
-                stable: live.then_some(id),
-                structural_tick,
-            });
+            self.slots.resize(
+                index + count,
+                Slot {
+                    generation,
+                    stable: live.then_some(id),
+                    structural_tick,
+                },
+            );
         }
         Ok(())
     }
 
-    fn decode_free(&mut self, reader: &mut StateReader<'_>) -> Result<(), DecodeError> {
+    fn decode_free(
+        &mut self,
+        reader: &mut StateReader<'_>,
+        encoding: Encoding,
+    ) -> Result<(), DecodeError> {
         let capacity = self.slots.len();
         let count = usize::try_from(u64::decode(reader)?).map_err(|_| DecodeError::Invalid)?;
         if count > capacity - self.live {
@@ -209,8 +229,19 @@ impl DecodedWorld {
         charge::<bool>(reader, capacity)?;
         self.free = Vec::with_capacity(capacity);
         let mut seen = vec![false; capacity];
-        for _ in 0..count {
-            let slot = u32::decode(reader)?;
+        let ordered = match encoding {
+            Encoding::Canonical => 0,
+            Encoding::Runs => u32::decode(reader)? as usize,
+        };
+        if ordered > count {
+            return Err(DecodeError::Invalid);
+        }
+        for at in 0..count {
+            let slot = if at < ordered {
+                u32::try_from(capacity - 1 - at).map_err(|_| DecodeError::Invalid)?
+            } else {
+                u32::decode(reader)?
+            };
             let index = slot as usize;
             if self
                 .slots
@@ -234,8 +265,15 @@ impl DecodedWorld {
         Ok(())
     }
 
-    fn decode_identity_index(&self, reader: &mut StateReader<'_>) -> Result<(), DecodeError> {
+    fn decode_identity_index(
+        &self,
+        reader: &mut StateReader<'_>,
+        encoding: Encoding,
+    ) -> Result<(), DecodeError> {
         for slot in &self.slots {
+            if encoding == Encoding::Runs && slot.stable.is_none() {
+                continue;
+            }
             let found = bool::decode(reader)?;
             let index = u32::decode(reader)?;
             let expected = slot.stable.and_then(|id| self.ids.get(id));

@@ -292,7 +292,11 @@ One tick, in the order it happens:
   native the file is written beside the old one, flushed and renamed over it. In a browser the write finishes later, and
   `SaveStatus` says when.
 - **A world image is exact or refused.** It carries the rule set's identity and loads only into a fresh runtime of the
-  same rule set. Matches use it for joining and repair.
+  same rule set. Matches use it for joining and repair. Both the original `THRWIMG1` layout and the compact
+  `THRWIMR1` layout retain every generation, structural tick, change tick and the exact stack of free slots.
+  With at least 64 empty slots the writer records runs of equal vacant slots and change ticks, the ordered free
+  prefix and the gaps between component values. The reader bounds each run by the remaining capacity before
+  expanding it into budgeted storage. Live scans can shrink after a despawn without shortening the image or digest.
 - **The digest is the test of sameness.** `world_digest` covers the tick, every component, the entity slots and the
   resources the game passes in. A component without a portable encoding makes the digest and the image fail by name.
   One of the engine's own that no entity holds is left out, so the engine can gain it or change it.
