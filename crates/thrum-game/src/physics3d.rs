@@ -569,8 +569,11 @@ impl Data for Body3d {
         Some(&HOOKS)
     }
 
-    const SCHEMA: &'static str =
+    const SCHEMA: &'static str = "thrum::Body3d";
+    const FORMER_SCHEMA: &'static str =
         "thrum::physics3d::Body3d(thrum-dynamics3d state, shape, density, mass, acceleration, on)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 512;
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -643,6 +646,7 @@ impl crate::data::FrameComponent for Body3d {}
 /// let _ = Game::new("Field").scene(field).test().unwrap();
 /// ```
 #[derive(crate::Resource, Copy)]
+#[thrum_schema("thrum::Physics3d", "physics3d")]
 pub struct Physics3d {
     gravity: Vec3,
     report_above: Option<Num>,
@@ -799,7 +803,11 @@ impl Data for PhysicsContacts3d {
         Some(Self::default())
     }
 
-    const SCHEMA: &'static str = "thrum::physics3d::PhysicsContacts3d(thrum-dynamics3d contacts)";
+    const SCHEMA: &'static str = "thrum::PhysicsContacts3d";
+    const FORMER_SCHEMA: &'static str =
+        "thrum::physics3d::PhysicsContacts3d(thrum-dynamics3d contacts)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {
         let digest = |contacts: &Self| {
@@ -877,6 +885,7 @@ impl crate::Resource for PhysicsContacts3d {}
 /// }
 /// ```
 #[derive(crate::Event, Copy)]
+#[thrum_schema("thrum::Contact3d", "physics3d")]
 pub struct Contact3d {
     /// What happened.
     /// ```

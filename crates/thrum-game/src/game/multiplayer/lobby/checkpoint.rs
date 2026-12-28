@@ -20,7 +20,10 @@ pub(crate) struct LobbyCheckpoint {
 const MAX: usize = 64 * 1024 + crate::save::HEADER_BYTES;
 
 impl Data for LobbyCheckpoint {
-    const SCHEMA: &'static str = "thrum::LobbyCheckpoint";
+    const SCHEMA: &'static str = "thrum::__internal::lobby::LobbyCheckpoint";
+    const FORMER_SCHEMA: &'static str = "thrum::LobbyCheckpoint";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = MAX + 20;
 
     fn same_encoding(&self, other: &Self) -> bool {

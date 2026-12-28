@@ -23,6 +23,7 @@ use crate::{
 /// let _lobby = Lobby::standard();
 /// ```
 #[derive(crate::Scene, Default)]
+#[thrum_schema("thrum::Lobby", "game::multiplayer::lobby")]
 pub struct Lobby;
 
 type PanelRegistration = Box<dyn FnOnce(&mut Scene<Lobby>) + Send>;
@@ -176,7 +177,7 @@ impl NewGame {
         let panel = lobby.panel;
         let mut game = self.scene(move |scene: &mut Scene<Lobby>| {
             if let Some(start) = scene_start {
-                scene.accepts_kind(start.id(), start.name());
+                scene.accepts_kind(start.id(), start.label());
             }
             if ready {
                 scene.resource(ReadyMarks::default());
@@ -230,6 +231,7 @@ enum Entry {
 }
 
 #[derive(crate::Resource, Default)]
+#[thrum_schema("thrum::__internal::lobby::ReadyMarks", "game::multiplayer::lobby")]
 struct ReadyMarks(crate::player::Seated<crate::Player>);
 
 pub(in crate::game) fn decode_ready(

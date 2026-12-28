@@ -131,6 +131,7 @@ pub(super) enum Entry {
     Resume(Restart),
     Reload(Box<super::reload::ReloadHandoff>),
     Replay {
+        epoch: crate::ids::Epoch,
         start: Restart,
         restore_counts: bool,
         headless: bool,
@@ -139,6 +140,15 @@ pub(super) enum Entry {
 }
 
 impl Entry {
+    pub(super) fn epoch(&self) -> crate::ids::Epoch {
+        match self {
+            Self::Replay { epoch, .. } => *epoch,
+            Self::Reload(handoff) => handoff.image.shape.epoch,
+            Self::ReplayImage(image) => image.shape.epoch,
+            _ => crate::ids::Epoch::Canonical,
+        }
+    }
+
     #[cfg(feature = "multiplayer")]
     pub(super) const fn holds_lobby_checkpoint(&self) -> bool {
         matches!(
@@ -184,7 +194,7 @@ impl Entry {
         if let Self::Resume(restart) = self {
             match restart.resolve(scenes, content) {
                 Ok(resumed) => *value = resumed,
-                Err(issue) => return Ok(Some(restart.warning(&issue, value.name()))),
+                Err(issue) => return Ok(Some(restart.warning(&issue, value.label()))),
             }
         }
         if let Self::Reload(handoff) = self
@@ -192,7 +202,7 @@ impl Entry {
         {
             match restart.resolve(scenes, content) {
                 Ok(resumed) => *value = resumed,
-                Err(issue) => return Ok(Some(restart.warning(&issue, value.name()))),
+                Err(issue) => return Ok(Some(restart.warning(&issue, value.label()))),
             }
         }
         Ok(None)
@@ -260,7 +270,7 @@ impl Restart {
         let value = state.scene_value.as_ref()?;
         let bytes = encode(value.0.as_ref())?;
         Some(Self {
-            scene: value.0.name().to_owned(),
+            scene: value.0.label().to_owned(),
             schema: format!("{:032x}", value.0.saved()),
             bytes,
             counts,
@@ -277,7 +287,8 @@ impl Restart {
             .iter()
             .find(|(_, def)| def.label == self.scene)
             .ok_or("its name is gone")?;
-        let known = [names.saved, names.schema].map(|schema| format!("{schema:032x}"));
+        let known =
+            [names.saved, names.schema, names.former_schema].map(|schema| format!("{schema:032x}"));
         if !known.contains(&self.schema) {
             return Err("its fields changed".into());
         }

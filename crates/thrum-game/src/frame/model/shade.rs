@@ -6,6 +6,7 @@ pub(crate) const OWN: usize = 4;
 
 /// A surface shader of the game's, by its [`key`], and the values that go with this material.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Shade", "frame::model::shade")]
 pub(crate) struct Shade {
     pub(crate) shader: u32,
     pub(crate) own: [Given; OWN],
@@ -13,6 +14,7 @@ pub(crate) struct Shade {
 
 /// What one field of a shader is: the field's [`key`], or zero for no field.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Given", "frame::model::shade")]
 pub(crate) struct Given {
     pub(crate) field: u32,
     pub(crate) value: Num,

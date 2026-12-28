@@ -325,8 +325,8 @@ fn fifty_leaves_ride_from_the_source_to_the_lake() -> Result {
         }
     }
     assert!((60..300).contains(&last), "all arrived after {last} s");
-    // The world is the same on every machine, and this is the number a page and a phone give too.
-    assert_eq!(game.digest(), 8_576_032_583_808_635_239);
+    // World digest epoch 2. The same leaves follow the same route with canonical SDK names.
+    assert_eq!(game.digest(), 8_208_988_602_728_000_312);
     Ok(())
 }
 

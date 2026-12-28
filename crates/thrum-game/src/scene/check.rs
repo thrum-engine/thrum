@@ -151,7 +151,7 @@ pub(super) fn phases(definition: &mut Definition) -> Result {
         .iter()
         .find(|value| Some(value.id()) != kind)
     {
-        let value = spelled(stray.name(), &stray.describe());
+        let value = spelled(stray.label(), &stray.describe());
         let first = definition
             .first_phase
             .map(|first| &definition.phase_values[first]);
@@ -172,7 +172,7 @@ pub(super) fn phases(definition: &mut Definition) -> Result {
                     scene,
                     format!(
                         "the scene starts in a phase of type {}, so it is never in phase {value}",
-                        short(first.name())
+                        short(first.label())
                     ),
                     "Make every phase of one scene a value of one type.",
                 )
@@ -183,7 +183,7 @@ pub(super) fn phases(definition: &mut Definition) -> Result {
         if phase.duration.is_some() || phase.expiry.is_none() {
             continue;
         }
-        let value = spelled(value.name(), &value.describe());
+        let value = spelled(value.label(), &value.describe());
         let call = match phase.expiry {
             Some(Expiry::Phase(_)) => "then",
             _ => "then_run",
@@ -281,14 +281,14 @@ fn rules(definition: &Definition, scene: &str) -> Result {
                 format!("the rule runs .during({value}), and the scene has no phases"),
                 format!("Add scene.phases({value}), naming the phase the scene starts in."),
             ),
-            Some(first) if first.name() != kind => Error::refused(
+            Some(first) if first.label() != kind => Error::refused(
                 PHASE,
                 rule,
                 format!(
                     "the rule runs .during({value}), and the scene's phases are of type {}",
-                    short(first.name())
+                    short(first.label())
                 ),
-                format!("Name a phase of type {}.", short(first.name())),
+                format!("Name a phase of type {}.", short(first.label())),
             ),
             Some(_) => Error::refused(
                 PHASE,

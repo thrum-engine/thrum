@@ -124,6 +124,7 @@ pub(super) type Bodies<'t, 'a, 'b, 'c, 'd> = Query<
 /// ```
 #[doc(hidden)]
 #[derive(crate::Resource, Copy, Default)]
+#[thrum_schema("thrum::Hung", "doors3d::leaf")]
 pub struct Hung;
 
 /// What the step reads and says besides the leaves and the bodies.

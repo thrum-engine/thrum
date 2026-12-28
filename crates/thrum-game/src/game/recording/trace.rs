@@ -592,7 +592,7 @@ impl Screen {
             "profile_work":game.authority.profile.as_ref().map_or(0,crate::dev::Profile::work),
             "tick":tick,"digest":format!("{:016x}",game.digest()),"recorded_digest":format!("{expected:016x}"),
             "routing":{"source":source,"events":self.routes,"handlers":handlers,"commands":commands,"replies":replies,
-                "pause":(!pause.is_empty()).then_some(pause),"scene":input.scene.as_ref().map(|s|s.name()),"actions":actions},
+                "pause":(!pause.is_empty()).then_some(pause),"scene":input.scene.as_ref().map(|s|s.label()),"actions":actions},
             "rules":trace.rows,"screen":{"fraction":1.0,"extent":self.extent,"changes":changes(before,&after)}
         }))
     }

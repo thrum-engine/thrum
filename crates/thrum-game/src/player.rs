@@ -20,6 +20,7 @@ pub(crate) const PLACES: usize = 4;
 
 /// One player's stay in a seat. A later occupant receives a new identity.
 #[derive(Data, Copy, Eq, Hash)]
+#[thrum_schema("thrum::Player", "player")]
 #[data(codec = Self)]
 ///
 /// ```
@@ -92,6 +93,7 @@ impl crate::data::FrameComponent for Player {}
 
 /// A bounded UTF-8 value.
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::Text", "player")]
 ///
 /// ```
 /// let text = thrum::Text::<8>::from("Mina");
@@ -170,6 +172,7 @@ impl<const N: usize> Text<N> {
 
 /// The current connection or occupation of a player's seat.
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::PlayerStatus", "player")]
 ///
 /// ```
 /// use thrum::PlayerStatus;
@@ -215,6 +218,7 @@ pub enum PlayerStatus {
 
 /// A player entered the game.
 #[derive(Event, Copy)]
+#[thrum_schema("thrum::PlayerJoined", "player")]
 ///
 /// ```
 /// let event = thrum::PlayerJoined { player: thrum::Player::FIRST };
@@ -232,6 +236,7 @@ pub struct PlayerJoined {
 
 /// A player left the game.
 #[derive(Event, Copy)]
+#[thrum_schema("thrum::PlayerLeft", "player")]
 ///
 /// ```
 /// let event = thrum::PlayerLeft { player: thrum::Player::FIRST, name: thrum::Text::from("Mina") };
@@ -259,6 +264,7 @@ pub struct PlayerLeft {
 
 /// A player went away while keeping their seat.
 #[derive(Event, Copy)]
+#[thrum_schema("thrum::PlayerAway", "player")]
 ///
 /// ```
 /// let event = thrum::PlayerAway { player: thrum::Player::FIRST };
@@ -276,6 +282,7 @@ pub struct PlayerAway {
 
 /// A player returned to their held seat.
 #[derive(Event, Copy)]
+#[thrum_schema("thrum::PlayerBack", "player")]
 ///
 /// ```
 /// let event = thrum::PlayerBack { player: thrum::Player::FIRST };
@@ -293,6 +300,7 @@ pub struct PlayerBack {
 
 /// A scene's spawn supplied a player's character.
 #[derive(Event, Copy)]
+#[thrum_schema("thrum::CharacterSpawned", "player")]
 ///
 /// ```
 /// use thrum::{CharacterSpawned, Entity, Player};
@@ -334,6 +342,7 @@ pub struct Joined {
 
 /// What a scene does with a character while its player is away.
 #[derive(Data, Copy, Default, Eq)]
+#[thrum_schema("thrum::Away", "player")]
 ///
 /// ```
 /// assert!(thrum::Away::default() == thrum::Away::Idle);
@@ -371,6 +380,7 @@ impl Away {
 }
 
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::__internal::player::Occupant", "player")]
 pub(crate) struct Occupant {
     pub(crate) player: Player,
     pub(crate) name: Text<24>,
@@ -751,6 +761,8 @@ impl<T: Data + Default> Resource for PerPlayer<T> {}
 impl<T: Data + Default> Data for PerPlayer<T> {
     const SCHEMA: &'static str = "thrum::PerPlayer";
     const SCHEMA_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SCHEMA_ID, 2]);
+    const FORMER_SCHEMA_ID: u128 =
+        crate::__derive::schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, 2]);
     const SAVED_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_ID, 2]);
 
     fn same_encoding(&self, other: &Self) -> bool {

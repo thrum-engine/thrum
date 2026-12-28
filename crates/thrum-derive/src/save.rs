@@ -127,7 +127,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 kept.extend(quote!(self.#member.__prepare(stringify!(#member), out)?;));
             } else {
                 schemas.push(quote!(<#ty as ::thrum::Data>::SAVED_ID));
-                former.push(quote!(<#ty as ::thrum::Data>::SCHEMA_ID));
+                former.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
                 write.extend(quote!(::thrum::Data::write(&self.#member, writer);));
                 read.push(
                     quote!(::thrum::__derive::read_save_data::<#ty>(reader, stringify!(#member))?),
@@ -155,7 +155,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
             super::expand_data(input, Some("Resource"))?,
             [
                 quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_ID),*])),
-                quote!(<Self as ::thrum::Data>::SCHEMA_ID),
+                quote!(<Self as ::thrum::Data>::FORMER_SCHEMA_ID),
             ],
             quote!({
                 ::thrum::Data::write(self, writer);

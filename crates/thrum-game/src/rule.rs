@@ -38,6 +38,10 @@ impl<O> Invocation<O> {
     /// Name a rule that the SDK makes for a scene, which `T` stands for.
     pub(crate) fn is_own<T: 'static>(&mut self, name: &'static str) {
         self.name = name;
+        self.stream = self
+            .signature
+            .random_parameter()
+            .map_or(0, |_| stream(name));
         self.identity = RuleIdentity(Some(TypeId::of::<T>()));
     }
 }
@@ -737,3 +741,32 @@ macro_rules! rule_tuples {
 }
 
 rule_tuples!((A MA a), (A MA a, B MB b), (A MA a, B MB b, C MC c), (A MA a, B MB b, C MC c, D MD d), (A MA a, B MB b, C MC c, D MD d, E ME e), (A MA a, B MB b, C MC c, D MD d, E ME e, F MF f), (A MA a, B MB b, C MC c, D MD d, E ME e, F MF f, G MG g));
+
+#[cfg(test)]
+mod sdk_names {
+    use super::{RuleFunction, stream};
+    use crate::Random;
+
+    fn internal_draw(_: Random) {}
+
+    #[test]
+    fn only_a_builtin_receives_the_stable_step_name() {
+        let mut own = crate::physics::step.compile();
+        own.name = "implementation::moved::step";
+        own.name_sdk_step();
+        assert_eq!(own.name, "thrum::physics::step");
+        let mut authored = internal_draw.compile();
+        let name = authored.name;
+        authored.name_sdk_step();
+        assert_eq!(authored.name, name);
+    }
+
+    #[test]
+    fn assigning_an_engine_name_also_changes_the_random_stream() {
+        let mut call = internal_draw.compile();
+        let original = call.stream;
+        call.is_own::<()>("thrum::sample");
+        assert_ne!(original, call.stream);
+        assert_eq!(call.stream, stream("thrum::sample"));
+    }
+}

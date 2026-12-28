@@ -47,6 +47,7 @@ pub(crate) struct SceneNames {
     pub(crate) authored: fn(&str) -> Result<ValueRef>,
     pub(crate) fields: fn() -> Vec<authored::AuthoredField>,
     pub(crate) schema: u128,
+    pub(crate) former_schema: u128,
     #[cfg(feature = "dev")]
     pub(crate) shape: fn() -> crate::dev::FieldValue,
     pub(crate) saved: u128,
@@ -130,6 +131,48 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
+    /// Whether the named callback runs in the main sequence.
+    fn calls(&self, name: &str) -> bool {
+        self.main.iter().any(|(_, rule)| rule.invoke.name == name)
+    }
+
+    /// Check the order once, before a game starts, and install what each step provides.
+    fn complete_steps(&mut self) -> Result {
+        for (name, settings, place) in crate::physics::step_defaults() {
+            let mut named = self
+                .main
+                .iter()
+                .filter(|(_, rule)| rule.invoke.name == name);
+            let Some((_, step)) = named.next() else {
+                continue;
+            };
+            if named.next().is_some() {
+                let short = name.trim_start_matches("thrum::");
+                return Err(Error::refused(
+                    "T0250",
+                    self.label,
+                    format!("{short} is named more than once in the scene's rules"),
+                    place,
+                ));
+            }
+            // Only the step's own signature leads to its contacts, so that a game without it does
+            // not carry the solver that reads them.
+            let provided = step
+                .invoke
+                .signature
+                .provided()
+                .chain(std::iter::once_with(settings));
+            for value in provided {
+                let id = value.any().type_id();
+                let known = &mut self.resources;
+                if !known.iter().any(|known| known.any().type_id() == id) {
+                    known.push(value);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Bring in a level file before any rule of the scene, as it is entered and whenever the world
     /// holds something else than the file does.
     fn bring_in(
@@ -244,8 +287,9 @@ impl Definition {
     fn authored_rules<M>(&mut self, authored: impl Rules<M>) -> Vec<Rule> {
         let mut rules = Vec::new();
         authored.into_rules(&mut rules);
-        #[cfg(feature = "dev")]
         for rule in &mut rules {
+            rule.invoke.name_sdk_step();
+            #[cfg(feature = "dev")]
             self.remember_rule_order(rule);
         }
         rules
@@ -898,10 +942,11 @@ impl<S: SceneType> Scene<S> {
             return Err(error);
         }
         check::phases(&mut self.definition)?;
-        crate::physics::complete_scene(&mut self.definition)?;
+        self.definition.complete_steps()?;
         let names = SceneNames {
             id: TypeId::of::<S>(),
             schema: S::SCHEMA_ID,
+            former_schema: S::FORMER_SCHEMA_ID,
             #[cfg(feature = "dev")]
             shape: S::dev_shape,
             saved: S::SAVED_ID,

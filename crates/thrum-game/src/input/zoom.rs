@@ -25,6 +25,7 @@ use crate::{Data, Num, num};
 /// }
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Zoom", "input::zoom")]
 pub struct Zoom(Num);
 
 impl Default for Zoom {

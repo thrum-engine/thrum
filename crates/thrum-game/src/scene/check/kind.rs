@@ -116,7 +116,8 @@ fn steps(scene: &Definition) -> Result {
     ];
     for (kind, call, module) in kinds {
         let set = scene.resources.iter().any(|value| value.id() == kind);
-        if set && !crate::physics::steps(scene, kind) && !super::unread::reads(scene, kind) {
+        if set && !scene.calls(crate::physics::step_for(kind)) && !super::unread::reads(scene, kind)
+        {
             return Err(Error::refused(
                 UNUSED,
                 named(scene.label),

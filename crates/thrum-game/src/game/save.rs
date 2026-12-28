@@ -1370,7 +1370,7 @@ impl TestGame {
             if let Some(scene) = self.screen.requested_scene.get_mut().as_ref() {
                 let action = Sample::scene_request(scene.as_ref(), &self.authority.program)
                     .ok_or_else(|| {
-                        Error::invalid(scene.name(), "scene does not fit a match action")
+                        Error::invalid(scene.label(), "scene does not fit a match action")
                     })?;
                 if actions.len() < thrum_network::input_batch::MAX_ACTIONS
                     && action.wire_bytes() <= budget

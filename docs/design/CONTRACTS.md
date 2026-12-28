@@ -297,6 +297,17 @@ One tick, in the order it happens:
   resources the game passes in. A component without a portable encoding makes the digest and the image fail by name.
   One of the engine's own that no entity holds is left out, so the engine can gain it or change it.
   Presentation is not in it.
+- **World digest epoch 2 fixes the names of engine data.** The one change from epoch 1 replaces Rust paths and
+  declaration text with `thrum::<Item>` or `thrum::__internal::<Subsystem>::<Item>`. An engine derive gives
+  `#[thrum_schema]` the stable name and the original module for reading former saves. A game's `Data::SCHEMA`
+  keeps its module and semantic shape so two modules can both declare `State`. `SCHEMA_ID` also covers field types.
+  SDK steps register their public names before streams and counters are derived. Peers must agree on the epoch.
+  A recording start or reload shape carries the epoch. An older one without the tag selects epoch 1 for that
+  world, including the column registry, resources, offers and commands. Unknown epochs fail before playback.
+  Keep the [digest and slot tests](../../crates/thrum-game/src/data/identity.rs) fixed when moving code.
+- **A save uses `SAVED_ID`.** The live schema and the save layout are separate. A game's source module, field
+  visibility and comments do not enter the current layout. Only the fallback reader uses the old declarations in
+  `FORMER_LAYOUT`. Epoch 2 leaves save IDs, value bytes, the image field order and the `THRUMSV1` header unchanged.
 - **A recording replays under changed rules too,** but compares digests only under identical ones.
 - **Authored source is ordinary files in the game's folder.** The engine keeps no database of edits.
 

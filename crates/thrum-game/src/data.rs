@@ -2,7 +2,19 @@ use std::fmt::Debug;
 
 use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, StateReader};
 
+#[cfg(test)]
+mod identity;
 pub(crate) mod names;
+
+/// Epoch 2 pins SDK type names and strips Rust presentation from authored schemas.
+/// Negotiated by peers. Save formats and the world image byte layout are independent.
+#[cfg(any(test, feature = "multiplayer"))]
+pub(crate) const WORLD_DIGEST_EPOCH: u32 = 2;
+
+/// A private constructor for names reserved to the engine by its derives.
+pub(crate) const fn engine_schema(name: &'static str) -> &'static str {
+    name
+}
 
 /// A value with a deterministic world representation.
 /// ```
@@ -32,6 +44,20 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// ```
     #[doc(hidden)]
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[]);
+
+    /// Legacy declaration used only to read a save from before durable layouts.
+    /// ```
+    /// assert!(!<thrum::Num as thrum::Data>::FORMER_SCHEMA.is_empty());
+    /// ```
+    #[doc(hidden)]
+    const FORMER_SCHEMA: &'static str = Self::SCHEMA;
+
+    /// Legacy field identity for `SaveType::FORMER_LAYOUT` and epoch 1 playback.
+    /// ```
+    /// assert_ne!(<thrum::Num as thrum::Data>::FORMER_SCHEMA_ID, 0);
+    /// ```
+    #[doc(hidden)]
+    const FORMER_SCHEMA_ID: u128 = Self::SCHEMA_ID;
 
     /// Identity of the value in a player's save or a recording: its fields' names and types, whatever else
     /// their declaration says.
@@ -201,33 +227,8 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     }
 }
 
-const SCHEMA_SEED: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
-
-/// Compose a portable schema fingerprint from a declaration and its field schemas.
-/// ```
-/// use thrum::{Data, __derive::schema_id};
-/// assert_ne!(schema_id("Score", &[u32::SCHEMA_ID]), schema_id("Score", &[u64::SCHEMA_ID]));
-/// ```
-pub const fn schema_id(declaration: &str, fields: &[u128]) -> u128 {
-    let (engine, declaration) = crate::names::reached(declaration);
-    let mut hash = schema_hash(schema_hash(SCHEMA_SEED, engine), declaration);
-    let mut index = 0;
-    while index < fields.len() {
-        hash = schema_hash(hash, &fields[index].to_le_bytes());
-        index += 1;
-    }
-    hash
-}
-
-pub(crate) const fn schema_hash(mut hash: u128, bytes: &[u8]) -> u128 {
-    let mut index = 0;
-    while index < bytes.len() {
-        hash =
-            (hash ^ bytes[index] as u128).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
-        index += 1;
-    }
-    hash
-}
+pub(crate) use crate::ids::schema_hash;
+pub use crate::ids::schema_id;
 
 macro_rules! marker {
     ($name:ident, $doc:literal, $example:literal) => {
@@ -671,6 +672,7 @@ impl SceneType for () {}
 impl<T: Data> Data for Option<T> {
     const SCHEMA: &'static str = "Option";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA_ID]);
+    const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID]);
     const MAX_ENCODED_BYTES: usize = 1_usize.saturating_add(T::MAX_ENCODED_BYTES);
 
@@ -754,6 +756,7 @@ impl<T: Data> Data for Option<T> {
 impl<T: Data, const N: usize> Data for [T; N] {
     const SCHEMA: &'static str = "array";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SCHEMA_ID]);
+    const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SAVED_ID]);
     const MAX_ENCODED_BYTES: usize = N.saturating_mul(T::MAX_ENCODED_BYTES);
 
@@ -836,6 +839,7 @@ macro_rules! tuple_data {
         impl<$($ty: Data),+> Data for ($($ty,)+) {
             const SCHEMA: &'static str = stringify!(($($ty,)+));
             const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SCHEMA_ID,)+]);
+            const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::FORMER_SCHEMA_ID,)+]);
             const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_ID,)+]);
 
             fn same_encoding(&self, other: &Self) -> bool {

@@ -23,6 +23,7 @@ const NOISES: usize = 1_024;
 /// }
 /// ```
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::Noticed3d", "walkers3d::senses")]
 #[non_exhaustive]
 pub struct Noticed3d {
     /// Who it is. A noise has nobody.
@@ -57,6 +58,7 @@ pub struct Noticed3d {
 
 /// How somebody is known.
 #[derive(crate::Data, Copy, Eq)]
+#[thrum_schema("thrum::__internal::walkers3d::How", "walkers3d::senses")]
 pub(super) enum How {
     /// He is in sight.
     Seen,
@@ -68,6 +70,7 @@ pub(super) enum How {
 
 /// Somebody known, or a noise.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::walkers3d::Known", "walkers3d::senses")]
 pub(super) struct Known {
     pub(super) who: Option<Entity>,
     pub(super) place: Vec3,
@@ -114,6 +117,7 @@ pub(super) struct Known {
 /// # }
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Senses3d", "walkers3d::senses")]
 pub struct Senses3d {
     pub(super) of: On,
     /// Whether more layers were named than there is room for.
@@ -303,6 +307,7 @@ impl Senses3d {
 
 /// A noise, or a cry that says what the caller noticed.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::walkers3d::Noise", "walkers3d::senses")]
 pub(super) struct Noise {
     pub(super) place: Vec3,
     pub(super) carries: Num,
@@ -409,7 +414,10 @@ impl Data for Noises3d {
         Some(Self::default())
     }
 
-    const SCHEMA: &'static str = "thrum::walkers3d::Noises3d(place, carries, by, tells)";
+    const SCHEMA: &'static str = "thrum::Noises3d";
+    const FORMER_SCHEMA: &'static str = "thrum::walkers3d::Noises3d(place, carries, by, tells)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {
         let mut pairs = self.0.iter().zip(&other.0);

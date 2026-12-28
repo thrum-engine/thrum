@@ -150,7 +150,10 @@ impl Div for Seconds {
 }
 
 impl Data for Seconds {
-    const SCHEMA: &'static str = "thrum::Seconds(nanoseconds)";
+    const SCHEMA: &'static str = "thrum::Seconds";
+    const FORMER_SCHEMA: &'static str = "thrum::Seconds(nanoseconds)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     #[cfg(feature = "dev")]
     fn dev_read(&self) -> crate::dev::FieldValue {
@@ -190,6 +193,7 @@ impl Data for Seconds {
 /// assert_eq!(TickNumber::default(), TickNumber::default());
 /// ```
 #[derive(Data, Copy, Default, Eq, PartialOrd, Ord)]
+#[thrum_schema("thrum::TickNumber", "time")]
 pub struct TickNumber(pub(crate) u64);
 
 /// The game's time handed to a rule.
@@ -299,9 +303,11 @@ impl Tick {
 /// assert_eq!(Timer::default(), Timer::IDLE);
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Timer", "time")]
 pub struct Timer(Option<Window>);
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::time::Window", "time")]
 #[data(codec = Self)]
 struct Window {
     start: TickNumber,
@@ -454,6 +460,7 @@ impl Default for Timer {
 /// assert_eq!(Cooldown::default(), Cooldown::READY);
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Cooldown", "time")]
 pub struct Cooldown(Option<Window>);
 
 impl Cooldown {
@@ -524,6 +531,7 @@ impl Default for Cooldown {
 }
 
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::__internal::time::PhaseTicks", "time")]
 pub(crate) struct PhaseTicks {
     pub(crate) elapsed: u64,
     pub(crate) remaining: Option<u64>,
@@ -541,6 +549,7 @@ impl PhaseTicks {
 }
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::time::ClockValue", "time")]
 enum ClockValue {
     Authored {
         elapsed: Seconds,
@@ -558,6 +567,7 @@ enum ClockValue {
 /// assert_eq!(PhaseClock::at(seconds(2)).time(), seconds(2));
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::PhaseClock", "time")]
 pub struct PhaseClock(ClockValue);
 
 impl PhaseClock {

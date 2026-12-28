@@ -147,6 +147,7 @@ impl From<TilesAsset> for std::sync::Arc<str> {
 /// let _ = cream;
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Color", "frame::look")]
 pub struct Color(pub(crate) [Num; 4]);
 
 impl Color {
@@ -326,6 +327,7 @@ pub(crate) const fn opacity(alpha: f32) -> f32 {
 /// let sprite = thrum::Sprite::new(thrum::SpriteAsset::new("hero/idle"));
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Sprite", "frame::look")]
 pub struct Sprite {
     pub(crate) asset: SpriteAsset,
     pub(crate) clip: Option<ClipAsset>,
@@ -422,6 +424,7 @@ impl Sprite {
 }
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::look::Shape", "frame::look")]
 pub(crate) enum Shape {
     Circle,
     Triangle,
@@ -434,6 +437,7 @@ pub(crate) enum Shape {
 /// let _rock = thrum::Shape2d::circle(0.5).color(thrum::Color::GREY);
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Shape2d", "frame::look")]
 pub struct Shape2d {
     pub(crate) shape: Shape,
     pub(crate) size: Vec2,

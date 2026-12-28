@@ -41,6 +41,7 @@ pub struct Thunderhead {
 
 /// What the world's air holds of a thunderhead. All else follows from how old the air is.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::weather::Called", "weather::thunderhead")]
 pub(super) struct Called {
     /// Its middle in the air that the clouds ride in, in `PARTS` of a metre.
     at: [i64; 2],

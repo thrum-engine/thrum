@@ -72,7 +72,8 @@ mod tests {
     #[test]
     fn a_tool_reads_a_layer_by_its_name() {
         // What a world's digest and a save hold of a layer has nothing to do with its name.
-        assert_eq!(Layer::SCHEMA, "thrum_game::space::Layer(u128)");
+        assert_eq!(Layer::SCHEMA, "thrum::Layer");
+        assert_eq!(Layer::FORMER_SCHEMA, "thrum::space::Layer(u128)");
         let walls = Layer::new("the walls of this test");
         assert!(walls.word().starts_with("unnamed "), "{}", walls.word());
         assert!(Layer::dev_decode(&walls.dev_read()).is_err());

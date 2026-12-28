@@ -22,6 +22,7 @@ use crate::{Data, Num};
 /// assert_eq!(Pull::of(2) * num(3.0), num(3.0));
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Pull", "input::pull")]
 pub struct Pull(Num);
 
 impl Pull {

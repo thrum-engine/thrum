@@ -508,7 +508,11 @@ impl Car {
 }
 
 impl Data for Car {
-    const SCHEMA: &'static str = "thrum::physics3d::Car(thrum-dynamics3d car, wheel, known, asked)";
+    const SCHEMA: &'static str = "thrum::Car";
+    const FORMER_SCHEMA: &'static str =
+        "thrum::physics3d::Car(thrum-dynamics3d car, wheel, known, asked)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = <Option<Model> as Data>::MAX_ENCODED_BYTES.saturating_add(512);
 
     fn same_encoding(&self, other: &Self) -> bool {

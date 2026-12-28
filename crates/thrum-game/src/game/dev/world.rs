@@ -16,7 +16,7 @@ impl TestGame {
         let state = &self.authority.state;
         let resources: BTreeMap<_, _> = state
             .dev_resources()
-            .map(|(value, _)| Ok((value.name(), value.read_field(&[])?)))
+            .map(|(value, _)| Ok((value.label(), value.read_field(&[])?)))
             .collect::<Result<_>>()?;
         let world = self.runtime.read();
         let mut live = Vec::new();

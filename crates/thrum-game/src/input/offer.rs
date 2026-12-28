@@ -19,6 +19,7 @@ use crate::{
 /// fn hold(_: thrum::OfferId) {}
 /// ```
 #[derive(crate::Data, Copy, Eq, Hash, Default)]
+#[thrum_schema("thrum::OfferId", "input::offer")]
 pub struct OfferId {
     entry: u64,
     ordinal: u64,
@@ -358,11 +359,17 @@ impl PartialEq for Reply {
 
 impl StateEncode for Reply {
     fn encode(&self, digest: &mut Digest<'_>) {
+        self.encode_at(digest, crate::ids::Epoch::Canonical);
+    }
+}
+
+impl Reply {
+    pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
         self.player
             .write(&mut crate::__derive::DataWriter::new(digest));
         self.offer
             .write(&mut crate::__derive::DataWriter::new(digest));
-        self.choice.schema().encode(digest);
+        epoch.schema(self.choice.as_ref()).encode(digest);
         self.choice.encode_value(digest);
     }
 }
@@ -474,13 +481,13 @@ fn same_cards(cards: Option<&[ValueRef]>, other: Option<&[ValueRef]>) -> bool {
 
 mod image;
 
-impl StateEncode for Book {
-    fn encode(&self, digest: &mut Digest<'_>) {
+impl Book {
+    pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
         if self.next == 0 && self.waiting.is_empty() {
             return;
         }
         digest.bytes(b"thrum offers");
-        self.encode_entries(digest);
+        self.encode_entries(digest, epoch);
     }
 }
 
@@ -552,11 +559,11 @@ impl Book {
         })
     }
 
-    pub(crate) fn encode_entries(&self, digest: &mut Digest<'_>) {
+    pub(crate) fn encode_entries(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
         self.next.encode(digest);
         (self.waiting.len() as u64).encode(digest);
         for waiting in &self.waiting {
-            waiting.reply.encode(digest);
+            waiting.reply.encode_at(digest, epoch);
             waiting.holds_hand.encode(digest);
         }
         (self.entries.len() as u64).encode(digest);
@@ -593,7 +600,7 @@ impl Book {
                 write_cards(hand.cards.as_deref(), digest);
                 hand.answer.is_some().encode(digest);
                 if let Some(reply) = &hand.answer {
-                    reply.encode(digest);
+                    reply.encode_at(digest, epoch);
                 }
             }
         }
@@ -636,7 +643,7 @@ impl Book {
         for waiting in &mut self.waiting {
             match paused {
                 Some(true) if waiting.fresh => {
-                    notices.push(OfferNotice::Waiting(waiting.reply.choice.name()));
+                    notices.push(OfferNotice::Waiting(waiting.reply.choice.label()));
                 }
                 Some(false) => waiting.holds_hand = false,
                 _ => {}
@@ -658,7 +665,7 @@ impl Book {
                 if waiting.reply.offer != entry.id || waiting.holds_hand {
                     return true;
                 }
-                notices.push(OfferNotice::LostUnread(waiting.reply.choice.name()));
+                notices.push(OfferNotice::LostUnread(waiting.reply.choice.label()));
                 false
             });
             entry.hands.retain(|hand| {
@@ -724,7 +731,7 @@ impl Book {
             .and_then(|hand| hand.cards.as_ref())
             .and_then(|cards| {
                 cards.iter().find(|card| {
-                    [card.saved(), card.schema()].contains(&schema)
+                    [card.saved(), card.schema(), card.former_schema()].contains(&schema)
                         && crate::game::restart::encode(card.as_ref()).as_deref() == Some(bytes)
                 })
             })
@@ -937,6 +944,7 @@ pub struct Offers<'a, T>(&'a mut OfferScratch<T>);
 /// let _ = thrum::__derive::OfferScratch::<u32>::default();
 /// ```
 pub struct OfferScratch<T> {
+    epoch: crate::ids::Epoch,
     book: Book,
     read: ReadAnswers,
     allowed: Arc<[(&'static str, TypeId)]>,
@@ -952,6 +960,7 @@ impl<T> Default for OfferScratch<T> {
     fn default() -> Self {
         Self {
             book: Book::default(),
+            epoch: crate::ids::Epoch::default(),
             read: ReadAnswers::default(),
             allowed: Arc::default(),
             roster: crate::player::Roster::default(),
@@ -1013,7 +1022,7 @@ impl<T: Data> Offers<'_, T> {
             duration: offer.duration,
             ended: false,
             kind: TypeId::of::<T>(),
-            schema: T::SCHEMA_ID,
+            schema: self.0.epoch.choose(T::SCHEMA_ID, T::FORMER_SCHEMA_ID),
             common,
             deal,
             hands: Vec::new(),
@@ -1187,15 +1196,12 @@ unsafe impl<T: Data> Param for Offers<'_, T> {
     type Item<'a> = Offers<'a, T>;
     fn describe(name: &str, list: &mut ParameterList) {
         list.writer::<Book>(name);
-        list.0.2.push((
+        list.0.2.push(crate::runtime::image::ValueReader::of::<T>(
             crate::runtime::image::ValueKind::Offer,
-            T::SCHEMA_ID,
-            TypeId::of::<T>(),
-            T::SCHEMA,
-            crate::runtime::image::read_value::<T>,
         ));
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
+        state.epoch = context.candidate.state.resources.epoch();
         state.book.clone_from(&context.candidate.state.offers);
         state.read = context.read_answers;
         state.allowed.clone_from(&context.candidate.deal_names);

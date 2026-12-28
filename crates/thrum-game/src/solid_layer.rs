@@ -2,6 +2,7 @@ use crate::{Data, Layer, Num};
 
 /// What a solid piece is to a body that touches it.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::solid_layer::Feel", "solid_layer")]
 pub(crate) struct Feel {
     pub(crate) friction: Num,
     pub(crate) bounce: Num,
@@ -61,6 +62,7 @@ impl Feel {
 /// }
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::SolidLayer", "solid_layer")]
 pub struct SolidLayer {
     pub(crate) layer: Layer,
     pub(crate) feel: Feel,

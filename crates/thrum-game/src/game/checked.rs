@@ -76,7 +76,7 @@ impl Game {
                 resources: game
                     .resources
                     .iter()
-                    .map(|value| (value.id(), value.name()))
+                    .map(|value| (value.id(), value.label()))
                     .collect(),
                 settings: game
                     .shared_settings

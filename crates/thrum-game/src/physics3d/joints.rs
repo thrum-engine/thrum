@@ -514,10 +514,13 @@ macro_rules! joint {
         }
 
         impl Data for $name {
-            const SCHEMA: &'static str = concat!(
+            const SCHEMA: &'static str = concat!("thrum::", stringify!($name));
+            const FORMER_SCHEMA: &'static str = concat!(
                 "thrum::physics3d::", stringify!($name),
                 "(thrum-dynamics3d joint, point, axis, of, to, end, damped, made)"
             );
+            const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+            const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
             const MAX_ENCODED_BYTES: usize = 384;
 
             fn same_encoding(&self, other: &Self) -> bool {
@@ -1079,6 +1082,7 @@ const SWAYING: N = N::literal(0.01);
 /// }
 /// ```
 #[derive(Event, Copy)]
+#[thrum_schema("thrum::Broke3d", "physics3d::joints")]
 pub struct Broke3d {
     /// The entity that has the joint.
     /// ```

@@ -46,7 +46,10 @@ impl<T> PartialEq for Aside<T> {
 }
 
 impl<T: Copy + Default + PartialEq + Send + Sync + 'static> Data for Aside<T> {
-    const SCHEMA: &'static str = "thrum::walkers3d::Aside()";
+    const SCHEMA: &'static str = "thrum::__internal::walkers3d::Aside";
+    const FORMER_SCHEMA: &'static str = "thrum::walkers3d::Aside()";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 0;
 
     /// Whether nothing would be lost by keeping the other, so that a row is written for this alone too.

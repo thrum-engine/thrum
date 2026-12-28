@@ -92,9 +92,9 @@ impl Used {
                 _ => {}
             }
         }
-        for (kind, _, id, name, _) in &signature.2 {
-            if *kind == crate::runtime::image::ValueKind::Offer {
-                self.offered.entry(*id).or_insert(name);
+        for reader in &signature.2 {
+            if reader.kind == crate::runtime::image::ValueKind::Offer {
+                self.offered.entry(reader.id).or_insert(reader.label);
             }
         }
     }
@@ -159,7 +159,7 @@ pub(crate) fn notes(scenes: &[&(SceneNames, Definition)], kept: &Kept) -> Vec<St
         }
     }
     let provided = scenes.iter().flat_map(|(_, scene)| &scene.resources);
-    let provided = provided.map(|value| (value.id(), value.name()));
+    let provided = provided.map(|value| (value.id(), value.label()));
     let mut told = BTreeSet::new();
     for (id, name) in kept.resources.iter().copied().chain(provided) {
         let setting = kept.settings.iter().any(|(known, _)| *known == id);
@@ -295,7 +295,7 @@ fn events(scenes: &[&(SceneNames, Definition)], used: &Used, notes: &mut Vec<Str
             let mut here = Used::default();
             here.scene(scene);
             if let Some((name, reader)) = here.heard.get(&contact)
-                && !crate::physics::steps(scene, settings)
+                && !scene.calls(crate::physics::step_for(settings))
             {
                 notes.push(format!(
                     "{reader} reads {}, and {} never moves bodies, so there are none. Add {module}::step to scene.rules(..).",

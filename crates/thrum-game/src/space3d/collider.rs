@@ -15,6 +15,7 @@ use crate::{
 pub(crate) const MAX_PARTS: usize = 8;
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::space3d::Solid", "space3d::collider")]
 pub(crate) enum Solid {
     Sphere(Num),
     /// The radius, and half the length between the two cap centres.
@@ -27,6 +28,7 @@ pub(crate) enum Solid {
 
 /// One solid of a collider, placed about the entity.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::space3d::Part", "space3d::collider")]
 pub(crate) struct Part {
     pub(crate) solid: Solid,
     pub(crate) offset: Vec3,
@@ -185,23 +187,29 @@ impl PartialEq for Parts {
 const BEFORE_HULLS: u128 = {
     let solid = schema_id(
         concat!(
-            module_path!(),
+            "thrum::space3d::collider",
             "::SolidSphere(Num) Capsule(Num, Num) Cuboid(Vec3)"
         ),
         &[
-            Num::SCHEMA_ID,
-            Num::SCHEMA_ID,
-            Num::SCHEMA_ID,
-            Vec3::SCHEMA_ID,
+            Num::FORMER_SCHEMA_ID,
+            Num::FORMER_SCHEMA_ID,
+            Num::FORMER_SCHEMA_ID,
+            Vec3::FORMER_SCHEMA_ID,
         ],
     );
-    schema_id(Part::SCHEMA, &[solid, Vec3::SCHEMA_ID, Rot3::SCHEMA_ID])
+    schema_id(
+        Part::FORMER_SCHEMA,
+        &[solid, Vec3::FORMER_SCHEMA_ID, Rot3::FORMER_SCHEMA_ID],
+    )
 };
 
 // Only the parts in use are written, so a plain collider costs a plain collider's bytes.
 impl Data for Parts {
-    const SCHEMA: &'static str = "thrum::space3d::Parts(u8, [Part])";
-    const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[BEFORE_HULLS]);
+    const SCHEMA: &'static str = "thrum::__internal::space3d::Parts";
+    const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[Part::SCHEMA_ID]);
+    const FORMER_SCHEMA: &'static str = "thrum::space3d::Parts(u8, [Part])";
+    const FORMER_SCHEMA_ID: u128 = schema_id(Self::FORMER_SCHEMA, &[BEFORE_HULLS]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 1 + MAX_PARTS * Part::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -236,6 +244,7 @@ impl Data for Parts {
 /// It is centred on its entity until a call places it otherwise. The calls that place it act in
 /// the order they are written, each on the shape as it then stands.
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Collider3d", "space3d::collider")]
 /// ```
 /// use thrum::prelude::*;
 /// let hero = Collider3d::capsule(0.35, 1.8).standing().on(Layer::new("heroes"));

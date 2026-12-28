@@ -1486,8 +1486,11 @@ impl Data for WalkersGround3d {
         Some(Self::default())
     }
 
-    const SCHEMA: &'static str =
+    const SCHEMA: &'static str = "thrum::WalkersGround3d";
+    const FORMER_SCHEMA: &'static str =
         "thrum::walkers3d::WalkersGround3d(sorts, boxes, doors, changed, saved, entered, players)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {
         self.memory == other.memory

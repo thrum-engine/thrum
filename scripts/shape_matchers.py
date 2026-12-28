@@ -15,6 +15,7 @@ import rust_imports
 RULES = {
     "module-direction": (1, "runtime-ownership", "move shared values down and pass the result to the higher layer"),
     "module-cycle": (1, "runtime-ownership", "break the import cycle at the owner of the decision"),
+    "engine-schema": (1, "runtime-ownership", "give every engine declaration one stable thrum_schema and keep its save layout"),
     "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),
     "live-authority": (1, "runtime-ownership", "pass a published value or BotTurn to this reader"),
     "runtime-registry": (1, "runtime-ownership", "keep mutable state with the run, viewer or device that owns it"),
@@ -341,9 +342,30 @@ def production(code):
     return skip, children, stripped
 
 
+DATA_DERIVE = re.compile(
+    r"#\s*\[\s*derive\s*\([^)]*\b(?:Data|Component|Event|Resource|Phase|Scene|Command|Actions)\b[^)]*\)\s*\]"
+    r"(?P<attributes>(?:\s*#\s*\[[^]]*\])*)\s*(?P<visibility>pub\s*(?:\([^)]+\))?\s*)?(?:struct|enum)\s+\w+")
+SCHEMA_TAG = re.compile(r'#\s*\[\s*thrum_schema\s*\(\s*"([^"]+)"\s*,\s*"[^"]+"\s*,?\s*\)\s*\]')
+DYNAMIC_SCHEMA = re.compile(r"\bconst\s+SCHEMA\b[^;=]*=[^;]*\b(?:module_path|type_name)\b")
+
+
+def declarations(code, comments):
+    if "derive" in code:
+        for item in DATA_DERIVE.finditer(code):
+            begin, end = item.span("attributes")
+            tags = SCHEMA_TAG.findall(comments[begin:end])
+            public = (item["visibility"] or "").strip() == "pub"
+            allowed = r"thrum::\w+" if public else r"thrum::__internal::\w+::\w+"
+            valid = len(tags) == 1 and re.fullmatch(allowed, tags[0])
+            yield code.count("\n", 0, item.start()) + 1, tags[0] if valid else ""
+    if "SCHEMA" in code:
+        for item in DYNAMIC_SCHEMA.finditer(code):
+            yield code.count("\n", 0, item.start()) + 1, ""
+
+
 def import_syntax(text):
     skip, children, code = production(mask(text, strings=True))
-    return skip, children, list(rust_imports.imports(code))
+    return skip, children, list(rust_imports.imports(code)), list(declarations(code, mask(text)))
 
 
 def architecture_sites(root, paths, only):

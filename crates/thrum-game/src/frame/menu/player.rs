@@ -50,6 +50,7 @@ pub struct Accessibility {
 /// assert_eq!(thrum::TextSize::LABELS, ["Standard", "Large", "Largest"]);
 /// ```
 #[derive(crate::Data, Default, Copy)]
+#[thrum_schema("thrum::TextSize", "frame::menu::player")]
 pub enum TextSize {
     /// The size the game's theme gives it.
     ///
@@ -93,6 +94,7 @@ impl TextSize {
 /// assert_eq!(thrum::Holding::LABELS, ["Hold", "Press once"]);
 /// ```
 #[derive(crate::Data, Default, Copy)]
+#[thrum_schema("thrum::Holding", "frame::menu::player")]
 pub enum Holding {
     /// It works for as long as it is held.
     ///
@@ -132,6 +134,7 @@ impl PictureOptions {
 
 /// How many pictures a second a fast display is given.
 #[derive(crate::Data, Default, Copy)]
+#[thrum_schema("thrum::__internal::menu::Pace", "frame::menu::player")]
 pub(crate) enum Pace {
     #[default]
     #[label("As many as it can")]

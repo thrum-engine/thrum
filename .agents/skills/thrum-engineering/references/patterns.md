@@ -170,6 +170,9 @@ to the engine, not to a game's public library (H20).
 `module-direction` and `module-cycle` follow grouped imports and re-exports in the game and renderer. Values go from
 definition to run to session to presentation to host. Device contracts support the graph, resource pools, lighting,
 features and host in that order. Name all fields in state codecs and capability declarations (`exhaustive-owner`).
+For `engine-schema`, an engine data derive names its stable identity and its original module. For example,
+`#[thrum_schema("thrum::Vec2", "number")]` stays the same when the item moves. A game derive gets its module
+automatically. Never substitute the live column ID for `SAVED_ID` or discard the former-layout fallback.
 A presenter or bot takes the published data it needs (`live-authority`). Keep mutable state with its owner
 (`runtime-registry`), select shader functions by typed configuration (`shader-sniff`) and give a narrow
 `#[expect]` its reason (`lint-suppression`).

@@ -185,7 +185,10 @@ pub(in crate::game) fn packed(specs: &[Spec], storage: &Storage) -> Vec<u8> {
 
 impl Resource for Intake {}
 impl Data for Intake {
-    const SCHEMA: &'static str = "thrum::match::ProfileIntake";
+    const SCHEMA: &'static str = "thrum::__internal::profile::Intake";
+    const FORMER_SCHEMA: &'static str = "thrum::match::ProfileIntake";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = <Seated<Partial> as Data>::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -202,7 +205,10 @@ impl Data for Intake {
 }
 
 impl Data for Partial {
-    const SCHEMA: &'static str = "thrum::match::ProfilePart";
+    const SCHEMA: &'static str = "thrum::__internal::profile::Partial";
+    const FORMER_SCHEMA: &'static str = "thrum::match::ProfilePart";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = MAX_PROFILE_TRANSFER + 15;
 
     fn same_encoding(&self, other: &Self) -> bool {

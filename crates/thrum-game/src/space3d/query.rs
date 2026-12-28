@@ -594,6 +594,7 @@ impl<'t> Motion3d<'t> {
 
 /// What a surface is to something standing upright on it.
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::Surface", "space3d::query")]
 /// ```
 /// use thrum::prelude::*;
 /// use thrum::Surface;
@@ -622,6 +623,7 @@ pub enum Surface {
 
 /// A contact in space, from a sweep, a ray or a move.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Hit3d", "space3d::query")]
 /// ```
 /// use thrum::prelude::*;
 /// fn impact(space: Space3d, shot: Entity) -> Option<Hit3d> { space.motion_of(shot).sweep().first_hit() }

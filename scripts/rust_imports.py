@@ -145,7 +145,7 @@ def cycles(edges):
 def graph(rows, parsed):
     rank = layers(rows)
     sources, aliases, blocked = {}, {}, set()
-    for path, (skip, children, uses) in parsed.items():
+    for path, (skip, children, uses, _) in parsed.items():
         owner = module(path)
         if skip:
             blocked.add(owner)
@@ -154,6 +154,13 @@ def graph(rows, parsed):
     for key in list(sources):
         if any(key[:i] in blocked for i in range(1, len(key) + 1)):
             del sources[key]
+    if rows == GAME:
+        named = set()
+        for path, _ in sorted(sources.values()):
+            for line, name in parsed[path][3]:
+                if not name or name in named:
+                    yield "engine-schema", path, line
+                named.add(name)
     refs = []
     for owner, (path, uses) in sources.items():
         for line, parts, alias, exported in uses:

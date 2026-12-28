@@ -54,7 +54,7 @@ pub fn layer_names(_: TokenStream) -> TokenStream {
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it. An enum of plain
 /// names is also a `Choice` a player can make, whose words `#[label("..")]` on a name replaces.
-#[proc_macro_derive(Data, attributes(data, label))]
+#[proc_macro_derive(Data, attributes(data, label, thrum_schema))]
 pub fn data(input: TokenStream) -> TokenStream {
     derive_data(input, None)
 }
@@ -62,7 +62,7 @@ pub fn data(input: TokenStream) -> TokenStream {
 /// Declare data attached to an entity.
 ///
 /// It brings `Clone`, `Copy`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Component)]
+#[proc_macro_derive(Component, attributes(thrum_schema))]
 pub fn component(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Component"))
 }
@@ -70,7 +70,7 @@ pub fn component(input: TokenStream) -> TokenStream {
 /// Declare data shared across rules.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Resource)]
+#[proc_macro_derive(Resource, attributes(thrum_schema))]
 pub fn resource(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Resource"))
 }
@@ -89,7 +89,7 @@ pub fn save(input: TokenStream) -> TokenStream {
 /// Declare data sent to later rules of a tick.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Event)]
+#[proc_macro_derive(Event, attributes(thrum_schema))]
 pub fn event(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Event"))
 }
@@ -97,7 +97,7 @@ pub fn event(input: TokenStream) -> TokenStream {
 /// Declare a message sent once by a screen.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Command)]
+#[proc_macro_derive(Command, attributes(thrum_schema))]
 pub fn command(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Command"))
 }
@@ -105,7 +105,7 @@ pub fn command(input: TokenStream) -> TokenStream {
 /// Declare the data a scene is entered with.
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Scene)]
+#[proc_macro_derive(Scene, attributes(thrum_schema))]
 pub fn scene(input: TokenStream) -> TokenStream {
     derive_data(input, Some("SceneType"))
 }
@@ -114,7 +114,7 @@ pub fn scene(input: TokenStream) -> TokenStream {
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it.
 /// Every variant without fields is a phase of any scene that starts in one of them.
-#[proc_macro_derive(Phase)]
+#[proc_macro_derive(Phase, attributes(thrum_schema))]
 pub fn phase(input: TokenStream) -> TokenStream {
     derive_data(input, Some("PhaseType"))
 }
@@ -843,7 +843,10 @@ fn expand_data_with(
     };
     let own_debug = has_own_debug(input);
     let (implementation, same_encoding) = value_traits(name, own_debug, &input.generics, &variants);
-    let field_types = variants.iter().flat_map(|(_, fields)| types(fields));
+    let field_types: Vec<_> = variants
+        .iter()
+        .flat_map(|(_, fields)| types(fields))
+        .collect();
     let variant_sizes = variants.iter().map(|(_, fields)| {
         let types = types(fields);
         quote!(0_usize #(.saturating_add(<#types as ::thrum::Data>::MAX_ENCODED_BYTES))*)
@@ -920,11 +923,16 @@ fn expand_data_with(
     };
     let shape = format!("{name}{}", saved_shape(input)?);
     let saved_types = saved_types(input);
+    let (schema, former) = schema_names(input, &shape, &declaration)?;
     Ok(quote! {
         #implementation
         #copy
         impl #implementation_generics ::thrum::Data for #name #use_generics #requirements {
-            const SCHEMA: &'static str = concat!(module_path!(), "::", stringify!(#name), stringify!(#declaration));
+            const SCHEMA: &'static str = #schema;
+            const FORMER_SCHEMA: &'static str = #former;
+            const FORMER_SCHEMA_ID: u128 = ::thrum::__derive::schema_id(
+                Self::FORMER_SCHEMA, &[#(<#field_types as ::thrum::Data>::FORMER_SCHEMA_ID),*],
+            );
             const SCHEMA_ID: u128 = ::thrum::__derive::schema_id(
                 Self::SCHEMA, &[#(<#field_types as ::thrum::Data>::SCHEMA_ID),*],
             );
@@ -966,6 +974,49 @@ fn plain_phases(variants: &[(Tokens, &Fields)]) -> Tokens {
             ::std::vec![#(#plain),*]
         }
     }
+}
+
+/// Authored components can share their short name across modules. Engine
+/// declarations instead name a stable SDK item or a private subsystem.
+/// Pre-layout saves and epoch 1 recordings keep the original spelling.
+fn schema_names(
+    input: &DeriveInput,
+    shape: &str,
+    declaration: &Tokens,
+) -> syn::Result<(Tokens, Tokens)> {
+    let name = &input.ident;
+    let mut schemas = input
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("thrum_schema"));
+    let (current, origin) = if let Some(schema) = schemas.next() {
+        let arguments = schema.parse_args_with(
+            syn::punctuated::Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated,
+        )?;
+        if arguments.len() != 2 || schemas.next().is_some() {
+            return Err(syn::Error::new_spanned(
+                schema,
+                "expected a stable name and the original engine module",
+            ));
+        }
+        let stable = &arguments[0];
+        let original = &arguments[1];
+        // An engine-only constructor also lets rustc reject this private
+        // helper in games. All game identities retain their module.
+        (
+            quote!(crate::data::engine_schema(#stable)),
+            quote!(concat!("thrum::", #original)),
+        )
+    } else {
+        (
+            quote!(concat!(module_path!(), "::", #shape)),
+            quote!(module_path!()),
+        )
+    };
+    Ok((
+        current,
+        quote!(concat!(#origin, "::", stringify!(#name), stringify!(#declaration))),
+    ))
 }
 
 /// The type that writes and reads this data in place of its derived fields.

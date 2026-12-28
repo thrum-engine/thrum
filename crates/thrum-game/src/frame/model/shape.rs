@@ -28,6 +28,7 @@ const MOST_POINTS: usize = 64;
 
 /// What a shape is made from.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Form", "frame::model::shape")]
 enum Form {
     /// A box by its size.
     Block,
@@ -545,7 +546,10 @@ fn near_enough(radius: Num) -> i32 {
 }
 
 impl Data for Made {
-    const SCHEMA: &'static str = "thrum::Shape";
+    const SCHEMA: &'static str = "thrum::__internal::model::Made";
+    const FORMER_SCHEMA: &'static str = "thrum::Shape";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 64 + MOST_POINTS * Vec3::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -609,7 +613,10 @@ pub(crate) struct Stance {
 /// The first byte is the one that said, before a model could be tipped, whether it stands. A model that
 /// asks for no more is written as it always was.
 impl Data for Stance {
-    const SCHEMA: &'static str = "thrum::Stance";
+    const SCHEMA: &'static str = "thrum::__internal::model::Stance";
+    const FORMER_SCHEMA: &'static str = "thrum::Stance";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 1 + Angle::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {

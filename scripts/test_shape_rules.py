@@ -525,6 +525,29 @@ test_role="fixtures"
         self.write(a, "use crate::run::b::Thing;")
         self.assertTrue(self.found("module-cycle", a))
 
+    def test_engine_schemas_survive_module_moves_and_have_a_single_owner(self):
+        root = "crates/thrum-game/src/"
+        file = root + "profile.rs"
+        name = '#[thrum_schema("thrum::Seat", "players")]'
+        item = "#[derive(crate::Component, Copy)] pub struct Seat(pub u8);"
+        stable = item.replace(" pub struct", f" {name} pub struct")
+        self.pair("engine-schema", item, stable, file)
+        self.pair("engine-schema", item + " // " + name, stable, file)
+        self.pair("engine-schema", stable.replace("thrum::Seat", "thrum::src::Seat"), stable, file)
+        self.pair("engine-schema", stable.replace("pub struct", "pub(crate) struct"),
+                  stable.replace("pub struct", "pub(crate) struct").replace("thrum::Seat", "thrum::__internal::player::Seat"), file)
+        self.pair("engine-schema", "impl Data for Seat { const SCHEMA: &str = module_path!(); }",
+                  'impl Data for Seat { const SCHEMA: &str = "thrum::Seat"; }', file)
+        self.write(file, stable)
+        self.write(root + "lib.rs", "#[cfg(test)] mod witness;")
+        self.write(root + "witness.rs", item)
+        self.assertEqual(self.found("engine-schema", file), [])
+        self.write(root + "second.rs", stable)
+        self.assertTrue(self.found("engine-schema", file))
+        self.write(root + "second.rs", "")
+        self.write(root + "lib.rs", "mod witness;")
+        self.assertTrue(self.found("engine-schema", file))
+
     def test_exhaustive_state_and_device_contracts(self):
         path = "crates/thrum-game/src/run/codec.rs"
         self.pair("exhaustive-owner", "impl AuthorityState { fn write_image(&self) { let Self { a, .. } = self; } }",

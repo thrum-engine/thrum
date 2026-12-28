@@ -734,6 +734,7 @@ impl<'t> Motion<'t> {
 
 /// A contact produced by a sweep.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Hit", "space::query")]
 /// ```
 /// use thrum::{Hit, prelude::*};
 /// fn impact(space: Space2d, shot: Entity) -> Option<Hit> { space.motion_of(shot).sweep().first_hit() }

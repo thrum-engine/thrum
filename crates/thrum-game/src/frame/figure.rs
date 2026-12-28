@@ -100,6 +100,7 @@ impl crate::data::FrameComponent for Figure {}
 
 /// What a tool reads and writes of one: all of its fields by name.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::figure::Fields", "frame::figure")]
 struct Fields {
     on: [Option<Layer>; LAYERS],
     climbing: bool,
@@ -109,8 +110,9 @@ struct Fields {
 /// Written by hand, so that one that only goes is the bytes it was before there was more to it. A
 /// kept run, a save or a replay of such a game reads as it did.
 impl Data for Figure {
-    const SCHEMA: &'static str = "thrum::frame::figure::Figure";
-    const SCHEMA_ID: u128 = SCHEMA_ID;
+    const SCHEMA: &'static str = "thrum::Figure";
+    const FORMER_SCHEMA: &'static str = "thrum::frame::figure::Figure";
+    const FORMER_SCHEMA_ID: u128 = SCHEMA_ID;
     const SAVED_ID: u128 = SAVED_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {

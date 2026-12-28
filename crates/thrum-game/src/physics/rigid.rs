@@ -62,6 +62,7 @@ pub(crate) trait Rigid: Component {
 /// in the world was last worked out from. It tells the step a rule's write to the entity from the
 /// parent's own motion, whatever the world's place rounds to.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::physics::Seat", "physics::rigid")]
 pub(crate) struct Seat<T: Transform> {
     /// What the entity is attached to.
     pub(crate) parent: Entity,

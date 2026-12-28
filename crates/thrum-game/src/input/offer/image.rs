@@ -145,7 +145,10 @@ fn offer(
         let cards = cards(reader, program, schema)?;
         let answer = if bool::decode(reader)? {
             let answer = reply(reader, program)?;
-            if answer.player != player || answer.offer != id || answer.choice.schema() != schema {
+            if answer.player != player
+                || answer.offer != id
+                || program.epoch.schema(answer.choice.as_ref()) != schema
+            {
                 return Err(invalid);
             }
             Some(answer)
@@ -242,7 +245,7 @@ mod tests {
         let absent = game.join().unwrap();
         let read = |book: &Book| {
             let mut bytes = StateBytes::new(4096);
-            bytes.record(|digest| book.encode_entries(digest));
+            bytes.record(|digest| book.encode_entries(digest, game.authority.program.epoch));
             let bytes = bytes.into_bytes().unwrap();
             let mut reader = StateReader::new(&bytes, 4096).unwrap();
             Book::read_image(&mut reader, &game.authority.program, 0, ENTRY)

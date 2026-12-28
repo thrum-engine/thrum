@@ -207,7 +207,8 @@ impl<N: Data + Fields> Kept<N> {
     /// ```
     /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__FORMER_LAYOUT, 0);
     /// ```
-    pub const __FORMER_LAYOUT: u128 = crate::__derive::schema_id("thrum::Kept v1", &[N::SCHEMA_ID]);
+    pub const __FORMER_LAYOUT: u128 =
+        crate::__derive::schema_id("thrum::Kept v1", &[N::FORMER_SCHEMA_ID]);
 
     #[doc(hidden)]
     /// Collect the component columns read during capture.

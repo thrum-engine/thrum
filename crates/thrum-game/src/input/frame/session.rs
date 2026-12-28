@@ -328,7 +328,7 @@ impl Sample {
     ) -> Option<Self> {
         let index = shared_settings
             .iter()
-            .position(|entry| entry.name == setting.name())?;
+            .position(|entry| entry.name == setting.label())?;
         let index = u16::try_from(index).ok()?;
         let mut bytes = thrum_core::profile::StateBytes::new(ACTION_BYTES.saturating_sub(2));
         bytes.record(|digest| setting.encode_value(digest));

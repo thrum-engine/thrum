@@ -77,6 +77,8 @@ const ADMITTED_COMMAND_LIMIT: usize = SEAT_COUNT * 8;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Start {
+    #[serde(default = "crate::ids::Epoch::original")]
+    epoch: crate::ids::Epoch,
     seed: u64,
     scene: restart::Restart,
     tool_entry: bool,
@@ -94,6 +96,7 @@ impl Start {
     ) -> Option<Self> {
         Some(Self {
             seed,
+            epoch: state.resources.epoch(),
             scene: restart::Restart::at_start(state, state.entry_counts.unwrap_or_default())?,
             tool_entry: state.entry_counts.is_some(),
             headless_match,
@@ -214,16 +217,16 @@ struct Portable {
 impl Portable {
     fn new(value: &dyn Value) -> Result<Self> {
         Ok(Self {
-            name: value.name().into(),
+            name: value.label().into(),
             schema: value.saved(),
             bytes: restart::encode(value)
-                .ok_or_else(|| Error::invalid(value.name(), "value exceeds recording limit"))?,
+                .ok_or_else(|| Error::invalid(value.label(), "value exceeds recording limit"))?,
         })
     }
 
     fn check(&self, value: ValueRef) -> Result<ValueRef> {
         // Recordings once named the whole declaration, comments and all.
-        if ![value.saved(), value.schema()].contains(&self.schema) {
+        if ![value.saved(), value.schema(), value.former_schema()].contains(&self.schema) {
             return Err(Error::invalid(&self.name, "recorded input layout changed"));
         }
         Ok(value)
@@ -1055,6 +1058,7 @@ impl Game {
                     start.seed,
                     super::DEFAULT_HISTORY,
                     &restart::Entry::Replay {
+                        epoch: start.epoch,
                         start: start.scene,
                         restore_counts: start.tool_entry,
                         headless: start.headless_match,
@@ -1230,6 +1234,7 @@ impl Hands {
         game.description.save_setup = super::save::Setup::replay(starting_values);
         let value = (game.first)();
         let entry = restart::Entry::Replay {
+            epoch: self.start.epoch,
             start: scene,
             restore_counts: tool_entry,
             headless: headless_match,

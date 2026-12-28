@@ -8,6 +8,7 @@ use crate::{
 
 /// What is laid on a shape. The numbers are in saves.
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::__internal::model::Pattern", "frame::model::surface")]
 pub(crate) enum Pattern {
     /// Nothing: one material, which only the years change.
     Coat,
@@ -32,6 +33,7 @@ pub(crate) enum Pattern {
 
 /// What a [`Material`] lays on its shape. Its first colour is the material's.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Laid", "frame::model::surface")]
 pub(crate) struct Laid {
     pub(crate) pattern: Pattern,
     /// The identity of the picture, or zeros.
@@ -107,7 +109,10 @@ const SHADED: u8 = 3;
 /// The first byte is the one that said, before there were surfaces, whether a material was an asset's
 /// own. One with a shader starts with another byte, so that every other material is kept as it was.
 impl Data for Cover {
-    const SCHEMA: &'static str = "thrum::Cover";
+    const SCHEMA: &'static str = "thrum::__internal::model::Cover";
+    const FORMER_SCHEMA: &'static str = "thrum::Cover";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 1 + Laid::MAX_ENCODED_BYTES + Shade::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {

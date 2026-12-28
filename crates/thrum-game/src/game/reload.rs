@@ -54,6 +54,8 @@ pub(crate) struct PrefabShape {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WorldShape {
+    #[serde(default = "crate::ids::Epoch::original")]
+    pub(super) epoch: crate::ids::Epoch,
     pub(crate) capacity: usize,
     pub(crate) components: Vec<NamedSchema>,
     pub(crate) global_resources: Vec<ResourceShape>,
@@ -70,19 +72,22 @@ impl WorldShape {
         program: &Program,
         global_resources: &Resources,
     ) -> Self {
+        let epoch = program.epoch;
         let components = program
             .columns
             .iter()
             .map(|column| NamedSchema {
-                name: column.name.to_owned(),
-                schema: column.schema_id(),
+                name: epoch.label(column.name, column.schema_name).to_owned(),
+                schema: column.schema_id(epoch),
             })
             .collect();
         let global_resources = global_resources
             .active()
             .map(|slot| ResourceShape {
-                name: slot.value.name().to_owned(),
-                schema: slot.value.schema(),
+                name: epoch
+                    .label(slot.value.label(), slot.value.name())
+                    .to_owned(),
+                schema: epoch.schema(slot.value.as_ref()),
                 local: slot.local,
             })
             .collect();
@@ -98,8 +103,8 @@ impl WorldShape {
                     .scene_resources(index)
                     .iter()
                     .map(|value| NamedSchema {
-                        name: value.name().to_owned(),
-                        schema: value.schema(),
+                        name: epoch.label(value.label(), value.name()).to_owned(),
+                        schema: epoch.schema(value.as_ref()),
                     })
                     .collect();
                 SceneShape {
@@ -126,6 +131,7 @@ impl WorldShape {
             .map(|(&(_, schema), &(_, name, _))| (schema, name.to_owned()))
             .collect();
         Self {
+            epoch,
             capacity,
             components,
             global_resources,
@@ -138,6 +144,9 @@ impl WorldShape {
     }
 
     pub(crate) fn compare(&self, rebuilt: &Self) -> std::result::Result<(), String> {
+        if self.epoch != rebuilt.epoch {
+            return Err("world digest epoch changed".to_owned());
+        }
         if self.capacity != rebuilt.capacity {
             return Err(format!(
                 "world capacity changed from {} to {}",

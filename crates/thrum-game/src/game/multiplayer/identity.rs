@@ -11,6 +11,7 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
     let description = &game.description;
     let mut hash = Identity(Sha256::new());
     hash.field(b"thrum-sdk-match-7");
+    hash.field(&crate::data::WORLD_DIGEST_EPOCH.to_le_bytes());
     for build in [
         env!("THRUM_SIMULATION_BUILD"),
         thrum_core::SIMULATION_BUILD,
@@ -350,7 +351,7 @@ impl Identity {
     fn value(&mut self, value: &dyn crate::runtime::Value) -> Result {
         self.field(&value.schema().to_le_bytes());
         let bytes = super::super::restart::encode(value).ok_or_else(|| {
-            crate::Error::invalid(value.name(), "starting value exceeds identity limit")
+            crate::Error::invalid(value.label(), "starting value exceeds identity limit")
         })?;
         self.field(&bytes);
         Ok(())

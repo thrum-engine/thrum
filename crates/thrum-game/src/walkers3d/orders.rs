@@ -25,6 +25,7 @@ const SAME: Num = num(1.0);
 
 /// What a walker is told.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::walkers3d::Order", "walkers3d::orders")]
 pub(super) enum Order {
     /// Go there and stand.
     Go(Goal3d),
@@ -81,6 +82,7 @@ impl Order {
 
 /// Where a round or a search has come to.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::walkers3d::Leg", "walkers3d::orders")]
 pub(super) struct Leg {
     /// Where he goes now: to a mark, or to a place in the circle he searches.
     to: Vec3,
@@ -421,6 +423,7 @@ impl Walker3d {
 
 /// What a walker has in mind as he goes: a memory that waits until he has been there.
 #[derive(crate::Data, Copy, Eq)]
+#[thrum_schema("thrum::__internal::walkers3d::Mind", "walkers3d::orders")]
 pub(super) struct Mind {
     /// Which memory his order is for.
     pub(super) memory: u32,

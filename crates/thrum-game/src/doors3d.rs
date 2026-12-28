@@ -45,6 +45,7 @@ const SHUTS_OUT: f32 = 0.7;
 
 /// The way a leaf goes.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::doors3d::Goes", "doors3d")]
 enum Goes {
     /// About its hinge, by so many turns.
     Swings(Num),
@@ -56,6 +57,7 @@ enum Goes {
 
 /// What a rule or a walker asked of a door since the last step.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::doors3d::Asked", "doors3d")]
 enum Asked {
     /// To be opened away from a place, and whether that is by force.
     Open {
@@ -70,6 +72,7 @@ enum Asked {
 
 /// The opening that a leaf shuts, in the world.
 #[derive(crate::Data, Copy)]
+#[thrum_schema("thrum::__internal::doors3d::Doorway", "doors3d")]
 pub(crate) struct Doorway {
     /// The middle of the sill.
     pub(crate) sill: Vec3,
@@ -134,6 +137,7 @@ impl Doorway {
 /// }
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Door3d", "doors3d")]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is a fact of its own about the door"
@@ -520,6 +524,7 @@ impl Door3d {
 /// }
 /// ```
 #[derive(crate::Event, Copy)]
+#[thrum_schema("thrum::DoorUsed3d", "doors3d")]
 #[non_exhaustive]
 pub struct DoorUsed3d {
     /// The door. For a double one it is the leaf that was asked.
@@ -556,6 +561,7 @@ pub struct DoorUsed3d {
 /// fn loud(how: DoorUse) -> bool { matches!(how, DoorUse::Struck | DoorUse::Burst) }
 /// ```
 #[derive(crate::Data, Copy, Eq)]
+#[thrum_schema("thrum::DoorUse", "doors3d")]
 #[non_exhaustive]
 pub enum DoorUse {
     /// A walker stands at it and is about to open it.

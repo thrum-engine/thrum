@@ -599,7 +599,7 @@ impl Catalog {
             )?;
         }
         for value in initial_values {
-            result.check_value(value, || value.name().to_owned())?;
+            result.check_value(value, || value.label().to_owned())?;
         }
         prefabs.check_content(&result)?;
         for (_, table) in &result.types {

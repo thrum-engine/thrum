@@ -63,7 +63,7 @@ impl Observation {
         for &id in &self.resources {
             if let Some(value) = c.state.resources.value(id) {
                 fields.data.insert(
-                    format!("resource/{}", value.name()),
+                    format!("resource/{}", value.label()),
                     value.copy_box().into(),
                 );
             }

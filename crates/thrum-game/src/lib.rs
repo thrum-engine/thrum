@@ -29,6 +29,7 @@ mod error;
 mod fault;
 mod frame;
 mod game;
+mod ids;
 mod input;
 mod level;
 mod level3d;

@@ -624,13 +624,15 @@ impl Game {
             .ok_or_else(|| {
                 Error::refused(
                     "T0305",
-                    value.name(),
+                    value.label(),
                     "the requested initial scene was never registered",
                     "Add its description with Game::scene(..).",
                 )
             })?;
+        let epoch = entry.epoch();
         let mut state = State {
             seed,
+            resources: crate::runtime::Resources::new(epoch),
             ..State::default()
         };
         entry.restore_counts(&mut state);
@@ -793,6 +795,7 @@ impl Game {
         let (mut program, mut registry, systems) = Program::compile(
             Names(names),
             scenes,
+            epoch,
             columns,
             &global,
             rate,
@@ -2677,6 +2680,7 @@ impl TestGame {
     }
 
     fn run_invocation<O: Send + 'static>(&mut self, mut invocation: Invocation<O>) -> Result<O> {
+        invocation.name_sdk_step();
         let random_identity = invocation.random_identity()?;
         if let Some(identity) = random_identity {
             self.authority.program.rule_names.check(

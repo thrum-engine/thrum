@@ -79,8 +79,11 @@ impl fmt::Debug for HullPart {
 }
 
 impl Data for HullPart {
-    const SCHEMA: &'static str = "thrum::space3d::HullPart(u64, Vec3)";
+    const SCHEMA: &'static str = "thrum::__internal::space3d::HullPart";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[Vec3::SCHEMA_ID]);
+    const FORMER_SCHEMA: &'static str = "thrum::space3d::HullPart(u64, Vec3)";
+    const FORMER_SCHEMA_ID: u128 = schema_id(Self::FORMER_SCHEMA, &[Vec3::FORMER_SCHEMA_ID]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 8 + Vec3::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {

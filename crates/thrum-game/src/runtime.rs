@@ -31,7 +31,11 @@ pub(crate) trait Value: Send + Sync {
     fn schema(&self) -> u128;
     /// The identity a recording gives the value, which outlives an edited comment.
     fn saved(&self) -> u128;
+    /// Stable declaration used by the world digest and schema order.
     fn name(&self) -> &'static str;
+    /// Diagnostic spelling retained for tools and game messages.
+    fn label(&self) -> &'static str;
+    fn former_schema(&self) -> u128;
     fn any(&self) -> &dyn Any;
     fn any_mut(&mut self) -> &mut dyn Any;
     fn copy_box(&self) -> Box<dyn Value>;
@@ -81,6 +85,12 @@ impl<T: Data> Value for T {
         T::SAVED_ID
     }
     fn name(&self) -> &'static str {
+        T::SCHEMA
+    }
+    fn former_schema(&self) -> u128 {
+        T::FORMER_SCHEMA_ID
+    }
+    fn label(&self) -> &'static str {
         type_name::<T>()
     }
     fn any(&self) -> &dyn Any {
@@ -155,7 +165,7 @@ pub(crate) fn check_value(value: &dyn Value) -> Result {
     } else {
         Err(crate::Error::refused(
             "T0308",
-            value.name(),
+            value.label(),
             "the value contains a non-finite Num",
             "Supply a finite world value.",
         ))
@@ -204,7 +214,23 @@ pub(crate) struct ResourceSlot {
 }
 
 #[derive(Default)]
-pub(crate) struct Resources(Vec<ResourceSlot>);
+pub(crate) struct Resources(Vec<ResourceSlot>, crate::ids::Epoch);
+
+impl crate::ids::Epoch {
+    pub(crate) fn schema(self, value: &dyn Value) -> u128 {
+        match self {
+            Self::Canonical => value.schema(),
+            Self::Original => value.former_schema(),
+        }
+    }
+
+    fn name(self, value: &dyn Value) -> &'static str {
+        match self {
+            Self::Canonical => value.name(),
+            Self::Original => value.label(),
+        }
+    }
+}
 
 impl Clone for Resources {
     fn clone(&self) -> Self {
@@ -214,6 +240,9 @@ impl Clone for Resources {
     }
 
     fn clone_from(&mut self, source: &Self) {
+        if self.1 != source.1 {
+            *self = Self::new(source.1);
+        }
         for slot in &mut self.0 {
             slot.active = false;
         }
@@ -224,6 +253,14 @@ impl Clone for Resources {
 }
 
 impl Resources {
+    pub(crate) const fn new(epoch: crate::ids::Epoch) -> Self {
+        Self(Vec::new(), epoch)
+    }
+
+    pub(crate) const fn epoch(&self) -> crate::ids::Epoch {
+        self.1
+    }
+
     pub(crate) fn update_players(&mut self, roster: &crate::player::Roster, new_tick: bool) {
         for slot in &mut self.0 {
             if slot.active {
@@ -290,7 +327,7 @@ impl Resources {
             .0
             .iter_mut()
             .find(|slot| slot.active && slot.value.id() == value.id())
-            .ok_or_else(|| crate::Error::invalid(value.name(), "shared setting is not active"))?;
+            .ok_or_else(|| crate::Error::invalid(value.label(), "shared setting is not active"))?;
         value.copy_to(slot.value.as_mut());
         Ok(())
     }
@@ -309,8 +346,11 @@ impl Resources {
                 local,
                 active: true,
             });
-            self.0
-                .sort_unstable_by_key(|slot| (slot.value.name(), !slot.local));
+            let epoch = self.epoch();
+            self.0.sort_unstable_by_key(|slot| {
+                let value = slot.value.as_ref();
+                (epoch.name(value), epoch.schema(value), !slot.local)
+            });
         }
     }
 
@@ -327,8 +367,9 @@ impl Resources {
     fn encode(&self, digest: &mut Digest<'_>) {
         (self.active().count() as u64).encode(digest);
         for slot in self.active() {
-            (slot.value.name().len() as u64).encode(digest);
-            digest.bytes(slot.value.name().as_bytes());
+            let name = self.epoch().name(slot.value.as_ref());
+            (name.len() as u64).encode(digest);
+            digest.bytes(name.as_bytes());
             slot.local.encode(digest);
             slot.value.encode_value(digest);
         }
@@ -891,9 +932,9 @@ impl State {
     pub(crate) fn dev_resource(&self, name: &str) -> Result<(&dyn Value, bool)> {
         let mut values = self
             .dev_resources()
-            .filter(|(value, _)| crate::dev::names_match(value.name(), name));
+            .filter(|(value, _)| crate::dev::names_match(value.label(), name));
         let found = values.next().ok_or_else(|| {
-            let known = self.dev_resources().map(|(value, _)| value.name());
+            let known = self.dev_resources().map(|(value, _)| value.label());
             crate::error::unknown_name("active resource", name, known)
         })?;
         if values.any(|(value, _)| value.id() != found.0.id()) {
@@ -974,10 +1015,10 @@ impl StateEncode for State {
             digest.bytes(b"thrum pending commands");
             (self.commands.len() as u64).encode(digest);
             for command in &self.commands {
-                command.encode(digest);
+                command.encode_at(digest, self.resources.epoch());
             }
         }
-        self.offers.encode(digest);
+        self.offers.encode_at(digest, self.resources.epoch());
         self.held.is_some().encode(digest);
         if let Some(request) = &self.held {
             request.encode(digest);

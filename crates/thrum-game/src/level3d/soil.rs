@@ -26,9 +26,11 @@ use crate::{
 /// }
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::SoilAsset", "level3d::soil")]
 pub struct SoilAsset(pub(crate) MadeOf);
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::level3d::MadeOf", "level3d::soil")]
 pub(crate) enum MadeOf {
     /// Pictures: from the catalog, or made by Thrum.
     Pictures(Name),

@@ -43,6 +43,7 @@ pub(crate) use bring::{FromFile, Known, Standing, Taken, bring_in, stands};
 /// fn village(scene: &mut Scene) { scene.level(VILLAGE, WALLS); }
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::LevelAsset", "level3d::file")]
 pub struct LevelAsset {
     pub(crate) name: Name,
 }

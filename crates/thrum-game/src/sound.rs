@@ -226,6 +226,7 @@ impl MusicLayer {
 /// let hum = thrum::Sound::looping(thrum::SoundAsset::new("sounds/hum")).radius(14.0).volume(0.5);
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Sound", "sound")]
 pub struct Sound {
     pub(crate) asset: SoundAsset,
     pub(crate) volume: Num,

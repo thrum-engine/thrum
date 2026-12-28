@@ -307,6 +307,7 @@ pub(super) struct Glyph {
 
 #[cfg(feature = "multiplayer")]
 #[derive(Data)]
+#[thrum_schema("thrum::__internal::level::MatchGlyph", "level::tiles")]
 pub(crate) struct MatchGlyph {
     code: u32,
     solid: Option<(Layer, bool, Feel)>,

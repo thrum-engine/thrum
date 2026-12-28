@@ -1699,7 +1699,9 @@ impl FrameEffects {
         if !self.scene
             && let Some(scene) = screen.requested_scene.borrow().as_ref()
         {
-            rows.push(json!({"request":"scene","scene":scene.name(),"fields":scene.read_fields()}));
+            rows.push(
+                json!({"request":"scene","scene":scene.label(),"fields":scene.read_fields()}),
+            );
         }
         if let Some(context) = screen.value::<InputContext>()
             && context != self.context

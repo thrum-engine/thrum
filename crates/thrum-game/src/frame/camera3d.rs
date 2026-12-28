@@ -1448,6 +1448,7 @@ fn quaternion(rotation: crate::Rot3) -> Quat {
 /// assert_eq!(ray.at(1), vec3(0, 1, 0));
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Ray3d", "frame::camera3d")]
 pub struct Ray3d {
     /// Where the line starts.
     ///

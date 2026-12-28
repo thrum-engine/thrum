@@ -925,6 +925,7 @@ impl Cache {
 
 /// A closed, axis-aligned box in space.
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Bounds3d", "level3d")]
 /// ```
 /// use thrum::prelude::*;
 /// let room = Bounds3d::new(vec3(-2, 0, -2), vec3(2, 3, 2));

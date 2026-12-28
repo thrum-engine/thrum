@@ -50,7 +50,8 @@ pub struct Column {
     /// How this component's bodies are shaped, when it is a rigid body.
     pub(crate) rigid: Option<&'static crate::physics::Hooks>,
     pub(crate) stage: fn(usize) -> Box<dyn crate::prefab::staging::StagedColumn>,
-    schema: fn() -> ComponentSchemaId,
+    pub(crate) schema_name: &'static str,
+    schema: fn(crate::ids::Epoch) -> ComponentSchemaId,
     #[cfg(feature = "dev")]
     pub(crate) inspect: InspectColumn,
     #[cfg(feature = "dev")]
@@ -63,8 +64,8 @@ pub struct Column {
 }
 
 impl Column {
-    pub(crate) fn schema_id(self) -> u128 {
-        (self.schema)().0
+    pub(crate) fn schema_id(self, epoch: crate::ids::Epoch) -> u128 {
+        (self.schema)(epoch).0
     }
 
     pub(crate) fn of<T: Data>() -> Self {
@@ -115,11 +116,14 @@ impl Column {
                 content.check_value(&next, || type_name::<T>().to_owned())?;
                 Ok(std::sync::Arc::new(crate::dev::SetComponent(next)))
             },
-            schema: || {
-                ComponentSchemaId(crate::data::schema_hash(
-                    T::SCHEMA_ID,
-                    type_name::<T>().as_bytes(),
-                ))
+            schema_name: T::SCHEMA,
+            schema: |epoch| {
+                ComponentSchemaId(match epoch {
+                    crate::ids::Epoch::Canonical => T::SCHEMA_ID,
+                    crate::ids::Epoch::Original => {
+                        crate::data::schema_hash(T::FORMER_SCHEMA_ID, type_name::<T>().as_bytes())
+                    }
+                })
             },
             register: |registry, schema| {
                 registry
@@ -149,15 +153,19 @@ impl Column {
         }
     }
 
-    pub(crate) fn register(self, registry: &mut ComponentRegistry) -> Result {
+    pub(crate) fn register(
+        self,
+        registry: &mut ComponentRegistry,
+        epoch: crate::ids::Epoch,
+    ) -> Result {
         if registry.schema(self.key).is_none() {
-            (self.register)(registry, self.stable_schema())?;
+            (self.register)(registry, (self.schema)(epoch))?;
         }
         Ok(())
     }
 
     pub(crate) fn stable_schema(self) -> ComponentSchemaId {
-        (self.schema)()
+        (self.schema)(crate::ids::Epoch::Canonical)
     }
 }
 
@@ -450,13 +458,7 @@ impl Parameter {
 pub(crate) struct Signature(
     pub(crate) Vec<Parameter>,
     pub(crate) Vec<crate::input::command::CommandReader>,
-    pub(crate)  Vec<(
-        crate::runtime::image::ValueKind,
-        u128,
-        TypeId,
-        &'static str,
-        crate::runtime::image::ReadValue,
-    )>,
+    pub(crate) Vec<crate::runtime::image::ValueReader>,
 );
 
 impl Signature {

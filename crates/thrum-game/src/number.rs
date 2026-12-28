@@ -436,7 +436,10 @@ impl Sum for Vec2 {
 }
 
 impl Data for Num {
-    const SCHEMA: &'static str = "thrum::Num(binary32)";
+    const SCHEMA: &'static str = "thrum::Num";
+    const FORMER_SCHEMA: &'static str = "thrum::Num(binary32)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 4;
 
     #[inline]
@@ -476,6 +479,7 @@ impl Data for Num {
 /// assert_eq!(vec2(1, 2), Vec2 { x: Num::ONE, y: Num::from(2) });
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Vec2", "number")]
 pub struct Vec2 {
     /// The first coordinate.
     /// ```

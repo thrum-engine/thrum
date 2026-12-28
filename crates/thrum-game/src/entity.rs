@@ -25,6 +25,7 @@ use crate::{
 /// fn remember(entity: Entity) -> Option<Entity> { Some(entity) }
 /// ```
 #[derive(Data, Copy, Eq, Hash, PartialOrd, Ord)]
+#[thrum_schema("thrum::Entity", "entity")]
 #[data(own_debug)]
 #[data(codec = Self)]
 pub struct Entity(pub(crate) u128);

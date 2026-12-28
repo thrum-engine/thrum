@@ -62,7 +62,7 @@ impl Message {
     }
 
     pub(crate) fn name(&self) -> &'static str {
-        self.value.name()
+        self.value.label()
     }
 
     pub(crate) fn send_identity(&self) -> usize {
@@ -78,9 +78,15 @@ impl PartialEq for Message {
 
 impl StateEncode for Message {
     fn encode(&self, digest: &mut Digest<'_>) {
+        self.encode_at(digest, crate::ids::Epoch::Canonical);
+    }
+}
+
+impl Message {
+    pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
         self.player
             .write(&mut crate::__derive::DataWriter::new(digest));
-        self.value.schema().encode(digest);
+        epoch.schema(self.value.as_ref()).encode(digest);
         self.value.encode_value(digest);
     }
 }
@@ -200,12 +206,8 @@ unsafe impl<T: Command> Param for Commands<'_, T> {
 
     fn describe(name: &str, list: &mut ParameterList) {
         list.writer::<CommandRead<T>>(name);
-        list.0.2.push((
+        list.0.2.push(crate::runtime::image::ValueReader::of::<T>(
             crate::runtime::image::ValueKind::Command,
-            T::SCHEMA_ID,
-            TypeId::of::<T>(),
-            T::SCHEMA,
-            crate::runtime::image::read_value::<T>,
         ));
         list.0.1.push(CommandReader {
             kind: TypeId::of::<T>(),

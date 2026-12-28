@@ -238,7 +238,7 @@ impl Eyes {
             );
             parts.push(self.keep(key, || {
                 let mut words = Vec::new();
-                flatten(short(value.name()), &value.read_fields(), &mut words);
+                flatten(short(value.label()), &value.read_fields(), &mut words);
                 words
             }));
         }

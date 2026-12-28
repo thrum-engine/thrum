@@ -8,7 +8,7 @@ impl Resources {
     pub(crate) fn write_image(&self, digest: &mut Digest<'_>) {
         (self.active().count() as u64).encode(digest);
         for slot in self.active() {
-            slot.value.schema().encode(digest);
+            self.epoch().schema(slot.value.as_ref()).encode(digest);
             slot.local.encode(digest);
             slot.value.encode_value(digest);
         }
@@ -31,10 +31,12 @@ impl Resources {
         )?;
         let mut active = Vec::with_capacity(count);
         for slot in layout.active() {
-            if u128::decode(reader)? != slot.value.schema() || bool::decode(reader)? != slot.local {
+            if u128::decode(reader)? != layout.epoch().schema(slot.value.as_ref())
+                || bool::decode(reader)? != slot.local
+            {
                 return Err(StateDecodeError::Invalid);
             }
-            let owner = Some(format!("resource {}", slot.value.name()));
+            let owner = Some(format!("resource {}", slot.value.label()));
             active.push(ResourceSlot {
                 value: slot
                     .value
@@ -43,7 +45,7 @@ impl Resources {
                 active: true,
             });
         }
-        Ok(Self(active))
+        Ok(Self(active, layout.epoch()))
     }
 }
 
@@ -106,6 +108,33 @@ pub(crate) fn read_value<T: crate::Data>(
 pub(crate) enum ValueKind {
     Command,
     Offer,
+}
+
+/// One command or offer type registered by a rule before a world is built.
+#[derive(Clone, Copy)]
+pub(crate) struct ValueReader {
+    pub(crate) kind: ValueKind,
+    pub(crate) id: std::any::TypeId,
+    pub(crate) label: &'static str,
+    pub(crate) identity: fn(crate::ids::Epoch) -> (u128, &'static str),
+    pub(crate) read: ReadValue,
+}
+
+impl ValueReader {
+    pub(crate) fn of<T: crate::Data>(kind: ValueKind) -> Self {
+        Self {
+            kind,
+            id: std::any::TypeId::of::<T>(),
+            label: T::SCHEMA,
+            identity: |epoch| {
+                epoch.choose(
+                    (T::SCHEMA_ID, T::SCHEMA),
+                    (T::FORMER_SCHEMA_ID, T::FORMER_SCHEMA),
+                )
+            },
+            read: read_value::<T>,
+        }
+    }
 }
 
 pub(crate) type ValueReaders =
@@ -210,9 +239,9 @@ impl super::State {
         }
         (self.commands.len() as u64).encode(sink);
         for command in &self.commands {
-            command.encode(sink);
+            command.encode_at(sink, self.resources.epoch());
         }
-        self.offers.encode_entries(sink);
+        self.offers.encode_entries(sink, self.resources.epoch());
         self.restoring.is_some().encode(sink);
         if let Some(assembly) = &self.restoring {
             assembly.encode_payload(sink);

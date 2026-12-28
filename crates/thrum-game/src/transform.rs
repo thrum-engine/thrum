@@ -17,6 +17,7 @@ pub struct Rot3(rotation::Orientation);
 
 /// Three portable coordinates.
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Vec3", "transform")]
 /// ```
 /// use thrum::prelude::*;
 /// assert_eq!(vec3(2, 3, 4), Vec3 { x: Num::from(2), y: Num::from(3), z: Num::from(4) });
@@ -336,6 +337,7 @@ pub fn vec3(x: impl Into<Num>, y: impl Into<Num>, z: impl Into<Num>) -> Vec3 {
 
 /// A portable angle, with a full turn represented by one.
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Angle", "transform")]
 /// ```
 /// use thrum::prelude::*;
 /// assert_eq!(Angle::degrees(90), Angle::turns(Num::ONE / Num::from(4)));
@@ -542,6 +544,7 @@ impl<T: Into<Num>> Mul<T> for Angle {
 
 /// The local position, turn and uniform scale of a 2D entity.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Transform2d", "transform")]
 /// ```
 /// use thrum::prelude::*;
 /// let at = Transform2d::at(1, 2).scaled(2);
@@ -576,6 +579,7 @@ impl crate::data::WritableComponent for Transform3d {}
 
 /// The local position, rotation and uniform scale of a 3D entity.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Transform3d", "transform")]
 /// ```
 /// use thrum::prelude::*;
 /// let at = Transform3d::at(1, 2, 3).scaled(2);

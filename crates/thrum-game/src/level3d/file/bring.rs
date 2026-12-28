@@ -21,6 +21,7 @@ use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 
 /// Which object of a level file an entity was spawned for.
 #[derive(Component)]
+#[thrum_schema("thrum::__internal::level3d::Standing", "level3d::file::bring")]
 pub(crate) struct Standing {
     pub(crate) object: u64,
 }

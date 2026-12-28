@@ -36,6 +36,7 @@ pub(crate) use surface::Cover;
 pub(crate) use surface::{Laid, Pattern, Under};
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Solid", "frame::model")]
 pub(crate) enum Solid {
     Cuboid,
     Sphere,
@@ -63,6 +64,7 @@ pub(crate) enum Solid {
 /// }
 /// ```
 #[derive(Component)]
+#[thrum_schema("thrum::Model", "frame::model")]
 pub struct Model {
     pub(crate) solid: Solid,
     pub(crate) size: Vec3,
@@ -418,6 +420,7 @@ impl Model {
 /// let _wet_stone = Material::matte(Color::hex(0x55585c)).roughness(0.3);
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Material", "frame::model")]
 pub struct Material {
     pub(crate) color: Color,
     pub(crate) roughness: Num,

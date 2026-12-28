@@ -355,7 +355,7 @@ impl super::TestGame {
         }).collect::<Vec<_>>();
         Some(serde_json::json!({
             "commit_tick": self.committed_tick(), "digest": format!("{:016x}", self.digest()),
-            "scene_type": self.authority.state.scene_value.as_ref().map(|value| value.0.name()),
+            "scene_type": self.authority.state.scene_value.as_ref().map(|value| value.0.label()),
             "local_seat": self.my_player().ok().map(crate::Player::index),
             "roster": roster,
         }))

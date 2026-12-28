@@ -9,6 +9,7 @@ use super::{
 
 /// The side of a character that is against a wall.
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::Side", "space::movement")]
 ///
 /// ```
 /// use thrum::prelude::*;

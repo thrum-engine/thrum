@@ -51,6 +51,7 @@ const FLAME: f32 = 0.05;
 /// }
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Light3d", "frame::light3d")]
 pub struct Light3d {
     /// `None` takes the colour of the entity's model.
     pub(crate) color: Option<Color>,

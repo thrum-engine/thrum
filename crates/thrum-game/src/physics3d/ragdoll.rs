@@ -718,8 +718,11 @@ impl Ragdoll {
 }
 
 impl Data for Ragdoll {
-    const SCHEMA: &'static str =
+    const SCHEMA: &'static str = "thrum::Ragdoll";
+    const FORMER_SCHEMA: &'static str =
         "thrum::physics3d::Ragdoll(limbs, limp, asked, phase, seconds, scale, states)";
+    const FORMER_SCHEMA_ID: u128 = schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {
         let digest = |own: &Self| {

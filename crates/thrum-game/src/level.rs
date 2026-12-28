@@ -38,6 +38,7 @@ pub use tiles::{Cell, GlyphSpawn, Mark, Placed, TileSpawn, Tilemap, Tileset};
 /// #[derive(Resource)] struct Gate(Option<LevelPiece>);
 /// ```
 #[derive(Data, Copy, Eq, PartialOrd, Ord)]
+#[thrum_schema("thrum::LevelPiece", "level")]
 pub struct LevelPiece(pub(crate) u64);
 
 /// What a piece is to a body follows the piece, where it is not what every piece is. It is a bit of
@@ -45,6 +46,7 @@ pub struct LevelPiece(pub(crate) u64);
 const FEEL: u8 = 2;
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::level::SolidPiece", "level")]
 enum SolidPiece {
     Map(u128, Vec2),
     Rect(Rect, Layer),

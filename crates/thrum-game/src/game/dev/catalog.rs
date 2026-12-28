@@ -41,7 +41,7 @@ impl TestGame {
         let resources: Vec<_> = state
             .dev_resources()
             .map(|(value, read_only)| {
-                let mut row = json!({"name": value.name(), "fields": value.shape()});
+                let mut row = json!({"name": value.label(), "fields": value.shape()});
                 if read_only {
                     row["read_only"] = true.into();
                 }

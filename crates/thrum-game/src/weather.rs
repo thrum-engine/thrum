@@ -38,6 +38,7 @@ const EXPLICIT_ICE: u8 = 1 << 2;
 
 /// What the air has done since the game's first weather.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::weather::Air", "weather")]
 pub(crate) struct Air {
     /// How far the wind near the ground has carried the air along x and z, in `PARTS` of a metre.
     travel: [i64; 2],
@@ -188,6 +189,7 @@ fn in_rate(ticks: u64, from: u32, to: u32) -> u64 {
 
 /// One state of the sky and air.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::weather::Conditions", "weather")]
 struct Conditions {
     /// The share of the sky that is cloud.
     cover: Num,
@@ -374,6 +376,7 @@ fn smooth(share: Num) -> Num {
 /// assert_eq!(game.resource::<Weather>().unwrap().rain_now(), 30);
 /// ```
 #[derive(crate::Resource, Copy)]
+#[thrum_schema("thrum::Weather", "weather")]
 pub struct Weather {
     from: Conditions,
     to: Conditions,

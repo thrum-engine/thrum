@@ -70,6 +70,7 @@ pub struct LightningStrike {
 
 /// What the world's air holds of an active strike.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::weather::ActiveStrike", "weather::lightning")]
 pub(super) struct ActiveStrike {
     at: [i32; 2],
     started: u64,

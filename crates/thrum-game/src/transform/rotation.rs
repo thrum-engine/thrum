@@ -17,6 +17,7 @@ pub(super) enum Orientation {
 }
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::transform::Quaternion", "transform::rotation")]
 pub(super) struct Quaternion {
     vector: Vec3,
     real: Num,
@@ -27,8 +28,11 @@ pub(super) struct Quaternion {
 const TILT: u32 = 0x7fc0_0000;
 
 impl Data for Rot3 {
-    const SCHEMA: &'static str = "thrum::transform::Rot3(Angle)";
+    const SCHEMA: &'static str = "thrum::Rot3";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[Angle::SCHEMA_ID]);
+    const FORMER_SCHEMA: &'static str = "thrum::transform::Rot3(Angle)";
+    const FORMER_SCHEMA_ID: u128 = schema_id(Self::FORMER_SCHEMA, &[Angle::FORMER_SCHEMA_ID]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 4 + Quaternion::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {

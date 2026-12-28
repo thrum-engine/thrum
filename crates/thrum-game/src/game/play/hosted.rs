@@ -1355,7 +1355,7 @@ impl World {
                     scene_references.push(name);
                 }
             });
-            value.0.name()
+            value.0.label()
         });
         let (set, _) = game.authority.program.level(state.scene);
         let looks = game.screen.looks.borrow();

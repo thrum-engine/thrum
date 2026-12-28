@@ -26,6 +26,7 @@ named!(Name);
 /// let _crate = Model::new(CRATE);
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::ModelAsset", "frame::model::asset")]
 pub struct ModelAsset {
     pub(crate) name: Name,
     pub(crate) low: Vec3,
@@ -80,6 +81,7 @@ impl ModelAsset {
 /// assert_eq!(RUN.length(), seconds(0.8));
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::ModelClip", "frame::model::asset")]
 pub struct ModelClip {
     /// Its identity holds its model's.
     pub(crate) clip: Name,
@@ -227,6 +229,7 @@ impl ModelClip {
 /// let _jump: thrum::Play = JUMP.once().speed(1.2).blend(seconds(0.05));
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Play", "frame::model::asset")]
 pub struct Play {
     pub(crate) clip: ModelClip,
     pub(crate) speed: Num,
@@ -331,6 +334,7 @@ impl Play {
 
 /// A clip at a moment, in seconds that count on past a loop's end.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Moment", "frame::model::asset")]
 pub(crate) struct Moment {
     pub(crate) clip: ModelClip,
     pub(crate) looping: bool,
@@ -366,6 +370,7 @@ impl Moment {
 
 /// What a model plays from some moment on, which its owner keeps on its own clock.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Playing", "frame::model::asset")]
 pub(crate) struct Playing {
     pub(crate) to: Moment,
     pub(crate) from: Option<Moment>,
@@ -463,6 +468,7 @@ pub(crate) struct Acting {
 
 /// A model's clip on the game's clock.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::model::Played", "frame::model::asset")]
 pub(crate) struct Played {
     playing: Playing,
     since: u64,

@@ -20,6 +20,7 @@ pub(crate) mod zoom;
 /// assert!(button.held);
 /// ```
 #[derive(Data, Copy, Default, Eq)]
+#[thrum_schema("thrum::Button", "input")]
 pub struct Button {
     /// Whether the button is down.
     ///
@@ -70,6 +71,7 @@ impl Button {
 /// assert_eq!(Axis::of(2) * num(3.0), num(3.0));
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Axis", "input")]
 pub struct Axis(Num);
 
 impl Axis {
@@ -136,6 +138,7 @@ impl<T: Into<Num>> Mul<T> for Axis {
 /// assert_eq!(Stick::RIGHT * 3, vec2(3, 0));
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Stick", "input")]
 pub struct Stick(Vec2);
 
 impl Stick {
@@ -237,6 +240,7 @@ impl<T: Into<Num>> Mul<T> for Stick {
 /// assert_eq!(Heading::of(Angle::ZERO).angle(), Angle::ZERO);
 /// ```
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::Heading", "input")]
 pub struct Heading(Angle);
 
 impl Default for Heading {

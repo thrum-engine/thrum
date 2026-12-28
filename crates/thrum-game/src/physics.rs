@@ -665,7 +665,10 @@ impl Data for Body2d {
         Some(&HOOKS)
     }
 
-    const SCHEMA: &'static str = "thrum::physics::Body2d(thrum-sim2d body, kind, shaped, density, mass, upright, acceleration, placed, turned, on)";
+    const SCHEMA: &'static str = "thrum::Body2d";
+    const FORMER_SCHEMA: &'static str = "thrum::physics::Body2d(thrum-sim2d body, kind, shaped, density, mass, upright, acceleration, placed, turned, on)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 512;
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -755,6 +758,7 @@ impl crate::data::FrameComponent for Body2d {}
 /// let _ = Game::new("Field").scene(field).test().unwrap();
 /// ```
 #[derive(crate::Resource, Copy)]
+#[thrum_schema("thrum::Physics2d", "physics")]
 pub struct Physics2d {
     gravity: Vec2,
     report_above: Option<Num>,
@@ -886,7 +890,11 @@ impl Data for PhysicsContacts {
         Some(Self::default())
     }
 
-    const SCHEMA: &'static str = "thrum::physics::PhysicsContacts(editable thrum-sim2d contacts)";
+    const SCHEMA: &'static str = "thrum::PhysicsContacts";
+    const FORMER_SCHEMA: &'static str =
+        "thrum::physics::PhysicsContacts(editable thrum-sim2d contacts)";
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {
         let digest = |contacts: &Self| {
@@ -985,6 +993,7 @@ impl Resting {
 /// fn touching(kind: thrum::ContactKind) -> bool { kind != thrum::ContactKind::Ended }
 /// ```
 #[derive(Data, Copy, Eq)]
+#[thrum_schema("thrum::ContactKind", "physics")]
 pub enum ContactKind {
     /// The pair began to touch.
     /// ```
@@ -1015,6 +1024,7 @@ pub enum ContactKind {
 /// }
 /// ```
 #[derive(crate::Event, Copy)]
+#[thrum_schema("thrum::Contact2d", "physics")]
 pub struct Contact2d {
     /// What happened.
     /// ```
@@ -1663,20 +1673,34 @@ pub(crate) const STEP3D_NAME: &str = "thrum::physics3d::step";
 /// The name the walkers' step is registered by.
 const WALKERS3D_NAME: &str = "thrum::walkers3d::step";
 
+impl<O> crate::rule::Invocation<O> {
+    /// A function item's type, unlike its path, survives moving the engine implementation.
+    /// A game function with the same final word stays in its own random stream.
+    pub(crate) fn name_sdk_step(&mut self) {
+        self.bind_step(step, STEP_NAME);
+        self.bind_step(crate::physics3d::step, STEP3D_NAME);
+        self.bind_step(crate::walkers3d::step, WALKERS3D_NAME);
+        self.bind_step(crate::doors3d::step, crate::doors3d::STEP_NAME);
+    }
+
+    fn bind_step<T: 'static>(&mut self, _: T, name: &'static str) {
+        if self.identity.id() == Some(TypeId::of::<T>()) {
+            self.is_own::<T>(name);
+        }
+    }
+}
+
 /// Whether a rule is one of the SDK's rigid-body steps.
 pub(crate) fn is_step(rule: &str) -> bool {
     rule == STEP_NAME || rule == STEP3D_NAME
 }
 
-/// Whether a scene's rules name the step that reads these settings.
-pub(crate) fn steps(scene: &crate::scene::Definition, settings: TypeId) -> bool {
-    let step = if settings == TypeId::of::<crate::Physics3d>() {
+pub(crate) fn step_for(settings: TypeId) -> &'static str {
+    if settings == TypeId::of::<crate::Physics3d>() {
         STEP3D_NAME
     } else {
         STEP_NAME
-    };
-    let mut rules = scene.main.iter();
-    rules.any(|(_, rule)| rule.invoke.name == step)
+    }
 }
 
 /// Whether a rule is one of the SDK's own that a scene names.
@@ -1694,52 +1718,24 @@ pub(crate) const BRING_NAME: &str = "thrum::level3d::bring_in";
 const PLACE: &str =
     "Name the step once, between the rules that apply forces and the rules that read contacts.";
 
-/// Give a scene that names a step what the step steps with: the scene's settings, or the
-/// defaults, and the resource that holds every pair's contact. A scene names a step once.
-pub(crate) fn complete_scene(definition: &mut crate::scene::Definition) -> crate::Result {
-    let steps: [(&str, crate::runtime::ValueRef, &str); 4] = [
-        (STEP_NAME, Arc::new(Physics2d::default()), PLACE),
-        (STEP3D_NAME, Arc::new(crate::Physics3d::default()), PLACE),
+/// A step's settings are constructed only when the scene actually names it.
+type StepDefault = (&'static str, fn() -> crate::runtime::ValueRef, &'static str);
+
+pub(crate) fn step_defaults() -> [StepDefault; 4] {
+    [
+        (STEP_NAME, || Arc::new(Physics2d::default()), PLACE),
+        (STEP3D_NAME, || Arc::new(crate::Physics3d::default()), PLACE),
         (
             WALKERS3D_NAME,
-            Arc::new(crate::walkers3d::Walkers3d::default()),
+            || Arc::new(crate::walkers3d::Walkers3d::default()),
             "Name the step once, after the rules that give orders and before physics3d::step.",
         ),
         (
             crate::doors3d::STEP_NAME,
-            Arc::new(crate::doors3d::Hung),
+            || Arc::new(crate::doors3d::Hung),
             "Name the step once, after the rules that open doors and before walkers3d::step.",
         ),
-    ];
-    for (name, settings, place) in steps {
-        let mut named = definition
-            .main
-            .iter()
-            .filter(|(_, rule)| rule.invoke.name == name);
-        let Some((_, step)) = named.next() else {
-            continue;
-        };
-        if named.next().is_some() {
-            let short = name.trim_start_matches("thrum::");
-            return Err(crate::Error::refused(
-                "T0250",
-                definition.label,
-                format!("{short} is named more than once in the scene's rules"),
-                place,
-            ));
-        }
-        // Only the step's own signature leads to its contacts, so that a game without it does
-        // not carry the solver that reads them.
-        let provided = step.invoke.signature.provided().chain([settings]);
-        for value in provided.collect::<Vec<_>>() {
-            let id = value.any().type_id();
-            let known = &mut definition.resources;
-            if !known.iter().any(|known| known.any().type_id() == id) {
-                known.push(value);
-            }
-        }
-    }
-    Ok(())
+    ]
 }
 
 /// What is wrong with an entity's body and collider, if anything: a body with no

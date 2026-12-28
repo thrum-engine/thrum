@@ -26,6 +26,7 @@ pub(crate) const STEEPEST: f32 = 89.0;
 /// fn walk(at: &mut Transform3d, input: &Walk) { at.rotation = input.look.rotation(); }
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Aim", "input::aim")]
 pub struct Aim {
     /// The turn about the upward axis.
     ///

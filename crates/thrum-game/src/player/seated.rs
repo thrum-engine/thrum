@@ -29,8 +29,9 @@ impl<T> Seated<T> {
 }
 
 impl<T: Data> Data for Seated<T> {
-    const SCHEMA: &'static str = <[Option<T>; FIRST_SEATS] as Data>::SCHEMA;
-    const SCHEMA_ID: u128 = <[Option<T>; FIRST_SEATS] as Data>::SCHEMA_ID;
+    const SCHEMA: &'static str = "thrum::__internal::player::Seated";
+    const SCHEMA_ID: u128 = crate::data::schema_id(Self::SCHEMA, &[T::SCHEMA_ID]);
+    const FORMER_SCHEMA_ID: u128 = <[Option<T>; FIRST_SEATS] as Data>::FORMER_SCHEMA_ID;
     const SAVED_ID: u128 = <[Option<T>; FIRST_SEATS] as Data>::SAVED_ID;
     const MAX_ENCODED_BYTES: usize = <[Option<T>; SEAT_COUNT] as Data>::MAX_ENCODED_BYTES;
 

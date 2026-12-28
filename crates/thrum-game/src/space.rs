@@ -26,6 +26,7 @@ use crate::{
 
 /// A stable name for a collision layer.
 #[derive(Data, Copy, Eq, Ord, PartialOrd)]
+#[thrum_schema("thrum::Layer", "space")]
 #[data(own_word)]
 /// ```
 /// use thrum::prelude::*;
@@ -112,7 +113,7 @@ impl Geometry {
 // The collider's declaration is pinned: a polygon is a fourth kind, and the three kinds
 // before it keep the schema and the encoding they had, so no game's world digest moves.
 impl Data for Geometry {
-    const SCHEMA: &'static str = "thrum::space::GeometryCircle(Num) Rect(Vec2) Capsule(Num, Num)";
+    const SCHEMA: &'static str = "thrum::__internal::space::Geometry";
     const SCHEMA_ID: u128 = crate::data::schema_id(
         Self::SCHEMA,
         &[
@@ -122,6 +123,18 @@ impl Data for Geometry {
             Num::SCHEMA_ID,
         ],
     );
+    const FORMER_SCHEMA: &'static str =
+        "thrum::space::GeometryCircle(Num) Rect(Vec2) Capsule(Num, Num)";
+    const FORMER_SCHEMA_ID: u128 = crate::data::schema_id(
+        Self::FORMER_SCHEMA,
+        &[
+            Num::FORMER_SCHEMA_ID,
+            Vec2::FORMER_SCHEMA_ID,
+            Num::FORMER_SCHEMA_ID,
+            Num::FORMER_SCHEMA_ID,
+        ],
+    );
+    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 4 + 1 + MAX_POLYGON_POINTS * 8;
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -183,6 +196,7 @@ impl Data for Geometry {
 
 /// A shape that detects contact in the plane.
 #[derive(Component)]
+#[thrum_schema("thrum::Collider2d", "space")]
 /// ```
 /// use thrum::prelude::*;
 /// let body = Collider2d::circle(0.5);
@@ -301,6 +315,7 @@ impl Collider2d {
 
 /// The closed, axis-aligned bounds of a rectangle.
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Rect", "space")]
 /// ```
 /// use thrum::prelude::*;
 /// let arena = Rect::new(vec2(-2, -1), vec2(2, 1));
@@ -365,6 +380,7 @@ impl Rect {
 
 /// The collision grid's cell size, fixed for a scene.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::CellSize", "space")]
 /// ```
 /// use thrum::prelude::*;
 /// let size: thrum::CellSize = Space2d::cells(4);

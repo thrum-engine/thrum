@@ -767,6 +767,25 @@ mod kept {
     }
 
     #[test]
+    fn a_reloaded_run_keeps_its_epoch_beside_a_fresh_game() -> Result {
+        let saved = std::fs::read_to_string(folder().join("kept-world.json")).expect("kept world");
+        let (old, kept, ..) = game().__start_for_reload(&saved)?;
+        assert!(kept);
+        let fresh = game().test()?;
+        for (run, tag) in [(&fresh, "2"), (&old, "1")] {
+            let carried = run.__take_reload_handoff()?;
+            let marker = format!(r#""epoch":"{tag}""#);
+            assert!(carried.contains(&marker));
+            let (loaded, kept, ..) = game().__start_for_reload(&carried)?;
+            assert!(kept);
+            assert_eq!(loaded.digest(), run.digest());
+            let unknown = carried.replacen(&marker, r#""epoch":"77""#, 1);
+            assert!(game().__start_for_reload(&unknown).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn pause_holds_kept_world_loads_paused_as_saved() -> Result {
         let image =
             std::fs::read_to_string(folder().join("kept-world.json")).expect("the kept world");

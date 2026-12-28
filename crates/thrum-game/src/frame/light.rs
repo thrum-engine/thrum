@@ -47,6 +47,7 @@ const DEFAULT_LIGHTS: u32 = 256;
 /// # let _ = (lamp, beam);
 /// ```
 #[derive(crate::Component)]
+#[thrum_schema("thrum::Light2d", "frame::light")]
 pub struct Light2d {
     pub(crate) color: Color,
     pub(crate) radius: Num,

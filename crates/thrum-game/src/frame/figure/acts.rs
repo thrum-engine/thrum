@@ -19,6 +19,7 @@ use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 /// }
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Stance", "frame::figure::acts")]
 pub struct Stance {
     pub(crate) name: Option<Name>,
 }
@@ -66,6 +67,7 @@ impl Stance {
 /// }
 /// ```
 #[derive(Component)]
+#[thrum_schema("thrum::Socket", "frame::figure::acts")]
 pub struct Socket {
     pub(crate) name: Name,
     at: Vec3,
@@ -141,9 +143,11 @@ impl SpawnValue for Socket {
 /// }
 /// ```
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::LookTarget", "frame::figure::acts")]
 pub struct LookTarget(pub(crate) Option<Seen>);
 
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::figure::Seen", "frame::figure::acts")]
 pub(crate) enum Seen {
     Entity(Entity),
     Point(Vec3),
@@ -169,6 +173,7 @@ impl<T: Into<Self>> From<Option<T>> for LookTarget {
 
 /// A clip that a figure plays once.
 #[derive(Data, Copy)]
+#[thrum_schema("thrum::__internal::figure::Act", "frame::figure::acts")]
 pub(crate) struct Act {
     pub(crate) play: Play,
     /// It has the whole body.
@@ -209,6 +214,7 @@ impl Act {
 
 /// What a [`Figure`](super::Figure) has beyond what one that only goes has.
 #[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::__internal::figure::Does", "frame::figure::acts")]
 pub(crate) struct Does {
     pub(crate) stance: Stance,
     pub(crate) right_arm: Option<ModelClip>,

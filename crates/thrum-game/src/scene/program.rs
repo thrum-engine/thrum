@@ -35,6 +35,7 @@ pub(crate) use prediction::ControllerRules;
 const STRUCTURE: u64 = 1;
 
 pub(crate) struct Program {
+    pub(crate) epoch: crate::ids::Epoch,
     names: Arc<Names>,
     slots: Vec<Slot>,
     scenes: Vec<ScenePlan>,
@@ -393,8 +394,9 @@ impl Program {
         reason = "assemble the scene, phase, admission and landing steps in schedule order"
     )]
     pub(crate) fn compile(
-        names: Names,
+        mut names: Names,
         definitions: Vec<Definition>,
+        epoch: crate::ids::Epoch,
         mut columns: Vec<Column>,
         global: &[TypeId],
         rate: u32,
@@ -405,6 +407,9 @@ impl Program {
         library_set: usize,
     ) -> Result<(Self, ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
         let mut scenes = Vec::new();
+        for name in &mut names.0 {
+            name.schema = epoch.choose(name.schema, name.former_schema);
+        }
         let mut main = vec![Step::Manual];
         let mut expiries = Vec::new();
         let mut exits = Vec::new();
@@ -619,7 +624,7 @@ impl Program {
         } else {
             crate::prefab::staging::Staging::new(&columns, capacity)
         };
-        let registry = Self::registry_for(&columns, &scenes)?;
+        let registry = Self::registry_for(&columns, &scenes, epoch)?;
 
         Self::validate_command_budgets(&main)?;
         let mut command_readers = Vec::<crate::input::command::CommandReader>::new();
@@ -639,13 +644,17 @@ impl Program {
             .iter()
             .flat_map(Step::signatures)
             .flat_map(|(_, signature)| &signature.2)
-            .map(|&(kind, schema, id, name, decode)| ((kind, schema), (id, name, decode)))
+            .map(|reader| {
+                let (schema, name) = (reader.identity)(epoch);
+                ((reader.kind, schema), (reader.id, name, reader.read))
+            })
             .collect();
         let (slots, systems, rule_names) =
             Self::bind_schedule(main, &columns, &scenes, rules_module)?;
         Ok((
             Self {
                 names: Arc::new(names),
+                epoch,
                 command_readers,
                 image_readers,
                 save_decoders: Vec::new(),
@@ -770,10 +779,14 @@ impl Program {
         Ok((slots, systems, rule_names))
     }
 
-    fn registry_for(columns: &[Column], scenes: &[ScenePlan]) -> Result<ComponentRegistry> {
+    fn registry_for(
+        columns: &[Column],
+        scenes: &[ScenePlan],
+        epoch: crate::ids::Epoch,
+    ) -> Result<ComponentRegistry> {
         let mut registry = ComponentRegistry::default();
         for &column in columns {
-            column.register(&mut registry)?;
+            column.register(&mut registry, epoch)?;
         }
         if scenes.iter().any(|scene| scene.space_cell.is_some()) {
             // The grid of each layer is corrected by what a tick writes.
@@ -815,7 +828,7 @@ impl Program {
     pub(crate) fn match_runtime_parts(
         &self,
     ) -> Result<(ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
-        let registry = Self::registry_for(&self.columns, &self.scenes)?;
+        let registry = Self::registry_for(&self.columns, &self.scenes, self.epoch)?;
         let systems = (0_u32..)
             .zip(&self.slots)
             .map(|(id, slot)| Self::registered_system(id, &slot.columns, slot.permit.is_some()))
@@ -1773,7 +1786,7 @@ impl Program {
                     from.label,
                     format!(
                         "the screen requested {}, which this scene does not accept",
-                        request.name()
+                        request.label()
                     ),
                     "Add scene.accepts::<Target>() to this scene's description, using the requested type.",
                 ));
@@ -1786,7 +1799,7 @@ impl Program {
                 .ok_or_else(|| {
                     Error::refused(
                         "T0305",
-                        request.name(),
+                        request.label(),
                         "the requested scene was never registered",
                         "Add its description with Game::scene(..).",
                     )
