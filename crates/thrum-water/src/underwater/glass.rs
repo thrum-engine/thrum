@@ -21,6 +21,8 @@ const HEIGHT: u32 = 144;
 const FLAGS: u64 = 40;
 const BYTES: u64 = FLAGS + 8 + (WIDTH as u64 / 4) * (HEIGHT as u64 / 4) * 8 * 2;
 const DRAIN: f32 = 0.60;
+// Two capillary lengths. This also covers the river's 3 mm meniscus.
+pub(super) const CONTACT_REACH: f32 = 2. * 0.002_72;
 
 #[derive(Clone, Copy)]
 struct Exposure {

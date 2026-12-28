@@ -1,4 +1,4 @@
-use super::{Plane, RestMesh, history::History};
+use super::{Admission, RestMesh, history::History};
 use thrum_render::{
     binding,
     contribution::{AfterOpaqueKind, AfterOpaquePass, EffectCadence, SceneSurface},
@@ -246,21 +246,23 @@ impl Cut {
         &mut self,
         queue: &wgpu::Queue,
         frame: &thrum_render::contribution::ContributionFrame,
-        mesh: &RestMesh,
+        admission: &Admission<'_>,
         admitted: bool,
-        (horizontal, column_ceiling): (f64, f64),
+        column_ceiling: f64,
         hollows: Option<&crate::prepare::hollow_tiles::HollowTiles>,
     ) {
         self.cells.clear();
         if !admitted {
             return;
         }
-        let plane = Plane::new(frame);
+        let plane = admission.plane(frame);
+        let horizontal = admission.horizontal;
         let bounds = plane.bounds();
         let anchor = [frame.camera[0].floor(), frame.camera[2].floor()].map(f64::from);
         let [lo, hi] = bounds;
         let expanded = [lo.map(|v| v - horizontal), hi.map(|v| v + horizontal)];
-        self.cells.extend(mesh.cells(expanded, anchor, hollows));
+        self.cells
+            .extend(admission.mesh.cells(expanded, anchor, hollows));
         let count = u32::try_from(self.cells.len()).expect("bounded lens cells");
         // History::record clears the counters with the frame inputs in one upload.
         if count > 0 {

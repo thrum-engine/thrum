@@ -265,6 +265,7 @@ fn traverse(site: Site, raining: bool) {
         }
         let a = Admission {
             mesh: &mesh,
+            contact: contact_reach(&m, false),
             horizontal: lens.ambient_reach(t),
             transformed_ceiling: None,
             live_ceiling: None,
@@ -329,6 +330,35 @@ fn traverse(site: Site, raining: bool) {
         }
     }
     assert_eq!(seen, raining);
+}
+
+#[test]
+fn the_glass_can_touch_a_still_lake_before_the_near_plane_enters_it() {
+    let (_, mut lens) = wind();
+    let mut m = map(Site::Lake);
+    m.set_wave_gains(0, [0.; 4]).expect("still lake");
+    let mesh = mesh(false);
+    let mut admission = Admission {
+        mesh: &mesh,
+        contact: contact_reach(&m, true),
+        horizontal: lens.ambient_reach(0.),
+        transformed_ceiling: None,
+        live_ceiling: None,
+        wake: None,
+        rain: 0.,
+        flow: [0.; 2],
+        wind_current: true,
+        domain: ShortWaveDomain::Mapped,
+        level: 0.,
+    };
+    // The bottom of this near plane is 70 mm below the eye.
+    let near = frame([0.; 2], 0.073);
+    let gap = Plane::new(&near).point(0., -1.).y;
+    assert!((0.0029..0.0031).contains(&gap));
+    assert!(lens.admitted(&near, &m, 0., &admission));
+    assert!(!lens.admitted(&frame([0.; 2], 0.09), &m, 0., &admission));
+    admission.contact = contact_reach(&m, false);
+    assert!(!lens.admitted(&near, &m, 0., &admission));
 }
 
 #[test]
@@ -423,6 +453,7 @@ fn the_column_uses_the_receivers_swell_only_if_the_river_joins_it() {
     let mesh = mesh(true);
     let admission = Admission {
         mesh: &mesh,
+        contact: contact_reach(&river, false),
         horizontal: lens.ambient_reach(0.),
         transformed_ceiling: None,
         live_ceiling: None,

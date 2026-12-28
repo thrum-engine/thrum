@@ -27,6 +27,7 @@ pub(super) struct Underwater {
 pub(super) struct Admission<'a> {
     pub(super) mesh: &'a RestMesh,
     pub(super) horizontal: f64,
+    pub(super) contact: f64,
     pub(super) transformed_ceiling: Option<f64>,
     pub(super) live_ceiling: Option<f64>,
     pub(super) wake: Option<&'a super::interaction::Interaction>,
@@ -35,6 +36,26 @@ pub(super) struct Admission<'a> {
     pub(super) wind_current: bool,
     pub(super) domain: ShortWaveDomain,
     pub(super) level: f64,
+}
+
+// The glass and the river's meniscus can show the edge of a dry lens.
+// An ordinary view over still water has neither.
+pub(super) fn contact_reach(map: &Map, glass: bool) -> f64 {
+    if glass {
+        f64::from(glass::CONTACT_REACH)
+    } else if charts::present(map) {
+        0.003 // maximum width in underwater.wgsl
+    } else {
+        0.
+    }
+}
+
+impl Admission<'_> {
+    fn plane(&self, frame: &ContributionFrame) -> Plane {
+        let mut plane = Plane::new(frame);
+        plane.lowest -= self.contact;
+        plane
+    }
 }
 
 impl Underwater {
@@ -109,7 +130,7 @@ impl Underwater {
         admission: &Admission<'_>,
         wake: impl FnOnce([[f64; 2]; 2]) -> bool,
     ) -> bool {
-        let mut plane = Plane::new(frame);
+        let mut plane = admission.plane(frame);
         // Every rain contribution is vertical, including held ring fields.
         // Shift the test plane, keeping the same horizontal footprint.
         plane.lowest -= admission.rain;

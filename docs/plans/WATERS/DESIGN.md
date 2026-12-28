@@ -674,7 +674,8 @@ The radial stretch stays below two and even a diagonal then spans less than thre
 The height bound includes that distance and the swell displacement for the corrected column.
 
 **Skipping the pass has to be proved.** `underwater.rs` works out a ceiling for all the water that could reach the near
-plane, and skips only if the lens is above it. A doubtful case then costs time and never a hole. A new source of height
+plane. Leave two capillary lengths for a camera behind glass, 3 mm for a river's rim, and no extra distance for
+a bare lens over still water. A doubtful case then costs time and never a hole. A new source of height
 needs a term in that bound. A live wake near the lens always runs the cut. For a river the GPU compares the lens with
 both the displaced triangles and a bound on the refined water column. On an untransformed river the column uses
 the near plane's world coordinates. Take all the bilinear bed taps there and the same possible owners and upstream

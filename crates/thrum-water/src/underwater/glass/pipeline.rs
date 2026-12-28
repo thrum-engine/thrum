@@ -99,8 +99,9 @@ impl Glass {
         });
         let capture = capture_group(device, &layout, history, &state, &light);
         let source = format!(
-            "const DRAIN: f32 = {:?};\n{}",
+            "const DRAIN: f32 = {:?};\nconst CONTACT_REACH: f32 = {:?};\n{}",
             super::DRAIN,
+            super::CONTACT_REACH,
             include_str!("../glass.wgsl")
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

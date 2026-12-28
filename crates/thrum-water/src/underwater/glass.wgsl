@@ -18,7 +18,6 @@ struct Port {
 @group(2) @binding(4) var filtered_image: texture_2d<f32>;
 @group(2) @binding(5) var linear_filter: sampler;
 
-const CAPILLARY = 0.00272; // sqrt(surface tension / (density * gravity))
 const ENTER = 0.10;
 const WET = 1u;
 const VISIBLE = 2u;
@@ -52,7 +51,7 @@ fn wet_glass(@builtin(global_invocation_id) id: vec3u) {
     }
     port.points[spot(id.xy,size,port.side)] = vec2(depth,age);
     var mask = select(0u,WET,immersed);
-    if age < select(DRAIN,ENTER,immersed) || abs(depth) < 2. * CAPILLARY { mask |= VISIBLE; }
+    if age < select(DRAIN,ENTER,immersed) || abs(depth) < CONTACT_REACH { mask |= VISIBLE; }
     if mask != 0u { atomicOr(&port.flags[port.side],mask); }
 }
 
@@ -119,7 +118,7 @@ fn refract_glass(@builtin(global_invocation_id) id: vec3u) {
     let contact = mix(mix(a,b,f.x), mix(c,d,f.x), f.y);
     let age = contact.y;
     let submerged = contact.x > 0.;
-    let edge = 1.-smoothstep(0.,2.*CAPILLARY,abs(contact.x));
+    let edge = 1.-smoothstep(0.,CONTACT_REACH,abs(contact.x));
     let level = dot(uv-0.5,port.clock.zw);
     let sweep = 0.153 + 0.118*level;
     let wash = 1. - smoothstep(0.013,select(sweep,ENTER,submerged),age);

@@ -1936,6 +1936,7 @@ impl SceneContribution for Water {
                     };
                     let admission = underwater::Admission {
                         mesh,
+                        contact: underwater::contact_reach(displayed_map, p.glass.is_some()),
                         horizontal,
                         transformed_ceiling: self
                             .surf_cache_bounds
@@ -1967,9 +1968,9 @@ impl SceneContribution for Water {
                     p.lens_cut.as_mut().expect("underwater cut").record(
                         &p.queue,
                         frame,
-                        mesh,
+                        &admission,
                         admitted,
-                        (horizontal, ceiling),
+                        ceiling,
                         p.hollow_tiles.as_ref(),
                     );
                     admitted
