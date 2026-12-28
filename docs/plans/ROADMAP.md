@@ -40,7 +40,8 @@ against it in one table, and the website shows the same.*
   crosses another boat's wake. A solid opens a cavity, throws a return jet and leaves bubbles rising below. A spill takes
   time to reach the next basin. A breaking crest traps air and throws spray where it lands. Close a waterfall at
   the brink and the last water still strikes the ledge and drives the pool below. Come upon a running fall
-  and the current already carries foam away from its foot.
+  and the current already carries foam away from its foot. Upstream the same flecks of foam travel
+  with the current over the shelf.
 - **Somebody new can make a 3D game in an hour or two.** Two agents that had never seen Thrum, with only the installed tool
   and its book, each went from an empty folder to a finished game on a Mac that other builds kept busy. The first made a
   marble course in 36 minutes, with rigid bodies, sound, checkpoints and a saved best time. The second made a
@@ -159,7 +160,7 @@ left. To take one up:
 **Water** (`water`). In the last full run at 1920 × 1080 on High, 20 of 40 journeys met 30 frames/s at both the
 95th percentile and the slowest second. At the ledge those took 93.74 and 89.11 ms on a busy M3 Max, before the
 change to travel time over the lip.
-[Known faults](FAULTS.md#water) include the join between a river and a fall, missing reflections in puddles and the
+[Known faults](FAULTS.md#water) include sudden changes of flow through a reach, missing reflections in puddles and the
 first seconds of a moving boat's wake. [Time all 40 again](../CAPTURE.md#visual-battery) before raising the target.
 
 ## Now

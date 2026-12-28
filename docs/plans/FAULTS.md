@@ -60,9 +60,11 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 
 ## Water
 
-- At 5.67 s in `player.brink` the fast river turns into a smooth strip just before the drop. At 2.77 s in `player.spill`
-  the current stops at the first wet cells instead of spreading into the receiving pond. From above the fall
-  at low sun, the bubbles in its pool also thin out along a straight line at the lake. Seen.
+- Change `spring.stage` from zero to 0.4 in a single tick. The whole approach to the brink wets at once,
+  then dries just as suddenly on closing. The last water over the lip still runs its course. At high flow
+  the turn over the rock is much the same from bank to bank. Seen.
+- At 2.77 s in `player.spill` the current stops at the first wet cells instead of spreading into the receiving pond.
+  From above the fall at low sun, the bubbles in its pool also thin out along a straight line at the lake. Seen.
 - The puddle reflects the posts but picks up little colour from the orange float in `player.ripples` at 5.5 s or the
   yellow boots in `player.tread` at 4 s. Seen.
 - At 5.13 s in `player.ledge` a rectangular fan of runoff slides over the rock. Some thin streams break into bright
