@@ -57,8 +57,17 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 
 ## Water
 
-- When a scene starts, each boat sends out a ring and bobs, because its pressure begins in one step on flat water. Start the
-  wake from the still answer to the first pressures (the `reset` arm of `crates/thrum-water/src/interaction/gpu.rs`). Seen.
+- At 5.67 s in `player.brink` the fast river turns into a smooth strip just before the drop. At 2.77 s in `player.spill`
+  the current stops at the first wet cells instead of spreading into the receiving pond. Seen.
+- The puddle reflects the posts but picks up little colour from the orange float in `player.ripples` at 5.5 s or the
+  yellow boots in `player.tread` at 4 s. Seen.
+- `player.fall` and `player.plume` open with the falls already running. The pool takes seconds to gather foam. Seen.
+- At 5.13 s in `player.ledge` a rectangular fan of runoff slides over the rock. Some thin streams break into bright
+  beads and lose their splash at the pool. Seen.
+- The reef breaker has an even rim at 8.33 s in `player.break`. A few dark pixels blink at the far bank in
+  `player.crossing` at 3.70 s. Seen.
+- A starting boat can send out a ring. Hull pressure now has a hydrostatic reference, but a boat already moving at the
+  first tick has no earlier wake (`crates/thrum-water/src/interaction/gpu.rs`).
 - Leaves that settle on a lake come to rest as one thin arc about 9 m wide. Older.
 - Even rain leans the same way in any wind: its streaks have a fixed one (`crates/thrum-water/src/rain.rs`). Read.
 - Ground wetted by even rain cannot be saved: `GroundStores` and `RainExchange` have no encoding
