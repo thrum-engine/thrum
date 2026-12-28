@@ -68,6 +68,27 @@ fn ranked_cover(stocks: vec4<f32>, point: vec2<f32>, footprint: f32) -> f32 {
     return mix(near, filtered, smoothstep(0.16, 1.0, footprint)) * smoothstep(0.008, 0.028, cover);
 }
 
+// The film rides on a current in two readings, the outgoing one renewed
+// while it has no weight. Still water has one.
+fn carried_lace(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, footprint: f32) -> f32 {
+    let carried = any(current != vec2(0.0));
+    var reading = Carriage(point, point, 0.0);
+    if carried { reading = carried_points(point, current, water.carriage.xy); }
+    let cycle = u32(water.carriage.z);
+    let renewal = 1.4 * smoothstep(0.0, 0.8, length(current));
+    var lace = 0.0;
+    for (var second = 0u; second < select(1u, 2u, carried); second++) {
+        var at = reading.first;
+        if carried && second == 0u {
+            at += renewal * foam_renewal(cycle, 11.0);
+        } else if carried {
+            at = reading.second + renewal * foam_renewal(cycle + u32(water.carriage.x >= 0.5), 32.0);
+        }
+        lace = mix(ranked_cover(stocks, at, footprint), lace, select(0.0, reading.weight, second == 1u));
+    }
+    return lace;
+}
+
 fn fresh_share(s:vec4<f32>)->f32 {
     return s.y/max(0.0001,s.y+s.z);
 }

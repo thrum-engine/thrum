@@ -93,12 +93,17 @@ fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: ve
     let fine = 1.0-smoothstep(vec2(0.009,0.003),vec2(0.044,0.014),vec2(footprint));
     let u = reading.first + foam_renewal(cycle, 11.0);
     let v = reading.second + foam_renewal(other, 32.0);
-    let a = river_foam_grain(u, direction, fine);
-    let b = river_foam_grain(v, direction, fine);
+    var readings: array<vec4f, 2>;
+    for (var second = 0u; second < 2u; second++) {
+        readings[second] = river_foam_grain(select(u, v, second == 1u), direction, fine);
+    }
+    let a = readings[0];
+    let b = readings[1];
+    let grain = mix(b, a, reading.weight);
     // Renew the noise before taking the thread and opening contours.
     // Blending finished strands instead makes both sets turn translucent.
     let weights = vec2(reading.weight, 1.0 - reading.weight);
-    let noise = 0.5 + (mix(b, a, reading.weight) - 0.5) * inverseSqrt(dot(weights, weights));
+    let noise = 0.5 + (grain - 0.5) * inverseSqrt(dot(weights, weights));
     if plunge {
         // A plunge folds foam into winding rafts with open water
         // between. Compare coverage with a rank on moving material,

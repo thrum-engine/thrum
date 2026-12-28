@@ -9,7 +9,7 @@ use web_sys::HtmlCanvasElement;
 use super::{SkyBuildError, SkyGame, StillWorld};
 use crate::{
     Config, GameError, InlineWorld,
-    web::{ControlTiming, PageGame, PageRuntime, read_exported_store},
+    web::{ControlTiming, DeviceOptions, PageGame, PageRuntime, read_exported_store},
 };
 use thrum_render::capabilities::FIRST_DEVICE_GENERATION;
 
@@ -81,7 +81,7 @@ pub async fn create_scene(
         .ok_or_else(|| js("asset store has no publication; cook the scene's assets and restart ./dev starter --web"))?;
     let feed = RemoteFeed::new(generation);
     use_store(feed.clone());
-    let scene = prepare(canvas).await?;
+    let scene = prepare(canvas, DeviceOptions::default()).await?;
     let polling_error = Rc::clone(&scene.transport_error);
     // The client lives in this detached loop, with exactly one outstanding long poll.
     wasm_bindgen_futures::spawn_local(async move {
@@ -117,7 +117,7 @@ pub async fn open_scene(
             .map_err(|error| js(asset_error(&publication, error)))?;
         use_store(feed);
     }
-    prepare(canvas).await
+    prepare(canvas, DeviceOptions::soon()).await
 }
 
 /// Give scenes built after this call the cooked store their meshes come from. A scene with a
@@ -126,15 +126,19 @@ pub fn use_store(feed: RemoteFeed) {
     FEED.with(|slot| *slot.borrow_mut() = Some(feed));
 }
 
-async fn prepare(canvas: HtmlCanvasElement) -> Result<BrowserScene, JsValue> {
+async fn prepare(
+    canvas: HtmlCanvasElement,
+    options: DeviceOptions,
+) -> Result<BrowserScene, JsValue> {
     let (config, build) = BUILDER
         .with(|slot| slot.borrow_mut().take())
         .ok_or_else(|| js("scene builder was not registered; rebuild with ./dev starter --web"))?;
-    let page = PageGame::new(
+    let page = PageGame::with_options(
         canvas,
         FIRST_DEVICE_GENERATION,
         build().map_err(js)?,
         ControlTiming::FrameSnapshot,
+        options,
     )
     .await
     .map_err(js)?;

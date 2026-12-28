@@ -41,6 +41,13 @@ impl PageClock {
         Ok(now)
     }
 
+    /// Let no time pass until this page timestamp: the world goes on from where it stood.
+    pub(crate) fn stand_still_until(&mut self, timestamp_ms: f64) {
+        if timestamp_ms.is_finite() && timestamp_ms >= 0.0 {
+            self.first_ms = Some(timestamp_ms - self.last.as_secs_f64() * 1_000.0);
+        }
+    }
+
     /// Record an admitted frame callback at `now`.
     pub(crate) fn mark(&mut self, now: Duration) {
         self.last = now;
@@ -100,6 +107,21 @@ mod tests {
         assert_eq!(clock.clamps(), 1);
         assert_eq!(clock.now(120.0), Ok(Duration::from_millis(120)));
         assert_eq!(clock.clamps(), 1);
+    }
+
+    #[test]
+    fn time_that_stood_still_never_reaches_the_world() {
+        let mut clock = PageClock::new();
+        clock.now(2_000.0).unwrap();
+        let before = clock.now(2_100.0).unwrap();
+        clock.mark(before);
+        clock.stand_still_until(9_000.0);
+        assert_eq!(clock.now(9_000.0), Ok(before));
+        assert_eq!(clock.now(9_016.0), Ok(before + Duration::from_millis(16)));
+        // Before the first picture there is no time to keep.
+        let mut clock = PageClock::new();
+        clock.stand_still_until(5_000.0);
+        assert_eq!(clock.now(5_010.0), Ok(Duration::from_millis(10)));
     }
 
     #[test]

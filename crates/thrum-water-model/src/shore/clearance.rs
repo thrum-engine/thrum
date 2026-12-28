@@ -74,15 +74,14 @@ impl Clearance {
         &self,
         bed: &Bed,
         point: [f64; 2],
-        angle: f64,
+        (sin, cos): (f64, f64),
         level: f64,
         limit: f64,
     ) -> (f64, bool) {
         if self.steps.is_empty() {
-            return super::ray(bed, point, angle, level, limit);
+            return super::ray(bed, point, (sin, cos), level, limit);
         }
         let step = bed.spacing * 0.5;
-        let (sin, cos) = angle.sin_cos();
         let mut t = step;
         while t <= limit {
             let Some(w) = bed.weights([point[0] - t * cos, point[1] - t * sin]) else {
@@ -134,10 +133,10 @@ mod tests {
                 for i in (0..bed.heights.len()).step_by(17) {
                     let p = bed.point(i);
                     for sector in 0..128 {
-                        let angle = f64::from(sector) * std::f64::consts::TAU / 128.;
+                        let way = (f64::from(sector) * std::f64::consts::TAU / 128.).sin_cos();
                         let length = if sector % 3 == 0 { 7.86 * h } else { 67.0 * h };
-                        let (a, open) = map.ray(&bed, p, angle, level, length);
-                        let (b, clear) = ray(&bed, p, angle, level, length);
+                        let (a, open) = map.ray(&bed, p, way, level, length);
+                        let (b, clear) = ray(&bed, p, way, level, length);
                         assert_eq!((a.to_bits(), open), (b.to_bits(), clear));
                     }
                 }

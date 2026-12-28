@@ -1,4 +1,4 @@
-    let row=surface_vertex(rest,body);
+    var row: SurfaceRow;
     var node: SurfaceField;
     var prior = vec4(0.);
     let has_history = track_history && water.level_dt_reset.z == 0.0;
@@ -19,29 +19,35 @@
     }
     let use_surf = SURF_CACHE_ENABLED && transformed.w > 0.0;
     let edge = ring_edge(vertex.z, water.long_covariance[4].w>0.0);
-    if sea && max(abs(local.x),abs(local.y))>=edge {
-        let transition = 2.0;
-        let spacing = vertex.z * transition;
-        let coarse = vertex.xy / spacing;
-        let p = anchor + floor(coarse) * spacing;
-        let q = anchor + ceil(coarse) * spacing;
-        let fraction = fract(coarse);
-        let blend = select(0.5, max(fraction.x, fraction.y), SURF_CACHE_ENABLED);
-        let ap = surface_vertex(p, body);
-        let a = field_at_with_long(p, spacing, ap, !use_surf);
-        node = a;
-        if has_history { prior = accepted_displacement(p, spacing, ap, use_surf); }
-        if blend > 0.0 && any(q != p) {
-            let bp = surface_vertex(q, body);
-            let b = field_at_with_long(q, spacing, bp, !use_surf);
-            node.waves = add_field(add_field(Field(), a.waves, 1.0 - blend), b.waves, blend);
-            node.contact = mix(a.contact, b.contact, blend);
-            node.shift = mix(a.shift, b.shift, blend);
-            if has_history { prior = mix(prior, accepted_displacement(q, spacing, bp, use_surf), blend); }
+    let at_edge = sea && max(abs(local.x),abs(local.y))>=edge;
+    // Tap 0 is the node itself. At the edge of a ring, 1 and 2 are the nodes of the next one that it
+    // lies between. One loop does it, because a shader compiles whatever it calls again at each call.
+    let spacing = vertex.z * select(1.0, 2.0, at_edge);
+    let coarse = vertex.xy / spacing;
+    let p = anchor + floor(coarse) * spacing;
+    let q = anchor + ceil(coarse) * spacing;
+    let fraction = fract(coarse);
+    let blend = select(0.5, max(fraction.x, fraction.y), SURF_CACHE_ENABLED);
+    for (var tap = 0u; tap < 3u; tap++) {
+        let place = select(select(q, p, tap == 1u), rest, tap == 0u);
+        let there = surface_vertex(place, body);
+        if tap == 0u {
+            row = there;
+            if at_edge { continue; }
         }
-    } else {
-        node = field_at_with_long(rest, vertex.z, row, !use_surf);
-        if has_history { prior = accepted_displacement(rest, vertex.z, row, use_surf); }
+        let sampled = field_at_with_long(place, spacing, there, !use_surf);
+        var moved = vec4(0.0);
+        if has_history { moved = accepted_displacement(place, spacing, there, use_surf); }
+        if tap < 2u {
+            node = sampled;
+            prior = moved;
+            if tap == 0u || blend <= 0.0 || all(q == p) { break; }
+        } else {
+            node.waves = add_field(add_field(Field(), node.waves, 1.0 - blend), sampled.waves, blend);
+            node.contact = mix(node.contact, sampled.contact, blend);
+            node.shift = mix(node.shift, sampled.shift, blend);
+            if has_history { prior = mix(prior, moved, blend); }
+        }
     }
     var f = node.waves;
     var before = prior.xyz;

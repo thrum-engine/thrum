@@ -1,19 +1,10 @@
     var lace: f32;
-    if any(row.current != vec2(0.0)) {
-        let reading = carried_points(point.xz, row.current, water.carriage.xy);
-        let cycle = u32(water.carriage.z);
-        let other = cycle + u32(water.carriage.x >= 0.5);
-        let renewal = 1.4 * smoothstep(0.0, 0.8, length(row.current));
-        let a = reading.first + renewal * foam_renewal(cycle, 11.0);
-        let b = reading.second + renewal * foam_renewal(other, 32.0);
-        lace = mix(ranked_cover(stocks, b, footprint),
-            ranked_cover(stocks, a, footprint), reading.weight);
-    } else if sheets {
+    if sheets && all(row.current == vec2(0.0)) {
         lace = swash_cover(stocks,material,clamp(face,0.,1.),grain,plume);
     } else {
-        let weight = smoothstep(0.38, 0.96, open_gale) * (1. - wet);
+        let weight = select(0., smoothstep(0.38, 0.96, open_gale) * (1. - wet), all(row.current == vec2(0.0)));
         lace = 0.;
-        if weight < 1. { lace = ranked_cover(stocks, point.xz, footprint); }
+        if weight < 1. { lace = carried_lace(stocks, point.xz, row.current, footprint); }
         if weight > 0. {
             // In a breaking sea the transported stocks are already
             // coverage fractions. Resolve clusters on the moving

@@ -92,11 +92,15 @@ fn age_stocks(stocks: vec4<f32>, dt: f32) -> vec4<f32> {
 fn foam_pair(point: vec2<f32>, drift: vec2<f32>) -> FoamSample {
     let origin = point - drift * foam_settings.hold.x;
     let alpha = foam_settings.time_wind.y;
-    if alpha == 1. { return foam_endpoint(origin, 1u); }
-    let a = foam_endpoint(origin, 0u);
-    if alpha == 0. { return a; }
-    let b = foam_endpoint(origin, 1u);
-    return FoamSample(mix(a.stocks, b.stocks, alpha), mix(a.distant_weight, b.distant_weight, alpha));
+    var sample: FoamSample;
+    for (var endpoint = select(0u, 1u, alpha == 1.); endpoint < 2u; endpoint++) {
+        let end = foam_endpoint(origin, endpoint);
+        if alpha == 0. || alpha == 1. { return end; }
+        let share = select(1.0, alpha, endpoint == 1u);
+        sample = FoamSample(mix(sample.stocks, end.stocks, share),
+            mix(sample.distant_weight, end.distant_weight, share));
+    }
+    return sample;
 }
 fn presented_foam(stocks: vec4f) -> vec4f {
     let age = foam_settings.hold.x;

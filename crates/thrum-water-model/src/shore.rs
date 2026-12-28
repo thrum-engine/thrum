@@ -200,6 +200,10 @@ impl ShoreTransform {
             let prepare = |direction: u32| {
                 let angle = f64::from(direction) * FRAC_PI_4;
                 let dir = [angle.cos(), angle.sin()];
+                // The rays of every node go the same seventeen ways.
+                let fan = std::array::from_fn(|s| {
+                    (angle + FRAC_PI_4 * (s as f64 / 16.0 - 0.5)).sin_cos()
+                });
                 let mut values: Vec<_> = (0..bed.heights.len())
                     .map(|i| {
                         if !region.open[i] || region.exposure_source[i].is_some_and(|j| j != i) {
@@ -211,7 +215,7 @@ impl ShoreTransform {
                         if region.edge[i] && prior_edge.get(i) == Some(&true) {
                             return previous[direction as usize][i];
                         }
-                        exposure(&bed, config, &region, i, angle, &clearance)
+                        exposure(&bed, config, &region, i, &fan, &clearance)
                     })
                     .collect();
                 for (i, source) in region.exposure_source.iter().copied().enumerate() {
@@ -492,9 +496,9 @@ impl Region {
     }
 }
 
-fn ray(bed: &Bed, point: [f64; 2], angle: f64, level: f64, limit: f64) -> (f64, bool) {
+/// How far a ray toward the source runs over water. `(sin, cos)` is the way the wave travels.
+fn ray(bed: &Bed, point: [f64; 2], (sin, cos): (f64, f64), level: f64, limit: f64) -> (f64, bool) {
     let step = bed.spacing * 0.5;
-    let (sin, cos) = angle.sin_cos();
     let mut t = step;
     while t <= limit {
         match bed.height([point[0] - t * cos, point[1] - t * sin]) {
@@ -534,7 +538,7 @@ fn exposure(
     c: ShoreConfig,
     region: &Region,
     i: usize,
-    angle: f64,
+    fan: &[(f64, f64); 17],
     clearance: &Clearance,
 ) -> f64 {
     let sea = region.edge[i];
@@ -547,15 +551,15 @@ fn exposure(
     } else {
         c.fetch
     };
-    let energy = (0..17)
-        .map(|s| {
-            let a = angle + FRAC_PI_4 * (f64::from(s) / 16.0 - 0.5);
+    let energy = fan
+        .iter()
+        .map(|&way| {
             let ray_level = if sea {
                 c.level + c.stage.max
             } else {
                 region.level
             };
-            let (fetch, clear) = clearance.ray(bed, bed.point(i), a, ray_level, limit);
+            let (fetch, clear) = clearance.ray(bed, bed.point(i), way, ray_level, limit);
             if sea {
                 f64::from(clear)
             } else {
@@ -603,7 +607,7 @@ fn incoming(bed: &Bed, c: ShoreConfig, region: &Region, dir: [f64; 2]) -> Vec<bo
                             ray(
                                 bed,
                                 bed.point(i),
-                                angle + FRAC_PI_4 * (f64::from(s) / 8.0 - 0.5),
+                                (angle + FRAC_PI_4 * (f64::from(s) / 8.0 - 0.5)).sin_cos(),
                                 region.level,
                                 bed.spacing,
                             )

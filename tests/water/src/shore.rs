@@ -608,21 +608,70 @@ fn beach_section(
     {
         return Ok(section.clone());
     }
-    let section = thrum_water_model::BreakerSection::from_beach(
-        bed,
-        0.0,
-        [80.0, 0.0],
-        [3.0, 0.0],
-        wave,
-        thrum_water_model::RunupProfile {
-            inland: 16.,
-            half_width: bed::HALF_COAST as f64,
-            drag: 0.005,
-        },
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let section = solve_beach(bed, wave).map_err(|e| format!("{e:?}"))?;
     *last = Some((bed.clone(), wave, section.clone()));
     Ok(section)
+}
+
+/// Where the strand's surf is solved: from this far offshore to here, and so far up the sand.
+const STRAND: ([f64; 2], [f64; 2], thrum_water_model::RunupProfile) = (
+    [80.0, 0.0],
+    [3.0, 0.0],
+    thrum_water_model::RunupProfile {
+        inland: 16.,
+        half_width: bed::HALF_COAST as f64,
+        drag: 0.005,
+    },
+);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn solve_beach(
+    bed: &Bed,
+    wave: thrum_sea_model::Component,
+) -> Result<thrum_water_model::BreakerSection, thrum_water_model::WaterError> {
+    let (offshore, inshore, profile) = STRAND;
+    thrum_water_model::BreakerSection::from_beach(bed, 0.0, offshore, inshore, wave, profile)
+}
+
+/// A page goes on from the settled water that it was packed with, or its first picture would wait
+/// for seconds of surf.
+#[cfg(target_arch = "wasm32")]
+fn solve_beach(
+    bed: &Bed,
+    wave: thrum_sea_model::Component,
+) -> Result<thrum_water_model::BreakerSection, thrum_water_model::WaterError> {
+    include!(concat!(env!("OUT_DIR"), "/beach_package.rs"));
+    let (offshore, inshore, profile) = STRAND;
+    let beach = BEACH
+        .map(thrum_water_model::SettledBeach::from_bytes)
+        .transpose()?;
+    match beach {
+        Some(settled) => thrum_water_model::BreakerSection::from_settled_beach(
+            bed, 0.0, offshore, inshore, wave, profile, &settled,
+        ),
+        None => thrum_water_model::BreakerSection::from_beach(
+            bed, 0.0, offshore, inshore, wave, profile,
+        ),
+    }
+}
+
+/// Settle the strand's surf into this folder for packaging, and say which file it is.
+/// # Errors
+/// Returns a refused solve or a file error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_beach_file(directory: &std::path::Path) -> Result<String, Box<dyn Error>> {
+    let (offshore, inshore, profile) = STRAND;
+    let wave = incoming(&bed::forcing(Site::Sea))?.long[0];
+    let settled = bed::terrain(Site::Sea)
+        .and_then(|bed| {
+            thrum_water_model::BreakerSection::settle_beach(
+                &bed, 0.0, offshore, inshore, wave, profile,
+            )
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    std::fs::create_dir_all(directory)?;
+    std::fs::write(directory.join("strand.beach"), settled.to_bytes())?;
+    Ok("strand".into())
 }
 
 fn walk_controls(

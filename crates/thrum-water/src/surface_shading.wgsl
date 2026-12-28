@@ -15,12 +15,16 @@
             second_dx = dx;
             second_dy = dy;
         } else {
-            let mx = water_departure(input, dx, motion);
-            let my = water_departure(input, dy, motion);
-            departure_dx = mx.departure - motion.departure;
-            departure_dy = my.departure - motion.departure;
-            second_dx = mx.second - motion.second;
-            second_dy = my.second - motion.second;
+            for (var axis = 0u; axis < 2u; axis++) {
+                let beside = water_departure(input, select(dx, dy, axis == 1u), motion);
+                if axis == 0u {
+                    departure_dx = beside.departure - motion.departure;
+                    second_dx = beside.second - motion.second;
+                } else {
+                    departure_dy = beside.departure - motion.departure;
+                    second_dy = beside.second - motion.second;
+                }
+            }
         }
     } else {
         departure_dx = dpdx(chop.departure);
@@ -128,13 +132,20 @@
         let gain=row.gains[band+1u];
         if gain<=0.0 { lower_k=upper_k; continue; }
         let layer=i32(band*5u);
-        let first=filtered_layer(cascades,periodic,chop.departure/scale,departure_dx/scale,departure_dy/scale,layer);
-        var m=resolved_wind(first,band,departure_dx,departure_dy,scale);
-        if motion.blend < 1.0 {
-            let other = filtered_layer(cascades,periodic,chop.second/scale,second_dx/scale,second_dy/scale,layer);
-            let ambient=resolved_wind(other,band,second_dx,second_dy,scale);
-            m = FilteredLayer(mix(ambient.slope,m.slope,motion.blend),
-                mix(ambient.second,m.second,motion.blend),mix(ambient.differential,m.differential,motion.blend));
+        var m: FilteredLayer;
+        for (var reading = 0u; reading < select(1u, 2u, motion.blend < 1.0); reading++) {
+            let second = reading == 1u;
+            let x = select(departure_dx, second_dx, second);
+            let z = select(departure_dy, second_dy, second);
+            let layered = filtered_layer(cascades, periodic, select(chop.departure, chop.second, second) / scale,
+                x / scale, z / scale, layer);
+            let read = resolved_wind(layered, band, x, z, scale);
+            if second {
+                m = FilteredLayer(mix(read.slope,m.slope,motion.blend),
+                    mix(read.second,m.second,motion.blend),mix(read.differential,m.differential,motion.blend));
+            } else {
+                m = read;
+            }
         }
         // Over an exposed Gale face, keep the short chop in the
         // BRDF's unresolved slopes so it doesn't dominate the face normal.

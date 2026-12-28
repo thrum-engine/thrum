@@ -7,6 +7,10 @@ use super::{
 };
 use crate::synthetic::PreparedSynthetic;
 
+/// The labels of the encoders that record a picture and the work of its ticks. What they record may be
+/// thrown away before it is submitted, and is then recorded anew. Every other encoder's work is done once.
+pub const PICTURE_ENCODERS: [&str; 2] = ["picture", "tick submission"];
+
 impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     pub(super) fn encode_scene_only(
         &mut self,
@@ -22,7 +26,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let start = Instant::now();
         let mut encoder = self
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(PICTURE_ENCODERS[0]),
+            });
         let slot = &mut self.slots[slot_index];
         let native = slot
             .target

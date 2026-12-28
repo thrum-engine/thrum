@@ -671,7 +671,7 @@ impl Sparse {
             let [x, _, z] = self.local(index, at);
             let centre = [x + origins[index][0], z + origins[index][1]]
                 .map(|axis| (f64::from(axis) + 0.5) * size);
-            (centre[0] - air[0]).hypot(centre[1] - air[1])
+            (centre[0] - air[0]).powi(2) + (centre[1] - air[1]).powi(2)
         };
         let mut entering: Vec<_> = entering.iter().map(|&at| (at, distance(at))).collect();
         entering.sort_by(|(a, near), (b, far)| b.0.cmp(&a.0).then(near.total_cmp(far)));

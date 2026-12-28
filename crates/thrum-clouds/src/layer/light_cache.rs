@@ -510,8 +510,8 @@ impl LightCache {
                         (f64::from(origin) + local[axis] as f64 + 0.5) * brick
                             - frame.anchor[axis / 2]
                     });
-                    let distance = (centre[0] - frame.camera[0]).hypot(centre[1] - frame.camera[1])
-                        - 0.71 * brick;
+                    let away = [0, 1].map(|axis| (centre[axis] - frame.camera[axis]).powi(2));
+                    let distance = (away[0] + away[1]).sqrt() - 0.71 * brick;
                     if distance > REACH_M {
                         continue;
                     }

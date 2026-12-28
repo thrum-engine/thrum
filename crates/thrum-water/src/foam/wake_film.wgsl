@@ -119,10 +119,15 @@ fn wake_lace(reading: Carriage, stocks: vec4<f32>, footprint: f32,
              grain: ptr<function, vec4<f32>>) -> f32 {
     let area = clamp(stocks.y + stocks.z, 0., 1.);
     if area <= 0.0001 { return area; }
-    var a = vec4(0.);
-    var b = vec4(0.);
-    let first = wake_patch(reading.first, area, footprint, &a);
-    let second = wake_patch(reading.second, area, footprint, &b);
-    *grain = mix(b, a, reading.weight);
-    return mix(second, first, reading.weight);
+    var film = 0.;
+    var relief = vec4(0.);
+    for (var second = 0u; second < 2u; second++) {
+        var bubbles = vec4(0.);
+        let read = wake_patch(select(reading.first, reading.second, second == 1u), area, footprint, &bubbles);
+        let share = select(0., reading.weight, second == 1u);
+        relief = mix(bubbles, relief, share);
+        film = mix(read, film, share);
+    }
+    *grain = relief;
+    return film;
 }

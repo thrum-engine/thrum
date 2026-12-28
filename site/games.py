@@ -149,7 +149,7 @@ def scene(game, _):
     names = f"--remap-path-prefix={Path.home()}=home --remap-path-prefix={ROOT}=thrum"
     with log.open("w") as out:
         command = subprocess.Popen(["./dev", "scene", game["source"], "--web"], cwd=ROOT, stdout=out, stderr=out,
-                                   env={**os.environ, "THRUM_SCENE_OUTPUT": str(built),
+                                   env={**os.environ, **game.get("build", {}), "THRUM_SCENE_OUTPUT": str(built),
                                         "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS": names}, start_new_session=True)
         try:
             while "SCENE_URL=" not in log.read_text():

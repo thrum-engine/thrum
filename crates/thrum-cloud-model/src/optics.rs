@@ -152,7 +152,8 @@ impl Phase {
 }
 
 fn hg(s2: f64, g: f64) -> f64 {
-    (1.0 - g * g) / (4.0 * PI * ((1.0 - g).powi(2) + 4.0 * g * s2).powf(1.5))
+    let square = (1.0 - g).powi(2) + 4.0 * g * s2;
+    (1.0 - g * g) / (4.0 * PI * square * square.sqrt())
 }
 
 /// Renderer-ready f32 phase table, uniform in u = sin(theta/2)^(1/2).

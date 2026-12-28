@@ -32,21 +32,17 @@ def main(folder):
             features = ['--features', 'water-scene/browser-capture']
         subprocess.run(cargo + ['build', '--locked', '--offline', '--release', '-p', package,
                                '--bin', binary], check=True)
-        rivers = web.parent / 'rivers'
-        keys = subprocess.check_output(
-            [str(target / 'release' / binary), '--prepare-rivers', str(rivers)],
-            text=True,
-        ).splitlines()
-        stream, outlet = (str(rivers / (key + '.river')) for key in keys)
-        fall_key = subprocess.check_output(
-            [str(target / 'release' / binary), '--prepare-fall-river', str(rivers)], text=True,
-        ).strip()
-        alder_key = subprocess.check_output(
-            [str(target / 'release' / binary), '--prepare-alder', str(rivers)], text=True,
-        ).strip()
-        wasm_env.update(THRUM_WATER_ALDER_FILE=str(rivers / (alder_key + '.river')),
-                        THRUM_WATER_STREAM_FILE=stream, THRUM_WATER_OUTLET_FILE=outlet,
-                        THRUM_WATER_FALL_FILE=str(rivers / (fall_key + '.river')))
+        prepared = web.parent / 'rivers'
+
+        def prepare(what):
+            return subprocess.check_output([str(target / 'release' / binary), f'--prepare-{what}', str(prepared)],
+                                           text=True).splitlines()
+        # A page that shows only the coast does not make its visitors fetch the rivers.
+        if os.environ.get('THRUM_WATER_RIVERS') != 'none':
+            stream, outlet = prepare('rivers')
+            files = {'STREAM': stream, 'OUTLET': outlet, 'FALL': prepare('fall-river')[0], 'ALDER': prepare('alder')[0]}
+            wasm_env.update({f'THRUM_WATER_{name}_FILE': str(prepared / f'{key}.river') for name, key in files.items()})
+        wasm_env['THRUM_WATER_BEACH_FILE'] = str(prepared / f"{prepare('beach')[0]}.beach")
     subprocess.run(cargo + ['build', '--locked', '--offline', '--release', '-p', package,
                            '--bin', binary, '--target', 'wasm32-unknown-unknown',
                            '--target-dir', str(wasm_target), *features], env=wasm_env, check=True)

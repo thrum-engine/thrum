@@ -49,6 +49,7 @@ pub(super) async fn open_canvas_device(
     let DeviceOptions {
         compressed_textures,
         remove_features,
+        ..
     } = options;
     let restriction = DeviceRestriction {
         remove_features,
@@ -106,15 +107,17 @@ impl Replacement {
         let gpu = open_canvas_device(instance, surface, extent, generation, options)
             .await
             .map_err(|error| error.to_string())?;
-        let prepare = async {
-            let surface = SurfaceProfile {
-                format: gpu.config.format,
-                extent,
-            };
-            let prepared = inputs.prepare(&gpu.capabilities, &gpu.queue, Some(surface));
-            prepared.await.map_err(|error| error.to_string())
+        let surface = SurfaceProfile {
+            format: gpu.config.format,
+            extent,
         };
-        let prepared = super::pipelines::together(prepare, |failed| failed).await?;
+        super::pipelines::install();
+        let prepare = inputs.prepare(&gpu.capabilities, &gpu.queue, Some(surface));
+        // Boxed, because a preparation's state is kilobytes and a page's stack is small.
+        let prepared = Box::pin(prepare).await.map_err(|error| error.to_string())?;
+        if options.every_pipeline_first {
+            super::pipelines::all().await?;
+        }
         Ok(Box::new(Self {
             gpu,
             prepared,
@@ -200,6 +203,7 @@ pub(super) struct Recovery {
     /// The game's opt-in, stored once at creation; every open sends it.
     compressed_textures: bool,
     remove_features: wgpu::Features,
+    every_pipeline_first: bool,
     pub(super) error: Option<String>,
     last_attempted: u64,
     pub(super) generation: u64,
@@ -221,6 +225,7 @@ impl Recovery {
             pending: None,
             compressed_textures: options.compressed_textures,
             remove_features: options.remove_features,
+            every_pipeline_first: options.every_pipeline_first,
             error: None,
             last_attempted: generation,
             generation,
@@ -235,6 +240,7 @@ impl Recovery {
         DeviceOptions {
             compressed_textures: self.compressed_textures,
             remove_features: self.remove_features,
+            every_pipeline_first: self.every_pipeline_first,
         }
     }
 

@@ -75,23 +75,32 @@ fn lag_plane(cell: Cell, stage: u32, sector: u32, rung: u32) -> LagSample {
     return LagSample(dot(corners, cell.weights), select(vec2(0.0), gradient, complete), true);
 }
 
+// The planes that a wave lies between, two in wavelength and two in stage. One that has no weight
+// is not read. They are read in loops, because a shader compiler repeats a function at each call.
 fn lag_wavelength(cell: Cell, stage: u32, sector: u32, band: f32) -> LagSample {
     let rung = min(u32(floor(band)), SURF_RUNGS - 2u);
     let u = band - f32(rung);
-    if u == 1.0 { return lag_plane(cell, stage, sector, rung + 1u); }
-    let low = lag_plane(cell, stage, sector, rung);
-    if u == 0.0 || !low.valid { return low; }
-    let high = lag_plane(cell, stage, sector, rung + 1u);
-    return LagSample(mix(low.value, high.value, u), mix(low.gradient, high.gradient, u), high.valid);
+    var lag = LagSample(0.0, vec2(0.0), true);
+    let first = select(0u, 1u, u == 1.0);
+    for (var i = first; i < select(1u, 2u, u != 0.0) && lag.valid; i++) {
+        lag = lag_between(lag, lag_plane(cell, stage, sector, rung + i), select(1.0, u, i != first));
+    }
+    return lag;
+}
+
+fn lag_between(low: LagSample, high: LagSample, weight: f32) -> LagSample {
+    return LagSample(mix(low.value, high.value, weight), mix(low.gradient, high.gradient, weight), high.valid);
 }
 
 fn fitted_lag(cell: Cell, stages: StageBlend, sector: u32, band: f32) -> LagSample {
-    if !cell.inside { return LagSample(0.0, vec2(0.0), true); }
-    if stages.weight == 1.0 { return lag_wavelength(cell, stages.high, sector, band); }
-    let low = lag_wavelength(cell, stages.low, sector, band);
-    if stages.weight == 0.0 || !low.valid { return low; }
-    let high = lag_wavelength(cell, stages.high, sector, band);
-    return LagSample(mix(low.value, high.value, stages.weight), mix(low.gradient, high.gradient, stages.weight), high.valid);
+    var lag = LagSample(0.0, vec2(0.0), true);
+    if !cell.inside { return lag; }
+    let first = select(0u, 1u, stages.weight == 1.0);
+    for (var i = first; i < select(1u, 2u, stages.weight != 0.0) && lag.valid; i++) {
+        let stage = select(stages.low, stages.high, i == 1u);
+        lag = lag_between(lag, lag_wavelength(cell, stage, sector, band), select(1.0, stages.weight, i != first));
+    }
+    return lag;
 }
 
 fn shore_exposure(cell: Cell, stage: u32, sector: u32) -> f32 {
@@ -110,25 +119,35 @@ fn shore_sample(cell: Cell, point: vec2<f32>, stages: StageBlend, direction: u32
     }
     let sector = direction % SURF_SECTORS;
     let band = log2(wavelength / 20.0);
-    var exposure = shore_exposure(cell, stages.low, sector);
-    if stages.weight > 0.0 {
-        exposure = mix(exposure, shore_exposure(cell, stages.high, sector), stages.weight);
+    var exposure = 0.0;
+    for (var i = 0u; i < select(1u, 2u, stages.weight > 0.0); i++) {
+        let sampled = shore_exposure(cell, select(stages.low, stages.high, i == 1u), sector);
+        exposure = mix(exposure, sampled, select(1.0, stages.weight, i == 1u));
     }
-    let base = fitted_lag(cell, stages, sector, band);
-    if !base.valid { return ShoreSample(0.0, vec2(0.0), exposure, false); }
-    if !use_gradient { return ShoreSample(base.value, vec2(0.0), exposure, true); }
+    // The point itself, and then its two sides along x and along z. The model's
+    // symmetric difference equals the bilinear derivative unless it crosses a
+    // cell boundary. Only those probes need more reads.
     let step = map.origin_spacing_margin.z * 0.01;
-    // The model's symmetric difference equals the bilinear derivative
-    // unless it crosses a cell boundary. Only those probes need more reads.
-    var gradient = base.gradient;
-    for (var axis = 0u; axis < 2u; axis++) {
-        if cell.uv[axis] >= 0.01 && cell.uv[axis] <= 0.99 { continue; }
-        gradient[axis] = 0.0;
-        var offset = vec2(0.0);
-        offset[axis] = step;
-        let lo = fitted_lag(map_cell(point - offset), stages, sector, band);
-        let hi = fitted_lag(map_cell(point + offset), stages, sector, band);
-        if lo.valid && hi.valid { gradient[axis] = (hi.value - lo.value) / (2.0 * step); }
+    var base: LagSample;
+    var low: LagSample;
+    for (var probe = 0u; probe < select(1u, 5u, use_gradient); probe++) {
+        let axis = (max(probe, 1u) - 1u) / 2u;
+        if probe != 0u && cell.uv[axis] >= 0.01 && cell.uv[axis] <= 0.99 { continue; }
+        var at = cell;
+        if probe != 0u {
+            var offset = vec2(0.0);
+            offset[axis] = select(-step, step, probe % 2u == 0u);
+            at = map_cell(point + offset);
+        }
+        let lag = fitted_lag(at, stages, sector, band);
+        if probe == 0u {
+            if !lag.valid { return ShoreSample(0.0, vec2(0.0), exposure, false); }
+            base = lag;
+        } else if probe % 2u == 1u {
+            low = lag;
+        } else {
+            base.gradient[axis] = select(0.0, (lag.value - low.value) / (2.0 * step), low.valid && lag.valid);
+        }
     }
-    return ShoreSample(base.value, gradient, exposure, true);
+    return ShoreSample(base.value, select(vec2(0.0), base.gradient, use_gradient), exposure, true);
 }

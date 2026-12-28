@@ -171,7 +171,7 @@ impl<G: Game<World: InlineWorld>> PageRuntime for PageGame<G> {
 
     fn first_picture(&mut self) -> Result<bool, JsValue> {
         if matches!(self.first_picture, FirstPicture::Awaited)
-            && self.shell.presented() > 0
+            && self.shell.is_settled()
             && self.game.content_drawn().map_err(js)?
         {
             self.first_picture = FirstPicture::Submitted(self.shell.host().last_submission());

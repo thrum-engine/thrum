@@ -75,10 +75,9 @@ fn river_swell(point: vec2<f32>, spacing: f32, row: SurfaceRow) -> f32 {
     var offset = vec2(0.0);
     for (var i = 0u; i < 12u; i++) {
         let rest = point + offset;
-        var wave = long_level(rest, low);
-        if blend > 0.0 {
-            wave = add_field(add_field(Field(vec4(0.0), vec4(0.0), vec4(0.0)),
-                wave, 1.0 - blend), long_level(rest, low + 1u), blend);
+        var wave = Field(vec4(0.0), vec4(0.0), vec4(0.0));
+        for (var side = 0u; side < select(1u, 2u, blend > 0.0); side++) {
+            wave = add_field(wave, long_level(rest, low + side), select(1.0 - blend, blend, side == 1u));
         }
         let residual = -gain * wave.displacement.xz - offset;
         let error = length(residual);
@@ -91,9 +90,9 @@ fn river_swell(point: vec2<f32>, spacing: f32, row: SurfaceRow) -> f32 {
         offset += step * min(1.0, 4.0 * error / max(length(step), 0.00001));
     }
     let rest = point + offset;
-    var height = river_swell_level(rest, low);
-    if blend > 0.0 {
-        height = mix(height, river_swell_level(rest, low + 1u), blend);
+    var height = 0.0;
+    for (var side = 0u; side < select(1u, 2u, blend > 0.0); side++) {
+        height = mix(height, river_swell_level(rest, low + side), select(1.0, blend, side == 1u));
     }
     let fade = 1.0 - smoothstep(4000.0, 8000.0, length(rest - view.camera_xyz_time.xz));
     return height * row.gains.x * fade;

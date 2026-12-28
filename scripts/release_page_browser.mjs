@@ -164,12 +164,15 @@ export async function serve(name, folder, { lifetime = false, rate } = {}) {
   return site;
 }
 
-/** An owned headless Chrome with a cache of its own, refused unless WebGPU has hardware. */
+/**
+ * An owned headless Chrome with a cache of its own, refused unless WebGPU has hardware. `CHROME` names another program than the
+ * installed one, which without the keychain switches would ask the Mac's user for a password.
+ */
 export async function openChrome(profile, { width = 1280, height = 800, scale = 1 } = {}) {
   await fs.mkdir(profile, { recursive: true });
-  const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+  const chrome = spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
     `--user-data-dir=${profile}`, '--headless=new', '--remote-debugging-port=0', '--no-first-run',
-    '--no-default-browser-check', `--window-size=${width},${height}`, 'about:blank',
+    '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', `--window-size=${width},${height}`, 'about:blank',
   ], { stdio: 'ignore' });
   const ended = new Promise(resolve => chrome.on('exit', resolve));
   const close = async () => {

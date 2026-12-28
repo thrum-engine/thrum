@@ -559,7 +559,7 @@ impl SceneSurface<'_> {
             )
         } else {
             "fn point_sun_visibility(_point: vec3<f32>) -> f32 { return 1.0; }\n\
-             fn point_sun_visibility_footprint(_point: vec3<f32>) -> f32 { return 1.0; }\n\
+             fn point_sun_sample(_point: vec3<f32>, _filter_footprint: bool, _radius: f32) -> f32 { return 1.0; }\n\
              fn submerged_sun_visibility(_p: vec3<f32>, _exit: vec3<f32>, _dx: vec3<f32>, _dy: vec3<f32>) -> f32 { return 1.0; }"
         }
     }

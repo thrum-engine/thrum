@@ -88,11 +88,15 @@ fn water_optical_paths(
     let needs_local = mirror_weight < 1.0 || mouth > 0.0;
     var reflected = empty_hit();
     var through = empty_hit();
+    // Only the reflected ray can see a falling film in air.
     let falls = select(0u, mask & optics.shaft_extent.z, FALL_OPTICS);
     if BODY_OPTICS && (mask & GATHER_BODY_MASK) != 0u && (slope_weight > 0.0 || falls != 0u) {
-        if needs_local { reflected = trace_bodies(world, reflected_ray, reach, mask, 0.0); }
-        // The falling film lives in air. Only reflected rays can see it.
-        through = trace_bodies(world, refracted_ray, optics.extinction_sight.w, mask & ~falls, 0.0);
+        for (var path = select(1u, 0u, needs_local); path < 2u; path++) {
+            let below = path == 1u;
+            let hit = trace_bodies(world, select(reflected_ray, refracted_ray, below),
+                select(reach, optics.extinction_sight.w, below), select(mask, mask & ~falls, below), 0.0);
+            if below { through = hit; } else { reflected = hit; }
+        }
     }
     if PLUNGING_SURF && !hollow_surface { still *= smoothstep(0.25,0.91,n.y); }
     if hollow_surface {

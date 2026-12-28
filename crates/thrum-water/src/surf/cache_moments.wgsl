@@ -77,39 +77,42 @@ fn cache_lag_stage(at: CacheFootprint, layer: i32, footprint: u32) -> CacheLag {
     let spacing = map.origin_spacing_margin.z;
     let step = spacing * 0.01;
     let edge = select(footprint, CACHE_NEIGHBOUR, footprint == CACHE_REST);
-    var valid = sample.valid;
-    var dx: vec4<f32>;
-    if at.x_edge {
-        let lo = cache_lag_probe(map_cell(at.point - vec2(step, 0.0)), cell, corners, layer, edge);
-        let hi = cache_lag_probe(map_cell(at.point + vec2(step, 0.0)), cell, corners, layer, edge);
-        dx = (hi.value - lo.value) / (2.0 * step);
-        valid |= (lo.valid & hi.valid) * CACHE_LAG_DX;
-    } else {
-        dx = select(vec4(0.0), mix(corners.b - corners.a, corners.d - corners.c, cell.uv.y) / spacing, complete);
-        valid |= vec4(CACHE_LAG_DX);
+    // Along x and then along z.
+    var slopes = array<vec4<f32>, 2>(
+        select(vec4(0.0), mix(corners.b - corners.a, corners.d - corners.c, cell.uv.y) / spacing, complete),
+        select(vec4(0.0), mix(corners.c - corners.a, corners.d - corners.b, cell.uv.x) / spacing, complete));
+    var known = array<vec4<u32>, 2>(vec4(1u), vec4(1u));
+    for (var probe = select(2u, 0u, at.x_edge); probe < select(2u, 4u, at.z_edge); probe++) {
+        let axis = probe / 2u;
+        let side = select(-step, step, probe % 2u == 1u);
+        let beside = map_cell(at.point + select(vec2(side, 0.0), vec2(0.0, side), axis == 1u));
+        let end = cache_lag_probe(beside, cell, corners, layer, edge);
+        if side < 0.0 {
+            slopes[axis] = end.value;
+            known[axis] = end.valid;
+        } else {
+            slopes[axis] = (end.value - slopes[axis]) / (2.0 * step);
+            known[axis] &= end.valid;
+        }
     }
-    var dz: vec4<f32>;
-    if at.z_edge {
-        let lo = cache_lag_probe(map_cell(at.point - vec2(0.0, step)), cell, corners, layer, edge);
-        let hi = cache_lag_probe(map_cell(at.point + vec2(0.0, step)), cell, corners, layer, edge);
-        dz = (hi.value - lo.value) / (2.0 * step);
-        valid |= (lo.valid & hi.valid) * CACHE_LAG_DZ;
-    } else {
-        dz = select(vec4(0.0), mix(corners.c - corners.a, corners.d - corners.b, cell.uv.x) / spacing, complete);
-        valid |= vec4(CACHE_LAG_DZ);
-    }
-    return CacheLag(sample.value, dx, dz, valid);
+    return CacheLag(sample.value, slopes[0], slopes[1],
+        sample.valid | (known[0] * CACHE_LAG_DX) | (known[1] * CACHE_LAG_DZ));
 }
 
 fn cache_lag_layer(at: CacheFootprint, stages: StageBlend, plane: u32, footprint: u32) -> CacheLag {
-    if stages.weight == 1.0 {
-        return cache_lag_stage(at, i32(stages.high * SURF_LAG_LAYERS + plane), footprint);
+    var result: CacheLag;
+    let first = select(0u, 1u, stages.weight == 1.0);
+    for (var i = first; i < select(1u, 2u, stages.weight != 0.0); i++) {
+        let stage = select(stages.low, stages.high, i == 1u);
+        let next = cache_lag_stage(at, i32(stage * SURF_LAG_LAYERS + plane), footprint);
+        if i == first {
+            result = next;
+        } else {
+            result = CacheLag(mix(result.value, next.value, stages.weight), mix(result.dx, next.dx, stages.weight),
+                mix(result.dz, next.dz, stages.weight), result.valid & next.valid);
+        }
     }
-    let lo = cache_lag_stage(at, i32(stages.low * SURF_LAG_LAYERS + plane), footprint);
-    if stages.weight == 0.0 { return lo; }
-    let hi = cache_lag_stage(at, i32(stages.high * SURF_LAG_LAYERS + plane), footprint);
-    return CacheLag(mix(lo.value, hi.value, stages.weight), mix(lo.dx, hi.dx, stages.weight),
-        mix(lo.dz, hi.dz, stages.weight), lo.valid & hi.valid);
+    return result;
 }
 
 fn cache_exposure_stage(cell: Cell, layer: i32, footprint: u32) -> vec4<f32> {
@@ -182,13 +185,11 @@ fn cache_moments(column: SurfColumn, point: vec2<f32>, row: MapRow, dt: f32, cur
     let chop = cache_settings.chop_dt.x;
     if column.joined {
         var joined: CacheMoments;
-        joined.now = surf_column_moments(column, point, row, cache_settings.anchor,
-            select(-dt, 0.0, current), chop, cache_settings.components, local, 0u, 1u);
-        if both && dt != 0.0 {
-            joined.before = surf_column_moments(column, point, row, cache_settings.anchor,
-                -dt, chop, cache_settings.components, local, 0u, 1u);
-        } else if both {
-            joined.before = joined.now;
+        for (var time = 0u; time < select(1u, 2u, both && dt != 0.0); time++) {
+            let sums = surf_column_moments(column, point, row, cache_settings.anchor,
+                select(-dt, 0.0, current && time == 0u), chop, cache_settings.components, local, 0u, 1u);
+            if time == 0u { joined.now = sums; }
+            joined.before = sums;
         }
         return joined;
     }
@@ -204,18 +205,16 @@ fn cache_moments(column: SurfColumn, point: vec2<f32>, row: MapRow, dt: f32, cur
         var end = cache_settings.components;
         if bank < 4u { end = cache_settings.component_ends[bank]; }
         if end == first { continue; }
-        var lo: CacheLag;
-        var mid: CacheLag;
-        var hi: CacheLag;
+        var lags: array<CacheLag, 3>;
         if transformed && bank < 4u {
             // Both banks at this exposure layer share its four corner reads.
             if bank / 2u != exposure_group {
                 exposure_group = bank / 2u;
                 exposure = cache_exposure(cell, column.stages, bank, footprint);
             }
-            lo = cache_lag_layer(at, column.stages, bank * 3u, footprint);
-            mid = cache_lag_layer(at, column.stages, bank * 3u + 1u, footprint);
-            hi = cache_lag_layer(at, column.stages, bank * 3u + 2u, footprint);
+            for (var part = 0u; part < 3u; part++) {
+                lags[part] = cache_lag_layer(at, column.stages, bank * 3u + part, footprint);
+            }
         }
         for (var i = first; i < end; i++) {
             let wave = surf_component(i);
@@ -224,7 +223,7 @@ fn cache_moments(column: SurfColumn, point: vec2<f32>, row: MapRow, dt: f32, cur
             var lag = 0.0;
             var vector = wave.vector;
             if transformed && bank < 4u {
-                let fitted = cache_lag_fit(lo, mid, hi, wave.shore_sector, log2(SURF_TAU * wave.inverse_k / 20.0));
+                let fitted = cache_lag_fit(lags[0], lags[1], lags[2], wave.shore_sector, log2(SURF_TAU * wave.inverse_k / 20.0));
                 amplitude *= sqrt(max(0.0, exposure[wave.shore_sector % 4u]));
                 if (fitted.valid & CACHE_LAG_VALID) != 0u {
                     lag = k * fitted.value.x;

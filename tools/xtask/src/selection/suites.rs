@@ -116,6 +116,13 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
         },
     ),
     (
+        "test_page_pipelines.mjs",
+        Inputs {
+            paths: &["crates/thrum-app/src/web/pipelines.js"],
+            packages: &[],
+        },
+    ),
+    (
         "test_panel_sitting.py",
         Inputs {
             paths: &[],

@@ -145,7 +145,7 @@ impl Transfer {
 pub(super) struct Beach {
     size: [usize; 2],
     step: [f64; 2],
-    drag: f64,
+    pub(super) drag: f64,
     bed: Vec<f64>,
     pub(super) water: Vec<Water>,
     state: Vec<State>,
@@ -209,6 +209,10 @@ impl Beach {
         let [dx, dz] = self.step;
         *self = Self::new([width, ny], [0.5 * dx, dz], self.drag, bed);
         self.water = water;
+    }
+
+    pub(super) fn bed(&self) -> &[f64] {
+        &self.bed
     }
 
     pub(super) fn reaches_edge(&self) -> bool {

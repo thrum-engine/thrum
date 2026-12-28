@@ -100,18 +100,36 @@ fn exit_plane(point:vec2<f32>,phase:f32) -> Aperture {
     return Aperture(vec4(normal,data.x),data.yz,dot(vec4(a.z,b.z,c.z,d.z),w));
 }
 
+// Each loop from here on has one place that calls the sums below it. A shader compiler repeats a
+// function wherever it is called, and written out these are sixteen copies of nearly all of this file.
 fn cache_evaluate(column: SurfColumn, point: vec2<f32>, row: MapRow,
     dt: f32, current: bool, both: bool, footprint: u32) -> CachePair {
     if !column.valid { return CachePair(column.empty, column.empty, vec4(0.0),vec2(0.0),0.0); }
-    // A separated previous stage still uses the same sum, at its own time.
-    let ordinary = cache_moments(column, point, row, dt, current, both, true, footprint);
-    var swash: CacheMoments;
-    if column.inner > 0.0 {
-        swash = cache_moments(column, point, row, dt, current, both, false, select(footprint, CACHE_CONTOUR, footprint == CACHE_REST));
+    // The ordinary sum, and inside the swash the one along its contour. A
+    // separated previous stage still uses the same sums, at its own time.
+    var sums: array<CacheMoments, 2>;
+    for (var sum = 0u; sum < select(1u, 2u, column.inner > 0.0); sum++) {
+        let along = sum == 1u;
+        sums[sum] = cache_moments(column, point, row, dt, current, both, !along,
+            select(footprint, CACHE_CONTOUR, along && footprint == CACHE_REST));
     }
-    let chop = cache_settings.chop_dt.x;
     var result: CachePair;
-    result.now = surf_column_result(column, point, row, chop, ordinary.now, swash.now, select(-dt,0.,current));
+    for (var time = 0u; time < select(1u, 2u, both); time++) {
+        let before = time == 1u;
+        var ordinary = sums[0].now;
+        var swash = sums[1].now;
+        if before {
+            ordinary = sums[0].before;
+            swash = sums[1].before;
+        }
+        let sample = surf_column_result(column, point, row, cache_settings.chop_dt.x, ordinary, swash,
+            select(-dt, 0.0, current && !before));
+        if before {
+            result.before = sample;
+        } else {
+            result.now = sample;
+        }
+    }
     // Only the overturning sheet carries the jet label and roof.
     // The shallow flow is Eulerian. Extending the label to that grid
     // left a jump in the short-wave footprint at the last wet panel.
@@ -122,9 +140,6 @@ fn cache_evaluate(column: SurfColumn, point: vec2<f32>, row: MapRow,
         result.roof = opening.plane * sheet;
         result.horizon = opening.horizon * sheet;
         result.drift += opening.drift * sheet;
-    }
-    if both {
-        result.before = surf_column_result(column, point, row, chop, ordinary.before, swash.before, -dt);
     }
     return result;
 }
@@ -140,13 +155,19 @@ fn cache_sample(point: vec2<f32>, body: u32, previous: bool, footprint: u32) -> 
             same_stage = same_stage && receiver.level.x + receiver.level.y == receiver.level.z;
         }
     }
-    let row = cache_row(point, body, false);
-    let column = cache_column(point, body, row, false);
-    var pair = cache_evaluate(column, point, row, dt, true, previous && same_stage, footprint);
-    if previous && !same_stage {
-        let old_row = cache_row(point, body, true);
-        let old_column = cache_column(point, body, old_row, true);
-        pair.before = cache_evaluate(old_column, point, old_row, dt, false, false, CACHE_PREVIOUS_STAGE).now;
+    // A stage that moved is a second column, evaluated at the time before.
+    var pair: CachePair;
+    for (var stage = 0u; stage < select(1u, 2u, previous && !same_stage); stage++) {
+        let old = stage == 1u;
+        let row = cache_row(point, body, old);
+        let column = cache_column(point, body, row, old);
+        let sample = cache_evaluate(column, point, row, dt, !old, previous && same_stage,
+            select(footprint, CACHE_PREVIOUS_STAGE, old));
+        if old {
+            pair.before = sample.now;
+        } else {
+            pair = sample;
+        }
     }
     return pair;
 }
@@ -183,66 +204,75 @@ fn visible_shore_face(point: vec2<f32>, halo: vec2<f32>) -> bool {
     return true;
 }
 
-fn cache_shore_face(i: u32) {
-    let size = cache_settings.shore_size;
-    let count = size.x * size.y;
-    let node = i - cache_settings.count;
-    if node > count || count == 0u { return; }
-    var result: CacheSample;
-    if node == count {
-        result.unresolved_throw = size;
-    } else {
-        let uv = vec2<f32>(vec2(node % size.x, node / size.x)) / vec2<f32>(size - 1u);
-        let span = vec2<f32>(map.size_count_sea.xy - 1u) * map.origin_spacing_margin.z;
-        let point = map.origin_spacing_margin.xy + uv * span;
-        let distance = abs(point - cache_settings.anchor);
-        // Four cells to reach the crest, seven along it, one for bilinear interpolation.
-        let halo = 12.0 * span / vec2<f32>(size - 1u);
-        let foam = (cache_settings.shore_features.x & 1u) != 0u &&
-            max(distance.x, distance.y) > max(0.0, 80.0 - max(halo.x, halo.y));
-        let show_index = (cache_settings.shore_features.x & 2u) != 0u;
-        // The overlay samples rest positions, the distant film samples
-        // displaced points. Keep both supports when both are requested.
-        let margin=select(0.0,cache_settings.vertical_bounds.w,show_index);
-        if (foam || show_index) && visible_shore_face(point, halo+vec2(margin)) {
-            let answer = map_sample(point);
-            if answer.body != NO_BODY && answer.has_bed {
-                cache_observe(CACHE_LATTICE_NODE, 1u);
-                let sample = cache_sample(point, answer.body, false, CACHE_LATTICE).now;
-                let strength = breaking_strength(sample);
-                if foam && strength > 0.0 {
-                    let displaced_bed = map_cell(point + sample.displacement.xz);
-                    if displaced_bed.inside && answer.row.water.x + sample.displacement.y > displaced_bed.bed {
-                        result.current = strength * vec4(cos(sample.phase), sin(sample.phase), 1.0, 0.0);
-                        // This is a shore-lattice sample. The mesh's history lanes
-                        // carry the strength-weighted phase gradient in radians per metre.
-                        result.previous = vec4(strength * sample.phase_step * sample.direction, 0.0, 0.0);
-                    }
-                }
-                if show_index {
-                    result.current.w = sample.index;
-                }
-            }
-        }
-    }
-    cache[i] = result;
+// What one node of the cache is made of: no sample, one, or two that mix.
+struct CacheNode {
+    points: array<vec2<f32>, 2>,
+    taps: u32,
+    blend: f32,
+    body: u32,
+    spacing: f32,
+    footprint: u32,
+    // The water's level at a node of the shore lattice.
+    level: f32,
 }
 
-@compute @workgroup_size(64)
-fn fill_surf_cache(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    if i >= cache_settings.count {
-        cache_shore_face(i);
-        return;
+fn shore_node(node: u32) -> CacheNode {
+    var result: CacheNode;
+    let size = cache_settings.shore_size;
+    let uv = vec2<f32>(vec2(node % size.x, node / size.x)) / vec2<f32>(size - 1u);
+    let span = vec2<f32>(map.size_count_sea.xy - 1u) * map.origin_spacing_margin.z;
+    let point = map.origin_spacing_margin.xy + uv * span;
+    let distance = abs(point - cache_settings.anchor);
+    // Four cells to reach the crest, seven along it, one for bilinear interpolation.
+    let halo = 12.0 * span / vec2<f32>(size - 1u);
+    let foam = shore_foam(distance, halo);
+    let show_index = (cache_settings.shore_features.x & 2u) != 0u;
+    // The overlay samples rest positions, the distant film samples
+    // displaced points. Keep both supports when both are requested.
+    let margin=select(0.0,cache_settings.vertical_bounds.w,show_index);
+    if (foam || show_index) && visible_shore_face(point, halo+vec2(margin)) {
+        let answer = map_sample(point);
+        if answer.body != NO_BODY && answer.has_bed {
+            cache_observe(CACHE_LATTICE_NODE, 1u);
+            result = CacheNode(array(point, point), 1u, 0.0, answer.body, 0.0, CACHE_LATTICE, answer.row.water.x);
+        }
     }
-    let vertex = mesh[i];
+    return result;
+}
+
+fn shore_foam(distance: vec2<f32>, halo: vec2<f32>) -> bool {
+    return (cache_settings.shore_features.x & 1u) != 0u &&
+        max(distance.x, distance.y) > max(0.0, 80.0 - max(halo.x, halo.y));
+}
+
+fn shore_face(node: CacheNode, sample: SurfPoint) -> CacheSample {
+    var result: CacheSample;
+    let point = node.points[0];
+    let span = vec2<f32>(map.size_count_sea.xy - 1u) * map.origin_spacing_margin.z;
+    let halo = 12.0 * span / vec2<f32>(cache_settings.shore_size - 1u);
+    let strength = breaking_strength(sample);
+    if shore_foam(abs(point - cache_settings.anchor), halo) && strength > 0.0 {
+        let displaced_bed = map_cell(point + sample.displacement.xz);
+        if displaced_bed.inside && node.level + sample.displacement.y > displaced_bed.bed {
+            result.current = strength * vec4(cos(sample.phase), sin(sample.phase), 1.0, 0.0);
+            // This is a shore-lattice sample. The mesh's history lanes
+            // carry the strength-weighted phase gradient in radians per metre.
+            result.previous = vec4(strength * sample.phase_step * sample.direction, 0.0, 0.0);
+        }
+    }
+    if (cache_settings.shore_features.x & 2u) != 0u {
+        result.current.w = sample.index;
+    }
+    return result;
+}
+
+fn mesh_node(vertex: vec4<f32>) -> CacheNode {
+    var result: CacheNode;
     let sea = vertex.w == 0.0;
     let body = select(u32(vertex.w) - 1u, map.size_count_sea.w, sea);
     let anchor = select(vec2(0.0), floor(cache_settings.anchor), sea);
     let point = anchor + vertex.xy;
-    var result: CacheSample;
     let local = vertex.xy / vertex.z;
-    let spacing = select(0.0, vertex.z, sea);
     let reduced=cache_settings.shore_features.y!=0u;
     let plunging = !SURF_RUNUP_ENABLED && surf.jet.x>0.;
     let inner = sea_inner_radius(vertex.z,reduced,plunging);
@@ -256,10 +286,7 @@ fn fill_surf_cache(@builtin(global_invocation_id) id: vec3<u32>) {
         hole_radius = max(shifted.x, shifted.y);
         if vertex.z < 0.25 {radius = hole_radius;}
     }
-    if sea && (hole_radius < inner - 1.0 || radius > outer) {
-        cache[i] = result;
-        return;
-    }
+    if sea && (hole_radius < inner - 1.0 || radius > outer) { return result; }
     // A drawn vertex is within one grid step of this normal tap. Every
     // vertex of its triangles is within one more. Test their enclosing box
     // with the sheet's complete displacement bound before touching the bed.
@@ -267,43 +294,65 @@ fn fill_surf_cache(@builtin(global_invocation_id) id: vec3<u32>) {
     // perimeter vertices two grid steps away, plus one tap for normals.
     let steps=select(2.0,3.0,sea && reduced && vertex.z>=8.0);
     let halo = steps * vertex.z + cache_settings.vertical_bounds.w;
-    if visible_shore_face(point, vec2(halo)) && map_cell(point).inside {
-        cache_observe(CACHE_MESH_NODE, 1u);
-        var pair: CachePair;
-        var face: f32;
-        var throw_now: vec2<f32>;
-        var throw_before: vec2<f32>;
-        if sea && radius >= outer {
-            let coarse = local * 0.5;
-            let coarse_spacing = 2.0 * vertex.z;
-            let a = anchor + floor(coarse) * coarse_spacing;
-            let fraction = fract(coarse);
-            let blend = max(fraction.x, fraction.y);
-            pair = cache_sample(a, body, true, CACHE_RING_EDGE);
-            face = rendered_breaking_face(pair.now);
-            throw_now = unresolved_throw(pair.now, coarse_spacing);
-            throw_before = unresolved_throw(pair.before, coarse_spacing);
-            if blend != 0.0 {
-                let b = anchor + ceil(coarse) * coarse_spacing;
-                let after = cache_sample(b, body, true, CACHE_RING_EDGE);
-                pair.now.displacement = mix(pair.now.displacement, after.now.displacement, blend);
-                pair.now.variance = mix(pair.now.variance, after.now.variance, blend);
-                face = mix(face, rendered_breaking_face(after.now), blend);
-                pair.roof = mix(pair.roof, after.roof, blend);
-                pair.horizon = mix(pair.horizon,after.horizon,blend);
-                pair.drift = mix(pair.drift,after.drift,blend);
-                throw_now = mix(throw_now, unresolved_throw(after.now, coarse_spacing), blend);
-                pair.now.short_weight = mix(pair.now.short_weight, after.now.short_weight, blend);
-                pair.before.displacement = mix(pair.before.displacement, after.before.displacement, blend);
-                pair.before.short_weight = mix(pair.before.short_weight, after.before.short_weight, blend);
-                throw_before = mix(throw_before, unresolved_throw(after.before, coarse_spacing), blend);
-            }
+    if !visible_shore_face(point, vec2(halo)) || !map_cell(point).inside { return result; }
+    cache_observe(CACHE_MESH_NODE, 1u);
+    result = CacheNode(array(point, point), 1u, 0.0, body, select(0.0, vertex.z, sea), CACHE_REST, 0.0);
+    if sea && radius >= outer {
+        let coarse = local * 0.5;
+        let fraction = fract(coarse);
+        result.spacing = 2.0 * vertex.z;
+        result.points = array(anchor + floor(coarse) * result.spacing, anchor + ceil(coarse) * result.spacing);
+        result.blend = max(fraction.x, fraction.y);
+        result.taps = select(1u, 2u, result.blend != 0.0);
+        result.footprint = CACHE_RING_EDGE;
+    }
+    return result;
+}
+
+@compute @workgroup_size(64)
+fn fill_surf_cache(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    var node: CacheNode;
+    var result: CacheSample;
+    let shore = i >= cache_settings.count;
+    if shore {
+        let size = cache_settings.shore_size;
+        let count = size.x * size.y;
+        let at = i - cache_settings.count;
+        if at > count || count == 0u { return; }
+        if at == count {
+            result.unresolved_throw = size;
         } else {
-            pair = cache_sample(point, body, true, CACHE_REST);
-            face = rendered_breaking_face(pair.now);
-            throw_now = unresolved_throw(pair.now, spacing);
-            throw_before = unresolved_throw(pair.before, spacing);
+            node = shore_node(at);
         }
+    } else {
+        node = mesh_node(mesh[i]);
+    }
+    var pair: CachePair;
+    var face: f32;
+    var throw_now: vec2<f32>;
+    var throw_before: vec2<f32>;
+    for (var tap = 0u; tap < node.taps; tap++) {
+        let sample = cache_sample(node.points[tap], node.body, !shore, node.footprint);
+        if shore {
+            result = shore_face(node, sample.now);
+            break;
+        }
+        // The first tap is taken whole.
+        let blend = select(1.0, node.blend, tap == 1u);
+        pair.now.displacement = mix(pair.now.displacement, sample.now.displacement, blend);
+        pair.now.variance = mix(pair.now.variance, sample.now.variance, blend);
+        face = mix(face, rendered_breaking_face(sample.now), blend);
+        pair.roof = mix(pair.roof, sample.roof, blend);
+        pair.horizon = mix(pair.horizon,sample.horizon,blend);
+        pair.drift = mix(pair.drift,sample.drift,blend);
+        throw_now = mix(throw_now, unresolved_throw(sample.now, node.spacing), blend);
+        pair.now.short_weight = mix(pair.now.short_weight, sample.now.short_weight, blend);
+        pair.before.displacement = mix(pair.before.displacement, sample.before.displacement, blend);
+        pair.before.short_weight = mix(pair.before.short_weight, sample.before.short_weight, blend);
+        throw_before = mix(throw_before, unresolved_throw(sample.before, node.spacing), blend);
+    }
+    if !shore && node.taps != 0u {
         // Preserve the ordinary field bit-for-bit. The transect uses a
         // byte each for the two [0,1] gains and horizons, keeping 48 B.
         let weights = vec2(pair.now.short_weight, pair.before.short_weight);
