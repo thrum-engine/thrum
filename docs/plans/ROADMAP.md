@@ -38,7 +38,8 @@ against it in one table, and the website shows the same.*
 - **A 3D game has full dynamic weather, weather-driven lighting, lakes and rivers.** Two calls pour lakes and rivers that cut their own beds in the scene's hills, and `scene.weather(..)` drives smooth transitions across clear skies, overcast decks, wind/dust/sandstorms, volumetric ground fog with grain-free half-resolution sun shafts and shelter-occluded lamp cones, slanted rain with shelter cutoffs, puddles, ripples and sloped runoff rivulets, daytime and pitch-dark nocturnal thunderstorms with branching fractal lightning bolts, hardware ray-traced soft-penumbra lightning shafts through windows, transient flash dark-adaptation hold and balanced night lamp cones, golden-hour sunbreaks with depth-integrated sunshower mist and backlit rain streaks, snowfall with pillowed snowpack, wind-aligned drifts, spindrift, local cloud-gated snow wrap/sparkles and snow-albedo bounce lifting indoor ceilings, indoor moving-cloud GI/exposure convergence, and below-zero water freezing/thawing with shore-first 3-layer parallax lake ice and frozen puddles ([weather, lakes and rivers](../../book/outdoors.md)). `Look::weather(WeatherDetail)` and `Look` quality presets scale cleanly with matched exposure and tone across device tiers (84–161 FPS p50 / 102–207 FPS min on `Performance`, 66–130 FPS p50 on `Balanced`, 39–74 FPS p50 on `Standard High` at 1280×720 on Mac Metal; `examples/storm` at 62 FPS p50), proved by `examples/weather-battery` (Modes `0–13` including a windowed observatory cabin audited against real-world photographs) and `examples/storm` with zero immersion-breaking visual defects (Chrome films and rising lake levels remain open).
 - **The [water battery](../CAPTURE.md#visual-battery) follows 40 journeys on Metal and in Chrome.** A boat pitches as it
   crosses another boat's wake. A solid opens a cavity, throws a return jet and leaves bubbles rising below. A spill takes
-  time to reach the next basin. A breaking crest traps air and throws spray where it lands.
+  time to reach the next basin. A breaking crest traps air and throws spray where it lands. Close a waterfall at
+  the brink and the last water still strikes the ledge and drives the pool below.
 - **Somebody new can make a 3D game in an hour or two.** Two agents that had never seen Thrum, with only the installed tool
   and its book, each went from an empty folder to a finished game on a Mac that other builds kept busy. The first made a
   marble course in 36 minutes, with rigid bodies, sound, checkpoints and a saved best time. The second made a
@@ -154,8 +155,9 @@ left. To take one up:
     move on one page on the Mac and in Chrome, a wrong shader keeps the last good one and names the maker's line, and a game that
     uses none of it pays nothing.
 
-**Water** (`water`, landed on `main`). In the last full run at 1920 × 1080 on High, 18 of 40 journeys met 30 frames/s.
-At the ledge the GPU took 70.94 ms at the 95th percentile. That run preceded the latest breaker and horizon fixes.
+**Water** (`water`). In the last full run at 1920 × 1080 on High, 20 of 40 journeys met 30 frames/s at both the
+95th percentile and the slowest second. At the ledge those took 93.74 and 89.11 ms on a busy M3 Max, before the
+change to travel time over the lip.
 [Known faults](FAULTS.md#water) include the join between a river and a fall, missing reflections in puddles and the
 first seconds of foam below a fall. [Time all 40 again](../CAPTURE.md#visual-battery) before raising the target.
 

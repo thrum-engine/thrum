@@ -337,11 +337,13 @@ impl Sheet {
         let key = (map.query_revision(), spacing);
         self.next_levels.clear();
         self.next_levels.extend(falls.levels(map));
-        if self.key != Some(key)
-            || self.levels != self.next_levels
+        let changed = self.key != Some(key) || self.levels != self.next_levels;
+        if self.key.is_none()
             || self.transit.unsubmitted()
             || (restart && self.transit.moving())
+            || (changed && (restart || self.transit.due(now)))
         {
+            self.key = Some(key);
             std::mem::swap(&mut self.levels, &mut self.next_levels);
             let paths = rebuilt.insert(Vec::new());
             let survey = survey.insert(transit::Survey::default());
@@ -362,13 +364,9 @@ impl Sheet {
                 .expect("bounded fall buffer");
             self.transit.record(now, restart, survey, capacity);
             (self.strikes, self.stone) = film::partition(&mut self.transit.film);
-            // Short hops between rock contacts fill a much smaller volume.
-            // At PARCELS releases per second the first quarter of
-            // the slots can cover any flight under a quarter second.
-            let hop = |v: &Vertex| v.discharge[1] < 0.175;
-            self.transit.flights.sort_by_key(|v| !hop(v));
-            self.hops =
-                u32::try_from(self.transit.flights.partition_point(hop)).expect("bounded flights");
+            self.transit.flights.sort_by_key(|v| !transit::short(v));
+            self.hops = u32::try_from(self.transit.flights.partition_point(transit::short))
+                .expect("bounded flights");
             if !self.transit.vertices.is_empty()
                 || !self.transit.flights.is_empty()
                 || !self.transit.film.is_empty()
@@ -393,7 +391,6 @@ impl Sheet {
                     );
                 }
             }
-            self.key = Some(key);
         }
         queue.write_buffer(
             &self.clock,

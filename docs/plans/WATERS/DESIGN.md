@@ -64,7 +64,8 @@ its own tick stage (`encode_tick` in `lib.rs`), so it runs whether or not a view
   or a displacement curve for an upright hull. The game applies the load and returns the reaction to the water.
 - `Map` owns levels, currents and which water is connected.
 - `Water` owns the interaction waves and foam, each as two committed endpoints on the GPU.
-- Ambient waves, flow bands and falls are worked out from the time and the map. They keep no simulation state.
+- Ambient waves and flow bands are worked out from the time and the map. A changing fall also keeps the paths
+  of water that has already left the lip.
 
 ## The decisions that bind
 
@@ -522,8 +523,8 @@ steps adds nothing to the pool. This approximation does not store a
 pool on the shelf or erode the rock. Use `FallContacts::wet_points` with the same map to wet the rock, then let the game's
 surface film dry on fixed ticks.
 
-The mesh changes when the gauge, receiving level or path spacing changes. A sheet has 12 cells across a segment and at most
-35 along it. A hit anywhere on a continuous lip makes the whole lip use the 32 swept stations below the brink. Each shared
+A change in gauge, receiving level or path spacing gives a new route. The steady mesh has 12 cells across a segment and
+at most 35 along it. A hit anywhere on a continuous lip makes the whole lip use the 32 swept stations below the brink. Each shared
 edge then has identical vertices as the sheet folds. The departure waves give both the displacement and its derivatives
 along the lip and down the flow. Two sweeps across each free vertex limit the folds near rock. Separate paths open a gap.
 
@@ -540,13 +541,26 @@ The same flights shed parcels, sized by the discharge per release. The release c
 Longer flights transfer volume to alternate releases before doubling the interval. Five local planes limit the fan and
 spray near rock. A wet footprint fades as its supporting face turns away from the viewer.
 
-When the river changes stage, the display keeps the departing water on the route it took over the rocks. Each route
-has an interval of release times. At a point reached after time `t`, the water comes from the interval containing
-`now - t`. Adjacent releases overlap over 80 ms in flight. Wet rock and pool spray use wider ramps. These widths
-approximate spreading. The initial curtain, pool forcing and wetness queries still use the current survey.
-The display samples changing runoff at up to 15 Hz and keeps up to 32 releases. Their combined records must fit
-the remaining prepared sheet space. At either bound the oldest retained flow supplies the far end of a long path.
-A cut starts at steady flow. Only a submitted frame that advances history changes the stored releases.
+When the river changes stage, each route has an interval of release times. At a point reached after time `t`,
+the water comes from the interval containing `now - t`. The first observation represents a river already running.
+A new stream grows from its lip. After the lip dries, the tail keeps travelling. At each column the curtain meets
+its neighbour at the age of the change, except where a rock splits their paths. A short pulse keeps its middle even
+when both its edges fall between two stations. The shader follows each spray drop back to a live strike.
+
+A gauge measures a whole section. To estimate how a change crosses the uneven roll at the lip, use the spatial
+pressure pattern to hold each column for up to one short period (0.20 s). Keep the same delay for both edges
+of a pulse, for the downstream droplets and for the arrival at the pool. This approximation preserves the
+duration at each column. The response of a wide footprint combines three points across its width.
+
+The display uses the interpolated map. The waves and foam use the committed map on fixed ticks. A contact turns on
+smoothly over 60 ms from arrival. Its integral over each foam step gives the same amount at different cadences.
+The response in flight lasts 80 ms, and the film on rock drains over 214 ms. These widths approximate spreading.
+`FallContacts::wet_points` still reports the steady route at the supplied gauge.
+
+Both histories sample changing paths at up to 15 Hz and retain up to 32 releases. If the records or the triangles
+would overflow their prepared space, combine the closest measurements first, preserving changes between wet and dry
+where possible. A new timeline starts at steady flow. A camera cut leaves the journey intact. Only a submitted frame
+that advances history changes the stored releases.
 
 The contact step count bounds the footprints. The last swept hit also fixes where a returning splash can start.
 A trapped column contributes no spray to the pool. At a split, each side gets its share of the strip, with both dense

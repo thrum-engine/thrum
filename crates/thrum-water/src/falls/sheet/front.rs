@@ -2,7 +2,8 @@
 //! flight at each column. Keep one row per station until the last water
 //! from that survey lands. Expand only the strip still in the air.
 use super::{COLUMNS, Vertex, section_vertex, stitch, transit::Survey};
-use crate::falls::release::Ages;
+use crate::falls::{plunge::residence, release::Ages};
+type Delays = [f32; COLUMNS + 1];
 
 pub(super) type Row = [Vertex; COLUMNS + 1];
 
@@ -66,8 +67,9 @@ impl Curtain {
             .find(|peer| peer.id == self.id && peer.group == self.group)
     }
 
-    fn edge(&self, age: f32, same: Option<&Self>, newer: bool) -> Row {
+    fn edge(&self, age: f32, delay: &Delays, same: Option<&Self>, newer: bool) -> Row {
         std::array::from_fn(|i| {
+            let age = age - delay[i];
             let v = self.cut(i, age);
             let Some(peer) = same else { return v };
             let w = peer.cut(i, age);
@@ -91,6 +93,13 @@ impl Curtain {
         index: usize,
     ) {
         let ages = history[index].0;
+        // Spray can remain aloft long after the last of the curtain lands.
+        if self.rows.last().is_some_and(|foot| {
+            foot.iter()
+                .all(|v| f64::from(v.world_time[3]) + crate::falls::plunge::ROLL < ages.youngest)
+        }) {
+            return;
+        }
         // A continuous change in head still has just one leading
         // and one trailing edge, across all of its measurements.
         let mut wet = ages;
@@ -135,8 +144,20 @@ impl Curtain {
         let last = ages.oldest as f32;
         let older = self.neighbour(older);
         let newer = self.neighbour(newer);
-        let head = last.is_finite().then(|| self.edge(last, older, false));
-        let tail = first.is_finite().then(|| self.edge(first, newer, true));
+        if !last.is_finite() && !first.is_finite() {
+            for pair in self.rows.windows(2) {
+                stitch(output, &pair[0], &pair[1]);
+            }
+            return;
+        }
+        let delay: Delays =
+            std::array::from_fn(|i| residence(f64::from(self.rows[0][i].velocity_along[3])) as f32);
+        let head = last
+            .is_finite()
+            .then(|| self.edge(last, &delay, older, false));
+        let tail = first
+            .is_finite()
+            .then(|| self.edge(first, &delay, newer, true));
         let duration = wet.oldest - wet.youngest;
         let make_rim = |age: f64| {
             age.is_finite()
@@ -147,7 +168,7 @@ impl Curtain {
         let middle = f64::midpoint(wet.youngest, wet.oldest) as f32;
         let clipped = |row: &Row| -> Row {
             std::array::from_fn(|i| {
-                let t = row[i].world_time[3];
+                let t = row[i].world_time[3] + delay[i];
                 let mut v = if t <= first {
                     tail.as_ref().expect("finite tail")[i]
                 } else if t >= last {
@@ -157,7 +178,7 @@ impl Curtain {
                 };
                 // A free edge loses its depth to separating strands.
                 // Keep the full sheet where an earlier release meets it.
-                let age = v.world_time[3];
+                let age = v.world_time[3] + delay[i];
                 let fade = |rim: &Rim| rim.fringe(i, age);
                 let rim = leading
                     .as_ref()
@@ -170,15 +191,19 @@ impl Curtain {
         };
         let mut previous = None;
         for pair in self.rows.windows(2) {
-            if pair[1].iter().all(|v| v.world_time[3] <= first) {
+            if pair[1]
+                .iter()
+                .zip(delay)
+                .all(|(v, d)| v.world_time[3] + d <= first)
+            {
                 continue;
             }
-            if pair[0].iter().all(|v| v.world_time[3] >= last) {
+            if pair[0]
+                .iter()
+                .zip(delay)
+                .all(|(v, d)| v.world_time[3] + d >= last)
+            {
                 break;
-            }
-            if head.is_none() && tail.is_none() {
-                stitch(output, &pair[0], &pair[1]);
-                continue;
             }
             let top = previous.get_or_insert_with(|| clipped(&pair[0]));
             let bottom = clipped(&pair[1]);
@@ -188,11 +213,13 @@ impl Curtain {
                 && middle < last
                 && (0..=COLUMNS).any(|i| {
                     let half = 0.28 * duration as f32;
+                    let middle = middle - delay[i];
                     top[i].world_time[3] < middle - half && bottom[i].world_time[3] > middle + half
                 })
             {
                 let mid = clipped(&std::array::from_fn(|i| {
                     let [a, b] = [pair[0][i], pair[1][i]];
+                    let middle = middle - delay[i];
                     if middle <= a.world_time[3] {
                         a
                     } else if middle >= b.world_time[3] {
@@ -292,11 +319,48 @@ mod tests {
     }
 
     #[test]
+    fn a_short_pulse_spreads_across_the_lip_without_changing_its_duration() {
+        let mut sheet = curtain(1.7);
+        for row in &mut sheet.rows {
+            for (i, v) in row.iter_mut().enumerate() {
+                v.velocity_along[3] = 0.21 * f32::from(u16::try_from(i).unwrap());
+            }
+        }
+        let mut vertices = Vec::new();
+        let ages = Ages {
+            youngest: 0.412,
+            oldest: 0.532,
+        };
+        sheet.write(&mut vertices, ages, (1., ages), &[], &[]);
+        let mut earliest = f32::INFINITY;
+        let mut latest = f32::NEG_INFINITY;
+        for i in 0..=u16::try_from(COLUMNS).unwrap() {
+            let lane: Vec<_> = vertices
+                .iter()
+                .filter(|v| (v.world_time[0] - f32::from(i)).abs() < 1e-5)
+                .copied()
+                .collect();
+            let (last, first) = extent(&lane);
+            assert!(
+                (first - last - 0.12).abs() < 1e-5,
+                "lane {i} {last}..{first}"
+            );
+            assert!(lane.iter().any(|v| v.discharge[3] > 0.06));
+            let offset = residence(f64::from(lane[0].velocity_along[3]));
+            assert!((f64::from(first) + offset - ages.oldest).abs() < 1e-5);
+            earliest = earliest.min(first);
+            latest = latest.max(first);
+        }
+        assert!(latest - earliest > 0.08 && latest <= 0.5321);
+    }
+
+    #[test]
     fn two_launch_speeds_meet_at_one_moving_fold() {
         let mut vertices = Vec::new();
-        let wet = |speed| Survey {
-            curtains: vec![curtain(speed)],
-            ..Survey::default()
+        let wet = |speed| {
+            let mut survey = Survey::default();
+            survey.curtains.push(curtain(speed));
+            survey
         };
         let old = wet(1.3);
         let new = wet(1.9);

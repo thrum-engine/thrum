@@ -54,12 +54,23 @@ fn release_growth(code: f32, flux: f32, speed: f32) -> f32 {
     }
     let flux = vec4f(flow.xy, abs(flow.z), flow.w);
     if ix >= 6u * PARCELS { return fan_vertex(ix - 6u * PARCELS, source, initial, flux, support, end, flow.z < 0.0); }
-    let slot = f32(ix / 6u);
+    var slot = f32(ix / 6u);
     // Emit on the same timeline on both sides of the short-hop
     // threshold. The travel time clips the living parcels. It must
     // not retime every past release when the water level changes.
     let period = exp2(ceil(log2(max(1.0, flux.y))));
     let interval = period / f32(PARCELS);
+    if support.w >= 4096.0 {
+        // Skip slots strictly younger than the first possible birth.
+        // Keep the original label, volume transfer and stochastic phase.
+        let first = release_span(support.w,flux.y).x - FALL_BLEND;
+        slot += floor(max(0.0,first) / interval);
+        if slot >= f32(PARCELS) {
+            var gone: SheetVertex;
+            gone.clip = vec4f(0.0, 0.0, -1.0, 1.0);
+            return gone;
+        }
+    }
     let clock = (fall_frame.clock.x - source.w) / interval;
     let label = floor(clock) - slot;
     // Longer falls share the same even launches. Transfer the volume

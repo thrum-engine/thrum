@@ -13,6 +13,7 @@ struct Impact {
     id: u64,
     place: [f64; 2],
     delay: f64,
+    arrival: f64,
     along: f64,
     radius: f64,
     rms: f64,
@@ -22,13 +23,25 @@ struct Impact {
 struct Arrivals {
     impacts: Vec<Impact>,
     coarse: Vec<Impact>,
-    births: Vec<(f64, Source)>,
+    births: Vec<([f64; PARTS], Source)>,
 }
 
 // The receiving cell filters a short pressure pulse. Its response is
 // causal and integrates to the full input even for a shorter release.
 const RESPONSE: f64 = 0.06;
 const PARTS: usize = 3;
+
+// A gauge sets the mean flow through a section. The current fills the
+// standing roll at the brink unevenly. Estimate the local residence
+// time from the spatial pressure modes, from zero to one short period.
+// Keep the offset fixed for each lane. Both ends of a pulse pass
+// through the same delay, so the volume and steady flux are unchanged.
+pub(super) const ROLL: f64 = thrum_sea_model::LOOP_SECONDS / 5113.;
+
+pub(super) fn residence(along: f64) -> f64 {
+    let energy = packet(along, 0.).powi(2);
+    ROLL * energy / (packet_rms().powi(2) + energy)
+}
 
 impl Arrivals {
     #[expect(
@@ -53,13 +66,16 @@ impl Arrivals {
         };
         let fraction = 1. / pieces as f64;
         let axis = along.as_vec2();
-        let emit = |p: thrum_water_model::Plunge, part: f64| {
+        let lag = |part| residence(a.lerp(b, part).dot(along));
+        let emit = |p: thrum_water_model::Plunge, start: f64, part: f64| {
             let birth = segment.births(profile, &p);
             // Power and receiving width take the same fraction of
             // the lip. The rate per unit area is unchanged.
             let gain = 1.0 / (birth.width * birth.length).max(1e-9);
             (
-                p.time,
+                std::array::from_fn(|i| {
+                    p.time + lag(start + (i as f64 + 0.5) * part / PARTS as f64)
+                }),
                 Source {
                     place_axis: [birth.place[0] as f32, birth.place[1] as f32, axis.x, axis.y],
                     footprint_rate: [
@@ -75,6 +91,7 @@ impl Arrivals {
             id: segment.id,
             place: p.place,
             delay: p.time,
+            arrival: p.time + lag(part),
             along: a.lerp(b, part).dot(along),
             // Matching rho*q*v per metre to hydrostatic force sets
             // the cross-stream length scale sqrt(q*v/g).
@@ -86,7 +103,7 @@ impl Arrivals {
         let push = waves && profile.wave_share > 0.;
         let bent = source.bends.is_some();
         if !bent {
-            self.births.push(emit(plunge, 1.));
+            self.births.push(emit(plunge, 0., 1.));
         }
         if push {
             self.coarse.push(impact(plunge, 0.5, 1.));
@@ -95,7 +112,7 @@ impl Arrivals {
             for i in 0..pieces {
                 if let Some(p) = source.arrival(i, pieces) {
                     if bent {
-                        self.births.push(emit(p, fraction));
+                        self.births.push(emit(p, i as f64 * fraction, fraction));
                     }
                     if push {
                         self.impacts
@@ -110,8 +127,8 @@ impl Arrivals {
         let last = self
             .births
             .iter()
-            .map(|(delay, _)| *delay)
-            .chain(self.impacts.iter().map(|i| i.delay))
+            .flat_map(|(delay, _)| *delay)
+            .chain(self.impacts.iter().chain(&self.coarse).map(|i| i.arrival))
             .fold(0., f64::max);
         // Keep enough history for every interaction tick still to run
         // on this submission, including the first after a hitch.
@@ -154,7 +171,11 @@ impl Plunges {
         let key = (map.query_revision(), time.tick_duration);
         let now = time.tick as f64 * time.tick_duration.as_secs_f64();
         let mut change = None;
-        if reset || self.key != Some(key) || self.history.unsubmitted() {
+        if reset
+            || self.key.is_none()
+            || self.history.unsubmitted()
+            || (self.key != Some(key) && self.history.due(now))
+        {
             self.key = Some(key);
             self.profile = PlungeProfile {
                 tick: time.tick_duration.as_secs_f64(),
@@ -189,7 +210,11 @@ impl Plunges {
         self.births.clear();
         for (ages, paths) in self.history.samples(now) {
             for &(delay, mut row) in &paths.births {
-                let fraction = ages.mean(delay, RESPONSE, step) as f32;
+                let fraction = (delay
+                    .into_iter()
+                    .map(|t| ages.mean(t, RESPONSE, step))
+                    .sum::<f64>()
+                    / 3.) as f32;
                 if fraction > 0. {
                     row.footprint_rate[2] *= fraction;
                     row.footprint_rate[3] *= fraction;
@@ -217,7 +242,7 @@ impl Plunges {
                     &paths.impacts
                 };
                 rows.iter().filter_map(move |impact| {
-                    let fraction = ages.share(impact.delay, RESPONSE);
+                    let fraction = ages.share(impact.arrival, RESPONSE);
                     (fraction > 0.).then_some((impact, fraction))
                 })
             })
@@ -329,6 +354,7 @@ mod tests {
                 id: u64::from(id),
                 place: [x, 0.],
                 delay,
+                arrival: delay,
                 along: f64::from(id),
                 radius: 0.5,
                 rms: 2.,
@@ -336,7 +362,7 @@ mod tests {
             paths.impacts.push(hit());
             paths.coarse.push(hit());
             paths.births.push((
-                delay,
+                [delay; PARTS],
                 Source {
                     place_axis: [f32::from(id), 0., 1., 0.],
                     footprint_rate: [2., 3., 1., 4.],

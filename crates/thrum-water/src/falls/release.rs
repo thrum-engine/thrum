@@ -101,6 +101,14 @@ impl<T> Releases<T> {
         self.accepted.len() > 1
     }
 
+    // A survey is expensive. A change before the next release slot
+    // would be superseded without ever entering the stream.
+    pub(super) fn due(&self, now: f64) -> bool {
+        self.accepted
+            .back()
+            .is_none_or(|last| now + 1e-8 >= last.since + INTERVAL)
+    }
+
     pub(super) fn record(
         &mut self,
         now: f64,

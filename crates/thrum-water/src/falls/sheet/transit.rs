@@ -1,7 +1,10 @@
 //! Render each portion of a changing flow at the age it has reached.
 //! The resident mesh is reused with no history work at steady flow.
 use super::{Vertex, front::Curtain};
-use crate::falls::release::{Ages, Releases};
+use crate::falls::{
+    plunge::{ROLL, residence},
+    release::{Ages, Releases},
+};
 use crate::optics::BodyBounds;
 use glam::Vec3;
 
@@ -17,6 +20,7 @@ pub(super) struct Survey {
     pub curtains: Vec<Curtain>,
     pub flights: Vec<Vertex>,
     pub contacts: Vec<Vertex>,
+    delays: Vec<f64>,
 }
 
 fn spray(v: &Vertex) -> bool {
@@ -24,7 +28,13 @@ fn spray(v: &Vertex) -> bool {
 }
 
 impl Survey {
-    fn release(self) -> (Self, f64, usize) {
+    fn release(mut self) -> (Self, f64, usize) {
+        self.delays.extend(
+            self.flights
+                .iter()
+                .chain(&self.contacts)
+                .map(|v| residence(f64::from(v.velocity_along[3]))),
+        );
         let flight = self
             .flights
             .iter()
@@ -47,7 +57,12 @@ impl Survey {
                 .iter()
                 .map(|c| c.rows.len() * (super::COLUMNS + 1))
                 .sum::<usize>();
-        (self, f64::from(delay), stored)
+        let latest = if self.curtains.is_empty() {
+            self.delays.iter().copied().fold(0., f64::max)
+        } else {
+            ROLL
+        };
+        (self, f64::from(delay) + latest, stored)
     }
 }
 
@@ -71,6 +86,21 @@ fn clip(v: &mut Vertex, youngest: f32, oldest: f32) -> bool {
         v.across_fraction[3] = begin + RADIX * end;
     }
     true
+}
+
+// A partial release whose oldest and youngest living parcels span
+// less than 0.24 s also fits the short draw. The shader advances the
+// first slot, leaving at least two spare for phase and birth jitter.
+pub(super) fn short(v: &Vertex) -> bool {
+    let code = v.across_fraction[3];
+    let length = v.discharge[1];
+    if code < RADIX {
+        return length < 0.175;
+    }
+    let step = (length + 2. * BLEND) / (RADIX - 1.);
+    let start = ((code % RADIX) * step - 2. * BLEND).max(0.);
+    let end = ((code / RADIX).floor() * step).min(length);
+    end - start <= 0.24
 }
 
 #[expect(
@@ -108,6 +138,10 @@ impl Transit {
 
     pub(super) fn submitted(&mut self, advance: bool) {
         self.history.submitted(advance);
+    }
+
+    pub(super) fn due(&self, now: f64) -> bool {
+        self.history.due(now)
     }
 
     pub(super) fn moving(&self) -> bool {
@@ -169,8 +203,9 @@ impl Transit {
                     *high = high.max(p);
                 }
             }
-            for mut v in paths.flights.iter().copied() {
-                let start = v.world_time[3];
+            let (flight, contact) = paths.delays.split_at(paths.flights.len());
+            for (mut v, &delay) in paths.flights.iter().copied().zip(flight) {
+                let start = v.world_time[3] + delay as f32;
                 if clip(
                     &mut v,
                     ages.youngest as f32 - start,
@@ -179,8 +214,12 @@ impl Transit {
                     self.flights.push(v);
                 }
             }
-            for mut v in paths.contacts.iter().copied() {
-                if cover(&mut v, ages) {
+            for (mut v, &delay) in paths.contacts.iter().copied().zip(contact) {
+                let active = Ages {
+                    youngest: ages.youngest - delay,
+                    oldest: ages.oldest - delay,
+                };
+                if cover(&mut v, active) {
                     self.film.push(v);
                 }
             }
@@ -235,6 +274,32 @@ mod tests {
             t * t * (3. - 2. * t)
         };
         ramp((code / RADIX).floor()) - ramp(code % RADIX)
+    }
+
+    #[test]
+    fn short_draw_contains_every_live_particle_slot_in_a_partial_release() {
+        for duration in [0.09_f32, 0.24, 0.55, 0.99, 1.24, 2.4] {
+            let interval = 2_f32.powf(duration.max(1.).log2().ceil()) / 256.;
+            for n in 0..260_u16 {
+                for length in [0.007, 0.06, 0.12, 0.158, 0.161, 0.78] {
+                    let mut v = launch(0., 0.);
+                    v.discharge[1] = duration;
+                    let begin = f32::from(n) * 0.011;
+                    if !clip(&mut v, begin, begin + length)
+                        || !short(&v)
+                        || v.across_fraction[3] < RADIX
+                    {
+                        continue;
+                    }
+                    let code = v.across_fraction[3];
+                    let step = (duration + 2. * BLEND) / (RADIX - 1.);
+                    let start = (((code % RADIX) * step - 2. * BLEND).max(0.) / interval).floor();
+                    let end = ((code / RADIX).floor() * step).min(duration);
+                    // The jitter is strictly less than 1 / 256 s.
+                    assert!((start + 64.) * interval - 1. / 256. >= end);
+                }
+            }
+        }
     }
 
     #[test]
