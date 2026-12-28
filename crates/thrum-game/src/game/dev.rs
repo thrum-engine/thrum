@@ -1715,7 +1715,7 @@ impl TestGame {
                 let program = &self.authority.program;
                 let replace = (self.dev_column(name)?.edit)(
                     &program.content,
-                    program.spatial_bindings(),
+                    self.authority.bindings(),
                     &self.runtime.read(),
                     handle,
                     field,
@@ -1892,13 +1892,8 @@ impl TestGame {
             ));
         };
         let column = self.dev_column(name)?;
-        (column.inspect)(
-            self.authority.program.spatial_bindings(),
-            world,
-            handle,
-            field,
-        )
-        .ok_or_else(|| Error::invalid(name, "entity does not have that component"))?
+        (column.inspect)(self.authority.bindings(), world, handle, field)
+            .ok_or_else(|| Error::invalid(name, "entity does not have that component"))?
     }
 
     fn dev_row(
@@ -1908,8 +1903,7 @@ impl TestGame {
         id: Entity,
         selected: &[(&str, Column)],
     ) -> Value {
-        let program = &self.authority.program;
-        let bindings = program.spatial_bindings();
+        let bindings = self.authority.bindings();
         let fields: BTreeMap<_, _> = selected
             .iter()
             .filter_map(|(name, column)| {
@@ -1960,7 +1954,7 @@ impl TestGame {
         }
         world
             .with(
-                program.spatial_bindings().read::<Origin>(),
+                self.authority.bindings().read::<Origin>(),
                 handle,
                 |stored| stored.0.prefab,
             )

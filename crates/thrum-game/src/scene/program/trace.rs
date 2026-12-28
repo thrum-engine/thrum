@@ -198,7 +198,14 @@ impl Observation {
 }
 
 impl RuleTrace {
-    pub(super) fn start(&mut self, step: &Step, slot: &Slot, world: &WorldRead<'_>, c: &Candidate) {
+    pub(super) fn start(
+        &mut self,
+        step: &Step,
+        slot: &Slot,
+        bindings: &Bindings,
+        world: &WorldRead<'_>,
+        c: &Candidate,
+    ) {
         self.current = None;
         let Some((scene, phase, rule)) = step.profile_rule() else {
             return;
@@ -220,7 +227,7 @@ impl RuleTrace {
         );
         let sig = &rule.invoke.signature;
         let mut item = Observation {
-            structural: slot.permit.is_some(),
+            structural: slot.writes_structure,
             columns: slot
                 .columns
                 .iter()
@@ -282,7 +289,7 @@ impl RuleTrace {
                 }
             }
         }
-        item.before = item.fields(world, c, &slot.bindings);
+        item.before = item.fields(world, c, bindings);
         self.current = Some(item);
     }
     pub(crate) fn read(&mut self, map: &'static str, seat: usize) {

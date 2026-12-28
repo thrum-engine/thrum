@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::{
     Away, Error, PhaseType, Prefab, Result, Spawn,
@@ -179,14 +179,13 @@ where
     F: ReadFunction<M, O>,
 {
     fn prepare(self) -> SpawnCallback {
-        SpawnCallback::new(self.compile(), None)
+        SpawnCallback::new(self.schedule(), None)
     }
 }
 
 impl PlayerSpawn<()> for Prefab {
     fn prepare(self) -> SpawnCallback {
-        use crate::__derive::RuleFunction;
-        SpawnCallback::new((move || self.at(0, 0)).compile(), Some(self.kept_key()))
+        SpawnCallback::new((move || self.at(0, 0)).schedule(), Some(self.kept_key()))
     }
 }
 
@@ -200,7 +199,7 @@ impl PlayerSpawn<()> for Prefab {
 pub struct SpawnCallback {
     pub(super) name: &'static str,
     pub(super) signature: Signature,
-    pub(super) invoke: Mutex<Invocation<()>>,
+    pub(super) invoke: Invocation<()>,
     pub(super) prefab: Option<u128>,
 }
 
@@ -211,7 +210,7 @@ impl SpawnCallback {
             signature,
             stream,
             identity,
-            mut invoke,
+            invoke,
         } = function;
         let mut structural = ParameterList(signature);
         structural.writer::<Changes>("character landing");
@@ -259,7 +258,7 @@ impl SpawnCallback {
         Self {
             name,
             signature,
-            invoke: Mutex::new(callback),
+            invoke: callback,
             prefab,
         }
     }
@@ -270,13 +269,13 @@ impl SpawnCallback {
         origin: RuleOrigin,
         module: Option<crate::RulesModule>,
     ) -> Result {
-        let callback = self.invoke.lock().expect("character spawn");
+        let callback = &self.invoke;
         callback.signature.validate_route(callback.name, "spawn")?;
         if let Some(module) = module
             && self.prefab.is_none()
         {
             callback.check_module(module, "scene.players().spawn")?;
         }
-        names.register(&callback, origin)
+        names.register(callback, origin)
     }
 }

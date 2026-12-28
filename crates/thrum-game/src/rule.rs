@@ -16,7 +16,7 @@ pub(crate) mod workers;
 use access::{Loans, Signature};
 use params::{Context, Param, ParameterList, ReadContext, ReadOnly};
 
-type Invoke<O> = dyn FnMut(&mut Context<'_, '_>, &ReadContextParts<'_>) -> Result<O> + Send;
+type Invoke<O> = dyn Fn(&mut Context<'_, '_>, &ReadContextParts<'_>) -> Result<O> + Send + Sync;
 
 /// A compiled callback prepared from a Rust rule.
 /// ```
@@ -144,7 +144,7 @@ impl<O> Invocation<O> {
     }
 
     pub(crate) fn call(
-        &mut self,
+        &self,
         context: &mut Context<'_, '_>,
         parts: &ReadContextParts<'_>,
     ) -> Result<O> {
@@ -228,30 +228,147 @@ pub trait ReadFunction<M, O>: ScheduledFunction<M, O> {}
     note = "A `control` function may also take the character's own components, such as `&mut Transform3d`, and its player's actions. Give `control` one function, not a tuple.",
     note = "Take Ui, Outbox or anything of the screen in a frame function registered with Scene::each_frame."
 )]
-pub trait ScheduledFunction<M, O>: RuleFunction<M, O> {}
+pub trait ScheduledFunction<M, O>: RuleFunction<M, O> + Send + Sync {
+    /// Bind an immutable callback to the parameter scratch of its caller.
+    /// ```
+    /// use thrum::__derive::ScheduledFunction;
+    /// let _rule = (|| 7_u32).schedule();
+    /// ```
+    fn schedule(self) -> Invocation<O>;
+}
 
 impl<F, O: 'static> RuleFunction<(), O> for F
 where
     F: FnMut() -> O + Send + 'static,
 {
-    fn compile(mut self) -> Invocation<O> {
+    fn compile(self) -> Invocation<O> {
+        let function = Mutex::new(self);
         Invocation {
             name: type_name::<F>(),
             identity: RuleIdentity::of::<F>(),
             stream: 0,
             signature: Signature::default(),
-            invoke: Box::new(move |_, _| crate::fault::caught(&mut self)),
+            invoke: Box::new(move |_, _| {
+                crate::fault::caught(&mut *function.lock().expect("immediate callback"))
+            }),
         }
     }
 }
 
-impl<F: Fn() -> O + Copy + Send + 'static, O: 'static> ScheduledFunction<(), O> for F {}
-impl<F: Fn() -> O + Copy + Send + 'static, O: 'static> ReadFunction<(), O> for F {}
+impl<F: Fn() -> O + Copy + Send + Sync + 'static, O: 'static> ScheduledFunction<(), O> for F {
+    fn schedule(self) -> Invocation<O> {
+        Invocation {
+            name: type_name::<F>(),
+            identity: RuleIdentity::of::<F>(),
+            stream: 0,
+            signature: Signature::default(),
+            invoke: Box::new(move |_, _| crate::fault::caught(self)),
+        }
+    }
+}
+impl<F: Fn() -> O + Copy + Send + Sync + 'static, O: 'static> ReadFunction<(), O> for F {}
 
 fn stream(name: &str) -> u64 {
     name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+// Only the immediate TestGame::run adapter accepts a mutable capture. Compiled
+// schedules store the function itself. Parameters have one scratch per world,
+// including parameters with non-Sync state.
+macro_rules! callback {
+    (immediate, $function:expr) => {
+        Mutex::new($function)
+    };
+    (scheduled, $function:expr) => {
+        $function
+    };
+}
+
+macro_rules! invoke {
+    (immediate, $function:ident, $($arg:ident),*) => { ($function.lock().expect("immediate callback"))($($arg),*) };
+    (scheduled, $function:ident, $($arg:ident),*) => { $function($($arg),*) };
+}
+
+macro_rules! compile_rule {
+    ($mode:ident, $f:ident, $function:expr, $($parameter:ident $value:ident $index:tt),*) => {{
+        let mut list = ParameterList::default();
+        $($parameter::describe(&format!("parameter {} ({})", $index + 1, type_name::<$parameter>()), &mut list);)*
+        let name = type_name::<$f>();
+        let stream = list.0.random_parameter().map_or(0, |_| stream(name));
+        let loan_types = list.0.loan_types();
+        let writes_paths = list.0.writes_transforms();
+        let family = list.0.reads_family();
+        let callback = callback!($mode, $function);
+        Invocation {
+            name,
+            identity: RuleIdentity::of::<$f>(),
+            stream,
+            signature: list.0,
+            invoke: Box::new(move |context, parts| {
+                let mut arguments = std::mem::take(&mut context.candidate.execution.arguments);
+                let (loans, state) = arguments.get::<($f, $($parameter,)*), ($($parameter::State,)*)>(family);
+                let result = (|| {
+                    let read = ReadContext {
+                        world: None,
+                        loans: None,
+                        #[cfg(feature = "multiplayer")]
+                        controller: context.controller.as_deref(),
+                        #[cfg(feature = "multiplayer")]
+                        controller_resources: context.controller_resources,
+                        columns: context.columns,
+                        bindings: context.bindings,
+                        candidate: context.candidate,
+                        entities: parts.entities,
+                        executor: parts.executor,
+                        tick: parts.tick,
+                        name,
+                        seed: parts.seed,
+                        stream: parts.stream,
+                        run: parts.run,
+                        stage: parts.stage,
+                        names: parts.names,
+                        player: parts.player,
+                        read_answers: parts.read_answers,
+                    };
+                    {
+                        let world = context.world.as_deref().map(thrum_core::sim::WorldTxn::read);
+                        let preparing = ReadContext { world: world.as_ref(), ..read };
+                        $($parameter::read(&mut state.$index, &preparing)?;)*
+                    }
+                    if let Some(world) = &mut context.world {
+                        context.bindings.prepare_loans(world, &loan_types, loans);
+                    }
+                    let read = ReadContext { loans: Some(loans), ..read };
+                    let tracks_paths = writes_paths && read.candidate.tracks_paths();
+                    let output = crate::fault::caught(|| {
+                        let mut call = || {
+                            $(let $value = $parameter::item(&mut state.$index, &read);)*
+                            invoke!($mode, callback, $($value),*)
+                        };
+                        if tracks_paths {
+                            crate::space::path::scope(crate::space::path::Scope::new(read.candidate), call)
+                        } else {
+                            call()
+                        }
+                    });
+                    loans.clear();
+                    let journal = Ok(());
+                    $(let journal = journal.and($parameter::journal(&mut state.$index, context));)*
+                    if tracks_paths {
+                        context.candidate.path_writes.clear();
+                    }
+                    let output = output?;
+                    journal?;
+                    $($parameter::write(&mut state.$index, context)?;)*
+                    Ok(output)
+                })();
+                context.candidate.execution.arguments = arguments;
+                result
+            }),
+        }
+    }};
 }
 
 macro_rules! functions {
@@ -263,83 +380,21 @@ macro_rules! functions {
             F: FnMut($($parameter),*) -> O + for<'t> FnMut($($parameter::Item<'t>),*) -> O + Send + 'static,
             $($parameter: Param + 'static,)*
         {
-            fn compile(mut self) -> Invocation<O> {
-                let mut list = ParameterList::default();
-                $($parameter::describe(&format!("parameter {} ({})", $index + 1, type_name::<$parameter>()), &mut list);)*
-                let name = type_name::<F>();
-                let stream = list.0.random_parameter().map_or(0, |_| stream(name));
-                let loan_types = list.0.loan_types();
-                let writes_paths = list.0.writes_transforms();
-                let mut loans = Loans::new(&list.0);
-                let mut state: ($($parameter::State,)*) = Default::default();
-                Invocation {
-                    name,
-                    identity: RuleIdentity::of::<F>(),
-                    stream,
-                    signature: list.0,
-                    invoke: Box::new(move |context, parts| {
-                        let read = ReadContext {
-                            world: None,
-                            loans: None,
-                            #[cfg(feature = "multiplayer")]
-                            controller: context.controller.as_deref(),
-                            #[cfg(feature = "multiplayer")]
-                            controller_resources: context.controller_resources,
-                            columns: context.columns,
-                            bindings: context.bindings,
-                            candidate: context.candidate,
-                            entities: parts.entities,
-                            executor: parts.executor,
-                            tick: parts.tick,
-                            name,
-                            seed: parts.seed,
-                            stream: parts.stream,
-                            run: parts.run,
-                            stage: parts.stage,
-                            names: parts.names,
-                            player: parts.player,
-                            read_answers: parts.read_answers,
-                        };
-                        {
-                            let world = context.world.as_deref().map(thrum_core::sim::WorldTxn::read);
-                            let preparing = ReadContext { world: world.as_ref(), ..read };
-                            $($parameter::read(&mut state.$index, &preparing)?;)*
-                        }
-                        if let Some(world) = &mut context.world {
-                            context.bindings.prepare_loans(world, &loan_types, &mut loans);
-                        }
-                        let read = ReadContext { loans: Some(&loans), ..read };
-                        let tracks_paths = writes_paths && read.candidate.tracks_paths();
-                        let output = crate::fault::caught(|| {
-                            let mut call = || {
-                                $(let $value = $parameter::item(&mut state.$index, &read);)*
-                                self($($value),*)
-                            };
-                            if tracks_paths {
-                                crate::space::path::scope(crate::space::path::Scope::new(read.candidate), call)
-                            } else {
-                                call()
-                            }
-                        });
-                        loans.clear();
-                        let journal = Ok(());
-                        $(let journal = journal.and($parameter::journal(&mut state.$index, context));)*
-                        if tracks_paths {
-                            context.candidate.path_writes.clear();
-                        }
-                        let output = output?;
-                        journal?;
-                        $($parameter::write(&mut state.$index, context)?;)*
-                        Ok(output)
-                    }),
-                }
+            fn compile(self) -> Invocation<O> {
+                compile_rule!(immediate, F, self, $($parameter $value $index),*)
             }
         }
 
         impl<F, O, $($parameter,)*> ScheduledFunction<($($parameter,)*), O> for F
         where
-            F: Fn($($parameter),*) -> O + Copy + RuleFunction<($($parameter,)*), O>,
-        {}
+            F: Fn($($parameter),*) -> O + for<'t> Fn($($parameter::Item<'t>),*) -> O + Copy + Send + Sync + 'static,
+            O: 'static,
+            $($parameter: Param + 'static,)*
+        {
+            fn schedule(self) -> Invocation<O> {
+                compile_rule!(scheduled, F, self, $($parameter $value $index),*)
+            }
+        }
 
         impl<F, O, $($parameter,)*> ReadFunction<($($parameter,)*), O> for F
         where
@@ -424,31 +479,68 @@ impl Rule {
 pub(crate) struct Condition {
     pub(crate) name: &'static str,
     pub(crate) signature: Signature,
-    state: Mutex<ConditionState>,
+    pub(crate) invocation: Invocation<bool>,
 }
 
-struct ConditionState {
-    invocation: Invocation<bool>,
-    value: Option<(u64, (bool, bool))>,
+/// This belongs to one world and never follows a history entry or a page.
+#[derive(Default)]
+pub(crate) struct ExecutionScratch {
+    arguments: Arguments,
+    pub(crate) changes: Option<Box<crate::entity::Changes>>,
+    conditions: HashMap<usize, (bool, bool)>,
+}
+
+#[derive(Default)]
+struct Arguments(HashMap<TypeId, (Loans, Box<dyn Any + Send>)>);
+
+impl Arguments {
+    fn get<F: 'static, S: Send + Default + 'static>(
+        &mut self,
+        family: bool,
+    ) -> (&mut Loans, &mut S) {
+        let (loans, state) = self
+            .0
+            .entry(TypeId::of::<F>())
+            .or_insert_with(|| (Loans::new(family), Box::new(S::default())));
+        (
+            loans,
+            state
+                .downcast_mut()
+                .expect("one parameter layout per rule type"),
+        )
+    }
+}
+
+impl ExecutionScratch {
+    pub(crate) fn begin(&mut self) {
+        self.conditions.clear();
+    }
+
+    pub(crate) fn saved(&self, condition: &Condition) -> Option<(bool, bool)> {
+        self.conditions
+            .get(&std::ptr::from_ref(condition).addr())
+            .copied()
+    }
+
+    pub(crate) fn remember(&mut self, condition: &Condition, decision: (bool, bool)) {
+        // Conditions shared by a group are immutable and live for the entire
+        // schedule. Their addresses are only lookup keys for this attempt.
+        self.conditions
+            .insert(std::ptr::from_ref(condition).addr(), decision);
+    }
 }
 
 impl Condition {
-    /// Name the condition of a rule that the SDK makes for a scene.
     pub(crate) fn is_own<T: 'static>(&mut self, name: &'static str) {
         self.name = name;
-        let state = self.state.get_mut();
-        let state = state.unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.invocation.is_own::<T>(name);
+        self.invocation.is_own::<T>(name);
     }
 
     fn new(invocation: Invocation<bool>) -> Self {
         Self {
             name: invocation.name,
             signature: invocation.signature.clone(),
-            state: Mutex::new(ConditionState {
-                invocation,
-                value: None,
-            }),
+            invocation,
         }
     }
 
@@ -458,40 +550,11 @@ impl Condition {
         origin: RuleOrigin,
         module: Option<crate::RulesModule>,
     ) -> Result {
-        let state = self.state.lock().expect("condition scratch");
-        state
-            .invocation
-            .signature
-            .validate_route(state.invocation.name, "condition")?;
+        self.signature.validate_route(self.name, "condition")?;
         if let Some(module) = module {
-            state.invocation.check_module(module, "condition")?;
+            self.invocation.check_module(module, "condition")?;
         }
-        names.register(&state.invocation, origin)
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(crate) fn predict(
-        &self,
-        invoke: impl FnOnce(&mut Invocation<bool>) -> Result<bool>,
-    ) -> Result<bool> {
-        invoke(&mut self.state.lock().expect("condition scratch").invocation)
-    }
-
-    /// Whether it holds in this tick, and whether it read what a player did.
-    pub(crate) fn evaluate(
-        &self,
-        attempt: u64,
-        invoke: impl FnOnce(&mut Invocation<bool>) -> Result<(bool, bool)>,
-    ) -> Result<(bool, bool)> {
-        let mut state = self.state.lock().expect("condition scratch");
-        if let Some((current, value)) = state.value
-            && current == attempt
-        {
-            return Ok(value);
-        }
-        let value = invoke(&mut state.invocation)?;
-        state.value = Some((attempt, value));
-        Ok(value)
+        names.register(&self.invocation, origin)
     }
 }
 
@@ -502,8 +565,8 @@ impl Rule {
             signature,
             stream,
             identity,
-            mut invoke,
-        } = function.compile();
+            invoke,
+        } = function.schedule();
         Self {
             invoke: Invocation {
                 name,
@@ -614,7 +677,7 @@ pub trait Scheduling<M>: Sized {
     {
         let mut rules = Vec::new();
         self.into_rules(&mut rules);
-        let condition = Arc::new(Condition::new(condition.compile()));
+        let condition = Arc::new(Condition::new(condition.schedule()));
         for rule in &mut rules {
             rule.conditions.push(Arc::clone(&condition));
         }

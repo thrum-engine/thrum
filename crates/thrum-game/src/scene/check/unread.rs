@@ -59,7 +59,7 @@ impl Used {
             self.rule(rule, signature);
         }
         for glyph in scene.tiles.callbacks() {
-            let spawn = glyph.invoke.lock().expect("glyph callback");
+            let spawn = &glyph.invoke;
             self.rule(spawn.name, &spawn.signature);
         }
         self.frames(scene);

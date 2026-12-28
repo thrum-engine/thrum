@@ -72,7 +72,7 @@ struct Placed {
 impl Wheels {
     /// The cars that a game's wheels are drawn for. Only a 3D game with bodies can have any.
     pub(super) fn cars_in(game: &TestGame, capacity: u32) -> u32 {
-        let bindings = game.authority.program.bindings();
+        let bindings = game.authority.bindings();
         if bindings.try_read::<Car>().is_some() {
             capacity.min(CARS)
         } else {

@@ -497,17 +497,16 @@ impl MatchWorld {
         // into it have been validated. Keep the existing compiled game,
         // local screen values, settings backend, slots and dev connection.
         adjust(&mut game.storage, &mut state);
-        game.authority.program.bind(&runtime);
+        game.authority.bound = game.authority.program.bind(&runtime);
         game.authority.state = state;
         game.authority.events.clear();
         game.authority.inputs = TickInputs::default();
         game.candidate = Candidate {
             notes: thrum_core::noted::Notes::default(),
-            attempt: game.candidate.attempt,
             control_emissions: game.candidate.control_emissions.take(),
             newborns: game.candidate.newborns.take(),
             seat_limit: game.candidate.seat_limit,
-            ..Candidate::default()
+            ..Candidate::for_program(&game.authority.program, capacity)
         };
         runtime.publish_initial(&mut game.authority, &mut game.candidate);
         game.history = RuntimeHistory::new(&runtime, &game.authority, game.history_ticks);

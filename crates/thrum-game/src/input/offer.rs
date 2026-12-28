@@ -1400,7 +1400,7 @@ where
     I: IntoIterator<Item = T> + 'static,
 {
     fn collect(self, deals: &mut Vec<Deal>) {
-        let mut source = self.compile();
+        let source = self.schedule();
         deals.push(Deal(Invocation {
             name: source.name,
             identity: source.identity,

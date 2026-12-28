@@ -1,7 +1,4 @@
-use std::{
-    any::TypeId,
-    sync::{Arc, Mutex},
-};
+use std::{any::TypeId, sync::Arc};
 
 use thrum_core::sim::{
     Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, EditWriter, Executor,
@@ -44,7 +41,6 @@ pub(crate) struct Program {
     rate: u32,
     pub(crate) prefabs: Arc<Catalog>,
     pub(crate) content: Arc<crate::content::Catalog>,
-    pub(crate) staging: Arc<Mutex<crate::prefab::staging::Staging>>,
     pub(crate) save_decoders: Vec<crate::game::save::Decoder>,
     #[cfg(feature = "multiplayer")]
     pub(crate) continue_scene: Option<crate::game::multiplayer::lobby::Selector>,
@@ -82,11 +78,18 @@ struct ScenePlan {
 }
 
 struct Slot {
-    step: Arc<Mutex<Step>>,
+    step: Arc<Step>,
     columns: Vec<(Column, AccessMode)>,
+    writes_structure: bool,
+}
+
+/// A permit is good for exactly one runtime. Replacing a world rebinds
+/// these handles without editing the shared program or any other world.
+pub(crate) struct WorldBindings(Vec<BoundSlot>);
+
+struct BoundSlot {
     bindings: Bindings,
     permit: Option<StructuralPermit>,
-    scratch: Mutex<Changes>,
 }
 
 #[derive(Clone, Copy)]
@@ -403,7 +406,6 @@ impl Program {
         rate: u32,
         prefabs: Catalog,
         content: Arc<crate::content::Catalog>,
-        capacity: usize,
         rules_module: Option<crate::RulesModule>,
         library_set: usize,
     ) -> Result<(Self, ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
@@ -564,7 +566,7 @@ impl Program {
             let mut providers = global.to_vec();
             providers.extend(scene.resources.iter().map(|value| value.id()));
             for callback in scene.tiles.callbacks() {
-                let callback = callback.invoke.lock().expect("glyph callback");
+                let callback = &callback.invoke;
                 let signature = &callback.signature;
                 signature.validate(callback.name, &providers, Some(&names.0[index]))?;
                 glyph_maps.extend(signature.action_maps());
@@ -622,11 +624,6 @@ impl Program {
                 }
             }
         }
-        let staging = if prefabs.is_empty() {
-            crate::prefab::staging::Staging::unused(&columns)
-        } else {
-            crate::prefab::staging::Staging::new(&columns, capacity)
-        };
         let registry = Self::registry_for(&columns, &scenes, epoch)?;
 
         Self::validate_command_budgets(&main)?;
@@ -674,7 +671,6 @@ impl Program {
                 rate,
                 prefabs: Arc::new(prefabs),
                 content,
-                staging: Arc::new(Mutex::new(staging)),
                 input,
                 library_set,
             },
@@ -772,11 +768,9 @@ impl Program {
             }
             systems.push(Self::registered_system(id, &accesses, writes_structure));
             slots.push(Slot {
-                step: Arc::new(Mutex::new(step)),
+                step: Arc::new(step),
                 columns: accesses,
-                bindings: Bindings::default(),
-                permit: None,
-                scratch: Mutex::new(Changes::default()),
+                writes_structure,
             });
         }
         Ok((slots, systems, rule_names))
@@ -834,17 +828,24 @@ impl Program {
         let registry = Self::registry_for(&self.columns, &self.scenes, self.epoch)?;
         let systems = (0_u32..)
             .zip(&self.slots)
-            .map(|(id, slot)| Self::registered_system(id, &slot.columns, slot.permit.is_some()))
+            .map(|(id, slot)| Self::registered_system(id, &slot.columns, slot.writes_structure))
             .collect();
         Ok((registry, systems))
     }
 
-    pub(crate) fn bind(&mut self, runtime: &GameRuntime<Authority>) {
-        for (index, slot) in (0_u32..).zip(&mut self.slots) {
-            let id = SystemId(index);
-            slot.bindings = Bindings::new(runtime, id, &slot.columns);
-            slot.permit = runtime.structural_permit(id, STRUCTURE).ok();
-        }
+    pub(crate) fn bind(&self, runtime: &GameRuntime<Authority>) -> WorldBindings {
+        WorldBindings(
+            (0_u32..)
+                .zip(&self.slots)
+                .map(|(index, slot)| {
+                    let id = SystemId(index);
+                    BoundSlot {
+                        bindings: Bindings::new(runtime, id, &slot.columns),
+                        permit: runtime.structural_permit(id, STRUCTURE).ok(),
+                    }
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn prepare_manual<O>(&self, invocation: &Invocation<O>, state: &State) -> Result {
@@ -942,10 +943,6 @@ impl Program {
         &self.names
     }
 
-    pub(crate) fn bindings(&self) -> &Bindings {
-        &self.slots[0].bindings
-    }
-
     /// Whether any scene brings a resource of this type.
     pub(crate) fn scenes_bring(&self, kind: TypeId) -> bool {
         self.scenes
@@ -960,7 +957,7 @@ impl Program {
 
     fn invoke<O>(
         &self,
-        invocation: &mut Invocation<O>,
+        invocation: &Invocation<O>,
         stage: Landing,
         call: &mut Call<'_, '_, '_>,
     ) -> Result<O> {
@@ -1019,7 +1016,7 @@ impl Program {
             phase_time: call.candidate.state.phase_clock.time(self.rate),
         };
         let entities = Arc::clone(&call.candidate.entities);
-        let mut scratch = call.slot.scratch.lock().expect("rule scratch");
+        let mut scratch = call.candidate.execution.changes.take().unwrap_or_default();
         scratch.reset();
         let run = if invocation.signature.random_parameter().is_none() {
             0
@@ -1104,6 +1101,7 @@ impl Program {
             Err(error) => Err(error.failed(at)),
         })();
         scratch.return_prefab_buffers();
+        call.candidate.execution.changes = Some(scratch);
         result
     }
 
@@ -1145,7 +1143,7 @@ impl Program {
             {
                 context.changes.glyph = callback.made;
             }
-            let mut function = callback.invoke.lock().expect("glyph callback");
+            let function = &callback.invoke;
             context.candidate.placed = Some(placed);
             let run = if function.signature.random_parameter().is_some() {
                 context.candidate.state.count_random_run(function.name)
@@ -1285,7 +1283,7 @@ impl Program {
 
     fn rule(
         &self,
-        rule: &mut Rule,
+        rule: &Rule,
         stage: Landing,
         elapsed: u64,
         call: &mut Call<'_, '_, '_>,
@@ -1310,10 +1308,14 @@ impl Program {
         call.candidate.heard_a_hand();
         let mut answers = false;
         for condition in &rule.conditions {
-            let (holds, heard) = condition.evaluate(call.candidate.attempt, |invocation| {
-                let holds = self.invoke(invocation, stage, call)?;
-                Ok((holds, call.candidate.heard_a_hand()))
-            })?;
+            let (holds, heard) = if let Some(value) = call.candidate.execution.saved(condition) {
+                value
+            } else {
+                let holds = self.invoke(&condition.invocation, stage, call)?;
+                let decision = (holds, call.candidate.heard_a_hand());
+                call.candidate.execution.remember(condition, decision);
+                decision
+            };
             answers |= heard;
             if !holds {
                 #[cfg(feature = "dev")]
@@ -1335,7 +1337,7 @@ impl Program {
         let start = call.profile.map(crate::dev::Profile::clock);
         #[cfg(feature = "dev")]
         let born = call.candidate.spawned_entities.len();
-        let result = self.invoke(&mut rule.invoke, stage, call);
+        let result = self.invoke(&rule.invoke, stage, call);
         call.candidate.heard_a_hand();
         #[cfg(feature = "dev")]
         if let (Some(profile), Some(start)) = (call.profile, start) {
@@ -1354,10 +1356,7 @@ impl Program {
                 if matches!(candidate.state.held, Some(Transition::Phase(_))) {
                     candidate.state.held = None;
                 }
-                if !matches!(
-                    *authority.operation.lock().expect("operation"),
-                    Operation::Start(..)
-                ) {
+                if !matches!(authority.operation, Operation::Start(..)) {
                     despawn_all(
                         call.slot
                             .permit
@@ -1443,10 +1442,6 @@ impl Program {
         Ok(())
     }
 
-    pub(crate) fn spatial_bindings(&self) -> &Bindings {
-        &self.slots[0].bindings
-    }
-
     #[cfg(feature = "dev")]
     fn admit_dev_edit(
         &self,
@@ -1464,7 +1459,7 @@ impl Program {
         let world = call.world.read();
         call.candidate.list_entities(&world);
         let entities = Arc::clone(&call.candidate.entities);
-        let mut changes = call.slot.scratch.lock().expect("dev edit scratch");
+        let mut changes = call.candidate.execution.changes.take().unwrap_or_default();
         changes.reset();
         changes.prepare_player_edits(call.candidate, &entities, world.capacity());
         let result = (|| {
@@ -1491,6 +1486,7 @@ impl Program {
             );
         }
         changes.return_prefab_buffers();
+        call.candidate.execution.changes = Some(changes);
         result
     }
 
@@ -1506,7 +1502,7 @@ impl Program {
             .iter()
             .enumerate()
             .filter_map(|(index, slot)| {
-                let step = slot.step.lock().expect("rule slot");
+                let step = slot.step.as_ref();
                 let (at, phase, rule) = step.profile_rule()?;
                 (starting_scene == at || scene == at).then(|| {
                     (
@@ -1535,7 +1531,7 @@ impl Program {
         let mut rows: Vec<_> = timed
             .iter()
             .filter_map(|ran| {
-                let step = self.slots[ran.index].step.lock().expect("rule slot");
+                let step = self.slots[ran.index].step.as_ref();
                 let (at, phase, rule) = step.profile_rule()?;
                 Some((
                     (at, rule.written_order),
@@ -1559,7 +1555,7 @@ impl Program {
     /// The name of the rule in a slot of the profile.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn rule_name(&self, slot: usize) -> String {
-        let step = self.slots[slot].step.lock().expect("rule slot");
+        let step = self.slots[slot].step.as_ref();
         let rule = step.profile_rule();
         rule.map_or_else(String::new, |(.., rule)| rule.invoke.name.to_owned())
     }
@@ -1725,7 +1721,7 @@ impl Program {
                     })
                 }));
             let entities = Arc::clone(&call.candidate.entities);
-            let mut scratch = call.slot.scratch.lock().expect("roster scratch");
+            let mut scratch = call.candidate.execution.changes.take().unwrap_or_default();
             scratch.reset();
             let result = self.apply_player_edits(call, &entities, &mut scratch, "admit the roster");
             scratch.release_directory();
@@ -1739,6 +1735,7 @@ impl Program {
                 );
             }
             scratch.return_prefab_buffers();
+            call.candidate.execution.changes = Some(scratch);
             result?;
         }
         #[cfg(feature = "multiplayer")]
@@ -1954,7 +1951,7 @@ impl Program {
 
     fn deal(
         &self,
-        invocation: &mut Invocation<Vec<crate::runtime::ValueRef>>,
+        invocation: &Invocation<Vec<crate::runtime::ValueRef>>,
         call: &mut Call<'_, '_, '_>,
     ) -> Result {
         for asked in call.candidate.state.offers.missing(invocation.name) {
@@ -1995,15 +1992,10 @@ impl Program {
         Ok(())
     }
 
-    fn run_step(
-        &self,
-        authority: &Authority,
-        step: &mut Step,
-        call: &mut Call<'_, '_, '_>,
-    ) -> Result {
+    fn run_step(&self, authority: &Authority, step: &Step, call: &mut Call<'_, '_, '_>) -> Result {
         #[cfg(feature = "dev")]
         {
-            let level = match &*authority.operation.lock().expect("operation") {
+            let level = match &authority.operation {
                 Operation::Level(built) => Some(Arc::clone(built)),
                 _ => None,
             };
@@ -2019,8 +2011,8 @@ impl Program {
     #[cfg(feature = "dev")]
     fn build_level(
         &self,
-        built: &Mutex<Option<crate::level3d::Recipe>>,
-        step: &mut Step,
+        built: &std::sync::Mutex<Option<crate::level3d::Recipe>>,
+        step: &Step,
         call: &mut Call<'_, '_, '_>,
     ) -> Result {
         match step {
@@ -2038,8 +2030,7 @@ impl Program {
     }
 
     fn admit(&self, authority: &Authority, call: &mut Call<'_, '_, '_>) -> Result {
-        let mut operation = authority.operation.lock().expect("operation");
-        match &mut *operation {
+        match &authority.operation {
             Operation::Tick => self.start_tick(authority, call),
             #[cfg(feature = "dev")]
             Operation::Edit(edit) => self.admit_dev_edit(call, edit),
@@ -2048,12 +2039,7 @@ impl Program {
         }
     }
 
-    fn execute(
-        &self,
-        authority: &Authority,
-        step: &mut Step,
-        call: &mut Call<'_, '_, '_>,
-    ) -> Result {
+    fn execute(&self, authority: &Authority, step: &Step, call: &mut Call<'_, '_, '_>) -> Result {
         let scene = call.candidate.state.scene;
         let phase = call.candidate.state.phase;
         let paused = call.candidate.state.rules_wait();
@@ -2065,11 +2051,12 @@ impl Program {
             Step::Main(when_scene, when_phase, rule)
                 if *when_scene == scene && (when_phase.is_none() || *when_phase == phase) =>
             {
-                if matches!(
-                    *authority.operation.lock().expect("operation"),
-                    Operation::Tick
-                ) && (!paused
-                    || (!rule.control && rule.even_when_paused && paused_rules && paused_admits))
+                if matches!(authority.operation, Operation::Tick)
+                    && (!paused
+                        || (!rule.control
+                            && rule.even_when_paused
+                            && paused_rules
+                            && paused_admits))
                 {
                     let elapsed = if rule.cadence.is_none() {
                         0
@@ -2126,21 +2113,15 @@ impl Program {
                         && matches!(occupant.status, crate::PlayerStatus::Away { .. }))
                 {
                     call.player = Some((occupant.player, occupant.character));
-                    self.invoke(
-                        &mut spawn.invoke.lock().expect("character spawn"),
-                        stage,
-                        call,
-                    )?;
+                    self.invoke(&spawn.invoke, stage, call)?;
                     call.player = None;
                 }
             }
             Step::Expire(when_scene, when_phase, next)
                 if *when_scene == scene && Some(*when_phase) == phase =>
             {
-                if matches!(
-                    *authority.operation.lock().expect("operation"),
-                    Operation::Tick
-                ) && !paused
+                if matches!(authority.operation, Operation::Tick)
+                    && !paused
                     && call.candidate.state.phase_clock.remaining == Some(0)
                 {
                     let mut requests = call.candidate.requests.lock().expect("requests");
@@ -2154,10 +2135,8 @@ impl Program {
             Step::ExpiryRule(when_scene, when_phase, rule)
                 if *when_scene == scene && Some(*when_phase) == phase =>
             {
-                if matches!(
-                    *authority.operation.lock().expect("operation"),
-                    Operation::Tick
-                ) && !paused
+                if matches!(authority.operation, Operation::Tick)
+                    && !paused
                     && call.candidate.state.phase_clock.remaining == Some(0)
                 {
                     self.rule(
@@ -2170,8 +2149,8 @@ impl Program {
             }
             Step::Choose => {
                 let mut requests = call.candidate.requests.lock().expect("requests");
-                let operation = authority.operation.lock().expect("operation");
-                call.candidate.transition = match &*operation {
+                let operation = &authority.operation;
+                call.candidate.transition = match operation {
                     Operation::Start(index, value) => {
                         Some(Transition::Scene(*index, Arc::clone(value)))
                     }
@@ -2181,7 +2160,7 @@ impl Program {
                     #[cfg(feature = "dev")]
                     Operation::Level(_) | Operation::Edit(_) => None,
                 };
-                if matches!(*operation, Operation::Tick)
+                if matches!(operation, Operation::Tick)
                     && !paused
                     && call.candidate.state.phase_clock.remaining == Some(0)
                 {
@@ -2232,7 +2211,7 @@ impl Program {
                 };
                 call.candidate.state.phase_clock.remaining = Some(time.ticks(self.rate).max(1));
             }
-            Step::Deal(when_scene, deal) if *when_scene == scene => self.deal(&mut deal.0, call)?,
+            Step::Deal(when_scene, deal) if *when_scene == scene => self.deal(&deal.0, call)?,
             Step::FinishRules => {
                 self.finish_rules(call)?;
                 #[cfg(feature = "dev")]
@@ -2248,8 +2227,8 @@ impl Program {
     fn spawn_stage(authority: &Authority, candidate: &Candidate, at: SpawnAt) -> Option<Landing> {
         match at {
             SpawnAt::AfterAdmission => {
-                let operation = authority.operation.lock().expect("operation");
-                let active = match &*operation {
+                let operation = &authority.operation;
+                let active = match operation {
                     Operation::Tick => !candidate.state.rules_wait(),
                     Operation::Manual(rule) => crate::player::mutates_roster(&rule.signature),
                     _ => false,
@@ -2266,10 +2245,7 @@ impl Program {
                 };
                 (active
                     && !candidate.state.rules_wait()
-                    && matches!(
-                        *authority.operation.lock().expect("operation"),
-                        Operation::Tick
-                    ))
+                    && matches!(authority.operation, Operation::Tick))
                 .then_some(Landing::Rules)
             }
             SpawnAt::Exit(phase) => Self::exit_stage(authority, candidate, phase),
@@ -2285,10 +2261,7 @@ impl Program {
         candidate: &Candidate,
         phase: Option<usize>,
     ) -> Option<Landing> {
-        if matches!(
-            *authority.operation.lock().expect("operation"),
-            Operation::Start(..)
-        ) {
+        if matches!(authority.operation, Operation::Start(..)) {
             return None;
         }
         match &candidate.transition {
@@ -2412,7 +2385,7 @@ impl Program {
 }
 
 struct Call<'a, 'w, 'e> {
-    slot: &'a Slot,
+    slot: &'a BoundSlot,
     world: &'a mut WorldTxn<'w>,
     executor: Executor,
     tick: u64,
@@ -2445,8 +2418,10 @@ fn dispatch(
     candidate: &mut Candidate,
     edits: &mut EditWriter<'_, Candidate>,
 ) -> Result {
-    let slot = &authority.program.slots[world.system_id().0 as usize];
-    let mut step = slot.step.lock().expect("rule slot");
+    let index = world.system_id().0 as usize;
+    let plan = &authority.program.slots[index];
+    let step = plan.step.as_ref();
+    let slot = &authority.bound.0[index];
     candidate.made_by(world.system_id().0 as usize, None);
     #[cfg(feature = "dev")]
     if world.system_id().0 == 0
@@ -2456,7 +2431,7 @@ fn dispatch(
     }
     #[cfg(feature = "dev")]
     if let Some(mut trace) = candidate.trace.take() {
-        trace.start(&step, slot, &world.read(), candidate);
+        trace.start(step, plan, &slot.bindings, &world.read(), candidate);
         candidate.trace = Some(trace);
     }
     let mut call = Call {
@@ -2476,7 +2451,7 @@ fn dispatch(
     // step ends with the same check before the next rule can run.
     let outcome = authority
         .program
-        .run_step(authority, &mut step, &mut call)
+        .run_step(authority, step, &mut call)
         .and_then(|()| authority.program.check_family_changes(&mut call));
     #[cfg(feature = "dev")]
     if let Some(mut trace) = candidate.trace.take() {
@@ -2492,4 +2467,10 @@ fn dispatch(
 fn set_phase(candidate: &mut Candidate, phase: Option<usize>) {
     candidate.state.phase = phase;
     candidate.state.phase_clock = PhaseTicks::default();
+}
+
+impl Authority {
+    pub(crate) fn bindings(&self) -> &Bindings {
+        &self.bound.0[0].bindings
+    }
 }

@@ -298,7 +298,7 @@ impl Eyes {
                     let (Some(name), true) = (own.name, kind.components & (1 << bit) != 0) else {
                         continue;
                     };
-                    let bindings = game.authority.program.spatial_bindings();
+                    let bindings = game.authority.bindings();
                     let read = (columns[own.column].inspect)(bindings, &world, handle, &[]);
                     let Some(Ok(fields)) = read else { continue };
                     let mut words = Vec::new();

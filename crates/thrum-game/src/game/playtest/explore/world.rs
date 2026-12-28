@@ -42,7 +42,7 @@ impl TestGame {
             .restore_published_twin(&world.capture)
             .map_err(|why| Error::invalid("kept world", why.to_string()))?;
         self.authority.state.clone_from(&world.state);
-        *self.authority.operation.get_mut().expect("operation") = Operation::Tick;
+        self.authority.operation = Operation::Tick;
         self.runtime
             .publish_initial(&mut self.authority, &mut self.candidate);
         self.history = RuntimeHistory::new(&self.runtime, &self.authority, self.history_ticks);

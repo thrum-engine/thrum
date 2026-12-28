@@ -257,9 +257,9 @@ pub(crate) struct Loans {
 }
 
 impl Loans {
-    pub(crate) fn new(signature: &Signature) -> Self {
+    pub(crate) fn new(family: bool) -> Self {
         Self {
-            family: signature.reads_family(),
+            family,
             ..Self::default()
         }
     }
@@ -495,7 +495,7 @@ impl Signature {
         types
     }
 
-    fn reads_family(&self) -> bool {
+    pub(super) fn reads_family(&self) -> bool {
         self.0
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Family))

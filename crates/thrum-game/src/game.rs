@@ -806,7 +806,6 @@ impl Game {
             rate,
             prefabs,
             content,
-            capacity as usize,
             rules_module,
             library_set,
         )?;
@@ -843,7 +842,7 @@ impl Game {
             )
         })?;
         runtime.set_crew_policy(self.crew.unwrap_or_else(|| crew::interactive(None)));
-        program.bind(&runtime);
+        let bound = program.bind(&runtime);
         program.save_decoders = decoders;
         #[cfg(feature = "multiplayer")]
         {
@@ -872,15 +871,16 @@ impl Game {
             profile: None,
             state,
             events: EventBuffers::default(),
-            operation: Mutex::new(Operation::Start(index, value)),
-            program,
+            operation: Operation::Start(index, value),
+            program: Arc::new(program),
+            bound,
             inputs: TickInputs::default(),
         };
         let mut candidate = Candidate {
             notes: thrum_core::noted::Notes::default(),
             #[cfg(feature = "multiplayer")]
             seat_limit: multiplayer.as_ref().map(Multiplayer::seat_limit),
-            ..Candidate::default()
+            ..Candidate::for_program(&authority.program, capacity as usize)
         };
         let mut initial_image: Option<reload::ReloadImage> = None;
         let mut reload_outcome: Option<reload::ReloadOutcome> = None;
@@ -906,7 +906,7 @@ impl Game {
                 #[cfg(feature = "dev")]
                 candidate.give_makers(&mut authority.state, &image.made);
                 authority.state.presentation = visible;
-                *authority.operation.get_mut().expect("operation") = Operation::Tick;
+                authority.operation = Operation::Tick;
                 runtime.publish_initial(&mut authority, &mut candidate);
                 initial_image = Some(image.clone());
                 installed_image = true;
@@ -931,7 +931,7 @@ impl Game {
                         #[cfg(feature = "dev")]
                         candidate.give_makers(&mut authority.state, &handoff.image.made);
                         authority.state.presentation = visible;
-                        *authority.operation.get_mut().expect("operation") = Operation::Tick;
+                        authority.operation = Operation::Tick;
                         runtime.publish_initial(&mut authority, &mut candidate);
                         initial_image = Some(handoff.image.clone());
                         reload_outcome = Some(reload::ReloadOutcome {
@@ -986,7 +986,7 @@ impl Game {
                 );
             }
             authority.events.collect(&mut candidate.events);
-            *authority.operation.get_mut().expect("operation") = Operation::Tick;
+            authority.operation = Operation::Tick;
         }
         let history = RuntimeHistory::new(&runtime, &authority, history_ticks);
         let mut sampler = input::Sampler::new(authority.program.input.clone());
@@ -2549,11 +2549,9 @@ impl TestGame {
             && world.has_component(handle, column.key)
         {
             return world
-                .with(
-                    self.authority.program.bindings().read::<T>(),
-                    handle,
-                    |stored| stored.0,
-                )
+                .with(self.authority.bindings().read::<T>(), handle, |stored| {
+                    stored.0
+                })
                 .map_err(|error| Error::invalid(format!("entity {entity}"), error.to_string()));
         }
         if self.is_unread(column) {
@@ -2819,13 +2817,13 @@ impl TestGame {
         // The edit retires both pages. Keep the scene that was actually
         // shown until its last events have been presented, even on go_to.
         let departing = self.shown_scene.and_then(|_| self.runtime.latest());
-        *self.authority.operation.get_mut().expect("operation") = operation;
+        self.authority.operation = operation;
         let result = self.runtime.edit_current_if_changed(
             &mut self.authority,
             &mut self.candidate,
             |authority, candidate| authority.state != candidate.state,
         );
-        *self.authority.operation.get_mut().expect("operation") = Operation::Tick;
+        self.authority.operation = Operation::Tick;
         self.candidate.reserved_seats.fill(false);
         let changed = result.map_err(operation_result)?;
         self.record_offer_notices();
@@ -2895,6 +2893,59 @@ impl HistoryGame for Authority {
 #[cfg(test)]
 mod tests {
     use crate::{Content, Game, LevelMut3d, Scene, Sky, Water, Weather};
+
+    #[test]
+    fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
+        use crate::prelude::*;
+        use std::sync::Arc;
+        fn shared<T: Send + Sync>() {}
+        #[derive(Resource)]
+        struct Meter(u32);
+        #[derive(Resource)]
+        struct Gate(bool);
+
+        fn start(open: bool) -> super::TestGame {
+            Game::new("Two worlds")
+                .resource(Meter(0))
+                .resource(Gate(open))
+                .scene(|scene: &mut Scene| {
+                    scene.rules(
+                        (
+                            |mut gate: ResMut<'_, Gate>| gate.0 = false,
+                            |mut meter: ResMut<'_, Meter>| meter.0 += 1,
+                        )
+                            .when(|gate: Res<'_, Gate>| gate.0),
+                    );
+                })
+                .test()
+                .unwrap()
+        }
+        shared::<crate::rule::Invocation<()>>();
+        shared::<crate::rule::Condition>();
+        shared::<crate::rule::Rule>();
+        shared::<crate::scene::Program>();
+
+        let mut open = start(true);
+        let program = Arc::clone(&open.authority.program);
+        std::thread::scope(|scope| {
+            let other = scope.spawn(move || {
+                let mut shut = start(false);
+                shut.authority.bound = program.bind(&shut.runtime);
+                shut.authority.program = program;
+                for _ in 0..50 {
+                    shut.step().unwrap();
+                    assert_eq!(shut.resource::<Meter>().unwrap().0, 0);
+                    shut.rewind(1).unwrap();
+                }
+            });
+            for _ in 0..50 {
+                open.step().unwrap();
+                assert_eq!(open.resource::<Meter>().unwrap().0, 1);
+                open.rewind(1).unwrap();
+            }
+            other.join().unwrap();
+        });
+    }
 
     fn face(game: &Game, weather: bool, water: bool) {
         let face: serde_json::Value = serde_json::from_str(&game.__face()).expect("game face");

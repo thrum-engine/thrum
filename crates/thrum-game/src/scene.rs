@@ -19,9 +19,9 @@ pub use phase::{Phase, PhaseMut, PhaseRequests, SceneRequests, Scenes};
 pub use players::{PlayerLine, PlayerSpawn, SpawnCallback};
 #[cfg(feature = "multiplayer")]
 pub(crate) use program::ControllerRules;
-pub(crate) use program::Program;
 #[cfg(feature = "dev")]
 pub(crate) use program::trace::RuleTrace;
+pub(crate) use program::{Program, WorldBindings};
 
 macro_rules! example {
     ($description:literal, $($code:literal),+ $(,)?) => {
@@ -341,11 +341,7 @@ impl Definition {
             names.push(spawn.name);
         }
         names.extend(self.deals.iter().map(|deal| deal.0.name));
-        names.extend(
-            self.tiles
-                .callbacks()
-                .map(|callback| callback.invoke.lock().expect("glyph callback").name),
-        );
+        names.extend(self.tiles.callbacks().map(|callback| callback.invoke.name));
     }
 
     #[cfg(feature = "multiplayer")]
@@ -1076,7 +1072,7 @@ impl<M, F: RuleShape<M, Seconds> + ReadFunction<M, Seconds>> PhaseDuration<crate
     for F
 {
     fn duration(self) -> Duration {
-        Duration::Read(self.compile())
+        Duration::Read(self.schedule())
     }
 }
 

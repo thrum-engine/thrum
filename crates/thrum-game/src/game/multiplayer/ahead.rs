@@ -398,7 +398,7 @@ impl TestGame {
 
     fn standing_by<T: Component + Copy>(&self) -> Vec<(Entity, T)> {
         let world = self.runtime.read();
-        let column = self.authority.program.bindings().try_read::<T>();
+        let column = self.authority.bindings().try_read::<T>();
         let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
             return Vec::new();
         };

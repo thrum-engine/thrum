@@ -120,7 +120,7 @@ impl PredictedController<MatchWorld> for Controller {
             .filter(|_| occupant.status == PlayerStatus::Here)?;
         let handle = game.runtime.handle(entity.stable())?;
         let reads = world.controller_rules.as_ref()?.reads(confirmed.scene);
-        let bindings = game.authority.program.bindings();
+        let bindings = game.authority.bindings();
         let view = game.runtime.read();
         let columns = Columns(
             reads

@@ -18,10 +18,7 @@ use crate::{
     frame::{NeedKind, model::Solid},
     rule::access::{Bindings, Column},
     runtime::Authority,
-    scene::{
-        Program,
-        check::{named, short},
-    },
+    scene::check::{named, short},
 };
 
 /// The line that shows a 3D world.
@@ -82,15 +79,16 @@ struct Watch<'a> {
 
 impl<'a> Watch<'a> {
     fn of(
-        program: &'a Program,
+        authority: &'a Authority,
         runtime: &'a GameRuntime<Authority>,
         scene: usize,
         views: &[super::screen::SceneView],
         pictured: bool,
     ) -> Self {
+        let program = &authority.program;
         Self {
             world: runtime.read(),
-            bindings: program.bindings(),
+            bindings: authority.bindings(),
             columns: &program.columns,
             scene,
             label: program.scene_label(scene),
@@ -376,7 +374,7 @@ impl TestGame {
         }
         let scene = self.authority.state.scene;
         let watch = Watch::of(
-            &self.authority.program,
+            &self.authority,
             &self.runtime,
             scene,
             &self.views,
@@ -451,9 +449,8 @@ impl TestGame {
     fn idle_dressings(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
         let state = &self.authority.state;
-        let program = &self.authority.program;
         let watch = Watch::of(
-            program,
+            &self.authority,
             &self.runtime,
             state.scene,
             &self.views,

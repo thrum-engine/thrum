@@ -324,7 +324,7 @@ impl TestGame {
     /// Everybody who is down or gets up again, in entity order.
     fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
         let world = self.runtime.read();
-        let bindings = self.authority.program.bindings();
+        let bindings = self.authority.bindings();
         let column = bindings.try_read::<crate::Ragdoll>();
         let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
             return Vec::new();
@@ -344,7 +344,7 @@ impl TestGame {
     /// Every entity with a component as the last commit left it.
     fn all_with<C: Component>(&self) -> Vec<(thrum_core::Handle, Entity, C)> {
         let world = self.runtime.read();
-        let bindings = self.authority.program.bindings();
+        let bindings = self.authority.bindings();
         let column = bindings.try_read::<C>();
         let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
             return Vec::new();

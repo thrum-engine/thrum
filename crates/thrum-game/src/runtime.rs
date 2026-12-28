@@ -940,6 +940,18 @@ impl Clone for State {
 }
 
 impl Candidate {
+    pub(crate) fn for_program(program: &crate::scene::Program, capacity: usize) -> Self {
+        let staging = if program.prefabs.is_empty() {
+            crate::prefab::staging::Staging::unused(&program.columns)
+        } else {
+            crate::prefab::staging::Staging::new(&program.columns, capacity)
+        };
+        Self {
+            staging: Arc::new(Mutex::new(staging)),
+            ..Self::default()
+        }
+    }
+
     /// Put back the switch and holds a dev step set aside to run its tick.
     #[cfg(feature = "dev")]
     pub(crate) fn restore_stepped_pause(&mut self) {
@@ -1236,7 +1248,7 @@ pub(crate) struct Candidate {
     pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<crate::scene::RuleTrace>>,
-    pub(crate) attempt: u64,
+    pub(crate) execution: crate::rule::ExecutionScratch,
     pub(crate) state: State,
     pub(crate) space: Mutex<crate::space::SpaceRows>,
     #[cfg(not(thrum_flat))]
@@ -1459,8 +1471,9 @@ pub(crate) struct Authority {
     pub(crate) profile: Option<crate::dev::Profile>,
     pub(crate) state: State,
     pub(crate) events: EventBuffers,
-    pub(crate) operation: Mutex<Operation>,
-    pub(crate) program: crate::scene::Program,
+    pub(crate) operation: Operation,
+    pub(crate) program: Arc<crate::scene::Program>,
+    pub(crate) bound: crate::scene::WorldBindings,
     pub(crate) inputs: crate::player::TickInputs,
 }
 
@@ -1475,7 +1488,7 @@ impl TickGame for Authority {
     }
 
     fn reset_candidate(&self, candidate: &mut Candidate) {
-        candidate.attempt = candidate.attempt.wrapping_add(1);
+        candidate.execution.begin();
         candidate.state.clone_from(&self.state);
         #[cfg(feature = "multiplayer")]
         if let Some(emissions) = &mut candidate.control_emissions {
@@ -1499,7 +1512,6 @@ impl TickGame for Authority {
             .clone_from(self.program.deals(candidate.state.scene));
         candidate.prefabs.clone_from(&self.program.prefabs);
         candidate.staged_spawns = false;
-        candidate.staging.clone_from(&self.program.staging);
         if !candidate.prefabs.is_empty() {
             candidate
                 .staging
@@ -1518,7 +1530,7 @@ impl TickGame for Authority {
             candidate.stepped_pause = None;
         }
         *candidate.requests.lock().expect("requests lock") = Requests {
-            next: if matches!(*self.operation.lock().expect("operation"), Operation::Tick) {
+            next: if matches!(self.operation, Operation::Tick) {
                 candidate.state.held.take()
             } else {
                 None
@@ -1554,7 +1566,7 @@ impl TickGame for Authority {
     ) -> Result {
         #[cfg(feature = "dev")]
         if let Some(mut trace) = candidate.trace.take() {
-            trace.barrier(world, candidate, self.program.spatial_bindings());
+            trace.barrier(world, candidate, self.bindings());
             candidate.trace = Some(trace);
         }
         for &entity in &candidate.retired_entities {
@@ -1601,7 +1613,7 @@ impl TickGame for Authority {
                     .expect("new life in tentative world");
                 space.newborn(
                     world,
-                    self.program.spatial_bindings(),
+                    self.bindings(),
                     entity,
                     handle,
                     &candidate.state.tree,
@@ -1617,7 +1629,7 @@ impl TickGame for Authority {
                     .expect("new life in tentative world");
                 space.newborn(
                     world,
-                    self.program.spatial_bindings(),
+                    self.bindings(),
                     entity,
                     handle,
                     &candidate.state.tree,

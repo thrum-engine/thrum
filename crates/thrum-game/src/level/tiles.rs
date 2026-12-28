@@ -1,8 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    fmt,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use crate::{
     Data, Error, Num, Prefab, Result, SolidLayer, Spawn, Vec2,
@@ -350,10 +346,7 @@ impl Tileset {
         &self,
     ) -> impl ExactSizeIterator<Item = (MatchGlyph, Option<&'static str>)> + '_ {
         self.glyphs.iter().map(|(&code, glyph)| {
-            let spawn = glyph
-                .spawn
-                .as_ref()
-                .map(|spawn| spawn.invoke.lock().expect("glyph callback").name);
+            let spawn = glyph.spawn.as_ref().map(|spawn| spawn.invoke.name);
             (
                 MatchGlyph {
                     code: u32::from(code),
@@ -527,15 +520,15 @@ where
     F: ReadFunction<M, O>,
 {
     fn prepare(self) -> GlyphSpawn {
-        GlyphSpawn::new(self.compile(), None)
+        GlyphSpawn::new(self.schedule(), None)
     }
 }
 
 impl TileSpawn<()> for Prefab {
     fn prepare(self) -> GlyphSpawn {
-        use crate::__derive::RuleFunction;
+        use crate::__derive::ScheduledFunction;
         GlyphSpawn::new(
-            (move |placed: Placed| self.at_point(placed.at)).compile(),
+            (move |placed: Placed| self.at_point(placed.at)).schedule(),
             Some(self.kept_key()),
         )
     }
@@ -548,7 +541,7 @@ impl TileSpawn<()> for Prefab {
 /// let _: GlyphSpawn = (|| ()).prepare();
 /// ```
 pub struct GlyphSpawn {
-    pub(crate) invoke: Mutex<Invocation<()>>,
+    pub(crate) invoke: Invocation<()>,
     prefab: Option<u128>,
     /// Where the tile set was given it.
     #[cfg_attr(
@@ -565,7 +558,7 @@ impl GlyphSpawn {
             signature,
             stream,
             identity,
-            mut invoke,
+            invoke,
         } = source;
         let invoke = Invocation {
             name,
@@ -579,7 +572,7 @@ impl GlyphSpawn {
             }),
         };
         Self {
-            invoke: Mutex::new(invoke),
+            invoke,
             prefab,
             made: Made::default(),
         }
@@ -591,7 +584,7 @@ impl GlyphSpawn {
         origin: RuleOrigin,
         module: Option<crate::RulesModule>,
     ) -> Result {
-        let function = self.invoke.lock().expect("glyph callback");
+        let function = &self.invoke;
         function
             .signature
             .validate_route(function.name, "glyph spawn")?;
@@ -600,6 +593,6 @@ impl GlyphSpawn {
         {
             function.check_module(module, "Tileset::spawns")?;
         }
-        names.register(&function, origin)
+        names.register(function, origin)
     }
 }

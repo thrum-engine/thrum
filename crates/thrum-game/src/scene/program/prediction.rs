@@ -1,7 +1,4 @@
-use std::{
-    any::TypeId,
-    sync::{Arc, Mutex},
-};
+use std::{any::TypeId, sync::Arc};
 
 use thrum_core::sim::Executor;
 
@@ -26,7 +23,7 @@ pub(crate) struct Reads {
 }
 
 pub(crate) struct ControllerRules {
-    scenes: Vec<Vec<(usize, Arc<Mutex<Step>>)>>,
+    scenes: Vec<Vec<(usize, Arc<Step>)>>,
     reads: Vec<Reads>,
     /// The first control function that a copy of its character alone cannot answer, and what in it asks for more.
     waits: Option<(&'static str, String)>,
@@ -41,8 +38,8 @@ impl Program {
         let mut reads: Vec<_> = (0..scenes.len()).map(|_| Reads::default()).collect();
         let mut waits = None;
         for (id, slot) in self.slots.iter().enumerate() {
-            let step = slot.step.lock().expect("registered step");
-            let Step::Main(scene, _, rule) = &*step else {
+            let step = &slot.step;
+            let Step::Main(scene, _, rule) = step.as_ref() else {
                 continue;
             };
             if !rule.control || rule.unpredicted {
@@ -145,8 +142,7 @@ impl ControllerRules {
         let phase = candidate.state.phase;
         let mut changes = Changes::default();
         for (id, slot) in &self.scenes[scene] {
-            let mut slot = slot.lock().expect("registered control step");
-            let Step::Main(_, when_phase, rule) = &mut *slot else {
+            let Step::Main(_, when_phase, rule) = slot.as_ref() else {
                 unreachable!("controller schedule holds only control steps");
             };
             if when_phase.is_some() && *when_phase != phase {
@@ -168,13 +164,11 @@ impl ControllerRules {
             let before = candidate.events.lengths().collect::<Vec<_>>();
             let result = (|| {
                 for condition in &rule.conditions {
-                    if !condition.predict(|invocation| {
-                        self.invoke(invocation, snapshot, candidate, &mut changes)
-                    })? {
+                    if !self.invoke(&condition.invocation, snapshot, candidate, &mut changes)? {
                         return Ok(());
                     }
                 }
-                self.invoke(&mut rule.invoke, snapshot, candidate, &mut changes)
+                self.invoke(&rule.invoke, snapshot, candidate, &mut changes)
             })();
             result?;
             crate::game::multiplayer::prediction::EmissionRange::record(
@@ -196,7 +190,7 @@ impl ControllerRules {
 
     fn invoke<O>(
         &self,
-        invocation: &mut Invocation<O>,
+        invocation: &Invocation<O>,
         snapshot: &mut Snapshot,
         candidate: &mut Candidate,
         changes: &mut Changes,

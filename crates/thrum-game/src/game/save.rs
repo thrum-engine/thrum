@@ -850,13 +850,12 @@ use crate::{
     rule::{Invocation, ReadFunction, access::Column},
     save::params::{RestoredValue, SaveRequest},
 };
-use std::sync::Mutex;
 
 pub(super) struct Capture {
     kind: TypeId,
     name: &'static str,
-    reader: Arc<Mutex<Invocation<Captured>>>,
-    condition: Option<Arc<Mutex<Invocation<bool>>>>,
+    reader: Arc<Invocation<Captured>>,
+    condition: Option<Arc<Invocation<bool>>>,
     decoder: Decoder,
     columns: Vec<Column>,
 }
@@ -907,11 +906,11 @@ impl Decoder {
 impl Capture {
     /// What the capture and its condition read.
     pub(super) fn signatures(&self) -> Vec<crate::rule::access::Signature> {
-        let reader = self.reader.lock().expect("save capture").signature.clone();
-        let condition = self.condition.as_ref().map(|condition| {
-            let condition = condition.lock().expect("save condition");
-            condition.signature.clone()
-        });
+        let reader = self.reader.signature.clone();
+        let condition = self
+            .condition
+            .as_ref()
+            .map(|condition| condition.signature.clone());
         std::iter::once(reader).chain(condition).collect()
     }
 
@@ -921,15 +920,15 @@ impl Capture {
             signature,
             stream,
             identity,
-            invoke: mut captured,
-        } = capture.compile();
+            invoke: captured,
+        } = capture.schedule();
         let mut columns = Vec::new();
         T::__kept_columns(&mut columns);
         Self {
             kind: TypeId::of::<T>(),
             name: type_name::<T>(),
             columns,
-            reader: Arc::new(Mutex::new(Invocation {
+            reader: Arc::new(Invocation {
                 name,
                 signature,
                 stream,
@@ -946,7 +945,7 @@ impl Capture {
                         },
                     })
                 }),
-            })),
+            }),
             condition: None,
             decoder: Decoder::of::<T>(),
         }
@@ -956,11 +955,8 @@ impl Capture {
     pub(super) fn match_descriptor(
         &self,
     ) -> (&str, u128, usize, &'static str, Option<&'static str>) {
-        let reader = self.reader.lock().expect("capture callback").name;
-        let condition = self
-            .condition
-            .as_ref()
-            .map(|cond| cond.lock().expect("capture condition").name);
+        let reader = self.reader.name;
+        let condition = self.condition.as_ref().map(|cond| cond.name);
         (
             self.decoder.name,
             self.decoder.layout,
@@ -1007,19 +1003,9 @@ pub(super) fn check_captures(
                 "each save type has exactly one capture",
             ));
         }
-        check(
-            &capture.reader.lock().expect("save capture"),
-            module,
-            "save capture",
-            columns,
-        )?;
+        check(&capture.reader, module, "save capture", columns)?;
         if let Some(condition) = &capture.condition {
-            check(
-                &condition.lock().expect("save condition"),
-                module,
-                "save condition",
-                columns,
-            )?;
+            check(condition, module, "save condition", columns)?;
         }
         for &column in &capture.columns {
             if !columns.iter().any(|known| known.key == column.key) {
@@ -1062,7 +1048,7 @@ macro_rules! captures {
                 condition: impl ReadFunction<N, bool>,
             ) -> Self {
                 let mut capture = Capture::new(capture);
-                capture.condition = Some(Arc::new(Mutex::new(condition.compile())));
+                capture.condition = Some(Arc::new(condition.schedule()));
                 self.$description.captures.push(capture);
                 self
             }
@@ -1085,21 +1071,14 @@ impl TestGame {
         }
     }
 
-    fn invoke_save<O: Send + 'static>(&mut self, callback: Arc<Mutex<Invocation<O>>>) -> Result<O> {
-        let mut invocation = {
-            let original = callback.lock().expect("save callback");
-            Invocation {
-                name: original.name,
-                signature: original.signature.clone(),
-                stream: original.stream,
-                identity: original.identity,
-                invoke: Box::new(|_, _| unreachable!("save callback is forwarded")),
-            }
-        };
-        invocation.invoke = Box::new(move |context, parts| {
-            callback.lock().expect("save callback").call(context, parts)
-        });
-        self.run_invocation(invocation)
+    fn invoke_save<O: Send + 'static>(&mut self, callback: Arc<Invocation<O>>) -> Result<O> {
+        self.run_invocation(Invocation {
+            name: callback.name,
+            signature: callback.signature.clone(),
+            stream: callback.stream,
+            identity: callback.identity,
+            invoke: Box::new(move |context, parts| callback.call(context, parts)),
+        })
     }
 
     fn capture_for(&mut self, kind: TypeId, name: &'static str) -> Result<Captured> {

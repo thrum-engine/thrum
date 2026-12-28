@@ -2364,7 +2364,7 @@ impl TestGame {
 
     /// Where the committed world has its entities. It can be ahead of the last published page.
     pub(super) fn committed(&self) -> Standing<'_> {
-        let source = Source::Committed(self.authority.program.bindings());
+        let source = Source::Committed(self.authority.bindings());
         self.screen
             .standing(&self.authority.state, &self.runtime, source)
     }
