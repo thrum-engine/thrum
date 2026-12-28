@@ -1,6 +1,6 @@
 // Where a point lies in a lamp's map, and how the surface it lies on goes on through the texels round it.
 //
-// Four texels each for every lamp make a room's light step dear, so the map is unfolded once, at the point, and
+// Sixteen texels for every lamp make a room's light step dear, so the map is unfolded once, at the point, and
 // not at each texel. Between two of its folds the direction of a texel, before its length is made one, goes on
 // evenly from texel to texel, and so does how far it runs along the surface's normal. Its length does too, to a
 // two-thousandth part within the filter. A fold passes through the filter of a twentieth of all directions, and
@@ -46,8 +46,7 @@ struct LampBlock {
     far: vec4<f32>,
     clear: vec4<f32>,
 }
-fn lamp_block(look: LampLook, corner: vec2<f32>, layer: u32) -> LampBlock {
-    let far = lamp_map_block(corner,layer);
+fn lamp_block(look: LampLook, corner: vec2<f32>, far: vec4<f32>) -> LampBlock {
     // From the point to each texel. A gather answers in the order (0,1), (1,1), (1,0), (0,0).
     let x = corner.x-look.texel.x+vec4(0.5,1.5,1.5,0.5);
     let y = corner.y-look.texel.y+vec4(1.5,1.5,0.5,0.5);
@@ -67,8 +66,7 @@ fn lamp_nearest(x: vec4<f32>, y: vec4<f32>) -> vec4<f32> {
 }
 
 // `lamp_block` where the map is folded. `slant` is how far off the point is for how far off its plane is.
-fn lamp_block_at_a_fold(look: LampLook, slant: f32, lit_normal: vec3<f32>, corner: vec2<f32>, layer: u32) -> LampBlock {
-    let far = lamp_map_block(corner,layer);
+fn lamp_block_at_a_fold(look: LampLook, slant: f32, lit_normal: vec3<f32>, corner: vec2<f32>, far: vec4<f32>) -> LampBlock {
     let x = corner.x+vec4(0.5,1.5,1.5,0.5);
     let y = corner.y+vec4(1.5,1.5,0.5,0.5);
     let slopes = lamp_map_slopes((x-LAMP_MAP_GUTTER)/LAMP_MAP_SIDE,(y-LAMP_MAP_GUTTER)/LAMP_MAP_SIDE,lit_normal);
@@ -117,17 +115,36 @@ fn lamp_seen(index: u32, point: vec3<f32>, normal: vec3<f32>, arrives: vec3<f32>
     let first = floor(look.texel-0.5)-1.0;
     let part = look.texel-0.5-floor(look.texel-0.5);
     let layer = u32(map.w);
+    let a = lamp_map_block(first,layer);
+    let b = lamp_map_block(first+vec2(2.0,0.0),layer);
+    let c = lamp_map_block(first+vec2(0.0,2.0),layer);
+    let d = lamp_map_block(first+vec2(2.0,2.0),layer);
+    // Keep both exits inline. Moving them to a helper costs the room half a millisecond on M2 Pro.
+    // The plane factor is at least the length factor, even across a fold (where the
+    // latter is one). Round the maximum lamp_nearest outwards.
+    let nearest = min(min(a,b),min(c,d));
+    if all(nearest >= vec4(distance*0.99501)) { return 1.0; }
+    // Away from a fold every offset is at most two texels on either axis. Bound the
+    // length from below and the plane from above, rounding outwards at both limits.
+    // A filter of zeros has no blocker by lamp_filtered's convention.
+    let high = max(max(a,b),max(c,d));
+    let farthest = max(max(high.x,high.y),max(high.z,high.w));
+    let spread = 2.0*(abs(look.longer.x)+abs(look.longer.y));
+    let tilt = 2.0*(abs(look.steeper.x)+abs(look.steeper.y));
+    let ceiling = 1.0 + max(spread, tilt);
+    let least = (0.9949 - 3.0*LAMP_MAP_STEP*2.83)*(1.0-spread);
+    if !look.at_a_fold && farthest > 0.0 && farthest * ceiling < distance * least { return 0.0; }
     if look.at_a_fold {
         let slant = distance/height;
         return lamp_filtered(part,
-            lamp_block_at_a_fold(look,slant,lit_normal,first,layer),
-            lamp_block_at_a_fold(look,slant,lit_normal,first+vec2(2.0,0.0),layer),
-            lamp_block_at_a_fold(look,slant,lit_normal,first+vec2(0.0,2.0),layer),
-            lamp_block_at_a_fold(look,slant,lit_normal,first+vec2(2.0,2.0),layer));
+            lamp_block_at_a_fold(look,slant,lit_normal,first,a),
+            lamp_block_at_a_fold(look,slant,lit_normal,first+vec2(2.0,0.0),b),
+            lamp_block_at_a_fold(look,slant,lit_normal,first+vec2(0.0,2.0),c),
+            lamp_block_at_a_fold(look,slant,lit_normal,first+vec2(2.0,2.0),d));
     }
     return lamp_filtered(part,
-        lamp_block(look,first,layer),
-        lamp_block(look,first+vec2(2.0,0.0),layer),
-        lamp_block(look,first+vec2(0.0,2.0),layer),
-        lamp_block(look,first+vec2(2.0,2.0),layer));
+        lamp_block(look,first,a),
+        lamp_block(look,first+vec2(2.0,0.0),b),
+        lamp_block(look,first+vec2(0.0,2.0),c),
+        lamp_block(look,first+vec2(2.0,2.0),d));
 }

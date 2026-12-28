@@ -2722,6 +2722,7 @@ mod tests {
     mod even_light_gpu;
     #[cfg(all(target_os = "macos", feature = "creation-counters"))]
     mod forward_observation_gpu;
+    mod lamp_filter_gpu;
     mod motion;
     #[cfg(all(target_os = "macos", feature = "creation-counters"))]
     mod probe_volume_gpu;

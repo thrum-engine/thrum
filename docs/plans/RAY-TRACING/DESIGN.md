@@ -170,6 +170,9 @@ and no surface shades itself (`lamp_shadows/seen.wgsl`):
   of wallpaper was dark for a texel or two, and a room by one lamp looked drawn round in ink.
 - **The map is unfolded once for a lamp at a pixel.** From there the 16 texels follow its slopes, which is exact but for a
   two-thousandth part of a length. Only where a fold of the map passes through the filter is each texel unfolded by itself.
+- **The nearest and farthest distances can settle the whole filter.** If the nearest texel is clear even at
+  the centre's tolerance, all are clear. If the farthest is too near the lamp even for the steepest slope
+  across the four by four texels, all are in shadow. Otherwise each texel is compared with the plane as usual.
 - **A lamp behind the surface is asked nothing,** because it lights nothing there, unless light shines through the surface.
 
 Compute traces the maps. Rays start where they leave the box that the lamp's own body fills (`SyntheticPointLight::body`),

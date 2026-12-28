@@ -366,6 +366,7 @@ thrum-render	synthetic::tests::even_light_gpu::light_grows_without_patches_as_a_
 thrum-render	synthetic::tests::even_light_gpu::no_daylight_comes_through_the_joints_of_a_closed_room_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::even_light_gpu::the_ground_darkens_towards_a_round_foot_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::forward_observation_gpu::forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disabled	feature:thrum-render:creation-counters, workspace
+thrum-render	synthetic::tests::lamp_filter_gpu::the_bounds_preserve_the_full_lamp_filter_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::motion::metal_perspective_geometry_sky_and_stars_are_zero_under_static_jitter	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::motion::metal_sky_pan_and_solar_sidereal_phase_match_independent_projection	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::motion::metal_static_jitter_is_zero_at_every_texel_and_motion_control_is_nonzero	feature:thrum-render:creation-counters, workspace
