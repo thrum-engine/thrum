@@ -77,7 +77,8 @@
                 face = mix(face, surf_shore_face(input.world.xz), distant);
             }
         }
-        let up = abs(sheet_area.y) / max(length(sheet_area), 1e-20);
+        let sheet = select(sheet_area, surf_normal, PLUNGING_SURF && use_sheet_normal);
+        let up = abs(sheet.y) / max(length(sheet), 1e-20);
         let incline = (1.0 - smoothstep(0.52, 0.92, up)) * smoothstep(0.004, 0.042, row.loss);
         let folded = !faces_camera && view.camera_xyz_time.y > row.level;
         // Project the motion since the last accepted frame onto the
@@ -86,6 +87,13 @@
         if PLUNGING_SURF && !RUNUP_SURF && use_sheet_normal
             && water.level_dt_reset.z <= 0.5 && input.previous.w > 0.0 {
             travel = length(film_dx * screen_motion.x + film_dy * screen_motion.y);
+        }
+        // Interpolate the original material label with fresh surface
+        // area created by the roller. Both use the same local footprint.
+        if PLUNGING_SURF && use_sheet_normal {
+            film_rest=mix(film_rest,input.rest,0.5);
+            film_dx=mix(film_dx,dx,0.5);
+            film_dy=mix(film_dy,dy,0.5);
         }
         let material=vec4(film_rest,max(length(film_dx),length(film_dy)),travel);
         whitewater=foam_surface(input.world,input.rest,material,row,dx,dy,determinant,
@@ -97,9 +105,15 @@
             let above = smoothstep(0.07, 0.87, input.world.y - datum);
             let separated = max(above, incline);
             let tip = smoothstep(0.04, 0.74, face);
+            // The column amounts are per horizontal area. On a
+            // nearly vertical moving sheet the footprint narrows.
+            // Project the covered area before scattering. Diluting
+            // optical depth alone leaves a dense column opaque.
+            let span=mix(1., up, separated);
             let contact = 1.0 - separated * (1.0 - tip);
-            let film = whitewater.y * mix(0.035, 1.0, max(tip, contact));
-            whitewater = vec4(whitewater.x * contact, film, whitewater.zw);
+            let film = whitewater.y * mix(0.035, 1.0, contact * span);
+            plume.x *= contact * span;
+            whitewater = vec4(whitewater.x, film, whitewater.zw);
         }
         covariance*=1.0-0.65*whitewater.w;
         // Slicks damp incoming ripples. A steep rising front and the
@@ -213,6 +227,11 @@
     var opposite_variance=0.;
     if CAVITY_NODES>0u && PLUNGING_SURF && OPTICS_ENABLED && use_sheet_normal && water.overlay.w>=4u {
         h=hollow_at(input.world,frame[1]);
+        if FOAM_ENABLED && h.support>0. && (whitewater.y>0. || whitewater.x*plume.x>0.) {
+            let wet=attached_water(h);
+            whitewater.y*=wet;
+            plume.x*=wet;
+        }
         let bands=vec3(water.recovery[0].w,water.recovery[1].w,water.recovery[2].w);
         opposite_variance=tail+0.5*dot(bands,row.gains.yzw*row.gains.yzw)+0.5*variance;
     }

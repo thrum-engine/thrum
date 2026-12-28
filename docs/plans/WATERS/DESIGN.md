@@ -156,6 +156,9 @@ Surf is an option on the map (`SurfProfile`), for seas and basins only.
   The two material stations that meet bound a loop. The remaining air sets its size and position as the outer wave
   advances. Its panels return to the outer surface over a gravity time. Otherwise the crest jumps when the last
   column vents. The loop approximates a single pocket and the vertical correction keeps the signed water area fixed.
+- **Foam belongs to the lower surface under a curl.** Test the signed distance below the drawn surface for an air gap.
+  Refracted light sees bubbles only up to the exit. A widening cone in the hollow estimates how much sky the roof hides.
+  At impact one of three spray lanes joins adjacent launches in a moving sheet. The others carry drops and mist.
 - **The surf cache reads the shore tables once for the nodes in view** (`surf/cache.rs`). Reading them again in each draw
   was far too slow to ship.
 

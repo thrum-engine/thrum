@@ -39,7 +39,9 @@ pub(super) fn crest(
     // Four equal-speed modes have twice one mode's squared speed as
     // their total velocity variance. Bound a coherent peak separately.
     let spread = (1.225_f64 / (2. * 1000.)).sqrt() * forward;
-    let t = (clear / wave.amplitude).min(1.);
+    // The last four peak displacements taper to zero at contact.
+    // The thin descending edge can pass below the offshore datum.
+    let t = (clear / (0.5 * wave.amplitude)).min(1.);
     let speed =
         t * t * (3. - 2. * t) * spread.min(slope.recip()).min(0.125 * wave.amplitude / peak);
     [speed * rise, speed * lift]

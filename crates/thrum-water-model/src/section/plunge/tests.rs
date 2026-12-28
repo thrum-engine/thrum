@@ -220,6 +220,16 @@ fn the_airborne_crest_moves_across_the_sheet_with_bounded_energy() {
         let t = period * f64::from(i) / 256.;
         let [rise, lift] = at(0., t);
         assert!(rise.abs() <= 0.125 * amplitude);
+        // Keep the entire exposed signal down to four peak heights.
+        // Closer to the strike its peaks must not cross the water.
+        for q in [0.015, 0.125, 0.25, 0.5] {
+            let clear = q * amplitude;
+            let [perturbed, _] = super::agitation::crest(0., t / period, clear, speed, wave);
+            assert!(perturbed.abs() < clear);
+            if q >= 0.5 {
+                assert!((perturbed - rise).abs() < 1e-12);
+            }
+        }
         let replay = at(0., t + period);
         assert!((replay[0] - rise).abs() < 1e-10 && (replay[1] - lift).abs() < 1e-10);
         let dt = 0.00001;

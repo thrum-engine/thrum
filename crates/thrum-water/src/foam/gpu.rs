@@ -231,6 +231,11 @@ impl Foam {
              const FOAM_HANDOFF_CELLS: u32 = {handoff_cells}u;\nconst FOAM_HANDOFF: bool = {surf};\n\
              const HULL_LIMIT: u32 = {HULL_LIMIT}u;\nconst COMPONENT_LIMIT: u32 = {COMPONENT_LIMIT}u;\n\
              const IMPACT_LIMIT:u32 = {IMPACT_LIMIT}u;\nconst FAN_COUNT:u32 = {FAN_COUNT}u;\nconst SPRAY_SIDE: u32 = {SPRAY_SIDE}u;\n"
+        ) + &format!(
+            "const RIM_START={}u; const RIM_SAMPLES={}u; const JET_SAMPLES={}u;\n",
+            Self::SHORE_SPRAY_COUNT,
+            Self::RIM_SAMPLES,
+            Self::JET_SAMPLES
         ) + include_str!("../column/records.wgsl")
             + include_str!("parcel.wgsl")
     }
@@ -239,12 +244,6 @@ impl Foam {
         if let Some(surf) = surf {
             SurfGpu::source(0, SURF_FIRST, surf.features())
                 + &format!("const SHORE_SPRAY = {shore_spray};\n")
-                + &format!(
-                    "const RIM_START={}u; const RIM_SAMPLES={}u; const JET_SAMPLES={}u;\n",
-                    Self::SHORE_SPRAY_COUNT,
-                    Self::RIM_SAMPLES,
-                    Self::JET_SAMPLES
-                )
                 + include_str!("spray_rim.wgsl")
                 + include_str!("spray_shore.wgsl")
                 + include_str!("shore.wgsl")

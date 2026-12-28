@@ -61,6 +61,47 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
     return SprayVertex(clip, vec2(coord, seconds), strength, p, 8.);
 }
 
+// The first sublane traces a connected splash between neighbouring
+// contacts. The remaining sublanes carry the detached spray and mist.
+fn splash_sheet(first: SprayParcel, index: u32, base: u32, vertex: u32, blank: SprayVertex) -> SprayVertex {
+    let mask = u32(FOAM_SIDE - 1);
+    let next = foam_stocks.spray[base + ((index - base + 1u) & mask)];
+    if next.drift_cover_seed.w < 384. || next.drift_cover_seed.w >= BOW_FAN {
+        return blank;
+    }
+    let segment = next.origin_time.xz - first.origin_time.xz;
+    let width = length(segment);
+    let feeding = spray_parameters().y;
+    if width < 1e-5 || width > 1.5 * FOAM_SPACING[0] || feeding <= 0. ||
+       abs(first.origin_time.w - next.origin_time.w) > feeding { return blank; }
+    let corner = array(vec2(0.,0.), vec2(1.,0.), vec2(0.,1.),
+        vec2(0.,1.), vec2(1.,0.), vec2(1.,1.))[vertex % 6u];
+    let section = (f32(vertex / 6u) + corner.y) / 6.;
+    let start = mix(first.origin_time, next.origin_time, corner.x);
+    let source = mix(first.drift_cover_seed, next.drift_cover_seed, corner.x);
+    let side = dot(start.xz, segment / width);
+    let age = max(0., spray_seconds() - start.w);
+    let normal = (floor(source.w) - 384.) * 0.25;
+    let plane = length(source.xy);
+    let speed = length(vec2(plane,normal));
+    let forward = source.xy / max(plane, 0.001);
+    // Successive releases emerge from a moving point of impact.
+    // Reorient the incident speed without increasing its energy.
+    let fraction = fract(source.w);
+    let tilt = 0.82 + 0.48 * fraction + 0.29 * foam_noise(vec2(1.7 * side, 4.3));
+    let angle = min(1.57079633, tilt * atan2(normal, max(0.001,plane)));
+    let lift = speed * sin(angle);
+    let detach = feeding * (0.72 + 0.28 * fraction);
+    let flight = min(age, detach) * section;
+    let release = age - flight;
+    let xz = start.xz + 0.5 * source.xy * release + forward * (speed * cos(angle) * flight);
+    let y = start.y + flight * (lift - 4.905 * flight);
+    let p = vec3(xz.x, y, xz.y);
+    let opacity = smoothstep(0.0,0.55,source.z) * smoothstep(0.,0.15,age/feeding)
+        * (1.-smoothstep(0.13,1.,release/feeding)) * (1.-smoothstep(0.91,1.42,age/detach));
+    return SprayVertex(view.view_proj * vec4(p,1.), vec2(1.83 * side,section),opacity,p,10.);
+}
+
 @vertex fn spray_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> SprayVertex {
     let blank = SprayVertex(vec4(2.0, 2.0, 0.0, 1.0), vec2(0.0), 0.0, vec3(0.0), 0.0);
     var parcel = foam_stocks.spray[instance];
@@ -78,6 +119,12 @@ fn bow_sheet(parcel: SprayParcel, index: u32, vertex: u32, blank: SprayVertex) -
     if impact {
         let travel=foam_stocks.spray[instance-instance%FAN_COUNT].origin_time;
         return impact_vertex(parcel, travel, instance, vertex, age, blank);
+    }
+    if seed >= 384. && seed < BOW_FAN {
+        let start = RIM_START + RIM_SAMPLES * u32(FOAM_SIDE);
+        if instance >= start && instance < start + u32(FOAM_SIDE) {
+            return splash_sheet(parcel, instance, start, vertex, blank);
+        }
     }
     return spray_fan(parcel, vertex, age, life, blank);
 }

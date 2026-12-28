@@ -23,6 +23,10 @@ const LAG_LAYERS: usize = SECTORS * RUNGS / CHANNELS;
 const EXPOSURE_LAYERS: usize = SECTORS / CHANNELS;
 const BINDINGS: u32 = 5;
 pub(crate) const QUERY_ONE_SHEET: u32 = 2;
+pub(crate) const SECTION_OPTICS: &str = concat!(
+    include_str!("surface/section_field.wgsl"),
+    include_str!("surface/cavity.wgsl"),
+);
 pub(crate) const QUERY_WAVE_LANES: u32 = 8;
 
 #[repr(C)]

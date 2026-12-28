@@ -21,14 +21,23 @@
         }
         transmitted+=paths.transmission*bed;
     }
-    // Air in the water scatters the transmitted path. Mixing it into
-    // the outgoing sum would also absorb reflected sky and solar glitter.
+    // A view through the lip sees only the bubbles up to the exit.
+    // Use this same air layer on either background (sea or barrel).
+    var sheet_ray:vec3<f32>;
+    var wall:Wall;
+    var limit=64.*AIR_SCALE;
+    if PLUNGING_SURF && OPTICS_ENABLED && use_sheet_normal && h.support>0. {
+        sheet_ray=refract(-v,n,1./1.333);
+        wall=first_wall(h,sheet_ray,-1.);
+        limit=mix(limit,wall.travel,wall.weight);
+    }
+    var bubbles=vec4(0.);
     if FOAM_ENABLED && whitewater.x>0.0 {
         let ray = refract(-v, n, 1. / 1.333);
         let downward = max(0.08, -ray.y);
         // The lens uses the same stock, radius and rise distance. Stop
         // at the bed or an intervening solid when the layer is shallow.
-        let depth = select(64. * AIR_SCALE, max(0., paths.edge_depth), OPTICS_ENABLED);
+        let depth = min(limit,select(64. * AIR_SCALE, max(0., paths.edge_depth), OPTICS_ENABLED));
         let filling = 1. - exp(-depth / (2. * AIR_SCALE));
         let tau = AIR_OPACITY * whitewater.x * plume.y * filling * (2. - filling);
         // For a thin sheet the mean scattering depth approaches half
@@ -37,7 +46,8 @@
         let mean = AIR_SCALE * filling / (1. + tau);
         let loss = exp(-column_loss(downward) * mean);
         let cloud = incident * loss / 3.14159265;
-        transmitted = mix(transmitted, cloud, plume.x * bubble_return(tau));
+        bubbles=vec4(cloud,plume.x*bubble_return(tau));
+        transmitted = mix(transmitted, cloud, bubbles.w);
     }
     light+=(1.0-fresnel)*transmitted;
     // Height in RMS-wave units and horizontal compression locate the thin
@@ -94,12 +104,11 @@
                 let visible=visibility*(1.0-water_fresnel(sqrt(cosine2)))*(1.-h.support);
                 let jet=sky_light*water.scatter.rgb/3.14159265*(1.0-attenuation)
                     +incident_beam*single + sky*attenuation;
-                light=mix(light,paths.reflected+(1.0-fresnel)*jet,visible);
+                light=mix(light,paths.reflected+(1.0-fresnel)*mix(jet,bubbles.xyz,bubbles.w),visible);
             }
         }
         if h.support>0. {
-            let ray=refract(-v,n,1./1.333);
-            let wall=first_wall(h,ray,-1.);
+            let ray=sheet_ray;
             let incidence=dot(wall.normal,ray);
             if wall.weight>0. && incidence>0. {
                 let separation=incidence*wall.travel;
@@ -112,13 +121,18 @@
                 let single=jet_scatter(ray,l,rear.xyz,separation,wall.travel,attenuation);
                 let exit=escape_cone(ray,rear.xyz,rear.w+fan);
                 let sky=environment_sky_radiance(select(vec3(0.,1.,0.),exit.xyz,exit.w>0.));
+                var open=exit.w;
+                if open>0. {
+                    let origin=h.point+section_point(h,ray)*(wall.travel/h.cell);
+                    open*=sky_from_barrel(h,origin,exit.xyz,rear.w+fan);
+                }
                 let facet=1.333*ray-l;
                 let solar=through_sun(ray,rear.xyz,l,rear.w+fan*1.333*1.333/dot(facet,facet));
                 let source=sky_light*water.scatter.rgb/3.14159265;
                 let bounce=incident*water.scatter.rgb/3.14159265;
-                let through=mix(bounce,sky,exit.w)+incident_beam*min(48.,solar);
+                let through=mix(bounce,sky,open)+incident_beam*min(48.,solar);
                 let jet=source*(1.-attenuation)+incident_beam*single+through*attenuation;
-                light=mix(light,paths.reflected+(1.-fresnel)*jet,
+                light=mix(light,paths.reflected+(1.-fresnel)*mix(jet,bubbles.xyz,bubbles.w),
                     wall.weight*smoothstep(0.,0.22,incidence));
             }
         }

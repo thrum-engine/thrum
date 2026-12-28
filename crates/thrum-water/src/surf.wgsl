@@ -181,10 +181,10 @@ struct Pulse {
 }
 
 // Same exposed crest as section/plunge/agitation.rs. Only the free
-// sheet above both the datum and the strike can carry these ripples.
+// sheet above the strike can carry these ripples.
 fn crest_ripple(point:vec2<f32>, phase:f32, flow:vec4<f32>)->vec2<f32> {
-    let clear=flow.y-max(0.,surf.strike.z);
-    if SURF_RUNUP_ENABLED || clear<=0.0 || flow.z<=0.0 {return vec2(0.0);}
+    let clear=flow.y-surf.strike.z;
+    if clear<=0.0 || flow.z<=0.0 {return vec2(0.0);}
     let axis=surf.transect.zw;
     let l=dot(point-surf.transect.xy,vec2(-axis.y,axis.x));
     let harmonic=vec4(8.,13.,17.,21.);
@@ -194,7 +194,7 @@ fn crest_ripple(point:vec2<f32>, phase:f32, flow:vec4<f32>)->vec2<f32> {
     let angle=k*l+SURF_TAU*(vec4(0.,0.25,0.5,0.75)-harmonic*phase);
     let spread=sqrt(1.225/(2.*1000.))*flow.z;
     let cap=min(1.0/dot(inv,abs(k)),0.125*surf.carrier.z/dot(inv,vec4(1.)));
-    let speed=smoothstep(0.,surf.carrier.z,clear)*min(spread,cap);
+    let speed=smoothstep(0.,0.5*surf.carrier.z,clear)*min(spread,cap);
     return speed*vec2(dot(cos(angle),inv),dot(sin(angle),vec4(1.0)));
 }
 
