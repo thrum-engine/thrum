@@ -149,7 +149,9 @@ fn a_submerged_body_leaves_rising_air_between_the_bed_and_the_surface() {
         )
         .expect("drop offshore");
         let mut host = support::Fixture::from_game(&gpu, [480, 270], scene.game, scene.report);
-        host.frame_without_timings(0.);
+        // Material compilation runs on wall time. Hold the stone in place
+        // until the island is in the reference image, even on a busy GPU.
+        host.warm_cooked_with_clock(|_| 0.);
         let mut tick = 0;
         let mut at = |to: u32| {
             while tick < to {
@@ -216,7 +218,7 @@ fn a_sinking_sphere_raises_a_delayed_column_then_clears_the_air() {
         .expect("vertical drop");
         let mut host = support::Fixture::from_game(&gpu, [480, 270], scene.game, scene.report);
         host.parameters(r#"{"stone.view":1}"#);
-        host.frame_without_timings(0.);
+        host.warm_cooked_with_clock(|_| 0.);
         let mut current = 0;
         let mut picture = |to: u32| {
             while current < to {
