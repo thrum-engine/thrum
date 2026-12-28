@@ -19,7 +19,7 @@ GAME = (
 RENDER = (
     "abi capabilities records binding error memory render_config shader_constants shaders joined_text pass_key",
     "graph graph_record command_recording timing timestamp_permit",
-    "resources pools shared_gpu live_pipeline live_shaders history hook",
+    "resources pools products shared_gpu live_pipeline live_shaders history hook",
     "lighting atmosphere light light_group sun_path wetness look",
     "features synthetic solid sprite visibility pick",
     "runtime_host runtime present frame governor contribution extract apple_tile registry_audit cloud_sea drawn3d rain",

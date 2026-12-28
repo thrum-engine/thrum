@@ -4,7 +4,7 @@
 pub struct Config {
     /// Prefix of every standard-error diagnostic, for example the binary name.
     pub name: &'static str,
-    /// What the program takes after its name. The window's runners and [`crate::sky::run`] refuse
+    /// What the program takes after its name. The window's runners and `sky::run` refuse
     /// anything else before they open anything, and print this for `--help`. `None` leaves the
     /// arguments to a program that has read them all itself.
     pub arguments: Option<&'static [crate::arguments::Argument]>,

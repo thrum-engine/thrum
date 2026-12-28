@@ -17,7 +17,7 @@ autotests = false
 default = ["qualification-compression", "scene-page", "panel"]
 # The page of an engine scene, opened by `sky::run`. A game has a page of its own, and without this
 # feature its program does not carry a second one.
-scene-page = []
+scene-page = ["dep:thrum-asset-gpu"]
 # The frame profiler among the controls that a maker works beside a running program. A finished game has
 # no such panel and declares nothing for one.
 panel = []
@@ -39,7 +39,6 @@ dev-link = ["live-shaders", "panel", "dep:thrum-link", "dep:serde"]
 gamepad = []
 
 [dependencies]
-thrum-asset-gpu = { version = "=0.1.0", path = "../thrum-asset-gpu" }
 thrum-controls = { version = "=0.1.0", path = "../thrum-controls" }
 thrum-core = { version = "=0.1.0", path = "../thrum-core" }
 thrum-link = { version = "=0.1.0", path = "../thrum-link", optional = true }
@@ -73,7 +72,11 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSNotification", "NSObject", "NSProcessInfo", "NSRunLoop", "NSString"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CABase", "CADisplayLink", "CAFrameRateRange", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+thrum-asset-gpu = { version = "=0.1.0", path = "../thrum-asset-gpu" }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+thrum-asset-gpu = { version = "=0.1.0", path = "../thrum-asset-gpu", optional = true }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }
 wasm-bindgen = "0.2.129"
 js-sys = "0.3.106"

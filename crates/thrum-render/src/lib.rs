@@ -50,6 +50,7 @@ pub mod memory;
 mod pass_key;
 pub mod pick;
 pub mod present;
+pub mod products;
 #[cfg(feature = "weather")]
 pub mod rain;
 mod records;

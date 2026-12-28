@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use thrum_asset::{AssetError, BrowserFetch, DevClient, Fetch, FetchReply};
-use thrum_asset_gpu::RemoteFeed;
+use thrum_render::products::RemoteFeed;
 
 /// The origin the store client is given; each request it makes is moved beside the publication.
 const ORIGIN: &str = "http://exported.store";

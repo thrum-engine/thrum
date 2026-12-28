@@ -5,7 +5,7 @@
 //! recovery, the typed demo-control panel with `THRUM_PARAMS` files, and a bounded frames
 //! report. A game supplies its prepared frame runtime, controls and keys through [`Game`].
 //!
-//! [`sky`] is a small kit for still scenes: a physically based sky and Sun, a lit ground, a
+//! `sky` is a small kit for still scenes: a physically based sky and Sun, a lit ground, a
 //! look-at camera and cooked meshes, mapped from controls each frame. Start from
 //! `examples/starter`.
 //!
@@ -66,6 +66,7 @@ pub mod profile;
 // platform-only tests: they make the system's own tree, which only the Mac and the iPhone have.
 #[cfg(all(feature = "interface", any(target_os = "macos", target_os = "ios")))]
 mod reader;
+#[cfg(any(not(target_arch = "wasm32"), feature = "scene-page"))]
 pub mod sky;
 pub mod surface;
 #[cfg(target_arch = "wasm32")]

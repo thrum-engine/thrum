@@ -502,7 +502,7 @@ impl<G: MobileGame> Owner<G> {
             capabilities.recipe(),
             capabilities.registry_digest(),
             capabilities.unified_memory(),
-            thrum_asset_gpu::texture_profiles(device.features()),
+            thrum_render::products::texture_profiles(device.features()),
             device.limits().max_storage_buffers_per_shader_stage
         );
         self.gpu = Some(Gpu {

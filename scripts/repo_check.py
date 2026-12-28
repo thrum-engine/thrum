@@ -61,6 +61,8 @@ TOOL = MATCH | {"thrum-app-web", "thrum-cli", "thrum-cook", "thrum-hearing", "th
                 "thrum-playtest", "thrum-review", "thrum-test-support"}
 INDOOR = MATCH | {"thrum-app", "thrum-asset-gpu", "thrum-audio", "thrum-hearing",
                   "thrum-land-gpu", "thrum-nav-overlay", "thrum-render", "thrum-ui"}
+FLAT_SHELL = {"thrum-app", "thrum-asset", "thrum-controls", "thrum-core",
+              "thrum-render", "thrum-shader-check", "thrum-ui"}
 WEATHER = {"thrum-cloud-model", "thrum-clouds"}
 # The spectrum samples rain forcing, which uses the CPU cloud field. The cloud drawer is optional.
 WATER = {"thrum-cloud-model", "thrum-rain-model", "thrum-sea", "thrum-sea-model", "thrum-water", "thrum-water-model"}
@@ -72,6 +74,7 @@ FEATURE_TREES = (
     ("cli", "thrum-cli", None, TOOL),
     ("headless", "thrum-game", "", HEADLESS),
     ("multiplayer", "thrum-game", "multiplayer", MATCH),
+    ("flat-shell", "thrum-app", "interface,gamepad,browser-capture,pinned-metal", FLAT_SHELL),
     ("indoor", "thrum-game", "play,ui,sound,multiplayer", INDOOR),
     ("weather", "thrum-game", "play,ui,sound,multiplayer,weather", INDOOR | WEATHER),
     ("water", "thrum-game", "play,ui,sound,multiplayer,water", INDOOR | WATER),
@@ -88,7 +91,8 @@ def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False):
         if features is None:
             args += ["--all-targets"]
         else:
-            args += ["--no-default-features", "--target", "all", "--edges", "normal"]
+            target = "wasm32-unknown-unknown" if label in {"flat-shell", "flat"} else "all"
+            args += ["--no-default-features", "--target", target, "--edges", "normal"]
             if features:
                 args += ["--features", features]
         result = subprocess.run(args, cwd=root, text=True, capture_output=True)

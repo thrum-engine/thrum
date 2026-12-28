@@ -436,7 +436,8 @@ class RepositoryChecks(unittest.TestCase):
                     else:
                         self.assertIn("--no-default-features", flags)
                         self.assertIn("normal", flags)
-                        self.assertIn("all", flags)
+                        web = name in {"flat-shell", "flat"}
+                        self.assertIn("wasm32-unknown-unknown" if web else "all", flags)
                         if features:
                             self.assertIn(features, flags)
                     return "\n".join(errors)

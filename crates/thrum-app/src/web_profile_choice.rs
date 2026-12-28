@@ -5,7 +5,7 @@
 //! nothing from an observed loss until a replacement publishes, and one notice for each published
 //! replacement. Everything comes from the opened device's enabled features and generation, never
 //! from what the shell requested, and [`DeviceProfiles::choice`] works the choice out with
-//! `thrum_asset_gpu::profile_choice`, the one calculation the loader of that generation uses too.
+//! `thrum_render::products::profile_choice`, the one calculation the loader of that generation uses too.
 // Its public type is reached through `thrum_app::web`, which only wasm32 builds; native builds
 // compile this module for its tests alone.
 #![cfg_attr(
@@ -68,7 +68,7 @@ impl DeviceProfiles {
     /// Give it to `DevClient::choose` before fetching for this generation.
     #[must_use]
     pub fn choice(&self, preference: Option<&[Profile]>) -> ProfileChoice {
-        thrum_asset_gpu::profile_choice(self.generation, self.families, preference)
+        thrum_render::products::profile_choice(self.generation, self.families, preference)
     }
 }
 
