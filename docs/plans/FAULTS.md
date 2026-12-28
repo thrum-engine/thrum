@@ -71,8 +71,10 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
   beads and lose their splash at the pool. Seen.
 - The reef breaker has an even rim at 8.33 s in `player.break`. A few dark pixels blink at the far bank in
   `player.crossing` at 3.70 s. Seen.
-- A starting boat can send out a ring. Hull pressure now has a hydrostatic reference, but a boat already moving at the
-  first tick has no earlier wake (`crates/thrum-water/src/interaction/gpu.rs`).
+- In calm water the first crest of a launch's wake can catch the sun in a ruler-straight line to the edge of the
+  picture. From the quarter on a lake at 5 m/s the stern throws spray in regular puffs. The opening estimate
+  assumes a straight approach for up to 3.6 s. At 5–5.6 s in `player.crossing` the bow pitches but throws
+  little extra spray as it meets the other boat's crest. Seen.
 - Leaves that settle on a lake come to rest as one thin arc about 9 m wide. Older.
 - Even rain leans the same way in any wind: its streaks have a fixed one (`crates/thrum-water/src/rain.rs`). Read.
 - Ground wetted by even rain cannot be saved: `GroundStores` and `RainExchange` have no encoding
