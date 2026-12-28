@@ -1,5 +1,18 @@
 //! Source contracts shared by the cooker and headless games.
 //! Parsing takes a path for diagnostics and source text supplied by the caller.
+//!
+//! ```
+//! use std::path::Path;
+//! use thrum_schema::{effect::Names, sheet};
+//!
+//! let path = Path::new("marks/marks.sheet.ron");
+//! let sheet = sheet::load(path, r#"Sheet(grid: (16, 16), frames: ["spark"])"#).unwrap();
+//! let mut names = Names::default();
+//! names.add_sheet("marks", &sheet.frames, sheet.clips.keys());
+//! let source = r#"Effect(sprite: Frame("marks/spark"))"#;
+//! assert!(names.load(Path::new("burst.effect.ron"), source).is_ok());
+//! ```
+
 use serde::Serialize;
 use std::path::Path;
 
