@@ -278,7 +278,7 @@ impl Source {
         }
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
-            drawn.write(&game, &self.assets.catalog);
+            drawn.write(&game.screen, &self.assets.catalog);
             #[cfg(target_arch = "wasm32")]
             {
                 let looks = game.screen.looks.borrow();

@@ -1084,6 +1084,14 @@ fn rejected(error: impl std::fmt::Display) -> GameError {
 }
 
 impl TestGame {
+    fn prepare_drawn(
+        &self,
+        cooked: Option<&thrum_asset_gpu::CookedAssets>,
+    ) -> Option<drawn3d::Made> {
+        let draw = self.art.drawn.filter(|_| self.is_3d())?;
+        Some(draw.prepare(cooked, self.max_particle_capacity()))
+    }
+
     #[cfg_attr(
         not(all(feature = "dev", feature = "ui")),
         expect(

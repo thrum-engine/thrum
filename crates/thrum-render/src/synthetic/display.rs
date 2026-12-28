@@ -432,7 +432,7 @@ impl Tone {
         #[cfg(not(target_os = "macos"))]
         let pattern = false;
         let shader = if let Text::Lens(text) | Text::Made(text) = text {
-            crate::shaders::compile_lens(device, "display through a lens", text)
+            crate::shaders::compile_effect(device, "display through a lens", text)
         } else if pattern {
             crate::shaders::Shader::DisplayPattern.compile(device, "synthetic authored SDR display")
         } else if glow {

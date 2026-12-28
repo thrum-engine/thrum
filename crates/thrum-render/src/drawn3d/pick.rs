@@ -1,12 +1,9 @@
 //! Which of a picture's particles, lines and decals can be on a pixel.
 
+use crate::{contribution::ShadowBounds, pick::PickView};
 use glam::Vec3;
-use thrum_render::{contribution::ShadowBounds, pick::PickView};
 
 use super::{DEEP, Mark, Picture, Quad, Source, look};
-
-/// The system of a [`Thing::Piece`](thrum_render::pick::Thing::Piece) that `Draw3d` drew.
-pub(in crate::game::play) const DRAWN: &str = "Draw3d";
 
 /// The box round one quad, with room for its turn and for a line's round ends.
 fn quad_box(quad: &Quad) -> ([f32; 3], [f32; 3]) {

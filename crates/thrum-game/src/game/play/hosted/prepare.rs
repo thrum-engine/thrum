@@ -20,7 +20,7 @@ use super::overlay;
 use super::watched;
 use super::{
     AssetReader, Gpu, Hosted, Prepared, Retained, SceneState, Solid, Source, World, clock_of,
-    drawn3d, lands, outdoors, picture, rejected, scene_lighting, shape_sprite_scene, solids,
+    lands, outdoors, picture, rejected, scene_lighting, shape_sprite_scene, solids,
 };
 
 #[cfg(feature = "dev")]
@@ -143,19 +143,17 @@ impl Hosted {
             &mut scene,
             (&game.borrow_mut(), true),
         )?;
+        let products = contribution.as_ref();
         world.loading.clone_from(&assets.loading);
         #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
         if let Some(link) = &mut game.borrow_mut().dev_link {
-            link.cooked = contribution
-                .as_ref()
-                .map(thrum_asset_gpu::CookedAssets::stats);
+            link.cooked = products.map(thrum_asset_gpu::CookedAssets::stats);
             if let Some(frames) = &self.dev_frames {
-                frames.costs.lock().expect("frame costs").lease = contribution
-                    .as_ref()
-                    .map(thrum_asset_gpu::CookedAssets::lease);
+                frames.costs.lock().expect("frame costs").lease =
+                    products.map(thrum_asset_gpu::CookedAssets::lease);
             }
         }
-        let (drawn, drawer) = drawn3d::prepare(&game.borrow_mut(), contribution.as_ref()).unzip();
+        let (drawn, drawer) = game.borrow_mut().prepare_drawn(products).unzip();
         #[cfg(feature = "dev")]
         let over = overlay::over(&game.borrow_mut(), &mut world);
         #[cfg(not(feature = "dev"))]
@@ -168,7 +166,7 @@ impl Hosted {
                     capacity,
                     gpu.capabilities,
                     cooked,
-                    contribution.as_ref(),
+                    products,
                 ))
             })
         };

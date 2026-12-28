@@ -10,10 +10,11 @@ use thrum_animation::cloth::{Garment, Stands};
 use thrum_animation::{Body, Foothold, Label, Locomotion, MidPose, Pose, Published, Support, Tier};
 use thrum_core::Handle;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::Models;
 #[cfg(feature = "dev")]
 use super::lately::{ASKED, Lately, Step};
 use super::{
-    Models,
     acting::{Able, Doing, sight},
     cloths::{self, Clothes, Moment},
     falling::{Falling, WALKS},

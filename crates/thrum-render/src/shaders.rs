@@ -990,8 +990,8 @@ pub(crate) fn compile_surface_light(
     compile(device, "light on shaded surfaces", source.into())
 }
 
-/// Compile the display text that a lens lends.
-pub(crate) fn compile_lens(
+/// Compile the final composition of an effect or display lens through the same device catalog.
+pub(crate) fn compile_effect(
     device: &impl ShaderDevice,
     label: &str,
     source: &str,

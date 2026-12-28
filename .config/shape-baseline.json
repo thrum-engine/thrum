@@ -147,7 +147,6 @@
     "live-authority": {
       "version": 1,
       "files": {
-        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 4,
         "crates/thrum-game/src/game/play/hosted/extraction.rs": 7,
         "crates/thrum-game/src/game/play/hosted/solids.rs": 16,
         "crates/thrum-game/src/game/play/hosted/solids/extract.rs": 2
@@ -274,8 +273,7 @@
         "crates/thrum-game/src/game/play/hosted.rs": 29,
         "crates/thrum-game/src/game/play/hosted/cloud_sea.rs": 2,
         "crates/thrum-game/src/game/play/hosted/content.rs": 10,
-        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 13,
-        "crates/thrum-game/src/game/play/hosted/drawn3d/pick.rs": 1,
+        "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 12,
         "crates/thrum-game/src/game/play/hosted/extraction.rs": 6,
         "crates/thrum-game/src/game/play/hosted/flat.rs": 6,
         "crates/thrum-game/src/game/play/hosted/interface.rs": 14,
@@ -297,7 +295,7 @@
         "crates/thrum-game/src/game/play/hosted/shaders.rs": 2,
         "crates/thrum-game/src/game/play/hosted/shades.rs": 7,
         "crates/thrum-game/src/game/play/hosted/shapes.rs": 7,
-        "crates/thrum-game/src/game/play/hosted/solids.rs": 26,
+        "crates/thrum-game/src/game/play/hosted/solids.rs": 25,
         "crates/thrum-game/src/game/play/hosted/surfaces.rs": 12,
         "crates/thrum-game/src/game/play/hosted/wheels.rs": 14,
         "crates/thrum-game/src/game/play/hosted_assets.rs": 9,

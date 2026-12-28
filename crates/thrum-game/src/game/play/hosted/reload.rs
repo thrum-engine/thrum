@@ -12,7 +12,7 @@ use thrum_render::{
 
 use super::{
     super::super::assets::Assets, super::hosted_assets::AssetReader, Source, World, content,
-    drawn3d, extraction::Retained, outdoors, picture, rejected, scene_lighting, shape_sprite_scene,
+    extraction::Retained, outdoors, picture, rejected, scene_lighting, shape_sprite_scene,
 };
 #[cfg(feature = "ui")]
 use super::{SceneState, interface};
@@ -135,7 +135,7 @@ pub(super) fn install_program(
                 && solids.holds_lands_of(&new_test_game)
                 && solids.draws(&new_test_game)
         })
-        && source.drawn3d.is_some() == drawn3d::used(&new_test_game)
+        && source.drawn3d.is_some() == new_test_game.art.drawn.is_some()
         && (source.solids.is_none()
             || outdoors::Outdoors::draws(source.outdoors.as_ref(), &new_test_game))
         // The maps of the clouds turn with the ticks, and a save can change a paused game's sky.
@@ -184,7 +184,7 @@ pub(super) fn install_program(
     let stats = contribution
         .as_ref()
         .map(thrum_asset_gpu::CookedAssets::stats);
-    let (drawn, drawer) = drawn3d::prepare(&new_test_game, contribution.as_ref()).unzip();
+    let (drawn, drawer) = new_test_game.prepare_drawn(contribution.as_ref()).unzip();
     let still = {
         let game = host.source().game.borrow_mut();
         let link = game.dev_link.as_ref();

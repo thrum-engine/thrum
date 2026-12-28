@@ -577,7 +577,7 @@ impl Solids {
         Self {
             capacity,
             asked: game.look,
-            drawn_lamps: if super::drawn3d::used(game) {
+            drawn_lamps: if game.art.drawn.is_some() {
                 crate::frame::draw3d::MOST_LIGHTS
             } else {
                 0

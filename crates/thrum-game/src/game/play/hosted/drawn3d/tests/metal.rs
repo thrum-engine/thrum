@@ -5,10 +5,7 @@ use std::{cell::Cell, time::Duration};
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::{
-    super::super::{Assets, Hosted, sprite_looks_tests::readback},
-    gpu,
-};
+use super::super::super::{Assets, Hosted, sprite_looks_tests::readback};
 use crate::prelude::*;
 
 pub(super) mod carried;
@@ -221,7 +218,9 @@ pub(super) fn wall_and_things() -> Outcome {
         bare = read(&mut host, &mut frame, Drawn::Nothing)?;
     }
     let passes = host.scene_pass_names()?;
-    let own = passes.iter().any(|name| name.contains(gpu::PASS));
+    let own = passes
+        .iter()
+        .any(|name| name.contains(thrum_render::drawn3d::PASS));
     assert!(own, "{passes:?}");
     let out = [0.0, 0.0, 1.0];
     let near = |got: [f32; 2], want: [f32; 2]| (0..2).all(|i| (got[i] - want[i]).abs() < 4.0);

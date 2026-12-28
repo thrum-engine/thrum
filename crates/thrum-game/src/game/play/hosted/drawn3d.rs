@@ -1,42 +1,31 @@
 //! What `Draw3d` drew, on its way to the graphics chip: each picture's particles, lines and decals
-//! as records that [`gpu`] draws over the finished scene.
+//! as records that [`thrum_render::drawn3d`] draws over the finished scene.
 //!
 //! Nothing here is named but by [`HOST_DRAWN3D`], which a frame function that takes `Draw3d` brings
 //! with it. A game without one is built without this file and its shaders.
-use std::{
-    collections::HashMap,
-    ops::Range,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, Ordering},
-    },
-};
-
-use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
+use std::{collections::HashMap, sync::Arc};
 use thrum_asset::layout::SheetFrame;
 use thrum_asset_gpu::{CookedAssets, ProductLease};
+#[cfg(feature = "dev")]
+pub(in crate::game::play) use thrum_render::drawn3d::DRAWN;
+pub(in crate::game::play) use thrum_render::drawn3d::Source;
+use thrum_render::drawn3d::{self, Drawing, Mark, Quad, Records, look};
 use thrum_render::{
     contribution::SceneContribution,
     sprite::{SpriteSheetPublication, SpriteSheetSource},
 };
 
 use super::super::super::assets::{Assets, Frame};
-use crate::{
-    TestGame,
-    frame::{
-        camera3d::View,
-        draw3d::{Drawings, Joint, ShownDecal, UsesDraw3d},
-        light3d::LightLook3d,
-        particle::{Look3d, ParticleArt, ScreenParticles, deep::Settled},
-        sight::Shapes,
-    },
+use crate::frame::{
+    ScreenState,
+    camera3d::View,
+    draw3d::{Drawings, Joint, ShownDecal, UsesDraw3d},
+    light3d::LightLook3d,
+    particle::{Look3d, ParticleArt, ScreenParticles, deep::Settled},
+    sight::Shapes,
 };
 
-mod gpu;
-mod pick;
-#[cfg(feature = "dev")]
-pub(in crate::game::play) use pick::DRAWN;
 #[cfg(test)]
 mod tests;
 
@@ -44,8 +33,6 @@ mod tests;
 const LINES: u32 = 3_072;
 /// The most decals of a picture.
 const DECALS: usize = crate::frame::draw3d::MOST_DECALS;
-/// How far a decal reaches to each side of its surface, in metres.
-const DEEP: f32 = 0.05;
 
 /// What the host needs to draw what `Draw3d` asks for.
 #[derive(Clone, Copy)]
@@ -55,206 +42,34 @@ pub(crate) struct HostDrawn3d {
 
 pub(crate) const HOST_DRAWN3D: HostDrawn3d = HostDrawn3d { make: made };
 
-#[cfg_attr(
-    target_arch = "wasm32",
-    expect(
-        clippy::arc_with_non_send_sync,
-        reason = "the browser device is not Send; the browser host is single-threaded"
-    )
-)]
 fn made(lease: Option<ProductLease>, capacity: u32) -> Made {
-    let shared = Arc::new(Shared::default());
-    let drawer = gpu::Drawer::new(Arc::clone(&shared), capacity);
-    (
-        Box::new(Writer::new(shared, lease, capacity)),
-        Box::new(drawer),
-    )
+    let (records, drawer) = drawn3d::pair(capacity, DECALS);
+    (Box::new(Writer::new(records, lease, capacity)), drawer)
 }
 
-type Made = (Box<dyn Write>, Box<dyn SceneContribution>);
+pub(super) type Made = (Box<dyn Write>, Box<dyn SceneContribution>);
 
 /// Writes one picture's records.
 pub(in crate::game::play) trait Write: wgpu::WasmNotSend {
     /// Take this picture's drawings.
-    fn write(&self, game: &TestGame, catalog: &Assets);
+    fn write(&self, screen: &ScreenState, catalog: &Assets);
     /// The part of the asked particles that new bursts and streams throw on this device.
     fn thrown(&self) -> f32;
 }
 
-/// Prepare the drawing of a 3D game some frame function of which takes `Draw3d`.
-pub(in crate::game::play) fn prepare(
-    game: &TestGame,
-    cooked: Option<&CookedAssets>,
-) -> Option<Made> {
-    let draw = game.art.drawn.filter(|_| game.is_3d())?;
-    let particles = game.max_particle_capacity();
-    let lease = cooked.map(CookedAssets::lease);
-    Some((draw.make)(lease, particles.saturating_add(LINES)))
-}
-
-/// Whether a frame function of the game takes `Draw3d`.
-pub(in crate::game::play) fn used(game: &TestGame) -> bool {
-    game.art.drawn.is_some()
-}
-
-/// One particle, or one straight piece of a line. `drawn3d/quads.wgsl` declares the same.
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-#[repr(C)]
-struct Quad {
-    /// Its middle, or one end of a line.
-    a: [f32; 3],
-    /// The width there, in metres.
-    wide_a: f32,
-    /// The other end. For a particle that faces the eye, where its middle was in the last picture,
-    /// and for one that lies flat, the way out of what it lies on.
-    b: [f32; 3],
-    /// The width at the other end. For a streak, how much of its length it flew since the last
-    /// picture, and for any other particle its turn.
-    wide_b: f32,
-    /// Its colour and opacity as half floats.
-    colour: [u32; 2],
-    /// The light of the lamps on it when it is in the air, and the light it gives in times that of
-    /// white paper. For a line that lies flat, the way out of the ground at each end.
-    light: [u32; 2],
-    /// Its kind, look and flags, above them how much of the sky it is under, and above that the
-    /// page of its sheet.
-    look: u32,
-    /// A particle's seed and how much of its life is over, or how much of a line's colour is left
-    /// at each end.
-    seed: u32,
-    /// Where its frame lies in the sheet, or the way to one edge of a line at each end.
-    extra: [u32; 2],
-}
-
-/// One decal: a box about a place on a surface. `drawn3d/decals.wgsl` declares the same.
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-#[repr(C)]
-struct Mark {
-    at: [f32; 3],
-    alpha: f32,
-    right: [f32; 3],
-    half_width: f32,
-    up: [f32; 3],
-    half_height: f32,
-    normal: [f32; 3],
-    /// Whether it has a frame, and the page of its sheet, in the places a quad has them.
-    look: u32,
-    /// The frame's place and size in the sheet, and the trimmed edge and size of its whole picture.
-    frame: [u32; 4],
-}
-
-mod look {
-    //! The bits of a record's look, as the shaders read them.
-    pub(super) const FACING: u32 = 0;
-    pub(super) const STREAK: u32 = 1;
-    pub(super) const LYING: u32 = 2;
-    pub(super) const RIBBON: u32 = 3;
-    pub(super) const LYING_RIBBON: u32 = 4;
-    pub(super) const PUFF: u32 = 1 << 4;
-    pub(super) const FLAME: u32 = 2 << 4;
-    pub(super) const HELD: u32 = 1 << 7;
-    pub(super) const FRAME: u32 = 1 << 8;
-    pub(super) const MOVES: u32 = 1 << 9;
-    const SKY: u32 = 16;
-    const PAGE: u32 = 24;
-
-    /// How much of the sky a thing is under, from 0 to 1.
-    pub(super) fn sky(open: f32) -> u32 {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a part of one in eight bits"
-        )]
-        let part = (open.clamp(0.0, 1.0) * 255.0).round() as u32;
-        part << SKY
-    }
-
-    pub(super) const fn page(page: u32) -> u32 {
-        page << PAGE
-    }
-}
-
-/// Records that follow each other and read the same sheet.
-#[derive(Clone, Debug, PartialEq)]
-struct Batch {
-    sheet: Option<usize>,
-    records: Range<u32>,
-}
-
-/// One picture's records.
-#[derive(Default)]
-struct Picture {
-    quads: Vec<Quad>,
-    batches: Vec<Batch>,
-    marks: Vec<Mark>,
-    mark_batches: Vec<Batch>,
-    /// What each quad is a piece of. A decal is known by its place alone.
-    sources: Vec<Source>,
-    /// The sheets that the records were written for.
-    sheets: Option<Arc<SpriteSheetPublication>>,
-}
-
-/// What a quad is a piece of, by its place in the picture's drawings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::game::play) enum Source {
-    /// A burst or stream of particles.
-    Thrown(u32),
-    /// A tracer, trail or line.
-    Ribbon(u32),
-    Decal(u32),
-}
-
-impl Source {
-    fn of(kind: fn(u32) -> Self, index: usize) -> Self {
-        kind(u32::try_from(index).unwrap_or(u32::MAX))
-    }
-
-    /// The number that a pick knows it by.
-    const fn key(self) -> u64 {
-        match self {
-            Self::Thrown(index) => index as u64,
-            Self::Ribbon(index) => 1 << 32 | index as u64,
-            Self::Decal(index) => 2 << 32 | index as u64,
-        }
-    }
-
-    /// What has this number.
-    pub(in crate::game::play) const fn from_key(key: u64) -> Self {
-        #[expect(clippy::cast_possible_truncation, reason = "the low half is the place")]
-        let index = key as u32;
-        match key >> 32 {
-            0 => Self::Thrown(index),
-            1 => Self::Ribbon(index),
-            _ => Self::Decal(index),
-        }
+impl HostDrawn3d {
+    /// Build this view's pair only when a frame function requested one.
+    pub(super) fn prepare(self, cooked: Option<&CookedAssets>, particles: u32) -> Made {
+        (self.make)(
+            cooked.map(CookedAssets::lease),
+            particles.saturating_add(LINES),
+        )
     }
 }
 
 /// One quad on its way to its place in the picture: how far ahead of the eye it is, the sheet it
 /// reads and what it is a piece of.
 type Ordered = (f32, Option<usize>, Source, Quad);
-
-/// What the writer and the drawer of one window share.
-struct Shared {
-    picture: Mutex<Picture>,
-    /// How many parts of a hundred of the asked particles new bursts throw.
-    thrown: AtomicU32,
-}
-
-impl Default for Shared {
-    fn default() -> Self {
-        Self {
-            picture: Mutex::default(),
-            thrown: AtomicU32::new(100),
-        }
-    }
-}
-
-impl Shared {
-    fn picture(&self) -> MutexGuard<'_, Picture> {
-        self.picture.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 /// A frame as a record needs it.
 #[derive(Clone, Copy)]
@@ -265,7 +80,7 @@ struct Art {
 }
 
 struct Writer {
-    shared: Arc<Shared>,
+    records: Records,
     lease: Option<ProductLease>,
     capacity: usize,
     kept: std::cell::RefCell<Kept>,
@@ -286,9 +101,9 @@ struct Kept {
 }
 
 impl Writer {
-    fn new(shared: Arc<Shared>, lease: Option<ProductLease>, capacity: u32) -> Self {
+    fn new(records: Records, lease: Option<ProductLease>, capacity: u32) -> Self {
         Self {
-            shared,
+            records,
             lease,
             capacity: capacity as usize,
             kept: std::cell::RefCell::default(),
@@ -355,29 +170,20 @@ impl Kept {
 
 impl Write for Writer {
     fn thrown(&self) -> f32 {
-        #[expect(clippy::cast_precision_loss, reason = "a part of a hundred")]
-        let part = self.shared.thrown.load(Ordering::Relaxed) as f32;
-        part / 100.0
+        self.records.thrown()
     }
 
-    fn write(&self, game: &TestGame, catalog: &Assets) {
+    fn write(&self, screen: &ScreenState, catalog: &Assets) {
         let kept = &mut *self.kept.borrow_mut();
         kept.renew(self.lease.as_ref(), catalog);
-        game.screen.with_value::<UsesDraw3d, _>(|uses| {
+        screen.with_value::<UsesDraw3d, _>(|uses| {
             if let Some(uses) = uses {
                 *uses.shapes.borrow_mut() = Arc::clone(&kept.shapes);
             }
         });
-        let mut picture = self.shared.picture();
-        let picture = &mut *picture;
-        picture.quads.clear();
-        picture.sources.clear();
-        picture.batches.clear();
-        picture.marks.clear();
-        picture.mark_batches.clear();
-        picture.sheets.clone_from(&kept.offered);
-        let looks = game.screen.looks.borrow();
-        let (Some(view), Some(drawn)) = (game.screen.view3d, looks.drawn3d.as_deref()) else {
+        let mut picture = self.records.start(kept.offered.as_ref());
+        let looks = screen.looks.borrow();
+        let (Some(view), Some(drawn)) = (screen.view3d, looks.drawn3d.as_deref()) else {
             return;
         };
         let lamps = &looks.lamps.lights[..];
@@ -391,27 +197,10 @@ impl Write for Writer {
         order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let spare = order.len().saturating_sub(self.capacity);
         for (_, sheet, source, quad) in order.drain(..).skip(spare) {
-            join(&mut picture.batches, sheet, picture.quads.len());
-            picture.quads.push(quad);
-            picture.sources.push(source);
+            picture.quad(sheet, source, quad);
         }
         kept.order = order;
-        kept.marks(&drawn.shown_decals, catalog, picture);
-    }
-}
-
-/// Let a record join the batch before it if both can be drawn with one sheet.
-fn join(batches: &mut Vec<Batch>, sheet: Option<usize>, index: usize) {
-    let index = u32::try_from(index).expect("a picture has fewer than 2^32 records");
-    match batches.last_mut() {
-        Some(last) if sheet.is_none() || last.sheet.is_none() || last.sheet == sheet => {
-            last.sheet = last.sheet.or(sheet);
-            last.records.end = index + 1;
-        }
-        _ => batches.push(Batch {
-            sheet,
-            records: index..index + 1,
-        }),
+        kept.marks(&drawn.shown_decals, catalog, &mut picture);
     }
 }
 
@@ -445,7 +234,7 @@ impl Kept {
         }
     }
 
-    fn marks(&mut self, decals: &[ShownDecal], catalog: &Assets, picture: &mut Picture) {
+    fn marks(&mut self, decals: &[ShownDecal], catalog: &Assets, picture: &mut Drawing<'_>) {
         for decal in decals.iter().take(DECALS) {
             let sprite = decal.drawn.sprite;
             let art = self.art(catalog, ParticleArt::Frame(sprite.id), 0.0);
@@ -458,12 +247,7 @@ impl Kept {
                     sprite.label.unwrap_or("(unnamed)")
                 ));
             }
-            join(
-                &mut picture.mark_batches,
-                art.map(|art| art.sheet),
-                picture.marks.len(),
-            );
-            picture.marks.push(mark(decal, art));
+            picture.decal(art.map(|art| art.sheet), mark(decal, art));
         }
     }
 }

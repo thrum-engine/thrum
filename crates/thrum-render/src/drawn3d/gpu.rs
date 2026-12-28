@@ -2,7 +2,7 @@
 //! the window's size: decals first, on what they lie on, and then everything that hangs in the air.
 use std::sync::Arc;
 
-use thrum_render::{
+use crate::{
     binding,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
@@ -15,15 +15,15 @@ use thrum_render::{
     timing::{ContributedPass, PassOwners},
 };
 
-use super::{Batch, DECALS, DEEP, Mark, Ordering, Picture, Quad, Shared, Source, pick::DRAWN};
+use super::{Batch, DEEP, DRAWN, Mark, Ordering, PASS, Picture, Quad, Shared, Source};
 
-pub(super) const PASS: &str = "particles and decals";
 /// The name of the control by which fewer particles are thrown, on a device that cannot keep up.
 const THROWN: &str = "particles.thrown_percent";
 
 pub(super) struct Drawer {
     shared: Arc<Shared>,
     capacity: u32,
+    decals: usize,
     quality: QualitySettings,
     gpu: Option<Gpu>,
     /// What this picture draws.
@@ -49,7 +49,7 @@ struct Gpu {
     /// One without a sheet, and then one for each of the `sheets`.
     groups: Vec<wgpu::BindGroup>,
     /// What the last picture was written for.
-    sheets: Option<Arc<thrum_render::sprite::SpriteSheetPublication>>,
+    sheets: Option<Arc<crate::sprite::SpriteSheetPublication>>,
     device: DeviceSite,
 }
 
@@ -96,10 +96,11 @@ pub(super) fn source(lent: &str) -> String {
 }
 
 impl Drawer {
-    pub(super) fn new(shared: Arc<Shared>, capacity: u32) -> Self {
+    pub(super) fn new(shared: Arc<Shared>, capacity: u32, decals: usize) -> Self {
         Self {
             shared,
             capacity: capacity.max(1),
+            decals: decals.max(1),
             quality: QualitySettings::new(vec![QualityKnob {
                 name: THROWN.into(),
                 effect: "Parts of a hundred of the asked particles that new bursts and streams throw",
@@ -128,10 +129,7 @@ impl Drawer {
             .late_light_source()
             .ok_or(FrameError::InvalidState("Draw3d needs a scene with a sky"))?;
         let text = source(&light);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(PASS),
-            source: wgpu::ShaderSource::Wgsl(text.into()),
-        });
+        let module = crate::shaders::compile_effect(device, PASS, &text);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),
             bind_group_layouts: &[
@@ -227,7 +225,7 @@ impl Drawer {
             ),
             marks: buffer(
                 "decals",
-                DECALS * size_of::<Mark>(),
+                self.decals * size_of::<Mark>(),
                 wgpu::BufferUsages::STORAGE,
             ),
             numbers: buffer("a picture's numbers", 16, wgpu::BufferUsages::UNIFORM),
@@ -263,6 +261,29 @@ impl Drawer {
     }
 }
 
+/// Keep the permanent blank binding at index zero. Whether pages must be
+/// bound this frame is independent of writing the particle and decal buffers.
+fn follow_sheets<G>(
+    groups: &mut Vec<G>,
+    current: &mut Option<Arc<crate::sprite::SpriteSheetPublication>>,
+    picture: &Picture,
+    device: u64,
+    drawing: bool,
+) -> bool {
+    let offered = picture
+        .sheets
+        .as_ref()
+        .filter(|page| page.device_generation == device);
+    match (offered, current.as_ref()) {
+        (Some(new), Some(old)) if Arc::ptr_eq(new, old) => return false,
+        (None, None) => return false,
+        _ => {}
+    }
+    groups.truncate(1);
+    *current = offered.filter(|_| drawing).cloned();
+    current.is_some()
+}
+
 impl Gpu {
     fn group(&self, sheet: &wgpu::TextureView) -> wgpu::BindGroup {
         let resources = [
@@ -283,25 +304,20 @@ impl Gpu {
         })
     }
 
-    fn upload(&mut self, picture: &Picture, capacity: u32, tall: u32) {
-        let same = match (&picture.sheets, &self.sheets) {
-            (Some(new), Some(old)) => Arc::ptr_eq(new, old),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            self.groups.truncate(1);
+    fn upload(&mut self, picture: &Picture, capacity: u32, tall: u32, drawing: bool) {
+        if follow_sheets(
+            &mut self.groups,
+            &mut self.sheets,
+            picture,
+            self.device_generation,
+            drawing,
+        ) {
             let sheets = picture.sheets.iter().flat_map(|offered| &offered.sheets);
-            // Sheets of a device that is gone cannot be read on this one.
-            if picture
-                .sheets
-                .as_ref()
-                .is_some_and(|offered| offered.device_generation == self.device_generation)
-            {
-                let groups: Vec<_> = sheets.map(|page| self.group(&page.view)).collect();
-                self.groups.extend(groups);
-            }
-            self.sheets.clone_from(&picture.sheets);
+            let groups: Vec<_> = sheets.map(|page| self.group(&page.view)).collect();
+            self.groups.extend(groups);
+        }
+        if !drawing {
+            return;
         }
         let quads = &picture.quads[..picture.quads.len().min(capacity as usize)];
         self.queue
@@ -397,9 +413,9 @@ impl SceneContribution for Drawer {
     fn prepare_candidate(
         &self,
         surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, FrameError> {
+    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
         let gpu = self.prepare(surface)?;
-        Ok(thrum_render::contribution::ContributionCandidate::new(
+        Ok(crate::contribution::ContributionCandidate::new(
             self.passes(),
             self.effect_graph(),
             move |drawer: &mut Self| drawer.gpu = Some(gpu),
@@ -416,10 +432,9 @@ impl SceneContribution for Drawer {
         self.quads.clone_from(&picture.batches);
         self.marks.clone_from(&picture.mark_batches);
         self.sources.clone_from(&picture.sources);
-        if let Some(gpu) = &mut self.gpu
-            && !(self.quads.is_empty() && self.marks.is_empty())
-        {
-            gpu.upload(&picture, self.capacity, frame.render_extent[1]);
+        let drawing = !(self.quads.is_empty() && self.marks.is_empty());
+        if let Some(gpu) = &mut self.gpu {
+            gpu.upload(&picture, self.capacity, frame.render_extent[1], drawing);
         }
     }
 
@@ -511,5 +526,56 @@ impl SceneContribution for Drawer {
             parts: parts.collect(),
             missing: None,
         }]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Picture, follow_sheets};
+    use crate::sprite::SpriteSheetPublication;
+
+    fn pages(generation: u64, device_generation: u64) -> Arc<SpriteSheetPublication> {
+        Arc::new(SpriteSheetPublication {
+            generation,
+            device_generation,
+            sheets: Vec::new(),
+            paint_stamp: None,
+        })
+    }
+
+    #[test]
+    fn idle_frames_retire_replaced_pages_without_binding_new_or_cross_device_views() {
+        let mut current = None;
+        let mut groups = vec![Arc::new("blank")];
+        let mut frame = Picture::default();
+        let old = pages(1, 7);
+        let watched = Arc::downgrade(&old);
+        frame.sheets = Some(old);
+        assert!(follow_sheets(&mut groups, &mut current, &frame, 7, true));
+        let group = Arc::new("leased sheet");
+        let binding = Arc::downgrade(&group);
+        groups.push(group);
+        assert!(!follow_sheets(&mut groups, &mut current, &frame, 7, false));
+        assert!(binding.upgrade().is_some(), "an unchanged page was rebound");
+        frame.sheets = Some(pages(2, 7));
+        assert!(!follow_sheets(&mut groups, &mut current, &frame, 7, false));
+        assert!(
+            watched.upgrade().is_none(),
+            "idle frame pinned the old publication"
+        );
+        assert!(
+            binding.upgrade().is_none(),
+            "idle frame retained a texture binding"
+        );
+        assert_eq!(groups.len(), 1);
+        assert!(current.is_none(), "bound replacement without a draw");
+        assert!(follow_sheets(&mut groups, &mut current, &frame, 7, true));
+        assert!(!follow_sheets(&mut groups, &mut current, &frame, 8, true));
+        assert!(
+            current.is_none(),
+            "retained a publication from another device"
+        );
+        frame.sheets = None;
+        assert!(!follow_sheets(&mut groups, &mut current, &frame, 8, false));
     }
 }

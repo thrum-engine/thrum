@@ -19,6 +19,7 @@ pub mod atmosphere;
 pub mod binding;
 pub mod capabilities;
 pub mod contribution;
+pub mod drawn3d;
 pub mod error;
 pub mod extract;
 pub mod frame;
