@@ -850,9 +850,8 @@ impl MapGpu {
         let texture = lattice_texture(device, width, height, layers);
         let texels = map.bed().heights().len();
         let mut support = vec![[0.0; 4]; texels];
-        for (pixel, &height) in support.iter_mut().zip(map.bed().heights()) {
-            pixel[0] = height as f32;
-        }
+        let candidates = flow || rivers.iter().any(Option::is_some);
+        bed_layer(map.bed().heights(), size, candidates, &mut support);
         write_layer(queue, &texture, 0, &support);
         for (id, body) in record
             .bodies
@@ -1372,6 +1371,34 @@ impl MapGpu {
     }
 }
 
+// Layer zero always starts with the height at the node. In a map
+// without candidate masks use the other channels for the remaining
+// corners of its bilinear cell, in the shader's CORNERS order.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "bed elevations use GPU metres"
+)]
+fn bed_layer(bed: &[f64], [width, height]: [usize; 2], candidates: bool, support: &mut [[f32; 4]]) {
+    for (j, row) in support.chunks_exact_mut(width).enumerate() {
+        let top = j * width;
+        let bottom = (j + 1).min(height - 1) * width;
+        for (i, pixel) in row.iter_mut().enumerate() {
+            let at = bed[top + i] as f32;
+            *pixel = if candidates {
+                [at, 0.0, 0.0, 0.0]
+            } else {
+                let right = (i + 1).min(width - 1);
+                [
+                    at,
+                    bed[top + right] as f32,
+                    bed[bottom + i] as f32,
+                    bed[bottom + right] as f32,
+                ]
+            };
+        }
+    }
+}
+
 fn lattice_texture(device: &wgpu::Device, width: u32, height: u32, layers: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("water map lattice"),
@@ -1462,6 +1489,25 @@ pub(super) mod tests {
         // The second join may lead to another chart, even at body zero.
         map.bodies[3].joins[1][0] = 0.0;
         assert_eq!(map.sampling_charts(true), ChartSource::River);
+    }
+    #[test]
+    fn bed_texels_hold_one_cell_or_reserve_the_candidate_channels() {
+        let heights = [-1., 3., -2., 4., 7., 8.];
+        let mut pixels = [[0.; 4]; 6];
+        super::bed_layer(&heights, [3, 2], false, &mut pixels);
+        assert_eq!(
+            pixels,
+            [
+                [-1., 3., 4., 7.],
+                [3., -2., 7., 8.],
+                [-2., -2., 8., 8.],
+                [4., 7., 4., 7.],
+                [7., 8., 7., 8.],
+                [8.; 4]
+            ]
+        );
+        super::bed_layer(&heights, [3, 2], true, &mut pixels);
+        assert_eq!(pixels, [-1., 3., -2., 4., 7., 8.].map(|z| [z, 0., 0., 0.]));
     }
     pub(crate) fn live_upload_map(map: &Map, time: EffectTime) {
         let frame = FrameStages::resolve(map, time, true, None, None);
