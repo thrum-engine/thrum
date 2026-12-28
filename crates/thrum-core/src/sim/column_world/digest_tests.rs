@@ -1,12 +1,12 @@
 use super::*;
 use crate::profile::{Digest, StateEncode};
 
-fn fixture() -> RegisteredWorld {
+fn fixture() -> ColumnWorld {
     let mut registry = ComponentRegistry::default();
     registry
         .register_profile::<u32>(ComponentSchemaId(7))
         .expect("schema");
-    let mut world = RegisteredWorld::new(WorldEpoch(1), 5, registry).expect("world");
+    let mut world = ColumnWorld::new(WorldEpoch(1), 5, registry).expect("world");
     world
         .spawn(StableId(1), |writer| {
             writer.add(1_u32)?;
@@ -16,7 +16,7 @@ fn fixture() -> RegisteredWorld {
     world.directory = Some(DenseDirectory::new(5));
     world
 }
-fn digest(world: &RegisteredWorld, tick: u64) -> u64 {
+fn digest(world: &ColumnWorld, tick: u64) -> u64 {
     let mut digest = Digest::default();
     tick.encode(&mut digest);
     world
@@ -26,7 +26,7 @@ fn digest(world: &RegisteredWorld, tick: u64) -> u64 {
 }
 #[test]
 fn every_covered_metadata_kind_changes_the_digest_independently() {
-    type Mutation = (&'static str, fn(&mut RegisteredWorld));
+    type Mutation = (&'static str, fn(&mut ColumnWorld));
     let mutations: &[Mutation] = &[
         ("live flag", |world| world.slots[0].stable = None),
         ("generation", |world| world.slots[0].generation += 1),
@@ -96,7 +96,7 @@ fn an_unused_component_is_left_out_of_the_digest_when_told_so() {
                 registry.leave_out_while_unused(key);
             }
         }
-        RegisteredWorld::new(WorldEpoch(1), 5, registry).expect("world")
+        ColumnWorld::new(WorldEpoch(1), 5, registry).expect("world")
     };
     let alone = digest(&world(None), 0);
     assert_ne!(digest(&world(Some(false)), 0), alone);

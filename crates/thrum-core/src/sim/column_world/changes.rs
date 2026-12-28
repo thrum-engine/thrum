@@ -8,7 +8,7 @@ use std::sync::{
 
 use crate::profile::{Countdown, Repeated, StateBytes};
 
-use super::{RegisteredWorld, Slot};
+use super::{ColumnWorld, Slot};
 
 /// A moment in one component's record of written slots. Keep it beside what was worked out from
 /// the component, and ask [`WorldRead::changed_since`](crate::sim::WorldRead::changed_since)
@@ -36,7 +36,10 @@ pub(super) struct Trail {
     followed: bool,
     /// How many writes came before the first one kept.
     start: u64,
+    /// Mirror the wrapped prefix to keep every reader's window contiguous.
+    /// No copy is needed until a writer actually wraps.
     slots: Vec<u32>,
+    oldest: usize,
     /// A reader that has not looked for this many writes looks at everything.
     most: usize,
     /// Moves on with every write to the component's values, membership or change ticks, whether
@@ -55,18 +58,32 @@ impl Trail {
 
     pub(super) fn wrote(&mut self, slot: u32) {
         self.revision += 1;
-        if self.followed {
-            if self.slots.len() == self.most {
-                self.forget();
-            }
+        if !self.followed {
+            return;
+        }
+        if self.slots.len() < self.most {
+            self.slots.push(slot);
+            return;
+        }
+        self.slots[self.oldest] = slot;
+        let copy = self.most + self.oldest;
+        if copy < self.slots.len() {
+            self.slots[copy] = slot;
+        } else {
             self.slots.push(slot);
         }
+        self.oldest += 1;
+        if self.oldest == self.most {
+            self.oldest = 0;
+        }
+        self.start += 1;
     }
 
     /// Any slot may have changed.
     pub(super) fn forget(&mut self) {
         self.revision += 1;
-        self.start += self.slots.len() as u64 + 1;
+        self.start = self.now() + 1;
+        self.oldest = 0;
         self.slots.clear();
     }
 
@@ -79,7 +96,7 @@ impl Trail {
     }
 
     pub(super) fn now(&self) -> u64 {
-        self.start + self.slots.len() as u64
+        self.start + self.slots.len().min(self.most) as u64
     }
 
     pub(super) fn since(&self, at: u64) -> Option<&[u32]> {
@@ -87,7 +104,8 @@ impl Trail {
             return None;
         }
         let first = usize::try_from(at.checked_sub(self.start)?).ok()?;
-        self.slots.get(first..)
+        let last = self.oldest + self.slots.len().min(self.most);
+        self.slots[self.oldest..last].get(first..)
     }
 }
 
@@ -137,10 +155,10 @@ impl Looked {
     }
 }
 
-impl RegisteredWorld {
+impl ColumnWorld {
     /// No slot past the used ones was ever touched, and the free list ends with them in order.
     pub(super) fn check_unused(&self) {
-        let unused = &self.slots[self.used..];
+        let unused = &self.slots[self.ever_used_slots..];
         assert!(unused.iter().all(|slot| *slot == Slot::UNUSED));
         let numbers = self.free[..unused.len()].iter();
         let expected = (0..self.slots.len()).rev();
@@ -163,8 +181,12 @@ impl RegisteredWorld {
 
     /// The slots that ever held an entity. No slot from here on does: each is as the world was
     /// made with it, and they are the last ones the free list gives out, from the lowest up.
-    pub(in crate::sim) fn used(&self) -> usize {
-        self.used
+    pub(in crate::sim) fn ever_used_slots(&self) -> usize {
+        self.ever_used_slots
+    }
+
+    pub(in crate::sim) fn occupied(&self) -> impl Iterator<Item = usize> + '_ {
+        self.live_slots.slots()
     }
 
     /// Work out how many slots are in use after the whole world was replaced.
@@ -187,7 +209,13 @@ impl RegisteredWorld {
             .zip((0..capacity).rev())
             .take_while(|&(&slot, expected)| slot as usize == expected)
             .count();
-        self.used = touched.max(ticked).max(capacity - in_order);
+        self.ever_used_slots = touched.max(ticked).max(capacity - in_order);
+        self.live_slots.clear();
+        for (index, slot) in self.slots[..self.ever_used_slots].iter().enumerate() {
+            if slot.stable.is_some() {
+                self.live_slots.set(index, true);
+            }
+        }
     }
 
     /// Everything about the world may have changed.
@@ -221,5 +249,43 @@ impl RegisteredWorld {
 
     pub(in crate::sim) fn written(&self, component: usize) -> u64 {
         self.trails[component].now()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Trail;
+
+    #[test]
+    fn fast_and_slow_readers_keep_their_own_change_points_across_wraps() {
+        let mut trail = Trail::new(true, 8);
+        let mut history = Vec::new();
+        let initial = trail.now();
+        for index in 0..(trail.most * 3 + 5) {
+            let recent = trail.now();
+            let slot = u32::try_from(index % 7).expect("slot");
+            trail.wrote(slot);
+            history.push(slot);
+            assert_eq!(trail.since(recent), Some(&[slot][..]));
+            let start = history.len().saturating_sub(trail.most);
+            let first = initial + start as u64;
+            assert_eq!(trail.since(first), Some(&history[start..]));
+            if start != 0 {
+                assert_eq!(trail.since(first - 1), None);
+            }
+            assert_eq!(trail.since(trail.now()), Some(&[][..]));
+            assert_eq!(trail.since(trail.now() + 1), None);
+        }
+        let old = trail.now();
+        trail.forget();
+        assert_eq!(trail.since(old), None);
+        let after = trail.now();
+        trail.wrote(2);
+        trail.wrote(2);
+        assert_eq!(trail.since(after), Some(&[2, 2][..]));
+        let mut absent = Trail::new(false, 8);
+        absent.wrote(3);
+        assert!(absent.since(0).is_none());
+        assert_eq!(absent.slots.capacity(), 0);
     }
 }

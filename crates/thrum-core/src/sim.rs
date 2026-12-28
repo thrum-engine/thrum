@@ -5,13 +5,14 @@
 
 mod clocked_world;
 mod column_store;
+mod column_world;
 mod dense_directory;
 mod driven_world;
 mod frame_threads;
 mod history;
 mod input;
+mod live_words;
 mod publication;
-mod registered_world;
 mod runtime;
 mod schedule;
 mod snapshot;
@@ -28,14 +29,14 @@ pub use clocked_world::{
     ClockedWorld, ClockedWorldError, WorldAdvance, WorldGame, WorldPublication, WorldStep,
     WorldUpdate,
 };
+pub use column_world::{
+    ChangePoint, ChangedSlots, ChunkedVisit, EntityWriter, RegisteredWorldError,
+};
 pub use driven_world::{DrivenAdvance, DrivenWorld, DrivenWorldError, WorldDriver};
 pub use frame_threads::before_frame_work;
 pub use history::{HistoryError, HistoryGame, RuntimeHistory};
 pub use input::{ControlBinding, InputFrame, InputFrameError};
 pub use publication::{PublicationChanges, PublicationPage};
-pub use registered_world::{
-    ChangePoint, ChangedSlots, ChunkedVisit, EntityWriter, RegisteredWorldError,
-};
 pub use runtime::{
     ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
     PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleColumn, RuleRows, RuleSetIdentity,

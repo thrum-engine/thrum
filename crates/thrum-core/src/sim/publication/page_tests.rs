@@ -1,11 +1,11 @@
-use super::super::registered_world::{RegisteredWorld, WorldUndo};
+use super::super::column_world::{ColumnWorld, WorldUndo};
 use super::{PublicationCapture, PublicationPage};
 use crate::{
     Handle, StableId, WorldEpoch,
     sim::{ComponentRegistry, ComponentSchemaId, SnapshotRing, StructuralChange},
 };
 
-fn fixture(capacity: usize) -> (RegisteredWorld, SnapshotRing<PublicationPage>) {
+fn fixture(capacity: usize) -> (ColumnWorld, SnapshotRing<PublicationPage>) {
     let mut registry = ComponentRegistry::default();
     registry
         .register::<u32>(ComponentSchemaId(1))
@@ -22,7 +22,7 @@ fn fixture(capacity: usize) -> (RegisteredWorld, SnapshotRing<PublicationPage>) 
     let pages = SnapshotRing::new(capacity, 2, || {
         PublicationPage::new(&registry, WorldEpoch(1), capacity)
     });
-    let mut world = RegisteredWorld::new(WorldEpoch(1), capacity, registry).expect("world");
+    let mut world = ColumnWorld::new(WorldEpoch(1), capacity, registry).expect("world");
     for id in 0..2 {
         world
             .spawn(StableId(id), |entity| {
@@ -36,7 +36,7 @@ fn fixture(capacity: usize) -> (RegisteredWorld, SnapshotRing<PublicationPage>) 
 
 fn publish(
     pages: &mut SnapshotRing<PublicationPage>,
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     tick: u64,
     timeline: u64,
     undo: Option<&WorldUndo>,
@@ -47,7 +47,7 @@ fn publish(
 
 fn publish_in(
     pages: &mut SnapshotRing<PublicationPage>,
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     (tick, timeline): (u64, u64),
     undo: Option<&WorldUndo>,
     events: &[StructuralChange],
@@ -305,7 +305,7 @@ fn engine_inverse_publication_compares_the_retired_source() {
     );
 }
 
-fn partitioned_fixture(capacity: usize) -> (RegisteredWorld, SnapshotRing<PublicationPage>) {
+fn partitioned_fixture(capacity: usize) -> (ColumnWorld, SnapshotRing<PublicationPage>) {
     let mut registry = ComponentRegistry::default();
     registry
         .register::<u32>(ComponentSchemaId(1))
@@ -325,7 +325,7 @@ fn partitioned_fixture(capacity: usize) -> (RegisteredWorld, SnapshotRing<Public
     let pages = SnapshotRing::new(capacity, 2, || {
         PublicationPage::new(&registry, WorldEpoch(1), capacity)
     });
-    let mut world = RegisteredWorld::new(WorldEpoch(1), capacity, registry).expect("world");
+    let mut world = ColumnWorld::new(WorldEpoch(1), capacity, registry).expect("world");
     for slot in 0..4_u32 {
         world
             .spawn(StableId(u128::from(slot)), |entity| {
@@ -338,7 +338,7 @@ fn partitioned_fixture(capacity: usize) -> (RegisteredWorld, SnapshotRing<Public
 }
 
 fn change_partitioned(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     pages: &mut SnapshotRing<PublicationPage>,
     tick: u64,
     changes: &[(u32, u64, u32)],
@@ -670,4 +670,66 @@ fn parallel_warm_capture_matches_serial_for_endpoint_and_temporal_columns_withou
     // Both the temporal u32 and the endpoint-only u64 column ran on the pool
     // on warm moving ticks.
     assert!(dispatched >= 4, "parallel capture dispatches {dispatched}");
+}
+
+#[test]
+fn live_words_scanned_after_spike_follow_each_page_even_while_an_old_page_is_held() {
+    let (mut world, mut pages) = fixture(4_097);
+    let mut burst = Vec::new();
+    for index in 2..4_097 {
+        let handle = world
+            .spawn(StableId(index), |entity| {
+                entity.add(5_u32)?;
+                Ok(())
+            })
+            .expect("spawn");
+        pages.mark_structural(handle.slot);
+        burst.push(handle);
+    }
+    publish(&mut pages, &world, 1, 0, None, &[]);
+    let held = pages.latest().expect("lease");
+    let last = *burst.last().expect("high slot");
+    assert_eq!(held.component::<u32>(last), Some(&5));
+    assert_eq!(held.live_words.words().len(), 65);
+    for handle in burst {
+        world.despawn(handle).expect("retire");
+        pages.accumulate_structural(handle.slot);
+    }
+    pages.merge_changes();
+    for tick in 2..8 {
+        publish(&mut pages, &world, tick, 0, None, &[]);
+        let page = pages.latest().expect("publish");
+        let mut rows = Vec::new();
+        page.visit_rows(|handle, _, _| rows.push(handle.slot));
+        assert_eq!(rows, [0, 1]);
+        assert_eq!(page.live_words.words().len(), 1);
+        assert_eq!(page.component::<u32>(last), None);
+    }
+    assert_eq!(held.component::<u32>(last), Some(&5));
+    drop(held);
+    for tick in 8..13 {
+        publish(&mut pages, &world, tick, 0, None, &[]);
+        assert_eq!(pages.latest().expect("recycle").live_words.words().len(), 1);
+    }
+    let next = world
+        .spawn(StableId(6_000), |entity| {
+            entity.add(6_u32)?;
+            Ok(())
+        })
+        .expect("reuse");
+    assert_eq!(last.slot, next.slot);
+    assert_ne!(last.generation, next.generation);
+    pages.mark_structural(next.slot);
+    publish(
+        &mut pages,
+        &world,
+        13,
+        0,
+        None,
+        &[StructuralChange::Spawn(next)],
+    );
+    let page = pages.latest().unwrap();
+    assert_eq!(page.component::<u32>(last), None);
+    assert_eq!(page.component::<u32>(next), Some(&6));
+    assert_eq!(page.live_words.words().len(), 65);
 }

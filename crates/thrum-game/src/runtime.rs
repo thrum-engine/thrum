@@ -1522,14 +1522,10 @@ impl TickGame for Authority {
 
 pub(crate) fn collect_entities(world: &WorldRead<'_>, entities: &mut Vec<(Entity, Handle)>) {
     entities.clear();
-    world.look_at(world.used_slots());
-    for slot in 0..world.used_slots() {
-        if let Some(slot) =
-            world.live_at_slot(u32::try_from(slot).expect("world capacity is checked"))
-        {
-            entities.push((Entity(slot.stable_id().0), slot.handle()));
-        }
+    for slot in world.live_slots() {
+        entities.push((Entity(slot.stable_id().0), slot.handle()));
     }
+    world.look_at(entities.len());
     entities.sort_unstable_by_key(|&(entity, _)| entity);
 }
 
@@ -1539,13 +1535,9 @@ pub(crate) fn despawn_all(
     world: &WorldRead<'_>,
     staged_world_edits: &mut bool,
 ) {
-    for slot in 0..world.used_slots() {
-        if let Some(slot) =
-            world.live_at_slot(u32::try_from(slot).expect("world capacity is checked"))
-        {
-            *staged_world_edits = true;
-            edits.push(Edit::despawn(permit, slot.handle()));
-        }
+    for slot in world.live_slots() {
+        *staged_world_edits = true;
+        edits.push(Edit::despawn(permit, slot.handle()));
     }
 }
 

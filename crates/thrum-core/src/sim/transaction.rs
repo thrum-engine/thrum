@@ -8,16 +8,15 @@ use crate::{Handle, StableId};
 use super::{
     EntityWriter, RegisteredWorldError, StructuralChange, StructuralPermit, SystemId, WritePermit,
     column_store::EntityBundle,
-    registered_world::{RegisteredWorld, WorldUndo},
+    column_world::{ColumnWorld, WorldUndo},
 };
 
 type ValueAt<C> = fn(&C, usize) -> &dyn Any;
-type ApplyValue = fn(&mut RegisteredWorld, usize, Handle, &dyn Any, Option<&mut WorldUndo>);
-type Presence = fn(&RegisteredWorld, usize, u32) -> bool;
+type ApplyValue = fn(&mut ColumnWorld, usize, Handle, &dyn Any, Option<&mut WorldUndo>);
+type Presence = fn(&ColumnWorld, usize, u32) -> bool;
 type Fill<C> = fn(&C, usize, &mut EntityWriter<'_>) -> Result<(), RegisteredWorldError>;
-type BatchValidate =
-    fn(&RegisteredWorld, usize, &dyn Any, &mut EditScratch) -> Result<(), EditError>;
-type BatchApply = fn(&mut RegisteredWorld, usize, &dyn Any, u64, Option<&mut WorldUndo>);
+type BatchValidate = fn(&ColumnWorld, usize, &dyn Any, &mut EditScratch) -> Result<(), EditError>;
+type BatchApply = fn(&mut ColumnWorld, usize, &dyn Any, u64, Option<&mut WorldUndo>);
 type BatchCount = fn(&dyn Any) -> usize;
 
 /// One reusable candidate operation. Values remain in game-owned candidate
@@ -152,7 +151,7 @@ impl std::error::Error for EditError {
     }
 }
 
-fn present<T: Send + Sync + 'static>(world: &RegisteredWorld, component: usize, slot: u32) -> bool {
+fn present<T: Send + Sync + 'static>(world: &ColumnWorld, component: usize, slot: u32) -> bool {
     world.present_at::<T>(component, slot)
 }
 
@@ -161,7 +160,7 @@ fn is_type<T: 'static>(value: &dyn Any) -> bool {
 }
 
 fn replace<T: Clone + Send + Sync + 'static>(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     component: usize,
     handle: Handle,
     value: &dyn Any,
@@ -184,7 +183,7 @@ fn replace<T: Clone + Send + Sync + 'static>(
 }
 
 fn insert<T: Clone + Send + Sync + 'static>(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     component: usize,
     handle: Handle,
     value: &dyn Any,
@@ -207,7 +206,7 @@ fn insert<T: Clone + Send + Sync + 'static>(
 }
 
 fn remove<T: Send + Sync + 'static>(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     component: usize,
     handle: Handle,
     _value: &dyn Any,
@@ -223,7 +222,7 @@ fn remove<T: Send + Sync + 'static>(
 }
 
 fn validate_batch_replace<T: Clone + Send + Sync + 'static>(
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     component: usize,
     values: &dyn Any,
     scratch: &mut EditScratch,
@@ -247,7 +246,7 @@ fn validate_batch_replace<T: Clone + Send + Sync + 'static>(
 }
 
 fn apply_batch_replace<T: Clone + Send + Sync + 'static>(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     component: usize,
     values: &dyn Any,
     tick: u64,
@@ -419,7 +418,7 @@ impl EditScratch {
 
     pub(super) fn validate<C>(
         &mut self,
-        world: &RegisteredWorld,
+        world: &ColumnWorld,
         nonce: u64,
         edits: &[Edit<C>],
         candidate: &C,
@@ -552,7 +551,7 @@ impl EditScratch {
 
     fn validate_component(
         &mut self,
-        world: &RegisteredWorld,
+        world: &ColumnWorld,
         handle: Handle,
         component: usize,
         kind: ComponentEditKind,
@@ -581,7 +580,7 @@ impl EditScratch {
 
     pub(super) fn apply<C>(
         &mut self,
-        world: &mut RegisteredWorld,
+        world: &mut ColumnWorld,
         edits: &[Edit<C>],
         candidate: &C,
         tick: u64,

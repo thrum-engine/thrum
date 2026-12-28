@@ -10,6 +10,10 @@ fn reusable<T>(page: &Arc<T>) -> bool {
 }
 
 struct DirtyUnion {
+    /// Each lease has its own pending window. Clearing outbound work never
+    /// shortens a held page's history.
+    dirty_high_word: usize,
+
     components: Vec<Vec<u64>>,
     structural: Vec<u64>,
 }
@@ -17,6 +21,8 @@ struct DirtyUnion {
 impl DirtyUnion {
     fn new(capacity: usize, component_count: usize) -> Self {
         Self {
+            dirty_high_word: 0,
+
             components: vec![vec![0; capacity.div_ceil(64)]; component_count],
             structural: vec![0; capacity.div_ceil(64)],
         }
@@ -25,19 +31,38 @@ impl DirtyUnion {
     fn view(&self) -> DirtyPage<'_> {
         DirtyPage {
             components: &self.components,
-            structural: &self.structural,
+            structural: &self.structural[..self.dirty_high_word],
         }
     }
 
-    /// Clear the first `used` words, which are all that any mark is in.
-    fn clear(&mut self, used: usize) {
+    fn mark_component(&mut self, component: usize, word: usize, bit: u64) {
+        self.components[component][word] |= bit;
+        self.dirty_high_word = self.dirty_high_word.max(word + 1);
+    }
+
+    fn mark_structural(&mut self, word: usize, bit: u64) {
+        self.structural[word] |= bit;
+        self.dirty_high_word = self.dirty_high_word.max(word + 1);
+    }
+
+    fn clear(&mut self) -> usize {
+        let used = std::mem::take(&mut self.dirty_high_word);
+        if used == 0 {
+            return 0;
+        }
         for words in &mut self.components {
             words[..used].fill(0);
         }
         self.structural[..used].fill(0);
+        (self.components.len() + 1) * used
     }
 
-    fn merge(&mut self, source: &Self, used: usize) {
+    fn merge(&mut self, source: &Self) {
+        let used = source.dirty_high_word;
+        if used == 0 {
+            return;
+        }
+        self.dirty_high_word = self.dirty_high_word.max(used);
         for (destination, source) in self.components.iter_mut().zip(&source.components) {
             for (destination, &source) in destination[..used].iter_mut().zip(source) {
                 *destination |= source;
@@ -74,6 +99,8 @@ fn word_slots(index: usize, mut word: u64) -> impl Iterator<Item = u32> {
 
 /// Borrowed engine-owned dirty unions for one page or the publication endpoint.
 /// Each iterator visits physical slots once in ascending order without allocation.
+/// Word slices end just past the last pending word of this union. Components and
+/// structural words have equal lengths. Other unions may have different lengths.
 #[derive(Clone, Copy)]
 pub struct DirtyPage<'a> {
     components: &'a [Vec<u64>],
@@ -92,7 +119,7 @@ impl<'a> DirtyPage<'a> {
     ///
     /// `component` must be less than `component_count()`.
     pub fn component_words(self, component: usize) -> &'a [u64] {
-        &self.components[component]
+        &self.components[component][..self.structural.len()]
     }
 
     /// Structural membership and identity bitset.
@@ -107,7 +134,7 @@ impl<'a> DirtyPage<'a> {
     ///
     /// `component` must be less than `component_count()`.
     pub fn component_slots(self, component: usize) -> impl Iterator<Item = u32> + 'a {
-        self.components[component]
+        self.component_words(component)
             .iter()
             .zip(self.structural)
             .enumerate()
@@ -159,9 +186,7 @@ pub struct SnapshotRing<T> {
     outbound: DirtyUnion,
     scratch: DirtyUnion,
     capacity: usize,
-    /// How many words of each union, from the first, a mark was ever in. A world hands out its
-    /// lowest slots first, so this follows the entities it held and not its room.
-    used: usize,
+    words_cleared: usize,
     cursor: usize,
     latest: Option<Arc<T>>,
     previous: Option<Arc<T>>,
@@ -185,7 +210,7 @@ impl<T> SnapshotRing<T> {
             outbound: DirtyUnion::new(capacity, component_count),
             scratch: DirtyUnion::new(capacity, component_count),
             capacity,
-            used: 0,
+            words_cleared: 0,
             cursor: 0,
             latest: None,
             previous: None,
@@ -201,9 +226,9 @@ impl<T> SnapshotRing<T> {
     /// `slot` and `component` must be within their construction capacities.
     pub fn mark_component(&mut self, component: usize, slot: u32) {
         let (word, bit) = self.slot_bit(slot);
-        self.outbound.components[component][word] |= bit;
+        self.outbound.mark_component(component, word, bit);
         for page in &mut self.changes {
-            page.dirty.components[component][word] |= bit;
+            page.dirty.mark_component(component, word, bit);
         }
     }
 
@@ -216,9 +241,9 @@ impl<T> SnapshotRing<T> {
     pub fn mark_structural(&mut self, slot: u32) {
         let (word, bit) = self.slot_bit(slot);
         for page in &mut self.changes {
-            page.dirty.structural[word] |= bit;
+            page.dirty.mark_structural(word, bit);
         }
-        self.outbound.structural[word] |= bit;
+        self.outbound.mark_structural(word, bit);
     }
 
     /// Accumulate a component change in reusable scratch. Call `merge_changes`
@@ -230,7 +255,7 @@ impl<T> SnapshotRing<T> {
     /// `slot` and `component` must be within their construction capacities.
     pub fn accumulate_component(&mut self, component: usize, slot: u32) {
         let (word, bit) = self.slot_bit(slot);
-        self.scratch.components[component][word] |= bit;
+        self.scratch.mark_component(component, word, bit);
     }
 
     /// Accumulate a structural change in reusable scratch for `merge_changes`.
@@ -240,7 +265,7 @@ impl<T> SnapshotRing<T> {
     /// `slot` must be within the capacity supplied at construction.
     pub fn accumulate_structural(&mut self, slot: u32) {
         let (word, bit) = self.slot_bit(slot);
-        self.scratch.structural[word] |= bit;
+        self.scratch.mark_structural(word, bit);
     }
 
     /// Merge accumulated changes into outbound and every page's sidecar with
@@ -248,18 +273,23 @@ impl<T> SnapshotRing<T> {
     /// never mutates leased payloads or allocates. Immediate `mark_component` and
     /// `mark_structural` changes remain in their unions.
     pub fn merge_changes(&mut self) {
-        self.outbound.merge(&self.scratch, self.used);
+        self.outbound.merge(&self.scratch);
         for page in &mut self.changes {
-            page.dirty.merge(&self.scratch, self.used);
+            page.dirty.merge(&self.scratch);
         }
-        self.scratch.clear(self.used);
+        self.words_cleared = self.words_cleared.saturating_add(self.scratch.clear());
     }
 
-    fn slot_bit(&mut self, slot: u32) -> (usize, u64) {
+    fn slot_bit(&self, slot: u32) -> (usize, u64) {
         let slot = slot as usize;
         assert!(slot < self.capacity, "publication slot capacity");
-        self.used = self.used.max(slot / 64 + 1);
         (slot / 64, 1_u64 << (slot % 64))
+    }
+
+    /// Number of component and structural words cleared across the scratch,
+    /// outbound and page unions since this ring was constructed.
+    pub fn dirty_union_words_cleared(&self) -> usize {
+        self.words_cleared
     }
 
     /// Whether an unleased page exists for the next complete publication.
@@ -295,9 +325,11 @@ impl<T> SnapshotRing<T> {
             self.outbound.view(),
             self.latest.as_deref().or(self.retired_source.as_deref()),
         );
-        self.changes[index].dirty.clear(self.used);
+        self.words_cleared = self
+            .words_cleared
+            .saturating_add(self.changes[index].dirty.clear());
         self.changes[index].captured = true;
-        self.outbound.clear(self.used);
+        self.words_cleared = self.words_cleared.saturating_add(self.outbound.clear());
         self.cursor = (index + 1) % self.pages.len();
         self.previous = self.latest.take();
         self.retired_source = None;
@@ -356,6 +388,50 @@ mod tests {
     use std::sync::Arc;
 
     use super::{PublicationBusy, SnapshotRing};
+
+    #[test]
+    fn dirty_union_words_cleared_after_spike_belong_to_one_union() {
+        let mut ring = SnapshotRing::new(65_537, 2, || 0_u64);
+        ring.mark_component(1, 65_536);
+        ring.capture(|_, _, page, outbound, _| {
+            assert_eq!(page.component_words(1).len(), 1_025);
+            assert_eq!(outbound.component_slots(1).collect::<Vec<_>>(), [65_536]);
+        })
+        .unwrap();
+        let held = ring.latest().unwrap();
+        ring.accumulate_structural(64);
+        ring.merge_changes();
+        ring.capture(|_, _, page, outbound, _| {
+            assert_eq!(page.component_slots(1).collect::<Vec<_>>(), [64, 65_536]);
+            assert_eq!(outbound.structural_slots().collect::<Vec<_>>(), [64]);
+            assert_eq!(outbound.component_words(0).len(), 2);
+            assert_eq!(outbound.structural_words().len(), 2);
+        })
+        .unwrap();
+        // The two old pages and the first outbound each cleared 1,025 words
+        // per mask, then scratch and the second outbound each cleared two.
+        assert_eq!(ring.dirty_union_words_cleared(), 3 * (3 * 1_025 + 2 * 2));
+        assert_eq!(ring.scratch.view().structural_words(), &[]);
+        assert_eq!(ring.outbound.view().component_words(0), &[]);
+        for _ in 0..5 {
+            ring.accumulate_component(0, 3);
+            ring.merge_changes();
+            ring.capture(|_, _, _, outbound, _| {
+                assert_eq!(outbound.structural_words().len(), 1);
+                assert_eq!(outbound.slots().collect::<Vec<_>>(), [3]);
+            })
+            .unwrap();
+        }
+        let before = ring.dirty_union_words_cleared();
+        ring.accumulate_component(0, 0);
+        ring.merge_changes();
+        ring.capture(|_, _, _, _, _| {}).unwrap();
+        // One word for each of three masks in each of three unions.
+        assert_eq!(ring.dirty_union_words_cleared() - before, 9);
+        drop(held);
+        ring.capture(|_, _, _, outbound, _| assert_eq!(outbound.structural_words(), &[]))
+            .unwrap();
+    }
 
     #[test]
     fn held_pages_refuse_without_calling_fill_and_resume_after_release() {

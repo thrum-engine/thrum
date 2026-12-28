@@ -31,11 +31,11 @@ use super::{
     AccessMode, ComponentKey, ComponentRegistry, DirtyPage, Schedule, ScheduleError, SnapshotRing,
     StructuralChange, SystemId, SystemSpec,
     column_store::TypedStore,
-    publication::{PublicationCapture, PublicationPage},
-    registered_world::{
-        ChunkedVisit, EntityWriter, PreparedRead2, RegisteredWorld, RegisteredWorldError,
-        WorldCapture, WorldUndo,
+    column_world::{
+        ChunkedVisit, ColumnWorld, EntityWriter, PreparedRead2, RegisteredWorldError, WorldCapture,
+        WorldUndo,
     },
+    publication::{PublicationCapture, PublicationPage},
     snapshot_ring::{PAGE_COUNT, PublicationBusy},
     transaction::{Edit, EditError, EditScratch, EditWriter},
 };
@@ -706,7 +706,7 @@ enum PublicationState {
 /// One engine-owned registered world, compiled schedule and leased page ring.
 /// The concrete game supplies no engine-side component or action type.
 pub struct GameRuntime<G: TickGame> {
-    world: RegisteredWorld,
+    world: ColumnWorld,
     schedule: Schedule,
     waves: Vec<Vec<BoundSystem<G>>>,
     pages: SnapshotRing<PublicationPage>,
@@ -980,7 +980,7 @@ impl<G: TickGame> GameRuntime<G> {
             })
             .collect();
         let component_count = registry.entries.len();
-        let world = RegisteredWorld::new(epoch, capacity, registry)?;
+        let world = ColumnWorld::new(epoch, capacity, registry)?;
         let nonce = NEXT_RUNTIME
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
@@ -1750,7 +1750,7 @@ impl<G: TickGame> GameRuntime<G> {
 fn run_parallel_wave<G: TickGame + Sync>(
     wave: &mut [BoundSystem<G>],
     game: &G,
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     nonce: u64,
     executor: Executor,
     tick: u64,
@@ -1794,7 +1794,7 @@ fn run_parallel_wave<G: TickGame + Sync>(
 }
 
 fn apply_rule_edits<G: TickGame>(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     scratch: &mut EditScratch,
     edits: &mut Vec<Edit<G::Candidate>>,
     dirty: &mut DirectDirty,
@@ -1824,7 +1824,7 @@ fn apply_rule_edits<G: TickGame>(
 }
 
 fn validate_tick_profile<G: TickGame>(
-    world: &mut RegisteredWorld,
+    world: &mut ColumnWorld,
     undo: &WorldUndo,
     game: &G,
     candidate: &G::Candidate,
@@ -1845,7 +1845,7 @@ fn validate_tick_profile<G: TickGame>(
 
 fn capture_publication_page(
     page: &mut PublicationPage,
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     cold: bool,
     page_dirty: DirtyPage<'_>,
     outbound_dirty: DirtyPage<'_>,
@@ -1961,7 +1961,7 @@ pub use rule_storage::{RuleColumn, RuleRows, RuleStorage};
 
 /// Checked immutable access to committed game components.
 pub struct WorldRead<'a> {
-    pub(super) world: &'a RegisteredWorld,
+    pub(super) world: &'a ColumnWorld,
     nonce: u64,
     system: Option<SystemId>,
 }
@@ -1969,7 +1969,7 @@ pub struct WorldRead<'a> {
 /// Tentative typed writes for one declared system. The runtime retains
 /// preimages and publishes change ticks only after the whole tick succeeds.
 pub struct WorldTxn<'a> {
-    world: &'a mut RegisteredWorld,
+    world: &'a mut ColumnWorld,
     undo: &'a mut WorldUndo,
     dirty: &'a mut DirectDirty,
     query_exclusions: &'a mut QueryExclusions,
@@ -2123,7 +2123,7 @@ pub struct LiveSlot<'a> {
     handle: Handle,
     id: StableId,
     nonce: u64,
-    guard: PhantomData<&'a RegisteredWorld>,
+    guard: PhantomData<&'a ColumnWorld>,
 }
 
 impl LiveSlot<'_> {
@@ -2141,7 +2141,7 @@ impl LiveSlot<'_> {
 /// Read-only registered column bound once to a checked authority view.
 pub struct ColumnRead<'a, T: Send + Sync + 'static> {
     column: &'a TypedStore<T>,
-    world: &'a RegisteredWorld,
+    world: &'a ColumnWorld,
     nonce: u64,
 }
 

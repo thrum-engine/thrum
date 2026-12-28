@@ -23,7 +23,18 @@ impl WorldRead<'_> {
 
     /// How many slots, from the first, ever held an entity. Every live entity is in one of them.
     pub fn used_slots(&self) -> usize {
-        self.world.used()
+        self.world.ever_used_slots()
+    }
+
+    /// Visit live entities in ascending slot order, even when a dense directory
+    /// has moved their component rows. The allocation history stays private.
+    ///
+    /// # Panics
+    /// The world's private slot addresses must fit a validated handle.
+    pub fn live_slots(&self) -> impl Iterator<Item = super::LiveSlot<'_>> + '_ {
+        self.world.occupied().filter_map(|index| {
+            self.live_at_slot(u32::try_from(index).expect("validated capacity"))
+        })
     }
 
     /// A number that moves on whenever an entity comes or goes, and never goes back.

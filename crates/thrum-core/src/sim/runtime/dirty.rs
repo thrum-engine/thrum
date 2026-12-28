@@ -1,6 +1,6 @@
 //! The rows written in place since the last rule's edits became visible.
 
-use crate::sim::registered_world::{RegisteredWorld, TentativeDirty};
+use crate::sim::column_world::{ColumnWorld, TentativeDirty};
 
 /// One component's written slots, a bit each, and which words of those bits are not zero, so
 /// that a tick that writes a few rows reads a few words.
@@ -49,7 +49,7 @@ impl DirectDirty {
         !self.0.iter().any(|written| written.any)
     }
 
-    pub(super) fn mark_and_clear(&mut self, world: &mut RegisteredWorld, tick: u64) {
+    pub(super) fn mark_and_clear(&mut self, world: &mut ColumnWorld, tick: u64) {
         for (component, written) in self.0.iter_mut().enumerate() {
             if !std::mem::take(&mut written.any) {
                 continue;

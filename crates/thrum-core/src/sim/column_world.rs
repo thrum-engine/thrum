@@ -1,5 +1,5 @@
-//! Game-registered component storage with engine-owned identity. This is the
-//! G2 replacement seam for the fixed A1 store; only checked handles escape.
+//! Game-registered component columns and engine-owned identity. Only checked
+//! handles escape. Live membership and retained slot history have separate bounds.
 
 mod changes;
 #[cfg(test)]
@@ -23,6 +23,7 @@ use super::{
     ComponentKey, ComponentRegistry, ComponentSchemaId, ExecutionMode, Executor,
     column_store::{EntityBundle, StorageColumn, TypedStore},
     dense_directory::{DenseDirectory, RowSwap},
+    live_words::LiveWords,
     schedule::SnapshotColumn,
     undo::{TypedUndo, UndoColumn},
 };
@@ -157,7 +158,7 @@ impl WorldUndo {
     /// Roll back component writes made before commit metadata is published.
     /// Committed change marks are untouched because tentative writes did not
     /// call `begin_tick` or mark a committed change.
-    pub(super) fn abort_tentative(&mut self, world: &mut RegisteredWorld) {
+    pub(super) fn abort_tentative(&mut self, world: &mut ColumnWorld) {
         assert!(self.slots.is_empty(), "structural edits are not tentative");
         assert!(
             self.layout_swaps.is_empty(),
@@ -180,7 +181,7 @@ impl WorldUndo {
     }
 
     /// Tell the readers of the world's changes what this record is about to put back.
-    fn note_restored(&self, world: &mut RegisteredWorld) {
+    fn note_restored(&self, world: &mut ColumnWorld) {
         for (column, trail) in self.columns.iter().zip(&mut world.trails) {
             column.visit_slots(&mut |slot| trail.wrote(slot));
         }
@@ -220,7 +221,7 @@ impl WorldUndo {
             .push_component(slot, prior, tick);
     }
 
-    pub(super) fn record_structural(&mut self, world: &RegisteredWorld, slot: u32) {
+    pub(super) fn record_structural(&mut self, world: &ColumnWorld, slot: u32) {
         self.slots.push((slot, world.slots[slot as usize]));
         for component in 0..self.columns.len() {
             self.structural_ticks
@@ -228,7 +229,7 @@ impl WorldUndo {
         }
     }
 
-    pub(super) fn record_spawn(&mut self, world: &RegisteredWorld, slot: u32) {
+    pub(super) fn record_spawn(&mut self, world: &ColumnWorld, slot: u32) {
         self.record_structural(world, slot);
         if self.rule_boundaries {
             // A subsequent rule may edit this life or retire it and reuse its
@@ -239,11 +240,7 @@ impl WorldUndo {
         }
     }
 
-    pub(super) fn restore(
-        &mut self,
-        world: &mut RegisteredWorld,
-        events: &[super::StructuralChange],
-    ) {
+    pub(super) fn restore(&mut self, world: &mut ColumnWorld, events: &[super::StructuralChange]) {
         self.note_restored(world);
         if let Some(directory) = &mut world.directory {
             for &swap in self.layout_swaps.iter().rev() {
@@ -290,6 +287,9 @@ impl WorldUndo {
                 }
             }
             world.slots[recorded_slot as usize] = before;
+            world
+                .live_slots
+                .set(recorded_slot as usize, before.stable.is_some());
             for component in 0..count {
                 world.change_ticks[tick_index(component, recorded_slot as usize, capacity)] =
                     self.structural_ticks[index * count + component];
@@ -599,7 +599,7 @@ impl EntityWriter<'_> {
 
 /// Generic component authority for one world epoch. Identity slots and typed
 /// columns are private; the public handle is checked on every sparse access.
-pub(super) struct RegisteredWorld {
+pub(super) struct ColumnWorld {
     epoch: WorldEpoch,
     slots: Vec<Slot>,
     directory: Option<DenseDirectory>,
@@ -615,7 +615,8 @@ pub(super) struct RegisteredWorld {
     pending_marks: Vec<bool>,
     live: usize,
     /// How many slots, from the first, ever held an entity.
-    used: usize,
+    ever_used_slots: usize,
+    live_slots: LiveWords,
     /// Moves on when an entity comes or goes.
     lives: u64,
     /// How often every column was replaced by one that counts from nothing.
@@ -660,7 +661,7 @@ impl<T> Default for ChunkOutput<T> {
     }
 }
 
-impl RegisteredWorld {
+impl ColumnWorld {
     /// The slots without an entity, the next to be given out last.
     pub(super) fn free_slots(&self) -> &[u32] {
         &self.free
@@ -741,7 +742,7 @@ impl RegisteredWorld {
                     value
                 }
                 _ => {
-                    self.looked.at(self.used);
+                    self.looked.at(self.ever_used_slots);
                     self.digest_column(component)?
                 }
             };
@@ -757,7 +758,7 @@ impl RegisteredWorld {
         u64::try_from(self.slots.len())
             .expect("capacity fits u64")
             .encode(digest);
-        let (used, unused) = self.slots.split_at(self.used);
+        let (used, unused) = self.slots.split_at(self.ever_used_slots);
         self.looked.at(used.len());
         for slot in used {
             slot.encode(digest);
@@ -784,7 +785,7 @@ impl RegisteredWorld {
             .expect("free length fits u64")
             .encode(digest);
         // The slots never used are at the bottom of the list, in the order it was made with.
-        let (unused, returned) = self.free.split_at(self.capacity() - self.used);
+        let (unused, returned) = self.free.split_at(self.capacity() - self.ever_used_slots);
         self.digest_parts.unused_free.append(digest, unused.len());
         self.looked.at(returned.len());
         for slot in returned {
@@ -808,10 +809,10 @@ impl RegisteredWorld {
         let profile = entry.profile.as_ref().ok_or(entry.schema)?;
         entry.schema.0.encode(sink);
         let first = tick_index(component, 0, self.capacity());
-        for tick in &self.change_ticks[first..first + self.used] {
+        for tick in &self.change_ticks[first..first + self.ever_used_slots] {
             tick.encode(sink);
         }
-        sink.zeros((self.capacity() - self.used) * size_of::<u64>());
+        sink.zeros((self.capacity() - self.ever_used_slots) * size_of::<u64>());
         (profile.encode)(self, component, sink);
         Ok(())
     }
@@ -860,8 +861,8 @@ impl RegisteredWorld {
             }
             return;
         };
-        self.looked.at(self.used);
-        for slot in 0..self.used {
+        self.looked.at(self.live);
+        for slot in self.live_slots.slots() {
             let row = directory.row_of(slot);
             if column.present(row) {
                 visit(slot, row);
@@ -1086,7 +1087,8 @@ impl RegisteredWorld {
             pending_slots: Vec::with_capacity(capacity),
             pending_marks: vec![false; capacity],
             live: 0,
-            used: 0,
+            ever_used_slots: 0,
+            live_slots: LiveWords::new(capacity),
             lives: 0,
             installs: 0,
             trails,
@@ -1175,7 +1177,9 @@ impl RegisteredWorld {
 
     /// An entity came to this slot or went from it.
     fn note_life(&mut self, slot: u32) {
-        self.used = self.used.max(slot as usize + 1);
+        self.ever_used_slots = self.ever_used_slots.max(slot as usize + 1);
+        self.live_slots
+            .set(slot as usize, self.slots[slot as usize].stable.is_some());
         self.lives += 1;
         for trail in &mut self.trails {
             trail.wrote(slot);
@@ -1407,7 +1411,6 @@ impl RegisteredWorld {
                 column.clear_slot(row);
             }
         }
-        self.note_life(handle.slot);
         let slot = &mut self.slots[handle.slot as usize];
         self.ids.remove(id);
         slot.stable = None;
@@ -1416,6 +1419,7 @@ impl RegisteredWorld {
             slot.generation = next;
             self.free.push(handle.slot);
         }
+        self.note_life(handle.slot);
         if !recorded {
             self.reconcile_activity(handle.slot, None);
         }
@@ -1715,13 +1719,16 @@ impl RegisteredWorld {
             .downcast_mut::<Vec<ChunkOutput<T>>>()
             .expect("chunk scratch matches its component type");
         let capacity = self.slots.len();
-        let words = capacity.div_ceil(64);
+        let words = self.columns[first]
+            .presence()
+            .len()
+            .min(self.columns[second].presence().len());
         // Activity partitions keep active rows dense, so only chunks up to the
         // last active word carry work.
         let active_words = self.columns[second]
             .active_presence()
             .expect("indexed shared component");
-        let last = active_words.iter().rposition(|word| *word != 0);
+        let last = active_words[..words].iter().rposition(|word| *word != 0);
         let chunks = last.map_or(0, |last| (last + 1).div_ceil(KERNEL_CHUNK_WORDS));
         // Chunks run on the pool only under a parallel executor with more than one.
         let dispatched_chunks = if executor.mode() != ExecutionMode::Serial
@@ -1889,8 +1896,8 @@ impl RegisteredWorld {
     ) {
         let first = self.column::<T>();
         let second = self.column::<U>();
-        for (index, slot) in self.slots.iter().enumerate() {
-            let Some(id) = slot.stable else { continue };
+        for index in self.live_slots.slots() {
+            let id = self.slots[index].stable.expect("live slot");
             let row = self
                 .directory
                 .as_ref()
@@ -1920,7 +1927,7 @@ impl<T: Send + Sync + 'static, U: Send + Sync + 'static> PreparedRead2<T, U> {
     /// Panics only if the private slot-to-entity invariant has been broken.
     pub(super) fn visit(
         &mut self,
-        world: &RegisteredWorld,
+        world: &ColumnWorld,
         mut visit: impl FnMut(Handle, StableId, &T, &U),
     ) {
         self.visit_rows(world, |handle, id, a, b, _| visit(handle, id, a, b));
@@ -1928,7 +1935,7 @@ impl<T: Send + Sync + 'static, U: Send + Sync + 'static> PreparedRead2<T, U> {
 
     pub(super) fn visit_rows(
         &mut self,
-        world: &RegisteredWorld,
+        world: &ColumnWorld,
         mut visit: impl FnMut(Handle, StableId, &T, &U, u32),
     ) {
         let first = world.columns[self.first]
@@ -1966,9 +1973,7 @@ impl<T: Send + Sync + 'static, U: Send + Sync + 'static> PreparedRead2<T, U> {
 mod tests {
     use crate::{StableId, WorldEpoch};
 
-    use super::{
-        ComponentRegistry, IdIndex, RegisteredWorld, RegisteredWorldError, TentativeDirty,
-    };
+    use super::{ColumnWorld, ComponentRegistry, IdIndex, RegisteredWorldError, TentativeDirty};
     use crate::sim::ComponentSchemaId;
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1992,7 +1997,7 @@ mod tests {
         }
     }
 
-    fn world() -> RegisteredWorld {
+    fn world() -> ColumnWorld {
         let mut registry = ComponentRegistry::default();
         registry
             .register::<Height>(ComponentSchemaId(1))
@@ -2000,7 +2005,7 @@ mod tests {
         registry
             .register::<Drift>(ComponentSchemaId(2))
             .expect("velocity registers");
-        RegisteredWorld::new(WorldEpoch(7), 2, registry).expect("capacity fits")
+        ColumnWorld::new(WorldEpoch(7), 2, registry).expect("capacity fits")
     }
 
     #[test]
@@ -2073,7 +2078,7 @@ mod tests {
         world.mark_changed(height, first, 3);
         world.mark_changed(drift, second, 5);
         let expected = [(3, 0), (0, 5)];
-        let ticks = |world: &RegisteredWorld| {
+        let ticks = |world: &ColumnWorld| {
             [first, second].map(|handle| {
                 (
                     world.change_tick_at(height, handle.slot),
@@ -2253,7 +2258,7 @@ mod tests {
         registry
             .select_activity_partition::<Drift>()
             .expect("partition");
-        let mut world = RegisteredWorld::new(WorldEpoch(8), 6, registry).expect("world");
+        let mut world = ColumnWorld::new(WorldEpoch(8), 6, registry).expect("world");
         let mut handles = Vec::new();
         for slot in 0..4_u128 {
             let speed = if slot % 2 == 0 { 0.0 } else { 1.0 };
@@ -2345,7 +2350,7 @@ mod tests {
         registry
             .register_indexed::<Drift>(ComponentSchemaId(2), |drift| drift.0 != 0.0)
             .expect("indexed drift registers");
-        let mut world = RegisteredWorld::new(WorldEpoch(8), 2, registry).expect("capacity fits");
+        let mut world = ColumnWorld::new(WorldEpoch(8), 2, registry).expect("capacity fits");
         world
             .spawn(StableId(1), |entity| {
                 entity.add(Height(1.0))?;

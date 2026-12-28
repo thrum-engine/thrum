@@ -1,6 +1,6 @@
 use crate::profile::{Digest, StateDecode, StateDecodeError as DecodeError, StateReader};
 
-use super::{DenseDirectory, IdIndex, RegisteredWorld, Slot, StableId, StorageColumn, tick_index};
+use super::{ColumnWorld, DenseDirectory, IdIndex, Slot, StableId, StorageColumn, tick_index};
 use crate::sim::{ComponentSchemaId, WorldImageError};
 
 pub(in crate::sim) struct DecodedWorld {
@@ -21,7 +21,7 @@ fn charge<T>(reader: &mut StateReader<'_>, count: usize) -> Result<(), DecodeErr
     )
 }
 
-impl RegisteredWorld {
+impl ColumnWorld {
     pub(in crate::sim) fn image_schema(&self) -> Result<(), ComponentSchemaId> {
         self.registry
             .entries

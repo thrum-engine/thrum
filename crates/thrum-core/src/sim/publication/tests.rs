@@ -1,4 +1,4 @@
-use super::super::registered_world::RegisteredWorld;
+use super::super::column_world::ColumnWorld;
 use super::{PublicationColumn, PublicationColumns, PublicationDiff};
 use crate::{
     StableId, WorldEpoch,
@@ -30,7 +30,7 @@ impl PublicationDiff {
 
 fn refresh_component(
     page: &mut PublicationColumns,
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     key: ComponentKey,
     slots: &[u32],
 ) {
@@ -41,7 +41,7 @@ fn refresh_component(
     page.refresh_component_words(world, key, &words, &vec![0; words.len()]);
 }
 
-fn refresh(page: &mut PublicationColumns, world: &RegisteredWorld, slots: &[u32]) {
+fn refresh(page: &mut PublicationColumns, world: &ColumnWorld, slots: &[u32]) {
     for index in 0..page.selected.len() {
         refresh_component(page, world, page.selected[index].key, slots);
     }
@@ -92,7 +92,7 @@ fn diff_pair(
     diff_into(page, baseline, slots, output, true);
 }
 
-fn fixture() -> (RegisteredWorld, PublicationColumns, PublicationColumns) {
+fn fixture() -> (ColumnWorld, PublicationColumns, PublicationColumns) {
     let mut registry = ComponentRegistry::default();
     registry
         .register::<u32>(ComponentSchemaId(1))
@@ -114,7 +114,7 @@ fn fixture() -> (RegisteredWorld, PublicationColumns, PublicationColumns) {
         .expect("owned type");
     let mut page = PublicationColumns::new(&registry, 128);
     let mut retained = PublicationColumns::new(&registry, 128);
-    let mut world = RegisteredWorld::new(WorldEpoch(1), 128, registry).expect("world capacity");
+    let mut world = ColumnWorld::new(WorldEpoch(1), 128, registry).expect("world capacity");
     for id in 0..2 {
         world
             .spawn(StableId(id), |entity| {
@@ -522,7 +522,7 @@ fn source_endpoint_tracks_same_timeline_and_retired_publications() {
         .expect("schema");
     registry.select_publication::<u32>(true).expect("selection");
     let mut pages = SnapshotRing::new(1, 1, || PublicationPage::new(&registry, WorldEpoch(1), 1));
-    let world = RegisteredWorld::new(WorldEpoch(1), 1, registry).expect("empty world");
+    let world = ColumnWorld::new(WorldEpoch(1), 1, registry).expect("empty world");
     for (tick, timeline) in [(0, 0), (1, 0), (2, 1)] {
         if timeline == 1 {
             pages.reset_timeline();

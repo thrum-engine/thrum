@@ -590,8 +590,8 @@ use std::{
 
 use super::{
     column_store::{Pending, PendingValue, StorageColumn, TypedStore},
+    column_world::ColumnWorld,
     dense_directory::DenseDirectory,
-    registered_world::RegisteredWorld,
 };
 
 pub(super) trait SnapshotColumn: Send + Sync {
@@ -603,7 +603,7 @@ pub(super) trait SnapshotColumn: Send + Sync {
     fn reserved_bytes(&self) -> usize;
 }
 
-type CaptureColumn = Box<dyn Fn(&RegisteredWorld) -> Box<dyn SnapshotColumn> + Send + Sync>;
+type CaptureColumn = Box<dyn Fn(&ColumnWorld) -> Box<dyn SnapshotColumn> + Send + Sync>;
 type CreateStorage = Box<dyn Fn(usize) -> Box<dyn StorageColumn> + Send + Sync>;
 
 struct TypedColumn<T> {
@@ -681,11 +681,11 @@ impl<T: Send + Sync + 'static> SnapshotColumn for TypedColumn<T> {
 
 pub(super) struct ProfileComponent {
     pub(super) valid: fn(&dyn Any) -> bool,
-    pub(super) encode: fn(&RegisteredWorld, usize, &mut crate::profile::Digest<'_>),
+    pub(super) encode: fn(&ColumnWorld, usize, &mut crate::profile::Digest<'_>),
     pub(super) decode: DecodeProfileValue,
     pub(super) storage_bytes: fn(usize, bool) -> Option<usize>,
     /// Whether a slot's value, if it has one, holds only finite numbers.
-    pub(super) finite: fn(&RegisteredWorld, usize, u32) -> bool,
+    pub(super) finite: fn(&ColumnWorld, usize, u32) -> bool,
 }
 
 impl ComponentEntry {
@@ -719,7 +719,7 @@ pub(super) struct ComponentEntry {
 }
 
 fn capture_component<T: Send + Sync + 'static>(
-    world: &RegisteredWorld,
+    world: &ColumnWorld,
     snapshot: fn(&T) -> T,
     nested_bytes: fn(&T) -> usize,
 ) -> Box<dyn SnapshotColumn> {
