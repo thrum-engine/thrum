@@ -350,8 +350,9 @@ What else it keeps to:
 - **Convert between extents.** The history record holds the extent it was written at. When the render scale steps,
   convert the position first, or contacts jump to open ground for a frame.
 - **It dims indirect light only**, never the Sun, a lamp or emission.
-- **A pixel with no tap on its own surface takes the nearest that has one**, among sixteen. Just under a foot there is
-  often none among the four, and a light spot stood there.
+- **A pixel with no tap on its own surface looks among sixteen.** Just under a foot there is often none among
+  the four, and a light spot stood there. The shader compares four depths at a time, keeping the first in raster
+  order on a tie. A tap clamped to the edge of the written extent cannot win from outside it.
 - **It sees only the screen**, and a mirror view reads no occlusion.
 - **[LIGHTING's bounce](../LIGHTING/DESIGN.md) shares this gather** and must leave the occlusion value alone.
 - **The environment is evaluated once per surface.** `ambient_indirect` returns the open light and the part lost to
