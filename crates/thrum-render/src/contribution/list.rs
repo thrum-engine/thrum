@@ -856,6 +856,22 @@ impl SceneContribution for SceneContributions {
             entry.draw_with_identity(pass);
         }
     }
+    fn place_shaded(&mut self, rows: &[crate::synthetic::surfaces::ShadedRow]) {
+        for entry in &mut self.entries {
+            entry.place_shaded(rows);
+        }
+    }
+
+    fn shades(&self) -> bool {
+        self.entries.iter().any(|entry| entry.shades())
+    }
+
+    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            entry.draw_shaded(pass);
+        }
+    }
+
     fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
         for entry in &self.entries {
             entry.draw_ambient_receivers(pass);

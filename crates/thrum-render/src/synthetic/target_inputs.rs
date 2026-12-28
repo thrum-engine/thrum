@@ -77,6 +77,8 @@ pub(crate) struct SyntheticTargetInputs {
     pub(super) visibility: Option<VisibilityPrepared>,
     pub(super) stars: Option<StarPrepared>,
     pub(super) secondary: Vec<secondary::SecondaryPrepared>,
+    pub(super) surfaces: Option<super::surfaces::Lighting>,
+    pub(super) marks: Option<super::marks::Prepared>,
 }
 
 /// What a frame target binds to look the Sun's shadow up.
@@ -142,6 +144,11 @@ impl PreparedSynthetic {
                 .map(|ambient| ambient.pipelines.clone()),
             soft_sun: self.soft_sun.as_ref().map(|soft| soft.pipelines.clone()),
             bucket_route: self.bucket_route.as_ref().map(BucketRoute::target_members),
+            surfaces: self
+                .surfaces
+                .as_ref()
+                .map(|surfaces| surfaces.lighting.clone()),
+            marks: self.marks.clone(),
             caster_culling: self
                 .caster_culling
                 .as_ref()

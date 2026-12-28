@@ -96,7 +96,7 @@ impl PreparedSynthetic {
         let look = Look {
             view: PickView::new(whole, pixel, extent),
             frame,
-            group: self.whole_view_group(probes.device, target),
+            group: self.whole_view_group(probes.device, target, None),
             offset,
             clip,
         };
@@ -114,8 +114,14 @@ impl PreparedSynthetic {
         Ok((pick, shaken))
     }
 
-    /// The scene's view group over every row, whatever the frame's own culling left out.
-    fn whole_view_group(&self, device: &wgpu::Device, target: &OffscreenTarget) -> wgpu::BindGroup {
+    /// The scene's view group over every row, whatever the frame's own culling left out. `view` stands for
+    /// the frame's own.
+    pub(super) fn whole_view_group(
+        &self,
+        device: &wgpu::Device,
+        target: &OffscreenTarget,
+        view: Option<&wgpu::Buffer>,
+    ) -> wgpu::BindGroup {
         let inputs = self.target_inputs();
         let every: wgpu::Buffer;
         let visible = if let Some(route) = &inputs.bucket_route {
@@ -134,10 +140,16 @@ impl PreparedSynthetic {
         } else {
             None
         };
+        let mut entries = inputs.view_entries(&target.aux_buffer, visible);
+        if let Some(view) = view
+            && let wgpu::BindingResource::Buffer(own) = &mut entries[0].resource
+        {
+            own.buffer = view;
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pick view"),
             layout: &self.view_layout,
-            entries: &inputs.view_entries(&target.aux_buffer, visible),
+            entries: &entries,
         })
     }
 
@@ -218,8 +230,13 @@ impl PreparedSynthetic {
                 things: Vec::new(),
                 seen: 0,
                 from: things.len(),
+                only: None,
             };
-            self.draw_rows_picked(&mut picked, look)?;
+            let group = (&look.group, look.offset);
+            self.draw_rows(&mut picked, group, &|slot| {
+                self.row_box(slot)
+                    .is_none_or(|filled| look.view.reaches(filled))
+            })?;
             if let Some(contribution) = contribution {
                 self.bind_forward(
                     picked.pass,
@@ -229,6 +246,10 @@ impl PreparedSynthetic {
                     CameraDraw::Forward,
                 )?;
                 contribution.draw_picked(&mut picked);
+                if first && contribution.shades() {
+                    let side = look.frame.exposure_side;
+                    self.light_shaded(picked.pass, target, &look.group, side, true)?;
+                }
             }
             let (seen, window) = (picked.seen, picked.things);
             drop(pass);
@@ -255,11 +276,12 @@ impl PreparedSynthetic {
         })
     }
 
-    /// Draw every row of the scene's own table that may be on the pixel.
-    fn draw_rows_picked(
+    /// Draw every row of the scene's own table, by its slot, that `admits`.
+    pub(super) fn draw_rows(
         &self,
         picked: &mut PickPass<'_, '_>,
-        look: &Look,
+        group: (&wgpu::BindGroup, u32),
+        admits: &dyn Fn(u32) -> bool,
     ) -> Result<(), RenderError> {
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
         let slots: Vec<u32> = self
@@ -271,7 +293,7 @@ impl PreparedSynthetic {
             let orthographic = matches!(view.projection(), super::Projection::OrthographicFixture);
             return route.draw_picked(
                 picked,
-                (&look.group, look.offset),
+                group,
                 &self.mesh_arena,
                 (orthographic, self.draws_dry_material()),
                 self.row_materials
@@ -279,18 +301,13 @@ impl PreparedSynthetic {
                     .map(|rows| (rows, &self.materials)),
                 |row| {
                     let slot = *slots.get(row as usize)?;
-                    self.row_box(slot)
-                        .is_none_or(|filled| look.view.reaches(filled))
-                        .then_some(slot)
+                    admits(slot).then_some(slot)
                 },
             );
         }
         let indices = 0..self.cube_draw.0.end - self.cube_draw.0.start;
         for (row, &slot) in (0_u32..).zip(&slots) {
-            if self
-                .row_box(slot)
-                .is_none_or(|filled| look.view.reaches(filled))
-            {
+            if admits(slot) {
                 picked.thing(Thing::Instance(slot), |pass| {
                     pass.draw_indexed(indices.clone(), self.cube_draw.1, row..row + 1);
                 });
@@ -300,10 +317,18 @@ impl PreparedSynthetic {
     }
 
     /// The box in the world that one row of the scene's table fills, all tick.
-    fn row_box(&self, slot: u32) -> Option<crate::contribution::ShadowBounds> {
+    pub(super) fn row_box(&self, slot: u32) -> Option<crate::contribution::ShadowBounds> {
         let (rows, places) = self.instance_upload.placed_rows();
         let row = rows.get(*places.get(slot as usize)? as usize)?;
-        caster_box(self.caster_boxes.as_deref(), slot as usize).filled(row)
+        let bounds = caster_box(self.caster_boxes.as_deref(), slot as usize).filled(row)?;
+        let reach = self
+            .surfaces
+            .as_ref()
+            .and_then(|surface| surface.stage.shaders.reach(row.material() as usize));
+        match reach {
+            Some(by) => bounds.expanded([by; 3]),
+            None => Some(bounds),
+        }
     }
 
     /// Read the solid things' depth at the pixel.

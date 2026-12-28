@@ -195,6 +195,7 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!(@file "records/cluster_head.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/plant_dissolve.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/drawn.wgsl"),
             "\n// thrum-wgsl-source: synthetic.wgsl\n",
             $crate::shaders::wgsl!(@bytes "synthetic.wgsl"),
             $crate::shaders::wgsl!(@bytes "synthetic/forward/material_surface.wgsl"),
@@ -818,6 +819,7 @@ shader_catalog! {
     DisplayReferred => crate::synthetic::display::DISPLAY_REFERRED_SHADER;
     Display => crate::synthetic::display::SHADER;
     DisplayGlow => crate::synthetic::display::GLOW_SHADER;
+    Marks => wgsl!("synthetic/marks.wgsl");
     DisplayPattern => wgsl!("synthetic/display/capture_pattern.wgsl");
     Stars => crate::synthetic::stars::shader_source();
     VolumeStars => format!(
@@ -969,6 +971,23 @@ fn compile(
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source),
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn compile_saved(
+    device: &impl ShaderDevice,
+    text: String,
+) -> PipelineInput<wgpu::ShaderModule> {
+    compile(device, "a saved shader", text.into())
+}
+
+pub(crate) fn compile_surface_light(
+    device: &impl ShaderDevice,
+    forward: &str,
+    in_shadow: bool,
+) -> PipelineInput<wgpu::ShaderModule> {
+    let source = crate::synthetic::surfaces::lit_source(forward, in_shadow);
+    compile(device, "light on shaded surfaces", source.into())
 }
 
 /// Compile the display text that a lens lends.
@@ -1375,6 +1394,17 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
             }
         }
     }
+    sources.push((
+        "Scene surface light",
+        Box::new(|| {
+            let forward = Shader::Scene(light_variants()[0]).source();
+            crate::synthetic::surfaces::lit_source(&forward, false).into()
+        }),
+    ));
+    sources.push((
+        "GradedPicture",
+        Box::new(|| crate::synthetic::display::made::source(None, true).into()),
+    ));
     for variant in light_variants() {
         sources.push(("Scene", of(Shader::Scene(variant))));
         sources.push(("SecondaryScene", of(Shader::SecondaryScene(variant))));

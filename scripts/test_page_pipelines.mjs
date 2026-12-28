@@ -155,6 +155,20 @@ test('what the browser refuses is told in its words, and only a picture that nee
   assert.deepEqual(await at.script.everyPipeline(), ['bad: too many bindings']);
 });
 
+test('a counted route draws pipelines first requested inside the tick', async () => {
+  const { script, ask, device, atOnce, drawn } = await page();
+  await script.everyPipeline();
+  script.beginPicture(true);
+  const wet = ask('wet');
+  const pass = device.createCommandEncoder({ label: 'picture' }).beginComputePass();
+  pass.setPipeline(wet);
+  pass.dispatchWorkgroups(1, 1, 1);
+  assert.deepEqual(atOnce, ['wet']);
+  assert.equal(drawn.length, 2);
+  assert.equal(script.pictureLacks(), false);
+  await script.everyPipeline();
+});
+
 test('a late surface pass on an accepted encoder cannot go blank', async () => {
   const { script, ask, device, atOnce, drawn } = await page();
   const surface = ask('surface');

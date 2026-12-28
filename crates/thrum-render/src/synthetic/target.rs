@@ -45,8 +45,8 @@ impl OffscreenTarget {
             &self.device,
             &compiled.ids,
             picture,
-            &self.motion_view,
-            self.bloom.as_ref(),
+            [&self.motion_view, &self.depth],
+            (self.bloom.as_ref(), self.marks.as_ref()),
         )?;
         self.ids = compiled.ids;
         self.day_graphs = compiled.day.bind(prepared)?;
@@ -161,8 +161,11 @@ impl super::SyntheticTargetInputs {
         device: &wgpu::Device,
         ids: &TargetResources,
         picture: &wgpu::TextureView,
-        motion: &wgpu::TextureView,
-        bloom: Option<&super::camera_bloom::BloomTarget>,
+        [motion, depth]: [&wgpu::TextureView; 2],
+        (bloom, marks): (
+            Option<&super::camera_bloom::BloomTarget>,
+            Option<&super::marks::Target>,
+        ),
     ) -> Result<PreparedPreToneInput, RenderError> {
         self.display.prepare_input(
             device,
@@ -172,6 +175,10 @@ impl super::SyntheticTargetInputs {
                 motion,
                 exposure: &self.exposure_samples,
                 glow: bloom.map(super::camera_bloom::BloomTarget::glow),
+                made: Some(super::display::made::MadeViews {
+                    depth,
+                    marks: marks.map(super::marks::Target::seen),
+                }),
             },
         )
     }

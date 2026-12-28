@@ -1,6 +1,6 @@
 //! Each member of each bucket drawn on its own.
 
-use super::{BucketRoute, MeshArena};
+use super::{BucketRoute, MeshArena, Part, Segment};
 use crate::{
     error::RenderError,
     pick::{PickPass, Thing},
@@ -34,7 +34,8 @@ impl BucketRoute {
         picked
             .pass()
             .set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for segment in self.segments() {
+        let plain = |segment: &&Segment| segment.key.part == Part::Plain;
+        for segment in self.segments().iter().filter(plain) {
             let (indices, base) = &self.ranges[segment.key.mesh.row() as usize];
             if let Some((materials, default)) = materials {
                 let binding = match materials.select(segment.key.mesh) {

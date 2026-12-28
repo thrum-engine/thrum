@@ -18,6 +18,7 @@ use crate::timing::GpuTimings;
 
 pub(crate) mod edr;
 pub(crate) mod lens;
+pub(crate) mod made;
 
 pub use lens::{LensPicture, LensShader};
 
@@ -215,6 +216,7 @@ pub(crate) struct SdrToneStage {
     glow: bool,
     plain: Tone,
     lens: Option<LensTone>,
+    made: Option<made::MadeTone>,
     prepare_draws: bool,
 }
 
@@ -254,8 +256,19 @@ pub(crate) struct PreToneInput {
     pub exposure: ResourceId,
     /// What the lens's glow has gathered of the colour, at half its size.
     pub glow: Option<ResourceId>,
+    /// What a game that has a hand in its finished pictures reads of them.
+    pub made: Option<MadeReads>,
     /// Source/output grid for this identity-preserving SDR stage.
     pub extent: [u32; 2],
+}
+
+/// What the display reads of the scene for the game's own hand in the picture.
+#[derive(Clone, Debug)]
+pub(crate) struct MadeReads {
+    /// How far away everything is, on the scene's grid.
+    pub depth: ResourceId,
+    /// Where marks are seen: their colours and their numbers.
+    pub marks: Option<[ResourceId; 2]>,
 }
 
 /// Physical views for one admitted pre-tone choice, prepared before readiness.
@@ -272,6 +285,8 @@ pub(crate) struct PreToneViews<'a> {
     pub exposure: &'a [wgpu::Buffer; 2],
     /// The glow, for a stage that was prepared with one.
     pub glow: Option<super::camera_bloom::Glow<'a>>,
+    /// The scene behind the picture, for a stage that the game has a hand in.
+    pub made: Option<made::MadeViews<'a>>,
 }
 
 /// Prepared input bindings retain the source resources for their GPU lifetime.
@@ -279,6 +294,7 @@ pub(crate) struct PreToneViews<'a> {
 pub(crate) struct PreparedPreToneInput {
     plain: ToneInput,
     lens: Option<ToneInput>,
+    made: Option<ToneInput>,
     pub(super) colour: wgpu::TextureView,
     input: PreToneInput,
     generation: u64,
@@ -308,6 +324,26 @@ impl PreToneInput {
         let glow = self.glow.clone()?;
         Some(Access::new(glow, 0..1, AccessKind::SampledRead))
     }
+
+    /// The display's reads for the game's own hand in the picture.
+    pub(super) fn made_reads(&self) -> impl Iterator<Item = Access> + use<> {
+        let made = self.made.clone();
+        let made = made.map(|made| {
+            [made.depth]
+                .into_iter()
+                .chain(made.marks.into_iter().flatten())
+        });
+        made.into_iter()
+            .flatten()
+            .map(|id| Access::new(id, 0..1, AccessKind::SampledRead))
+    }
+}
+
+/// The text of a display and what stands between the scene and the picture in it.
+pub(super) enum Text {
+    Plain,
+    Lens(String),
+    Made(String),
 }
 
 impl PreparedPreToneInput {
@@ -343,15 +379,16 @@ impl PreparedPreToneInput {
 }
 
 impl Tone {
-    /// `lens` is the text to draw through one. Its bindings follow the plain ones, and those of the glow
-    /// follow them.
-    fn new(device: &crate::runtime::DeviceSite, lens: Option<&str>, glow: bool) -> Self {
+    /// The bindings of a lens follow the plain ones, those of the glow follow them, and those of a game's
+    /// own hand come last.
+    fn new(device: &crate::runtime::DeviceSite, text: &Text, glow: bool) -> Self {
+        let filtered = !matches!(text, Text::Plain);
         let mut entries = vec![
             binding::texture(
                 0,
                 wgpu::ShaderStages::FRAGMENT,
                 wgpu::TextureSampleType::Float {
-                    filterable: lens.is_some(),
+                    filterable: filtered,
                 },
                 wgpu::TextureViewDimension::D2,
             ),
@@ -363,7 +400,7 @@ impl Tone {
             ),
             binding::uniform(1, wgpu::ShaderStages::FRAGMENT, exposure::SAMPLE_BYTES),
         ];
-        if lens.is_some() {
+        if filtered {
             entries.extend([
                 binding::sampler(
                     3,
@@ -375,6 +412,9 @@ impl Tone {
         }
         if glow {
             entries.extend(super::camera_bloom::Glow::layout(5));
+        }
+        if matches!(text, Text::Made(_)) {
+            entries.extend(made::layout());
         }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("synthetic display layout"),
@@ -391,7 +431,7 @@ impl Tone {
         let pattern = mac_backing_grid_requested();
         #[cfg(not(target_os = "macos"))]
         let pattern = false;
-        let shader = if let Some(text) = lens {
+        let shader = if let Text::Lens(text) | Text::Made(text) = text {
             crate::shaders::compile_lens(device, "display through a lens", text)
         } else if pattern {
             crate::shaders::Shader::DisplayPattern.compile(device, "synthetic authored SDR display")
@@ -464,23 +504,30 @@ impl SdrToneStage {
         device: &crate::runtime::DeviceSite,
         key: PipelineKey,
         lens: Option<LensShader>,
+        (picture, marked): (Option<crate::hook::PictureShaders>, bool),
         glow: bool,
     ) -> Self {
+        let filter = || {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("lens"),
+                // Blue is read from a little outside the picture at its edge.
+                address_mode_u: wgpu::AddressMode::MirrorRepeat,
+                address_mode_v: wgpu::AddressMode::MirrorRepeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            })
+        };
+        // An outline is drawn by the same displays as a picture shader.
+        let picture = picture.or_else(|| marked.then(crate::hook::PictureShaders::default));
         Self {
             key,
             glow,
-            plain: Tone::new(device, None, glow),
+            plain: Tone::new(device, &Text::Plain, glow),
+            made: picture.map(|shared| made::MadeTone::new(device, shared, filter(), glow)),
             lens: lens.map(|lens| LensTone {
-                tone: Tone::new(device, Some(&lens.source(glow)), glow),
-                filter: device.create_sampler(&wgpu::SamplerDescriptor {
-                    label: Some("lens"),
-                    // Blue is read from a little outside the picture at its edge.
-                    address_mode_u: wgpu::AddressMode::MirrorRepeat,
-                    address_mode_v: wgpu::AddressMode::MirrorRepeat,
-                    mag_filter: wgpu::FilterMode::Linear,
-                    min_filter: wgpu::FilterMode::Linear,
-                    ..Default::default()
-                }),
+                tone: Tone::new(device, &Text::Lens(lens.source(glow)), glow),
+                filter: filter(),
                 values: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("lens"),
                     size: LENS_BYTES,
@@ -505,14 +552,39 @@ impl SdrToneStage {
         }
     }
 
+    /// Say what the game does to the next picture. `marked` is whether something in it has a mark and
+    /// whether one is an outline, and `extents` are the scene's as it is drawn and the picture's.
+    pub(super) fn change(
+        &mut self,
+        queue: &wgpu::Queue,
+        view: &super::SyntheticView,
+        extents: [[u32; 2]; 2],
+        marked: [bool; 2],
+    ) {
+        if let Some(made) = &mut self.made {
+            made.show(queue, view, extents, marked);
+        }
+    }
+
+    /// Whether the game may have a hand in its finished pictures.
+    pub(super) const fn made(&self) -> bool {
+        self.made.is_some()
+    }
+
     /// How far the last picture's lens bowed it.
     pub(super) fn bend(&self) -> f32 {
+        if let Some(made) = self.made.as_ref().filter(|made| made.drawn().is_some()) {
+            return made.bend;
+        }
         let lens = self.lens.as_ref().filter(|lens| lens.on);
         lens.map_or(0.0, |lens| lens.bend)
     }
 
     pub(super) fn write_headroom(&self, queue: &wgpu::Queue, headroom: f32) {
-        let tones = std::iter::once(&self.plain).chain(self.lens.as_ref().map(|lens| &lens.tone));
+        let made = self.made.iter().flat_map(made::MadeTone::tones);
+        let tones = std::iter::once(&self.plain)
+            .chain(self.lens.as_ref().map(|lens| &lens.tone))
+            .chain(made);
         for edr in tones.filter_map(|tone| tone.edr.as_ref()) {
             edr.write_headroom(queue, headroom);
         }
@@ -520,6 +592,10 @@ impl SdrToneStage {
 
     /// The tone the next picture is drawn with, and its bindings.
     fn drawn<'a>(&'a self, input: &'a PreparedPreToneInput) -> (&'a Tone, &'a ToneInput) {
+        let made = self.made.as_ref().and_then(made::MadeTone::drawn);
+        if let (Some(tone), Some(bound)) = (made, &input.made) {
+            return (tone, bound);
+        }
         match (&self.lens, &input.lens) {
             (Some(lens), Some(bound)) if lens.on => (&lens.tone, bound),
             _ => (&self.plain, &input.plain),
@@ -592,6 +668,11 @@ impl SdrToneStage {
                 ];
                 lens.tone.bind(device, views, &entries, self.prepare_draws)
             }),
+            // One group serves every file, so no draw is recorded for one of them.
+            made: self.made.as_ref().zip(views.made).map(|(made, seen)| {
+                let entries = made.entries(&seen);
+                made.first().bind(device, views, &entries, false)
+            }),
             input,
             generation: self.key.device_generation,
         })
@@ -654,6 +735,7 @@ impl SdrToneStage {
                 ]
                 .into_iter()
                 .chain(input.glow_read())
+                .chain(input.made_reads())
                 .chain(
                     ray_structure.map(|resource| Access::new(resource, 0..1, AccessKind::RayQuery)),
                 )

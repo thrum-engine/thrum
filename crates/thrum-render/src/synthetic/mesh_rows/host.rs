@@ -134,15 +134,18 @@ impl PreparedSynthetic {
         )?;
         self.instance_upload
             .refresh_cast_widths(queue, self.caster_boxes.as_deref());
+        let arena = previous
+            .mesh_arena
+            .buffers()
+            .ok_or(RenderError::MissingMeshBuffers)?;
         self.history.rebind_mesh_vertices(
             self.capabilities.device(),
             self.instance_upload.buffer(),
-            &previous
-                .mesh_arena
-                .buffers()
-                .ok_or(RenderError::MissingMeshBuffers)?
-                .vertices,
+            &arena.vertices,
         );
+        if let Some(surfaces) = &self.surfaces {
+            surfaces.stage.inherit_mesh(&arena.vertices, &arena.indices);
+        }
         Ok(true)
     }
 

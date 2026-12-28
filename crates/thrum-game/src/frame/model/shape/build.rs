@@ -3,6 +3,8 @@
 //!
 //! Every surface is closed and faces outward: its light needs true normals, its shadow needs to know how
 //! thick it is, and a ray that meets it counts the ways in and out.
+use std::collections::HashMap;
+
 use crate::{Angle, Num, Vec2, Vec3, num, vec2, vec3};
 
 /// One corner of a face.
@@ -56,6 +58,43 @@ impl Built {
             self.face([above + side, above + side + 1, under + side]);
             self.face([above + side + 1, under + side + 1, under + side]);
         }
+    }
+
+    /// The same surface in faces with no side longer than those of a round as large as `size`. A side that two
+    /// faces share is cut in one place, so that nothing opens when its points move.
+    pub(super) fn cut(mut self, sides: Sides<'_>, size: Vec3) -> Self {
+        let longest = size.x.max(size.y).max(size.z);
+        let step = longest * 2 / sides(longest / 2).max(1);
+        let mut halves = HashMap::new();
+        let mut done = Vec::with_capacity(self.triangles.len());
+        while let Some([a, b, c]) = self.triangles.pop() {
+            let long = |p: u32, q: u32| {
+                let [p, q] = [p, q].map(|corner| self.corners[corner as usize].at);
+                p.distance(q)
+            };
+            // The longest side comes first, with the corner opposite it last.
+            let turns =
+                [[a, b, c], [b, c, a], [c, a, b]].map(|turn| (long(turn[0], turn[1]), turn));
+            let [first, second, third] = turns;
+            let longer = if second.0 > first.0 { second } else { first };
+            let (length, [p, q, r]) = if third.0 > longer.0 { third } else { longer };
+            if length <= step {
+                done.push([a, b, c]);
+                continue;
+            }
+            let half = *halves.entry([p.min(q), p.max(q)]).or_insert_with(|| {
+                let [p, q] = [p, q].map(|corner| self.corners[corner as usize]);
+                self.corners.push(Corner {
+                    at: (p.at + q.at) / 2,
+                    normal: (p.normal + q.normal).normalized_or_zero(),
+                    uv: [0, 1].map(|axis| (p.uv[axis] + q.uv[axis]) / 2),
+                });
+                index(self.corners.len() - 1)
+            });
+            self.triangles.extend([[p, half, r], [half, q, r]]);
+        }
+        self.triangles = done;
+        self
     }
 
     /// Move every corner, with a turn of its normal that goes with it.

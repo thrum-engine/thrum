@@ -299,6 +299,7 @@ thrum-render	synthetic::camera_culling::tests::the_depth_prepass_writes_the_forw
 thrum-render	synthetic::camera_culling::tests::the_grazing_view_hides_slots_and_replays_its_visible_set	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::display::tests::gpu::gpu_exposure_zones_band_exposed_luminance_for_every_tone_map_and_gain	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::display::tests::gpu::gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range	feature:thrum-render:creation-counters, workspace
+thrum-render	synthetic::display::tests::gpu::the_ink_stays_off_a_flat_slope_through_every_jitter_phase	workspace, feature:thrum-render:creation-counters
 thrum-render	synthetic::display::tests::input::pre_tone_rebind_and_reconstruction_copy_preserve_exact_bytes_with_camera_bloom_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::exposure::tests::gpu::attachment::dim_lambert_equivalent_survives_hdr_display_and_exposure_side_reuse	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::exposure::tests::gpu::attachment::falling_twilight_radiance_does_not_brighten_the_metered_sky	feature:thrum-render:creation-counters, workspace
@@ -348,6 +349,7 @@ thrum-render	synthetic::stars::tests::bright_incident_view_drops_the_star_pass_u
 thrum-render	synthetic::stars::tests::opaque_depth_store_and_star_pass_follow_the_current_target_view	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::stars::tests::optics::production_star_pipeline_conserves_flux_and_masks_depth_edges	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::stars::tests::optics::resolved_night_footprints_keep_the_magnitude_order	feature:thrum-render:creation-counters, workspace
+thrum-render	synthetic::surfaces::tests::kept_surface_bits_and_shadow_plane_survive_the_device	workspace, feature:thrum-render:creation-counters
 thrum-render	synthetic::taau::tests::taau_depth_reprojection_rejects_mixed_surfaces_on_metal	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::taau::tests::taau_prepares_and_resets_on_real_metal	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::target_storage::tests::metal_recipe_replacement_retains_old_target_and_exact_channels	feature:thrum-render:creation-counters, workspace
@@ -609,12 +611,12 @@ thrum-water::it	fine_level_gpu::wet_impact_at_a_narrow_sill_reaches_its_own_pudd
 thrum-water::it	foam_gpu::a_regular_wave_carries_foam_up_a_plane_beach	workspace
 thrum-water::it	foam_gpu::air_feeds_both_films_over_a_hitch	workspace
 thrum-water::it	foam_gpu::chart_current_carries_material_and_a_dry_patch_only_ages	workspace
-thrum-water::it	foam_gpu::eight_tick_hitch_ages_and_transports_once_and_only_submissions_commit	workspace
 thrum-water::it	foam_gpu::eddies_redistribute_the_aerated_trail_without_creating_foam	workspace
+thrum-water::it	foam_gpu::eight_tick_hitch_ages_and_transports_once_and_only_submissions_commit	workspace
 thrum-water::it	foam_gpu::foam_cadence_defers_the_step_and_integrates_the_elapsed_ticks	workspace
+thrum-water::it	foam_gpu::new_fine_cells_recover_an_older_coarse_wake	workspace
 thrum-water::it	foam_gpu::resizing_active_foam_recovers_both_endpoint_banks	workspace
 thrum-water::it	foam_gpu::the_impact_work_survives_splitting_and_changes_of_footprint	workspace
-thrum-water::it	foam_gpu::new_fine_cells_recover_an_older_coarse_wake	workspace
 thrum-water::it	foam_gpu::underway::a_hull_carried_with_the_stream_has_no_initial_wash	workspace
 thrum-water::it	foam_gpu::underway::wash_follows_the_initial_wet_course_once	workspace
 thrum-water::it	foam_gpu::wind_transport_and_shift_keep_the_interior_patch	workspace
@@ -910,8 +912,8 @@ water-scene::it	flow_bands_gpu::submitted_calm_surface_and_mailbox_follow_the_cu
 water-scene::it	flow_bands_gpu::submitted_depth_tracks_running_water_in_calm	workspace
 water-scene::it	foam_lease_gpu::cooked_pattern_is_lent_and_invalidates_at_submission	workspace
 water-scene::it	foam_scene_gpu::a_calm_beach_births_nothing	workspace
-water-scene::it	foam_scene_gpu::beach_births_rise_with_the_wind	workspace
 water-scene::it	foam_scene_gpu::a_launch_leaves_the_same_amount_of_foam_on_both_grids	workspace
+water-scene::it	foam_scene_gpu::beach_births_rise_with_the_wind	workspace
 water-scene::it	foam_scene_gpu::craft_trail_outlives_removed_source_and_spreads	workspace
 water-scene::it	foam_scene_gpu::lake_beach_births_follow_its_share_of_lost_power	workspace
 water-scene::it	foam_scene_gpu::ten_minutes_moored_on_the_sea_and_the_lake	ignored:workspace, long:water-scene:it::foam_scene_gpu:release
@@ -963,8 +965,8 @@ water-scene::it	lens_gpu::metal_sea_lens_reads_the_near_plane_and_skips_the_dry_
 water-scene::it	lens_gpu::metal_skips_a_dry_short_wave_trough_and_admits_the_crest	workspace
 water-scene::it	lens_gpu::metal_skips_dry_trade_water_as_the_footprint_moves	workspace
 water-scene::it	lens_gpu::metal_swash_lens_reads_the_near_plane	workspace
-water-scene::it	lens_gpu::metal_wet_glass_refracts_on_emergence_then_releases_the_clear_view	workspace
 water-scene::it	lens_gpu::metal_uses_the_short_wave_gain_and_weight_at_the_reachable_rest_place	workspace
+water-scene::it	lens_gpu::metal_wet_glass_refracts_on_emergence_then_releases_the_clear_view	workspace
 water-scene::it	level_gpu::stage_raises_the_surface_by_two_metres	workspace
 water-scene::it	mirror_capability_gpu::omitted_capability_and_live_knob_endpoints	workspace
 water-scene::it	mirror_lookup_gpu::flat_scenery_projects_through_the_jittered_mirror	workspace
@@ -980,9 +982,9 @@ water-scene::it	mirror_units_gpu::low_exposure_roof_shadow_in_mist	workspace
 water-scene::it	mirror_units_gpu::low_exposure_roof_shadow_in_mist_with_twice_the_slices	workspace
 water-scene::it	mirror_views_gpu::two_viewports_draw_and_keep_level_identity	workspace
 water-scene::it	optics_once_gpu::gather_applies_exposure_and_aerial_transport_once	workspace
+water-scene::it	plunge_gpu::a_falling_sheet_throws_water_over_the_moving_pool	workspace
 water-scene::it	plunge_gpu::a_rising_stream_digs_and_returns_a_wave_across_the_pool	workspace
 water-scene::it	plunge_gpu::a_running_fall_opens_with_foam_carried_down_the_receiving_stream	workspace
-water-scene::it	plunge_gpu::a_falling_sheet_throws_water_over_the_moving_pool	workspace
 water-scene::it	plunge_gpu::running_lip_feeds_the_pool_and_the_dry_sample_feeds_nothing	workspace
 water-scene::it	portable_ground_band_gpu::water_fits_the_portable_binding_budget_under_ground_weather	workspace
 water-scene::it	proof_gpu::proof_driver	workspace

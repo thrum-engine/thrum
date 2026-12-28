@@ -167,6 +167,38 @@ impl TextureClasses {
     }
 }
 
+/// What rain lands on. The three bits survive the surface pass even when
+/// a game paints over the colour or changes the normal of a material.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SurfaceWeatherClass {
+    /// An ordinary solid.
+    #[default]
+    Solid,
+    /// Bare ground with a soil map.
+    Soil,
+    /// A plant that catches rain above ground.
+    Canopy,
+    /// Boards or exposed timber.
+    Wood,
+    /// Woven or paper surfaces.
+    Fibre,
+    /// A wall of brick, stone or plaster.
+    Masonry,
+    /// A metal surface.
+    Metal,
+    /// A sealed surface such as glazed tiles.
+    Sealed,
+}
+
+impl SurfaceWeatherClass {
+    /// Bits carried in the first word of the material's flags.
+    #[must_use]
+    pub const fn flags(self) -> u32 {
+        (self as u32) << 4
+    }
+}
+
 /// Native metallic-roughness factors. Values remain linear; display conversion
 /// belongs to V4. Factor validation does not certify a BRDF implementation.
 #[repr(C)]
@@ -178,8 +210,8 @@ pub struct MaterialRecord {
     pub emissive_cutoff: [f32; 4],
     /// Occlusion strength, roughness, metallic and normal scale.
     pub surface: [f32; 4],
-    /// Versioned semantic flags/IDs; the synthetic profile takes only [`Self::LAMP`] and
-    /// [`Self::LAID`], in the first.
+    /// The first word carries the lamp bit, the pattern bit and the weather class.
+    /// Pattern parameters occupy the remaining words.
     pub flags: [u32; 4],
     /// Base, normal, ORM and emissive layer, all validated against their class.
     pub texture_layers: [u32; 4],
@@ -206,6 +238,8 @@ impl MaterialRecord {
     /// In the first of the flags: [`laid`](crate::synthetic::laid) says what lies on the surface, and
     /// the other flags, the texture layers and the transmission hold its numbers.
     pub const LAID: u32 = 8;
+    /// The bits in the first flag word reserved for a surface's weather class.
+    pub const WEATHER: u32 = 0x70;
 
     /// Validate semantics and encode the exact shared 96-byte record.
     ///

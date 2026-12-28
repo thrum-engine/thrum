@@ -12,13 +12,13 @@ use thrum_asset_gpu::{
 };
 use thrum_render::extract::SourceTick;
 
-use super::{Source, solids::Solids};
+use super::{Source, shades::Surfaces, solids::Solids};
 use crate::{
     Entity, Model, ModelClip, Num, Pose3d, TestGame,
     data::Stored,
     frame::{
         held::Shrink,
-        model::{Cover, Material, PlayedPose, Solid},
+        model::{Material, PlayedPose, Solid, Under},
     },
     game::{assets::CatalogModel, figures},
     level3d::{Drawn, Held},
@@ -38,7 +38,7 @@ pub(super) const fn piece_of(key: u64) -> Option<u64> {
 }
 
 /// How much brighter than white a surface with a glow of one is.
-const GLOW: f32 = 2.5;
+pub(super) const GLOW: f32 = 2.5;
 
 type Draw = fn(Vec<InstancedModel>) -> ModelInstances;
 static DRAW: OnceLock<Draw> = OnceLock::new();
@@ -203,7 +203,7 @@ fn transform(shown: &Shown<'_>, file: &CatalogModel, own: crate::ModelAsset) -> 
 
 pub(super) fn look(material: Material) -> InstanceLook {
     let [r, g, b, _] = material.color.0.map(Num::float);
-    if material.cover == Cover::Own {
+    if material.cover.under == Under::Own {
         return InstanceLook::Own([r, g, b].map(|channel| channel.max(0.0)));
     }
     let shine = material.glow.float() * GLOW;
@@ -220,7 +220,7 @@ impl Props {
     pub(super) fn add(
         &self,
         (into, joints): (&mut Vec<ModelInstance>, &mut Vec<[[f32; 4]; 4]>),
-        models: &[CatalogModel],
+        (models, shades): (&[CatalogModel], Option<&Surfaces>),
         shown: &Shown<'_>,
     ) {
         let Solid::Asset(asset) = shown.model.solid else {
@@ -293,13 +293,14 @@ impl Props {
             casts_shadows: shown.held.is_none(),
             of_carrier: shown.of_carrier,
             stands: shown.stands,
+            worn: shades.and_then(|shades| shades.worn(&shown.material, false)),
         });
     }
 
     /// Write the list of one picture, and say which models it shows.
     fn show(
         &self,
-        models: &[CatalogModel],
+        (models, shades): (&[CatalogModel], Option<&Surfaces>),
         solids: &Solids,
         game: &TestGame,
         source: SourceTick,
@@ -353,7 +354,7 @@ impl Props {
                 of_carrier: looks.lamps.carries(entity),
                 stands: false,
             };
-            self.add((&mut list, &mut joints), models, &shown);
+            self.add((&mut list, &mut joints), (models, shades), &shown);
         });
         super::wheels::from_assets(game, &page, showing, |handle, wheel| {
             let shown = Shown {
@@ -369,7 +370,7 @@ impl Props {
                 of_carrier: false,
                 stands: false,
             };
-            self.add((&mut list, &mut joints), models, &shown);
+            self.add((&mut list, &mut joints), (models, shades), &shown);
         });
         let state = &game.authority.state;
         let time = (
@@ -378,7 +379,7 @@ impl Props {
             game.authority.program.rate(),
         );
         for piece in pieces(&state.level3d, time) {
-            self.add((&mut list, &mut joints), models, &piece);
+            self.add((&mut list, &mut joints), (models, shades), &piece);
         }
         // One by one: collected at once, a set first lists and sorts every copy.
         let mut shown = BTreeSet::new();
@@ -417,7 +418,8 @@ impl Source {
     pub(super) fn show_props(&self, source: SourceTick, alpha: f32) {
         if let (Some(props), Some(solids)) = (&self.assets.props, &self.solids) {
             let models = &self.assets.catalog.models;
-            let shown = props.show(models, solids, &self.game.borrow_mut(), source, alpha);
+            let made = (&models[..], self.assets.shades.surfaces.as_ref());
+            let shown = props.show(made, solids, &self.game.borrow_mut(), source, alpha);
             if let Some(loading) = &self.assets.loading {
                 loading.borrow_mut().shown(&shown);
             }

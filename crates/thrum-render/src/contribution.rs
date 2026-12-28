@@ -397,6 +397,8 @@ pub struct SceneSurface<'a> {
     pub submerged_shadow: Option<SceneShadowSurface<'a>>,
     /// The faces of the cube round a lamp, when the scene's lamps cast shadows.
     pub lamp_shadow: Option<SceneShadowSurface<'a>>,
+    /// What draws things with a game's own surface shaders, where the scene may have some.
+    pub surfaces: Option<&'a crate::synthetic::surfaces::SurfaceStage>,
 }
 
 impl SceneSurface<'_> {
@@ -1386,6 +1388,22 @@ pub trait SceneContribution: wgpu::WasmNotSend + std::any::Any {
     /// Groups 0, 1 and 3 are the scene's, matching [`Self::draw`]. Called once in place of
     /// [`Self::draw`] on an admitted identity frame.
     fn draw_with_identity(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// The scene's own rows that wear a game's surface shader, as they stand in the picture that
+    /// [`Self::encode_upload`] is about to be asked for. The scene draws none of them itself: whoever
+    /// [`SceneSurface::surfaces`] was lent to draws them, and their shadows where the shader has holes
+    /// or moves its points.
+    fn place_shaded(&mut self, _rows: &[crate::synthetic::surfaces::ShadedRow]) {}
+
+    /// Whether [`Self::draw_shaded`] draws anything in this picture.
+    fn shades(&self) -> bool {
+        false
+    }
+
+    /// Draw what wears a game's surface shader, into the images of
+    /// [`SurfaceStage::TARGETS`](crate::synthetic::surfaces::SurfaceStage::TARGETS). The scene's view is
+    /// at group 0.
+    fn draw_shaded(&self, _pass: &mut wgpu::RenderPass<'_>) {}
 
     /// Replay the same opaque draws in the optional ambient receiver pass.
     /// Forward-only or translucent contributions may leave this empty.

@@ -1,22 +1,29 @@
 //! The dev link queues source only. Validate and promote at the host's next
 //! frame boundary, including the browser's asynchronous error-scope result.
 
-use super::{FrameHost, Source, World};
+use super::{FrameHost, Source, World, shades::Files};
 use std::collections::BTreeMap;
-use thrum_render::sprite::{SpriteShader, SpriteShaderUpdate};
+use std::task::Poll;
+use thrum_render::{
+    capabilities::DeviceCapabilities,
+    hook::Judged,
+    sprite::{SpriteShader, SpriteShaderUpdate},
+};
 
 pub(in crate::game::play) struct Promotion {
     id: u64,
     sources: BTreeMap<String, String>,
-    update: SpriteShaderUpdate,
+    update: Update,
 }
 
-impl Promotion {
-    fn prepare(
-        id: u64,
-        sources: BTreeMap<String, String>,
-        slots: &[String],
-    ) -> Result<Self, String> {
+enum Update {
+    Sprites(SpriteShaderUpdate),
+    /// The surfaces and the pictures of a 3D game.
+    Shades(Files, Judged),
+}
+
+impl Update {
+    fn sprites(sources: &BTreeMap<String, String>, slots: &[String]) -> Result<Self, String> {
         let shaders = slots
             .iter()
             .map(|name| {
@@ -27,15 +34,23 @@ impl Promotion {
                 SpriteShader::new(&file, body).map_err(|why| why.to_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            id,
-            sources,
-            update: SpriteShaderUpdate::new(shaders),
-        })
+        Ok(Self::Sprites(SpriteShaderUpdate::new(shaders)))
+    }
+
+    fn shades(
+        source: &Source,
+        capabilities: &DeviceCapabilities,
+        sources: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let files = Files::checked(sources).map_err(|why| why.to_string())?;
+        let files = source.assets.shades.keep(files)?;
+        let judged = files.judge(capabilities);
+        Ok(Self::Shades(files, judged))
     }
 }
 
 pub(super) fn apply(host: &mut FrameHost<World, Source>) {
+    let capabilities = host.device_capabilities().clone();
     let source = host.continuous_source_mut();
     let mut candidate = if let Some(active) = source.assets.pending_shader.take() {
         active
@@ -49,23 +64,46 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
         let Some((id, sources)) = request else {
             return;
         };
-        if source.assets.shader_names.is_empty() {
-            reply(source, id, Ok(()));
-            return;
-        }
-        match Promotion::prepare(id, sources, &source.assets.shader_names) {
-            Ok(pending) => Box::new(pending),
+        let update = if source.assets.shades.has_files() {
+            Update::shades(source, &capabilities, &sources)
+        } else if source.assets.shader_names.is_empty() {
+            return reply(source, id, Ok(()));
+        } else {
+            Update::sprites(&sources, &source.assets.shader_names)
+        };
+        match update {
+            Ok(update) => Box::new(Promotion {
+                id,
+                sources,
+                update,
+            }),
             Err(error) => return reply(source, id, Err(error)),
         }
     };
-    match host.apply_sprite_shader(&mut candidate.update) {
-        Ok(false) => host.continuous_source_mut().assets.pending_shader = Some(candidate),
-        Ok(true) => {
-            let source = host.continuous_source_mut();
-            source.assets.catalog.shaders = candidate.sources;
-            reply(source, candidate.id, Ok(()));
+    let told = match &mut candidate.update {
+        Update::Sprites(update) => match host.apply_sprite_shader(update) {
+            Ok(false) => None,
+            Ok(true) => Some(Ok(())),
+            Err(error) => Some(Err(error.to_string())),
+        },
+        Update::Shades(files, judged) => match judged.answer() {
+            Poll::Pending => None,
+            Poll::Ready(Some(why)) => Some(Err(why.to_string())),
+            Poll::Ready(None) => {
+                host.source().assets.shades.install(std::mem::take(files));
+                Some(Ok(()))
+            }
+        },
+    };
+    let source = host.continuous_source_mut();
+    match told {
+        None => source.assets.pending_shader = Some(candidate),
+        Some(told) => {
+            if told.is_ok() {
+                source.assets.catalog.shaders = candidate.sources;
+            }
+            reply(source, candidate.id, told);
         }
-        Err(error) => reply(host.source(), candidate.id, Err(error.to_string())),
     }
 }
 

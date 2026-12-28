@@ -598,6 +598,7 @@ fn sun_cascade_layout_membership_uses_smallest_axis_instead_of_bounds() {
             key: BucketKey {
                 mesh,
                 class: PipelineClass::Ordinary,
+                part: crate::hook::Part::Plain,
             },
             start: 0,
             len: 1,

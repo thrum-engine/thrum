@@ -2,8 +2,8 @@
 use std::{cell::RefCell, collections::HashMap, hash::BuildHasherDefault};
 
 use crate::{
-    Angle, Collider3d, Color, Component, Data, Entity, Num, Rot3, Seconds, Tick, Transform3d, Vec3,
-    vec3,
+    Angle, Collider3d, Color, Component, Data, Entity, Num, Rot3, Seconds, ShaderInput, Tick,
+    Transform3d, Vec3, vec3,
 };
 
 use super::{
@@ -14,12 +14,14 @@ use super::{
 };
 
 mod asset;
+mod shade;
 mod shape;
 mod surface;
 
 pub(crate) use asset::Name;
 pub use asset::{ModelAsset, ModelClip, Play};
 pub(crate) use asset::{Played, PlayedPose, Playing};
+pub(crate) use shade::Shade;
 #[cfg(all(
     feature = "play",
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
@@ -31,7 +33,7 @@ pub(crate) use surface::Cover;
     feature = "play",
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
-pub(crate) use surface::{Laid, Pattern};
+pub(crate) use surface::{Laid, Pattern, Under};
 
 #[derive(Data, Copy)]
 pub(crate) enum Solid {
@@ -436,7 +438,7 @@ impl Material {
             roughness: Num::ratio(17, 20),
             metal: false,
             glow: Num::ZERO,
-            cover: Cover::Plain,
+            cover: Cover::PLAIN,
         }
     }
 
@@ -451,7 +453,7 @@ impl Material {
     /// ```
     pub fn own(color: Color) -> Self {
         Self {
-            cover: Cover::Own,
+            cover: Cover::OWN,
             ..Self::matte(color)
         }
     }
@@ -511,7 +513,7 @@ impl Material {
             }
         };
         change(&mut self.color);
-        if let Cover::Laid(laid) = &mut self.cover {
+        if let Some(laid) = self.cover.laid_mut() {
             change(&mut laid.second);
         }
         self
@@ -532,6 +534,8 @@ pub(crate) struct ModelDressing {
     scale: [f32; 3],
     tint: Option<Color>,
     material: Option<Material>,
+    /// The values that its surface shader has in this picture.
+    shade: Option<Shade>,
     flash: Option<Flash>,
     hidden: bool,
     playing: Option<Screened>,
@@ -558,6 +562,7 @@ impl Default for ModelDressing {
             scale: [1.0; 3],
             tint: None,
             material: None,
+            shade: None,
             flash: None,
             hidden: false,
             playing: None,
@@ -628,7 +633,10 @@ impl ModelDressing {
     /// The material this picture shows for a model made of `own`.
     pub(crate) fn material(&self, own: Material) -> Material {
         let shown = self.material.unwrap_or(own);
-        let shown = self.tint.map_or(shown, |tint| shown.tinted(tint));
+        let mut shown = self.tint.map_or(shown, |tint| shown.tinted(tint));
+        if let Some(shade) = self.shade {
+            shown.cover.shade = Some(shade.over(shown.cover.shade));
+        }
         match self.flash {
             Some(flash) if flash.strength >= 1.0 => Material::glowing(Color::WHITE),
             Some(flash) => {
@@ -640,7 +648,7 @@ impl ModelDressing {
                     }
                 };
                 whiten(&mut lit.color);
-                if let Cover::Laid(laid) = &mut lit.cover {
+                if let Some(laid) = lit.cover.laid_mut() {
                     whiten(&mut laid.second);
                 }
                 lit
@@ -864,7 +872,7 @@ impl<'a> ShownModel<'a> {
 }
 
 impl ShownModel<'_> {
-    pub(super) fn set(&mut self, change: impl FnOnce(&mut ModelDressing)) {
+    pub(super) fn dress(&mut self, change: impl FnOnce(&mut ModelDressing)) {
         change(&mut self.looks.borrow_mut().models.slots[self.slot as usize].1);
     }
 
@@ -925,7 +933,7 @@ impl ShownModel<'_> {
     /// fn spin(coin: &mut thrum::ShownModel, frame: Frame) { coin.turn_y(frame.seconds() * 3.0); }
     /// ```
     pub fn turn_y(&mut self, radians: f32) {
-        self.set(|dressing| dressing.turn[1] = finite(radians, 0.0));
+        self.dress(|dressing| dressing.turn[1] = finite(radians, 0.0));
     }
 
     /// Tip the model about its own sideways axis by an angle in radians: its front lifts for a
@@ -935,7 +943,7 @@ impl ShownModel<'_> {
     /// fn nod(head: &mut thrum::ShownModel) { head.turn_x(-0.2); }
     /// ```
     pub fn turn_x(&mut self, radians: f32) {
-        self.set(|dressing| dressing.turn[0] = finite(radians, 0.0));
+        self.dress(|dressing| dressing.turn[0] = finite(radians, 0.0));
     }
 
     /// Lean the model about its own front-to-back axis by an angle in radians: it leans to its
@@ -945,7 +953,7 @@ impl ShownModel<'_> {
     /// fn bank(ship: &mut thrum::ShownModel) { ship.turn_z(0.4); }
     /// ```
     pub fn turn_z(&mut self, radians: f32) {
-        self.set(|dressing| dressing.turn[2] = finite(radians, 0.0));
+        self.dress(|dressing| dressing.turn[2] = finite(radians, 0.0));
     }
 
     /// Move the model along the world's axes, in metres.
@@ -957,7 +965,7 @@ impl ShownModel<'_> {
     /// }
     /// ```
     pub fn offset(&mut self, displacement: [f32; 3]) {
-        self.set(|dressing| dressing.offset = displacement.map(|axis| finite(axis, 0.0)));
+        self.dress(|dressing| dressing.offset = displacement.map(|axis| finite(axis, 0.0)));
     }
 
     /// Multiply the model's size about its transform. What is attached to the entity grows with it.
@@ -978,7 +986,7 @@ impl ShownModel<'_> {
     /// fn land(hero: &mut thrum::ShownModel) { hero.scale_xyz(1.2, 0.7, 1.2); }
     /// ```
     pub fn scale_xyz(&mut self, x: f32, y: f32, z: f32) {
-        self.set(|dressing| dressing.scale = [x, y, z].map(|axis| finite(axis, 1.0)));
+        self.dress(|dressing| dressing.scale = [x, y, z].map(|axis| finite(axis, 1.0)));
     }
 
     /// Show the model in another material, or a matte colour.
@@ -989,7 +997,26 @@ impl ShownModel<'_> {
     /// ```
     pub fn material(&mut self, material: impl Into<Material>) {
         let material = material.into();
-        self.set(|dressing| dressing.material = Some(material));
+        self.dress(|dressing| dressing.material = Some(material));
+    }
+
+    /// Give one `f32` field of the surface shader that the model wears a value of its own in this picture,
+    /// as [`Material::with`](crate::Material::with) does. A model that wears another shader, or none, wears
+    /// the field's.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// # mod art { pub mod dissolve { pub const GONE: thrum::ShaderInput<f32> = thrum::__derive::shader_input("dissolve", "gone"); } }
+    /// #[derive(Component)] struct Leaving;
+    /// fn leave(leaving: Query<(Entity, &Leaving)>, mut shown: Shown<Model>, frame: Frame) {
+    ///     for (entity, _) in &leaving {
+    ///         shown.of(entity).set(art::dissolve::GONE, frame.in_scene().sin().abs());
+    ///     }
+    /// }
+    /// ```
+    pub fn set(&mut self, input: ShaderInput<f32>, value: f32) {
+        let value = Shade::of(input, crate::num(finite(value, 0.0)));
+        self.dress(|dressing| dressing.shade = Some(value.over(dressing.shade)));
     }
 
     /// Multiply the material's colour.
@@ -999,7 +1026,7 @@ impl ShownModel<'_> {
     /// fn chill(hero: &mut thrum::ShownModel) { hero.tint(Color::hex(0x9fc4ff)); }
     /// ```
     pub fn tint(&mut self, tint: Color) {
-        self.set(|dressing| dressing.tint = Some(tint));
+        self.dress(|dressing| dressing.tint = Some(tint));
     }
 
     /// Light the model white for a duration on the screen's clock.
@@ -1009,7 +1036,7 @@ impl ShownModel<'_> {
     /// ```
     pub fn flash(&mut self, duration: Seconds) {
         let flash = self.looks.borrow().flashes.begin(self.time, duration);
-        self.set(|dressing| dressing.flash = flash);
+        self.dress(|dressing| dressing.flash = flash);
     }
 
     /// Play a clip on this screen in place of the one the world plays, blending out of the clip
@@ -1028,7 +1055,7 @@ impl ShownModel<'_> {
     /// ```
     pub fn play(&mut self, play: impl Into<Play>) {
         let time = self.time;
-        self.set(|dressing| {
+        self.dress(|dressing| {
             let old = dressing
                 .playing
                 .map(|old| (old.playing, f64::from((time - old.since).max(0.0))));
@@ -1049,7 +1076,7 @@ impl ShownModel<'_> {
     /// fn first_person(me: &mut thrum::ShownModel) { me.hide(); }
     /// ```
     pub fn hide(&mut self) {
-        self.set(|dressing| dressing.hidden = true);
+        self.dress(|dressing| dressing.hidden = true);
     }
 }
 

@@ -94,6 +94,7 @@ pub use frame::draw3d::{
 pub use frame::figure::{
     Figure, FigureLook, FootLook, Footstep, Footsteps, LookTarget, Socket, Stance, Underfoot,
 };
+pub use frame::grade::Grade;
 pub use frame::held::HeldModel;
 pub use frame::input::Key;
 pub use frame::kick::{Kick, KickParts, Spring};
@@ -105,6 +106,7 @@ pub use frame::look::{
     Sprite, SpriteAsset, SpriteDraw, SpriteLook, TileAsset, TilesAsset,
 };
 pub use frame::model::{Material, Model, ModelAsset, ModelClip, ModelLook, Play, ShownModel};
+pub use frame::outline::Outlines;
 pub use frame::particle::deep::DrawnParticle3d;
 pub use frame::particle::{DrawnParticle, EmitDraw};
 pub use frame::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, WeatherDetail};
@@ -382,20 +384,20 @@ pub mod prelude {
         Level2d, LevelMut2d, LevelPiece, Light2d, Light3d, Lighting2d, List, LocalActions,
         LocalPlayer, LocalPlayers, LocalSeats, Look, LookTarget, Map, Mark, Material, Mix, Model,
         ModelAsset, ModelClip, Music, MusicAsset, MusicLayer, MyInput, MyOffer, Num, Offer,
-        OfferId, OfferStatus, Offers, Options, OptionsPart, Outbox, Pad, PadId, Panel, Params,
-        Part, Pause, PauseMenu, Pending, PerPlayer, Phase, PhaseClock, PhaseMut, Physics2d, Placed,
-        Plants, Player, PlayerAway, PlayerBack, PlayerJoined, PlayerLeft, PlayerStatus, Players,
-        PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random, Ray3d, Rect,
-        Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes, Screen,
-        Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side, Single,
-        Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split, Sprite,
-        SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
+        OfferId, OfferStatus, Offers, Options, OptionsPart, Outbox, Outlines, Pad, PadId, Panel,
+        Params, Part, Pause, PauseMenu, Pending, PerPlayer, Phase, PhaseClock, PhaseMut, Physics2d,
+        Placed, Plants, Player, PlayerAway, PlayerBack, PlayerJoined, PlayerLeft, PlayerStatus,
+        Players, PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random,
+        Ray3d, Rect, Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes,
+        Screen, Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side,
+        Single, Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split,
+        Sprite, SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
         Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui, Unheard, Vec2, Vec3,
         Water, WaterAt, Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics,
         prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
     };
     pub use crate::{
-        Axle, Ball3d, Body3d, Bounds3d, Broke3d, Car, Collider3d, Contact3d, Hinge3d, Hit3d,
+        Axle, Ball3d, Body3d, Bounds3d, Broke3d, Car, Collider3d, Contact3d, Grade, Hinge3d, Hit3d,
         HitStop, Kick, KickParts, Lens, Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d,
         Limbs, Me, Noise, Physics3d, Ragdoll, Slide3d, Soil, SoilAsset, Space3d, Spot3d, Spring,
         Terrain, Tether3d, Weld3d, physics3d,

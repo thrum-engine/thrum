@@ -5,8 +5,8 @@
 //! goes on from one shape to the next. `laid.wgsl` holds the patterns. Their grain comes from pictures that
 //! the device makes once, when the first such surface appears.
 //!
-//! [`compose`] is the one place where the light step asks what a surface is. A shader that a game brings
-//! for its own surfaces belongs there too, as another case beside the patterns.
+//! [`compose`] is where the light step asks what a surface is. A shader that a game brings for its own
+//! surfaces ([`super::surfaces`]) asks the same, before the game's function has its say.
 use std::sync::{Arc, Mutex, PoisonError};
 
 use wgpu::util::DeviceExt;
@@ -333,11 +333,20 @@ pub(crate) fn compose(source: &str, beside: bool) -> String {
         wgsl!(@file "synthetic/laid/beside.wgsl"),
     ];
     format!(
-        "{source}\n{}{}{}{}",
-        constants(),
-        GROUND[beside],
-        wgsl!(@file "synthetic/laid/laid.wgsl"),
+        "{source}\n{}{}{}",
+        library(beside == 1),
+        wgsl!(@file "synthetic/laid/drawn.wgsl"),
         entries[beside],
+    )
+}
+
+/// `laid_surface` with all it needs, for a shader that has the material table and the view.
+pub(crate) fn library(beside: bool) -> String {
+    format!(
+        "{}{}{}",
+        constants(),
+        GROUND[usize::from(beside)],
+        wgsl!(@file "synthetic/laid/laid.wgsl"),
     )
 }
 
@@ -434,6 +443,9 @@ impl super::PreparedSynthetic {
         if grains.follow(device, queue, self.live_materials.rows()) {
             let layout = &self.surface.material_layout;
             self.materials = grains.group(device, layout, self.live_materials.buffer());
+            if let Some(surfaces) = &self.surfaces {
+                surfaces.follow_materials(&self.materials);
+            }
         }
     }
 }

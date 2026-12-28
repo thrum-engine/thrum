@@ -33,6 +33,13 @@ impl LensShader {
 
 /// The text of a display through the lens, of a picture with a glow or without one.
 pub(crate) fn source(glow: bool) -> String {
+    let mut text = library(glow);
+    text.push_str("\nfn picture_film(colour: vec3<f32>, at: vec2<f32>, headroom: f32) -> vec3<f32> {\n    return lens_film(colour, at, headroom);\n}\n");
+    text
+}
+
+/// The same film stage is also the input to a game's own picture.
+pub(super) fn library(glow: bool) -> String {
     let display = if glow {
         display_text!(wgsl!("synthetic/display/lens.wgsl"), glow)
     } else {

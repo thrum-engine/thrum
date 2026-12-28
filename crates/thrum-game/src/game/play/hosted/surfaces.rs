@@ -5,7 +5,7 @@ use std::sync::Arc;
 use thrum_asset_gpu::{CookedSource, ProductLease};
 use thrum_land_gpu::{Pictures, PicturesOnShapes, SheetPicture};
 use thrum_render::{
-    abi::MaterialRecord,
+    abi::{MaterialRecord, SurfaceWeatherClass},
     sprite::{SpriteSheetPublication, SpriteSheetSource},
     synthetic::laid::{self, Body, Lie},
 };
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     Model, Num, Pose3d, SoilAsset,
     data::names,
-    frame::model::{Cover, Laid, Material, Pattern, Shape, Solid},
+    frame::model::{Laid, Material, Pattern, Shape, Solid},
 };
 
 /// How much brighter than sunlit white a surface with a glow of one is. Much brighter and the
@@ -89,7 +89,25 @@ impl Covered {
         let [r, g, b] = light_of(material.color);
         let shine = material.glow.float() * GLOW * light;
         let [red, green, blue, _] = material.color.0.map(Num::float);
+        let weather = match material.cover.laid().map(|cover| cover.pattern) {
+            Some(Pattern::Soil) => SurfaceWeatherClass::Soil,
+            Some(Pattern::Wood | Pattern::Planks) => SurfaceWeatherClass::Wood,
+            Some(Pattern::Paper | Pattern::Papered | Pattern::Cloth) => SurfaceWeatherClass::Fibre,
+            Some(Pattern::Brick | Pattern::Stone | Pattern::Plaster) => {
+                SurfaceWeatherClass::Masonry
+            }
+            Some(Pattern::Tiles) => SurfaceWeatherClass::Sealed,
+            Some(Pattern::Rust) => SurfaceWeatherClass::Metal,
+            Some(Pattern::Coat | Pattern::Stripes | Pattern::Checks | Pattern::Hung) | None => {
+                if material.metal {
+                    SurfaceWeatherClass::Metal
+                } else {
+                    SurfaceWeatherClass::Solid
+                }
+            }
+        };
         let plain = MaterialRecord {
+            flags: [weather.flags(), 0, 0, 0],
             base_rgba: [r, g, b, 1.0],
             surface: [
                 1.0,
@@ -100,7 +118,7 @@ impl Covered {
             emissive_cutoff: [red * shine, green * shine, blue * shine, 0.0],
             ..MaterialRecord::default()
         };
-        let Cover::Laid(asked) = &material.cover else {
+        let Some(asked) = material.cover.laid() else {
             return plain;
         };
         let second = light_of(asked.second);

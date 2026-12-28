@@ -252,8 +252,10 @@ export function installPipelines(labels) {
 }
 
 /** Nothing has been recorded of the next picture. */
-export function beginPicture() {
-  sealed = false;
+export function beginPicture(everyPipelineFirst = false) {
+  // A counted tick cannot be replayed. A pipeline created during the tick, after
+  // the initial asynchronous preparation, has to be ready at its first draw.
+  sealed = everyPipelineFirst;
   missed.clear();
 }
 

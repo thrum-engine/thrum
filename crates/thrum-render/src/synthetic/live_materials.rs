@@ -122,7 +122,7 @@ impl LiveMaterials {
     }
 }
 
-/// Encode a row this single opaque closure can shade: no flags but a lamp's, no images. Where the scene
+/// Encode a row this single opaque closure can shade: lamp and weather flags, no images. Where the scene
 /// has surfaces made by rule, the fields that then hold their numbers are theirs to check.
 pub(super) fn pack(
     material: &MaterialRecord,
@@ -139,7 +139,10 @@ pub(super) fn pack(
         return Ok(bytemuck::cast(*material));
     }
     let [flags, rest @ ..] = material.flags;
-    if flags & !MaterialRecord::LAMP != 0 || rest != [0; 3] || material.texture_layers != [0; 4] {
+    if flags & !(MaterialRecord::LAMP | MaterialRecord::WEATHER) != 0
+        || rest != [0; 3]
+        || material.texture_layers != [0; 4]
+    {
         return Err(RenderError::UnsupportedSyntheticMaterial);
     }
     Ok(material.pack(classes)?)

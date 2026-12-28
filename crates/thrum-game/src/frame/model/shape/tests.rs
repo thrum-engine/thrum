@@ -40,6 +40,18 @@ fn all() -> Vec<Model> {
     ]
 }
 
+/// The same, and shapes that are cut for a shader when they are drawn.
+fn drawn() -> Vec<Model> {
+    let whole = [
+        Model::cuboid(2, 1.2, 0.02),
+        Model::cone(0.5, 1),
+        Model::sphere(0.5),
+    ];
+    let mut drawn = all();
+    drawn.extend(whole.map(Model::in_pieces));
+    drawn
+}
+
 fn bytes(model: &Model) -> Vec<u8> {
     let mut bytes = StateBytes::new(4_096);
     bytes.record(|digest| Stored(*model).encode(digest));
@@ -64,7 +76,7 @@ fn places(built: &Built) -> impl Fn(u32) -> [i32; 3] {
 
 #[test]
 fn every_shape_is_closed_and_faces_outward_with_true_normals() {
-    for model in all() {
+    for model in drawn() {
         for sides in [8, 32] {
             let built = made(&model).build(|_| sides);
             let place = places(&built);
@@ -140,7 +152,7 @@ fn a_shape_is_kept_once_and_told_apart_by_what_it_is_made_from() {
 
 #[test]
 fn a_shape_keeps_a_fitting_collider_of_a_few_parts() {
-    for model in all() {
+    for model in drawn() {
         let shape = made(&model);
         let parts = shape.colliders(vec3(1, 1, 1));
         assert!((1..=8).contains(&parts.len()), "{model:?}: {}", parts.len());
@@ -233,4 +245,25 @@ fn a_shape_and_its_surface_come_back_from_a_save_and_old_ones_still_read() {
         Some(&[0, 0]),
         "one material all over, and no clip"
     );
+}
+
+#[test]
+fn a_shape_cut_for_a_shader_is_the_same_shape_with_points_to_move() {
+    for whole in [
+        Model::cuboid(2, 1.2, 0.02),
+        Model::cylinder(0.5, 2).size(1, 3, 1),
+        Model::sphere(0.5),
+    ] {
+        let cut = whole.in_pieces();
+        assert_eq!(cut.size, whole.size);
+        let built = made(&cut).build(|_| 48);
+        let size = made(&cut).size();
+        let longest = size.x.max(size.y).max(size.z).float();
+        let at = |corner: u32| built.corners[corner as usize].at;
+        for [a, b, c] in &built.triangles {
+            for [p, q] in [[a, b], [b, c], [c, a]] {
+                assert!(at(*p).distance(at(*q)).float() <= longest / 24.0 * 1.01);
+            }
+        }
+    }
 }

@@ -70,12 +70,7 @@ pub(super) fn apply_pending(host: &mut FrameHost<World, Source>) -> Result<(), G
             Ok(())
         }
         Ok((new_test_game, mut new_assets, outcome)) => {
-            new_assets.shaders.retain(|name, _| {
-                new_test_game
-                    .views
-                    .iter()
-                    .any(|view| view.shader.is_some_and(|asset| asset.0 == name))
-            });
+            new_assets.keep_shaders(&new_test_game);
             if let Some(diagnostic) = &outcome.diagnostic {
                 eprintln!("code reload: {diagnostic}");
             }
@@ -132,6 +127,7 @@ pub(super) fn install_program(
     if kept_world
         && same_interface
         && source.assets.pending_shader.is_none()
+        && source.assets.shades.supports(&new_test_game)
         && source.assets.catalog.matches_prepared(&new_assets)
         && scene_lighting(&source.game.borrow_mut().views) == scene_lighting(&new_test_game.views)
         && source.solids.as_ref().is_none_or(|solids| {
@@ -211,6 +207,7 @@ pub(super) fn install_program(
         if new_test_game.has_weather() {
             scene.rain = Some(solids.standing());
         }
+        reader.shades.prepare(&mut scene);
         (outside, parts) = outdoors::prepare(&new_test_game, &mut scene)?.unzip();
         scene3d = Some(scene);
     }
@@ -253,7 +250,12 @@ pub(super) fn install_program(
     let solids = host.source().solids.as_ref();
     let sea = solids.and_then(|solids| solids.cloud_sea());
     let hills = super::lands::ground(solids.map(|solids| &**solids), still);
-    outdoors::attach(host, contribution, hills, parts, [sea, drawer, over])?;
+    let made = outdoors::Made {
+        models: contribution,
+        hills,
+        shaded: host.source().assets.shades.surfaces.is_some(),
+    };
+    outdoors::attach(host, made, parts, [sea, drawer, over])?;
     host.world_mut().loading = loading;
     #[cfg(feature = "ui")]
     {

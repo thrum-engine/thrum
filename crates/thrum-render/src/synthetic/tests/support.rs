@@ -110,3 +110,53 @@ pub(in crate::synthetic) fn sun_depth_differences(
         .map(u32::from_le_bytes)
         .collect()
 }
+
+/// One four-word result per lane of a 64-wide compute test.
+pub(in crate::synthetic) fn sample_grid(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    source: String,
+    entry: &str,
+    groups: u32,
+) -> Vec<u8> {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some(entry),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(groups) * 64 * 16,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: output.as_entire_binding(),
+        }],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(groups, 1, 1);
+    }
+    let read = thrum_test_support::readback::Readback::buffer(
+        device,
+        &mut encoder,
+        &output,
+        ..output.size(),
+    );
+    read.wait(device, queue.submit([encoder.finish()]))
+}

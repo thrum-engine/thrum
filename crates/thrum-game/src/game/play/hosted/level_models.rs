@@ -49,6 +49,8 @@ pub(super) struct LevelModels {
     shelf: Shelf,
     /// How much plainer than they ask the rows' made shapes are.
     eased: u8,
+    /// The game's surface shaders that move the points of what wears them.
+    moving: Vec<u32>,
 }
 
 /// Whether anything beside these rows draws ground with soils.
@@ -85,6 +87,7 @@ impl LevelModels {
         Self {
             shelf: Shelf::new(ground.meshes.clone(), binding, &ground.prepared),
             eased: 0,
+            moving: Vec::new(),
             first: [first_row, first_material],
             places: vec![false; Self::places_in(game) as usize],
             held: HashMap::new(),
@@ -148,6 +151,18 @@ impl LevelModels {
         &self.rows
     }
 
+    /// The surface shaders that move the points of what wears them.
+    pub(super) fn moving(&self) -> &[u32] {
+        &self.moving
+    }
+
+    pub(super) fn follow_moving(&mut self, moving: Vec<u32>) {
+        if self.moving != moving {
+            self.moving = moving;
+            self.recipe = None;
+        }
+    }
+
     /// Bring the rows to this level. Each material that changes is written to its place in
     /// `materials`, and named to `changed`. Return whether the rows were laid anew.
     pub(super) fn follow(
@@ -207,7 +222,7 @@ impl LevelModels {
                     let pose = Pose3d::sample(at, None, 1.0, false, false);
                     let seed = (piece.0 & 0xffff) as u16;
                     let stands = Stands::Level { pose, seed };
-                    Covered::new(&whole(model), [at.scale.float(); 3], stands)
+                    Covered::new(&whole(model, &self.moving), [at.scale.float(); 3], stands)
                 }
                 Drawn::Terrain(terrain) => terrain.lowest().into(),
             };
@@ -229,7 +244,7 @@ impl LevelModels {
             match drawn {
                 Drawn::Model(model, at) => {
                     let pose = Pose3d::sample(at, None, 1.0, false, false);
-                    let model = whole(model);
+                    let model = whole(model, &self.moving);
                     let shown = parts(&model, pose, [at.scale.float(); 3]).enumerate();
                     self.rows.extend(shown.map(|(index, part)| {
                         row(index, part.position)

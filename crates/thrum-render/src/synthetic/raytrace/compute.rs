@@ -144,7 +144,7 @@ impl SceneTree {
                     color: scene.entity_reflection_color(mesh, row.material()),
                     emission,
                     lamp,
-                    mask: RAY_MASK_OPAQUE,
+                    mask: scene.met_by_rays(row, RAY_MASK_OPAQUE),
                     motion: RayMotion::between(&transform(row, 0.0), &transform(row, 1.0)),
                 },
             );

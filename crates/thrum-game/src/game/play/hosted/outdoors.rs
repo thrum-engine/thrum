@@ -26,19 +26,35 @@ pub(super) use drawn::{Outdoors, Parts, prepare};
 #[cfg(not(feature = "outdoors"))]
 pub(super) use missing::{Outdoors, Parts, darker, prepare};
 
+/// What is drawn beside the rows of a scene that is no weather, no water and no wood.
+pub(super) struct Made {
+    /// The game's model files.
+    pub(super) models: Option<thrum_asset_gpu::CookedAssets>,
+    /// The hills it stands on.
+    pub(super) hills: Option<thrum_land_gpu::Ground>,
+    /// Whether shapes may wear a surface shader of the game's.
+    pub(super) shaded: bool,
+}
+
 /// Attach what is drawn beside the rows of a scene: the game's model files, the hills it stands on, its
 /// woods, its water, the clouds over that, and what is drawn `late`: a sea of cloud below it all, then
 /// what `Draw3d` drew, which hangs before all of them, the falling rain, and over the whole picture what
 /// the tools show.
 pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
     host: &mut FrameHost<W, V>,
-    models: Option<thrum_asset_gpu::CookedAssets>,
-    hills: Option<thrum_land_gpu::Ground>,
+    made: Made,
     parts: Option<Parts>,
     late: [Option<Box<dyn SceneContribution>>; 3],
 ) -> Result<(), GameError> {
-    let beside = models.map(member).into_iter().chain(hills.map(member));
-    let mut members: Vec<_> = beside.collect();
+    let shapes = made
+        .shaded
+        .then(thrum_asset_gpu::shaded::ShadedShapes::default);
+    let beside = made
+        .models
+        .map(member)
+        .into_iter()
+        .chain(shapes.map(member));
+    let mut members: Vec<_> = beside.chain(made.hills.map(member)).collect();
     #[cfg(feature = "outdoors")]
     if let Some(Parts {
         wood,

@@ -57,6 +57,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     if source.game.borrow_mut().has_weather() {
         scene.rain = Some(solids.standing());
     }
+    source.assets.shades.prepare(&mut scene);
     let outdoors = outdoors::prepare(&source.game.borrow_mut(), &mut scene)?;
     let (outdoors, parts) = outdoors.unzip();
     source.outdoors = outdoors;
@@ -260,6 +261,7 @@ impl Source {
         let seconds = self
             .draw(source, alpha, extent)
             .map_err(FrameError::Scene)?;
+        self.assets.shades.show(&self.game.borrow_mut(), solids);
         self.show_props(source, alpha);
         #[cfg(feature = "dev")]
         self.show_overlay(source, alpha, extent);

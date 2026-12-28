@@ -178,6 +178,47 @@ impl super::TestScreen<'_> {
     pub fn lens(&self) -> crate::Lens {
         self.0.screen.value().unwrap_or_default()
     }
+
+    /// Read the grade of the last picture, as far as it has gone over to another.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let mut game = Game::new("Alley")
+    ///     .scene(|scene: &mut Scene| {
+    ///         scene.camera(Camera3d::looking_at([0.0, 2.0, 6.0], [0.0, 0.0, 0.0]));
+    ///         scene.grade(Grade::plain().saturation(0.5));
+    ///         scene.each_frame(|mut grade: Screen<Grade>| grade.warmth = 0.25);
+    ///     })
+    ///     .test()
+    ///     .unwrap();
+    /// game.screen().picture(true).unwrap();
+    /// assert_eq!(game.screen().grade(), Grade::plain().saturation(0.5).warmth(0.25));
+    /// ```
+    pub fn grade(&self) -> crate::Grade {
+        self.0.screen.value().unwrap_or_default()
+    }
+
+    /// Read the colour of the outline that the last picture drew round an entity's model, if it drew one.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let mut game = Game::new("Orchard")
+    ///     .scene(|scene: &mut Scene| {
+    ///         scene.camera(Camera3d::default());
+    ///         scene.each_frame(|models: Query<Entity, With<Model>>, mut outlines: Outlines| {
+    ///             for model in &models { outlines.draw(model, Color::GOLD); }
+    ///         });
+    ///     })
+    ///     .test()
+    ///     .unwrap();
+    /// let apple = game.spawn((Transform3d::ORIGIN, Model::sphere(0.1))).unwrap();
+    /// game.screen().picture(true).unwrap();
+    /// assert_eq!(game.screen().outline(apple), Some(Color::GOLD));
+    /// ```
+    pub fn outline(&self, entity: Entity) -> Option<crate::Color> {
+        let looks = self.0.screen.looks.borrow();
+        looks.marked.get(&entity).and_then(|marked| marked.outline)
+    }
 }
 
 #[cfg(test)]

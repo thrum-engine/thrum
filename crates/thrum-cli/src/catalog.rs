@@ -14,6 +14,7 @@ use std::{
 use serde_json::{Value, json};
 use thrum_asset::{AssetError, AssetStore, Head, Profile};
 use thrum_cook::{CookConfig, Cooker, DevServer, Durability, Publications, Quality, watch_when};
+use thrum_render::hook::{Function, checked};
 
 use crate::{metadata, source};
 
@@ -624,17 +625,15 @@ fn inventory(root: &Path, json_mode: bool) -> crate::Result<Value> {
     for (shader, wgsl) in shaders(root, json_mode)? {
         // A shader's Inputs gives the catalog a typed constant for each field. A shader with
         // none keeps the record it always had.
-        let checked = thrum_render::sprite::SpriteShader::new(&shader, &wgsl)
-            .map_err(|why| why.to_string())?;
-        if checked.declares_inputs() {
-            let inputs: Vec<Value> = checked
-                .inputs()
+        let (_, inputs) = checked(&shader, &wgsl).map_err(|why| why.to_string())?;
+        if inputs.is_empty() {
+            records.push(json!({"shader":shader,"wgsl":wgsl}));
+        } else {
+            let inputs: Vec<Value> = inputs
                 .iter()
                 .map(|field| json!({"name": field.name, "type": field.wgsl_type()}))
                 .collect();
             records.push(json!({"shader":shader,"wgsl":wgsl,"inputs":inputs}));
-        } else {
-            records.push(json!({"shader":shader,"wgsl":wgsl}));
         }
     }
     Ok(document)
@@ -846,9 +845,17 @@ pub(crate) fn shaders(root: &Path, json_mode: bool) -> crate::Result<BTreeMap<St
             .collect::<Vec<_>>()
             .join("/");
         let text = fs::read_to_string(&file)?;
-        if let Err(why) = thrum_render::sprite::SpriteShader::new(&file.to_string_lossy(), &text) {
-            return Err(diagnostic(&json!({"code":"T0617","file":why.file,"line":why.line,"column":why.column,
-                "message":why.message,"suggested_fix":"Define fn shade_sprite(sample: SpriteSample) -> vec4<f32>, with no binding of the file's own and at most one struct Inputs of up to 16 f32, vec2<f32>, vec3<f32> or vec4<f32> fields."}),json_mode).into());
+        if let Err(why) = checked(&file.to_string_lossy(), &text) {
+            let define = Function::of(&text).map_or_else(
+                || "Define one of these functions".to_owned(),
+                |function| format!("Correct it. The file defines {}", function.signature()),
+            );
+            return Err(diagnostic(
+                &json!({"code":"T0617","file":why.file,"line":why.line,"column":why.column,"message":why.message,
+                    "suggested_fix":format!("{define}, with no binding of the file's own and at most one struct Inputs of up to 16 f32, vec2<f32>, vec3<f32> or vec4<f32> fields.")}),
+                json_mode,
+            )
+            .into());
         }
         hooks.insert(name, text);
     }

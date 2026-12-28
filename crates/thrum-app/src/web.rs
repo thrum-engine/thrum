@@ -592,7 +592,12 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
     /// How many of the pipelines that this page's pictures have waited for are ready, and how many there are.
     #[must_use]
     pub fn pipelines_ready(&self) -> [u32; 2] {
-        pipelines::pipelines_ready()
+        // The retiring device cannot supply the next frame, even when its builds finish.
+        if self.graphics.is_lost() {
+            [0, 0]
+        } else {
+            pipelines::pipelines_ready()
+        }
     }
 
     /// Whether what was recorded since the callback began lacks a pipeline. The gap that follows says nothing
@@ -753,6 +758,40 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
         )
     }
 
+    /// Reconfigure only with a free ring. A pending resize defers drawing, never the world.
+    fn resize_canvas(&mut self, extent: [u32; 2]) -> Result<bool, WebHostError> {
+        let resize = extent != [self.config.width, self.config.height];
+        if (resize || self.needs_reconfigure)
+            && extent[0] > 0
+            && extent[1] > 0
+            && self.host.pending_frames() == 0
+        {
+            let start = js_sys::Date::now();
+            if resize
+                && !self
+                    .host
+                    .resize_scene_surface(extent)
+                    .map_err(WebHostError::Frame)?
+            {
+                return Err(WebHostError::Frame(FrameError::InvalidState(
+                    "canvas resize deferred with a free target ring",
+                )));
+            }
+            self.config.width = extent[0];
+            self.config.height = extent[1];
+            configure_surface(&self.surface, &self.device, &self.config)
+                .map_err(WebHostError::Configure)?;
+            if resize {
+                self.resize_prepare = Some(Duration::from_secs_f64(
+                    (js_sys::Date::now() - start).max(0.0) / 1000.0,
+                ));
+            }
+            self.needs_reconfigure = false;
+            return Ok(false);
+        }
+        Ok(resize)
+    }
+
     fn present_frame(&mut self, now: Duration, extent: [u32; 2]) -> Result<(), WebHostError> {
         let clock = self.frame_cost.as_mut().and_then(|cost| {
             *cost = WebFrameCost::default();
@@ -782,35 +821,7 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
                 .map_err(WebHostError::Frame)?;
             return self.observe_world(report, now);
         }
-        let mut resize = extent != [self.config.width, self.config.height];
-        if (resize || self.needs_reconfigure)
-            && extent[0] > 0
-            && extent[1] > 0
-            && self.host.pending_frames() == 0
-        {
-            let start = js_sys::Date::now();
-            if resize
-                && !self
-                    .host
-                    .resize_scene_surface(extent)
-                    .map_err(WebHostError::Frame)?
-            {
-                return Err(WebHostError::Frame(FrameError::InvalidState(
-                    "canvas resize deferred with a free target ring",
-                )));
-            }
-            self.config.width = extent[0];
-            self.config.height = extent[1];
-            configure_surface(&self.surface, &self.device, &self.config)
-                .map_err(WebHostError::Configure)?;
-            if resize {
-                self.resize_prepare = Some(Duration::from_secs_f64(
-                    (js_sys::Date::now() - start).max(0.0) / 1000.0,
-                ));
-            }
-            self.needs_reconfigure = false;
-            resize = false;
-        }
+        let resize = self.resize_canvas(extent)?;
         if self.holds_back(now, resize) {
             self.host.trace_callback(CallbackOutcome::Declined);
             let report = self
@@ -820,7 +831,7 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
             self.observe_world(report, now)?;
             return self.collect_completed().map_err(WebHostError::Frame);
         }
-        pipelines::begin_picture();
+        pipelines::begin_picture(self.recovery.options().every_pipeline_first);
         let advanced = self.host.advance(now).map_err(WebHostError::Frame)?;
         let drawable_ready = extent[0] > 0 && extent[1] > 0 && !resize && !self.needs_reconfigure;
         let mut outcome = CallbackOutcome::Declined;

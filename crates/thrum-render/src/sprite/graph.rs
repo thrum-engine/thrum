@@ -972,6 +972,8 @@ fn bind(plan: CompiledGraph) -> Result<ExecutableGraph<SpriteGraph>, RenderError
                 | PassKey::SoftSun(_)
                 | PassKey::CombinedVisibility
                 | PassKey::AmbientReceiver
+                | PassKey::ShadedSurfaces
+                | PassKey::Marks
                 | PassKey::Ambient(_)
                 | PassKey::ScreenOcclusion(_)
                 | PassKey::ProbeVolume(_)

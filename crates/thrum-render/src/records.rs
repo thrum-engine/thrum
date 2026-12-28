@@ -114,6 +114,19 @@ macro_rules! layout {
 }
 
 records! {
+    MadePicture {
+        clocks: [f32; 4],
+        eye: [f32; 4],
+        ahead: [f32; 4],
+        across: [f32; 4],
+        up: [f32; 4],
+        drawn: [f32; 4],
+        grade: [f32; 4],
+        shadows: [f32; 4],
+        highlights: [f32; 4],
+    }
+    MarkTold { outline: [f32; 4], shaken: [f32; 4] }
+    ShadedLight { glow: [f32; 4] }
     SunPathMapping {
         window: [f32; 4],
         sun: [f32; 4],

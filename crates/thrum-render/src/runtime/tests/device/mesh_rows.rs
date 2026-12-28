@@ -33,6 +33,7 @@ async fn row_host(
     let updates = MeshRows::new(vec![mesh.clone()]);
     let mut scene = SyntheticScene::grid(1).expect("scene");
     scene.sun_shadows = true;
+    scene.surfaces = Some(crate::hook::SurfaceShaders::new(Vec::new()));
     scene.camera_culling = CullMode::Occlusion;
     scene.meshes = Some(Arc::new(SyntheticMeshes {
         meshes: vec![mesh],
@@ -116,6 +117,7 @@ fn detached_extent_keeps_ready_rows_and_commits_after_candidate_preparation() {
             }
             let submitted = rows.report().submitted_bytes;
             assert!(live.publish_visual(&mut candidate).expect("publish extent"));
+            live.prepared.three_d().unwrap().assert_shaded_arena();
             let (mut fresh, _) = row_host(&caps, &queue, [96, 48], triangle(0.8)).await;
             let expected = fresh.capture_pixels().expect("fresh extent");
             assert_eq!(live.capture_pixels().expect("inherited extent"), expected);
@@ -182,6 +184,7 @@ async fn live_host(
     let mut scene = SyntheticScene::for_rows(2, materials, &updates).expect("scene");
     scene.reserve_materials(1);
     scene.sun_shadows = true;
+    scene.surfaces = Some(crate::hook::SurfaceShaders::new(Vec::new()));
     scene.camera_culling = CullMode::Occlusion;
     let tick = SourceTick {
         epoch: 5,

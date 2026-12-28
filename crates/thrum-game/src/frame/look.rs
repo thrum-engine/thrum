@@ -780,6 +780,8 @@ pub(crate) struct Looks {
     pub(crate) flashes: Flashes,
     /// What frame functions change about 3D models in the current picture.
     pub(crate) models: super::model::ModelDressings,
+    /// The outlines and the numbers of 3D models in the current picture.
+    pub(crate) marked: super::outline::MarkedModels,
     /// How much further round its own up axis this screen shows each figure than the rules have
     /// it, in radians, while its body follows a sharp turn.
     pub(crate) turning: HashMap<Entity, f32>,
@@ -850,6 +852,7 @@ impl Looks {
         self.lights.begin(time);
         self.lamps.begin();
         self.models.begin(time);
+        self.marked.clear();
         self.shapes.begin(time);
         self.dressing.retain(|_, dressing| {
             // A slot no frame function dressed in the last picture is freed.

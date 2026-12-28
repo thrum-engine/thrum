@@ -203,6 +203,10 @@ pub(super) fn finish_after_frame(
         lens.settle(screen.seconds_f64, screen.comfort().flashes);
         screen.set_value(lens);
     }
+    if let Some(mut grade) = screen.value::<crate::Grade>() {
+        grade.settle(screen.seconds_f64);
+        screen.set_value(grade);
+    }
     screen.view3d = Some(view);
     screen.view3d_cuts += u64::from(cut);
     camera.advance(picture.dt);

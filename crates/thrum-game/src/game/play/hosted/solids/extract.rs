@@ -186,7 +186,7 @@ impl Models<'_> {
         if self.game.authority.state.tree.is_disabled(entity) {
             return false;
         }
-        let model = whole(model);
+        let model = whole(model, retained.level.moving());
         let ends = self.standing.ends::<Transform3d>(handle, entity);
         if ends.swings {
             retained.swinging.push(entity);

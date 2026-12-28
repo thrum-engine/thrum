@@ -21,7 +21,7 @@ use std::{
 };
 
 pub(super) mod crew;
-pub use crew::{Apart, Crew};
+pub use crew::Crew;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 

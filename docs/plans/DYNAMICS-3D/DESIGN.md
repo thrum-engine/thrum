@@ -88,8 +88,22 @@ for 1,000 free bodies, on the Mac and in Chrome):
 | Jolt | 191 | 300 | The same, and it needs a C++ toolchain for every target. It had no iPhone-simulator build. |
 
 The others are faster at stepping. Ours rewinds, joins late and compares worlds with no copying and no second set of
-shapes, and online play needs that every tick. A contact-heavy scene of 1,000 awake mixed bodies took 7.7 ms on the Mac
-and 10.3 ms in Chrome (22 December 2026, loaded), so speed here is worth work.
+shapes, and online play needs that every tick.
+
+### Four contacts at a time
+
+Each body remembers the last stage in this tick that pushed it. In identity order, a contact takes the first
+stage after both bodies' last pushes. A fixed floor can support a whole stack without making every contact wait
+for the previous one. Within a stage, contacts with the same number of points go together in groups of four
+([the wide solver](../../../crates/thrum-dynamics3d/src/step/wide.rs)).
+
+On a large stage the crew reads the same motions and writes one result per group. Only after every worker has
+finished does the caller write the velocities back in group order. A small stage can write each group straight
+away. The two paths agree because no pair of groups in one stage writes the same body.
+
+On an M3 Max on 28 December 2026, eight hands took a median 1.72 ms a tick for the mixed yard and 2.40 ms for
+the settling pile. Each had 1,000 awake bodies. The pile still exceeds the 2 ms goal. The two measurements use
+`dynamics3d-run costs mixed 8` and `dynamics3d-run costs pile 8` under the quiet device lock.
 
 ### A seam is not an edge
 
@@ -310,6 +324,7 @@ long makes fast, uneven bodies gain energy.
 
 The tests in `tests/` cover each behaviour above by name; `contacts/seams.rs` and `stack_and_sleep.rs` are the ones to
 read before changing a constant. `scripts/dynamics3d_conformance.py` compares retained digests on the Mac, in Chrome and
-on the iPhone simulator, one `--case` at a time: `wp3`, `wp4`, `wp5` and the worlds of
+on the iPhone simulator. For `mixed`, `pile`, `stacked`, `free` and `town` it checks all 601 rows for one hand, ten
+and shuffled work. The other cases include `wp3`, `wp4`, `wp5` and the worlds of
 `tests/dynamics3d-run/src/scenes.rs`. A new field in `Body` or `Contacts` moves the digests of all of them, and of the
 SDK's yard (`scripts/sim2d_conformance.py --package bodies3d-sdk`), so run and retain them all.

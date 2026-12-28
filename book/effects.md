@@ -559,6 +559,62 @@ fn a_hurt_player_is_shaded_red() -> Result {
 }
 ```
 
+## Shade a surface in 3D
+
+Save this as `assets/dissolve.wgsl`. A shadow cast by this material has the same holes as the material.
+Using `sample.place` keeps them on the model when it moves.
+
+```wgsl
+fn shade_surface(sample: SurfaceSample) -> Surface {
+    var paint = sample.surface;
+    paint.there = thrum_noise(sample.place * 6.0) > 0.4;
+    return paint;
+}
+```
+
+Give a shape that material, or put it on a model. Each file has one kind of shader. A surface file can
+also move points with `fn move_surface(sample: PointSample) -> vec3<f32>`. Declare `const REACH = 0.25;`
+for a maximum displacement of a quarter metre. Keep derivatives in the surface function.
+
+```rust
+use thrum::prelude::*;
+
+fn fading() -> Material {
+    Material::matte(Color::RED).shaded(ShaderAsset::new("dissolve"))
+}
+```
+
+To colour the whole picture, save a second file as `assets/poster.wgsl`. Try reducing the colours
+to a few bands. `sample.tag` is the number a frame function gave a model with `Outlines::tag`.
+
+```wgsl
+fn shade_picture(sample: PictureSample) -> vec3<f32> {
+    return floor(sample.color * 6.0 + 0.5) / 6.0;
+}
+```
+
+The grade follows the picture shader. Draw an outline each frame you want it to show. The interface
+keeps its own colours.
+
+```rust
+use thrum::prelude::*;
+
+#[derive(Component)]
+struct Pickup;
+
+fn room(scene: &mut Scene) {
+    scene.shader(ShaderAsset::new("poster"));
+    scene.grade(Grade::plain().warmth(0.2));
+    scene.each_frame(highlight);
+}
+
+fn highlight(pickups: Query<Entity, With<Pickup>>, mut outlines: Outlines) {
+    for pickup in &pickups {
+        outlines.draw(pickup, Color::GOLD);
+    }
+}
+```
+
 ## Check an effect in a test
 
 A test screen lists the places where a burst is visible. Step the tick that sends the event, then

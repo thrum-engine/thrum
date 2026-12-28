@@ -158,6 +158,7 @@ fn gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range() {
                 role: 1,
             },
             None,
+            (None, false),
             false,
         );
         let original = legacy_pipeline(&device, &display.plain.layout);
@@ -273,6 +274,7 @@ fn gpu_exposure_zones_band_exposed_luminance_for_every_tone_map_and_gain() {
                 role: 1,
             },
             None,
+            (None, false),
             false,
         );
         for inverse in [1.0_f32 / 16_000.0, 1.0, 2_500.0] {
@@ -367,4 +369,52 @@ fn gpu_exposure_zones_band_exposed_luminance_for_every_tone_map_and_gain() {
         }
         assert!(scope.pop().await.is_none());
     });
+}
+
+#[test]
+fn the_ink_stays_off_a_flat_slope_through_every_jitter_phase() {
+    let Some(crate::test_device::Opened { device, queue, .. }) = crate::test_device::open(
+        "the_ink_stays_off_a_flat_slope_through_every_jitter_phase",
+        None,
+        crate::capabilities::DeviceProfile::Portable,
+        &crate::synthetic::tests::support::NO_FEATURES,
+    ) else {
+        return;
+    };
+    let source = [
+        crate::shaders::wgsl!(@file "synthetic/display/edge.wgsl"),
+        r"
+struct Made { drawn: vec4<f32>, up: vec4<f32>, }
+var<private> made: Made;
+fn made_behind(at: vec2<f32>) -> vec2<f32> { return at * made.drawn.xy; }
+// Reciprocal depth is affine on the plane, with a step at the centre.
+fn made_depth_at(at: vec2<f32>) -> f32 {
+    let point = floor(at + made.drawn.zw);
+    return 0.003 * point.y + select(0.0, 0.8, point.x >= 0.5 * made.drawn.x);
+}
+@group(0) @binding(0) var<storage, read_write> found: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn sample_ink(@builtin(global_invocation_id) id: vec3<u32>) {
+    let jitter = vec2<f32>(vec2(id.x % 8u, (id.x / 8u) % 8u)) / 8.0 - 0.5;
+    let size = vec2(960.0, 540.0);
+    made.drawn = vec4(select(size, size * 0.67, id.x >= 64u), jitter);
+    made.up = vec4(0.0, 0.55, 0.0, 0.0);
+    let at = vec2(120.5, 58.5) / size;
+    found[id.x] = vec4(made_edge(at, 2.0, size), made_edge(at, 5.0, size),
+        made_edge(vec2(0.5), 2.0, size), made_edge(vec2(0.5), 5.0, size));
+}
+",
+    ]
+    .concat();
+    let bytes =
+        crate::synthetic::tests::support::sample_grid(&device, &queue, source, "sample_ink", 2);
+    for (phase, row) in bytes.as_chunks::<16>().0.iter().enumerate() {
+        let edges = row
+            .as_chunks::<4>()
+            .0
+            .first_chunk::<4>()
+            .unwrap()
+            .map(f32::from_le_bytes);
+        assert_eq!(edges, [0.0, 0.0, 1.0, 1.0], "jitter phase {phase}");
+    }
 }

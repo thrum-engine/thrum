@@ -5,16 +5,12 @@
 //! contact is given a stage, the first after those of the earlier contacts that push one of its
 //! bodies, and the contacts of a stage are solved side by side, by as many threads as there are. The
 //! order comes from the world alone, and what it gives is what the plain order gives.
-#![expect(
-    clippy::inline_always,
-    reason = "what works on registers must not be called, or they go through memory"
-)]
 
 use std::ops::{Add, Mul, Range, Sub};
 
 use thrum_core::{
     profile::{Four, Mask, Number as N},
-    sim::{Apart, Crew},
+    sim::Crew,
 };
 use thrum_sim3d::Vector3;
 
@@ -30,7 +26,7 @@ struct Three {
 
 impl Three {
     /// Four vectors and four numbers, from each vector with its number beside it.
-    #[inline(always)]
+    #[inline]
     fn beside(four: [Four; 4]) -> (Self, Four) {
         let [x, y, z, more] = Four::turned(four);
         (Self { x, y, z }, more)
@@ -41,12 +37,12 @@ impl Three {
         Vector3::new(x, y, z)
     }
 
-    #[inline(always)]
+    #[inline]
     fn dot(self, other: Self) -> Four {
         (self.x * other.x + self.y * other.y) + self.z * other.z
     }
 
-    #[inline(always)]
+    #[inline]
     fn cross(self, other: Self) -> Self {
         Self {
             x: self.y * other.z - self.z * other.y,
@@ -55,7 +51,7 @@ impl Three {
         }
     }
 
-    #[inline(always)]
+    #[inline]
     fn unit(self) -> Self {
         let length = self.dot(self).sqrt();
         Self {
@@ -65,7 +61,7 @@ impl Three {
         }
     }
 
-    #[inline(always)]
+    #[inline]
     fn pick(mask: Mask, yes: Self, no: Self) -> Self {
         Self {
             x: mask.pick(yes.x, no.x),
@@ -77,7 +73,7 @@ impl Three {
 
 impl Add for Three {
     type Output = Self;
-    #[inline(always)]
+    #[inline]
     fn add(self, other: Self) -> Self {
         Self {
             x: self.x + other.x,
@@ -89,7 +85,7 @@ impl Add for Three {
 
 impl Sub for Three {
     type Output = Self;
-    #[inline(always)]
+    #[inline]
     fn sub(self, other: Self) -> Self {
         Self {
             x: self.x - other.x,
@@ -101,7 +97,7 @@ impl Sub for Three {
 
 impl Mul<Four> for Three {
     type Output = Self;
-    #[inline(always)]
+    #[inline]
     fn mul(self, by: Four) -> Self {
         Self {
             x: self.x * by,
@@ -116,7 +112,7 @@ impl Mul<Four> for Three {
 const TOGETHER: usize = 6;
 
 /// How fast the bodies on one side of four contacts go, with what lies beside that in a [`Motion`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Going {
     linear: Three,
     inverse_mass: Four,
@@ -129,26 +125,14 @@ struct Going {
 struct Side([u32; 4]);
 
 impl Side {
-    #[inline(always)]
+    #[inline]
     fn each<'a>(&self, motions: &'a [Motion]) -> [&'a Motion; 4] {
         self.0.map(|rank| &motions[rank as usize])
     }
 
-    /// What each body has now, while other batches of the stage are solved.
-    #[inline(always)]
-    fn each_now<T>(&self, motions: &Apart<'_, Motion>, read: impl Fn(&Motion) -> T) -> [T; 4] {
-        self.0.map(|rank| {
-            // SAFETY: a batch changes only the bodies that its contacts push. No other batch of its stage
-            // has a contact that pushes one of them, and what nothing pushes nobody changes.
-            #[expect(unsafe_code, reason = "read a body while other batches change others")]
-            let motion = unsafe { motions.item(rank as usize) };
-            read(motion)
-        })
-    }
-
-    #[inline(always)]
-    fn going(&self, motions: &Apart<'_, Motion>) -> Going {
-        let four = self.each_now(motions, Motion::velocities);
+    #[inline]
+    fn going(&self, motions: &[Motion]) -> Going {
+        let four = self.each(motions).map(Motion::velocities);
         let (linear, inverse_mass) = Three::beside(four.map(|[linear, _]| linear));
         let (angular, beside) = Three::beside(four.map(|[_, angular]| angular));
         Going {
@@ -160,8 +144,8 @@ impl Side {
     }
 
     /// Give the bodies that contacts push their velocities.
-    #[inline(always)]
-    fn write(&self, pushed: [bool; 4], going: &Going, motions: &Apart<'_, Motion>) {
+    #[inline]
+    fn write(&self, pushed: [bool; 4], going: &Going, motions: &mut [Motion]) {
         let Going {
             linear,
             inverse_mass,
@@ -173,10 +157,7 @@ impl Side {
         for lane in 0..4 {
             if pushed[lane] {
                 let rank = self.0[lane] as usize;
-                // SAFETY: this batch pushes the body. Any contact of a body that can be pushed pushes it,
-                // so no other batch of the stage has one with it.
-                #[expect(unsafe_code, reason = "change one body among others")]
-                let motion = unsafe { motions.item_mut(rank) };
+                let motion = &mut motions[rank];
                 motion.set_velocities([linear[lane], angular[lane]]);
             }
         }
@@ -184,9 +165,9 @@ impl Side {
 
     /// How far the bodies have moved, and where points held in their own axes have come to from
     /// their middles.
-    #[inline(always)]
-    fn poses(&self, motions: &Apart<'_, Motion>) -> (Three, Pose) {
-        let four = self.each_now(motions, Motion::pose);
+    #[inline]
+    fn poses(&self, motions: &[Motion]) -> (Three, Pose) {
+        let four = self.each(motions).map(Motion::pose);
         let (moved, _) = Three::beside(four.map(|[moved, _]| moved));
         let [w, x, y, z] = Four::turned(four.map(|[_, turn]| turn));
         let axis = Three { x, y, z };
@@ -202,7 +183,7 @@ struct Pose {
 
 impl Pose {
     /// As [`crate::Turn::rotate`].
-    #[inline(always)]
+    #[inline]
     fn rotate(&self, points: Three) -> Three {
         let twice = self.axis.cross(points) * Four::all(N::from_i32(2));
         points + twice * self.w + self.axis.cross(twice)
@@ -243,6 +224,9 @@ struct Batch {
     /// each, and on the second all or none.
     alike: bool,
     sides: [Side; 2],
+    /// A parallel stage reads the same motions and returns velocities in batch order.
+    /// No worker can observe a partially written stage.
+    solved: [Going; 2],
     /// Which bodies on each side a contact pushes.
     is_pushed: [[bool; 4]; 2],
     pushed: [Mask; 2],
@@ -369,14 +353,14 @@ impl Batch {
     }
 
     /// The speed at which the pairs part along a row.
-    #[inline(always)]
+    #[inline]
     fn speed(axis: Three, row: &WideRow, [a, b]: &[Going; 2]) -> Four {
         axis.dot(b.linear - a.linear) + row.arms[1].dot(b.angular) - row.arms[0].dot(a.angular)
     }
 
     /// Push the pairs apart along a row. `ALIKE` is what the batch says of itself, and `present`
     /// which contacts have this point if it does not.
-    #[inline(always)]
+    #[inline]
     fn push<const ALIKE: bool>(
         &self,
         (axis, row): (Three, &WideRow),
@@ -405,8 +389,8 @@ impl Batch {
         b.angular = Three::pick(mask, angular, b.angular);
     }
 
-    #[inline(always)]
-    fn write(&self, going: &[Going; 2], motions: &Apart<'_, Motion>) {
+    #[inline]
+    fn write(&self, going: &[Going; 2], motions: &mut [Motion]) {
         for ((side, pushed), going) in self.sides.iter().zip(self.is_pushed).zip(going) {
             if pushed.contains(&true) {
                 side.write(pushed, going, motions);
@@ -414,20 +398,20 @@ impl Batch {
         }
     }
 
-    fn warm_start<const ALIKE: bool>(&self, motions: &Apart<'_, Motion>) {
+    fn warm_start<const ALIKE: bool>(&self, motions: &[Motion]) -> [Going; 2] {
         let mut going = self.sides.map(|side| side.going(motions));
         for point in &self.points[..self.count] {
             for ((&axis, row), &push) in self.axes.iter().zip(&point.rows).zip(&point.pushes) {
                 self.push::<ALIKE>((axis, row), push, point.present, &mut going);
             }
         }
-        self.write(&going, motions);
+        going
     }
 
     /// The velocity that closes the gap at each point or parts its overlap, and how softly: what
     /// to add to the speed, and what to scale the change and the push so far with.
-    #[inline(always)]
-    fn aims(&self, motions: &Apart<'_, Motion>, rates: &Rates, bias: bool) -> [[Four; 3]; 4] {
+    #[inline]
+    fn aims(&self, motions: &[Motion], rates: &Rates, bias: bool) -> [[Four; 3]; 4] {
         let one = Four::all(N::ONE);
         let mut aims = [[Four::ZERO, one, Four::ZERO]; 4];
         let [(moved, first), (moved_second, second)] = self.sides.map(|side| side.poses(motions));
@@ -456,11 +440,11 @@ impl Batch {
     /// the next, so a box on several points does not lean toward the first.
     fn solve<const ALIKE: bool>(
         &mut self,
-        motions: &Apart<'_, Motion>,
+        motions: &[Motion],
         rates: &Rates,
         bias: bool,
         reverse: bool,
-    ) {
+    ) -> [Going; 2] {
         let count = self.count;
         let aims = self.aims(motions, rates, bias);
         let mut going = self.sides.map(|side| side.going(motions));
@@ -481,16 +465,16 @@ impl Batch {
         for at in 0..count {
             self.rub::<ALIKE>(slot(at, reverse), &mut going);
         }
-        self.write(&going, motions);
         if !bias {
             for point in &mut self.points[..count] {
                 point.total = point.total + point.pushes[0];
             }
         }
+        going
     }
 
     /// Solve one point of those contacts that have it along the normal.
-    #[inline(always)]
+    #[inline]
     fn press<const ALIKE: bool>(
         &mut self,
         at: usize,
@@ -516,7 +500,7 @@ impl Batch {
     }
 
     /// Solve the friction at one point of the contacts.
-    #[inline(always)]
+    #[inline]
     fn rub<const ALIKE: bool>(&mut self, at: usize, going: &mut [Going; 2]) {
         let point = &self.points[at];
         let limit = self.friction * point.pushes[0];
@@ -558,7 +542,7 @@ impl Batch {
 
 /// Three axes at right angles, the first of them the normal, as [`super::solver::tangents`] gives
 /// the other two.
-#[inline(always)]
+#[inline]
 fn with_tangents(normal: Three) -> [Three; 3] {
     let one = Four::all(N::ONE);
     let clear = Four::all(N::literal(0.9)).above(normal.x.abs());
@@ -693,16 +677,24 @@ impl Wide {
         &mut self,
         crew: &Crew,
         motions: &mut [Motion],
-        run: impl Fn(&mut Batch, &Apart<'_, Motion>) + Sync,
+        run: impl Fn(&mut Batch, &[Motion]) -> [Going; 2] + Sync,
     ) {
-        let motions = Apart::new(motions);
-        let run = |batches: &mut [Batch]| batches.iter_mut().for_each(|batch| run(batch, &motions));
         for stage in &self.stages {
             let batches = &mut self.batches[stage.clone()];
-            if batches.len() < 2 * TOGETHER {
-                run(batches);
+            if batches.len() < 2 * TOGETHER || crew.is_serial() {
+                for batch in batches {
+                    let solved = run(batch, motions);
+                    batch.write(&solved, motions);
+                }
             } else {
-                crew.each_mut(batches, TOGETHER, |_, batches| run(batches));
+                crew.each_mut(batches, TOGETHER, |_, batches| {
+                    for batch in batches {
+                        batch.solved = run(batch, motions);
+                    }
+                });
+                for batch in batches {
+                    batch.write(&batch.solved, motions);
+                }
             }
         }
     }
@@ -710,9 +702,9 @@ impl Wide {
     pub(super) fn warm_start(&mut self, crew: &Crew, motions: &mut [Motion]) {
         self.each_batch(crew, motions, |batch, motions| {
             if batch.alike {
-                batch.warm_start::<true>(motions);
+                batch.warm_start::<true>(motions)
             } else {
-                batch.warm_start::<false>(motions);
+                batch.warm_start::<false>(motions)
             }
         });
     }
@@ -727,9 +719,9 @@ impl Wide {
     ) {
         self.each_batch(crew, motions, |batch, motions| {
             if batch.alike {
-                batch.solve::<true>(motions, rates, bias, reverse);
+                batch.solve::<true>(motions, rates, bias, reverse)
             } else {
-                batch.solve::<false>(motions, rates, bias, reverse);
+                batch.solve::<false>(motions, rates, bias, reverse)
             }
         });
     }

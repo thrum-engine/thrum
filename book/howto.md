@@ -317,6 +317,9 @@ shows its section first.
 | transparent sprite, opacity, alpha, sprite alpha, fade a sprite, tint a sprite, flash a sprite, hit flash, transparency in 2D, transparent picture | `ShownSprite::alpha`, `ShownSprite::tint`, `ShownSprite::flash` | [Add your first sprite](sprites.md#how-alpha-blends) |
 | draw a line, draw a circle, draw a shape, rectangle, circle, vector graphics, draw_line | `Draw2d::line`, `Draw2d::rect`, `Draw2d::circle` | [Add effects](effects.md#draw-rectangles-lines-discs-and-rings) |
 | 2D light, 2D lighting, Light2D, PointLight2D, CanvasModulate | `Light2d`, `Lighting2d` | [Light a 2D scene at night](lights.md) |
+| custom shader in 3D, 3D shader, vertex shader, surface shader, dissolve effect, hologram, force field | `Material::shaded` and `Material::with` | [Shade a surface in 3D](effects.md#shade-a-surface-in-3d) |
+| colour grading, color grading, custom post process, post processing shader, fullscreen shader, toon shading, cel shading, pixelate, scanlines, sepia | `Scene::shader` and `Scene::grade` with `Grade` | [Shade a surface in 3D](effects.md#shade-a-surface-in-3d) |
+| outline, outline shader, selection outline, outline selected object, highlight an object, silhouette | `Outlines::draw`, or `Outlines::tag` for a picture shader | [Shade a surface in 3D](effects.md#shade-a-surface-in-3d) |
 | custom shader, fragment shader, sprite shader, WGSL, 2D shader, shader, shaders | In 2D `Scene::shader`, with numbers from `ShaderInputs` | [Add effects](effects.md#shade-a-scenes-sprites) |
 | rumble, force feedback, controller vibration, haptics, haptic feedback, vibration, vibrate | `Rumble` shakes a game pad | [Read the player's controls](input.md#support-game-pads) |
 | touch control, touch screen, virtual joystick, mobile control, touch, touch input, virtual button, tap, multitouch, mobile input | `#[bind(Touch::stick())]` | [Read the player's controls](input.md#add-touch-controls) |

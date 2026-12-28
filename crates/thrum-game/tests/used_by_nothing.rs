@@ -97,10 +97,14 @@ fn a_setting_of_the_other_kind_of_scene_is_refused_with_its_counterpart() {
         scene.camera(deep());
         scene.lighting(Lighting2d::ambient(Color::NIGHT));
     });
-    refused("T0221", &["scene.shader(..)"], |scene| {
-        scene.camera(deep());
-        scene.shader(ShaderAsset::new("tint"));
-    });
+    // A picture shader is legal on a 3D scene. The catalog checks its signature.
+    Game::new("Room")
+        .scene(|scene: &mut Scene| {
+            scene.camera(deep());
+            scene.shader(ShaderAsset::new("tint"));
+        })
+        .test()
+        .expect("3D scenes accept picture shaders");
     let game = Game::new("Room").scene(|scene: &mut Scene| scene.camera(flat()));
     let error = game.look(Look::plain()).test().err().expect("refused");
     assert!(

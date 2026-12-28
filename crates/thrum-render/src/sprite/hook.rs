@@ -1,11 +1,11 @@
 //! Optional fragment hook on the world sprite pass. Paint lists and scenes
 //! that do not opt in continue to compile the original shader verbatim.
-use super::{
-    SpriteScene,
-    pass::SpritePass,
-    values::{self, Declared, ShaderInputField},
+use super::{SpriteScene, pass::SpritePass, values};
+use crate::{
+    capabilities::DeviceCapabilities,
+    hook::{Declared, Function, HookError, Placed, ShaderInputField, scan},
+    shaders::Shader,
 };
-use crate::{capabilities::DeviceCapabilities, shaders::Shader};
 use std::{
     future::Future,
     pin::Pin,
@@ -45,36 +45,13 @@ const LIT_ENTRY: &str = r"
 }
 ";
 
-/// A validation diagnostic located in the original WGSL asset.
-#[derive(Clone, Debug)]
-pub struct SpriteShaderError {
-    /// Path supplied when the hook was checked.
-    pub file: String,
-    /// One-based line number.
-    pub line: usize,
-    /// One-based column number.
-    pub column: usize,
-    /// Why the module was refused.
-    pub message: String,
-}
-impl std::fmt::Display for SpriteShaderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {}",
-            self.file, self.line, self.column, self.message
-        )
-    }
-}
-impl std::error::Error for SpriteShaderError {}
-
 /// A game-authored WGSL function taking a SpriteSample and returning a
 /// premultiplied, linear fragment color. The interface pass is unaffected.
 #[derive(Clone, Debug)]
 pub struct SpriteShader {
     source: Arc<str>,
     file: Arc<str>,
-    hook_len: usize,
+    hook: Arc<str>,
     declared: Arc<Declared>,
 }
 
@@ -85,31 +62,38 @@ impl SpriteShader {
     ///
     /// # Errors
     /// A declaration, signature or syntax error has a location in the asset.
-    pub fn new(name: &str, hook: &str) -> Result<Self, SpriteShaderError> {
+    pub fn new(name: &str, hook: &str) -> Result<Self, HookError> {
+        let placed = placed(name, hook);
+        let expected = || placed.at_function(format!("expected {}", Function::Sprite.signature()));
         if hook.trim().is_empty() {
-            return Err(SpriteShaderError {
-                file: name.into(),
-                line: 1,
-                column: 1,
-                message: "expected fn shade_sprite(sample: SpriteSample) -> vec4<f32>".into(),
-            });
+            return Err(expected());
         }
         // The engine's values are read from the file's own text, the same on every target,
         // so a browser binds the layout the native check proved.
-        let declared = values::scan(name, hook)?;
+        let declared = scan(name, hook, Function::Sprite)?;
         let declarations = values::declarations(&declared);
         let module = Self::compose_with(hook, &declarations);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            validate(name, hook, &format!("{SAMPLE}{hook}\n{declarations}"), true)?;
-            validate(name, hook, &module, false)?;
-            validate(name, hook, &Self::lit(&module), false)?;
-            check_layout(name, &module, declared.inputs.as_deref())?;
+            use crate::hook::{check, check_layout, floats, own_function};
+            let alone = format!("{SAMPLE}{hook}\n{declarations}");
+            let function = Function::Sprite;
+            own_function(
+                &placed,
+                &alone,
+                (function.name(), "SpriteSample"),
+                floats(wgpu::naga::VectorSize::Quad),
+                function.signature(),
+            )?;
+            check(&placed, &alone)?;
+            let whole = check(&placed, &module)?;
+            check(&placed, &Self::lit(&module))?;
+            check_layout(&placed, &whole, declared.inputs.as_deref())?;
         }
         Ok(Self {
             source: module.into(),
             file: name.into(),
-            hook_len: hook.len(),
+            hook: hook.into(),
             declared: Arc::new(declared),
         })
     }
@@ -129,23 +113,11 @@ impl SpriteShader {
 
     // The driver sees the complete WGSL module. Query it only after a
     // rejected edit, and attribute only spans in the game-authored region.
-    async fn diagnostic(&self, module: &wgpu::ShaderModule) -> Option<SpriteShaderError> {
+    async fn diagnostic(&self, module: &wgpu::ShaderModule) -> Option<HookError> {
         let info = module.get_compilation_info().await;
-        info.messages.into_iter().find_map(|message| {
-            let at = message.location?;
-            if message.message_type != wgpu::CompilationMessageType::Error
-                || at.line_number <= 1
-                || at.offset as usize > SAMPLE.len() + self.hook_len
-            {
-                return None;
-            }
-            Some(SpriteShaderError {
-                file: self.file.to_string(),
-                line: (at.line_number - 1) as usize,
-                column: at.line_position as usize,
-                message: message.message,
-            })
-        })
+        let placed = placed(&self.file, &self.hook);
+        let mut messages = info.messages.into_iter();
+        messages.find_map(|message| placed.compiler_error(message))
     }
 
     pub(crate) fn source(&self) -> &str {
@@ -177,128 +149,12 @@ impl SpriteShader {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn validate(name: &str, hook: &str, code: &str, isolated: bool) -> Result<(), SpriteShaderError> {
-    use wgpu::naga::{
-        self,
-        valid::{Capabilities, ValidationFlags, Validator},
-    };
-    let diagnostic = |at: Option<naga::SourceLocation>, description: &str| {
-        let (line, column) = at
-            .filter(|p| p.line_number > 1 && (p.offset as usize) <= SAMPLE.len() + hook.len())
-            .map_or_else(
-                || {
-                    let before = hook.split_once("shade_sprite").map_or("", |pair| pair.0);
-                    (
-                        1 + before.matches('\n').count(),
-                        1 + before.rsplit('\n').next().unwrap_or("").chars().count(),
-                    )
-                },
-                |p| ((p.line_number - 1) as usize, p.line_position as usize),
-            );
-        SpriteShaderError {
-            file: name.into(),
-            line,
-            column,
-            message: description.into(),
-        }
-    };
-    let module = naga::front::wgsl::parse_str(code)
-        .map_err(|why| diagnostic(why.location(code), why.message()))?;
-    if isolated {
-        // The only globals are the engine's: the clocks and the file's `Inputs`.
-        let foreign = module.global_variables.iter().any(|(_, global)| {
-            !matches!(
-                (global.name.as_deref(), &global.binding),
-                (Some("thrum"), Some(at)) if at.binding == values::CLOCKS_BINDING
-            ) && !matches!(
-                (global.name.as_deref(), &global.binding),
-                (Some("inputs"), Some(at)) if at.binding == values::INPUTS_BINDING
-            )
-        });
-        if !module.entry_points.is_empty() || foreign || !module.overrides.is_empty() {
-            return Err(diagnostic(
-                None,
-                "a sprite hook cannot define entry points, globals or overrides",
-            ));
-        }
-        let signature = "expected fn shade_sprite(sample: SpriteSample) -> vec4<f32>";
-        let (id, func) = module
-            .functions
-            .iter()
-            .find(|(_, func)| func.name.as_deref() == Some("shade_sprite"))
-            .ok_or_else(|| diagnostic(None, signature))?;
-        let valid = matches!(func.arguments.as_slice(),[arg] if module.types[arg.ty].name.as_deref()==Some("SpriteSample"))
-            && func.result.as_ref().is_some_and(|r| {
-                matches!(
-                    module.types[r.ty].inner,
-                    naga::TypeInner::Vector {
-                        size: naga::VectorSize::Quad,
-                        scalar: naga::Scalar::F32
-                    }
-                )
-            });
-        if !valid {
-            return Err(diagnostic(
-                Some(module.functions.get_span(id).location(code)),
-                signature,
-            ));
-        }
-    }
-    Validator::new(ValidationFlags::all(), Capabilities::empty())
-        .validate(&module)
-        .map_err(|why| {
-            let mut message = why.to_string();
-            let mut error = std::error::Error::source(&why);
-            while let Some(cause) = error {
-                message.push_str(": ");
-                message.push_str(&cause.to_string());
-                error = cause.source();
-            }
-            diagnostic(why.location(code), &message)
-        })?;
-    Ok(())
-}
-
-/// The native check of the scan's layout: naga's offsets for the composed `Inputs` must be
-/// the ones the pass packs, on every target.
-#[cfg(not(target_arch = "wasm32"))]
-fn check_layout(
-    name: &str,
-    module: &str,
-    fields: Option<&[ShaderInputField]>,
-) -> Result<(), SpriteShaderError> {
-    use wgpu::naga;
-    let Some(fields) = fields else {
-        return Ok(());
-    };
-    let parsed = naga::front::wgsl::parse_str(module).map_err(|why| SpriteShaderError {
-        file: name.into(),
-        line: 1,
-        column: 1,
-        message: why.message().into(),
-    })?;
-    let members = parsed.types.iter().find_map(|(_, ty)| match &ty.inner {
-        naga::TypeInner::Struct { members, .. } if ty.name.as_deref() == Some("Inputs") => {
-            Some(members)
-        }
-        _ => None,
-    });
-    let laid_out = members.is_some_and(|members| {
-        members.len() == fields.len()
-            && members.iter().zip(fields).all(|(member, field)| {
-                member.name.as_deref() == Some(field.name.as_str()) && member.offset == field.offset
-            })
-    });
-    if laid_out {
-        Ok(())
-    } else {
-        Err(SpriteShaderError {
-            file: name.into(),
-            line: 1,
-            column: 1,
-            message: "the engine could not lay out this file's Inputs".into(),
-        })
+fn placed<'a>(name: &'a str, hook: &'a str) -> Placed<'a> {
+    Placed {
+        name,
+        hook,
+        function: Function::Sprite,
+        prefix: SAMPLE.len(),
     }
 }
 

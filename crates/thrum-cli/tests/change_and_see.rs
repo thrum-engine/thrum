@@ -239,7 +239,7 @@ fn arbitrary_root_expansion_is_checked_for_a_second_rules_module() {
 }
 
 #[test]
-fn shader_assets_use_the_sprite_sample_prelude_for_every_file_and_diagnose_source_locations() {
+fn shader_assets_diagnose_the_makers_expression_and_its_source_location() {
     let game = Scratch::new(env!("CARGO_PKG_VERSION"), env!("THRUM_TOOL_REVISION"));
     let assets = game.0.join("assets");
     let file = assets.join("effects/tint.wgsl");
@@ -261,7 +261,7 @@ fn shader_assets_use_the_sprite_sample_prelude_for_every_file_and_diagnose_sourc
         ),
         (
             "fn shade_sprite(s: SpriteSample) -> vec4f {\n return s.uv;\n}",
-            "bad.wgsl:1:1:",
+            "bad.wgsl:2:9:",
         ),
         (
             "fn shade_sprite(s: SpriteSample) -> vec2f { return s.uv; }",

@@ -42,6 +42,13 @@ impl Crew {
         Self(Hands::Shuffled(seed, Cell::new(0)))
     }
 
+    /// Whether shares run in order on the caller. A shuffled crew still
+    /// exercises the parallel path even on a single-threaded target.
+    #[must_use]
+    pub fn is_serial(&self) -> bool {
+        matches!(self.0, Hands::Alone)
+    }
+
     /// How many there may be.
     #[must_use]
     pub fn hands(&self) -> usize {
@@ -92,25 +99,20 @@ impl Crew {
     }
 }
 
-/// Items that the shares of some work change at once, each share its own.
-///
-/// It is for work where which items a share changes is known only from the world. Where a share has
-/// a run of them, [`Crew::each_mut`] needs no promise.
-pub struct Apart<'a, T> {
+/// Disjoint ranges borrowed for the duration of one call to the crew.
+struct Apart<'a, T> {
     first: NonNull<T>,
     count: usize,
     lent: PhantomData<&'a mut [T]>,
 }
 
-// SAFETY: whoever reaches an item through this promises that no other thread changes it meanwhile, so
-// it is as if the item were sent to that thread, or lent to several who read it, for which `item` asks
-// that it can be.
+// SAFETY: only Crew::each_mut lends a part, exactly once per non-overlapping range.
 #[expect(unsafe_code, reason = "let several threads have items of one slice")]
 unsafe impl<T: Send> Sync for Apart<'_, T> {}
 
 impl<'a, T> Apart<'a, T> {
     /// Lend out these.
-    pub fn new(items: &'a mut [T]) -> Self {
+    fn new(items: &'a mut [T]) -> Self {
         Self {
             first: NonNull::from(&mut *items).cast(),
             count: items.len(),
@@ -120,43 +122,6 @@ impl<'a, T> Apart<'a, T> {
 
     fn at(&self, item: usize) -> *mut T {
         self.first.as_ptr().wrapping_add(item)
-    }
-
-    /// Read one.
-    ///
-    /// # Safety
-    /// Nobody changes it while the answer is held.
-    ///
-    /// # Panics
-    /// There is no such item.
-    #[inline]
-    #[expect(unsafe_code, reason = "its caller knows what others change")]
-    pub unsafe fn item(&self, item: usize) -> &T
-    where
-        T: Sync,
-    {
-        assert!(item < self.count, "an item of those lent");
-        // SAFETY: it is one of the lent items, and the caller promises the rest.
-        unsafe { &*self.at(item) }
-    }
-
-    /// Change one.
-    ///
-    /// # Safety
-    /// Nobody else reads or changes it while the answer is held.
-    ///
-    /// # Panics
-    /// There is no such item.
-    #[inline]
-    #[expect(unsafe_code, reason = "its caller knows what others change")]
-    #[expect(
-        clippy::mut_from_ref,
-        reason = "the caller promises it is the only one"
-    )]
-    pub unsafe fn item_mut(&self, item: usize) -> &mut T {
-        assert!(item < self.count, "an item of those lent");
-        // SAFETY: it is one of the lent items, and the caller promises the rest.
-        unsafe { &mut *self.at(item) }
     }
 
     /// Change so many from one on.

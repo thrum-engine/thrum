@@ -13,7 +13,7 @@ extern "C" {
     #[wasm_bindgen(js_name = installPipelines)]
     fn install_for(labels: Array);
     #[wasm_bindgen(js_name = beginPicture)]
-    pub(super) fn begin_picture();
+    pub(super) fn begin_picture(every_pipeline_first: bool);
     /// The remaining surface and UI work cannot be thrown away.
     #[wasm_bindgen(js_name = sealPicture)]
     pub(super) fn seal_picture();

@@ -505,16 +505,58 @@ impl Assets {
         !(self.sheets.is_empty() && self.models.is_empty())
     }
 
+    /// Keep the shaders that a scene names, and every surface shader of a 3D game, which its materials name.
+    #[cfg(all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(super) fn keep_shaders(&mut self, game: &TestGame) {
+        use thrum_render::hook::Function;
+        let deep = game.is_3d();
+        self.shaders.retain(|name, text| {
+            let mut scenes = game.views.iter().filter_map(|view| view.shader);
+            deep && Function::of(text) == Some(Function::Surface)
+                || scenes.any(|asset| asset.0 == name)
+        });
+    }
+
     pub(super) fn verify_shaders(&self, game: &TestGame) -> Result {
         for view in &game.views {
-            if let Some(shader) = view.shader
-                && !self.shaders.contains_key(shader.0)
-            {
+            let Some(shader) = view.shader else { continue };
+            let file = || format!("assets/{}.wgsl", shader.0);
+            let Some(text) = self.shaders.get(shader.0) else {
                 return Err(Error::refused(
                     "T0617",
-                    format!("assets/{}.wgsl", shader.0),
+                    file(),
                     "the scene's shader is missing from the asset catalog",
                     "Restore the WGSL asset or change Scene::shader and run thrum run.",
+                ));
+            };
+            let (function, kind) = if game.is_3d() {
+                ("shade_picture", "3D")
+            } else {
+                ("shade_sprite", "2D")
+            };
+            #[cfg(all(
+                feature = "play",
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            let found = thrum_render::hook::Function::of(text)
+                .map(thrum_render::hook::Function::name)
+                == Some(function);
+            #[cfg(not(all(
+                feature = "play",
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            )))]
+            let found = text.contains(function);
+            if !found {
+                return Err(Error::refused(
+                    "T0221",
+                    file(),
+                    format!(
+                        "scene.shader(..) of a {kind} scene names a file with no fn {function}"
+                    ),
+                    "Name a file that has it. The things in a 3D scene wear a shade_surface file with Material::shaded(..).",
                 ));
             }
         }
@@ -788,6 +830,22 @@ fn available(_: Option<&PathBuf>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Assets, Frame, Tile};
+
+    #[cfg(feature = "play")]
+    #[test]
+    fn a_picture_shader_name_in_a_comment_does_not_change_a_surface_file() {
+        let game = crate::Game::new("View")
+            .scene(|scene: &mut crate::Scene| {
+                scene.camera(crate::Camera3d::looking_at([0.0, 5.0, 5.0], [0.0; 3]));
+                scene.shader(crate::ShaderAsset::new("coat"));
+            })
+            .test()
+            .unwrap();
+        let mut assets = Assets::default();
+        assets.shaders.insert("coat".to_owned(), "// fn shade_picture\nfn shade_surface(s: SurfaceSample) -> Surface { return s.surface; }".to_owned());
+        let error = assets.verify_shaders(&game).unwrap_err();
+        assert!(error.to_string().contains("T0221"), "{error}");
+    }
     #[test]
     fn compatible_code_reuses_only_matching_prepared_sprite_inputs() {
         let make = || Assets {

@@ -5,7 +5,7 @@ use thrum_render::{
 };
 
 use super::super::assets::{Assets, Frame};
-use super::hosted::{loading::Loading, props::Props, scene_state::SceneState};
+use super::hosted::{loading::Loading, props::Props, scene_state::SceneState, shades::Shades};
 use crate::TestGame;
 
 pub(super) struct AssetReader {
@@ -18,7 +18,10 @@ pub(super) struct AssetReader {
     /// What lends the sheets, in a game with a cooked store.
     #[cfg(feature = "ui")]
     pub(super) lease: Option<std::sync::Arc<dyn thrum_render::sprite::SpriteSheetSource>>,
+    /// The sprite shaders of a 2D game, in the order that its scene counts them.
     pub(super) shader_names: Vec<String>,
+    /// What a 3D game does to its own pictures.
+    pub(super) shades: Shades,
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) pending_shader: Option<Box<super::hosted::shaders::Promotion>>,
 }
@@ -69,17 +72,18 @@ impl AssetReader {
             );
             SceneState::new(loading)
         });
-        let shader_names = catalog.shaders.keys().cloned().collect::<Vec<_>>();
-        if !shader_names.is_empty() {
-            let shaders = catalog
-                .shaders
-                .iter()
-                .map(|(name, text)| {
-                    thrum_render::sprite::SpriteShader::new(&format!("assets/{name}.wgsl"), text)
-                        .map_err(|error| thrum_app::GameError::Rejected(error.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            scene.set_shaders(shaders);
+        let refused =
+            |why: thrum_render::hook::HookError| thrum_app::GameError::Rejected(why.to_string());
+        let mut shader_names = Vec::new();
+        let mut shades = Shades::default();
+        if game.is_3d() {
+            shades = Shades::new(&catalog.shaders, game).map_err(refused)?;
+        } else if !catalog.shaders.is_empty() {
+            shader_names = catalog.shaders.keys().cloned().collect();
+            let shaders = catalog.shaders.iter().map(|(name, text)| {
+                thrum_render::sprite::SpriteShader::new(&format!("assets/{name}.wgsl"), text)
+            });
+            scene.set_shaders(shaders.collect::<Result<Vec<_>, _>>().map_err(refused)?);
         }
         #[cfg(feature = "ui")]
         #[cfg_attr(
@@ -103,6 +107,7 @@ impl AssetReader {
                 #[cfg(feature = "ui")]
                 lease,
                 shader_names,
+                shades,
                 #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
                 pending_shader: None,
             },

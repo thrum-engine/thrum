@@ -13,7 +13,8 @@ fn live_vertex(row: u32, position: vec3<f32>, before: vec3<f32>, normal: vec3<f3
     let still = mat4x4<f32>(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
         0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
     var output = cooked_vertex_at(view, world, folded, uv, still, moved);
-    output.material = options.x;
+    // Above it is the row of a surface shader's values.
+    output.material = options.x & 0xffffu;
     if moved != 0u {
         let old = live_point(live_matrix(row + 3u), before);
         output.clip_delta = view.previous_view_proj * vec4(old, 1.0) - output.current_clip;
