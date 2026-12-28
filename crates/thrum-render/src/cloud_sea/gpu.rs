@@ -1,7 +1,7 @@
 //! The contribution that draws a sea of cloud over the finished scene, under all that hangs over it.
 use std::sync::PoisonError;
 
-use thrum_render::{
+use crate::{
     binding,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
@@ -84,10 +84,7 @@ impl Drawer {
         let light = surface.late_light_source().ok_or(FrameError::InvalidState(
             "a sea of cloud needs a scene with a sky",
         ))?;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(PASS),
-            source: wgpu::ShaderSource::Wgsl(source(&light).into()),
-        });
+        let module = crate::shaders::compile_effect(device, PASS, &source(&light));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),
             bind_group_layouts: &[
@@ -250,9 +247,9 @@ impl SceneContribution for Drawer {
     fn prepare_candidate(
         &self,
         surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, FrameError> {
+    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
         let gpu = Self::prepare(surface)?;
-        Ok(thrum_render::contribution::ContributionCandidate::new(
+        Ok(crate::contribution::ContributionCandidate::new(
             self.passes(),
             self.effect_graph(),
             move |drawer: &mut Self| drawer.gpu = Some(gpu),

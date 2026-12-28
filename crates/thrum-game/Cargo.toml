@@ -29,7 +29,7 @@ multiplayer = ["dep:thrum-network", "dep:thrum-transport", "dep:sha2", "dep:getr
 creation-counters = ["play", "thrum-render/creation-counters"]
 dev = ["dep:thrum-link", "dep:thrum-playtest", "dep:web-time", "thrum-transport?/conditioner", "thrum-app?/dev-link"]
 # Choose these independently at export. Both kinds of rules work headlessly.
-weather = ["play", "dep:thrum-cloud-model", "dep:thrum-clouds"]
+weather = ["play", "thrum-render/weather", "dep:thrum-cloud-model", "dep:thrum-clouds"]
 water = ["play", "dep:thrum-sea-model", "dep:thrum-water", "dep:thrum-water-model"]
 ui = ["play", "dep:thrum-ui", "thrum-app/interface", "packed"]
 # Unpack what is stored small: the built-in font, and a play that somebody sent.

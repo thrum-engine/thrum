@@ -2,23 +2,16 @@
 //! rain streaks, splashes, eave drips, snow, wind-blown spindrift, saltating sand/dust,
 //! tumbling leaves, volumetric ground fog with sun shafts, and branching lightning bolts.
 
-use std::{
-    cell::Cell,
-    sync::{Arc, Mutex, PoisonError},
-};
-
-use bytemuck::{Pod, Zeroable};
+use std::cell::Cell;
+use thrum_render::rain::{BOLT_MIN_INTENSITY, Falling, LAMPS, Lamp, Publication};
 use thrum_render::{
     contribution::ScenePlace,
-    extract::SourceTick,
     runtime::FrameError,
     synthetic::{Rain, SyntheticView},
 };
 
-use super::super::lands;
-use crate::{TestGame, Weather, WeatherDetail, frame::light3d::LightLook3d, vec3};
+use crate::{Weather, WeatherDetail, frame::light3d::LightLook3d, vec3};
 
-mod gpu;
 #[cfg(test)]
 mod tests;
 
@@ -34,7 +27,6 @@ const SNOW_CARRIED: f64 = 0.82;
 const BOXES: [f64; 3] = [10.0, 26.0, 72.0];
 /// The sides of the boxes of snowflakes that move with the eye, in metres.
 const SNOW_BOXES: [f64; 3] = [11.0, 28.0, 76.0];
-const LAMPS: usize = 8;
 /// The precipitation that draws every drop/flake there is, in millimetres an hour.
 const HARDEST: f32 = 40.0;
 const HARDEST_SNOW: f32 = 36.0;
@@ -45,55 +37,13 @@ const RAIN_MAX_LEAN: f32 = 0.55;
 const SNOW_MAX_LEAN: f32 = 0.28;
 /// Maximum horizontal shelter-projection lean for dust storms (elevation >= 76 deg).
 const DUST_MAX_LEAN: f32 = 0.25;
-/// Minimum lightning intensity that activates both the surface flash and airborne bolt pass.
-pub(super) const BOLT_MIN_INTENSITY: f32 = 0.01;
 /// Seconds after which animated weather clocks wrap.
 const CLOCK: f64 = 512.0;
-
-/// A lamp as `rain/particles.wgsl` reads it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[repr(C)]
-struct Lamp {
-    at_reach: [f32; 4],
-    light_outer: [f32; 4],
-    toward_inner: [f32; 4],
-}
-
-/// One picture's airborne weather uniform. `rain/particles.wgsl` declares the exact same layout.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[repr(C)]
-struct Falling {
-    /// Rain velocity xyz (m/s) and rain intensity 0..1 (w).
-    goes: [f32; 4],
-    /// Snow velocity xyz (m/s) and snowfall intensity 0..1 (w).
-    snow_goes: [f32; 4],
-    /// Rain wrapping boxes `[offset_x, offset_y, offset_z, side]`.
-    boxes: [[f32; 4]; 3],
-    /// Snow wrapping boxes `[offset_x, offset_y, offset_z, side]`.
-    snow_boxes: [[f32; 4]; 3],
-    /// Rain laps 0..2 and active lamp count (w).
-    laps: [u32; 4],
-    /// Snow laps 0..2 and weather detail tier 0..3 (w).
-    snow_laps: [u32; 4],
-    /// Wind travel xz, clock seconds, and inverse render height.
-    air: [f32; 4],
-    /// Ground fog density (x), dust intensity (y), snow cover (z), wind/leaf drive (w).
-    medium: [f32; 4],
-    /// Mean wind xz (xy), fog base altitude y (z), fog scale height m (w).
-    wind_meta: [f32; 4],
-    /// Lightning strike world position xyz and flash intensity (w).
-    bolt: [f32; 4],
-    /// Lightning seed (x), is_ground 0/1 (y), fog march steps (z), quality particle percent (w).
-    bolt_meta: [u32; 4],
-    lamps: [Lamp; LAMPS],
-}
-
-type Shared = Arc<Mutex<Option<Falling>>>;
 
 /// Brings each picture's weather to the scene surface state and to the airborne FX drawer.
 pub(super) struct Rains {
     place: ScenePlace,
-    shared: Shared,
+    shared: Publication,
     /// Whether the airborne weather drawer was attached.
     drawn: Cell<bool>,
     /// Which way the last precipitation came from, so sheltered dry/bare lines stay steady.
@@ -101,17 +51,15 @@ pub(super) struct Rains {
 }
 
 /// Make a place for airborne weather, and attach what draws it if the scene's weather uses it.
-pub(super) fn prepare(game: &TestGame) -> (Rains, ScenePlace) {
+pub(super) fn prepare(weather: Option<&Weather>, has_land: bool) -> (Rains, ScenePlace) {
     let rains = Rains {
         place: ScenePlace::default(),
-        shared: Shared::default(),
+        shared: Publication::default(),
         drawn: Cell::new(false),
         came: Cell::new([0.0, 1.0, 0.0]),
     };
-    let weather = game.authority.state.resources.get::<Weather>();
     rains.follow(weather);
     if let Some(weather) = weather {
-        let has_land = game.authority.state.level3d.land().is_some();
         let wind = weather.wind_now();
         let wind_speed = wind.x.float().hypot(wind.z.float());
         if has_land && wind_speed > 6.0 {
@@ -192,12 +140,21 @@ struct WeatherSnapshot {
     bolt_ground: u32,
 }
 
+/// A camera needs this much of the scene to draw the weather.
+#[derive(Clone, Copy)]
+pub(super) struct Input<'a> {
+    pub weather: Option<&'a Weather>,
+    pub has_land: bool,
+    pub detail: WeatherDetail,
+    pub air: thrum_land_gpu::Air,
+    pub lights: &'a [LightLook3d],
+}
+
 impl Rains {
     fn attach(&self) {
         if !self.drawn.get() {
             self.drawn.set(true);
-            let drawer = gpu::Drawer::new(Arc::clone(&self.shared));
-            self.place.put(Some(Box::new(drawer)));
+            self.place.put(Some(self.shared.drawer()));
         }
     }
 
@@ -210,15 +167,19 @@ impl Rains {
     /// Apply the tick's weather to the scene view (surfaces/water) and the airborne FX pass.
     pub(super) fn over(
         &self,
-        game: &TestGame,
-        (source, alpha): (SourceTick, f32),
+        input: Input<'_>,
         view: &SyntheticView,
     ) -> Result<SyntheticView, FrameError> {
-        let weather = game.authority.state.resources.get::<Weather>();
+        let Input {
+            weather,
+            has_land,
+            detail,
+            air,
+            lights,
+        } = input;
         self.follow(weather);
         let eye = view.camera_position();
         let snap = snapshot(weather, eye);
-        let air = lands::air(game, source, alpha);
         let falling = share(snap.rain);
         let snow_falling = snow_share(snap.snow);
         let wind_speed = air.wind[0].hypot(air.wind[1]);
@@ -236,9 +197,7 @@ impl Rains {
             self.came.set(shelter_lean(air.wind, 0.02, DUST_MAX_LEAN));
         }
 
-        let detail = game.look.weather;
         // Blowing leaves belong to landscapes with terrain/foliage, not bare flat rooms or void skies.
-        let has_land = game.authority.state.level3d.land().is_some();
         let leaf_drive = if has_land {
             let dry_wind = ((wind_speed - 6.0) / 14.0).clamp(0.0, 1.0);
             // Heavy rain weighs wet leaves down; only gales above 10 m/s lift a gentle scatter.
@@ -264,7 +223,6 @@ impl Rains {
             self.attach();
         }
 
-        let looks = game.screen.looks.borrow();
         let falls = any_airborne.then(|| {
             falling_at(
                 eye,
@@ -274,10 +232,10 @@ impl Rains {
                 leaf_drive,
                 detail,
                 &air,
-                &looks.lamps.lights,
+                lights,
             )
         });
-        *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = falls;
+        self.shared.publish(falls.as_ref());
 
         let shelter_active = any_airborne
             || snap.snow_cover > 0.01

@@ -155,6 +155,11 @@ struct Art {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     drawn: Option<HostDrawn3d>,
+    #[cfg(all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    bank: Option<fn() -> thrum_render::cloud_sea::Bank>,
 }
 
 struct Description {
@@ -997,6 +1002,14 @@ impl Game {
                 .iter()
                 .find_map(|callbacks| ScreenState::draws3d(callbacks))
                 .map(|declaration| declaration.host),
+            #[cfg(all(
+                feature = "play",
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            bank: (!cfg!(thrum_flat)
+                && views.iter().any(|view| view.camera3d.is_some())
+                && views.iter().any(|view| view.sky.cloud_height().is_some()))
+            .then_some(thrum_render::cloud_sea::Bank::default),
         };
         let mut game = TestGame {
             art,

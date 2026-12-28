@@ -18,6 +18,7 @@ mod apple_tile;
 pub mod atmosphere;
 pub mod binding;
 pub mod capabilities;
+pub mod cloud_sea;
 pub mod contribution;
 pub mod drawn3d;
 pub mod error;
@@ -49,6 +50,8 @@ pub mod memory;
 mod pass_key;
 pub mod pick;
 pub mod present;
+#[cfg(feature = "weather")]
+pub mod rain;
 mod records;
 #[doc(hidden)]
 pub mod registry_audit;

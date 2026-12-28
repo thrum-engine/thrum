@@ -147,7 +147,7 @@ pub(super) fn prepare(
     let (lakes, water) = water::prepare(game, scene)?;
     let (woods, wood) = wood::prepare(game);
     #[cfg(feature = "weather")]
-    let (rains, rain) = rain::prepare(game);
+    let (rains, rain) = prepare_rain(game);
     Ok((
         Outdoors {
             woods,
@@ -168,6 +168,33 @@ pub(super) fn prepare(
             rain,
         },
     ))
+}
+
+#[cfg(feature = "weather")]
+fn prepare_rain(game: &TestGame) -> (rain::Rains, ScenePlace) {
+    rain::prepare(
+        game.weather(),
+        game.authority.state.level3d.land().is_some(),
+    )
+}
+
+#[cfg(feature = "weather")]
+fn show_rain(
+    rains: &rain::Rains,
+    game: &TestGame,
+    (source, alpha): (SourceTick, f32),
+    view: &thrum_render::synthetic::SyntheticView,
+) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
+    let air = super::lands::air(game, source, alpha);
+    let looks = game.screen.looks.borrow();
+    let input = rain::Input {
+        weather: game.weather(),
+        has_land: game.authority.state.level3d.land().is_some(),
+        air,
+        detail: game.look.weather,
+        lights: &looks.lamps.lights,
+    };
+    rains.over(input, view)
 }
 
 impl Outdoors {
@@ -196,7 +223,7 @@ impl Outdoors {
         moment: (SourceTick, f32),
         view: &thrum_render::synthetic::SyntheticView,
     ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
-        self.rains.over(game, moment, view)
+        show_rain(&self.rains, game, moment, view)
     }
 
     #[cfg(all(feature = "dev", target_os = "macos"))]

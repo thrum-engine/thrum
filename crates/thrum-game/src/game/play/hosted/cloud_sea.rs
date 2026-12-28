@@ -1,103 +1,56 @@
-//! The sea of cloud that a 3D scene hangs over, as [`Sky::over_clouds`](crate::Sky::over_clouds) asks.
-//!
-//! [`gpu`] draws it over the finished scene, before what `Draw3d` drew. A game none of whose scenes
-//! starts over clouds holds no part of it.
-use std::sync::{Arc, Mutex, PoisonError};
+//! The bank below a scene whose sky starts over clouds.
+use std::cell::Cell;
 
-use bytemuck::{Pod, Zeroable};
-use thrum_render::contribution::SceneContribution;
+use crate::Sky;
+use thrum_render::{cloud_sea::Bank, contribution::SceneContribution};
 
-use crate::{Below, Sky, TestGame};
-
-mod billows;
-mod gpu;
 #[cfg(test)]
 mod tests;
 
-/// How far below its highest billows the deepest hollow of the cloud is, in metres.
-const DEEP: f32 = 40.0;
-/// The wind that takes it along, in metres a second.
-const WIND: [f32; 2] = [1.1, 0.4];
-
-/// One picture's cloud. `cloud_sea/sea.wgsl` declares the same.
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-struct Sea {
-    top: f32,
-    deep: f32,
-    drift: [f32; 2],
-}
-
-/// What a picture shows of it, shared with the part that draws.
-type Shared = Arc<Mutex<Option<Sea>>>;
-
-/// Brings each picture's cloud to the part that draws it.
+/// A scene can clear and restore the bank without recreating the pass.
 pub(super) struct CloudSea {
-    shared: Shared,
-    /// Whether the part that draws was made.
-    drawn: bool,
-    told: std::cell::Cell<bool>,
-    notice: std::cell::Cell<bool>,
-}
-
-/// Whether a scene of the game starts over a sea of cloud.
-fn used(game: &TestGame) -> bool {
-    let mut skies = game.views.iter().map(|view| view.sky.below);
-    game.is_3d() && skies.any(|below| matches!(below, Below::Clouds(_)))
+    bank: Option<Bank>,
+    told: Cell<bool>,
+    notice: Cell<bool>,
 }
 
 impl CloudSea {
-    pub(super) fn of(game: &TestGame) -> Self {
+    pub(super) fn of(make: Option<fn() -> Bank>) -> Self {
         Self {
-            shared: Arc::default(),
-            drawn: used(game),
-            told: std::cell::Cell::new(false),
-            notice: std::cell::Cell::new(false),
+            bank: make.map(|make| make()),
+            told: Cell::new(false),
+            notice: Cell::new(false),
         }
     }
 
-    /// The same cloud for another build of the game, shown by whatever part draws it now.
+    /// A fast reload keeps the publication attached to the existing pass.
     #[cfg(feature = "dev")]
-    pub(super) fn again(&self, game: &TestGame) -> Self {
+    pub(super) fn again(&self, make: Option<fn() -> Bank>) -> Self {
         Self {
-            shared: Arc::clone(&self.shared),
-            drawn: self.drawn || used(game),
-            ..Self::of(game)
+            bank: self.bank.clone().or_else(|| make.map(|make| make())),
+            told: Cell::new(false),
+            notice: Cell::new(false),
         }
     }
 
-    /// What draws it, for a game with some.
     pub(super) fn drawer(&self) -> Option<Box<dyn SceneContribution>> {
-        if !self.drawn {
-            return None;
-        }
-        Some(Box::new(gpu::Drawer::new(Arc::clone(&self.shared))))
+        self.bank.as_ref().map(Bank::drawer)
     }
 
-    /// Whether the part that was made draws another build of the game too.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn draws(&self, game: &TestGame) -> bool {
-        self.drawn || !used(game)
+    pub(super) fn draws(&self, required: bool) -> bool {
+        self.bank.is_some() || !required
     }
 
-    /// Take this picture's sky.
-    pub(super) fn show(&self, sky: &Sky, game: &TestGame) {
-        #[expect(clippy::cast_precision_loss, reason = "a game of a million years")]
-        let ticks = game.authority.state.tick_number(game.runtime.tick()) as f64;
-        let seconds = ticks / f64::from(game.authority.program.rate());
-        let sea = match sky.below {
-            Below::Clouds(top) if top.is_finite() => Some(Sea {
-                top,
-                deep: DEEP,
-                drift: WIND.map(|wind| drifted(wind, seconds)),
-            }),
-            _ => None,
-        };
-        if sea.is_some() && !self.drawn && !self.told.get() {
-            self.told.set(true);
+    pub(super) fn show(&self, sky: &Sky, ticks: u64, rate: u32) {
+        let height = sky.cloud_height().filter(|top| top.is_finite());
+        if let Some(bank) = &self.bank {
+            #[expect(clippy::cast_precision_loss, reason = "a game of a million years")]
+            let seconds = ticks as f64 / f64::from(rate);
+            bank.show(height, seconds);
+        } else if height.is_some() && !self.told.replace(true) {
             self.notice.set(true);
         }
-        *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = sea;
     }
 
     /// What the player should be told of a cloud that is not drawn.
@@ -109,15 +62,4 @@ impl CloudSea {
             )
         })
     }
-}
-
-/// How far the wind has gone.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a distance that starts again long before a float is too coarse"
-)]
-fn drifted(wind: f32, seconds: f64) -> f32 {
-    // The cloud jumps once in ten days.
-    const ROUND: f64 = 1_000_000.0;
-    (f64::from(wind) * seconds).rem_euclid(ROUND) as f32
 }

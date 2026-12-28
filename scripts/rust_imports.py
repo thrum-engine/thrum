@@ -22,7 +22,7 @@ RENDER = (
     "resources pools shared_gpu live_pipeline live_shaders history hook",
     "lighting atmosphere light light_group sun_path wetness look",
     "features synthetic solid sprite visibility pick",
-    "runtime_host runtime present frame governor contribution extract apple_tile registry_audit drawn3d",
+    "runtime_host runtime present frame governor contribution extract apple_tile registry_audit cloud_sea drawn3d rain",
 )
 ROOTS = {"crates/thrum-game/src/": GAME, "crates/thrum-render/src/": RENDER}
 # A restricted visibility names an ancestor, without reading anything from it.

@@ -440,7 +440,7 @@ impl Solids {
         let binding = retained.level.binding();
         let pictures = Shown::new(None, None);
         Self {
-            clouds_below: self.clouds_below.again(game),
+            clouds_below: self.clouds_below.again(game.art.bank),
             ..Self::of(game, capacity, reconstruction, binding, (lands, pictures))
         }
     }
@@ -510,7 +510,7 @@ impl Solids {
         // The exposure is read for each picture.
         self.asked.exposure(0.0) == game.look.exposure(0.0)
             && self.lens.is_some() == glass(game).is_some()
-            && self.clouds_below.draws(game)
+            && self.clouds_below.draws(game.art.bank.is_some())
     }
 
     /// Whether the picture gives way otherwise, or on another display, than at the last call.
@@ -586,7 +586,7 @@ impl Solids {
             lens: glass(game),
             reconstruction,
             weather: game.has_weather(),
-            clouds_below: CloudSea::of(game),
+            clouds_below: CloudSea::of(game.art.bank),
             #[cfg(feature = "dev")]
             reported: RefCell::new(None),
             #[cfg(feature = "dev")]
@@ -967,7 +967,11 @@ impl Solids {
                 .with_celestial_basis(stars(sky))?
                 .with_celestial_epoch(game.screen.view3d_cuts);
         }
-        self.clouds_below.show(&sky, game);
+        self.clouds_below.show(
+            &sky,
+            game.authority.state.tick_number(game.runtime.tick()),
+            game.authority.program.rate(),
+        );
         let snow_cover = game
             .weather()
             .map_or(0.0, |weather| weather.snow_cover_now().float());

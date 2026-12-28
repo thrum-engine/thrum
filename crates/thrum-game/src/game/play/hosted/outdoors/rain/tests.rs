@@ -1,200 +1,12 @@
-use std::mem::offset_of;
+use super::super::{prepare_rain as prepare, show_rain};
+use crate::TestGame;
+use thrum_render::{extract::SourceTick, rain as gpu};
 
 use super::*;
 use crate::{
     Color, Entities, Entity, Game, Light3d, Query, Scene, Shown, Sky, Transform3d, WeatherDetail,
     seconds,
 };
-
-/// What the scene lends, with nothing in it.
-const LENT: &str = "
-const SHADOW_RAIN_SIZE: u32 = 1024u;
-struct ViewRecord {
-    view_proj: mat4x4<f32>, unjittered_view_proj: mat4x4<f32>, camera_xyz_time: vec4<f32>,
-}
-struct ViewAuxRecord { inverse_view_proj: mat4x4<f32>, viewport_inv_viewport: vec4<f32> }
-struct DirectionalLight { direction_to_light: vec4<f32>, irradiance: vec4<f32> }
-struct ShadowCascades {
-    eye: vec4<f32>,
-    rain_view_proj: mat4x4<f32>,
-    rain_metrics: vec4<f32>,
-    rain_from: vec4<f32>,
-    rain_state: vec4<f32>,
-    weather_surface: vec4<f32>,
-    weather_wind: vec4<f32>,
-    weather_flash: vec4<f32>,
-}
-struct LateAir { transmission: vec3<f32>, scatter: vec3<f32> }
-@group(0) @binding(0) var<uniform> view: ViewRecord;
-@group(0) @binding(1) var<uniform> view_aux: ViewAuxRecord;
-@group(1) @binding(0) var<uniform> light: DirectionalLight;
-@group(1) @binding(1) var<uniform> shadows: ShadowCascades;
-fn scene_storage_scale() -> f32 { return 1.0; }
-fn sun_irradiance(at: vec3<f32>) -> vec3<f32> { return at; }
-fn late_ambient(at: vec3<f32>, normal: vec3<f32>, open: f32) -> vec3<f32> { return normal * open; }
-fn late_sunlight(at: vec3<f32>) -> vec3<f32> { return at; }
-fn late_point_seen(at: vec3<f32>) -> f32 { return at.x; }
-fn late_cloud(at: vec3<f32>) -> f32 { return at.y; }
-fn late_air(at: vec3<f32>, pixel: vec4<f32>) -> LateAir { return LateAir(at, pixel.xyz); }
-fn rain_random(cell: vec2<i32>, seed: u32) -> vec3<f32> { return vec3(f32(cell.x), f32(cell.y), f32(seed)); }
-fn rain_noise(at: vec2<f32>) -> f32 { return at.x; }
-fn rain_depth(texel: vec2<i32>) -> f32 { return f32(texel.x); }
-";
-
-#[test]
-fn the_shader_reads_the_record_as_it_is_written() {
-    use wgpu::naga;
-    let module = naga::front::wgsl::parse_str(&gpu::source(LENT)).expect("WGSL");
-    let mut checked = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
-    );
-    checked.validate(&module).expect("a valid shader");
-    let read = |name: &str| {
-        let mut types = module.types.iter();
-        let found = types.find(|(_, ty)| ty.name.as_deref() == Some(name));
-        let Some(naga::TypeInner::Struct { members, span }) = found.map(|(_, ty)| &ty.inner) else {
-            panic!("no struct {name}");
-        };
-        let offsets: Vec<_> = members.iter().map(|m| m.offset as usize).collect();
-        (offsets, *span as usize)
-    };
-    let falling = [
-        offset_of!(Falling, goes),
-        offset_of!(Falling, snow_goes),
-        offset_of!(Falling, boxes),
-        offset_of!(Falling, snow_boxes),
-        offset_of!(Falling, laps),
-        offset_of!(Falling, snow_laps),
-        offset_of!(Falling, air),
-        offset_of!(Falling, medium),
-        offset_of!(Falling, wind_meta),
-        offset_of!(Falling, bolt),
-        offset_of!(Falling, bolt_meta),
-        offset_of!(Falling, lamps),
-    ];
-    assert_eq!(read("Falling"), (falling.to_vec(), size_of::<Falling>()));
-    let lamp = [
-        offset_of!(Lamp, at_reach),
-        offset_of!(Lamp, light_outer),
-        offset_of!(Lamp, toward_inner),
-    ];
-    assert_eq!(read("Lamp"), (lamp.to_vec(), size_of::<Lamp>()));
-    // Fragment shading (including fullscreen `veil`) must never re-evaluate probe-backed
-    // `sky_light`, `late_ambient`, or `sun_irradiance` per pixel.
-    let veil_bolt = include_str!("veil_bolt.wgsl");
-    let frag = veil_bolt
-        .split_once("@fragment fn drop_fragment")
-        .expect("drop_fragment entry")
-        .1;
-    assert!(
-        !frag.contains("sky_light("),
-        "sky_light must stay hoisted in drop_vertex, not called in drop_fragment"
-    );
-    let veil_fn = veil_bolt
-        .split_once("fn veil(")
-        .expect("veil helper")
-        .1
-        .split_once("@fragment fn drop_fragment")
-        .expect("drop_fragment after veil")
-        .0;
-    assert!(
-        !veil_fn.contains("late_ambient(") && !frag.contains("late_ambient("),
-        "probe-backed late_ambient must stay hoisted in drop_vertex, not called per pixel in veil()"
-    );
-    assert!(
-        !veil_fn.contains("late_sunlight("),
-        "fog shafts must stay in half-res shafts.wgsl, never calling late_sunlight in veil()"
-    );
-    assert!(
-        !veil_fn.contains("0.75487766"),
-        "veil() must not use diagonal linear R2 dithering"
-    );
-    let fog_section = veil_fn
-        .split_once("// A. Volumetric ground fog")
-        .expect("fog section in veil")
-        .1
-        .split_once("// B. Wind-driven dust")
-        .expect("dust section after fog")
-        .0;
-    assert_eq!(
-        fog_section.matches("late_point_seen(").count(),
-        0,
-        "full-res veil() must do zero shadow-cascade fetches in the fog section"
-    );
-    assert!(
-        fog_section.contains("sample_shaft_upsample("),
-        "full-res veil() must bilaterally upsample the blurred half-res shaft buffer"
-    );
-
-    // Validate all half-res sun-shaft shaders (compute, fragment fallback, and LDS bilateral blur)
-    // with `ValidationFlags::all()` and verify layout parity with Rust `Falling`/`Lamp`.
-    let shafts_src = include_str!("shafts.wgsl");
-    assert_eq!(
-        shafts_src.matches("shaft_point_seen(").count(),
-        1,
-        "half-res 3-slice lagged tent filter must do exactly one shadow fetch per slice"
-    );
-    let compute_env = "
-fn environment_sun_direction() -> vec3<f32> { return vec3(0.0, 1.0, 0.0); }
-fn sun_irradiance(at: vec3<f32>) -> vec3<f32> { return at; }
-fn cloud_factor(at: vec3<f32>) -> f32 { return at.x; }
-fn environment_storage_scale() -> f32 { return 1.0; }
-";
-    let sun_vis = "fn point_sun_visibility(at: vec3<f32>) -> f32 { return at.x; }";
-    for (label, wgsl) in [
-        (
-            "shafts compute (cloud)",
-            gpu::shafts_compute_source(sun_vis, compute_env, true),
-        ),
-        (
-            "shafts compute (clear)",
-            gpu::shafts_compute_source(sun_vis, compute_env, false),
-        ),
-        ("shafts fragment fallback", gpu::shafts_render_source(LENT)),
-        (
-            "shafts bilateral blur",
-            gpu::shafts_blur_source().to_owned(),
-        ),
-    ] {
-        let sub = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{label}: {e}"));
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        );
-        validator
-            .validate(&sub)
-            .unwrap_or_else(|e| panic!("{label}: {e}"));
-    }
-}
-
-#[test]
-fn a_box_of_drops_takes_no_number_of_the_next() {
-    for (at, most) in gpu::MOST.into_iter().enumerate() {
-        let next = gpu::FIRST.get(at + 1).copied().unwrap_or(gpu::VEIL);
-        assert!(gpu::FIRST[at] + most <= next, "rain box {at}");
-    }
-    for (at, most) in gpu::SNOW_MOST.into_iter().enumerate() {
-        let next = gpu::SNOW_FIRST
-            .get(at + 1)
-            .copied()
-            .unwrap_or(gpu::SAND_FIRST);
-        assert!(gpu::SNOW_FIRST[at] + most <= next, "snow box {at}");
-    }
-    const {
-        assert!(gpu::SAND_FIRST + gpu::SAND_MOST <= gpu::LEAVES_FIRST);
-        assert!(gpu::LEAVES_FIRST + gpu::LEAVES_MOST <= gpu::BOLT_FIRST);
-    }
-    let said = include_str!("particles.wgsl");
-    assert!(said.contains(&format!("BOX_DROPS: u32 = {}u", gpu::FIRST[1])));
-    assert!(said.contains(&format!("SPLASHES: u32 = {}u", gpu::FIRST[3])));
-    assert!(said.contains(&format!("VEIL: u32 = {}u", gpu::VEIL)));
-    assert!(said.contains(&format!("SNOW_FIRST: u32 = {}u", gpu::SNOW_FIRST[0])));
-    assert!(said.contains(&format!("SPINDRIFT: u32 = {}u", gpu::SNOW_FIRST[3])));
-    assert!(said.contains(&format!("SAND_FIRST: u32 = {}u", gpu::SAND_FIRST)));
-    assert!(said.contains(&format!("LEAVES_FIRST: u32 = {}u", gpu::LEAVES_FIRST)));
-    assert!(said.contains(&format!("BOLT_FIRST: u32 = {}u", gpu::BOLT_FIRST)));
-}
 
 /// A place with this weather and one lamp more than a picture's drops are lit by.
 fn yard(weather: Weather) -> TestGame {
@@ -319,18 +131,14 @@ fn blizzard_snow_dust_and_gale_rain_keep_shelter_lean_steep_while_flakes_blow_si
             .snow_cover(0.92),
     );
     let (rains, _) = prepare(&blizzard);
-    let seen = rains.over(&blizzard, tick, &view).expect("blizzard view");
+    let seen = show_rain(&rains, &blizzard, tick, &view).expect("blizzard view");
     let shown = seen.rain().expect("blizzard rain state");
     let snow_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
     assert!(
         snow_lean <= SNOW_MAX_LEAN + 1e-4 && snow_lean > 0.2,
         "snow shelter lean should clamp cleanly at {SNOW_MAX_LEAN}, got {snow_lean}"
     );
-    let falls = rains
-        .shared
-        .lock()
-        .expect("lock")
-        .expect("blizzard uniform");
+    let falls = rains.shared.current().expect("blizzard uniform");
     assert!(
         falls.snow_goes[0] > 14.0 && falls.snow_goes[1] < -1.0,
         "snowflakes must stay wind-driven: {:?}",
@@ -345,27 +153,27 @@ fn blizzard_snow_dust_and_gale_rain_keep_shelter_lean_steep_while_flakes_blow_si
     // Dust storm: shelter lean stays <= 0.25 (>= 76 deg).
     let dust = yard(Weather::dust_storm().wind(vec3(19, 0, 5)));
     let (rains, _) = prepare(&dust);
-    let seen = rains.over(&dust, tick, &view).expect("dust view");
+    let seen = show_rain(&rains, &dust, tick, &view).expect("dust view");
     let shown = seen.rain().expect("dust rain state");
     let dust_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
     assert!(
         dust_lean <= DUST_MAX_LEAN + 1e-4 && dust_lean > 0.2,
         "dust shelter lean should clamp cleanly at {DUST_MAX_LEAN}, got {dust_lean}"
     );
-    let falls = rains.shared.lock().expect("lock").expect("dust uniform");
+    let falls = rains.shared.current().expect("dust uniform");
     assert!(gpu::active_draws(&falls).has(gpu::FLAG_SAND));
 
     // Gale rainstorm: shelter lean stays <= 0.55 (>= 61 deg) while rain velocity stays wind-driven.
     let gale = yard(Weather::storm().rain(36).wind(vec3(24, 0, 8)));
     let (rains, _) = prepare(&gale);
-    let seen = rains.over(&gale, tick, &view).expect("gale view");
+    let seen = show_rain(&rains, &gale, tick, &view).expect("gale view");
     let shown = seen.rain().expect("gale rain state");
     let rain_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
     assert!(
         rain_lean <= RAIN_MAX_LEAN + 1e-4 && rain_lean > 0.5,
         "rain shelter lean should clamp cleanly at {RAIN_MAX_LEAN}, got {rain_lean}"
     );
-    let falls = rains.shared.lock().expect("lock").expect("gale uniform");
+    let falls = rains.shared.current().expect("gale uniform");
     assert!(
         falls.goes[0] > 9.0,
         "rain velocity stays wind-driven: {:?}",
@@ -382,7 +190,7 @@ fn shelter_stays_active_for_settled_snow_wetness_and_dust_but_off_when_clear_and
     for preset in [Weather::clear(), Weather::fair()] {
         let game = yard(preset);
         let (rains, _) = prepare(&game);
-        let seen = rains.over(&game, tick, &view).expect("clear view");
+        let seen = show_rain(&rains, &game, tick, &view).expect("clear view");
         assert!(seen.rain().is_none(), "dry clear weather stays off");
         assert!(!drawn(&rains), "drawer stays unattached when clear and dry");
     }
@@ -395,9 +203,7 @@ fn shelter_stays_active_for_settled_snow_wetness_and_dust_but_off_when_clear_and
     ] {
         let game = yard(weather);
         let (rains, _) = prepare(&game);
-        let seen = rains
-            .over(&game, tick, &view)
-            .expect("surface weather view");
+        let seen = show_rain(&rains, &game, tick, &view).expect("surface weather view");
         let shown = seen.rain().expect("surface weather activates shelter");
         assert!(
             shown.shelter_active,
@@ -419,9 +225,9 @@ fn lightning_bolt_and_surface_flash_fire_in_lockstep_from_frame_zero() {
         "frame-0 lightning must attach drawer upfront"
     );
 
-    let seen = rains.over(&game, tick, &view).expect("strike view");
+    let seen = show_rain(&rains, &game, tick, &view).expect("strike view");
     let shown = seen.rain().expect("strike rain");
-    let falls = rains.shared.lock().expect("lock").expect("strike uniform");
+    let falls = rains.shared.current().expect("strike uniform");
     let active = gpu::active_draws(&falls);
     assert!(shown.flash[3] > BOLT_MIN_INTENSITY);
     assert_eq!(falls.bolt, shown.flash);
@@ -430,13 +236,9 @@ fn lightning_bolt_and_surface_flash_fire_in_lockstep_from_frame_zero() {
 
     // Once the strike ends, both Rain::flash and FLAG_BOLT turn off together.
     game.step_for(seconds(0.5)).expect("step past strike");
-    let seen = rains.over(&game, tick, &view).expect("post-strike view");
+    let seen = show_rain(&rains, &game, tick, &view).expect("post-strike view");
     let shown = seen.rain().expect("post-strike rain");
-    let falls = rains
-        .shared
-        .lock()
-        .expect("lock")
-        .expect("post-strike uniform");
+    let falls = rains.shared.current().expect("post-strike uniform");
     let active = gpu::active_draws(&falls);
     assert_eq!(shown.flash[3], 0.0);
     assert_eq!(falls.bolt[3], 0.0);
@@ -460,15 +262,13 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
             .wetness(0.55),
     );
     let (rains, _) = prepare(&freeze_melt);
-    let seen = rains
-        .over(&freeze_melt, tick, &view)
-        .expect("freeze_melt view");
+    let seen = show_rain(&rains, &freeze_melt, tick, &view).expect("freeze_melt view");
     assert!(
         seen.rain().expect("surface weather").shelter_active,
         "freeze_melt must keep surface shelter active"
     );
     assert!(
-        rains.shared.lock().expect("lock").is_none(),
+        rains.shared.current().is_none(),
         "calm freeze_melt must not produce an airborne pass uniform"
     );
 
@@ -482,12 +282,10 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
             .ice(0.55),
     );
     let (rains, _) = prepare(&sunlit_snow);
-    let seen = rains
-        .over(&sunlit_snow, tick, &view)
-        .expect("sunlit winter view");
+    let seen = show_rain(&rains, &sunlit_snow, tick, &view).expect("sunlit winter view");
     assert!(seen.rain().expect("snowpack").shelter_active);
     assert!(
-        rains.shared.lock().expect("lock").is_none(),
+        rains.shared.current().is_none(),
         "calm sunlit winter must not emit floating spindrift cards"
     );
 
@@ -514,10 +312,8 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
         .expect("dimmed scene");
     dimmed_scene.screen().picture(true).expect("picture");
     let (rains, _) = prepare(&dimmed_scene);
-    rains
-        .over(&dimmed_scene, tick, &view)
-        .expect("dimmed rain view");
-    let falls = rains.shared.lock().expect("lock").expect("rain uniform");
+    show_rain(&rains, &dimmed_scene, tick, &view).expect("dimmed rain view");
+    let falls = rains.shared.current().expect("rain uniform");
     assert_eq!(
         falls.laps[3], 0,
         "dimmed lamps with strength = 0 must be excluded from Falling::laps.w"
@@ -699,8 +495,8 @@ fn autumn_leaves_are_suppressed_in_snow_and_freezing_winter() {
             .snow_cover(0.0),
     );
     let (rains, _) = prepare(&autumn);
-    rains.over(&autumn, tick, &view).expect("autumn view");
-    let falls = rains.shared.lock().expect("lock").expect("autumn uniform");
+    show_rain(&rains, &autumn, tick, &view).expect("autumn view");
+    let falls = rains.shared.current().expect("autumn uniform");
     assert!(
         falls.medium[3] > 0.3 && gpu::active_draws(&falls).has(gpu::FLAG_LEAVES),
         "warm windy valley should emit leaves: {}",
@@ -726,8 +522,8 @@ fn autumn_leaves_are_suppressed_in_snow_and_freezing_winter() {
     ] {
         let game = windy_land(winter);
         let (rains, _) = prepare(&game);
-        rains.over(&game, tick, &view).expect("winter view");
-        let falls = rains.shared.lock().expect("lock");
+        show_rain(&rains, &game, tick, &view).expect("winter view");
+        let falls = rains.shared.current();
         if let Some(falls) = falls.as_ref() {
             assert_eq!(
                 falls.medium[3], 0.0,
@@ -743,9 +539,6 @@ fn autumn_leaves_are_suppressed_in_snow_and_freezing_winter() {
 
 #[test]
 fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
-    assert_eq!(gpu::SNOW_MOST, [8_500, 10_000, 10_000, 1_500]);
-    assert!(gpu::SNOW_MOST.into_iter().sum::<u32>() <= 30_000);
-
     let view = look_view();
     let tick = TICK0;
 
@@ -757,12 +550,8 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .snow_cover(0.60),
     );
     let (rains, _) = prepare(&steady);
-    rains.over(&steady, tick, &view).expect("steady snow view");
-    let falls = rains
-        .shared
-        .lock()
-        .expect("lock")
-        .expect("steady snow uniform");
+    show_rain(&rains, &steady, tick, &view).expect("steady snow view");
+    let falls = rains.shared.current().expect("steady snow uniform");
     let active = gpu::active_draws(&falls);
     assert!(
         active.has(gpu::FLAG_SNOW) && active.has(gpu::FLAG_SPINDRIFT) && active.has(gpu::FLAG_VEIL),
@@ -777,12 +566,8 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .snow_cover(0.75),
     );
     let (rains, _) = prepare(&calm_snow);
-    rains.over(&calm_snow, tick, &view).expect("calm snow view");
-    let falls = rains
-        .shared
-        .lock()
-        .expect("lock")
-        .expect("calm snow uniform");
+    show_rain(&rains, &calm_snow, tick, &view).expect("calm snow view");
+    let falls = rains.shared.current().expect("calm snow uniform");
     let active = gpu::active_draws(&falls);
     assert!(active.has(gpu::FLAG_SNOW));
     assert!(
@@ -799,11 +584,9 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .snow_cover(0.70),
     );
     let (rains, _) = prepare(&moderate_dry);
-    rains
-        .over(&moderate_dry, tick, &view)
-        .expect("moderate dry snowpack");
+    show_rain(&rains, &moderate_dry, tick, &view).expect("moderate dry snowpack");
     assert!(
-        rains.shared.lock().expect("lock").is_none(),
+        rains.shared.current().is_none(),
         "moderate 9.5 m/s wind over dry snowpack must stay below the 11.5 m/s spindrift gate"
     );
 
@@ -814,11 +597,9 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .snow_cover(0.70),
     );
     let (rains, _) = prepare(&gale_dry);
-    rains
-        .over(&gale_dry, tick, &view)
-        .expect("gale dry snowpack");
+    show_rain(&rains, &gale_dry, tick, &view).expect("gale dry snowpack");
     assert!(
-        rains.shared.lock().expect("lock").is_some(),
+        rains.shared.current().is_some(),
         "gale 14 m/s wind over snowpack must activate the airborne spindrift pass"
     );
 }
@@ -835,9 +616,9 @@ fn lightning_strike_pulses_through_three_return_strokes_on_one_channel() {
     let mut channel_seed = None;
     let mut flash = Vec::new();
     for _ in 0..14 {
-        let seen = rains.over(&game, tick, &view).expect("strike view");
+        let seen = show_rain(&rains, &game, tick, &view).expect("strike view");
         let shown = seen.rain().expect("strike rain");
-        let falls = rains.shared.lock().expect("lock").expect("strike uniform");
+        let falls = rains.shared.current().expect("strike uniform");
         assert_eq!(falls.bolt, shown.flash);
         if falls.bolt[3] > BOLT_MIN_INTENSITY {
             let expected = *channel_seed.get_or_insert(falls.bolt_meta[0]);

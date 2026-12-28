@@ -6,8 +6,8 @@
 use std::sync::PoisonError;
 
 #[cfg(not(target_arch = "wasm32"))]
-use thrum_render::contribution::{ExtentResizeJob, SecondaryResize};
-use thrum_render::{
+use crate::contribution::{ExtentResizeJob, SecondaryResize};
+use crate::{
     atmosphere::EnvironmentProducts,
     binding,
     contribution::{
@@ -21,7 +21,10 @@ use thrum_render::{
     timing::{ContributedPass, PassOwners},
 };
 
-use super::{Falling, Shared};
+use super::{
+    ActiveDraws, FLAG_BOLT, FLAG_LEAVES, FLAG_RAIN, FLAG_SAND, FLAG_SHAFTS, FLAG_SNOW,
+    FLAG_SPINDRIFT, FLAG_VEIL, Falling, Shared, active_draws,
+};
 
 pub(super) const PASS: &str = "falling rain";
 pub(super) const SHAFTS_PASS: &str = "fog sun shafts";
@@ -55,73 +58,6 @@ pub(super) const LEAVES_MOST: u32 = 1_600;
 /// Procedural branching cloud-to-ground lightning bolt segments.
 pub(super) const BOLT_FIRST: u32 = 131_073;
 pub(super) const BOLT_SEGMENTS: u32 = 128;
-
-pub(super) const FLAG_VEIL: u8 = 1 << 0;
-pub(super) const FLAG_RAIN: u8 = 1 << 1;
-pub(super) const FLAG_SNOW: u8 = 1 << 2;
-pub(super) const FLAG_SPINDRIFT: u8 = 1 << 3;
-pub(super) const FLAG_SAND: u8 = 1 << 4;
-pub(super) const FLAG_LEAVES: u8 = 1 << 5;
-pub(super) const FLAG_BOLT: u8 = 1 << 6;
-pub(super) const FLAG_SHAFTS: u8 = 1 << 7;
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct ActiveDraws {
-    flags: u8,
-    tier_percent: u32,
-}
-
-impl ActiveDraws {
-    pub(super) const fn has(self, flag: u8) -> bool {
-        (self.flags & flag) != 0
-    }
-}
-
-/// Decide which airborne weather sub-passes should run for a uniform record.
-pub(super) fn active_draws(falling: &Falling) -> ActiveDraws {
-    let wind_speed = falling.wind_meta[0].hypot(falling.wind_meta[1]);
-    let rain = falling.goes[3] > 0.002;
-    let snow = falling.snow_goes[3] > 0.002;
-    let spindrift = (falling.medium[2] > 0.35 && wind_speed > 7.5)
-        || (falling.snow_goes[3] > 0.35 && wind_speed > 8.5);
-    let fog = falling.medium[0] > 0.005;
-    let dust = falling.medium[1] > 0.01;
-    let leaves = falling.medium[3] > 0.02;
-    let flash = falling.bolt[3] > super::BOLT_MIN_INTENSITY;
-    let bolt = flash && falling.bolt_meta[1] != 0;
-    let veil = rain || snow || fog || dust || flash;
-    let shafts = fog && (falling.goes[3] + falling.snow_goes[3]) < 0.55;
-    let tier_percent = falling.bolt_meta[3].clamp(10, 100);
-    let mut flags = 0_u8;
-    if veil {
-        flags |= FLAG_VEIL;
-    }
-    if rain {
-        flags |= FLAG_RAIN;
-    }
-    if snow {
-        flags |= FLAG_SNOW;
-    }
-    if spindrift {
-        flags |= FLAG_SPINDRIFT;
-    }
-    if dust {
-        flags |= FLAG_SAND;
-    }
-    if leaves {
-        flags |= FLAG_LEAVES;
-    }
-    if bolt {
-        flags |= FLAG_BOLT;
-    }
-    if shafts {
-        flags |= FLAG_SHAFTS;
-    }
-    ActiveDraws {
-        flags,
-        tier_percent,
-    }
-}
 
 /// Half-resolution extent covering a render extent (rounded up, minimum 1x1).
 fn shaft_extent([width, height]: [u32; 2]) -> [u32; 2] {
@@ -546,10 +482,7 @@ fn prepare_main_pipeline(
             ),
         ],
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(PASS),
-        source: wgpu::ShaderSource::Wgsl(source(light).into()),
-    });
+    let module = crate::shaders::compile_effect(device, PASS, &source(light));
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(PASS),
         bind_group_layouts: &[
@@ -620,10 +553,7 @@ fn prepare_blur_pipeline(surface: &SceneSurface<'_>) -> (wgpu::BindGroupLayout, 
             ),
         ],
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(SHAFTS_BLUR_PASS),
-        source: wgpu::ShaderSource::Wgsl(shafts_blur_source().into()),
-    });
+    let module = crate::shaders::compile_effect(device, SHAFTS_BLUR_PASS, shafts_blur_source());
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(SHAFTS_BLUR_PASS),
         bind_group_layouts: &[
@@ -684,10 +614,7 @@ fn prepare_shaft_trace(
             &environment.shader_source_in(2),
             surface.sun_optical_depth,
         );
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(SHAFTS_PASS),
-            source: wgpu::ShaderSource::Wgsl(src.into()),
-        });
+        let module = crate::shaders::compile_effect(device, SHAFTS_PASS, &src);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(SHAFTS_PASS),
             bind_group_layouts: &[
@@ -744,10 +671,8 @@ fn prepare_shaft_trace(
                 ),
             ],
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(SHAFTS_PASS),
-            source: wgpu::ShaderSource::Wgsl(shafts_render_source(light).into()),
-        });
+        let module =
+            crate::shaders::compile_effect(device, SHAFTS_PASS, &shafts_render_source(light));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(SHAFTS_PASS),
             bind_group_layouts: &[
@@ -981,10 +906,10 @@ impl SceneContribution for Drawer {
     fn prepare_candidate(
         &self,
         surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, FrameError> {
+    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
         let gpu = Self::prepare(surface)?;
         let graph = gpu.effect_graph();
-        Ok(thrum_render::contribution::ContributionCandidate::new(
+        Ok(crate::contribution::ContributionCandidate::new(
             self.passes(),
             graph,
             move |drawer: &mut Self| drawer.gpu = Some(gpu),

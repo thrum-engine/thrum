@@ -271,7 +271,7 @@
         "crates/thrum-game/src/game/multiplayer/world.rs": 16,
         "crates/thrum-game/src/game/play.rs": 4,
         "crates/thrum-game/src/game/play/hosted.rs": 29,
-        "crates/thrum-game/src/game/play/hosted/cloud_sea.rs": 2,
+        "crates/thrum-game/src/game/play/hosted/cloud_sea.rs": 1,
         "crates/thrum-game/src/game/play/hosted/content.rs": 10,
         "crates/thrum-game/src/game/play/hosted/drawn3d.rs": 12,
         "crates/thrum-game/src/game/play/hosted/extraction.rs": 6,

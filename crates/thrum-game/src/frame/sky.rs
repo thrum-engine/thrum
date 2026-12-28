@@ -100,6 +100,17 @@ pub enum Below {
 const NIGHTFALL: f32 = -10.0;
 
 impl Sky {
+    #[cfg(all(
+        feature = "play",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) const fn cloud_height(self) -> Option<f32> {
+        match self.below {
+            Below::Clouds(height) => Some(height),
+            _ => None,
+        }
+    }
+
     /// A clear day with the Sun over the viewer's right shoulder.
     ///
     /// ```
