@@ -303,7 +303,8 @@ impl super::TestGame {
         let seat = match self.session.network().match_screen {
             None => {
                 return Ok(self
-                    .presentation
+                    .screens
+                    .active()
                     .primary()
                     .player
                     .unwrap_or(crate::Player::FIRST));

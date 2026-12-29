@@ -444,7 +444,11 @@ impl TestGame {
             if self.session.services().hosted {
                 crate::notice::say(&line);
             }
-            self.presentation.primary_mut().diagnostics.push(line);
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .diagnostics
+                .push(line);
         }
     }
 
@@ -461,7 +465,7 @@ impl TestGame {
             hosted,
         );
         let world = live.read();
-        let screen = self.presentation.primary();
+        let screen = self.screens.active().primary();
 
         let looks = screen.looks.borrow();
         let speaker = screen.speaker.borrow();
@@ -526,7 +530,7 @@ impl TestGame {
             let frames = self.definition.frames().iter().flatten();
             frames.flat_map(|frame| &frame.needs)
         };
-        let screen = self.presentation.primary();
+        let screen = self.screens.active().primary();
         let idle = &mut self.session.services_mut().idle;
         for &(map, name) in &screen.interface.borrow().prompted {
             let read = program
@@ -543,7 +547,7 @@ impl TestGame {
                 }));
             }
         }
-        let Some(context) = self.presentation.primary().value::<InputContext>() else {
+        let Some(context) = self.screens.active().primary().value::<InputContext>() else {
             return lines;
         };
         if self.session.services().idle.context == Some(context) {
@@ -578,7 +582,7 @@ impl TestGame {
         let mut lines = Vec::new();
         let scene = self.session.world().state().stage.scene;
         let program = self.definition.program();
-        let screen = self.presentation.primary();
+        let screen = self.screens.active().primary();
         let idle = &mut self.session.services_mut().idle;
         for command in screen.submission.outbox.borrow().iter() {
             if !program.reads_command(scene, command.kind()) {

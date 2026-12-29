@@ -139,7 +139,14 @@ mod reconnecting {
 
         table.host.stop();
         table.pulses(60);
-        let screen = &table.guest.session().world().game.presentation.primary();
+        let screen = &table
+            .guest
+            .session()
+            .world()
+            .game
+            .screens
+            .active()
+            .primary();
         assert!(screen.submission.outbox_closed);
         assert!(screen.submission.outbox.borrow().is_empty());
         let game = &mut table.guest.session_mut().world_mut().game;
@@ -147,7 +154,8 @@ mod reconnecting {
         assert!(game.screen().has_text("The host ended the match."));
         assert!(game.screen().has_text("Command closed"));
         assert!(
-            game.presentation
+            game.screens
+                .active()
                 .primary()
                 .submission
                 .outbox
@@ -274,7 +282,8 @@ mod reconnecting {
         let earned = kept(&game).1;
         assert!(earned > 5, "{earned}");
         *game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .lobby
@@ -351,7 +360,8 @@ mod hosting {
             .unwrap();
         let mut game = RunningGame::Solo(Box::new(game));
         *game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .lobby
@@ -379,7 +389,8 @@ mod hosting {
             game.step().unwrap();
             let mut game = RunningGame::Solo(Box::new(game));
             *game
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .lobby
@@ -394,7 +405,8 @@ mod hosting {
             let earned = game.saved::<Records>().unwrap().0;
             assert!(earned > 5, "{earned}");
             *game
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .lobby

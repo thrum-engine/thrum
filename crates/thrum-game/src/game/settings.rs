@@ -26,12 +26,12 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn has_settings(&self) -> bool {
-        !self.presentation.local_settings().is_empty()
+        !self.screens.active().local_settings().is_empty()
             || !self.definition.shared_settings().is_empty()
     }
 
     pub(super) fn initialize_settings(&mut self) -> Result {
-        self.presentation.install_local_settings();
+        self.screens.active_mut().install_local_settings();
         self.settings_panel(true).map(drop)
     }
 
@@ -52,10 +52,12 @@ impl TestGame {
     }
 
     fn fill_settings_panel(&self, panel: &mut Panel, shared: bool) -> Result {
-        for setting in self.presentation.local_settings() {
-            panel.register(Owner::Local(*setting), |panel| {
-                setting.declare(self.presentation.primary(), panel)
-            })?;
+        if let Some(view) = self.screens.get() {
+            for setting in view.local_settings() {
+                panel.register(Owner::Local(*setting), |panel| {
+                    setting.declare(view.primary(), panel)
+                })?;
+            }
         }
         if shared {
             for setting in self.definition.shared_settings() {
@@ -125,7 +127,7 @@ impl TestGame {
             return Err(crate::Error::invalid(key, "no local setting at that key"));
         };
         setting.edit(
-            self.presentation.primary_mut(),
+            self.screens.active_mut().primary_mut(),
             field,
             SettingValue::Number(value),
         )?;
@@ -192,7 +194,7 @@ impl TestGame {
     /// What this player has chosen, with the world's options only where the world is theirs.
     fn chosen(&self) -> Chosen<'_> {
         let own_world = self.changes_the_world();
-        let local = self.presentation.local_settings().iter().copied();
+        let local = self.screens.active().local_settings().iter().copied();
         let shared = self.definition.shared_settings().iter().copied();
         Chosen {
             local: local
@@ -201,7 +203,7 @@ impl TestGame {
             shared: shared
                 .filter(|setting| own_world && Owner::Shared(*setting).is_option())
                 .collect(),
-            screen: self.presentation.primary(),
+            screen: self.screens.active().primary(),
             world: &self.session.world().state().resources,
             queued: &self.session.controls().inputs.settings,
         }
@@ -232,7 +234,7 @@ impl TestGame {
                     let (_, field) = settings::split(&key)?;
                     let restored = match owner {
                         Owner::Local(setting) => setting.restore(
-                            self.presentation.primary_mut(),
+                            self.screens.active_mut().primary_mut(),
                             field,
                             &panel,
                             &key,
@@ -334,7 +336,7 @@ impl TestGame {
                         "a windowless host has no local screen",
                     ));
                 }
-                setting.edit(self.presentation.primary_mut(), field, value)?;
+                setting.edit(self.screens.active_mut().primary_mut(), field, value)?;
                 self.persist_settings()?;
             }
             Owner::Shared(setting) => {
@@ -402,7 +404,7 @@ impl TestGame {
             )),
             Some(super::multiplayer::MatchScreen::Seated(seat)) => {
                 let windowless = matches!(
-                    self.presentation.primary().submission.match_saves.role,
+                    self.screens.active().primary().submission.match_saves.role,
                     crate::save::params::ScreenSaveRole::WindowlessMatch
                 );
                 if windowless {

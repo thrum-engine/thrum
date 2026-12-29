@@ -47,7 +47,7 @@ impl Display {
         reflow: bool,
     ) -> Painted {
         game.sync_touch_bindings();
-        let interface = game.presentation.primary().interface.borrow();
+        let interface = game.screens.active().primary().interface.borrow();
         let groups = if reflow {
             &interface.submitted
         } else {
@@ -55,7 +55,7 @@ impl Display {
         };
         let modal = groups.iter().any(crate::frame::ui::Group::exclusive);
         let touch = (!modal)
-            .then(|| game.presentation.primary().input.touch.overlay())
+            .then(|| game.screens.active().primary().input.touch.overlay())
             .flatten();
         let mut highlight = None;
         self.enlarge(game);
@@ -64,7 +64,10 @@ impl Display {
     }
 
     pub(in crate::game) fn submit_layout(&mut self, game: &TestGame, now: Duration) {
-        self.submitted(&mut game.presentation.primary().interface.borrow_mut(), now);
+        self.submitted(
+            &mut game.screens.active().primary().interface.borrow_mut(),
+            now,
+        );
     }
 
     pub(in crate::game) fn focus_node(&self) -> Option<u32> {
@@ -87,7 +90,7 @@ impl Display {
             Routing::Ignored => "ignored",
         };
         let key = witness.node.and_then(|id| self.submitted_keys.get(&id));
-        let interface = game.presentation.primary().interface.borrow();
+        let interface = game.screens.active().primary().interface.borrow();
         let control = interface.controls().find(|c| Some(&c.id) == key);
         let modal = interface
             .submitted
@@ -117,7 +120,7 @@ impl Display {
     ) -> Result<Option<Event<thrum_app::KeyCode>>> {
         use crate::frame::ui::{Edit, TestTarget, key_id};
         let (id, edit) = {
-            let interface = game.presentation.primary().interface.borrow();
+            let interface = game.screens.active().primary().interface.borrow();
             match raw {
                 Raw::Activate(id) => (*id, Edit::Press),
                 Raw::ClickLabel(label) => {
@@ -145,7 +148,7 @@ impl Display {
             ));
         };
         if edit != Edit::Press || self.out_of_sight(id) {
-            let interface = game.presentation.primary_mut().interface.get_mut();
+            let interface = game.screens.active_mut().primary_mut().interface.get_mut();
             interface.edits.push((id, edit));
             if let Some(routes) = &mut self.routes {
                 let control = interface.controls().find(|control| control.id == id);
@@ -178,11 +181,17 @@ impl Display {
         observe: bool,
         selected: Option<u16>,
     ) -> Result<Vec<Value>> {
-        let place = game.presentation.primary().seats.replayed.unwrap_or(0);
+        let place = game.screens.active().primary().seats.replayed.unwrap_or(0);
         let pad = if observe {
             raw.pad_reading().map(|reading| {
                 PadChange::new(
-                    game.presentation.primary_mut().input.at(place).pad.reading,
+                    game.screens
+                        .active_mut()
+                        .primary_mut()
+                        .input
+                        .at(place)
+                        .pad
+                        .reading,
                     reading.conditioned(),
                     selected,
                 )
@@ -199,7 +208,7 @@ impl Display {
             | Raw::Move(RawContact::Touch(id), _)
             | Raw::Up(RawContact::Touch(id), _)
             | Raw::Cancel(RawContact::Touch(id)) => {
-                game.presentation.primary().input.touch.widget(id)
+                game.screens.active().primary().input.touch.widget(id)
             }
             _ => None,
         };
@@ -218,7 +227,14 @@ impl Display {
             }
             Raw::Pad { .. } => {
                 let reading = raw.pad_reading().expect("pad event");
-                for (intent, down) in game.presentation.primary_mut().input.at(place).pad(reading) {
+                for (intent, down) in game
+                    .screens
+                    .active_mut()
+                    .primary_mut()
+                    .input
+                    .at(place)
+                    .pad(reading)
+                {
                     if pad.as_ref().is_none_or(|p| p.follows(intent)) {
                         self.route_pad(intent, down, now, game);
                     } else {
@@ -246,7 +262,11 @@ impl Display {
                 None
             }
             Raw::Motion(delta) => {
-                game.presentation.primary_mut().input.movement(delta);
+                game.screens
+                    .active_mut()
+                    .primary_mut()
+                    .input
+                    .movement(delta);
                 None
             }
             Raw::Captured(value) => {
@@ -294,7 +314,7 @@ fn sampling(
         input::{axis_keys, button_key, stick_keys},
         touch::{is_touch_call, parse_button_label},
     };
-    let input = &game.presentation.primary().input;
+    let input = &game.screens.active().primary().input;
     let key = match raw {
         Raw::Key(name, _) => Some(name.as_str()),
         Raw::Down(RawContact::Pointer(n), _) | Raw::Up(RawContact::Pointer(n), _) => {

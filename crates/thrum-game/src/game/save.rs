@@ -1272,8 +1272,9 @@ impl TestGame {
     pub(super) fn prepare_save_picture(&mut self) {
         self.session.saves_mut().storage.poll();
         self.report_notices();
-        self.presentation.saves_mut().slots = Arc::clone(&self.session.saves().storage.slots);
-        self.presentation.saves_mut().allowed.clear();
+        self.screens.active_mut().saves_mut().slots =
+            Arc::clone(&self.session.saves().storage.slots);
+        self.screens.active_mut().saves_mut().allowed.clear();
         if self.session.saves().storage.is_replay() {
             return;
         }
@@ -1286,7 +1287,7 @@ impl TestGame {
                 .clone()
                 .is_none_or(|f| self.invoke_save(f).unwrap_or(false))
             {
-                self.presentation.saves_mut().allowed.push(kind);
+                self.screens.active_mut().saves_mut().allowed.push(kind);
             }
         }
     }
@@ -1520,7 +1521,8 @@ impl TestGame {
 
         self.retire_requests(&self.input_roster());
         if let Some(intent) = self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene
@@ -1533,7 +1535,8 @@ impl TestGame {
             .saturating_sub(actions.iter().map(Sample::wire_bytes).sum::<usize>());
         let Some(restore) = self.session.saves_mut().restore.as_mut() else {
             if let Some(intent) = self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
@@ -1549,7 +1552,8 @@ impl TestGame {
                     && action.wire_bytes() <= budget
                 {
                     actions.push(action);
-                    self.presentation
+                    self.screens
+                        .active_mut()
                         .primary_mut()
                         .submission
                         .requested_scene
@@ -1666,7 +1670,8 @@ impl TestGame {
     pub(super) fn admit_save_input(&mut self) {
         self.session.controls_mut().inputs.scene = None;
         if let Some(intent) = self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene

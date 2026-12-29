@@ -234,7 +234,8 @@ fn a_right_guess_is_kept_in_a_game_that_saves_progress() -> Result {
     let retaken = |table: &mut TestMatch| {
         table
             .peer(peer)
-            .presentation
+            .screens
+            .active()
             .primary()
             .prediction
             .whole

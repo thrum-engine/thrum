@@ -975,11 +975,30 @@ impl<'a> PublishedView<'a> {
     }
 }
 
+/// A run with any screen consumer has exactly one presentation. A headless
+/// counter or bot trial never allocates one or leases a page for a viewer.
+struct Screens(Option<Box<Presentation>>);
+
+impl Screens {
+    fn get(&self) -> Option<&Presentation> {
+        self.0.as_deref()
+    }
+    fn get_mut(&mut self) -> Option<&mut Presentation> {
+        self.0.as_deref_mut()
+    }
+    fn active(&self) -> &Presentation {
+        self.get().expect("a run with a viewer")
+    }
+    fn active_mut(&mut self) -> &mut Presentation {
+        self.get_mut().expect("a run with a viewer")
+    }
+}
+
 impl TestGame {
     fn published_view(&self) -> PublishedView<'_> {
         PublishedView {
             definition: &self.definition,
-            presentation: &self.presentation,
+            presentation: self.screens.active(),
         }
     }
 }
@@ -1057,7 +1076,7 @@ struct FrameDriver<'a> {
 pub struct TestGame {
     session: RunSession,
     definition: Arc<GameDefinition>,
-    presentation: Presentation,
+    screens: Screens,
 }
 
 impl TestGame {
@@ -1065,7 +1084,7 @@ impl TestGame {
         &mut self,
         effects: std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>,
     ) {
-        self.presentation.install_effects(effects);
+        self.screens.active_mut().install_effects(effects);
     }
 
     /// Read the fixed collision and marks of the committed scene.
@@ -1421,7 +1440,7 @@ impl TestGame {
     // sample the screen, read the local save slot, or re-admit commands.
     fn step_admitted(&mut self, input: &TickInputs) -> Result {
         #[cfg(feature = "multiplayer")]
-        let publish = !self.presentation.primary().prediction.whole.on();
+        let publish = !self.screens.active().primary().prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
         #[cfg(feature = "multiplayer")]
@@ -1448,25 +1467,8 @@ impl TestGame {
 
     fn collect_step_events(&mut self, committed: &mut CommittedTickRecord) {
         self.record_offer_notices();
-        #[cfg(feature = "multiplayer")]
-        let ahead = self.presentation.primary().prediction.whole.on();
-        #[cfg(not(feature = "multiplayer"))]
-        let ahead = false;
-        if ahead {
-            #[cfg(feature = "multiplayer")]
-            self.show_confirmed_tick(committed);
-        } else {
-            if committed.entering {
-                self.presentation
-                    .finish_scene(&self.definition, self.session.services().hosted);
-            }
-            if let Some(published) = committed.published.take() {
-                self.presentation.accept_publication(published);
-            }
-            self.presentation.accept_pose_cuts(&committed.pose_cuts);
-            #[cfg(not(thrum_flat))]
-            self.sample_figures();
-            self.collect_frame_events(committed);
+        if self.screens.get().is_some() {
+            self.present_step(committed);
         }
         let read = self
             .session
@@ -1477,13 +1479,40 @@ impl TestGame {
         }
     }
 
+    fn present_step(&mut self, committed: &mut CommittedTickRecord) {
+        #[cfg(feature = "multiplayer")]
+        let ahead = self.screens.active().primary().prediction.whole.on();
+        #[cfg(not(feature = "multiplayer"))]
+        let ahead = false;
+        if ahead {
+            #[cfg(feature = "multiplayer")]
+            self.show_confirmed_tick(committed);
+        } else {
+            if committed.entering {
+                self.screens
+                    .active_mut()
+                    .finish_scene(&self.definition, self.session.services().hosted);
+            }
+            if let Some(published) = committed.published.take() {
+                self.screens.active_mut().accept_publication(published);
+            }
+            self.screens
+                .active_mut()
+                .accept_pose_cuts(&committed.pose_cuts);
+            #[cfg(not(thrum_flat))]
+            self.sample_figures();
+            self.collect_frame_events(committed);
+        }
+    }
+
     fn record_pose_cuts(&mut self) {
-        self.presentation
+        self.screens
+            .active_mut()
             .accept_pose_cuts(self.session.world().state().hierarchy.cuts.identities());
     }
 
     fn collect_frame_events(&mut self, sent: &CommittedTickRecord) {
-        let Some((events, screens)) = self.presentation.record_events() else {
+        let Some((events, screens)) = self.screens.active_mut().record_events() else {
             return;
         };
         let tick = sent.endpoint.tick();
@@ -1600,7 +1629,7 @@ impl TestGame {
         self.session.controls_mut().pending_commands.clear();
         self.session.controls_mut().inputs = TickInputs::default();
         self.session.record_mut().screen_events.clear();
-        let screen = self.presentation.primary_mut();
+        let screen = self.screens.active_mut().primary_mut();
         screen.submission.outbox.get_mut().clear();
         screen.submission.replies.get_mut().clear();
         screen.submission.asked_options.get_mut().clear();
@@ -1608,28 +1637,30 @@ impl TestGame {
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), tick)?;
         self.session.saves_mut().restore = None;
-        self.presentation.primary_mut().reset_pose_cuts();
-        self.presentation
+        self.screens.active_mut().primary_mut().reset_pose_cuts();
+        self.screens
+            .active_mut()
             .primary_mut()
             .speaker
             .get_mut()
             .drop_travelling();
-        self.presentation.primary_mut().drop_kicks();
+        self.screens.active_mut().primary_mut().drop_kicks();
         self.publish_screen_page();
         self.record_pose_cuts();
         self.session.inbox().clear();
-        if let Some(events) = self.presentation.events_mut() {
+        if let Some(events) = self.screens.active_mut().events_mut() {
             let tick = self.session.world().tick();
             let lost_counts = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
             for callback in self.definition.frames().iter().flatten() {
-                for screen in self.presentation.viewers_mut() {
+                for screen in self.screens.active_mut().viewers_mut() {
                     callback.rewind(screen, tick, &restored, lost_counts);
                 }
             }
         }
         *self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene
@@ -2004,18 +2035,21 @@ impl TestGame {
             Some(Transition::Scene(..))
         ) {
             *self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
                 .get_mut() = None;
-            self.presentation
+            self.screens
+                .active()
                 .primary()
                 .submission
                 .requested_pause
                 .set(None);
             self.session.controls_mut().inputs.pause.clear();
-            self.presentation
+            self.screens
+                .active_mut()
                 .finish_scene(&self.definition, self.session.services().hosted);
         }
         self.session.emit_edit();

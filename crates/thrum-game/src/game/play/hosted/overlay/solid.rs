@@ -56,11 +56,12 @@ impl Through {
     pub(super) fn of(game: &TestGame, extent: [u32; 2]) -> Self {
         let extent = extent.map(|side| side as f32);
         if game.is_3d() {
-            let view = game.presentation.primary().view3d;
+            let view = game.screens.active().primary().view3d;
             return view.map_or(Self::Nothing, |view| Self::Deep { view, extent });
         }
         let camera = game
-            .presentation
+            .screens
+            .active()
             .primary()
             .value::<Camera2d>()
             .unwrap_or_default();

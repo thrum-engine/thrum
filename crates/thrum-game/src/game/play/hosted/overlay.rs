@@ -154,14 +154,14 @@ impl Overlay {
         if page.id().tick != source.tick || page.timeline() != source.timeline {
             return;
         }
-        let looks = game.presentation.primary().looks.borrow();
+        let looks = game.screens.active().primary().looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let mut marks = Vec::new();
         let mut told = Vec::new();
         let asked = self.frames.pictures.lock().expect("dev pictures").asked();
         if wanted.physics && self.feed.is_some() {
             let seen = physics::Seen::of(game, &page, showing);
-            if let Some(view) = game.presentation.primary().view3d.filter(|_| asked) {
+            if let Some(view) = game.screens.active().primary().view3d.filter(|_| asked) {
                 told.push(("physics", seen.named(view, extent)));
             }
             marks = seen.marks;

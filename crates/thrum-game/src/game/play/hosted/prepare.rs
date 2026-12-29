@@ -115,7 +115,7 @@ impl SceneRequirements {
         // flights share an eye's scratch sequentially across panes. Leave
         // room for the resolve, display and temporal histories as well.
         let pixels = u64::from(extent[0]) * u64::from(extent[1]);
-        let eyes = u64::try_from(game.presentation.count_for(&game.definition))
+        let eyes = u64::try_from(game.screens.active().count_for(&game.definition))
             .unwrap_or(4)
             .max(1);
         let rows = u64::from(self.frame_capacity) + u64::from(self.world_capacity);

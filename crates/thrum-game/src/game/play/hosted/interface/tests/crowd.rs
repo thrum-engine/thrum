@@ -94,7 +94,7 @@ fn a_row_is_known_by_what_asked_for_it() {
             shown.game.step().expect("a tick");
             shown.pictures(2);
         }
-        let interface = shown.game.presentation.primary().interface.borrow();
+        let interface = shown.game.screens.active().primary().interface.borrow();
         let known = shown.display.painted(&interface.submitted);
         let rows: usize = known.iter().map(|(rows, _)| rows).sum();
         let list = shown.display.painted.as_ref().expect("a list");
@@ -136,7 +136,8 @@ fn street(labels: fn(&mut Scene)) -> Shown {
 impl Shown {
     fn asked(&self) -> Asked {
         self.game
-            .presentation
+            .screens
+            .active()
             .primary()
             .value::<Asked>()
             .expect("a count")
@@ -229,7 +230,7 @@ fn a_reader_finds_every_text_again_when_a_label_goes() {
         scene.each_frame(names);
     });
     let said = |shown: &Shown| {
-        let interface = shown.game.presentation.primary().interface.borrow();
+        let interface = shown.game.screens.active().primary().interface.borrow();
         let parts = shown.display.spoken(&interface, true).parts;
         let said = parts.into_iter().map(|part| (part.id, part.words));
         said.collect::<std::collections::BTreeMap<_, _>>()

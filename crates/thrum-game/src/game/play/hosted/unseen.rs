@@ -26,7 +26,8 @@ impl LiveHost {
         if let Some(assembly) = &mut self.assembly
             && let Some(output) = &mut assembly
                 .game
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .speaker
                 .get_mut()
@@ -106,13 +107,13 @@ impl Unseen {
             // What the player's keys and mouse reach is where it was laid out.
             let mut interface = interface.borrow_mut();
             interface.enlarge(&game);
-            let draft = game.presentation.primary().interface.borrow();
+            let draft = game.screens.active().primary().interface.borrow();
             drop(interface.paint(self.extent, &draft.draft, None, |_| {}));
         }
         game.screen().__picture_submitted();
         #[cfg(thrum_ui)]
         if let Some(interface) = &self.world.interface {
-            let mut shown = game.presentation.primary().interface.borrow_mut();
+            let mut shown = game.screens.active().primary().interface.borrow_mut();
             interface.borrow_mut().submitted(&mut shown, now);
         }
         Ok(())

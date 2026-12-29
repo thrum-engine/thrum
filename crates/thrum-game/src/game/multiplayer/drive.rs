@@ -17,7 +17,8 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     let reserve_scene = usize::from(
         world
             .game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene
@@ -41,15 +42,7 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     Ok(())
 }
 
-pub(super) fn advance_replica(
-    replica: &mut super::prediction::Replica,
-    ordered: &mut VecDeque<Sample>,
-    now: u64,
-    budget: u8,
-    mut observe: impl FnMut(PredictionEvent<super::prediction::Snapshot>),
-) -> Result<Option<u64>> {
-    #[cfg(feature = "dev")]
-    replica.world_mut().game.__dev_pump();
+fn send_orders(replica: &mut super::prediction::Replica, ordered: &mut VecDeque<Sample>) -> Result {
     let slot = replica.slot();
     if let Some(slot) = slot
         && let Some(piece) = replica.world_mut().profile_piece(slot)
@@ -62,7 +55,8 @@ pub(super) fn advance_replica(
     }
     if ordered.is_empty() && replica.world().game.my_player().is_ok() {
         let game = &mut replica.world_mut().game;
-        game.presentation
+        game.screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene
@@ -82,6 +76,20 @@ pub(super) fn advance_replica(
             Err(error) => return Err(link_error(error)),
         }
     }
+    Ok(())
+}
+
+pub(super) fn advance_replica(
+    replica: &mut super::prediction::Replica,
+    ordered: &mut VecDeque<Sample>,
+    now: u64,
+    budget: u8,
+    mut observe: impl FnMut(PredictionEvent<super::prediction::Snapshot>),
+) -> Result<Option<u64>> {
+    #[cfg(feature = "dev")]
+    replica.world_mut().game.__dev_pump();
+    send_orders(replica, ordered)?;
+    let slot = replica.slot();
     let playing = slot.filter(|_| replica.world().game.my_player().is_ok());
     let sample = local_controls(replica.world_mut(), playing);
     let mut corrected = false;
@@ -180,14 +188,16 @@ pub(super) fn advance_replica(
     }
     world
         .game
-        .presentation
+        .screens
+        .active_mut()
         .primary_mut()
         .submission
         .outbox_closed = closed;
     if closed {
         world
             .game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .outbox
@@ -201,7 +211,12 @@ pub(super) fn advance_replica(
         && !view.current.failed
     {
         view.current.emissions.display(
-            &mut world.game.presentation.primary_mut().predicted_events,
+            &mut world
+                .game
+                .screens
+                .active_mut()
+                .primary_mut()
+                .predicted_events,
             world.game.session.world().tick(),
         );
     }
@@ -211,7 +226,8 @@ pub(super) fn advance_replica(
         world.stop_playing_ahead();
         world
             .game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .predicted_events
             .reach(
@@ -223,7 +239,8 @@ pub(super) fn advance_replica(
             );
         world
             .game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .prediction
             .update(view.as_ref(), corrected);
@@ -232,7 +249,7 @@ pub(super) fn advance_replica(
         world.game.session.controls_mut().sampler.finish();
     }
     let player = world.bind_local(slot.filter(|_| seated));
-    world.game.presentation.primary_mut().player = player;
+    world.game.screens.active_mut().primary_mut().player = player;
     world.game.session.network_mut().match_screen = Some(
         slot.filter(|_| player.is_some())
             .map_or(MatchScreen::Loading, MatchScreen::Seated),
@@ -288,7 +305,13 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         }
     }
     if orders.len() < max_orders {
-        let replies = game.presentation.primary_mut().submission.replies.get_mut();
+        let replies = game
+            .screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .replies
+            .get_mut();
         if !replies.is_empty() {
             let reply = replies.remove(0);
             if let Some(card) = game.session.world().state().offers.reply_card(&reply) {
@@ -300,7 +323,8 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         let tested = (!game.session.controls().pending_commands.is_empty())
             .then(|| game.session.controls_mut().pending_commands.remove(0));
         let screen = if orders.len() + usize::from(tested.is_some()) < max_orders {
-            game.presentation
+            game.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .outbox
@@ -330,16 +354,16 @@ fn local_controls(world: &mut MatchWorld, seat: Option<usize>) -> Controls<Sampl
     };
     #[cfg(feature = "dev")]
     drop(game.sample_dev_actions(false));
-    if game.presentation.primary().input.speaks()
+    if game.screens.active().primary().input.speaks()
         && let Ok(player) = game.my_player()
     {
         if !game.session.world().state().paused() {
             game.session
                 .controls_mut()
                 .sampler
-                .poll_devices(player, &game.presentation.primary().input);
+                .poll_devices(player, &game.screens.active().primary().input);
         }
-        game.presentation.primary_mut().input.finish_tick();
+        game.screens.active_mut().primary_mut().input.finish_tick();
     }
     #[cfg(feature = "dev")]
     game.count_dev_action_tick();

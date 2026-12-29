@@ -83,7 +83,8 @@ impl Shown {
 
     fn state<T: Copy + Send + 'static>(&self) -> T {
         self.game
-            .presentation
+            .screens
+            .active()
             .primary()
             .value::<T>()
             .expect("a screen value")
@@ -91,7 +92,7 @@ impl Shown {
 
     /// The box of a control, and whether it has the focus.
     fn control(&self, label: &str) -> ([f64; 4], bool) {
-        let interface = self.game.presentation.primary().interface.borrow();
+        let interface = self.game.screens.active().primary().interface.borrow();
         let mut controls = interface.controls();
         let control = controls.find(|control| control.label == label);
         let control = control.unwrap_or_else(|| panic!("no {label} here"));
@@ -155,7 +156,8 @@ fn a_test_with_no_window_goes_through_a_grid_as_a_window_does() {
         press(&mut game, key);
     }
     assert_eq!(
-        game.presentation
+        game.screens
+            .active()
             .primary()
             .value::<Bag>()
             .expect("a bag")
@@ -173,14 +175,15 @@ fn a_test_with_no_window_goes_through_a_grid_as_a_window_does() {
         press(&mut game, key);
     }
     let on = |label| {
-        game.presentation
+        game.screens
+            .active()
             .primary()
             .interface
             .borrow()
             .controls()
             .any(|control| {
                 control.label == label
-                    && Some(control.id) == game.presentation.primary().interface.borrow().focus
+                    && Some(control.id) == game.screens.active().primary().interface.borrow().focus
             })
     };
     assert!(
@@ -202,7 +205,7 @@ fn names_over_one_another_leave_the_nearer_one_to_read() {
     });
     let shown = Shown::of(game, [1280, 720], 1.0);
     let clear = |words| {
-        let interface = shown.game.presentation.primary().interface.borrow();
+        let interface = shown.game.screens.active().primary().interface.borrow();
         let mut groups = interface.submitted.iter();
         let group = groups.position(|group| group.elements.iter().any(|one| one.says(words)));
         let (_, index) = shown.display.order[group.expect("a label")];
@@ -324,7 +327,12 @@ fn a_row_of_unlike_buttons_breaks_into_lines_that_stay_in_its_panel() {
                 scene.each_frame(answers);
             });
             let mut shown = Shown::fresh(game, extent, density);
-            shown.game.presentation.primary_mut().set_value(Said(row));
+            shown
+                .game
+                .screens
+                .active_mut()
+                .primary_mut()
+                .set_value(Said(row));
             shown.pictures(2);
             let over = &shown.display.placed.over;
             let panel = over
@@ -365,7 +373,7 @@ fn a_map_has_the_world_with_north_up_and_keeps_only_what_asks_for_it() {
     let shown = Shown::with_art(charted, [1280, 720], 1.0);
     let group = 0;
     let place = |words: &str| {
-        let interface = shown.game.presentation.primary().interface.borrow();
+        let interface = shown.game.screens.active().primary().interface.borrow();
         let elements = &interface.submitted[group].elements;
         let at = elements.iter().position(|one| one.words() == Some(words))?;
         shown.display.place_of_element(group, at)
@@ -439,7 +447,7 @@ fn fading(mut ui: Ui<'_>, mut bag: Screen<'_, Bag>) {
 fn what_is_moved_and_grown_is_pressed_where_it_is_seen_and_what_has_faded_is_not() {
     let mut shown = Shown::with_art(fading, [1280, 720], 1.0);
     let ids: Vec<_> = {
-        let interface = shown.game.presentation.primary().interface.borrow();
+        let interface = shown.game.screens.active().primary().interface.borrow();
         interface.controls().map(|control| control.id).collect()
     };
     assert_eq!(shown.display.place_of_control(ids[0]), None);

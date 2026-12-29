@@ -225,11 +225,17 @@ impl TestGame {
         let mut panel = Panel::default();
         let mut names = Vec::new();
         for dial in &DIALS {
-            let Some(value) = dial.read(self.presentation.primary(), &self.presentation.look())
-            else {
+            let Some(value) = dial.read(
+                self.screens.active().primary(),
+                &self.screens.active().look(),
+            ) else {
                 continue;
             };
-            let turned = self.presentation.tuned().of(dial, &self.dev_scene_name());
+            let turned = self
+                .screens
+                .active()
+                .tuned()
+                .of(dial, &self.dev_scene_name());
             let [low, high] = dial.reach(turned.map_or(Some(value), Turned::own));
             // A frame function may have set it further still.
             let range = low.min(value)..=high.max(value);
@@ -280,7 +286,10 @@ impl TestGame {
             self.is_3d()
                 && (!runs
                     || dial
-                        .read(self.presentation.primary(), &self.presentation.look())
+                        .read(
+                            self.screens.active().primary(),
+                            &self.screens.active().look(),
+                        )
                         .is_some())
         };
         let dial = dial.filter(has);
@@ -291,18 +300,23 @@ impl TestGame {
         if !value.is_finite() {
             return Err(Error::invalid(key, "expected a number"));
         }
-        let own = match self.presentation.tuned().of(dial, &scene) {
+        let own = match self.screens.active().tuned().of(dial, &scene) {
             Some(turned) => turned.own(),
-            None if runs => dial.read(self.presentation.primary(), &self.presentation.look()),
+            None if runs => dial.read(
+                self.screens.active().primary(),
+                &self.screens.active().look(),
+            ),
             None => None,
         };
         let [low, high] = dial.reach(own);
         let value = value.clamp(low, high);
-        self.presentation
+        self.screens
+            .active_mut()
             .tuned_mut()
             .set(scene, &key, hold.then_some(value), own);
         if runs || matches!(dial.of, Of::Exposure) {
-            self.presentation
+            self.screens
+                .active_mut()
                 .tune_primary(|screen, look| dial.turn(screen, look, value));
         }
         Ok(json!({"key": key, "value": value}))

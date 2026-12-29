@@ -210,7 +210,7 @@ impl Source {
         let extent = self.display_window.unwrap_or(extent);
         let mut game = self.game.borrow_mut();
         Self::page(game.published_view(), source)?;
-        let now = game.presentation.primary().observed;
+        let now = game.screens.active().primary().observed;
         let dt = now.saturating_sub(self.clock.replace(now)).as_secs_f32();
         let extent = extent.map(|axis| axis as f32);
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
@@ -226,7 +226,7 @@ impl Source {
         if game.frozen_trace() {
             // A replay on a page needs the rigs before it can continue.
             #[cfg(not(thrum_flat))]
-            self.lend_gaits(game.presentation.viewers_mut());
+            self.lend_gaits(game.screens.active_mut().viewers_mut());
         } else {
             #[cfg(feature = "dev")]
             let dt = game.picture_dt(dt, extent);
@@ -240,7 +240,8 @@ impl Source {
         }
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
         if let Some(ticket) = game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .lobby
@@ -256,7 +257,8 @@ impl Source {
                 game.session.network_mut().connection.ticket_copy_result = Some(written);
             }
             if let Some(text) = game
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .lobby
@@ -295,7 +297,10 @@ impl Source {
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
             let uses = |uses: Option<&UsesDraw3d>| uses.map(|uses| uses.thrown.set(drawn.thrown()));
-            game.presentation.eye().with_value::<UsesDraw3d, _>(uses);
+            game.screens
+                .active()
+                .eye()
+                .with_value::<UsesDraw3d, _>(uses);
         }
         let seconds = self
             .draw(source, alpha, extent)
@@ -325,10 +330,10 @@ impl Source {
         }
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
-            drawn.write(game.presentation.eye(), &self.assets.catalog);
+            drawn.write(game.screens.active().eye(), &self.assets.catalog);
             #[cfg(target_arch = "wasm32")]
             {
-                let looks = game.presentation.eye().looks.borrow();
+                let looks = game.screens.active().eye().looks.borrow();
                 let info = looks.particles.as_deref();
                 let info = info.map_or((0, 0), |p| (p.last_settle_ns, p.settled3d.len()));
                 self.last_particles.set(info);

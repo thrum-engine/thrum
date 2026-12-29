@@ -81,7 +81,7 @@ impl TestGame {
         self.hand_history_on(next, tick)?;
         let (live, storage) = next.session.checkpoint();
         storage.go_over(live.state(), tick);
-        next.presentation.primary_mut().tool_hold = tool_hold;
+        next.screens.active_mut().primary_mut().tool_hold = tool_hold;
         Ok(next.where_it_stands())
     }
 

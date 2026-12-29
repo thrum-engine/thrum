@@ -56,13 +56,13 @@ fn a_pinch_is_the_games_where_it_changes_a_zoom() -> Result {
         .test()?;
     for (takes, before, after) in [
         {
-            let takes = wheel.presentation.primary().input.takes_pinch();
+            let takes = wheel.screens.active().primary().input.takes_pinch();
             let before = wheel.screen().zoom(View::ZOOM).times();
             wheel.screen().pinch(2.0);
             (takes, before, wheel.screen().zoom(View::ZOOM).times())
         },
         {
-            let takes = fingers.presentation.primary().input.takes_pinch();
+            let takes = fingers.screens.active().primary().input.takes_pinch();
             let before = fingers.screen().zoom(Fingers::ZOOM).times();
             fingers.screen().pinch(2.0);
             (takes, before, fingers.screen().zoom(Fingers::ZOOM).times())
@@ -72,14 +72,14 @@ fn a_pinch_is_the_games_where_it_changes_a_zoom() -> Result {
         assert_eq!(after, before + before);
     }
     assert!(
-        !fingers.presentation.primary().input.takes_wheel(),
+        !fingers.screens.active().primary().input.takes_wheel(),
         "nothing reads a wheel"
     );
     let mut shop = Game::new("Shop")
         .scene(|scene: &mut Scene| scene.each_frame(browse))
         .test()?;
-    shop.presentation.primary_mut().input.context(SHOP);
-    assert!(!shop.presentation.primary().input.takes_pinch());
+    shop.screens.active_mut().primary_mut().input.context(SHOP);
+    assert!(!shop.screens.active().primary().input.takes_pinch());
     Ok(())
 }
 
@@ -96,8 +96,12 @@ fn the_wheel_is_the_games_where_an_action_reads_it() -> Result {
     }
     let takes = |scene: fn(&mut Scene), context| -> Result<bool> {
         let mut game = Game::new("Wheel").scene(scene).test()?;
-        game.presentation.primary_mut().input.context(context);
-        Ok(game.presentation.primary().input.takes_wheel())
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .input
+            .context(context);
+        Ok(game.screens.active().primary().input.takes_wheel())
     };
     let view = |scene: &mut Scene| scene.each_frame(look);
     let shop = |scene: &mut Scene| scene.each_frame(browse);

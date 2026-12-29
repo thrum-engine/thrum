@@ -120,7 +120,7 @@ impl GameDefinition {
             })?;
         runtime.set_crew_policy(crew.unwrap_or_else(|| crew::interactive(None)));
         let bound = program.bind(&runtime);
-        let mut events = self.reads_events().then(EventRing::default);
+        let mut events = (mode.has_viewer() && self.reads_events()).then(EventRing::default);
         state.presentation = self.visible();
         state.random.random_runs = program.rule_names.run_counters();
         state.players.input.clone_from(&program.input);
@@ -301,24 +301,35 @@ impl GameDefinition {
             self,
             entry_state,
         );
+        if !session.mode().has_viewer() {
+            let game = TestGame {
+                session,
+                definition: Arc::clone(self),
+                screens: super::Screens(None),
+            };
+            game.settings_panel(true)?;
+            return Ok(game);
+        }
         let published = super::PublishedPair::new(session.first_publication());
         let mut game = TestGame {
             session,
             definition: Arc::clone(self),
-            presentation: Presentation::new(
+            screens: super::Screens(Some(Box::new(Presentation::new(
                 published,
                 events,
                 self.look(),
                 self.effects(),
                 self.local_settings(),
-            ),
+            )))),
         };
         #[cfg(not(thrum_flat))]
-        game.presentation
+        game.screens
+            .active_mut()
             .primary_mut()
             .figures
             .know(self.assets(), &self.art());
-        game.presentation.primary_mut().seats.seating = seating::Seating::new(self.players());
+        game.screens.active_mut().primary_mut().seats.seating =
+            seating::Seating::new(self.players());
         #[cfg(feature = "multiplayer")]
         {
             game.session.network_mut().connection.enabled = game.definition.multiplayer().is_some();
@@ -330,7 +341,7 @@ impl GameDefinition {
                 .map(|(line, identity)| (line, multiplayer::service::rule_set_hex(identity)));
         }
         if installed_image {
-            game.presentation.install_local_settings();
+            game.screens.active_mut().install_local_settings();
             if matches!(entry, restart::Entry::Reload(_)) {
                 let clamps = game.clamp_settings_after_reload()?;
                 if let Some(outcome) = &mut game.session.services_mut().reload_outcome {

@@ -54,9 +54,9 @@ impl Source {
             #[cfg(thrum_ui)]
             if let Some(interface) = &self.interface {
                 let mut display = interface.borrow_mut();
-                let mut shown = game.presentation.primary().interface.borrow_mut();
-                display.submitted(&mut shown, game.presentation.primary().observed);
-                display.tell(&shown, game.presentation.primary().observed);
+                let mut shown = game.screens.active().primary().interface.borrow_mut();
+                display.submitted(&mut shown, game.screens.active().primary().observed);
+                display.tell(&shown, game.screens.active().primary().observed);
             }
         }
         submitted

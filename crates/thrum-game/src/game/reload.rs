@@ -582,10 +582,10 @@ impl TestGame {
             #[cfg(feature = "dev")]
             held: self.held_by_the_tool(),
             #[cfg(feature = "dev")]
-            tuned: self.presentation.tuned().clone(),
+            tuned: self.screens.active().tuned().clone(),
             #[cfg(feature = "dev")]
             saved_later: self.session.saves().storage.saved_later(),
-            seconds: self.presentation.primary().seconds_f64,
+            seconds: self.screens.active().primary().seconds_f64,
         })
     }
 
@@ -927,7 +927,7 @@ impl Game {
             .expect("reload entry records outcome");
         #[cfg(feature = "dev")]
         {
-            *game.presentation.tuned_mut() = tuned;
+            *game.screens.active_mut().tuned_mut() = tuned;
         }
         if outcome.kept_world {
             #[cfg(not(thrum_flat))]
@@ -937,7 +937,7 @@ impl Game {
                 .derived
                 .navigation
                 .take_over(ground);
-            game.presentation.primary_mut().set_clock(seconds);
+            game.screens.active_mut().primary_mut().set_clock(seconds);
             #[cfg(feature = "dev")]
             {
                 game.session.services_mut().held_before = held;

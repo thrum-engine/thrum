@@ -145,7 +145,7 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn max_particle_capacity(&self) -> u32 {
-        if self.presentation.effects().is_empty()
+        if self.screens.active().effects().is_empty()
             && !self.definition.views().iter().any(|v| v.has_max_particles)
         {
             return 0;
@@ -175,10 +175,9 @@ impl TestGame {
     pub(super) fn seen_solid(&self) -> Option<crate::dev::costs::Seen> {
         let state = self.session.world().state();
         self.definition.views()[state.stage.scene].camera3d?;
-        let view =
-            self.presentation.primary().view3d.filter(|_| {
-                self.presentation.primary().shown_scene == Some(state.stage.scene_entry)
-            })?;
+        let view = self.screens.active().primary().view3d.filter(|_| {
+            self.screens.active().primary().shown_scene == Some(state.stage.scene_entry)
+        })?;
         Some(crate::dev::costs::Seen::Solid {
             eye: view.eye,
             forward: view.forward(),
@@ -188,30 +187,45 @@ impl TestGame {
     }
 
     pub(super) fn sync_input_state(&mut self) {
-        self.presentation.discard_test_picture(false);
+        self.screens.active_mut().discard_test_picture(false);
         let state = self.session.world().state();
-        self.presentation.primary_mut().input.paused(state.paused());
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .input
+            .paused(state.paused());
         let entry = state.stage.scene_entry;
         if self.session.controls().input_scene != Some(entry) {
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
                 .get_mut()
                 .take();
-            *self.presentation.primary_mut().interface.get_mut() = Interface::default();
+            *self.screens.active_mut().primary_mut().interface.get_mut() = Interface::default();
             let view = &self.definition.views()[state.stage.scene];
             let context = view.context;
-            self.presentation.primary_mut().set_value(context);
-            self.presentation.primary_mut().input.context(context);
+            self.screens.active_mut().primary_mut().set_value(context);
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .input
+                .context(context);
             // A recording has every look its player had.
             let camera = view.camera3d.filter(|_| !self.is_playing_back());
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .input
                 .begin_scene(camera.and_then(crate::Camera3d::begins));
             self.session.controls_mut().input_scene = Some(entry);
-            self.presentation.primary_mut().seats.seating.enter_scene();
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .seats
+                .seating
+                .enter_scene();
         }
         self.sync_touch_bindings();
     }
@@ -226,7 +240,7 @@ impl TestGame {
             .iter()
             .flatten()
             .flat_map(|frame| &frame.actions);
-        let input = &mut self.presentation.primary_mut().input;
+        let input = &mut self.screens.active_mut().primary_mut().input;
         input.maps.clear();
         for map in shared.chain(local.copied()) {
             if !input.maps.iter().any(|known| known.name == map.name) {
@@ -240,7 +254,8 @@ impl TestGame {
     /// The platform took the pointer for this screen, or gave it back.
     pub(super) fn pointer_captured(&mut self, captured: bool) {
         let wanted = self.wants_pointer();
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .input
             .captured(captured, wanted);
@@ -253,7 +268,7 @@ impl TestGame {
             std::any::TypeId::of::<crate::Camera3d>(),
         ];
         let mut frames = self.definition.frames().iter().flatten();
-        let window = self.presentation.primary_mut().window.get_mut();
+        let window = self.screens.active_mut().primary_mut().window.get_mut();
         window.shakes = frames.any(|frame| cameras.iter().any(|kind| frame.takes_screen(*kind)));
         window.lit = self
             .definition
@@ -264,12 +279,12 @@ impl TestGame {
 
     /// Whether an aim holds the pointer, and so reads the mouse's raw movement.
     pub(super) fn wants_raw_pointer(&self) -> bool {
-        self.wants_pointer() && self.presentation.primary().input.aim_holds_mouse()
+        self.wants_pointer() && self.screens.active().primary().input.aim_holds_mouse()
     }
 
     pub(super) fn sync_touch_bindings(&mut self) {
         let scene = self.published_view().state().stage.scene;
-        self.presentation.primary_mut().sync_touch_bindings(
+        self.screens.active_mut().primary_mut().sync_touch_bindings(
             &self.definition.frames()[scene],
             self.definition.program().input.touch_bindings(),
         );
@@ -302,7 +317,8 @@ impl TestGame {
     }
 
     pub(super) fn capture_request(&self) -> Option<PointerCapture> {
-        self.presentation
+        self.screens
+            .active()
             .primary()
             .input
             .request(self.wants_pointer())
@@ -310,10 +326,10 @@ impl TestGame {
 
     pub(super) fn wants_pointer(&self) -> bool {
         let scene = self.published_view().state().stage.scene;
-        if self.presentation.primary().interface.borrow().modal() {
+        if self.screens.active().primary().interface.borrow().modal() {
             return false;
         }
-        self.presentation.primary().wants_capture(
+        self.screens.active().primary().wants_capture(
             &self.definition.frames()[scene],
             self.definition.program().input.capture_bindings(),
         )
@@ -331,7 +347,7 @@ impl TestGame {
 
     /// Work a modal with a key. In boxes the focus goes where a window's would, by where things stand.
     pub(super) fn menu_key(&mut self, place: usize, key: Key) {
-        let viewer = if place < self.presentation.viewers().len() {
+        let viewer = if place < self.screens.active().viewers().len() {
             place
         } else {
             0
@@ -341,13 +357,13 @@ impl TestGame {
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         if let Some(to) = self.way(viewer, key) {
-            self.presentation.viewers_mut()[viewer]
+            self.screens.active_mut().viewers_mut()[viewer]
                 .interface
                 .get_mut()
                 .focus = Some(to);
             return;
         }
-        self.presentation.viewers_mut()[viewer]
+        self.screens.active_mut().viewers_mut()[viewer]
             .interface
             .get_mut()
             .key(key);
@@ -360,7 +376,9 @@ impl TestGame {
     fn way(&mut self, viewer: usize, key: Key) -> Option<u64> {
         let way = [Key::Left, Key::Right, Key::Up, Key::Down];
         let way = way.iter().position(|way| *way == key)?;
-        let interface = self.presentation.viewers_mut()[viewer].interface.get_mut();
+        let interface = self.screens.active_mut().viewers_mut()[viewer]
+            .interface
+            .get_mut();
         let from = interface.focus.filter(|_| interface.goes_by_place(key))?;
         let ways = self.ways(viewer)?;
         let own = ways.iter().find(|(id, _)| *id == from);
@@ -374,7 +392,7 @@ impl TestGame {
     ))]
     fn ways(&self, viewer: usize) -> Option<Vec<(u64, [Option<u64>; 4])>> {
         use super::play::hosted::interface::Display;
-        let interface = self.presentation.viewers()[viewer].interface.borrow();
+        let interface = self.screens.active().viewers()[viewer].interface.borrow();
         let extent = crate::frame::ViewRect::pixels(interface.submitted_viewport);
         Display::ways(
             &self.definition.theme(),
@@ -387,7 +405,7 @@ impl TestGame {
     /// Take a reading of this screen's pad, and work a modal with its new presses.
     pub(crate) fn screen_pad(&mut self, reading: crate::__derive::PadReading) {
         self.observe_pad(0, reading);
-        for (intent, down) in self.presentation.primary_mut().input.pad(reading) {
+        for (intent, down) in self.screens.active_mut().primary_mut().input.pad(reading) {
             if down {
                 self.menu_key(0, intent.key());
             }
@@ -399,14 +417,19 @@ impl TestGame {
     /// effects nor shader clocks.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
-        let held = self.presentation.primary().tool_hold.is_some()
+        let held = self.screens.active().primary().tool_hold.is_some()
             && self.published_view().state().paused();
         let Some(link) = self.session.link_mut() else {
             return display;
         };
         link.viewport = Some(viewport);
         let ticked = std::mem::take(&mut link.pending_screen_dt);
-        self.presentation.primary_mut().speaker.get_mut().stepped = ticked > 0.0;
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .stepped = ticked > 0.0;
         if ticked > 0.0 || link.has_no_display() || held {
             ticked
         } else {
@@ -429,7 +452,12 @@ impl TestGame {
             .or(link.viewport);
         #[cfg(not(target_os = "macos"))]
         let viewport = link.viewport;
-        self.presentation.primary_mut().speaker.get_mut().stepped = dt > 0.0;
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .stepped = dt > 0.0;
         if dt > 0.0 {
             if !self.publish_screen_page() {
                 return Err(crate::Error::invalid(
@@ -468,7 +496,7 @@ impl TestGame {
         if !alone && !fresh {
             return Ok(());
         }
-        let builds_up = self.presentation.look().drawn().builds_up_over_frames();
+        let builds_up = self.screens.active().look().drawn().builds_up_over_frames();
         let far = link.picture_steps >= MOST_UNSEEN;
         if link.picture.is_some() && (far || fresh) && !link.walking {
             // The walkers' ways are drawn as the last of the ticks leaves them, so they are run first.
@@ -484,7 +512,7 @@ impl TestGame {
         }
         let link = self.session.link_mut().as_mut().expect("attached tool");
         if fresh || link.unseen_ticks >= MOST_UNSEEN {
-            self.presentation.primary_mut().view3d_cuts += 1;
+            self.screens.active_mut().primary_mut().view3d_cuts += 1;
             link.settling = if builds_up { BUILT_UP } else { 0 };
         }
         link.unseen_ticks = 0;
@@ -493,7 +521,7 @@ impl TestGame {
 
     pub(super) fn submit_screen_picture(&mut self) {
         self.commit_camera();
-        for screen in self.presentation.viewers_mut() {
+        for screen in self.screens.active_mut().viewers_mut() {
             screen.looks.get_mut().submitted(screen.seconds);
         }
         self.observe_input(|| Raw::Submit);
@@ -509,13 +537,13 @@ impl TestGame {
     }
 
     fn apply_screen_interface(&mut self) {
-        for viewer in 0..self.presentation.viewers().len() {
+        for viewer in 0..self.screens.active().viewers().len() {
             self.submit_interface(viewer);
         }
     }
 
     fn submit_interface(&mut self, viewer: usize) {
-        self.presentation.viewers_mut()[viewer]
+        self.screens.active_mut().viewers_mut()[viewer]
             .interface
             .get_mut()
             .submit();
@@ -525,16 +553,18 @@ impl TestGame {
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         if !self.session.services().hosted
-            && self.presentation.viewers_mut()[viewer]
+            && self.screens.active_mut().viewers_mut()[viewer]
                 .interface
                 .get_mut()
                 .strays()
             && let Some(ways) = self.ways(viewer)
         {
-            let interface = self.presentation.viewers_mut()[viewer].interface.get_mut();
+            let interface = self.screens.active_mut().viewers_mut()[viewer]
+                .interface
+                .get_mut();
             interface.laid_out(|id| ways.iter().any(|(own, _)| *own == id));
         }
-        let screen = &mut self.presentation.viewers_mut()[viewer];
+        let screen = &mut self.screens.active_mut().viewers_mut()[viewer];
         let interface = screen.interface.get_mut();
         let wish = interface.draft_pause;
         let changed = wish != interface.owns_pause;
@@ -547,7 +577,7 @@ impl TestGame {
             screen.value::<crate::InputContext>().unwrap_or_default()
         };
         let player = screen.player.unwrap_or(crate::Player::FIRST);
-        let hands = &mut self.presentation.primary_mut().input;
+        let hands = &mut self.screens.active_mut().primary_mut().input;
         let input = if viewer == 0 {
             hands
         } else {
@@ -564,8 +594,8 @@ impl TestGame {
             self.ask_hold(viewer, wish, changed);
             return;
         }
-        if self.presentation.viewers().len() == 1 {
-            let input = &mut self.presentation.primary_mut().input;
+        if self.screens.active().viewers().len() == 1 {
+            let input = &mut self.screens.active_mut().primary_mut().input;
             if changed {
                 input.paused(wish);
             }
@@ -618,7 +648,7 @@ impl TestGame {
         // the latest submitted wish for comparison with the returned world.
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
         if self.session.local().is_none() {
-            self.presentation.viewers_mut()[viewer]
+            self.screens.active_mut().viewers_mut()[viewer]
                 .submission
                 .pending_hold = Some(wish);
             return false;
@@ -626,7 +656,7 @@ impl TestGame {
         let Some(player) = (if viewer == 0 {
             self.hold_player()
         } else {
-            self.presentation.viewers()[viewer].player
+            self.screens.active().viewers()[viewer].player
         }) else {
             return false;
         };
@@ -640,7 +670,9 @@ impl TestGame {
             .pause
             .iter()
             .any(|request| request.player == player && request.ask == ask);
-        let interface = self.presentation.viewers_mut()[viewer].interface.get_mut();
+        let interface = self.screens.active_mut().viewers_mut()[viewer]
+            .interface
+            .get_mut();
         if wish == held {
             interface.asked_hold = None;
             return false;
@@ -673,7 +705,7 @@ impl TestGame {
     )]
     fn record_pending_command_waits(&mut self) {
         let state = self.session.world().state();
-        let screen = self.presentation.primary_mut();
+        let screen = self.screens.active_mut().primary_mut();
         if !state.paused() {
             screen.warned_commands.clear();
             return;
@@ -708,9 +740,14 @@ impl TestGame {
     fn tell_of_hit_stop(&mut self) {
         let pause = self.session.world().state().pause.as_ref();
         if self.session.network().match_screen.is_none()
-            || self.presentation.primary().prediction.whole.on()
+            || self.screens.active().primary().prediction.whole.on()
             || !pause.is_some_and(|pause| pause.still > 0 || pause.stood)
-            || !self.presentation.primary_mut().told.insert("hit stop")
+            || !self
+                .screens
+                .active_mut()
+                .primary_mut()
+                .told
+                .insert("hit stop")
         {
             return;
         }
@@ -718,7 +755,8 @@ impl TestGame {
         if self.session.services().hosted {
             crate::notice::say(message);
         }
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .diagnostics
             .push(message.to_owned());
@@ -732,6 +770,9 @@ impl TestGame {
         use crate::input::offer::OfferNotice;
         let hosted = self.session.services().hosted;
         for notice in self.session.world_mut().drain_offer_notices() {
+            let Some(view) = self.screens.get_mut() else {
+                continue;
+            };
             let message = match notice {
                 OfferNotice::Waiting(name) => format!(
                     "{name}: the answer is waiting for the game to resume. To read it during the pause, call accept on admission in an eligible rule marked .even_when_paused()."
@@ -743,7 +784,7 @@ impl TestGame {
             if hosted {
                 eprintln!("{message}");
             }
-            self.presentation.primary_mut().diagnostics.push(message);
+            view.primary_mut().diagnostics.push(message);
         }
     }
 
@@ -756,7 +797,8 @@ impl TestGame {
         )
     ))]
     pub(super) fn screen_waits(&self) -> bool {
-        self.presentation
+        self.screens
+            .active()
             .primary()
             .submission
             .requested_scene
@@ -764,14 +806,16 @@ impl TestGame {
             .is_some()
             || self.session.saves().restore.is_some()
             || !self
-                .presentation
+                .screens
+                .active()
                 .primary()
                 .submission
                 .outbox
                 .borrow()
                 .is_empty()
             || !self
-                .presentation
+                .screens
+                .active()
                 .primary()
                 .submission
                 .replies
@@ -793,9 +837,9 @@ impl TestGame {
         let Some(page) = self.session.world().latest() else {
             return;
         };
-        if !std::sync::Arc::ptr_eq(&page, &self.presentation.published().current().page) {
+        if !std::sync::Arc::ptr_eq(&page, &self.screens.active().published().current().page) {
             let world = self.session.seal(page);
-            self.presentation.accept_publication(world);
+            self.screens.active_mut().accept_publication(world);
         }
     }
 
@@ -803,23 +847,26 @@ impl TestGame {
         self.observe_publication();
         #[cfg(feature = "multiplayer")]
         {
-            self.presentation.confirm(self.session.confirmed_picture());
+            self.screens
+                .active_mut()
+                .confirm(self.session.confirmed_picture());
         }
     }
 
     /// Pass on what the frame functions asked of the pause switch, unless a tool has the switch.
     fn ask_for_pause(&mut self) -> Option<bool> {
         let pause = self
-            .presentation
+            .screens
+            .active()
             .primary()
             .submission
             .requested_pause
             .take()?;
-        if let Some(own) = &mut self.presentation.primary_mut().tool_hold {
+        if let Some(own) = &mut self.screens.active_mut().primary_mut().tool_hold {
             *own = pause;
             return None;
         }
-        self.presentation.primary_mut().input.paused(pause);
+        self.screens.active_mut().primary_mut().input.paused(pause);
         self.request_pause(crate::runtime::PauseAsk::Switch(pause));
         Some(pause)
     }
@@ -827,7 +874,8 @@ impl TestGame {
     /// Write what the frame functions saved, and what the player chose.
     fn keep_what_was_asked(&mut self) -> Result {
         let saves = std::mem::take(
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .save_requests
@@ -839,7 +887,8 @@ impl TestGame {
         }
         #[cfg(feature = "multiplayer")]
         for (slot, reason) in self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .match_saves
@@ -863,7 +912,7 @@ impl TestGame {
     }
 
     fn move_camera_on(&mut self, dt: f32) {
-        for screen in self.presentation.viewers_mut() {
+        for screen in self.screens.active_mut().viewers_mut() {
             if let Some(mut camera) = screen.value::<crate::Camera2d>() {
                 camera.advance(dt);
                 screen.set_value(camera);
@@ -879,7 +928,8 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         {
             self.prepare_lobby_picture();
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .session
                 .observe(&self.session.network().connection);
@@ -903,8 +953,8 @@ impl TestGame {
         self.seal_picture();
         #[cfg(not(thrum_flat))]
         {
-            self.presentation.arrange(&self.definition);
-            for viewer in 0..self.presentation.viewers().len() {
+            self.screens.active_mut().arrange(&self.definition);
+            for viewer in 0..self.screens.active().viewers().len() {
                 self.project_looks(viewer);
             }
         }
@@ -912,9 +962,9 @@ impl TestGame {
 
     #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
     pub(super) fn settle_lent_display(&mut self) -> Result {
-        if self.presentation.take_lent_picture() {
-            for viewer in 0..self.presentation.viewers().len() {
-                if let Some(wish) = self.presentation.viewers_mut()[viewer]
+        if self.screens.active_mut().take_lent_picture() {
+            for viewer in 0..self.screens.active().viewers().len() {
+                if let Some(wish) = self.screens.active_mut().viewers_mut()[viewer]
                     .submission
                     .pending_hold
                     .take()
@@ -924,7 +974,8 @@ impl TestGame {
             }
             self.gather_submissions();
             self.session.controls_mut().inputs.settings.append(
-                self.presentation
+                self.screens
+                    .active_mut()
                     .primary_mut()
                     .submission
                     .asked_options
@@ -956,7 +1007,7 @@ impl TestGame {
         let _listens = self.listen_to_picture();
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
         if self.session.local().is_none() {
-            self.presentation.note_lent_picture();
+            self.screens.active_mut().note_lent_picture();
             let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
             self.move_camera_on(dt);
             return Ok(alpha);
@@ -967,7 +1018,8 @@ impl TestGame {
         let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
         // What the menu changed about the world goes to its next tick.
         self.session.controls_mut().inputs.settings = std::mem::take(
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .asked_options
@@ -984,7 +1036,7 @@ impl TestGame {
         super::FrameDriver {
             viewer: 0,
             definition: &self.definition,
-            presentation: &mut self.presentation,
+            presentation: self.screens.active_mut(),
             hosted: self.session.services().hosted,
         }
     }
@@ -996,9 +1048,10 @@ impl TestGame {
         &'a self,
         page: &'a thrum_core::sim::PublicationPage,
     ) -> Standing<'a> {
-        let published = self.presentation.published();
+        let published = self.screens.active().published();
         debug_assert!(std::ptr::eq(published.slots().page(), page));
-        self.presentation
+        self.screens
+            .active()
             .primary()
             .standing(&published.current().context, published.slots())
     }
@@ -1008,7 +1061,7 @@ impl TestGame {
         let world = self.session.world();
         let state = world.state();
         let source = Source::Committed(world.authority().bindings(), world.read(), world.tick());
-        self.presentation.primary().places_from(
+        self.screens.active().primary().places_from(
             crate::frame::standing::Placement {
                 hierarchy: &state.hierarchy,
                 environment: &state.environment,
@@ -1065,15 +1118,15 @@ impl TestGame {
         viewport: Option<[f32; 2]>,
         lend: impl FnOnce(&mut [crate::frame::ViewerScreen]),
     ) -> Result<f32> {
-        self.presentation.advance_input(dt);
-        self.presentation.arrange(&self.definition);
-        lend(self.presentation.viewers_mut());
+        self.screens.active_mut().advance_input(dt);
+        self.screens.active_mut().arrange(&self.definition);
+        lend(self.screens.active_mut().viewers_mut());
         let attached = self.session.local().is_some();
         if attached {
-            for viewer in 0..self.presentation.viewers().len() {
+            for viewer in 0..self.screens.active().viewers().len() {
                 #[cfg(not(thrum_flat))]
                 self.project_looks(viewer);
-                self.presentation.viewers_mut()[viewer]
+                self.screens.active_mut().viewers_mut()[viewer]
                     .submission
                     .asked_options
                     .get_mut()
@@ -1091,7 +1144,7 @@ impl TestGame {
     }
 
     fn gather_submissions(&mut self) {
-        for (player, pause) in self.presentation.gather_submissions() {
+        for (player, pause) in self.screens.active_mut().gather_submissions() {
             self.request_pause_for(player, crate::runtime::PauseAsk::Switch(pause));
         }
     }

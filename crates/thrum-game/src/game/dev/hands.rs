@@ -101,7 +101,7 @@ pub(in crate::game) trait Fingers {
     }
     /// The control that Enter or the pad's south button works.
     fn focus(&self, game: &TestGame) -> Option<u64> {
-        game.presentation.primary().interface.borrow().focus
+        game.screens.active().primary().interface.borrow().focus
     }
     /// The picture's size in pixels.
     fn extent(&self) -> Option<[u32; 2]> {
@@ -124,12 +124,14 @@ fn bare(game: &mut TestGame, event: &Raw) -> Result {
         Raw::Key(name, down) => game.screen_key(key(name)?, *down),
         Raw::Pad { .. } => game.screen_pad(event.pad_reading().expect("a pad event")),
         Raw::Hover(at) => game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .input
             .pointer(point(*at), 0.0),
         Raw::Down(Contact::Pointer(button), at) => {
-            game.presentation
+            game.screens
+                .active_mut()
                 .primary_mut()
                 .input
                 .pointer(point(*at), 0.0);
@@ -271,7 +273,11 @@ impl TestGame {
     /// Whether the game itself is paused, as its player sees it.
     fn own_pause(&self) -> bool {
         let pause = self.session.world().state().pause.as_ref();
-        pause.is_some_and(|pause| pause.shown(self.presentation.primary().tool_hold).is_some())
+        pause.is_some_and(|pause| {
+            pause
+                .shown(self.screens.active().primary().tool_hold)
+                .is_some()
+        })
     }
 
     /// Take a press as the player's own. A tool's hold is nothing the player sees, so a press under
@@ -280,14 +286,14 @@ impl TestGame {
         &mut self,
         press: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if self.presentation.primary().tool_hold.is_none() {
+        if self.screens.active().primary().tool_hold.is_none() {
             return press(self);
         }
-        let paused = !self.presentation.primary().input.accepts_play_presses();
+        let paused = !self.screens.active().primary().input.accepts_play_presses();
         let held = self.own_pause();
-        self.presentation.primary_mut().input.paused(held);
+        self.screens.active_mut().primary_mut().input.paused(held);
         let done = press(self);
-        self.presentation.primary_mut().input.paused(paused);
+        self.screens.active_mut().primary_mut().input.paused(paused);
         done
     }
 
@@ -344,20 +350,20 @@ impl TestGame {
     pub(in crate::game) fn keep_tool_hold(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
         if !matches!(self.session.network().dev_access, super::Access::Solo) {
-            self.presentation.primary_mut().tool_hold = None;
+            self.screens.active_mut().primary_mut().tool_hold = None;
         }
         let switch = self.session.world().state().pause.as_ref();
         // What a recording commits is all it commits.
         let replays =
             self.session.record().playback.is_some() || self.session.record().replay_finished;
         if replays
-            || self.presentation.primary().tool_hold.is_none()
+            || self.screens.active().primary().tool_hold.is_none()
             || switch.is_some_and(|pause| pause.by.is_some())
         {
             return Ok(());
         }
         if !self.session.world().state().paused() {
-            self.presentation.primary_mut().tool_hold = Some(false);
+            self.screens.active_mut().primary_mut().tool_hold = Some(false);
         }
         self.pause();
         self.step()
@@ -413,7 +419,13 @@ impl TestGame {
                 "wait for the answer to the last screen request",
             ));
         }
-        let rest = self.presentation.primary().input.position.map(f64::from);
+        let rest = self
+            .screens
+            .active()
+            .primary()
+            .input
+            .position
+            .map(f64::from);
         let number = hand.with_pad.unwrap_or(1);
         if number == 0 || number > 1 && !self.seats_several() {
             return Err(Error::invalid(
@@ -432,7 +444,7 @@ impl TestGame {
                 .find(|(id, _)| *id == pad);
             known.map_or_else(PadReading::default, |(_, reading)| *reading)
         } else {
-            self.presentation.primary().input.pad.raw
+            self.screens.active().primary().input.pad.raw
         };
         let (downs, ups) = hand.events(raw, rest)?;
         let ticks = if reads { 0 } else { ticks };
@@ -444,7 +456,7 @@ impl TestGame {
             stage: Stage::Press,
             shown: false,
             // Nobody but this request moves a game without a host.
-            held: self.presentation.primary().tool_hold.is_some()
+            held: self.screens.active().primary().tool_hold.is_some()
                 || !self.session.services().hosted,
             from: self.game_tick(),
             pressed: Vec::new(),
@@ -599,7 +611,7 @@ impl TestGame {
         pad: PadId,
         fingers: &mut dyn Fingers,
     ) -> Result<Option<Value>> {
-        let interface = self.presentation.primary().interface.borrow();
+        let interface = self.screens.active().primary().interface.borrow();
         // `Music=40%` chooses a value for the control of that name.
         if let Raw::ChooseKey(name) = &event
             && let Some((label, value)) = name.split_once('=')
@@ -711,7 +723,7 @@ impl TestGame {
         if reading.buttons == 0 && !reading.pushed() {
             return None;
         }
-        let seating = &self.presentation.primary().seats.seating;
+        let seating = &self.screens.active().primary().seats.seating;
         let did = match told.last() {
             Some(Told::Ask(_)) => "asked_to_join",
             Some(Told::Join(_)) => "joined",
@@ -729,7 +741,7 @@ impl TestGame {
 
     /// What the screen says: each text and control with its words, its state and its place.
     fn screen_value(&self, fingers: &dyn Fingers) -> Value {
-        let interface = self.presentation.primary().interface.borrow();
+        let interface = self.screens.active().primary().interface.borrow();
         let focus = fingers.focus(self);
         let modal = interface.modal();
         let mut rows = Vec::new();
@@ -749,7 +761,14 @@ impl TestGame {
             "rows": rows,
         });
         if self.seats_several() {
-            let people = self.presentation.primary().seats.seating.people().iter();
+            let people = self
+                .screens
+                .active()
+                .primary()
+                .seats
+                .seating
+                .people()
+                .iter();
             value["here"] = people
                 .map(|person| {
                     let device = match person.at {

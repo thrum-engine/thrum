@@ -223,7 +223,7 @@ mod tests {
             hosted.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]))?;
         }
         assert!(hosted.session.local().is_none());
-        let shown = |game: &TestGame| game.presentation.primary().input.pad.turned[2];
+        let shown = |game: &TestGame| game.screens.active().primary().input.pad.turned[2];
         assert!(shown(&direct) > 0.0);
         assert_eq!(
             shown(&hosted).to_bits(),
@@ -277,7 +277,7 @@ mod tests {
             }
             game.step()?;
             picture(game)?;
-            assert_eq!(game.presentation.viewers().len(), 2);
+            assert_eq!(game.screens.active().viewers().len(), 2);
         }
         let mut rules = RulesWorker::open().unwrap();
         asking.store(true, Ordering::Relaxed);
@@ -291,7 +291,7 @@ mod tests {
             std::thread::yield_now();
         }
         let playing = |game: &TestGame| {
-            game.presentation.primary().input.friends[0]
+            game.screens.active().primary().input.friends[0]
                 .input
                 .accepts_play_presses()
         };

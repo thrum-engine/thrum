@@ -280,7 +280,8 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             assert_eq!(game.screen().sounds().len(), 1, "{alphas:?}");
             // Where the game goes is no longer the old scene's to say.
             assert!(
-                game.presentation
+                game.screens
+                    .active_mut()
                     .primary_mut()
                     .submission
                     .requested_scene
@@ -323,7 +324,7 @@ fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
     for slot in 1..4 {
         let mut screen = crate::frame::ViewerScreen::default();
         screen.viewer = slot;
-        game.presentation.add_viewer(screen);
+        game.screens.active_mut().add_viewer(screen);
     }
     game.press(Forge::DROP);
     for _ in 0..3 {
@@ -438,7 +439,7 @@ fn detached_readers_do_not_pin_the_recycled_resource_slots() -> Result {
     let mut held = Vec::new();
     for _ in 0..24 {
         game.step()?;
-        let current = game.presentation.published().current();
+        let current = game.screens.active().published().current();
         let copy = current.detach_owned();
         assert!(!std::ptr::eq(
             current.context.resource::<Hue>().unwrap(),
@@ -476,7 +477,7 @@ fn the_match_callback_belongs_to_the_primary_view_only() -> Result {
     game.screen().picture(true)?;
     let mut screen = crate::frame::ViewerScreen::default();
     screen.viewer = 1;
-    game.presentation.add_viewer(screen);
+    game.screens.active_mut().add_viewer(screen);
     let mut driver = game.driver();
     driver.viewer = 1;
     driver.render(0.0, Some(1.0), None, false)?;
@@ -493,13 +494,13 @@ fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Resu
     let TestGame {
         definition,
         session,
-        mut presentation,
+        mut screens,
     } = game;
     drop(session);
     let mut driver = super::FrameDriver {
         viewer: 0,
         definition: &definition,
-        presentation: &mut presentation,
+        presentation: screens.active_mut(),
         hosted: false,
     };
     for alpha in [0.0, 0.5, 1.0] {

@@ -24,7 +24,7 @@ pub(super) fn ready(
 ) -> crate::Result<()> {
     assets.verify(game)?;
     // First, so that the recording that begins here knows of it.
-    game.presentation.primary_mut().tool_hold = prior.presentation.primary().tool_hold;
+    game.screens.active_mut().primary_mut().tool_hold = prior.screens.active().primary().tool_hold;
     game.retain_inputs()?;
     // A structural fallback starts a new scene. Preserve the agent's pause
     // using the same recorded pause commit as an initial MCP start.
@@ -60,8 +60,8 @@ fn keep_sound(
     let deep = next.is_3d();
     #[cfg(not(target_arch = "wasm32"))]
     let rains = next.definition.weather();
-    let speaker = next.presentation.primary_mut().speaker.get_mut();
-    speaker.carry_on(current.presentation.primary_mut().speaker.get_mut());
+    let speaker = next.screens.active_mut().primary_mut().speaker.get_mut();
+    speaker.carry_on(current.screens.active_mut().primary_mut().speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
     if speaker.output.is_none() {
         crate::sound::output::attach(
@@ -115,25 +115,30 @@ pub(super) fn handoff(
     // It still knows what it holds.
     next.session.services_mut().held_before.clear();
     // The maker's hand is still on what it tuned.
-    *next.presentation.tuned_mut() = std::mem::take(current.presentation.tuned_mut());
+    *next.screens.active_mut().tuned_mut() =
+        std::mem::take(current.screens.active_mut().tuned_mut());
     // What it draws next owes nothing to the last game's pictures.
     #[cfg(target_os = "macos")]
     if let Some(link) = next.session.link_mut() {
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
-    next.presentation.primary_mut().tool_hold = current.presentation.primary().tool_hold;
-    next.presentation.primary_mut().view3d_cuts += current.presentation.primary().view3d_cuts;
+    next.screens.active_mut().primary_mut().tool_hold =
+        current.screens.active().primary().tool_hold;
+    next.screens.active_mut().primary_mut().view3d_cuts +=
+        current.screens.active().primary().view3d_cuts;
     // A world that begins again looks where its scene says, if it says so.
-    if next.committed_tick() != 0 || !next.presentation.primary().input.aimed {
-        next.presentation
+    if next.committed_tick() != 0 || !next.screens.active().primary().input.aimed {
+        next.screens
+            .active_mut()
             .primary_mut()
             .input
-            .carry_looks(&current.presentation.primary().input);
+            .carry_looks(&current.screens.active().primary().input);
     }
     next.carry_seats(current);
-    next.presentation.primary_mut().input.touch.visible |=
-        current.presentation.primary().input.touch.visible;
-    next.presentation.primary_mut().input.device = current.presentation.primary().input.device;
+    next.screens.active_mut().primary_mut().input.touch.visible |=
+        current.screens.active().primary().input.touch.visible;
+    next.screens.active_mut().primary_mut().input.device =
+        current.screens.active().primary().input.device;
     next.session
         .saves_mut()
         .storage

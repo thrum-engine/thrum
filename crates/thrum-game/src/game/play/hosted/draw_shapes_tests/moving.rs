@@ -175,9 +175,14 @@ fn lamp(host: &Host, flat: bool) -> Option<[f32; 2]> {
     let mut game = host.host().source().game.borrow_mut();
     let lamp = game.single::<With<rules::Lamp>>().expect("a lamp");
     let page = game.session.world().latest().expect("a page");
-    let alpha = game.presentation.primary().drawn_alpha.expect("a picture");
+    let alpha = game
+        .screens
+        .active()
+        .primary()
+        .drawn_alpha
+        .expect("a picture");
     if flat {
-        let looks = game.presentation.primary().looks.borrow();
+        let looks = game.screens.active().primary().looks.borrow();
         let handle = game
             .session
             .world()
@@ -190,7 +195,7 @@ fn lamp(host: &Host, flat: bool) -> Option<[f32; 2]> {
         return (!stood.hidden).then_some([320.0 + x * 40.0, 180.0 - y * 40.0]);
     }
     let at = game.screen().model_pose(lamp)?.position;
-    let view = game.presentation.primary().view3d.expect("a view");
+    let view = game.screens.active().primary().view3d.expect("a view");
     view.pixel(at, EXTENT.map(|axis| axis as f32))
 }
 

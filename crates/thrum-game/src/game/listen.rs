@@ -82,14 +82,15 @@ impl TestGame {
         let mixer = Mixer::unheard().map_err(|why| Error::invalid("listen", why))?;
         let deep = self.is_3d();
         let mut output = Output::new(Box::new(mixer), products, sounds, tracks, deep);
-        output.begins(self.presentation.primary().seconds_f64);
+        output.begins(self.screens.active().primary().seconds_f64);
         output.keep_all();
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .speaker
             .get_mut()
             .hear_through(output);
-        self.presentation.listen(true);
+        self.screens.active_mut().listen(true);
         Ok(())
     }
 
@@ -111,13 +112,17 @@ impl TestGame {
 
     /// Show the picture after a tick of a game that is listened to.
     pub(super) fn hear_tick(&mut self) -> Result {
-        if self.presentation.listening() {
+        if self.screens.active().listening() {
             let tick = crate::Num::ratio(1, u64::from(self.definition.program().rate()));
             // Only a tool steps a game that a tool holds.
             #[cfg(all(feature = "dev", thrum_play))]
             {
-                self.presentation.primary_mut().speaker.get_mut().stepped =
-                    self.presentation.primary().tool_hold.is_some();
+                self.screens
+                    .active_mut()
+                    .primary_mut()
+                    .speaker
+                    .get_mut()
+                    .stepped = self.screens.active().primary().tool_hold.is_some();
             }
             self.draw(tick.float())?;
             self.submit_screen_picture();
@@ -127,11 +132,12 @@ impl TestGame {
 
     /// What a player would have heard in the last seconds, if it is kept.
     pub(super) fn hear_last(&self, seconds: f64) -> Option<Heard> {
-        let mut speaker = self.presentation.primary().speaker.borrow_mut();
+        let mut speaker = self.screens.active().primary().speaker.borrow_mut();
         let (frames, mut report) = speaker.listen(seconds)?;
         drop(speaker);
         if let Some(sounded) = self
-            .presentation
+            .screens
+            .active()
             .primary()
             .sounded
             .as_ref()
@@ -189,7 +195,8 @@ impl TestGame {
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn hear_only(&mut self, sound: Option<&str>) -> Result {
         let output = self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .speaker
             .get_mut()

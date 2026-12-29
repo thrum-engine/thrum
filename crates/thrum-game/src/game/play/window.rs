@@ -10,7 +10,7 @@ use crate::{
 impl TestGame {
     /// The shell says how its window stands.
     pub(super) fn window_is(&mut self, state: WindowState) {
-        let window = self.presentation.primary_mut().window.get_mut();
+        let window = self.screens.active_mut().primary_mut().window.get_mut();
         let first = window.full_screen.is_none();
         let changed = window.full_screen != state.full_screen;
         window.full_screen = state.full_screen;
@@ -22,7 +22,8 @@ impl TestGame {
         // by its own button. A page fills the screen only as they press something, and says no
         // to any other wish.
         if cfg!(target_arch = "wasm32") || changed && !first {
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .change_value::<PictureOptions>(|picture| picture.full_screen = is);
         }
@@ -30,8 +31,9 @@ impl TestGame {
 
     /// What the player wants of it now.
     pub(super) fn window_ask(&self) -> WindowAsk {
-        let window = *self.presentation.primary().window.borrow();
-        self.presentation
+        let window = *self.screens.active().primary().window.borrow();
+        self.screens
+            .active()
             .primary()
             .with_value(|picture: Option<&PictureOptions>| WindowAsk {
                 full_screen: picture
@@ -136,7 +138,7 @@ mod tests {
             .unwrap();
         let wishes = |game: &crate::TestGame| {
             let wish = |picture: Option<&PictureOptions>| picture.unwrap().full_screen;
-            game.presentation.primary().with_value(wish)
+            game.screens.active().primary().with_value(wish)
         };
         let window = |full_screen| WindowState {
             full_screen: Some(full_screen),
@@ -145,7 +147,8 @@ mod tests {
             closes: true,
         };
         assert_eq!(game.window_ask().full_screen, None, "no window yet");
-        game.presentation
+        game.screens
+            .active_mut()
             .primary_mut()
             .change_value::<PictureOptions>(|picture| picture.full_screen = true);
         game.window_is(window(false));

@@ -138,7 +138,7 @@ impl Game {
         let mut played = crate::fault::quietly(|| again.play_run(run))?;
         let handoff = played.take_code_handoff()?;
         let (mut game, _) = self.start_for_reload(handoff)?;
-        game.presentation.primary_mut().tool_hold = held;
+        game.screens.active_mut().primary_mut().tool_hold = held;
         // One that drew when the program ended would end this one too.
         let drew = why["fault"]["frame_function"].as_str();
         let names = game
@@ -147,9 +147,9 @@ impl Game {
             .iter()
             .flatten()
             .map(|function| function.name);
-        game.presentation.primary_mut().left_out =
+        game.screens.active_mut().primary_mut().left_out =
             Some(names.filter(|name| drew == Some(name)).collect());
-        game.presentation.primary_mut().stopped = Some(Box::new(Stopped::before(why)));
+        game.screens.active_mut().primary_mut().stopped = Some(Box::new(Stopped::before(why)));
         Ok(Ok(game))
     }
 }

@@ -315,7 +315,7 @@ impl Player {
         self.asked = asked.filter(own).map(Aim::read);
         let world = self
             .trials
-            .start_play(&mut test, &self.ask.settings, None)?;
+            .start_play(&mut test, &self.ask.settings, None, true)?;
         self.held.clear();
         Ok(world)
     }

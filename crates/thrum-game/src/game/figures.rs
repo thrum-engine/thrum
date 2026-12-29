@@ -260,7 +260,8 @@ impl TestGame {
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn copy_bodies(&self) -> Bodies {
         Bodies(
-            self.presentation
+            self.screens
+                .active()
                 .primary()
                 .figures
                 .host
@@ -273,7 +274,8 @@ impl TestGame {
     /// on in the same stride and what it wears in the same folds.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn take_bodies(&mut self, bodies: &Bodies) {
-        self.presentation.primary_mut().figures.host = bodies.0.as_ref().map(|host| host.copy());
+        self.screens.active_mut().primary_mut().figures.host =
+            bodies.0.as_ref().map(|host| host.copy());
         self.sample_figures();
     }
 
@@ -309,7 +311,8 @@ impl TestGame {
     pub(super) fn sample_figures(&mut self) {
         if self.session.world().runtime().has_current_publication() {
             self.observe_publication();
-        } else if self.presentation.primary().figures.host.is_none() || !self.publish_screen_page()
+        } else if self.screens.active().primary().figures.host.is_none()
+            || !self.publish_screen_page()
         {
             return;
         }
@@ -479,7 +482,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn figure(&self, entity: Entity) -> Option<FigureLook> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .figures
             .host
@@ -506,7 +510,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn cloth(&mut self, entity: Entity, part: crate::ClothPart) -> Option<ClothLook> {
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .figures
             .host
@@ -520,8 +525,12 @@ mod registration {
     use crate::{__derive::link_figures, __library_load_scope, Game, Scene, TestGame};
 
     fn shows_figures(game: &mut TestGame) -> bool {
-        game.presentation.primary_mut().figures.ensure_host();
-        game.presentation.primary().figures.host.is_some()
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .figures
+            .ensure_host();
+        game.screens.active().primary().figures.host.is_some()
     }
 
     #[test]

@@ -170,7 +170,8 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
     });
     peer.game.session.world_mut().run_serially();
     peer.game
-        .presentation
+        .screens
+        .active_mut()
         .primary_mut()
         .set_value("replica-only screen state");
     let before = peer.digest();
@@ -189,7 +190,7 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
 
     assert_eq!(peer.tick(), tick);
     assert_eq!(
-        peer.game.presentation.primary().value::<&str>(),
+        peer.game.screens.active().primary().value::<&str>(),
         Some("replica-only screen state")
     );
     assert_eq!(peer.game.resource::<Age>().unwrap(), Age(11));

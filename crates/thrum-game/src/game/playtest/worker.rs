@@ -292,6 +292,7 @@ impl Trials {
         test: &mut Playtest,
         settings: &Settings,
         hands: Option<&Hands>,
+        wants_picture: bool,
     ) -> Result<TestGame> {
         let count = test
             .numbers
@@ -300,7 +301,19 @@ impl Trials {
                 Source::Events(kind) => Some(kind),
                 _ => None,
             });
-        let mode = crate::game::SessionMode::trial(count, test.bot.is_some());
+        // Old callbacks can inspect any screen. A narrow turn and event
+        // counters need only the session, even when the scene declares frames.
+        let viewer = wants_picture
+            || hands.is_some()
+            || matches!(test.bot, Some(Bot::Legacy(_)))
+            || !test.ends.is_empty()
+            || test
+                .numbers
+                .iter()
+                .any(|number| !matches!(number.source, Source::Events(_)));
+        #[cfg(feature = "sound")]
+        let viewer = viewer || test.listens;
+        let mode = crate::game::SessionMode::trial(count, test.bot.is_some(), viewer);
         let definition = &self.definition;
         let overrides = if settings.is_empty() {
             Vec::new()
@@ -536,7 +549,12 @@ fn run(
     let mut hands = test.recording.as_deref().map(Hands::read).transpose()?;
     let trials = game.select(hands.as_ref())?;
     let last = test.lasts.ticks(trials.definition.program().rate()).max(1);
-    let started = trials.start_play(&mut test, &play.settings, hands.as_ref())?;
+    let started = trials.start_play(
+        &mut test,
+        &play.settings,
+        hands.as_ref(),
+        play.record.is_some(),
+    )?;
     let world = world.insert(started);
     #[cfg(feature = "sound")]
     if test.listens {
@@ -600,8 +618,9 @@ mod tests {
         let mut world = game
             .trials(crate::ids::Epoch::Canonical)
             .unwrap()
-            .start_play(&mut test, &Settings::new(), None)
+            .start_play(&mut test, &Settings::new(), None, false)
             .unwrap();
+        assert!(world.screens.get().is_none());
         let mut hands = None;
         let mut random = crate::Random::for_bot(17);
         for _ in 0..1024 {
@@ -650,8 +669,9 @@ mod tests {
         let mut world = game
             .trials(crate::ids::Epoch::Canonical)
             .unwrap()
-            .start_play(&mut test, &Settings::new(), None)
+            .start_play(&mut test, &Settings::new(), None, false)
             .unwrap();
+        assert!(world.screens.get().is_none());
         let mut hands = None;
         let mut random = crate::Random::for_bot(1);
         for _ in 0..12 {
@@ -685,7 +705,7 @@ mod tests {
         let trials = game.trials(crate::ids::Epoch::Canonical).unwrap();
         let settings = Settings::new();
         let first = trials
-            .start_play(&mut Playtest::bare(0), &settings, None)
+            .start_play(&mut Playtest::bare(0), &settings, None, false)
             .unwrap();
         let schedule = first.session.world().runtime().schedule();
         std::thread::scope(|scope| {
@@ -695,7 +715,8 @@ mod tests {
                 scope.spawn(move || {
                     for seed in (worker..1000).step_by(4) {
                         let mut test = trials.scenarios[0].play(seed);
-                        let mut world = trials.start_play(&mut test, settings, None).unwrap();
+                        let mut world =
+                            trials.start_play(&mut test, settings, None, false).unwrap();
                         assert!(Arc::ptr_eq(&trials.definition, &world.definition));
                         assert!(std::ptr::eq(
                             schedule,
@@ -717,7 +738,7 @@ mod tests {
         let world = game
             .trials(crate::ids::Epoch::Canonical)
             .unwrap()
-            .start_play(&mut Playtest::bare(17), &Settings::new(), None)
+            .start_play(&mut Playtest::bare(17), &Settings::new(), None, false)
             .unwrap();
         assert_eq!(
             world.session.world().runtime().crew_policy(),

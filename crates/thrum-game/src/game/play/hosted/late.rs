@@ -73,10 +73,10 @@ impl World {
         let display = !link.has_no_display();
         // Retrospective hitch costs start with the first picture. They
         // never reactivate a closed profile or clear every rule's row.
-        world.track_hitches(&game.presentation.primary().notes);
+        world.track_hitches(&game.screens.active().primary().notes);
         let program = game.definition.program();
         let late = &mut link.late;
-        late.follow(&game.presentation.primary().notes);
+        late.follow(&game.screens.active().primary().notes);
         if let Some(frames) = &self.dev_frames {
             let mut done = frames.done.lock().expect("done pictures");
             for (submission, stages) in done.stages.drain(..) {
@@ -118,7 +118,7 @@ impl Source {
         if let Some(late) = late(&mut game) {
             late.arrive();
         }
-        game.presentation.primary().notes.clone()
+        game.screens.active().primary().notes.clone()
     }
 
     pub(super) fn late_drew(&self, start: Instant) {

@@ -151,7 +151,8 @@ impl MatchWorld {
         };
         world
             .game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .match_saves
@@ -162,7 +163,13 @@ impl MatchWorld {
             .world_mut()
             .track_prediction(!role.is_authority(), world.controller_rules.is_some());
         if world.controller_rules.is_some() {
-            world.game.presentation.primary_mut().predicted_events.early = true;
+            world
+                .game
+                .screens
+                .active_mut()
+                .primary_mut()
+                .predicted_events
+                .early = true;
         }
         #[cfg(feature = "dev")]
         {
@@ -250,7 +257,7 @@ impl MatchWorld {
             self.local_stay = player;
             self.profile_send = None;
             // A world played ahead has things in it that may not come to be. Its next confirmed tick is soon.
-            if !self.game.presentation.primary().prediction.whole.on() {
+            if !self.game.screens.active().primary().prediction.whole.on() {
                 self.confirm_owned_saves();
             }
         }
@@ -271,57 +278,67 @@ impl MatchWorld {
 
 impl TestGame {
     fn reset_match_screen(&mut self, baseline_tick: u64) {
-        if let Some(events) = self.presentation.events_mut() {
+        if let Some(events) = self.screens.active_mut().events_mut() {
             *events = crate::frame::events::EventRing::default();
             let baseline = events.counts_through(None);
             for callback in self.definition.frames().iter().flatten() {
                 callback.rewind(
-                    self.presentation.primary_mut(),
+                    self.screens.active_mut().primary_mut(),
                     baseline_tick,
                     &baseline,
                     true,
                 );
             }
         }
-        self.presentation.primary_mut().shown_scene = None;
+        self.screens.active_mut().primary_mut().shown_scene = None;
         self.session.controls_mut().input_scene = None;
         self.session.controls_mut().inputs = TickInputs::default();
         self.session.saves_mut().restore = None;
         self.session.controls_mut().pending_commands.clear();
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .submission
             .outbox
             .get_mut()
             .clear();
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .submission
             .replies
             .get_mut()
             .clear();
-        self.presentation
+        self.screens
+            .active()
             .primary()
             .submission
             .requested_pause
             .take();
         // A hold asked for and lost with the inputs is asked for again at once.
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .interface
             .get_mut()
             .asked_hold = None;
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene
             .get_mut()
             .take();
-        self.presentation.primary_mut().last_page = None;
-        self.presentation.primary_mut().reset_pose_cuts();
-        self.presentation.primary_mut().prediction = super::prediction::Presentation::default();
-        self.presentation.primary_mut().predicted_events.reset();
-        self.presentation.remember_places(None);
+        self.screens.active_mut().primary_mut().last_page = None;
+        self.screens.active_mut().primary_mut().reset_pose_cuts();
+        self.screens.active_mut().primary_mut().prediction =
+            super::prediction::Presentation::default();
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .predicted_events
+            .reset();
+        self.screens.active_mut().remember_places(None);
         self.session.resume_controls();
         self.sync_input_state();
     }

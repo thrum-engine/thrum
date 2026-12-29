@@ -39,21 +39,24 @@ impl TestGame {
         self.session.record().recording.as_ref()?;
         Some(Queues {
             empty: self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .outbox
                 .get_mut()
                 .is_empty(),
             replies: self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .replies
                 .get_mut()
                 .len(),
             scene_pending: self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
@@ -64,7 +67,8 @@ impl TestGame {
 
     pub(super) fn observe_frame_outputs(&mut self, before: &Queues, pause: Option<bool>) {
         let command = if before.empty {
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .outbox
@@ -76,7 +80,8 @@ impl TestGame {
         };
         let scene = !before.scene_pending
             && self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
@@ -84,7 +89,8 @@ impl TestGame {
                 .is_some();
         let replies = before.replies
             ..self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .replies
@@ -108,13 +114,13 @@ impl TestGame {
     /// Keep an event of the device of one person at this machine.
     pub(super) fn observe_input_at(&mut self, place: usize, event: impl FnOnce() -> ScreenEvent) {
         if self.session.record().recording.is_some() {
-            let time = f64::from(self.presentation.primary().seconds);
+            let time = f64::from(self.screens.active().primary().seconds);
             #[cfg(all(
                 thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             let time = if self.session.services().hosted {
-                self.presentation.primary().observed.as_secs_f64()
+                self.screens.active().primary().observed.as_secs_f64()
             } else {
                 time
             };
@@ -156,7 +162,16 @@ impl TestGame {
     }
 
     pub(super) fn observe_pad(&mut self, place: usize, reading: PadReading) {
-        if self.presentation.primary_mut().input.at(place).pad.raw != reading {
+        if self
+            .screens
+            .active_mut()
+            .primary_mut()
+            .input
+            .at(place)
+            .pad
+            .raw
+            != reading
+        {
             self.observe_input_at(place, || ScreenEvent::Pad {
                 connected: reading.connected,
                 buttons: reading.buttons,

@@ -177,7 +177,7 @@ fn pictures(
         let (ambient, drawn_lights, lamp, stride) = {
             let source = host.host().source();
             let game = source.game.borrow_mut();
-            let looks = game.presentation.primary().looks.borrow();
+            let looks = game.screens.active().primary().looks.borrow();
             let lights = &looks.lights;
             let ambient = lights.ambient.map_or([1.0; 3], rgb);
             let drawn = lights

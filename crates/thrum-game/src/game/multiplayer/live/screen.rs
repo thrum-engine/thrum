@@ -10,7 +10,8 @@ use crate::{
 impl RunningGame {
     pub(super) fn apply_screen_request(&mut self, now: u64) -> Result {
         let intent = self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .lobby
@@ -98,7 +99,11 @@ impl RunningGame {
             .map(|(status, body)| (*status, body.as_slice()))
             .map_err(|failure| *failure);
         let Some(found) = self.service_answered(&courier.asking, reply) else {
-            self.presentation.primary_mut().submission.outbox_closed = true;
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .submission
+                .outbox_closed = true;
             return Ok(());
         };
         let (invite, hosted, last_ask) = (
@@ -156,7 +161,11 @@ impl RunningGame {
 
     /// Leave the solo game running, with its lobby saying why there is no match.
     fn close_session(&mut self, reason: closing::CloseReason) {
-        self.presentation.primary_mut().submission.outbox_closed = true;
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .outbox_closed = true;
         self.session.network_mut().connection.close(reason);
     }
 
@@ -202,14 +211,19 @@ impl RunningGame {
         game.session.network_mut().connection.invite = None;
         game.session.network_mut().connection.hosted = false;
         *game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .lobby
             .ticket_copy
             .get_mut() = None;
         game.session.network_mut().connection.ticket_copy_result = None;
-        game.presentation.primary_mut().submission.outbox_closed = false;
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .outbox_closed = false;
         *self = Self::Solo(game);
         Ok(())
     }

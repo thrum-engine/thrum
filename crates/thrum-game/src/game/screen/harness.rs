@@ -96,7 +96,7 @@ impl TestScreen<'_> {
     pub fn pad_connected(&mut self, connected: bool) {
         let reading = crate::__derive::PadReading {
             connected,
-            ..self.0.presentation.primary().input.pad.raw
+            ..self.0.screens.active().primary().input.pad.raw
         };
         self.0.screen_pad(if connected {
             reading
@@ -108,7 +108,7 @@ impl TestScreen<'_> {
     fn connected_pad(&self) -> crate::__derive::PadReading {
         crate::__derive::PadReading {
             connected: true,
-            ..self.0.presentation.primary().input.pad.raw
+            ..self.0.screens.active().primary().input.pad.raw
         }
     }
 
@@ -120,7 +120,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().rumbles().is_empty());
     /// ```
     pub fn rumbles(&mut self) -> Vec<crate::RumblePulse> {
-        crate::frame::pad::take_rumble(&self.0.presentation.primary().input.remap)
+        crate::frame::pad::take_rumble(&self.0.screens.active().primary().input.remap)
     }
 
     /// The prompts in the current picture, each with the device whose glyph it shows.
@@ -136,7 +136,8 @@ impl TestScreen<'_> {
             return Vec::new();
         }
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .interface
             .borrow()
@@ -159,7 +160,7 @@ impl TestScreen<'_> {
     /// game.screen().touch_screen();
     /// ```
     pub fn touch_screen(&mut self) {
-        self.0.presentation.primary_mut().input.show_touch();
+        self.0.screens.active_mut().primary_mut().input.show_touch();
     }
 
     /// Set the virtual touch viewport size and safe-area insets `[left, top, right, bottom]` in points.
@@ -173,7 +174,8 @@ impl TestScreen<'_> {
         self.0.sync_touch_bindings();
         self.0.observe_input(|| Raw::Viewport(size, insets));
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .input
             .touch
@@ -192,7 +194,8 @@ impl TestScreen<'_> {
         self.0
             .observe_input(|| Raw::Down(Contact::Touch(id), [x, y].map(f64::from)));
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .input
             .touch_down(id, [x, y]);
@@ -210,7 +213,8 @@ impl TestScreen<'_> {
         self.0
             .observe_input(|| Raw::Move(Contact::Touch(id), [x, y].map(f64::from)));
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .input
             .touch_move(id, [x, y]);
@@ -227,7 +231,7 @@ impl TestScreen<'_> {
     pub fn touch_up(&mut self, id: u64, x: f32, y: f32) {
         self.0
             .observe_input(|| Raw::Up(Contact::Touch(id), Some([x, y].map(f64::from))));
-        self.0.presentation.primary_mut().input.touch_up(id);
+        self.0.screens.active_mut().primary_mut().input.touch_up(id);
     }
 
     /// Cancel an active touch contact.
@@ -240,7 +244,12 @@ impl TestScreen<'_> {
     /// ```
     pub fn touch_cancel(&mut self, id: u64) {
         self.0.observe_input(|| Raw::Cancel(Contact::Touch(id)));
-        self.0.presentation.primary_mut().input.touch_cancel(id);
+        self.0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .input
+            .touch_cancel(id);
     }
 
     /// Read the active virtual stick's center in screen points, or `None` when hidden.
@@ -252,7 +261,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn touch_stick_position(&self) -> Option<[f32; 2]> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .input
             .touch
@@ -268,7 +278,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().touch_stick_radius() > 0.0);
     /// ```
     pub fn touch_stick_radius(&self) -> f32 {
-        self.0.presentation.primary().input.touch.stick_radius()
+        self.0.screens.active().primary().input.touch.stick_radius()
     }
 
     /// Read the center of a drawn touch button in screen points.
@@ -281,7 +291,8 @@ impl TestScreen<'_> {
     pub fn touch_button_center(&mut self, label: &str) -> Option<[f32; 2]> {
         self.0.sync_touch_bindings();
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .input
             .touch
@@ -298,11 +309,17 @@ impl TestScreen<'_> {
     pub fn move_pointer(&mut self, dx: f32, dy: f32) {
         self.0.observe_input(|| Raw::Motion([dx, dy]));
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .input
             .pointer([dx, dy], 0.0);
-        self.0.presentation.primary_mut().input.movement([dx, dy]);
+        self.0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .input
+            .movement([dx, dy]);
     }
 
     /// Read where a heading or aim looks on this screen now, ahead of the tick that will admit it.
@@ -337,7 +354,7 @@ impl TestScreen<'_> {
     pub fn wheel(&mut self, notches: f32) {
         let up = f64::from(notches) * crate::frame::zoom::NOTCH;
         self.0.observe_input(|| Raw::Scroll([0.0; 2], [0.0, up]));
-        self.0.presentation.primary_mut().input.wheel(up);
+        self.0.screens.active_mut().primary_mut().input.wheel(up);
     }
 
     /// Move two fingers on this screen's trackpad apart to so many times as far, or together below 1. For the
@@ -355,7 +372,8 @@ impl TestScreen<'_> {
         self.0
             .observe_input(|| Raw::Pinch([0.0; 2], f64::from(times)));
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .input
             .pinch(f64::from(times));
@@ -378,7 +396,8 @@ impl TestScreen<'_> {
             .and_then(|field| {
                 let map = crate::names::registered::<A>();
                 self.0
-                    .presentation
+                    .screens
+                    .active()
                     .primary()
                     .input
                     .zooms
@@ -435,7 +454,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn sounds(&mut self) -> Vec<crate::PlayedSound> {
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .speaker
             .get_mut()
@@ -460,7 +480,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn unheard(&mut self) -> Vec<crate::UnheardSound> {
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .speaker
             .get_mut()
@@ -476,7 +497,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn sounding(&mut self) -> Vec<crate::SoundingEntity> {
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .speaker
             .get_mut()
@@ -491,7 +513,13 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().music().track, MusicAsset::SILENCE);
     /// ```
     pub fn music(&mut self) -> crate::PlayingMusic {
-        self.0.presentation.primary_mut().speaker.get_mut().music()
+        self.0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .music()
     }
 
     /// Give this screen a mix with no device, holding these cooked products by catalog name.
@@ -508,7 +536,13 @@ impl TestScreen<'_> {
         use crate::sound::output::{Given, Mixer, Output};
         let mixer = Mixer::buffer().expect("a mix with default limits");
         let deep = self.0.is_3d();
-        self.0.presentation.primary_mut().speaker.get_mut().output = Some(Output::new(
+        self.0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .output = Some(Output::new(
             Box::new(mixer),
             Box::new(Given::named(products)),
             &[],
@@ -528,7 +562,15 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     #[cfg(feature = "sound")]
     pub fn __save_products(&mut self, products: Vec<(String, Vec<u8>)>) {
-        if let Some(output) = &mut self.0.presentation.primary_mut().speaker.get_mut().output {
+        if let Some(output) = &mut self
+            .0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .output
+        {
             output.give(crate::sound::output::Given::named(products).0);
         }
     }
@@ -544,13 +586,27 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     #[cfg(feature = "sound")]
     pub fn __listen(&mut self, frames: usize) -> crate::sound::output::Heard {
-        let Some(output) = &mut self.0.presentation.primary_mut().speaker.get_mut().output else {
+        let Some(output) = &mut self
+            .0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .output
+        else {
             return crate::sound::output::Heard::default();
         };
         let samples = output.pull(frames).unwrap_or_default();
         let mut heard = output.heard();
         heard.samples = samples;
-        self.0.presentation.primary_mut().speaker.get_mut().settle();
+        self.0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .settle();
         heard
     }
 
@@ -563,7 +619,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn bursts(&self) -> Vec<crate::Vec2> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -594,7 +651,8 @@ impl TestScreen<'_> {
         let sprite = self.0.get::<crate::Sprite>(entity).ok()?;
         Some(
             self.0
-                .presentation
+                .screens
+                .active()
                 .primary()
                 .looks
                 .borrow()
@@ -623,7 +681,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn sprite_pose(&self, entity: crate::Entity) -> Option<crate::Pose2d> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -642,7 +701,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn drawn_sprites(&self) -> Vec<crate::DrawnSprite> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -668,7 +728,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn drawn_shapes(&self) -> Vec<crate::DrawnShape> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -688,7 +749,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn particles(&self) -> Vec<crate::DrawnParticle> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -711,7 +773,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().particles3d()[0].at, [0.0, 1.0, 0.0]);
     /// ```
     pub fn particles3d(&self) -> Vec<crate::DrawnParticle3d> {
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         let settled = looks.particles.iter().flat_map(|all| &all.settled3d);
         settled.map(|settled| settled.drawn.clone()).collect()
     }
@@ -729,7 +791,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().bursts3d()[0].effect, DUST);
     /// ```
     pub fn bursts3d(&self) -> Vec<crate::DrawnBurst3d> {
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         let groups = looks.particles.iter().flat_map(|all| &all.groups);
         groups
             .filter(|group| group.burst)
@@ -752,7 +814,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().lines3d()[0].points, [[0.0; 3], [0.0, 2.0, 0.0]]);
     /// ```
     pub fn lines3d(&self) -> Vec<crate::DrawnLine3d> {
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         let drawn = looks.drawn3d.iter();
         drawn
             .flat_map(|drawn| drawn.ribbons.iter().map(|line| line.read(&drawn.joints)))
@@ -772,7 +834,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().decals()[0].normal, [0.0, 1.0, 0.0]);
     /// ```
     pub fn decals(&self) -> Vec<crate::DrawnDecal> {
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         let shown = looks.drawn3d.iter().flat_map(|drawn| &drawn.shown_decals);
         shown.map(|decal| decal.drawn).collect()
     }
@@ -787,7 +849,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn skipped_particles(&self) -> u64 {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -807,7 +870,8 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     pub fn __has_particle_storage(&self) -> bool {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -826,7 +890,8 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     pub fn __particles_cpu_ns(&self) -> u64 {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -848,7 +913,14 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().ambient(), Some(Color::NIGHT));
     /// ```
     pub fn ambient(&self) -> Option<crate::Color> {
-        self.0.presentation.primary().looks.borrow().lights.ambient
+        self.0
+            .screens
+            .active()
+            .primary()
+            .looks
+            .borrow()
+            .lights
+            .ambient
     }
 
     /// Read the value the last picture gives a field of its sprite shader's `Inputs`: the
@@ -868,7 +940,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn shader_input<T: crate::ShaderValue>(&self, input: crate::ShaderInput<T>) -> T {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .with_value::<crate::ShaderInputs, _>(|inputs| {
                 inputs.map_or_else(|| T::from_components([0.0; 4]), |inputs| inputs.get(input))
@@ -889,7 +962,7 @@ impl TestScreen<'_> {
     /// assert!(time >= 0.0 && scene_time >= 0.0);
     /// ```
     pub fn shader_clocks(&self) -> [f32; 2] {
-        self.0.presentation.primary().shader_clocks
+        self.0.screens.active().primary().shader_clocks
     }
 
     /// Read every light the last picture shows, where it shows it: each entity's
@@ -915,7 +988,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn lights(&self) -> Vec<crate::LightLook> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -944,7 +1018,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn lights3d(&self) -> Vec<crate::LightLook3d> {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .looks
             .borrow()
@@ -962,13 +1037,13 @@ impl TestScreen<'_> {
     /// ```
     #[doc(hidden)]
     pub fn __sprite_dressing(&self, entity: crate::Entity) -> (Option<crate::Color>, Option<f32>) {
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         let dressing = looks.dressing.get(&entity);
         (
             dressing.and_then(|value| value.tint),
             dressing
                 .and_then(|value| value.playing)
-                .map(|playing| self.0.presentation.primary().seconds - playing.since),
+                .map(|playing| self.0.screens.active().primary().seconds - playing.since),
         )
     }
 
@@ -998,7 +1073,7 @@ impl TestScreen<'_> {
     pub fn advance(&mut self, time: Seconds) -> Result {
         self.0.draw(time.num().float())?;
         self.0.submit_screen_interface();
-        self.0.presentation.discard_test_picture(false);
+        self.0.screens.active_mut().discard_test_picture(false);
         Ok(())
     }
 
@@ -1016,12 +1091,12 @@ impl TestScreen<'_> {
             self.0.submit_screen_picture();
         }
         // An explicitly discarded observation must keep the previous submitted controls.
-        self.0.presentation.discard_test_picture(!submitted);
+        self.0.screens.active_mut().discard_test_picture(!submitted);
         Ok(())
     }
 
     fn observe_interface(&mut self) -> Result {
-        if !self.0.presentation.test_picture_discarded() {
+        if !self.0.screens.active().test_picture_discarded() {
             // Frame-local values can change while a picture is being described. The
             // last description is not necessarily current even at the same tick.
             self.0.draw(0.0)?;
@@ -1090,7 +1165,7 @@ impl TestScreen<'_> {
     /// ```
     pub fn shown(&mut self, label: &str) -> Option<String> {
         self.observe_interface().ok()?;
-        let interface = self.0.presentation.primary().interface.borrow();
+        let interface = self.0.screens.active().primary().interface.borrow();
         let mut controls = interface.controls();
         controls
             .find(|control| control.label == label)?
@@ -1105,7 +1180,7 @@ impl TestScreen<'_> {
     fn work(&mut self, target: TestTarget, value: Option<&str>) -> Result {
         self.observe_interface()?;
         let game = &mut *self.0;
-        let interface = game.presentation.primary_mut().interface.get_mut();
+        let interface = game.screens.active_mut().primary_mut().interface.get_mut();
         let (id, edit) = target.resolve(interface, value)?;
         // The layout id is a hash of numbers that a page has smaller, so it cannot travel
         // between a native recording and a browser replay.
@@ -1114,7 +1189,8 @@ impl TestScreen<'_> {
             (TestTarget::Label(text), None) => Raw::ClickLabel(text.clone()),
             (TestTarget::Key(text, _), _) => Raw::ChooseKey(text.clone()),
         });
-        game.presentation
+        game.screens
+            .active_mut()
             .primary_mut()
             .interface
             .get_mut()
@@ -1126,7 +1202,7 @@ impl TestScreen<'_> {
         });
 
         let drawn = game.draw(0.0);
-        let interface = game.presentation.primary_mut().interface.get_mut();
+        let interface = game.screens.active_mut().primary_mut().interface.get_mut();
         let action = interface.test_activation.take().expect("named action");
         if !action.consumed {
             drawn?;
@@ -1141,10 +1217,11 @@ impl TestScreen<'_> {
         match drawn {
             Ok(()) => {
                 game.submit_screen_picture();
-                game.presentation.discard_test_picture(false);
+                game.screens.active_mut().discard_test_picture(false);
             }
             Err(error) => game
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .diagnostics
                 .push(error.to_string()),
@@ -1163,7 +1240,8 @@ impl TestScreen<'_> {
             return false;
         }
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .interface
             .borrow()
@@ -1211,7 +1289,7 @@ impl TestScreen<'_> {
         }
         self.observe_interface()?;
         self.0.sync_touch_bindings();
-        let interface = self.0.presentation.primary().interface.borrow();
+        let interface = self.0.screens.active().primary().interface.borrow();
         let groups = &interface.submitted;
         let modal = interface.modal();
         #[expect(
@@ -1220,9 +1298,24 @@ impl TestScreen<'_> {
         )]
         let points = size.map(|side| (f64::from(side) / f64::from(whole_density(density))) as f32);
         let touch = (!modal)
-            .then(|| self.0.presentation.primary().input.touch.buttons_on(points))
+            .then(|| {
+                self.0
+                    .screens
+                    .active()
+                    .primary()
+                    .input
+                    .touch
+                    .buttons_on(points)
+            })
             .flatten();
-        let larger = self.0.presentation.primary().comfort().text_size.times();
+        let larger = self
+            .0
+            .screens
+            .active()
+            .primary()
+            .comfort()
+            .text_size
+            .times();
         let theme = self
             .0
             .definition
@@ -1245,7 +1338,7 @@ impl TestScreen<'_> {
             return Vec::new();
         }
         let theme = &self.0.definition.theme();
-        let interface = self.0.presentation.primary().interface.borrow();
+        let interface = self.0.screens.active().primary().interface.borrow();
         let groups = interface.submitted.iter();
         let painted = groups
             .clone()
@@ -1292,7 +1385,7 @@ impl TestScreen<'_> {
         if self.observe_interface().is_err() {
             return Vec::new();
         }
-        let interface = self.0.presentation.primary().interface.borrow();
+        let interface = self.0.screens.active().primary().interface.borrow();
         interface
             .submitted
             .iter()
@@ -1313,7 +1406,7 @@ impl TestScreen<'_> {
     /// fn waiting(screen: &thrum::TestScreen) -> bool { !screen.diagnostics().is_empty() }
     /// ```
     pub fn diagnostics(&self) -> &[String] {
-        &self.0.presentation.primary().diagnostics
+        &self.0.screens.active().primary().diagnostics
     }
 
     /// Select the player whose offer and other local data the test picture reads.
@@ -1324,8 +1417,8 @@ impl TestScreen<'_> {
     /// ```
     #[doc(hidden)]
     pub fn __view_as(&mut self, player: crate::Player) {
-        self.0.presentation.primary_mut().player = Some(player);
-        self.0.presentation.discard_test_picture(false);
+        self.0.screens.active_mut().primary_mut().player = Some(player);
+        self.0.screens.active_mut().discard_test_picture(false);
     }
 
     /// Offer an explicit reply through the same admission path as MyOffer.
@@ -1334,7 +1427,7 @@ impl TestScreen<'_> {
     /// fn choose(screen: &mut thrum::TestScreen, id: thrum::OfferId) { screen.reply(id, 1_u32); }
     /// ```
     pub fn reply<T: crate::Data>(&mut self, id: crate::OfferId, choice: T) {
-        let screen = self.0.presentation.primary_mut();
+        let screen = self.0.screens.active_mut().primary_mut();
         let player = screen.player.unwrap_or(crate::Player::FIRST);
         self.reply_for(player, id, choice);
     }
@@ -1353,7 +1446,8 @@ impl TestScreen<'_> {
         choice: T,
     ) {
         self.0
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .replies
@@ -1369,7 +1463,7 @@ impl TestScreen<'_> {
     /// game.screen().window(1080.0, 1920.0);
     /// ```
     pub fn window(&mut self, width: f32, height: f32) {
-        self.0.presentation.primary_mut().test_window = Some([width, height]);
+        self.0.screens.active_mut().primary_mut().test_window = Some([width, height]);
     }
 
     /// The running screen's current 2D camera.
@@ -1379,7 +1473,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn camera2d(&self) -> crate::Camera2d {
         self.0
-            .presentation
+            .screens
+            .active()
             .primary()
             .value()
             .unwrap_or(self.0.definition.views()[self.0.session.world().state().stage.scene].camera)

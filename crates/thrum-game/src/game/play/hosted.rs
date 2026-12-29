@@ -320,7 +320,11 @@ impl LiveHost {
         #[cfg(not(thrum_flat))]
         let art = game.definition.art();
         #[cfg(not(thrum_flat))]
-        game.presentation.primary_mut().figures.know(&assets, &art);
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .figures
+            .know(&assets, &art);
         if !assets.effects.is_empty() {
             game.install_effects(assets.effects.clone());
         }
@@ -334,9 +338,14 @@ impl LiveHost {
         let hears = [deep, game.definition.weather(), keeps];
         #[cfg(all(feature = "sound", any(target_os = "macos", target_os = "ios")))]
         {
-            game.presentation.primary_mut().speaker.get_mut().hearer = assets.hearer.clone();
+            game.screens
+                .active_mut()
+                .primary_mut()
+                .speaker
+                .get_mut()
+                .hearer = assets.hearer.clone();
             crate::sound::output::attach(
-                game.presentation.primary_mut().speaker.get_mut(),
+                game.screens.active_mut().primary_mut().speaker.get_mut(),
                 &assets.sounds,
                 &assets.tracks,
                 assets.store.as_deref(),
@@ -345,7 +354,7 @@ impl LiveHost {
         }
         #[cfg(all(feature = "sound", target_arch = "wasm32"))]
         crate::sound::output::attach(
-            game.presentation.primary_mut().speaker.get_mut(),
+            game.screens.active_mut().primary_mut().speaker.get_mut(),
             &assets.sounds,
             &assets.tracks,
             cooked.as_ref(),
@@ -371,7 +380,7 @@ impl LiveHost {
         let look = thrum_render::look::Look::reference();
         #[cfg(not(thrum_flat))]
         let look = if game.is_3d() {
-            game.presentation.look().drawn()
+            game.screens.active().look().drawn()
         } else {
             thrum_render::look::Look::reference()
         };
@@ -918,7 +927,8 @@ impl Game for LiveHost {
             source
                 .game
                 .borrow_mut()
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .activity
                 .redraw = true;
@@ -970,7 +980,7 @@ impl Game for LiveHost {
                         ))
                     }),
                     game.is_3d().then(|| {
-                        thrum_app::frame_costs::scene(host, &game.presentation.look().drawn())
+                        thrum_app::frame_costs::scene(host, &game.screens.active().look().drawn())
                     }),
                 );
                 let link = game.session.link_mut().as_mut().expect("attached tool");
@@ -1289,7 +1299,12 @@ impl World {
             return None;
         }
         let tick = game.committed_tick();
-        let observed = game.presentation.primary().observed.saturating_add(lead);
+        let observed = game
+            .screens
+            .active()
+            .primary()
+            .observed
+            .saturating_add(lead);
         let alpha = game.playout(observed).map_or(1.0, |sample| {
             (sample.position - tick.saturating_sub(1) as f64).clamp(0.0, 1.0) as f32
         });
@@ -1326,7 +1341,8 @@ impl World {
         if visible {
             self.game
                 .borrow_mut()
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .input
                 .show_touch();
@@ -1345,7 +1361,8 @@ impl World {
     pub(super) fn snap_camera(&self) {
         self.game
             .borrow_mut()
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .snap_camera = true;
     }
@@ -1370,7 +1387,8 @@ impl World {
             Some((from, standing.cut(entity)))
         });
         let active = character.and_then(|entity| {
-            game.presentation
+            game.screens
+                .active()
                 .primary()
                 .looks
                 .borrow()
@@ -1379,7 +1397,8 @@ impl World {
                 .and_then(|dressing| dressing.playing)
         });
         let camera = game
-            .presentation
+            .screens
+            .active()
             .primary()
             .value::<Camera2d>()
             .unwrap_or_default();
@@ -1402,7 +1421,7 @@ impl World {
             value.0.label()
         });
         let (set, _) = game.definition.program().level(state.stage.scene);
-        let looks = game.presentation.primary().looks.borrow();
+        let looks = game.screens.active().primary().looks.borrow();
         let tile_sheets: std::collections::BTreeSet<_> = state
             .environment
             .level
@@ -1431,7 +1450,7 @@ impl World {
             .map(|view| view.borrow_mut().witness());
         #[cfg(not(thrum_ui))]
         let interface: Option<()> = None;
-        let shown = game.presentation.primary().interface.borrow();
+        let shown = game.screens.active().primary().interface.borrow();
         let ui_text = shown
             .submitted
             .iter()
@@ -1452,7 +1471,7 @@ impl World {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let input = &game.presentation.primary().input;
+        let input = &game.screens.active().primary().input;
         let pad = serde_json::json!({
             "device": format!("{:?}", input.device),
             "connected": input.pad.connected(),
@@ -1562,10 +1581,10 @@ impl FrameWorld for World {
         }) {
             return None;
         }
-        Some(game.presentation.activity())
+        Some(game.screens.active().activity())
     }
     fn presented(&mut self) {
-        for screen in self.game.borrow_mut().presentation.viewers_mut() {
+        for screen in self.game.borrow_mut().screens.active_mut().viewers_mut() {
             screen.activity.redraw = false;
         }
     }
@@ -1615,7 +1634,7 @@ impl FrameWorld for World {
         let started = Instant::now();
         let mut running = self.game.borrow_mut();
         let game: &mut TestGame = &mut running;
-        game.presentation.primary_mut().observed = now;
+        game.screens.active_mut().primary_mut().observed = now;
         #[cfg(not(target_arch = "wasm32"))]
         let arrived = if self.pace.busy() {
             let returned = self
@@ -1652,7 +1671,7 @@ impl FrameWorld for World {
         #[cfg(feature = "dev")]
         self.late_begins(game, now);
         for event in self.input.lock().expect("platform input").drain(..) {
-            game.presentation.primary_mut().activity.redraw = true;
+            game.screens.active_mut().primary_mut().activity.redraw = true;
             #[cfg(feature = "dev")]
             if pick::takes(game, &event) {
                 continue;
@@ -1660,7 +1679,7 @@ impl FrameWorld for World {
             if sent::takes(game, &event)? {
                 continue;
             }
-            let input = &mut game.presentation.primary_mut().input;
+            let input = &mut game.screens.active_mut().primary_mut().input;
             match event {
                 DeviceEvent::Key(key, pressed) => {
                     #[cfg(thrum_ui)]
@@ -1701,11 +1720,19 @@ impl FrameWorld for World {
                     game.observe_input(|| {
                         super::super::observation::ScreenEvent::Hover(at.map(f64::from))
                     });
-                    game.presentation.primary_mut().input.pointer(at, 0.0);
+                    game.screens
+                        .active_mut()
+                        .primary_mut()
+                        .input
+                        .pointer(at, 0.0);
                 }
                 DeviceEvent::Pointer(PointerEvent::Motion(delta)) => {
                     game.observe_input(|| super::super::observation::ScreenEvent::Motion(delta));
-                    game.presentation.primary_mut().input.movement(delta);
+                    game.screens
+                        .active_mut()
+                        .primary_mut()
+                        .input
+                        .movement(delta);
                 }
                 DeviceEvent::Pointer(PointerEvent::Button(button, pressed)) => {
                     #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
@@ -1758,7 +1785,8 @@ impl FrameWorld for World {
                     if let thrum_ui::Event::Text(text, thrum_ui::TextSource::Paste) = &event
                         && game.session.network().connection.enabled
                         && game
-                            .presentation
+                            .screens
+                            .active()
                             .primary()
                             .interface
                             .borrow()
@@ -1770,7 +1798,8 @@ impl FrameWorld for World {
                                 && crate::game::multiplayer::service::code_in(text).is_some()))
                     {
                         *game
-                            .presentation
+                            .screens
+                            .active_mut()
                             .primary_mut()
                             .submission
                             .lobby
@@ -1825,7 +1854,7 @@ impl FrameWorld for World {
         #[cfg(feature = "dev")]
         if let Some(frames) = &self.dev_frames {
             late::for_a_tool(
-                &game.presentation.primary().notes.clone(),
+                &game.screens.active().primary().notes.clone(),
                 "answer it",
                 || tools::hear(frames, self.overlay.as_ref(), self.loading.as_ref(), game),
             )?;
@@ -1943,8 +1972,13 @@ impl FrameWorld for World {
         if game.session.record().playback.is_some() || game.session.record().replay_finished {
             // The ticks that a tool stepped are heard as they were then.
             let stepped = game.session.record().playback.is_some()
-                && game.presentation.primary().tool_hold.is_some();
-            game.presentation.primary_mut().speaker.get_mut().stepped = stepped;
+                && game.screens.active().primary().tool_hold.is_some();
+            game.screens
+                .active_mut()
+                .primary_mut()
+                .speaker
+                .get_mut()
+                .stepped = stepped;
         }
         #[cfg(feature = "dev")]
         let tool_steps = game.hands_step() || game.carry_waits();
@@ -2064,7 +2098,7 @@ impl FrameWorld for World {
                     .latest()
                     .ok_or(FrameError::InvalidState("SDK world has no publication"))?
             } else {
-                Arc::clone(&game.presentation.published().current().page)
+                Arc::clone(&game.screens.active().published().current().page)
             }
         };
         #[cfg(feature = "dev")]
@@ -2202,7 +2236,8 @@ struct Picture {
 impl SceneSource<Arc<PublicationPage>> for Source {
     fn local_views(&self) -> u8 {
         let game = self.game.borrow_mut();
-        u8::try_from(game.presentation.count_for(&game.definition)).expect("bounded local seats")
+        u8::try_from(game.screens.active().count_for(&game.definition))
+            .expect("bounded local seats")
     }
 
     fn begin_views(&mut self, window: [u32; 2]) {
@@ -2240,7 +2275,8 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     fn select_view(&mut self, seat: u8) {
         self.game
             .borrow_mut()
-            .presentation
+            .screens
+            .active_mut()
             .select_eye(usize::from(seat));
     }
 

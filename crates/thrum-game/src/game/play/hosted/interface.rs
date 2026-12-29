@@ -327,11 +327,12 @@ impl Display {
 
     /// Draw the interface at the size its player asks for from now on.
     pub(super) fn enlarge(&mut self, game: &TestGame) {
-        self.enlarged = game.presentation.primary().comfort().text_size.times();
-        let by_touch = game.presentation.primary().input.device == crate::Device::Touch;
+        self.enlarged = game.screens.active().primary().comfort().text_size.times();
+        let by_touch = game.screens.active().primary().input.device == crate::Device::Touch;
         self.writing = by_touch
             && game
-                .presentation
+                .screens
+                .active()
                 .primary()
                 .interface
                 .borrow()
@@ -894,7 +895,7 @@ impl Display {
             ..
         } = &event
         {
-            game.presentation.primary_mut().input.device = crate::Device::Touch;
+            game.screens.active_mut().primary_mut().input.device = crate::Device::Touch;
         }
         let Some(event) = self.reach(event, now, game) else {
             return;
@@ -933,7 +934,7 @@ impl Display {
                 self.activation = Some(node);
                 if let Some(&key) = self.submitted_keys.get(&node) {
                     let edit = released.map_or(Edit::Press, |at| self.pressed_part(key, at));
-                    let interface = game.presentation.primary_mut().interface.get_mut();
+                    let interface = game.screens.active_mut().primary_mut().interface.get_mut();
                     if released.is_some() && interface.is_field(key) {
                         interface.edits.push((key, Edit::Take));
                     } else if edit == Edit::Press {
@@ -944,14 +945,15 @@ impl Display {
                 }
             }
             Some(Routed::Cancelled(_)) => {
-                game.presentation
+                game.screens
+                    .active_mut()
                     .primary_mut()
                     .interface
                     .get_mut()
                     .close_letters();
             }
             Some(Routed::Interrupted | Routed::Game(Event::Interrupted)) => {
-                game.presentation.primary_mut().input.release_all();
+                game.screens.active_mut().primary_mut().input.release_all();
             }
             Some(Routed::Game(event)) => {
                 if let Some(position) = pointer_position {
@@ -960,7 +962,11 @@ impl Display {
                         reason = "window pixels fit the SDK's f32 pointer precision"
                     )]
                     let point = position.map(|v| v as f32);
-                    game.presentation.primary_mut().input.pointer(point, 0.0);
+                    game.screens
+                        .active_mut()
+                        .primary_mut()
+                        .input
+                        .pointer(point, 0.0);
                 }
                 forward_pointer(&event, f64::from(self.scale), game);
             }
@@ -968,7 +974,12 @@ impl Display {
         }
         if self.open && self.focus != self.focused() {
             self.focus = self.focused();
-            game.presentation.primary_mut().interface.get_mut().focus = self.focus;
+            game.screens
+                .active_mut()
+                .primary_mut()
+                .interface
+                .get_mut()
+                .focus = self.focus;
         }
     }
 }
@@ -998,11 +1009,11 @@ pub(super) fn forward_wheel(event: &Event<KeyCode>, game: &mut TestGame) {
     match *event {
         Event::Scroll(at, by) => {
             game.observe_input(|| crate::game::observation::ScreenEvent::Scroll(at, by));
-            game.presentation.primary_mut().input.wheel(by[1]);
+            game.screens.active_mut().primary_mut().input.wheel(by[1]);
         }
         Event::Pinch(at, times) => {
             game.observe_input(|| crate::game::observation::ScreenEvent::Pinch(at, times));
-            game.presentation.primary_mut().input.pinch(times);
+            game.screens.active_mut().primary_mut().input.pinch(times);
         }
         _ => {}
     }
@@ -1023,7 +1034,8 @@ fn forward_pointer(event: &Event<UiKey>, density: f64, game: &mut TestGame) {
         | Event::Release(Contact::Pointer(button), _)
         | Event::Cancel(Contact::Pointer(button)) => {
             if let Some(key) = super::mouse_key(usize::from(*button)) {
-                game.presentation
+                game.screens
+                    .active_mut()
                     .primary_mut()
                     .input
                     .key(key, matches!(event, Event::Press { .. }));
@@ -1035,26 +1047,32 @@ fn forward_pointer(event: &Event<UiKey>, density: f64, game: &mut TestGame) {
             ..
         } => {
             game.sync_touch_bindings();
-            game.presentation
+            game.screens
+                .active_mut()
                 .primary_mut()
                 .input
                 .touch_down(*id, point(pos));
         }
         Event::Move(Contact::Touch(id), pos) => {
-            game.presentation
+            game.screens
+                .active_mut()
                 .primary_mut()
                 .input
                 .touch_move(*id, point(pos));
         }
         Event::Release(Contact::Touch(id), _) => {
-            game.presentation.primary_mut().input.touch_up(*id);
+            game.screens.active_mut().primary_mut().input.touch_up(*id);
         }
         Event::Cancel(Contact::Touch(id)) => {
-            game.presentation.primary_mut().input.touch_cancel(*id);
+            game.screens
+                .active_mut()
+                .primary_mut()
+                .input
+                .touch_cancel(*id);
         }
         // What scrolls on the screen has had its part of it.
-        Event::Scroll(_, by) => game.presentation.primary_mut().input.wheel(by[1]),
-        Event::Pinch(_, times) => game.presentation.primary_mut().input.pinch(*times),
+        Event::Scroll(_, by) => game.screens.active_mut().primary_mut().input.wheel(by[1]),
+        Event::Pinch(_, times) => game.screens.active_mut().primary_mut().input.pinch(*times),
         _ => {}
     }
 }

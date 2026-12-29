@@ -406,7 +406,8 @@ impl TestMatch {
         conditions: Link,
     ) -> Result<Guest> {
         let intent = machine
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .lobby
@@ -467,7 +468,8 @@ impl TestMatch {
 /// Hand text to the lobby as a paste or an opened link does, and let it ask.
 fn drop_text(machine: &mut TestGame, text: &str) -> Result {
     *machine
-        .presentation
+        .screens
+        .active_mut()
         .primary_mut()
         .submission
         .lobby
@@ -476,7 +478,8 @@ fn drop_text(machine: &mut TestGame, text: &str) -> Result {
     // Drawing the lobby takes the dropped text and asks to join by it.
     let _ = machine.screen().has_text("Lobby");
     if machine
-        .presentation
+        .screens
+        .active_mut()
         .primary_mut()
         .submission
         .lobby

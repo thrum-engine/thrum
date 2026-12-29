@@ -43,20 +43,26 @@ impl TestGame {
         self.session.saves_mut().restore = None;
         self.session.record_mut().recording = None;
         self.session.record_mut().recorded_file = None;
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .submission
             .outbox
             .get_mut()
             .clear();
-        self.presentation.primary_mut().reset_pose_cuts();
-        self.presentation.primary_mut().drop_kicks();
+        self.screens.active_mut().primary_mut().reset_pose_cuts();
+        self.screens.active_mut().primary_mut().drop_kicks();
         self.session.inbox().clear();
-        if let Some(events) = self.presentation.events_mut() {
+        if let Some(events) = self.screens.active_mut().events_mut() {
             *events = crate::frame::events::EventRing::default();
             let none = events.counts_through(None);
             for callback in self.definition.frames().iter().flatten() {
-                callback.rewind(self.presentation.primary_mut(), world.tick(), &none, true);
+                callback.rewind(
+                    self.screens.active_mut().primary_mut(),
+                    world.tick(),
+                    &none,
+                    true,
+                );
             }
         }
         self.session.controls_mut().inputs.roster.clear();
@@ -64,7 +70,8 @@ impl TestGame {
         self.session.controls_mut().inputs.scene = None;
         self.session.controls_mut().inputs.settings.clear();
         *self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene

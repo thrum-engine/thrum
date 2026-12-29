@@ -253,7 +253,7 @@ macro_rules! shown_pose {
                     .runtime()
                     .handle(entity.stable())
                     .expect(live);
-                let whole = &game.presentation.primary().prediction.whole;
+                let whole = &game.screens.active().primary().prediction.whole;
                 if whole.on()
                     && let Some(page) = game.session.world().latest()
                     && page.id().tick == game.session.world().tick()

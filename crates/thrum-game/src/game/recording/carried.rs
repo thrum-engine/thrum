@@ -144,7 +144,7 @@ impl Game {
                 None,
             ),
         };
-        game.presentation.primary_mut().tool_hold = run.tool_hold;
+        game.screens.active_mut().primary_mut().tool_hold = run.tool_hold;
         let current = game.definition.program().input.frame_layout();
         let actions = if run.actions.is_empty() {
             &current
@@ -414,7 +414,8 @@ impl TestGame {
             self.session.controls_mut().inputs.restore = input.restore;
         }
         let asked = self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene
@@ -430,7 +431,8 @@ impl TestGame {
             .controls_mut()
             .pending_commands
             .extend(input.commands);
-        self.presentation
+        self.screens
+            .active_mut()
             .primary_mut()
             .submission
             .replies
@@ -456,7 +458,7 @@ impl TestGame {
         let digest = self.digest();
         if let Some(carried) = &mut self.session.record_mut().carried {
             // The screen shows the player's own pause, and not that of a tool that stepped the turn.
-            self.presentation.primary_mut().tool_hold = carried.entries[at].tool_hold;
+            self.screens.active_mut().primary_mut().tool_hold = carried.entries[at].tool_hold;
             if carried.entries[at].digest != digest {
                 carried.parted.get_or_insert(tick);
             } else if carried.parted.is_some_and(|parted| parted >= tick) {

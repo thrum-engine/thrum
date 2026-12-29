@@ -186,23 +186,30 @@ pub(in crate::game) struct Stopped {
 fn after_tick(game: &mut TestGame, admitted: &TickInputs) {
     game.session.resume_controls();
     if !game.session.world().state().paused() || admitted.time_step {
-        game.presentation.primary_mut().input.finish_tick();
+        game.screens.active_mut().primary_mut().input.finish_tick();
     }
     if TestGame::ready_command(
-        game.presentation.primary_mut().submission.outbox.get_mut(),
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .outbox
+            .get_mut(),
         &game.session.world().state().players.roster,
         admitted,
     )
     .is_some()
     {
-        game.presentation
+        game.screens
+            .active_mut()
             .primary_mut()
             .submission
             .outbox
             .get_mut()
             .pop_front();
     }
-    game.presentation
+    game.screens
+        .active_mut()
         .primary_mut()
         .submission
         .replies
@@ -308,7 +315,7 @@ impl Prepared {
             }
             screen.events(game, &entry.screen_events, false, None)?;
             game.step_admitted(&admitted)?;
-            game.presentation.primary_mut().tool_hold = entry.tool_hold;
+            game.screens.active_mut().primary_mut().tool_hold = entry.tool_hold;
             verify(game, true, entry.tick, entry.digest)?;
             if let Some(digests) = &mut digests {
                 digests.push(reached(game));
@@ -361,7 +368,7 @@ impl Screen {
         // The trace's own picture has no screen time. In a recording with
         // pictures of its own the rig stays where the last one left it, so the
         // report shows only what the tick moved; with none, it is on target.
-        game.presentation.primary_mut().keep_camera = self.recorded_draws;
+        game.screens.active_mut().primary_mut().keep_camera = self.recorded_draws;
         self.draw(game, 0.0, Some(1.0))?;
         self.submit(game, true);
         Ok(())
@@ -456,13 +463,14 @@ impl Screen {
     // Only voices still playing are part of the before picture.
     fn clear_requests(game: &mut TestGame) {
         drop(
-            game.presentation
+            game.screens
+                .active_mut()
                 .primary_mut()
                 .speaker
                 .get_mut()
                 .take_played(),
         );
-        crate::frame::pad::clear_pulses(&game.presentation.primary().input.remap);
+        crate::frame::pad::clear_pulses(&game.screens.active().primary().input.remap);
     }
 
     fn before(&mut self, game: &mut TestGame, events: &[Observation]) -> Result<usize> {
@@ -507,13 +515,13 @@ impl Screen {
         probe: Option<&[Raw]>,
         before: &Value,
     ) -> Result<Value> {
-        game.presentation.primary_mut().trace = Some(Box::default());
-        let own = game.presentation.primary().tool_hold;
+        game.screens.active_mut().primary_mut().trace = Some(Box::default());
+        let own = game.screens.active().primary().tool_hold;
         let selected = probe.and_then(|p| {
             probe::select(
                 p,
                 recorded,
-                game.presentation.primary().input.pad.reading.buttons,
+                game.screens.active().primary().input.pad.reading.buttons,
             )
         });
         let injected = probe.is_some() && selected.is_none();
@@ -537,7 +545,8 @@ impl Screen {
             };
             game.replay_hands_of(0);
             for event in events {
-                let combined = probe::with_held(event, game.presentation.primary().input.pad.raw);
+                let combined =
+                    probe::with_held(event, game.screens.active().primary().input.pad.raw);
                 let press = combined.as_ref().unwrap_or(event);
                 let mask = probe::pad_mask(event);
                 let routes = game.pressed_by_player(|game| {
@@ -555,7 +564,8 @@ impl Screen {
             "screen_events"
         };
         let handlers = game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .trace
             .take()
@@ -574,7 +584,7 @@ impl Screen {
         }).collect::<Vec<_>>();
         // While a tool holds the clock, the switch that the tick admits is the tool's, and what the
         // screen asked for moved only the game's own.
-        let now = game.presentation.primary().tool_hold;
+        let now = game.screens.active().primary().tool_hold;
         let tools = own.or(tool_hold).is_some();
         let asked =
             |request: &&PauseRequest| !(tools && matches!(request.ask, PauseAsk::Switch(_)));
@@ -592,7 +602,7 @@ impl Screen {
         let tick = game.committed_tick() + 1;
         game.step_admitted(input)?;
         // A probe's own press stands instead of the one recorded.
-        game.presentation.primary_mut().tool_hold =
+        game.screens.active_mut().primary_mut().tool_hold =
             tool_hold.map(|on| now.filter(|_| injected).unwrap_or(on));
         if !injected {
             verify(game, true, tick, expected)?;
@@ -647,7 +657,7 @@ impl Screen {
     }
 
     fn inject(game: &mut TestGame, input: &mut TickInputs, prior_replies: usize) {
-        if game.presentation.primary().input.physical
+        if game.screens.active().primary().input.physical
             && (input.time_step
                 || !game.session.world().state().paused_after(
                     if game.session.controls().inputs.pause.is_empty() {
@@ -661,7 +671,7 @@ impl Screen {
             game.session
                 .controls_mut()
                 .sampler
-                .poll_devices(first, &game.presentation.primary().input);
+                .poll_devices(first, &game.screens.active().primary().input);
             input.frames[first.seat()] =
                 game.session.controls().sampler.frames(&game.input_roster())[first.seat()];
         }
@@ -670,14 +680,20 @@ impl Screen {
             change.preview(&mut roster);
         }
         if let Some(command) = TestGame::ready_command(
-            game.presentation.primary_mut().submission.outbox.get_mut(),
+            game.screens
+                .active_mut()
+                .primary_mut()
+                .submission
+                .outbox
+                .get_mut(),
             &roster,
             input,
         ) {
             input.commands.push(command);
         }
         input.replies.extend(
-            game.presentation
+            game.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .replies
@@ -692,7 +708,8 @@ impl Screen {
                 .clone_from(&game.session.controls().inputs.pause);
         }
         if let Some(scene) = game
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .submission
             .requested_scene

@@ -45,11 +45,26 @@ impl SessionMode {
         }
     }
 
+    pub(super) fn has_viewer(&self) -> bool {
+        match self {
+            Self::Solo | Self::Replay => true,
+            #[cfg(feature = "multiplayer")]
+            Self::MatchHost { .. } | Self::MatchGuest { .. } => true,
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            Self::Trial(tap) => tap.viewer,
+        }
+    }
+
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
-    pub(super) fn trial(kinds: impl Iterator<Item = TypeId>, reads_inbox: bool) -> Self {
+    pub(super) fn trial(
+        kinds: impl Iterator<Item = TypeId>,
+        reads_inbox: bool,
+        viewer: bool,
+    ) -> Self {
         Self::Trial(EventCounterTap {
             counts: kinds.map(|kind| (kind, 0)).collect(),
             reads_inbox,
+            viewer,
         })
     }
 
@@ -66,6 +81,7 @@ impl SessionMode {
 pub(super) struct EventCounterTap {
     counts: HashMap<TypeId, u64>,
     reads_inbox: bool,
+    viewer: bool,
 }
 
 /// Speculation carries evidence of what was emitted. It has no facility
@@ -389,11 +405,6 @@ impl RunSession {
     pub(super) fn mode_mut(&mut self) -> &mut SessionMode {
         &mut self.mode
     }
-    #[cfg(any(
-        feature = "multiplayer",
-        all(feature = "dev", not(target_arch = "wasm32")),
-        all(thrum_play, any(target_os = "macos", target_os = "ios"))
-    ))]
     pub(super) const fn mode(&self) -> &SessionMode {
         &self.mode
     }
@@ -456,7 +467,7 @@ impl RunSession {
         let input = crate::run::input::AdmittedInput::check(&self.controls.inputs)?;
         self.world
             .attached_mut()
-            .advance(input, true, policy, &mut self.outputs)
+            .advance(input, self.mode.has_viewer(), policy, &mut self.outputs)
     }
 
     pub(super) fn replay_next(&mut self) -> crate::Result<bool> {

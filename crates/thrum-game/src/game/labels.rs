@@ -291,7 +291,7 @@ mod tests {
 
     /// Where a label is, in shares of the picture, and how clear.
     fn label(game: &TestGame, words: &str) -> Option<([f32; 2], f32)> {
-        let interface = game.presentation.primary().interface.borrow();
+        let interface = game.screens.active().primary().interface.borrow();
         let mut groups = interface.submitted.iter();
         let group = groups.find(|group| group.elements.iter().any(|one| one.says(words)))?;
         let seen = group.over.as_ref()?.seen;
@@ -311,7 +311,7 @@ mod tests {
             let ([x, y], _) = label(&game, "Seen through walls").expect("a label");
             // Its foot is on top of the moth's own body, where this picture shows it.
             let [across, up, deep] = game.screen().model_pose(moth).expect("a moth").position;
-            let camera = game.presentation.primary().view3d.expect("a camera");
+            let camera = game.screens.active().primary().view3d.expect("a camera");
             let foot = camera.pixel([across, up + 0.5, deep], DEFAULT_VIEWPORT);
             let [right, down] = foot.expect("in the picture");
             let [wide, high] = DEFAULT_VIEWPORT;

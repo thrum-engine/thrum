@@ -118,7 +118,7 @@ impl TestGame {
                 .then(|| self.world_image("recording").ok())
                 .flatten(),
             restart: Restart::record_struct(self),
-            seconds: self.presentation.primary().seconds_f64,
+            seconds: self.screens.active().primary().seconds_f64,
         };
         History {
             root,
@@ -293,7 +293,7 @@ impl TestGame {
         let root = Root {
             image: None,
             restart: Restart::record_struct(self),
-            seconds: self.presentation.primary().seconds_f64,
+            seconds: self.screens.active().primary().seconds_f64,
         };
         let live = self
             .session
@@ -320,7 +320,7 @@ impl TestGame {
                 restart: root.restart.clone(),
                 moved,
                 initial_digest: self.digest(),
-                tool_hold: self.presentation.primary().tool_hold,
+                tool_hold: self.screens.active().primary().tool_hold,
                 ticks: Vec::new(),
                 pending: None,
                 cut_off: false,

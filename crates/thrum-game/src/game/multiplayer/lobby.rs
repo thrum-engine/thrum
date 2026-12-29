@@ -463,10 +463,16 @@ impl TestGame {
     #[cfg(thrum_play)]
     pub(in crate::game) fn return_to_solo_lobby(&mut self) {
         self.session.network_mut().match_screen = None;
-        self.presentation.primary_mut().player = self.players().iter().next();
-        self.presentation.primary_mut().submission.match_saves =
-            crate::save::params::ScreenSaveAccess::default();
-        self.presentation.primary_mut().set_value(Panel::default());
+        self.screens.active_mut().primary_mut().player = self.players().iter().next();
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .match_saves = crate::save::params::ScreenSaveAccess::default();
+        self.screens
+            .active_mut()
+            .primary_mut()
+            .set_value(Panel::default());
         #[cfg(feature = "dev")]
         {
             self.session.network_mut().dev_access = crate::game::dev::Access::Solo;
@@ -509,7 +515,8 @@ impl TestGame {
             return;
         }
         let mut panel = self
-            .presentation
+            .screens
+            .active()
             .primary()
             .setting_clone::<Panel>()
             .unwrap_or_default();
@@ -560,12 +567,12 @@ impl TestGame {
         } else {
             Entry::Fresh
         };
-        self.presentation.primary_mut().set_value(panel);
+        self.screens.active_mut().primary_mut().set_value(panel);
     }
 
     pub(super) fn lobby_orders(&mut self, orders: &mut Vec<crate::input::frame::session::Sample>) {
         use crate::input::frame::session::Sample;
-        let Some(mut panel) = self.presentation.primary().setting_clone::<Panel>() else {
+        let Some(mut panel) = self.screens.active().primary().setting_clone::<Panel>() else {
             return;
         };
         if let Some(ready) = panel.ready_requested.take() {
@@ -582,17 +589,18 @@ impl TestGame {
             Some(Entry::Unavailable) | None => {}
         }
         if !orders.is_empty() {
-            self.presentation.primary_mut().set_value(panel);
+            self.screens.active_mut().primary_mut().set_value(panel);
         }
     }
 
     pub(in crate::game) fn admit_solo_lobby_setup(&mut self) {
-        let Some(mut panel) = self.presentation.primary().setting_clone::<Panel>() else {
+        let Some(mut panel) = self.screens.active().primary().setting_clone::<Panel>() else {
             return;
         };
         if panel.solo_start.is_some()
             && self
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
@@ -601,7 +609,7 @@ impl TestGame {
             && let Some(setup) = panel.setup_requested.take()
         {
             self.session.controls_mut().inputs.settings.push(setup);
-            self.presentation.primary_mut().set_value(panel);
+            self.screens.active_mut().primary_mut().set_value(panel);
         }
     }
 
@@ -642,7 +650,7 @@ impl TestGame {
     }
 
     pub(super) fn lobby_refused(&mut self, reason: Refusal) {
-        self.presentation.primary_mut().set_value(Panel {
+        self.screens.active_mut().primary_mut().set_value(Panel {
             refused: Some(reason),
             ..Panel::default()
         });
@@ -655,10 +663,10 @@ impl TestGame {
 
     /// A new link asks the host again, so an earlier refusal no longer stands.
     pub(super) fn lobby_asks_again(&mut self) {
-        if let Some(mut panel) = self.presentation.primary().setting_clone::<Panel>()
+        if let Some(mut panel) = self.screens.active().primary().setting_clone::<Panel>()
             && panel.refused.take().is_some()
         {
-            self.presentation.primary_mut().set_value(panel);
+            self.screens.active_mut().primary_mut().set_value(panel);
         }
     }
 
@@ -667,7 +675,7 @@ impl TestGame {
             return false;
         }
         if matches!(
-            self.presentation.primary().submission.match_saves.role,
+            self.screens.active().primary().submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         ) {
             self.players()
@@ -733,12 +741,13 @@ impl TestGame {
             ));
         }
         let mut panel = self
-            .presentation
+            .screens
+            .active()
             .primary()
             .setting_clone::<Panel>()
             .unwrap_or_default();
         panel.setup_requested = Some(Arc::new(setup));
-        self.presentation.primary_mut().set_value(panel);
+        self.screens.active_mut().primary_mut().set_value(panel);
         Ok(())
     }
 

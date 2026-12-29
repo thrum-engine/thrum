@@ -106,9 +106,9 @@ impl super::TestScreen<'_> {
     pub fn model_look(&self, entity: Entity) -> Option<crate::ModelLook> {
         let model = self.0.get::<Model>(entity).ok()?;
         let at = self.0.get::<Transform3d>(entity).ok()?;
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         let page = self.0.session.world().latest()?;
-        let alpha = self.0.presentation.primary().drawn_alpha.unwrap_or(1.0);
+        let alpha = self.0.screens.active().primary().drawn_alpha.unwrap_or(1.0);
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
         let played = self.0.published_view().played_pose(showing, entity, &model);
         let mut look = looks.models.look(entity, model.material, at, played);
@@ -135,8 +135,8 @@ impl super::TestScreen<'_> {
     /// ```
     pub fn model_pose(&self, entity: Entity) -> Option<Pose3d> {
         let page = self.0.session.world().latest()?;
-        let looks = self.0.presentation.primary().looks.borrow();
-        let alpha = self.0.presentation.primary().drawn_alpha?;
+        let looks = self.0.screens.active().primary().looks.borrow();
+        let alpha = self.0.screens.active().primary().drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
         let shown = self.0.published_view().shown_model(showing, entity)?;
         (!shown.hidden && shown.own_eyes).then_some(shown.pose)
@@ -159,10 +159,10 @@ impl super::TestScreen<'_> {
     /// ```
     pub fn spot(&self, spot: impl Into<Spot3d>) -> Option<[f32; 3]> {
         let page = self.0.session.world().latest()?;
-        let looks = self.0.presentation.primary().looks.borrow();
-        let alpha = self.0.presentation.primary().drawn_alpha?;
+        let looks = self.0.screens.active().primary().looks.borrow();
+        let alpha = self.0.screens.active().primary().drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
-        let spotted = showing.spot(spot.into(), self.0.presentation.events())?;
+        let spotted = showing.spot(spot.into(), self.0.screens.active().events())?;
         Some(spotted.at)
     }
 
@@ -180,7 +180,12 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().camera3d().eye(), [0.0, 2.0, 6.0]);
     /// ```
     pub fn camera3d(&self) -> crate::Camera3d {
-        self.0.presentation.primary().value().unwrap_or_default()
+        self.0
+            .screens
+            .active()
+            .primary()
+            .value()
+            .unwrap_or_default()
     }
 
     /// Read the lens the last picture was seen through, with the flashes in it.
@@ -199,7 +204,12 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().lens().stops(), 3.0);
     /// ```
     pub fn lens(&self) -> crate::Lens {
-        self.0.presentation.primary().value().unwrap_or_default()
+        self.0
+            .screens
+            .active()
+            .primary()
+            .value()
+            .unwrap_or_default()
     }
 
     /// Read the grade of the last picture, as far as it has gone over to another.
@@ -218,7 +228,12 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().grade(), Grade::plain().saturation(0.5).warmth(0.25));
     /// ```
     pub fn grade(&self) -> crate::Grade {
-        self.0.presentation.primary().value().unwrap_or_default()
+        self.0
+            .screens
+            .active()
+            .primary()
+            .value()
+            .unwrap_or_default()
     }
 
     /// Read the colour of the outline that the last picture drew round an entity's model, if it drew one.
@@ -239,7 +254,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().outline(apple), Some(Color::GOLD));
     /// ```
     pub fn outline(&self, entity: Entity) -> Option<crate::Color> {
-        let looks = self.0.presentation.primary().looks.borrow();
+        let looks = self.0.screens.active().primary().looks.borrow();
         looks.marked.get(&entity).and_then(|marked| marked.outline)
     }
 }

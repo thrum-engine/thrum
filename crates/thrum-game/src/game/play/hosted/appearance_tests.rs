@@ -73,7 +73,8 @@ fn observed(host: &Offscreen<LiveHost>) -> Witness {
         .source()
         .game
         .borrow_mut()
-        .presentation
+        .screens
+        .active()
         .primary()
         .value::<Witness>()
         .expect("proof frame function ran")
@@ -144,7 +145,8 @@ fn verify_picture(
     let tick = page.id().tick;
     assert_eq!(image.sample.tick, tick);
     let witness = game
-        .presentation
+        .screens
+        .active()
         .primary()
         .value::<Witness>()
         .expect("proof frame function ran");
@@ -360,7 +362,8 @@ fn prove_replacement_camera(
             let game = host.host().source().game.borrow_mut();
             let actor = game.players().character(Player::FIRST);
             let centre = game
-                .presentation
+                .screens
+                .active()
                 .primary()
                 .value::<Camera2d>()
                 .unwrap()

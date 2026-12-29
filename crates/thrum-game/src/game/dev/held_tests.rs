@@ -125,25 +125,25 @@ fn a_picture_a_few_ticks_on_shows_each_and_one_after_a_jump_is_built_anew() {
     display(&mut game);
     let (from, cuts) = (
         game.session.world().tick(),
-        game.presentation.primary().view3d_cuts,
+        game.screens.active().primary().view3d_cuts,
     );
     // Six ticks are six pictures, as a player sees them.
     let ticks = until_taken(&mut game, 6);
     assert_eq!(ticks, (from + 1..=from + 6).collect::<Vec<_>>());
-    assert_eq!(game.presentation.primary().view3d_cuts, cuts);
+    assert_eq!(game.screens.active().primary().view3d_cuts, cuts);
     // Thirty are a jump. What was there says nothing about what is.
     let ticks = until_taken(&mut game, 30);
     assert_eq!(ticks, [from + 36; 8]);
-    assert_eq!(game.presentation.primary().view3d_cuts, cuts + 1);
+    assert_eq!(game.screens.active().primary().view3d_cuts, cuts + 1);
     // Asked again, it is there.
     assert!(until_taken(&mut game, 0).len() <= 2);
     // With the walkers' ways over it, six ticks are run first, because the last leaves the ways.
     game.session.link_mut().as_mut().unwrap().always_shows.minds = true;
     assert_eq!(until_taken(&mut game, 6), [from + 42; 8]);
-    assert_eq!(game.presentation.primary().view3d_cuts, cuts + 2);
+    assert_eq!(game.screens.active().primary().view3d_cuts, cuts + 2);
     // One to compare with another starts from nothing though nothing moved, in a window too.
     game.session.link_mut().as_mut().unwrap().offscreen_extent = None;
     game.session.link_mut().as_mut().unwrap().fresh = true;
     assert_eq!(until_taken(&mut game, 1), [from + 43; 8]);
-    assert_eq!(game.presentation.primary().view3d_cuts, cuts + 3);
+    assert_eq!(game.screens.active().primary().view3d_cuts, cuts + 3);
 }

@@ -27,9 +27,12 @@ impl TestGame {
     }
 
     fn show_notices(&mut self, warnings: impl IntoIterator<Item = String>) {
+        if self.screens.get().is_none() {
+            return;
+        }
         #[cfg(feature = "multiplayer")]
         let serves = matches!(
-            self.presentation.primary().submission.match_saves.role,
+            self.screens.active().primary().submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         );
         #[cfg(not(feature = "multiplayer"))]
@@ -38,7 +41,11 @@ impl TestGame {
             if self.session.services().hosted || serves || cfg!(not(thrum_play)) {
                 crate::notice::say(&notice);
             }
-            self.presentation.primary_mut().diagnostics.push(notice);
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .diagnostics
+                .push(notice);
         }
     }
 
@@ -46,7 +53,7 @@ impl TestGame {
     /// does not inherit replies, scene changes or part of someone else's save.
     pub(super) fn retire_requests(&mut self, roster: &Roster) {
         let retired = |player| roster.get(player).is_none();
-        let pending = &mut self.presentation.primary_mut().submission;
+        let pending = &mut self.screens.active_mut().primary_mut().submission;
         pending
             .replies
             .get_mut()
@@ -81,31 +88,40 @@ impl TestGame {
             .cloned()
     }
 
-    fn admit_screen(&mut self) -> Option<Message> {
+    fn admit_controls(&mut self) -> Option<Message> {
         let roster = self.input_roster();
-        self.retire_requests(&roster);
         *self.session.controls_mut().inputs.frames =
             self.session.controls_mut().sampler.frames(&roster);
-        let screen_command = Self::ready_command(
-            self.presentation.primary_mut().submission.outbox.get_mut(),
-            &roster,
-            &self.session.controls().inputs,
-        );
         let controls = self.session.controls_mut();
         controls
             .inputs
             .commands
             .clone_from(&controls.pending_commands);
+        self.screens.get()?;
+        self.retire_requests(&roster);
+        let screen_command = Self::ready_command(
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .submission
+                .outbox
+                .get_mut(),
+            &roster,
+            &self.session.controls().inputs,
+        );
         self.session
             .controls_mut()
             .inputs
             .commands
             .extend(screen_command.iter().cloned());
-        self.session
-            .controls_mut()
-            .inputs
-            .replies
-            .clone_from(self.presentation.primary_mut().submission.replies.get_mut());
+        self.session.controls_mut().inputs.replies.clone_from(
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .submission
+                .replies
+                .get_mut(),
+        );
         #[cfg(feature = "multiplayer")]
         self.admit_solo_lobby_setup();
         self.admit_save_input();
@@ -147,7 +163,9 @@ impl TestGame {
             return Err(fault);
         }
         #[cfg(all(feature = "dev", thrum_play))]
-        self.finish_unseen_tick()?;
+        if self.screens.get().is_some() {
+            self.finish_unseen_tick()?;
+        }
         #[cfg(all(feature = "dev", thrum_play))]
         let tool_stepped = self.session.controls().inputs.time_step;
         #[cfg(feature = "dev")]
@@ -159,7 +177,10 @@ impl TestGame {
                 .world()
                 .state()
                 .paused_after(&self.session.controls().inputs.pause);
-        let played = self.presentation.primary().input.anybody_played();
+        let played = self
+            .screens
+            .get()
+            .is_some_and(|view| view.primary().input.anybody_played());
         let poll = played
             && !self
                 .session
@@ -173,8 +194,10 @@ impl TestGame {
             self.poll_devices();
         }
         #[cfg(feature = "dev")]
-        self.sample_dev_actions(poll)?;
-        let screen_command = self.admit_screen();
+        if self.screens.get().is_some() {
+            self.sample_dev_actions(poll)?;
+        }
+        let screen_command = self.admit_controls();
         let recording = self.session.record().recording.is_some();
         let recorded_attempt = if recording {
             Some(recording::Input::capture(&self.session.controls().inputs)?)
@@ -193,12 +216,9 @@ impl TestGame {
             poll,
             screen_command,
             replies: self
-                .presentation
-                .primary()
-                .submission
-                .replies
-                .borrow()
-                .len(),
+                .screens
+                .get()
+                .map_or(0, |view| view.primary().submission.replies.borrow().len()),
             #[cfg(feature = "dev")]
             samples_dev_actions,
             #[cfg(all(feature = "dev", thrum_play))]
@@ -263,14 +283,16 @@ impl TestGame {
         debug_assert_eq!(endpoint, committed.endpoint);
         self.session.record_mut().displaced.clear();
         #[cfg(feature = "dev")]
-        self.worked();
+        if self.screens.get().is_some() {
+            self.worked();
+        }
         #[cfg(feature = "dev")]
-        if samples_dev_actions {
+        if self.screens.get().is_some() && samples_dev_actions {
             self.count_dev_action_tick();
             #[cfg(thrum_play)]
             if let Some(link) = self.session.link_mut()
                 && (link.has_no_display()
-                    || self.presentation.primary().tool_hold.is_some() && tool_stepped)
+                    || self.screens.active().primary().tool_hold.is_some() && tool_stepped)
             {
                 link.pending_screen_dt =
                     crate::Num::ratio(1, u64::from(self.definition.program().rate())).float();
@@ -279,29 +301,33 @@ impl TestGame {
         self.session.controls_mut().inputs.commands.clear();
         self.session.controls_mut().pending_commands.clear();
         if screen_command.is_some() {
-            self.presentation
+            self.screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .outbox
                 .get_mut()
                 .pop_front();
         }
-        self.presentation
-            .primary_mut()
-            .submission
-            .replies
-            .get_mut()
-            .drain(..replies);
+        if let Some(view) = self.screens.get_mut() {
+            view.primary_mut()
+                .submission
+                .replies
+                .get_mut()
+                .drain(..replies);
+        }
         self.session.controls_mut().inputs.replies.clear();
         self.collect_step_events(&mut committed);
         self.session.controls_mut().inputs.roster.clear();
         self.session.controls_mut().inputs.pause.clear();
         self.session.controls_mut().inputs.scene = None;
         self.session.controls_mut().sampler.finish();
-        self.settle_seats();
-        self.sync_input_state();
+        if self.screens.get().is_some() {
+            self.settle_seats();
+            self.sync_input_state();
+        }
         if poll {
-            self.presentation.primary_mut().input.finish_tick();
+            self.screens.active_mut().primary_mut().input.finish_tick();
         }
         #[cfg(feature = "dev")]
         {
@@ -312,7 +338,8 @@ impl TestGame {
         if let Some(input) = recorded {
             // A tool goes back to any tick by it, and every ten seconds it holds the whole world.
             let name = || "the recording that only a tool has".into();
-            self.presentation
+            self.screens
+                .active()
                 .primary()
                 .notes
                 .clone()
@@ -325,7 +352,9 @@ impl TestGame {
         // before that picture polls file writes and reports its own notices.
         let mut output_warnings = self.session.take_output_warnings();
         #[cfg(feature = "sound")]
-        if let Err(error) = self.hear_tick() {
+        if self.screens.get().is_some()
+            && let Err(error) = self.hear_tick()
+        {
             output_warnings.push(error.to_string());
         }
         output_warnings.extend(self.session.take_output_warnings());

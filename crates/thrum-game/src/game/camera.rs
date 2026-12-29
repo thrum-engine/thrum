@@ -198,7 +198,7 @@ impl super::TestGame {
     /// A picture was submitted: its cuts are shown and its followed character
     /// is the one a later replacement is measured from.
     pub(super) fn commit_camera(&mut self) {
-        for screen in self.presentation.viewers_mut() {
+        for screen in self.screens.active_mut().viewers_mut() {
             screen.pending_pose_cuts.clear();
             screen.submitted_camera_character = screen.drawn_camera_character;
         }

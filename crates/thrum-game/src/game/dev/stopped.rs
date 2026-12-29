@@ -81,13 +81,13 @@ impl TestGame {
 
     /// The failure that the game waits at. One that was tried again and has not come back is over.
     pub(super) fn stopped(&self) -> Option<&Stopped> {
-        let stopped = self.presentation.primary().stopped.as_deref();
+        let stopped = self.screens.active().primary().stopped.as_deref();
         stopped.filter(|stopped| stopped.waits)
     }
 
     /// Stay at the last tick that worked, because of this error.
     pub(in crate::game) fn stop_at(&mut self, error: &Error) {
-        self.presentation.primary_mut().stopped = Some(Box::new(Stopped::by(error)));
+        self.screens.active_mut().primary_mut().stopped = Some(Box::new(Stopped::by(error)));
         self.say_stopped();
     }
 
@@ -95,7 +95,8 @@ impl TestGame {
     pub(in crate::game) fn say_stopped(&mut self) {
         let tick = self.session.world().tick();
         let Some(stopped) = self
-            .presentation
+            .screens
+            .active_mut()
             .primary_mut()
             .stopped
             .as_mut()
@@ -116,9 +117,9 @@ impl TestGame {
 
     /// Run again what failed, as a tool that steps the game or a changed file asks.
     pub(in crate::game) fn try_again(&mut self) {
-        if let Some(stopped) = &mut self.presentation.primary_mut().stopped {
+        if let Some(stopped) = &mut self.screens.active_mut().primary_mut().stopped {
             stopped.waits = false;
-            if let Some(left_out) = &mut self.presentation.primary_mut().left_out {
+            if let Some(left_out) = &mut self.screens.active_mut().primary_mut().left_out {
                 left_out.clear();
             }
         }
@@ -129,14 +130,15 @@ impl TestGame {
         self.try_again();
         act(self).inspect_err(|error| {
             if error.fault().is_some() {
-                self.presentation.primary_mut().stopped = Some(Box::new(Stopped::by(error)));
+                self.screens.active_mut().primary_mut().stopped =
+                    Some(Box::new(Stopped::by(error)));
             }
         })
     }
 
     /// A tick of the game's rules worked, so what failed before is over. A tool may have stepped it.
     pub(in crate::game) fn worked(&mut self) {
-        self.presentation.primary_mut().stopped = None;
+        self.screens.active_mut().primary_mut().stopped = None;
     }
 }
 

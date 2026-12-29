@@ -38,10 +38,16 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
         Ok(found) => found,
         Err(error) => return content::reply(host.source(), id, Err(error)),
     };
-    let own_pause = next.presentation.primary().tool_hold;
+    let own_pause = next.screens.active().primary().tool_hold;
     content::install(host, next, None);
     let world = host.world_mut();
-    world.game.borrow_mut().presentation.primary_mut().tool_hold = own_pause;
+    world
+        .game
+        .borrow_mut()
+        .screens
+        .active_mut()
+        .primary_mut()
+        .tool_hold = own_pause;
     if let Some(entry) = &mut world.scene_entry {
         entry.publish(&world.game.borrow_mut());
     }

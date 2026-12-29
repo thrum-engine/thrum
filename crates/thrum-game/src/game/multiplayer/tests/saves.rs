@@ -137,7 +137,8 @@ fn repairs_do_not_give_a_guest_the_hosts_saves_or_let_its_screen_restore() {
         assert!(
             guest
                 .game
-                .presentation
+                .screens
+                .active_mut()
                 .primary_mut()
                 .submission
                 .requested_scene
