@@ -2,7 +2,7 @@
 //! it was sent for, packed into one small file. Everything that reads a recording reads it.
 use serde::{Deserialize, Serialize};
 
-use super::{Error, FILE_LIMIT, Recording, Result, TestGame};
+use super::{Error, FILE_LIMIT, Recording, Result};
 use crate::game::reload::ReloadHandoff;
 
 /// How a packed file begins, as `gzip` writes one that holds nothing but its bytes.
@@ -145,14 +145,14 @@ impl Recording {
     }
 }
 
-#[cfg_attr(
-    not(any(
-        test,
-        all(thrum_play, any(target_os = "macos", target_arch = "wasm32"))
-    )),
-    expect(dead_code, reason = "only a game on a screen is watched")
-)]
-impl TestGame {
+#[cfg(any(
+    test,
+    all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    )
+))]
+impl super::TestGame {
     /// Whether it plays what somebody sent.
     pub(in crate::game) fn watches(&self) -> bool {
         self.session.record.audience == Audience::Receiver

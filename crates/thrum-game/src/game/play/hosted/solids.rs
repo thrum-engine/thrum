@@ -473,6 +473,7 @@ impl Solids {
 
     /// The game that a reload brings, on the same device and with its assets where they were.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn reloaded(
         &self,
         setup: crate::game::RenderSetup<'_>,
@@ -498,6 +499,7 @@ impl Solids {
 
     /// Show the pictures that lay on the shapes of this one, whose scene the next game goes on in.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn hand_pictures(&self, next: &Self) {
         next.retained
             .borrow_mut()

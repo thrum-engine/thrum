@@ -75,6 +75,7 @@ impl Lands {
 
     /// For the game that a reload brings, which whatever draws the last one's hills shows next.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn again(last: Option<&Self>, setup: crate::game::RenderSetup<'_>) -> Option<Self> {
         let game = setup.view;
         let Some(last) = last.filter(|_| Self::needed(game)) else {

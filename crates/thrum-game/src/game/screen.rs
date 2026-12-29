@@ -54,11 +54,7 @@ pub(super) struct SceneView {
 }
 
 /// The ticks between two pictures of a display that shows fifteen a second.
-#[cfg(all(
-    feature = "dev",
-    thrum_play,
-    any(target_os = "macos", target_arch = "wasm32")
-))]
+#[cfg(all(feature = "dev", thrum_play))]
 pub(super) const MOST_UNSEEN: u32 = 4;
 
 /// The pictures that build one up after a jump, for an agent that waits for it. Of the pixels of the
@@ -66,11 +62,7 @@ pub(super) const MOST_UNSEEN: u32 = 4;
 /// display codes from the same view after 300 pictures; 80 pictures leave 0.2%, 0.1% and none, and
 /// take ten times as long (M3 Max, 24 December 2026). A paused game goes on building meanwhile, so
 /// asking again later shows it finished.
-#[cfg(all(
-    feature = "dev",
-    thrum_play,
-    any(target_os = "macos", target_arch = "wasm32")
-))]
+#[cfg(all(feature = "dev", thrum_play))]
 const BUILT_UP: u32 = 8;
 
 impl SceneView {
@@ -427,11 +419,7 @@ impl TestGame {
     /// slow one skips, what the last picture showed says nothing about this one, so start the build
     /// again, and keep a waiting picture until it is whole. A picture a few ticks on is drawn tick by
     /// tick instead, as a player sees it. A `fresh` one starts again on every device.
-    #[cfg(all(
-        feature = "dev",
-        thrum_play,
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn cut_after_unseen_ticks(&mut self) -> Result {
         let solid = self.is_3d();
         // A picture whose costs were asked for is the one its ticks were run for, so it does not wait.

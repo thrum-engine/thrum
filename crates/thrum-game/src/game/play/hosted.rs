@@ -111,11 +111,11 @@ type RunningGame = TestGame;
 #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
 pub(super) mod content;
 mod extraction;
-#[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(feature = "dev")]
 mod late;
-#[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(feature = "dev")]
 use late::step;
-#[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(feature = "dev")]
 mod frame_costs;
 #[cfg(thrum_ui)]
 pub(in crate::game) mod interface;
@@ -135,7 +135,7 @@ use extraction::Retained;
 #[cfg(all(thrum_ui, target_os = "macos"))]
 type WindowInterface = Arc<Mutex<Option<serde_json::Value>>>;
 
-#[cfg(not(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32"))))]
+#[cfg(not(feature = "dev"))]
 fn step(game: &mut TestGame) -> crate::Result {
     game.step()
 }
@@ -146,9 +146,8 @@ struct DevFrames {
     active: std::sync::atomic::AtomicBool,
     latest: Mutex<Option<thrum_render::runtime::FrameSample>>,
     pictures: Mutex<pictures::Pictures>,
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+
     costs: Mutex<frame_costs::Mail>,
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     done: Mutex<late::Done>,
 }
 
@@ -694,13 +693,11 @@ impl Game for Hosted {
         if self.costs.is_some() {
             return Some(true);
         }
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         return self.dev_frames.as_deref().map(|frames| {
             let asked = frames.active() || frames.costs.lock().expect("frame costs").gpu;
             asked || frames.times_for_late()
         });
-        #[cfg(all(feature = "dev", target_os = "ios"))]
-        return self.dev_frames.as_deref().map(DevFrames::active);
         #[cfg(not(feature = "dev"))]
         None
     }
@@ -722,15 +719,15 @@ impl Game for Hosted {
             if frames.active() && sample.timing_requested {
                 *frames.latest.lock().expect("frame timing") = Some(sample.clone());
             }
-            #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+
             {
                 frames.costs.lock().expect("frame costs").observe(sample);
-                frames.done.lock().expect("done pictures").observe(sample);
             }
+            frames.done.lock().expect("done pictures").observe(sample);
         }
     }
 
-    #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(feature = "dev")]
     fn picture_request(&self) -> Option<u64> {
         let frames = self.dev_frames.as_ref()?;
         let pictures = frames.pictures.lock().expect("dev pictures");
@@ -741,7 +738,7 @@ impl Game for Hosted {
         turn
     }
 
-    #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(feature = "dev")]
     fn observe_picture(
         &mut self,
         turn: u64,
@@ -903,10 +900,11 @@ impl Game for Hosted {
     }
 
     fn apply(host: &mut RenderWorld<World, Source>, edits: ScreenEdits) -> Result<(), GameError> {
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         {
             let notes = host.source().late_arrives();
             host.device_capabilities().site().follow(&notes);
+            #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
             late::for_a_tool(&notes, "go to a tick or a saved change", || {
                 content::apply(host);
                 moments::apply(host);
@@ -952,7 +950,7 @@ impl Game for Hosted {
         let source = host.source();
         let reload_generation = source.reload_generation;
         let mut game = source.game.borrow_mut();
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         if let Some(frames) = &host.world().dev_frames {
             let mut mail = frames.costs.lock().expect("frame costs");
             if let Some((session, submission)) = mail.captured(latest)
@@ -987,7 +985,7 @@ impl Game for Hosted {
             expect(unused_variables, reason = "only the Mac window records submissions")
         )]
         let submitted = source.commit_submission(&mut game, latest);
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         if let Some(link) = &mut game.session.dev_link {
             link.late.submitted(latest);
         }
@@ -1518,7 +1516,7 @@ impl FrameWorld for World {
         let game: &mut TestGame = &mut running;
         game.presentation.viewers[0].observed = now;
         let was_paused = game.presentation_paused();
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         self.late_begins(game, now);
         for event in self.input.lock().expect("platform input").drain(..) {
             #[cfg(feature = "dev")]
@@ -1688,14 +1686,11 @@ impl FrameWorld for World {
         }
         #[cfg(feature = "dev")]
         if let Some(frames) = &self.dev_frames {
-            #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
             late::for_a_tool(
                 &game.presentation.viewers[0].notes.clone(),
                 "answer it",
                 || tools::hear(frames, self.overlay.as_ref(), self.loading.as_ref(), game),
             )?;
-            #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-            tools::hear(frames, self.overlay.as_ref(), self.loading.as_ref(), game)?;
             #[cfg(thrum_ui)]
             if let Some(interface) = &self.interface {
                 game.work_hands(
@@ -1712,7 +1707,7 @@ impl FrameWorld for World {
             game.work_hands(&mut crate::game::dev::hands::Bare, now);
             let held = game.keep_tool_hold();
             faults::go_on(game, held)?;
-            #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+
             {
                 let armed = frames.costs.lock().expect("frame costs").armed_picture;
                 faults::step_for_picture(game, armed);
@@ -1757,7 +1752,7 @@ impl FrameWorld for World {
             opens(self.loading.as_ref(), &running);
             let recovered_publication = !running.session.world.runtime.has_current_publication()
                 && running.publish_screen_page();
-            #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(feature = "dev")]
             {
                 let tick = running.session.world.runtime.tick();
                 if let Some(link) = &mut running.session.dev_link
@@ -1872,7 +1867,7 @@ impl FrameWorld for World {
         opens(self.loading.as_ref(), game);
         let recovered_publication =
             !game.session.world.runtime.has_current_publication() && game.publish_screen_page();
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         self.late_advanced(game, paused);
         let tick = game.session.world.runtime.tick();
         drop(running);
@@ -2062,7 +2057,6 @@ impl Source {
             game.screen().__picture_submitted();
             #[cfg(feature = "dev")]
             if let Some(link) = &mut game.session.dev_link {
-                #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
                 {
                     link.settling = link.settling.saturating_sub(1);
                 }
@@ -2079,13 +2073,6 @@ impl Source {
             }
         }
         submitted
-    }
-
-    /// Lock the running game and commit the frame's submission (iOS host).
-    #[cfg(target_os = "ios")]
-    pub(super) fn commit_latest(&self, latest: Option<u64>) -> bool {
-        let mut game = self.game.borrow_mut();
-        self.commit_submission(&mut game, latest)
     }
 }
 
@@ -2177,14 +2164,14 @@ impl SceneSource<Arc<PublicationPage>> for Source {
         extent: [u32; 2],
         _: Option<FrameLighting>,
     ) -> Result<SceneFrame, FrameError> {
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         {
             let start = Instant::now();
             let frame = self.frame3d(source, alpha, extent);
             self.late_drew(start);
             frame
         }
-        #[cfg(not(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32"))))]
+        #[cfg(not(feature = "dev"))]
         self.frame3d(source, alpha, extent)
     }
 
@@ -2292,7 +2279,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
             .map_err(FrameError::Scene)?;
         #[cfg(feature = "dev")]
         self.show_overlay(source, alpha, extent);
-        #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+        #[cfg(feature = "dev")]
         self.late_drew(start);
         let picture = self.picture.insert(next);
         Ok(SpritePicture {

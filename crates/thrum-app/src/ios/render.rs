@@ -883,6 +883,9 @@ impl<G: MobileGame> Owner<G> {
                 break;
             }
         }
+        for sample in reply.samples.iter().flatten() {
+            G::observe_frame(&mut gpu.presentation, sample);
+        }
         reply.platform.cooked = G::frame_witness(&gpu.host, &gpu.presentation);
         reply.platform.pending_frames = gpu.host.pending_frames();
         reply.platform.native_witness(&gpu.host);

@@ -395,14 +395,8 @@ pub(crate) enum CostOperation {
     Late,
 }
 
+#[cfg(all(thrum_play, target_os = "macos"))]
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    target_arch = "wasm32",
-    expect(
-        dead_code,
-        reason = "in-process dylib code reload runs only on native hosts"
-    )
-)]
 pub(crate) struct PendingCodeReload {
     pub(crate) id: u64,
     pub(crate) library: String,
@@ -457,16 +451,16 @@ pub(crate) struct Connection {
     #[cfg(thrum_play)]
     pub(crate) pending_screen_dt: f32,
     /// Ticks an off-screen 3D game has run since its last picture.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(thrum_play)]
     pub(crate) unseen_ticks: u32,
     /// Pictures still to draw before one that builds up over frames is whole again.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(thrum_play)]
     pub(crate) settling: u32,
     /// Whether the outstanding picture is to owe nothing to what was drawn before it.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(thrum_play)]
     pub(crate) fresh: bool,
     /// Whether the outstanding picture's ticks are drawn one by one.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(thrum_play)]
     pub(crate) walking: bool,
     /// The size of the last picture, in points of the output.
     #[cfg(thrum_play)]
@@ -503,6 +497,7 @@ pub(crate) struct Connection {
     pub(crate) rate: Option<Value>,
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) cooked: Option<std::sync::Arc<std::sync::Mutex<thrum_asset_gpu::CookedStats>>>,
+    #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) pending_code_reload: Option<PendingCodeReload>,
     pub(crate) watches: BTreeMap<u64, EntityWatch>,
     pub(crate) profiles: BTreeSet<u64>,
@@ -580,13 +575,13 @@ impl Connection {
             pending_screen_dt: 0.0,
             #[cfg(thrum_play)]
             viewport: None,
-            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(thrum_play)]
             unseen_ticks: 0,
-            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(thrum_play)]
             settling: 0,
-            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(thrum_play)]
             fresh: false,
-            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(thrum_play)]
             walking: false,
             #[cfg(all(thrum_play, target_os = "macos"))]
             pixel: None,
@@ -614,6 +609,7 @@ impl Connection {
             rate: None,
             #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             cooked: None,
+            #[cfg(all(thrum_play, target_os = "macos"))]
             pending_code_reload: None,
             watches: BTreeMap::new(),
             profiles: BTreeSet::new(),

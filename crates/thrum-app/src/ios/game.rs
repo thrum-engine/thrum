@@ -90,6 +90,8 @@ pub trait MobileGame: Sized + Send + 'static {
     type Controls: MobileControls;
     /// Optional observation from a presented frame.
     type Readback: Send + 'static;
+    /// Deliver each completion to the same scene that drew it.
+    fn observe_frame(scene: &mut Self::Presentation, sample: &thrum_render::runtime::FrameSample);
 
     /// Prepare a scene on the render owner, optionally using an app request.
     /// A request is complete when the prepared scene is installed. Use it here

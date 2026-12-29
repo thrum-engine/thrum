@@ -333,11 +333,11 @@ pub(crate) mod late;
 pub(crate) mod pointing;
 pub(crate) mod seen;
 mod wire;
-#[cfg(all(thrum_play, target_os = "macos"))]
-pub(crate) use wire::PixelAsk;
 pub(crate) use wire::VERSION;
+#[cfg(all(thrum_play, target_os = "macos"))]
+pub(crate) use wire::{PendingCodeReload, PixelAsk};
 
 pub(crate) use wire::{
     Address, Connection, CostOperation, CostsAsked, EntityWatch, Envelope, Group, Layers,
-    PendingCodeReload, PictureAsk, Pointed, Request, SceneValue,
+    PictureAsk, Pointed, Request, SceneValue,
 };

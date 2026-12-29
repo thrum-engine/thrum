@@ -59,8 +59,10 @@ mod key;
 // platform-only tests: a link answers from the off-screen host, which only the Mac has.
 #[cfg(all(feature = "dev-link", target_os = "macos"))]
 pub mod link;
-#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_arch = "wasm32"))]
 mod next_picture;
+#[cfg(any(target_os = "macos", target_os = "ios", target_arch = "wasm32"))]
+pub use next_picture::NextPicture;
 // platform-only tests: they read what this host drew, and only the Mac has it.
 #[cfg(target_os = "macos")]
 pub mod offscreen;

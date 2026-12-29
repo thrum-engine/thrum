@@ -406,6 +406,7 @@ impl ReloadHandoff {
     }
 
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) const fn at_seconds(mut self, seconds: f64) -> Self {
         self.seconds = seconds;
         self

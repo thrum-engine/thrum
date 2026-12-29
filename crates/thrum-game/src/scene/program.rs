@@ -53,6 +53,11 @@ pub(crate) struct Program {
     pub(crate) image_readers: crate::runtime::image::ValueReaders,
     pub(crate) command_readers: Vec<crate::input::command::CommandReader>,
     pub(crate) input: crate::input::frame::Maps,
+    #[cfg(all(
+        feature = "dev",
+        thrum_play,
+        any(target_os = "macos", target_arch = "wasm32")
+    ))]
     pub(crate) library_set: usize,
 }
 
@@ -411,6 +416,11 @@ impl Program {
         prefabs: Catalog,
         content: Arc<crate::content::Catalog>,
         rules_module: Option<crate::RulesModule>,
+        #[cfg(all(
+            feature = "dev",
+            thrum_play,
+            any(target_os = "macos", target_arch = "wasm32")
+        ))]
         library_set: usize,
     ) -> Result<(Self, ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
         let mut scenes = Vec::new();
@@ -674,6 +684,11 @@ impl Program {
                 prefabs: Arc::new(prefabs),
                 content,
                 input,
+                #[cfg(all(
+                    feature = "dev",
+                    thrum_play,
+                    any(target_os = "macos", target_arch = "wasm32")
+                ))]
                 library_set,
             },
             registry,

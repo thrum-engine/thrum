@@ -113,6 +113,7 @@ impl LevelModels {
 
     /// The largest buffer the device binds.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) const fn binding(&self) -> u64 {
         self.ground.binding
     }

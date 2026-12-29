@@ -378,6 +378,7 @@ impl TestGame {
 
     /// Give what this game remembers to `next`, which stands at `tick` of it and still knows what
     /// came after.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn hand_history_on(&mut self, next: &mut Self, tick: u64) -> Result {
         let mut live = self
             .session

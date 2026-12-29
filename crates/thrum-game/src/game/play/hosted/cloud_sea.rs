@@ -25,6 +25,7 @@ impl CloudSea {
 
     /// A fast reload keeps the publication attached to the existing pass.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn again(&self, make: Option<fn() -> Bank>) -> Self {
         Self {
             bank: self.bank.clone().or_else(|| make.map(|make| make())),

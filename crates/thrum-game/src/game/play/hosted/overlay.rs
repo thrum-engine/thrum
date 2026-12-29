@@ -85,7 +85,6 @@ impl Overlay {
         if !wanted.minds {
             return Ok(true);
         }
-        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
         game.step_for_minds()?;
         Ok(Self::show_minds(feed, game))
     }

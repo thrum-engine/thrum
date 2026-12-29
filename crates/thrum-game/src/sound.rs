@@ -1256,6 +1256,7 @@ impl Speaker {
         feature = "dev",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(crate) fn carry_on(&mut self, from: &mut Self) {
         self.output = from.output.take();
         #[cfg(not(target_arch = "wasm32"))]

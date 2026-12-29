@@ -44,7 +44,7 @@ impl TestGame {
             link.picture = Some(asked.id);
             link.picture_steps = asked.step;
             link.picture_shows = asked.show;
-            #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+            #[cfg(thrum_play)]
             {
                 link.walking = false;
                 link.fresh = asked.fresh || asked.size.is_some();

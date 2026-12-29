@@ -265,13 +265,11 @@ pub trait Game {
     }
 
     /// Identify an outstanding request to read the next submitted picture.
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     fn picture_request(&self) -> Option<u64> {
         None
     }
 
     /// Receive the pixels or refusal for a submitted-picture request.
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     fn observe_picture(
         &mut self,
         _id: u64,

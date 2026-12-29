@@ -1,7 +1,10 @@
 //! Ticks that were played already: what a tool keeps of the last of them, and a game sent back to
 //! one. A game stands there as it did then, with the same digest, and takes no tick until it is told
 //! whether to play on as it went or from its own hands.
-use super::{Error, Result, TestGame, Value, invalid_tick, json, unavailable};
+#[cfg(any(test, not(target_os = "ios")))]
+use super::invalid_tick;
+use super::{Error, Result, TestGame, Value, json, unavailable};
+#[cfg(any(test, not(target_os = "ios")))]
 use crate::game::{Game, reload::ReloadHandoff};
 
 /// The longest a kept moment can reach back, in seconds.
@@ -39,6 +42,7 @@ impl TestGame {
 
     /// Play what is remembered up to `tick` again, in `game`, and take the world from there. The
     /// game that is running, its saves and its screen know nothing of it.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(in crate::game) fn world_at(&self, game: Game, tick: u64) -> Result<ReloadHandoff> {
         self.check_can_go()?;
         let part = self.stretch_of(tick)?;
@@ -67,6 +71,7 @@ impl TestGame {
 
     /// Stand `next`, which was started from [`Self::world_at`], where this game was at `tick`, and
     /// give it everything this one remembers.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(in crate::game) fn stand_at(&mut self, next: &mut Self, tick: u64) -> Result<Value> {
         let (digest, tool_hold) = self.recorded_at(tick)?;
         if next.committed_tick() != tick || next.digest() != digest {
@@ -103,6 +108,7 @@ impl TestGame {
     }
 
     /// The digest of a remembered tick, and the game's own pause under a tool's hold there.
+    #[cfg(any(test, not(target_os = "ios")))]
     fn recorded_at(&self, tick: u64) -> Result<(u64, Option<bool>)> {
         let run = self.stretch_of(tick)?.run;
         let entry = run.ticks.iter().find(|entry| entry.tick == tick);

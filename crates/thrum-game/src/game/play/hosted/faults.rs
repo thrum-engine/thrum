@@ -21,7 +21,7 @@ pub(super) fn go_on(game: &mut TestGame, result: Result<(), Error>) -> Result<()
 }
 
 /// Run the ticks that a picture asked for. One that fails is the picture's answer.
-#[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(feature = "dev")]
 pub(super) fn step_for_picture(game: &mut TestGame, armed: Option<u64>) {
     if let Err(error) = game.run_picture_steps(armed) {
         game.stop_at(&error);

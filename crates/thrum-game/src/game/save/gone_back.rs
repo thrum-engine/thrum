@@ -15,6 +15,7 @@ pub(super) struct GoneBack {
 
 impl GoneBack {
     /// Take over from the game that ran before in the same play.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn follow(&mut self, from: &mut Self) {
         self.later.append(&mut from.later);
     }

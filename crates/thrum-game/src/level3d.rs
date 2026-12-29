@@ -1643,8 +1643,6 @@ impl IntoIterator for FoundPieces3d<'_> {
     }
 }
 
-use stages::MAX_LAKES;
-
 use flooded::LakeStages;
 impl Held {
     fn lake_slot(&self, piece: LevelPiece) -> Option<usize> {
@@ -1707,10 +1705,12 @@ impl Held {
     }
 
     #[cfg(feature = "water")]
-    pub(crate) fn stage_heights(&self) -> (u64, [f32; MAX_LAKES]) {
-        self.stages.as_ref().map_or((0, [0.; MAX_LAKES]), |stages| {
-            (stages.changed, stages.lake_stages.map(Num::float))
-        })
+    pub(crate) fn stage_heights(&self) -> (u64, [f32; stages::MAX_LAKES]) {
+        self.stages
+            .as_ref()
+            .map_or((0, [0.; stages::MAX_LAKES]), |stages| {
+                (stages.changed, stages.lake_stages.map(Num::float))
+            })
     }
 }
 

@@ -183,6 +183,9 @@ impl TestGame {
                 continue;
             }
             if let Request::CodeReload { library, pass } = request {
+                #[cfg(not(all(thrum_play, target_os = "macos")))]
+                drop((library, pass));
+                #[cfg(all(thrum_play, target_os = "macos"))]
                 if self.session.hosted
                     && let Some(link) = &mut self.session.dev_link
                     && link.pending_code_reload.is_none()
@@ -323,7 +326,7 @@ impl TestGame {
 
     /// Run the ticks an outstanding picture asked for, once its capture is armed, so the
     /// captured submission is the one whose host call committed them.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(thrum_play)]
     pub(super) fn run_picture_steps(&mut self, armed: Option<u64>) -> Result {
         let Some(link) = &mut self.session.dev_link else {
             return Ok(());
@@ -342,7 +345,7 @@ impl TestGame {
 
     /// Run the ticks a picture asked for before it is drawn at all, for one that shows what the ticks
     /// leave the walkers with in mind.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(thrum_play)]
     pub(super) fn step_for_minds(&mut self) -> Result {
         let link = self
             .session

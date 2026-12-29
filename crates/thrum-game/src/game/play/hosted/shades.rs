@@ -81,6 +81,7 @@ impl Files {
 
     /// Have the device's own compiler judge them too.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn judge(
         &self,
         device: &thrum_render::capabilities::DeviceContext,
@@ -180,6 +181,7 @@ impl Shades {
 
     /// Whether a file of the game's own draws its 3D pictures.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn has_files(&self) -> bool {
         let pictures = self.pictures.as_ref();
         self.surfaces.is_some() || pictures.is_some_and(|own| !own.names.is_empty())
@@ -188,6 +190,7 @@ impl Shades {
     /// Those of these files that the game was prepared with, in the same places. One that is gone, or that
     /// draws something else now, waits for the next start.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn keep(&self, files: Files) -> Result<Files, String> {
         fn placed<'a, T>(
             names: impl Iterator<Item = &'a String>,
@@ -219,6 +222,7 @@ impl Shades {
 
     /// Draw with the files that a maker just saved from the next picture on.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn install(&self, files: Files) {
         if let Some(surfaces) = &self.surfaces {
             let shaders = files.surfaces.into_iter().map(|(_, shader)| shader);

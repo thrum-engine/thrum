@@ -364,6 +364,11 @@ impl Game {
             prefabs,
             content,
             rules_module,
+            #[cfg(all(
+                feature = "dev",
+                thrum_play,
+                any(target_os = "macos", target_arch = "wasm32")
+            ))]
             library_set,
         )?;
         characters?;

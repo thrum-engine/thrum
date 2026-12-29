@@ -729,6 +729,7 @@ impl crate::TestSetup {
 }
 
 pub(in crate::game) enum Session {
+    #[cfg(any(test, not(target_os = "ios")))]
     Waiting(Box<(Option<Playback>, Assets)>),
     Before(Box<Prepared>),
     /// The replay stands still after a tick. `None` when it could not get there.
@@ -749,6 +750,7 @@ impl TestGame {
         match self.session.record.trace_session.as_ref()? {
             Session::Before(query) => Some(&query.screen.submitted.as_ref()?.list),
             Session::Frozen(stopped) => Some(&stopped.as_ref()?.screen.submitted.as_ref()?.list),
+            #[cfg(any(test, not(target_os = "ios")))]
             Session::Waiting(_) => None,
         }
     }
@@ -758,12 +760,14 @@ impl TestGame {
         match self.session.record.trace_session.as_ref()? {
             Session::Before(query) => Some(&query.screen.display),
             Session::Frozen(stopped) => Some(&stopped.as_ref()?.screen.display),
+            #[cfg(any(test, not(target_os = "ios")))]
             Session::Waiting(_) => None,
         }
     }
 
     /// Keep a private replay stopped before the first tick. Neither the host
     /// clock nor the launcher's ordinary pause command may commit it.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(in crate::game) fn park_trace(&mut self, assets: Assets) {
         self.session.record.trace_session = Some(Session::Waiting(Box::new((
             self.session.record.playback.take(),
@@ -789,6 +793,7 @@ impl TestGame {
             .replace(Session::Frozen(None));
         let mut computed = digests.then(|| vec![reached(self)]);
         let (replay, mut screen) = match session {
+            #[cfg(any(test, not(target_os = "ios")))]
             Some(Session::Waiting(waiting)) => {
                 let (replay, assets) = *waiting;
                 let replay = replay.ok_or_else(|| invalid_tick(tick))?;

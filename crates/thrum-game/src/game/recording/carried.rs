@@ -215,6 +215,7 @@ impl TestGame {
     }
 
     /// Stand here until a tool says otherwise, before inputs that were played already.
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn stand_before(&mut self, entries: Vec<Committed>) -> Result {
         let layout = self.definition.program.input.frame_layout();
         let carry = Carry::between(&layout, &layout)

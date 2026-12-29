@@ -294,6 +294,7 @@ impl Shown {
 
     /// Go on with the pictures of the last game, in the places that its scene has them.
     #[cfg(feature = "dev")]
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn go_on(&mut self, last: &mut Self) {
         *self = std::mem::replace(last, Self::new(None, None));
         self.new = true;

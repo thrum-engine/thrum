@@ -106,6 +106,10 @@ impl MobileControls for SdkControls {
 }
 
 struct SdkPresentation {
+    #[cfg(feature = "dev")]
+    app: Hosted,
+    #[cfg(feature = "dev")]
+    pictures: thrum_app::NextPicture,
     pending_capture: Option<PathBuf>,
     capture_session: u64,
     witness_path: Option<PathBuf>,
@@ -160,6 +164,10 @@ impl MobileGame for SdkMobile {
         Ok(MobilePrepared {
             host,
             scene: SdkPresentation {
+                #[cfg(feature = "dev")]
+                app: hosted,
+                #[cfg(feature = "dev")]
+                pictures: thrum_app::NextPicture::default(),
                 pending_capture: None,
                 capture_session: 0,
                 witness_path: self.witness_path.clone(),
@@ -187,8 +195,14 @@ impl MobileGame for SdkMobile {
         }
         // The shell advances the world when it presents; remember the latest
         // submission so readback commits only a picture this frame submitted.
-        let prior = host.last_submission();
-        host.continuous_source_mut().begin_frame(prior);
+        <Hosted as thrum_app::Game>::apply(host, super::hosted::ScreenEdits::default())?;
+        #[cfg(feature = "dev")]
+        if scene.pending_capture.is_none() {
+            if let Some(wanted) = thrum_app::Game::frame_timing_demand(&scene.app) {
+                host.set_timing_requested(wanted);
+            }
+            scene.pictures.service(host, &mut scene.app);
+        }
         if scene.pending_capture.is_some() {
             let _polled = host.poll_completed();
             if let Ok(Some(image)) = host.try_submitted_image()
@@ -239,9 +253,15 @@ impl MobileGame for SdkMobile {
         Some(world)
     }
 
+    fn observe_frame(scene: &mut Self::Presentation, sample: &thrum_render::runtime::FrameSample) {
+        #[cfg(feature = "dev")]
+        thrum_app::Game::observe_frame(&mut scene.app, sample);
+        #[cfg(not(feature = "dev"))]
+        let _ = (scene, sample);
+    }
+
     fn readback(host: &mut MobileHost<Self>) -> Option<Self::Readback> {
-        let latest = host.last_submission();
-        let _committed = host.source().commit_latest(latest);
+        drop(<Hosted as thrum_app::Game>::readback(host));
         None
     }
 

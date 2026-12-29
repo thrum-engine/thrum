@@ -48,6 +48,7 @@ pub struct MobileInput {
 }
 
 impl MobileGame for MobileCrowd {
+    fn observe_frame(_: &mut Self::Presentation, _: &thrum_render::runtime::FrameSample) {}
     fn host_app(&self) -> thrum_app::HostApp {
         thrum_app::HostApp {
             scene: thrum_render::runtime::SceneKind::TwoD,
