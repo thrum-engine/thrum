@@ -16,8 +16,6 @@ use crate::{
     },
 };
 
-use super::TestGame;
-
 /// The part of its distance over which a label fades away.
 const FADES: f32 = 0.2;
 /// How far past the edge of the picture, in shares of it, a label may still show a part of itself.
@@ -41,7 +39,7 @@ struct Found {
     clear: bool,
 }
 
-impl TestGame {
+impl super::FrameDriver<'_> {
     pub(super) fn settle_labels(&mut self, [alpha, dt]: [f32; 2], viewport: Option<[f32; 2]>) {
         let interface = self.presentation.screen.interface.get_mut();
         if !interface.draft.iter().any(|group| group.over.is_some()) {

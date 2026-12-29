@@ -102,3 +102,40 @@ impl Names {
         self.0.get(&id).copied()
     }
 }
+
+/// The small part of a simulated body that feeds a picture. The private
+/// limb solver and its full fixed-size arrays never go into page columns.
+#[cfg(not(thrum_flat))]
+#[derive(Clone)]
+pub(crate) struct BodyPose {
+    pub(crate) handle: thrum_core::Handle,
+    pub(crate) stable: u128,
+    pub(crate) limbs: u128,
+    pub(crate) label: Option<&'static str>,
+    pub(crate) shown: Shown,
+}
+
+/// How a picture has somebody who may fall.
+#[cfg(not(thrum_flat))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum Shown {
+    #[default]
+    Up,
+    /// The limbs in their order.
+    Down(std::sync::Arc<[Lies]>),
+    Rises {
+        back: bool,
+        seconds: f32,
+    },
+}
+
+/// Where a limb is, as a picture reads it.
+#[cfg(not(thrum_flat))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Lies {
+    pub(crate) at: [f32; 3],
+    /// Its turn as X, Y, Z and W.
+    pub(crate) turn: [f32; 4],
+    /// Its speed and its spin.
+    pub(crate) goes: [[f32; 3]; 2],
+}

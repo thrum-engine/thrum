@@ -1183,11 +1183,36 @@ impl Camera3d {
         let top = room.clear_way(middle, middle + rise, radius + 2.0 * SPARE);
         let mut lowered = full * (1.0 - top);
         // Right under a ceiling there is no way back and up. Lower, there may be.
-        let short = CLOSE.mul_add(arm.length(), -reach(middle + rise * top));
-        if short > 0.0 {
-            let gain = reach(middle) - reach(middle + rise * top);
-            if gain > 0.0 {
-                lowered += (full - lowered) * (short / gain).min(gain / short);
+        let target = arm.length() * CLOSE;
+        let highest = reach(middle + rise * top);
+        if highest < target {
+            let gain = reach(middle) - highest;
+            let short = target - highest;
+            if gain >= short {
+                // A flat ceiling gives a linear run until the eye crosses an
+                // edge. Check the interpolation at the pivot we will use.
+                // A clear path past the outside of the slab must not move
+                // a camera that is still underneath the same ceiling.
+                let mut fraction = short / gain;
+                let mut below = 1.0;
+                let mut above = 0.0;
+                for _ in 0..10 {
+                    let distance = reach(middle + rise * (top * (1.0 - fraction)));
+                    if (distance - target).abs() < 0.0005 {
+                        break;
+                    }
+                    if distance < target {
+                        above = fraction;
+                    } else {
+                        below = fraction;
+                    }
+                    fraction = below.midpoint(above);
+                }
+                lowered += (full - lowered) * fraction;
+            } else if gain > 0.0 {
+                // Even at the middle there is too little space. Use all
+                // available headroom unless lowering buys almost nothing.
+                lowered += (full - lowered) * (gain / short * 2.0).min(1.0);
             }
         }
         track.lowered = lowered.max(track.lowered * back_out).min(full);

@@ -325,28 +325,7 @@ impl Ragdoll {
     }
 }
 
-/// How a picture has somebody who may fall.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) enum Shown {
-    #[default]
-    Up,
-    /// The limbs in their order.
-    Down(std::sync::Arc<[Lies]>),
-    Rises {
-        back: bool,
-        seconds: f32,
-    },
-}
-
-/// Where a limb is, as a picture reads it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Lies {
-    pub(crate) at: [f32; 3],
-    /// Its turn as X, Y, Z and W.
-    pub(crate) turn: [f32; 4],
-    /// Its speed and its spin.
-    pub(crate) goes: [[f32; 3]; 2],
-}
+use crate::ids::model::{Lies, Shown};
 
 impl From<&LimbState> for Lies {
     fn from(state: &LimbState) -> Self {

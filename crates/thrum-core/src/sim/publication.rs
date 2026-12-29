@@ -1020,6 +1020,12 @@ pub struct PublishedColumn<'a, T> {
 }
 
 impl<'a, T: 'static> PublishedColumn<'a, T> {
+    /// Whether this type has a column on this page. Readers can skip even
+    /// the live-slot walk when the game never registered the component.
+    pub fn is_selected(&self) -> bool {
+        self.column.is_some()
+    }
+
     fn row(&self, handle: Handle) -> Option<usize> {
         (self.page.handle(handle.slot) == Some(handle))
             .then(|| row_of(self.page.columns.directory.as_ref(), handle.slot as usize))

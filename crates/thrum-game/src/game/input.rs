@@ -1,6 +1,6 @@
 use crate::{
-    Action, Actions, Aim, Angle, Axis, Button, Camera3d, Heading, Num, Player, Players, Pull,
-    Stick, TestGame, Vec2,
+    Action, Actions, Aim, Angle, Axis, Button, Heading, Num, Player, Players, Pull, Stick,
+    TestGame, Vec2,
     frame::aim::LiveLook,
     input::frame::{Maps, OfferedFrame},
     player::{Roster, SEAT_COUNT},
@@ -222,7 +222,7 @@ impl TestGame {
             return on_device();
         };
         #[cfg(feature = "dev")]
-        let linked = self.linked_look(player, look);
+        let linked = self.linked_look(player, look.map, look.field);
         #[cfg(not(feature = "dev"))]
         let linked: Option<Aim> = None;
         linked
@@ -244,17 +244,55 @@ impl TestGame {
             .within(look.limits)
     }
 
-    /// How far a camera's look turns it now, in radians to the left and up, or `None` for a camera
-    /// with no look and while a menu has the player's input.
-    pub(super) fn camera_turn(&self, camera: Option<&Camera3d>) -> Option<[f32; 2]> {
-        let look = camera?.look?;
-        look.is_read(&self.presentation.screen.input).then(|| {
-            let Aim { yaw, pitch } = self.live_look(&look);
-            [yaw.turns_f32(), pitch.signed_turns().float()]
-                .map(|turns| turns * std::f32::consts::TAU)
-        })
+    #[cfg(not(thrum_flat))]
+    pub(super) fn project_looks(&mut self) {
+        let mut turns = std::mem::take(&mut self.presentation.turns);
+        turns.clear();
+        #[cfg(feature = "multiplayer")]
+        let player = self.my_player().ok();
+        #[cfg(not(feature = "multiplayer"))]
+        let player = Some(self.presentation.screen.player.unwrap_or(Player::FIRST));
+        if let Some(player) = player {
+            let maps = &self.session.world.authority.state.players.input;
+            let controls = &self.session.sampler.controls;
+            let replay = self.is_playing_back();
+            for map in maps.actions() {
+                for field in map.fields {
+                    let current = maps.look(player, map.name, field.name);
+                    let steered = controls
+                        .look(player, map.name, field.name)
+                        .filter(|aim| *aim != Aim::default());
+                    #[cfg(feature = "dev")]
+                    let linked = self.linked_look(player, map.name, field.name);
+                    #[cfg(not(feature = "dev"))]
+                    let linked = None;
+                    let chosen = linked.or(steered);
+                    if chosen.is_some() || current.is_some() {
+                        turns.push(ViewTurn {
+                            map: map.name,
+                            field: field.name,
+                            chosen,
+                            current,
+                            replay,
+                        });
+                    }
+                }
+            }
+        }
+        self.presentation.turns = turns;
     }
+}
 
+#[cfg(not(thrum_flat))]
+pub(super) struct ViewTurn {
+    pub(super) map: &'static str,
+    pub(super) field: &'static str,
+    pub(super) chosen: Option<Aim>,
+    pub(super) current: Option<Aim>,
+    pub(super) replay: bool,
+}
+
+impl TestGame {
     /// Supply input for one current or joining player. Input for a departed player is ignored.
     ///
     /// ```

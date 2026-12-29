@@ -382,6 +382,15 @@ impl Game {
             let labels = frames.iter().flatten().any(|frame| frame.uses_ui);
             register_picture_columns(&mut registry, frame_columns, deep, labels)?;
         }
+        #[cfg(not(thrum_flat))]
+        if !visible {
+            for column in body_columns(&registry).into_iter().flatten() {
+                (column.publish)(
+                    &mut registry,
+                    column.key == Column::of::<crate::Transform3d>().key,
+                )?;
+            }
+        }
         let blueprint =
             thrum_core::sim::RuntimeBlueprint::compile(registry, systems).map_err(|why| {
                 Error::refused(
@@ -806,7 +815,8 @@ impl GameDefinition {
         let installed_image = initial_image.is_some();
         let mut outputs = TripOutputs::default();
         let published = super::PublishedPair::new(outputs.seal(
-            &world.authority.state,
+            &world.authority,
+            &world.runtime,
             world.runtime.latest().expect("initial publication"),
         ));
         let mut game = TestGame {
@@ -893,6 +903,8 @@ impl GameDefinition {
             },
             definition: Arc::clone(self),
             presentation: Presentation {
+                #[cfg(not(thrum_flat))]
+                turns: Vec::new(),
                 published,
                 saves: save::SaveView::default(),
                 #[cfg(feature = "dev")]
@@ -970,6 +982,19 @@ fn model_columns(deep: bool) -> impl Iterator<Item = Column> {
     .flatten()
 }
 
+#[cfg(not(thrum_flat))]
+fn body_columns(registry: &thrum_core::sim::ComponentRegistry) -> [Option<Column>; 5] {
+    let columns = [
+        Column::of::<crate::Figure>(),
+        Column::of::<crate::Socket>(),
+        Column::of::<crate::Collider3d>(),
+        Column::of::<crate::Model>(),
+        Column::of::<crate::Transform3d>(),
+    ];
+    let needed = registry.holds(columns[0].key) || registry.holds(columns[1].key);
+    columns.map(|column| (needed && registry.holds(column.key)).then_some(column))
+}
+
 /// Publish what pictures read, in every world a game runs: its first and the one a match hands it.
 fn register_picture_columns(
     registry: &mut thrum_core::sim::ComponentRegistry,
@@ -1002,7 +1027,7 @@ fn register_picture_columns(
     let extents = [
         (labels, Column::of::<crate::Collider2d>()),
         #[cfg(not(thrum_flat))]
-        (labels && deep, Column::of::<crate::Collider3d>()),
+        (deep, Column::of::<crate::Collider3d>()),
     ]
     .map(|(needed, column)| (needed && registry.holds(column.key)).then_some(column));
     let own = frame_columns
@@ -1010,7 +1035,9 @@ fn register_picture_columns(
         .chain(model_columns(deep))
         .chain(extents.into_iter().flatten());
     #[cfg(not(thrum_flat))]
-    let own = own.chain(stepped.into_iter().flatten());
+    let own = own
+        .chain(stepped.into_iter().flatten())
+        .chain(body_columns(registry).into_iter().flatten());
     for column in own.chain(flat) {
         if !selected.contains(&column.key) {
             // A picture shows both between the last two ticks.

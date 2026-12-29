@@ -36,8 +36,8 @@ pub use self::cars::{Axle, Car, Wheel};
 #[cfg(all(feature = "dev", thrum_play))]
 pub(crate) use self::joints::name as joint_name;
 pub use self::joints::{Ball3d, Broke3d, Hinge3d, Joints, Slide3d, Tether3d, Weld3d};
-pub(crate) use self::ragdoll::{Lies, Shown};
 pub use self::ragdoll::{Limbs, Ragdoll};
+pub(crate) use crate::ids::model::{Lies, Shown};
 use crate::{
     Angle, Collider3d, ContactKind, Data, Emit, Entity, Family, Level3d, Num, Query, Res, ResMut,
     Rot3, Tick, Transform3d, Vec3,

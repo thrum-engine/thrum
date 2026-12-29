@@ -760,7 +760,8 @@ impl TestGame {
     pub(super) fn linked_look(
         &self,
         player: crate::Player,
-        look: &crate::frame::aim::LiveLook,
+        map: &str,
+        field: &str,
     ) -> Option<crate::Aim> {
         let link = self.session.dev_link.as_ref()?;
         link.actions
@@ -770,7 +771,7 @@ impl TestGame {
                     && (hold.eligible(&self.presentation.screen.input)
                         || hold.action.edit.holds_still())
             })
-            .find(|hold| hold.action.map == look.map && hold.action.field == look.field)
+            .find(|hold| hold.action.map == map && hold.action.field == field)
             .and_then(|hold| match hold.action.edit {
                 ActionEdit::Heading { angle } => crate::Heading::of(angle).as_aim(),
                 ActionEdit::Aim { aim } => Some(aim),

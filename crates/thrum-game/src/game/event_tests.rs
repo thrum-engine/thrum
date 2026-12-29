@@ -486,3 +486,30 @@ fn the_match_callback_belongs_to_the_primary_view_only() -> Result {
     assert_eq!(&*log.lock().unwrap(), &[SessionState::Alone]);
     Ok(())
 }
+
+#[test]
+fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Result {
+    let log = Log::default();
+    let mut game = forge(&log).test()?;
+    game.press(Forge::DROP);
+    game.step()?;
+    let TestGame {
+        definition,
+        session,
+        mut presentation,
+    } = game;
+    drop(session);
+    let mut driver = super::FrameDriver {
+        definition: &definition,
+        presentation: &mut presentation,
+        hosted: false,
+    };
+    for alpha in [0.0, 0.5, 1.0] {
+        driver.render(1.0 / 240.0, Some(alpha), Some([860.0, 640.0]), true)?;
+    }
+    let frames = log.lock().unwrap();
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames.iter().map(|frame| frame.pressed).sum::<usize>(), 1);
+    assert!(frames.iter().all(|frame| frame.height.is_finite()));
+    Ok(())
+}

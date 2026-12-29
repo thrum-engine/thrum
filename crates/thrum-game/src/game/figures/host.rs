@@ -26,7 +26,7 @@ use super::{
 use crate::game::multiplayer::prediction::births::Renumbered;
 use crate::{
     ClothLook, ClothPart, Collider3d, Entity, Figure, FigureLook, FootLook, Footstep, Model, Rot3,
-    Socket, TestGame, Transform3d,
+    Socket, Transform3d,
     frame::{
         camera3d::View,
         look::Looks,
@@ -1643,7 +1643,7 @@ impl Batch {
     }
 }
 
-impl TestGame {
+impl crate::game::FrameDriver<'_> {
     /// The host of this game's figures, made when the first one is seen.
     pub(super) fn walk_figures(
         &mut self,
@@ -1667,7 +1667,7 @@ impl TestGame {
         let seconds = 1.0 / rate as f32;
         let holding = self.holding(found, sockets);
         host.sample(Noted {
-            standing: self.committed(),
+            standing: self.placed(),
             found,
             colliders,
             holding: &holding,
@@ -1685,8 +1685,7 @@ impl TestGame {
         sockets: &[(Handle, Entity, Socket)],
     ) -> Holding {
         let picture = &self.presentation.published;
-        if sockets.is_empty() || picture.current.page.id().tick != self.session.world.runtime.tick()
-        {
+        if sockets.is_empty() {
             return Holding::default();
         }
         let page = self
@@ -1709,7 +1708,7 @@ impl TestGame {
         viewport: Option<[f32; 2]>,
     ) {
         // A world that was handed over whole, as a match hands one, has had no tick here yet.
-        if self.presentation.screen.figures.sampled != Some(self.session.world.runtime.tick()) {
+        if self.presentation.screen.figures.sampled != Some(page.id().tick) {
             self.sample_figures();
         }
         let Some(mut host) = self.presentation.screen.figures.host.take() else {
@@ -1718,10 +1717,7 @@ impl TestGame {
         // The renderer lends its gaits from its second picture on. Until then, and in a test, they
         // come from the store.
         #[cfg(not(target_arch = "wasm32"))]
-        host.read_gaits(
-            &self.presentation.screen.figures.models,
-            !self.session.hosted,
-        );
+        host.read_gaits(&self.presentation.screen.figures.models, !self.hosted);
         let mut turning = std::mem::take(&mut self.presentation.screen.looks.get_mut().turning);
         let seen = self
             .presentation
@@ -1729,14 +1725,14 @@ impl TestGame {
             .view3d
             .zip(viewport.map(|[_, height]| height));
         let picture = Picture {
-            showing: self.standing(page).showing(alpha, None),
+            showing: self.placed().showing(alpha, None),
             dt,
             seen,
         };
         host.advance(picture, &mut turning);
         self.presentation.screen.looks.get_mut().turning = turning;
         let looks: std::cell::Ref<'_, Looks> = self.presentation.screen.looks.borrow();
-        host.pose(self.standing(page).showing(alpha, Some(&looks)));
+        host.pose(self.placed().showing(alpha, Some(&looks)));
         drop(looks);
         host.export(self.presentation.screen.looks.get_mut());
         self.presentation.screen.figures.host = Some(host);

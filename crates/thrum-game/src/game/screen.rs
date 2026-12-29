@@ -730,10 +730,11 @@ impl TestGame {
             return;
         };
         if !std::sync::Arc::ptr_eq(&page, &self.presentation.published.current.page) {
-            let world = self
-                .session
-                .outputs
-                .seal(&self.session.world.authority.state, page);
+            let world = self.session.outputs.seal(
+                &self.session.world.authority,
+                &self.session.world.runtime,
+                page,
+            );
             self.presentation.published.accept(world);
         }
     }
@@ -803,28 +804,6 @@ impl TestGame {
         }
     }
 
-    fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
-        report_sprite_limit(&mut self.presentation.screen, self.session.hosted);
-        self.presentation.screen.drawn_alpha = Some(alpha);
-        let state = &self.presentation.published.current.context;
-        finish_sound(
-            &mut self.presentation.screen,
-            state,
-            &self.presentation.published.slots,
-            page,
-            self.presentation.frames_events.as_ref(),
-            [alpha, dt],
-            self.session.hosted,
-        );
-        self.gather_lights(page, alpha);
-        #[cfg(not(thrum_flat))]
-        self.gather_lamps(page, alpha);
-        if !self.session.hosted {
-            self.gather_sprite_poses(page, alpha);
-        }
-        self.tell_idle();
-    }
-
     fn prepare_picture_input(&mut self, dt: f32) {
         self.record_pending_command_waits();
         #[cfg(feature = "multiplayer")]
@@ -861,6 +840,99 @@ impl TestGame {
         let queues = self.queues_before_frame();
         self.prepare_picture_input(dt);
         self.seal_picture();
+        #[cfg(not(thrum_flat))]
+        self.project_looks();
+        let world_is_theirs = self.changes_the_world();
+        self.presentation
+            .screen
+            .submission
+            .asked_options
+            .get_mut()
+            .clone_from(&self.session.inputs.settings);
+        let alpha = self
+            .driver()
+            .render(dt, sample_alpha, viewport, world_is_theirs)?;
+        // What the menu changed about the world goes to its next tick.
+        self.session.inputs.settings =
+            std::mem::take(self.presentation.screen.submission.asked_options.get_mut());
+        self.tell_idle();
+        let requested = self.accept_submission(dt)?;
+        if let Some(queues) = queues {
+            self.observe_frame_outputs(&queues, requested);
+        }
+        Ok(alpha)
+    }
+    pub(super) fn driver(&mut self) -> super::FrameDriver<'_> {
+        super::FrameDriver {
+            definition: &self.definition,
+            presentation: &mut self.presentation,
+            hosted: self.session.hosted,
+        }
+    }
+}
+#[cfg(not(thrum_flat))]
+impl super::FrameDriver<'_> {
+    /// A frame can select a new look. Its only sources are the screen
+    /// device and the controls that came with this picture.
+    pub(super) fn camera_turn(&self, camera: Option<&crate::Camera3d>) -> Option<[f32; 2]> {
+        let look = camera?.look?;
+        let input = &self.presentation.screen.input;
+        if !look.is_read(input) {
+            return None;
+        }
+        let sampled = self
+            .presentation
+            .turns
+            .iter()
+            .find(|t| t.map == look.map && t.field == look.field);
+        let crate::Aim { yaw, pitch } = sampled
+            .and_then(|t| {
+                t.chosen
+                    .or_else(|| (!input.speaks() || t.replay).then_some(t.current).flatten())
+            })
+            .unwrap_or_else(|| look.on_device(input))
+            .within(look.limits);
+        Some(
+            [yaw.turns_f32(), pitch.signed_turns().float()]
+                .map(|turns| turns * std::f32::consts::TAU),
+        )
+    }
+}
+
+impl super::FrameDriver<'_> {
+    #[cfg(not(thrum_flat))]
+    pub(super) fn placed(&self) -> Standing<'_> {
+        self.presentation.screen.standing(
+            &self.presentation.published.current.context,
+            &self.presentation.published.slots,
+        )
+    }
+
+    #[cfg(not(thrum_flat))]
+    /// Bind one published column, then visit only live slots.
+    pub(super) fn all_with<C: crate::Component>(
+        &self,
+    ) -> Vec<(thrum_core::Handle, crate::Entity, C)> {
+        let page = &self.presentation.published.current.page;
+        let mut found = Vec::new();
+        let column = page.bind::<Stored<C>>();
+        if column.is_selected() {
+            page.visit(|handle, id| {
+                if let Some(value) = column.current(handle) {
+                    found.push((handle, crate::Entity(id.0), value.0));
+                }
+            });
+        }
+        found
+    }
+
+    pub(super) fn render(
+        &mut self,
+        dt: f32,
+        sample_alpha: Option<f32>,
+        viewport: Option<[f32; 2]>,
+        world_is_theirs: bool,
+    ) -> Result<f32> {
         let published = self.presentation.published.current.clone();
         let state = &*published.context;
         let confirmed = published.confirmed_context.as_deref();
@@ -873,7 +945,6 @@ impl TestGame {
         } else {
             self.camera_turn(self.presentation.screen.value().as_ref())
         };
-        let world_is_theirs = self.changes_the_world();
         let world = &self.presentation.published.slots;
         let screen = &mut self.presentation.screen;
         #[cfg(feature = "multiplayer")]
@@ -973,11 +1044,6 @@ impl TestGame {
         #[cfg(not(thrum_flat))]
         let settled3d =
             picture3d.and_then(|picture| super::camera3d::settle_before_frame(screen, picture));
-        screen
-            .submission
-            .asked_options
-            .get_mut()
-            .clone_from(&self.session.inputs.settings);
         screen.draw(
             &self.definition.frames[frame_scene],
             crate::frame::Picture {
@@ -1002,9 +1068,6 @@ impl TestGame {
                 },
             },
         )?;
-        // What the menu changed about the world goes to its next tick.
-        self.session.inputs.settings =
-            std::mem::take(self.presentation.screen.submission.asked_options.get_mut());
         // A frame function that edited the rig, cut, retargeted or shook lands
         // in the picture that made the call.
         super::camera::finish_after_frame(
@@ -1040,11 +1103,27 @@ impl TestGame {
         );
         self.settle_labels([alpha, dt], effective_viewport);
         self.gather_picture(&page, alpha, dt);
-        let requested = self.accept_submission(dt)?;
-        if let Some(queues) = queues {
-            self.observe_frame_outputs(&queues, requested);
-        }
         Ok(alpha)
+    }
+    fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
+        report_sprite_limit(&mut self.presentation.screen, self.hosted);
+        self.presentation.screen.drawn_alpha = Some(alpha);
+        let state = &self.presentation.published.current.context;
+        finish_sound(
+            &mut self.presentation.screen,
+            state,
+            &self.presentation.published.slots,
+            page,
+            self.presentation.frames_events.as_ref(),
+            [alpha, dt],
+            self.hosted,
+        );
+        self.gather_lights(page, alpha);
+        #[cfg(not(thrum_flat))]
+        self.gather_lamps(page, alpha);
+        if !self.hosted {
+            self.gather_sprite_poses(page, alpha);
+        }
     }
 }
 
@@ -2387,7 +2466,7 @@ impl TestScreen<'_> {
     }
 }
 
-impl TestGame {
+impl super::FrameDriver<'_> {
     /// Gather the picture's ambient colour and lights, at the poses this picture shows, once
     /// its frame functions have dressed and drawn them.
     #[expect(
@@ -2426,7 +2505,7 @@ impl TestGame {
         drop(looks);
         screen.looks.get_mut().lights = lights;
         for message in diagnostics {
-            if self.session.hosted {
+            if self.hosted {
                 eprintln!("{message}");
             }
             screen.diagnostics.push(message);
@@ -2479,17 +2558,17 @@ impl TestGame {
                     effects: &self.presentation.effects,
                     // A test reads all that there is, and a host draws what the picture shows.
                     sight: viewport
-                        .filter(|_| self.session.hosted)
+                        .filter(|_| self.hosted)
                         .map(|extent| draw3d::Settling::sight(view, extent)),
                     shapes: &shapes,
                     level,
-                    roofs: self.session.hosted.then(|| draw3d::roof::Roofs::new(level)),
+                    roofs: self.hosted.then(|| draw3d::roof::Roofs::new(level)),
                 },
             );
         }
         let looks = screen.looks.get_mut();
         for line in drawn.take_notices() {
-            if self.session.hosted {
+            if self.hosted {
                 crate::notice::say(&line);
             }
             screen.diagnostics.push(line);
@@ -2553,7 +2632,7 @@ impl TestGame {
         drop(looks);
         screen.looks.get_mut().lamps = lamps;
         if let Some(message) = diagnostic {
-            if self.session.hosted {
+            if self.hosted {
                 eprintln!("{message}");
             }
             screen.diagnostics.push(message);
@@ -2583,7 +2662,8 @@ impl TestGame {
         drop(looks);
         screen.looks.get_mut().entity_poses = poses;
     }
-
+}
+impl TestGame {
     /// Where the world's entities stand in a picture of `page`, on this screen.
     pub(super) fn standing<'a>(
         &'a self,

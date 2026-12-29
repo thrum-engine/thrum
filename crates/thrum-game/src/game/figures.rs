@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{TestGame, TestScreen, assets::Assets};
 use crate::{
-    ClothLook, Component, Entity, Error, FigureLook, Model,
+    ClothLook, Entity, Error, FigureLook, Model,
     frame::model::{Name, Solid},
 };
 
@@ -303,9 +303,49 @@ impl TestGame {
         }
     }
 
+    pub(super) fn sample_figures(&mut self) {
+        if self.session.world.runtime.has_current_publication() {
+            self.observe_publication();
+        } else if self.presentation.screen.figures.host.is_none() || !self.publish_screen_page() {
+            return;
+        }
+        self.driver().sample_figures();
+    }
+}
+
+impl super::Authority {
+    pub(crate) fn collect_bodies(
+        &self,
+        runtime: &super::GameRuntime<Self>,
+        bodies: &mut Vec<crate::ids::model::BodyPose>,
+        page: &thrum_core::sim::PublicationPage,
+    ) {
+        let Some(permit) = self.bindings().try_read::<crate::Ragdoll>() else {
+            return;
+        };
+        let world = runtime.read();
+        let column = world.column(permit).expect("bound body column");
+        page.visit(|handle, stable| {
+            if let Some(doll) = column.at_slot(handle.slot) {
+                let name = doll.0.name();
+                bodies.push(crate::ids::model::BodyPose {
+                    handle,
+                    stable: stable.0,
+                    limbs: name.id,
+                    label: name.label,
+                    shown: doll.0.shown(),
+                });
+            }
+        });
+        bodies.sort_unstable_by_key(|fall| fall.stable);
+    }
+}
+
+impl super::FrameDriver<'_> {
     /// Note what every figure did at the tick just committed.
     pub(super) fn sample_figures(&mut self) {
-        self.presentation.screen.figures.sampled = Some(self.session.world.runtime.tick());
+        self.presentation.screen.figures.sampled =
+            Some(self.presentation.published.current.page.id().tick);
         let mut found = self.all_with::<crate::Figure>();
         found.sort_unstable_by_key(|row| row.1);
         let sockets = if found.is_empty() {
@@ -329,41 +369,16 @@ impl TestGame {
         }
     }
 
-    /// Everybody who is down or gets up again, in entity order.
     fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
-        let world = self.session.world.runtime.read();
-        let bindings = self.session.world.authority.bindings();
-        let column = bindings.try_read::<crate::Ragdoll>();
-        let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
-            return Vec::new();
-        };
-        let slots = 0..u32::try_from(world.capacity()).unwrap_or(u32::MAX);
-        let row = |slot| {
-            let shown = column.at_slot(slot)?.0.shown();
-            let live = world.live_at_slot(slot)?;
-            let down = shown != crate::physics3d::Shown::Up;
-            down.then(|| (Entity(live.stable_id().0), shown))
-        };
-        let mut fallen: Vec<_> = slots.filter_map(row).collect();
-        fallen.sort_unstable_by_key(|row| row.0);
-        fallen
-    }
-
-    /// Every entity with a component as the last commit left it.
-    fn all_with<C: Component>(&self) -> Vec<(thrum_core::Handle, Entity, C)> {
-        let world = self.session.world.runtime.read();
-        let bindings = self.session.world.authority.bindings();
-        let column = bindings.try_read::<C>();
-        let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
-            return Vec::new();
-        };
-        let slots = 0..u32::try_from(world.capacity()).unwrap_or(u32::MAX);
-        let row = |slot| {
-            let value = column.at_slot(slot)?.0;
-            let live = world.live_at_slot(slot)?;
-            Some((live.handle(), Entity(live.stable_id().0), value))
-        };
-        slots.filter_map(row).collect()
+        self.presentation
+            .published
+            .current
+            .context
+            .bodies
+            .iter()
+            .filter(|f| f.shown != crate::physics3d::Shown::Up)
+            .map(|f| (Entity(f.stable), f.shown.clone()))
+            .collect()
     }
 
     fn tell_figures(
@@ -373,7 +388,7 @@ impl TestGame {
     ) {
         let mut faults = Vec::new();
         for (handle, _, figure) in found {
-            let Some(model) = self.committed().read::<Model>(*handle) else {
+            let Some(model) = self.placed().read::<Model>(*handle) else {
                 continue;
             };
             faults.extend(self.presentation.screen.figures.fault(&model));
@@ -382,17 +397,22 @@ impl TestGame {
                 faults.extend(self.presentation.screen.figures.stray(&model, &named));
             }
         }
-        for (handle, entity, ragdoll) in self.all_with::<crate::Ragdoll>() {
-            let limbs = ragdoll.name();
+        for body in &self.presentation.published.current.context.bodies {
+            let entity = Entity(body.stable);
+            let handle = body.handle;
+            let limbs = Name {
+                id: body.limbs,
+                label: body.label,
+            };
             if found.binary_search_by_key(&entity, |row| row.1).is_err() {
                 faults.extend(self.presentation.screen.figures.nobody(limbs));
-            } else if let Some(model) = self.committed().read::<Model>(handle) {
+            } else if let Some(model) = self.placed().read::<Model>(handle) {
                 let named = [("LIMBS of a Ragdoll", limbs)];
                 faults.extend(self.presentation.screen.figures.stray(&model, &named));
             }
         }
         for (_, entity, socket) in sockets {
-            let standing = self.committed();
+            let standing = self.placed();
             let figure = standing.parent(*entity);
             let handle = figure.and_then(|figure| standing.handle(figure));
             if let Some(model) = handle.and_then(|handle| standing.read::<Model>(handle)) {
@@ -402,7 +422,7 @@ impl TestGame {
         }
         for fault in faults {
             let line = fault.to_string();
-            if self.session.hosted {
+            if self.hosted {
                 crate::notice::say(&line);
             }
             self.presentation.screen.diagnostics.push(line);

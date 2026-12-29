@@ -454,6 +454,7 @@ fn under_a_roof(roof: f32, height: f32) -> Result<TestGame> {
     };
     let mut game = Game::new("Tunnel")
         .scene(move |scene: &mut Scene| {
+            scene.each_frame(|_: Query<'_, &Collider3d>| {});
             scene.camera(camera);
             scene.ground(Ground::flat().on(WALL));
             scene.on_enter(move |mut level: LevelMut3d<'_>| {

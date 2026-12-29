@@ -1096,8 +1096,18 @@ impl PublishedPair {
     }
 }
 
+/// All the dependencies available while a picture is being made.
+/// The session admits the completed submission once the driver is gone.
+struct FrameDriver<'a> {
+    definition: &'a GameDefinition,
+    presentation: &'a mut Presentation,
+    hosted: bool,
+}
+
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 struct Presentation {
+    #[cfg(not(thrum_flat))]
+    turns: Vec<input::ViewTurn>,
     published: PublishedPair,
     saves: save::SaveView,
     /// What a person or an agent set of the scenes' sky, camera and look.
@@ -2162,7 +2172,7 @@ impl WorldRun {
     fn emit(&mut self, publish: bool, policy: CommitPolicy, out: &mut TripOutputs) {
         out.commit(
             &self.runtime,
-            &self.authority.state,
+            &self.authority,
             &mut self.candidate,
             publish,
             policy,

@@ -1896,6 +1896,8 @@ impl EmissionRange {
 /// producer can refresh a free context. A reader never borrows the producer.
 #[derive(Default)]
 pub(crate) struct PublishedContext {
+    #[cfg(not(thrum_flat))]
+    pub(crate) bodies: Vec<crate::ids::model::BodyPose>,
     pub(crate) resources: PublishedResources,
     pub(crate) stage: SceneHeader,
     pub(crate) players: PublishedRoster,
@@ -1999,6 +2001,8 @@ impl PublishedContext {
                 .map(|slot| ResourceSlot::shared(slot.value.copy_arc(), slot.local)),
         );
         Self {
+            #[cfg(not(thrum_flat))]
+            bodies: self.bodies.clone(),
             resources: PublishedResources {
                 values,
                 scene: self
@@ -2044,14 +2048,22 @@ impl PublishedWorld {
 struct ContextPool(Vec<Arc<PublishedContext>>);
 
 impl ContextPool {
-    fn seal(&mut self, state: &AuthorityState) -> Arc<PublishedContext> {
+    fn seal(
+        &mut self,
+        state: &AuthorityState,
+        collect: impl FnOnce(&mut PublishedContext),
+    ) -> Arc<PublishedContext> {
         let slot = if let Some(i) = self.0.iter().position(|v| Arc::strong_count(v) == 1) {
             &mut self.0[i]
         } else {
             self.0.push(Arc::default());
             self.0.last_mut().expect("a new context")
         };
-        Arc::get_mut(slot).expect("no reader").refresh(state);
+        let context = Arc::get_mut(slot).expect("no reader");
+        context.refresh(state);
+        #[cfg(not(thrum_flat))]
+        context.bodies.clear();
+        collect(context);
         Arc::clone(slot)
     }
 }
@@ -2168,19 +2180,26 @@ pub(crate) struct TripOutputs {
 impl TripOutputs {
     pub(crate) fn seal(
         &mut self,
-        state: &AuthorityState,
+        authority: &Authority,
+        runtime: &GameRuntime<Authority>,
         page: Arc<thrum_core::sim::PublicationPage>,
     ) -> PublishedWorld {
+        let context = self.contexts.seal(&authority.state, |context| {
+            #[cfg(not(thrum_flat))]
+            authority.collect_bodies(runtime, &mut context.bodies, &page);
+            #[cfg(thrum_flat)]
+            let _ = (context, runtime);
+        });
         PublishedWorld {
             page,
-            context: self.contexts.seal(state),
+            context,
             confirmed_context: None,
         }
     }
 
     #[cfg(feature = "multiplayer")]
     pub(crate) fn confirmed(&mut self, state: &AuthorityState) -> Arc<PublishedContext> {
-        self.contexts.seal(state)
+        self.contexts.seal(state, |_| {})
     }
 
     pub(crate) fn pending(&self) -> usize {
@@ -2189,11 +2208,12 @@ impl TripOutputs {
     pub(crate) fn commit(
         &mut self,
         runtime: &GameRuntime<Authority>,
-        state: &AuthorityState,
+        authority: &Authority,
         candidate: &mut Candidate,
         publish: bool,
         policy: CommitPolicy,
     ) {
+        let state = &authority.state;
         let endpoint = runtime.endpoint();
         let mut next = self
             .spare
@@ -2204,7 +2224,7 @@ impl TripOutputs {
             .then(|| runtime.latest())
             .flatten()
             .filter(|page| page.id().tick == endpoint.tick())
-            .map(|page| self.seal(state, page));
+            .map(|page| self.seal(authority, runtime, page));
         next.digest = policy.digest.then(|| {
             runtime
                 .world_digest(state, |_, _| {})
