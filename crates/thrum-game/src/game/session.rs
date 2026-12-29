@@ -24,18 +24,22 @@ impl SessionMode {
     /// Count fresh emissions as they leave the world, before any inbox is
     /// drained. A trial with nobody to read payloads never owns their bytes.
     pub(super) fn deliver(&mut self, fresh: impl Iterator<Item = (TypeId, usize)>) -> bool {
-        #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
-        if let Self::Trial(tap) = self {
-            for (kind, count) in fresh {
-                if let Some(total) = tap.counts.get_mut(&kind) {
-                    *total += count as u64;
-                }
-            }
-            return tap.reads_inbox;
-        }
         #[cfg(any(not(feature = "dev"), target_arch = "wasm32"))]
         drop(fresh);
-        true
+        match self {
+            Self::Solo | Self::Replay => true,
+            #[cfg(feature = "multiplayer")]
+            Self::MatchHost { .. } | Self::MatchGuest { .. } => true,
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            Self::Trial(tap) => {
+                for (kind, count) in fresh {
+                    if let Some(total) = tap.counts.get_mut(&kind) {
+                        *total += count as u64;
+                    }
+                }
+                tap.reads_inbox
+            }
+        }
     }
 
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]

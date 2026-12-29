@@ -415,10 +415,10 @@ pub struct TestPlayer<'a> {
     player: Player,
 }
 
-impl<'a> TestPlayer<'a> {
+impl TestPlayer<'_> {
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
-    pub(super) fn for_bot(sampler: &'a mut Sampler, player: Player) -> Self {
-        Self {
+    pub(super) fn for_bot(sampler: &mut Sampler, player: Player) -> TestPlayer<'_> {
+        TestPlayer {
             sampler: Some(sampler),
             player,
         }

@@ -1016,6 +1016,9 @@ impl TestGame {
     /// Flush admitted input before a rule can hang. A cancelled restore may
     /// replace that admission at the same endpoint. An ordinary refusal ends it.
     pub(super) fn write_admission(&mut self, input: Option<&Input>) {
+        if self.session.record.recording.is_none() {
+            return;
+        }
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))

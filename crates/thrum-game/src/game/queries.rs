@@ -25,15 +25,17 @@ impl WorldRun {
     }
 }
 
+#[cfg(not(thrum_flat))]
 impl<'a> Queries<'a> {
-    #[cfg(not(thrum_flat))]
     pub(super) fn level3d(&self) -> crate::Level3d<'a> {
         let state = self.state;
         state
             .level3d
             .view(None, crate::Num::ratio(1, u64::from(self.program.rate())))
     }
+}
 
+impl Queries<'_> {
     pub(super) fn character(&self, player: crate::Player) -> Result<Entity> {
         crate::Players(&self.state.roster)
             .character(player)
