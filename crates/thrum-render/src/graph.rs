@@ -2329,6 +2329,54 @@ mod tests {
     }
 
     #[test]
+    fn environment_reads_require_every_byte_and_only_the_producers_they_use() {
+        use super::GraphError;
+        use std::ops::Range;
+        let plan = |weather: Range<u64>, read: Range<u64>| {
+            let mut graph = FrameGraph::default();
+            let buffer = graph
+                .resource(
+                    ResourceDescriptor::Buffer {
+                        bytes: 320,
+                        usage: wgpu::BufferUsages::STORAGE
+                            | wgpu::BufferUsages::UNIFORM
+                            | wgpu::BufferUsages::COPY_DST,
+                    },
+                    ResourceScope::Transient,
+                )
+                .unwrap();
+            for (name, range, kind) in [
+                ("sky", 0..160, AccessKind::StorageWrite),
+                ("weather", weather, AccessKind::CopyWrite),
+                ("shade", read, AccessKind::UniformRead),
+            ] {
+                graph.pass(Pass {
+                    name: name.into(),
+                    scope: PassScope::View(1),
+                    pipeline: None,
+                    accesses: vec![Access::new(buffer.clone(), range, kind)],
+                    external_side_effect: name == "shade",
+                    timing: TimingCategory::Effects,
+                });
+            }
+            graph
+                .compile(1, &BTreeSet::new())
+                .map(|result| result.dependencies)
+        };
+        assert_eq!(plan(160..320, 0..320).unwrap(), vec![(0, 2), (1, 2)]);
+        assert_eq!(plan(160..320, 160..320).unwrap(), vec![(1, 2)]);
+        assert_eq!(plan(160..320, 0..160).unwrap(), vec![(0, 2)]);
+        assert!(matches!(
+            plan(161..320, 0..320),
+            Err(GraphError::UninitializedRead { pass: 2, .. })
+        ));
+        assert!(matches!(
+            plan(160..321, 0..320),
+            Err(GraphError::InvalidRange { pass: 1 })
+        ));
+    }
+
+    #[test]
     fn compiled_order_keeps_the_producer_before_its_consumer() {
         let mut graph = FrameGraph::default();
         let buffer = graph

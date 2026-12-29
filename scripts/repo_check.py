@@ -7,6 +7,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
     python3 scripts/repo_check.py --only PATH...  what can be judged from those files alone, in seconds
     python3 scripts/repo_check.py --feature-trees   list and verify the exact engine packages in each build
     python3 scripts/repo_check.py --isolated-tests  prove named feature-off cases outside the unified build
+    python3 scripts/repo_check.py --stage-budgets   require the composed WebGPU layouts and buffer ranges
 """
 import ast
 from functools import cache
@@ -1163,6 +1164,23 @@ ISOLATED_TESTS = (
 )
 
 
+LIGHT_TESTS = "synthetic::preparation::light_group_binding::"
+WATER_TESTS = "prepare::portable::tests::"
+STAGE_BUDGETS = (
+    ("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays"),
+    ("thrum-render", "", "abi::light::tests::the_sky_and_weather_have_disjoint_lanes_in_one_binding"),
+    ("thrum-render", "", "graph::tests::environment_reads_require_every_byte_and_only_the_producers_they_use"),
+    ("thrum-render", "", "hook::tests::the_checker_reserves_the_display_and_sprite_globals"),
+    ("thrum-render", "", "hook::tests::the_native_checker_and_the_composed_fragment_use_the_same_interface"),
+    ("thrum-render", "", LIGHT_TESTS + "view_volume_with_all_providers_stays_within_webgpu_texture_limit"),
+    ("thrum-render", "", LIGHT_TESTS + "connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws"),
+    ("thrum-render", "", LIGHT_TESTS + "layout_and_shaders_match_table"),
+    ("thrum-render", "", LIGHT_TESTS + "a_page_has_room_for_its_ground_whatever_the_weather"),
+    ("thrum-water", "", WATER_TESTS + "cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror"),
+    ("thrum-water", "", WATER_TESTS + "wet_front_surface_and_film_share_the_portable_limits"),
+)
+
+
 def isolated_tests(root, cases=ISOLATED_TESTS):
     """Run one library with only the requested features and verify the exact libtest verdict."""
     errors = []
@@ -1192,6 +1210,8 @@ def report(errors):
 def main():
     if sys.argv[1:] == ["--feature-trees"]:
         return int(report(check_feature_trees(ROOT, rust_compiler.CHANNEL, report=True)))
+    if sys.argv[1:] == ["--stage-budgets"]:
+        return int(report(isolated_tests(ROOT, STAGE_BUDGETS)))
     if sys.argv[1:] == ["--isolated-tests"]:
         return int(report(isolated_tests(ROOT)))
     if sys.argv[1:2] == ["--only"]:

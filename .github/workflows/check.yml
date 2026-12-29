@@ -14,7 +14,7 @@ concurrency:
 jobs:
   documents:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -37,6 +37,8 @@ jobs:
         run: python3 scripts/repo_check.py --feature-trees
       - name: Prove the feature-off cases ran in isolation
         run: python3 scripts/repo_check.py --isolated-tests
+      - name: Verify the four WebGPU limits, graph ranges and shader contracts
+        run: python3 scripts/repo_check.py --stage-budgets
   # The whole check compiles every crate, which is much for a small machine. Start it by hand until it has proved itself.
   check:
     if: github.event_name == 'workflow_dispatch'

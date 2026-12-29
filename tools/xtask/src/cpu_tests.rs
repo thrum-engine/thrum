@@ -53,6 +53,27 @@ pub(crate) fn packages(graph: &Graph, paths: &[String]) -> Option<BTreeSet<Strin
     for path in paths {
         match rule(graph, path) {
             Rule::Package(name) => {
+                // Both the scene and water layouts compose providers from other crates.
+                // A provider can exceed a limit even if its own layout still fits.
+                if matches!(
+                    name.as_str(),
+                    "thrum-render"
+                        | "thrum-water"
+                        | "thrum-clouds"
+                        | "thrum-asset-gpu"
+                        | "thrum-land-gpu"
+                        | "thrum-nav-overlay"
+                        | "thrum-sea"
+                        | "thrum-ui"
+                        | "thrum-app"
+                        | "thrum-shader-check"
+                ) || path.starts_with("crates/thrum-game/src/game/play/hosted")
+                    || Path::new(path).extension().is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("wgsl") || ext.eq_ignore_ascii_case("metal")
+                    })
+                {
+                    names.extend(["thrum-render".to_owned(), "thrum-water".to_owned()]);
+                }
                 names.insert(name);
             }
             Rule::NoTest(_) => {}
@@ -513,6 +534,40 @@ mod tests {
             set(&["thrum-core", "xtask"])
         );
         assert_eq!(of(&["mystery/input"]), None);
+    }
+
+    #[test]
+    fn a_shader_provider_exercises_the_composed_portable_layouts() {
+        let graph = Graph {
+            packages: [
+                "thrum-asset-gpu",
+                "thrum-game",
+                "thrum-water",
+                "thrum-clouds",
+                "thrum-land-gpu",
+                "thrum-render",
+                "thrum-core",
+            ]
+            .into_iter()
+            .map(|name| Package::simple(name, format!("crates/{name}"), &[]))
+            .collect(),
+        };
+        for (package, path) in [
+            ("thrum-clouds", "src/layer.rs"),
+            ("thrum-land-gpu", "src/gpu.rs"),
+            ("thrum-asset-gpu", "src/material.rs"),
+            ("thrum-game", "src/game/play/hosted/drawn3d.rs"),
+            ("thrum-water", "src/map.wgsl"),
+            ("thrum-render", "src/synthetic/shaders.rs"),
+        ] {
+            let path = format!("crates/{package}/{path}");
+            let scope = packages(&graph, std::slice::from_ref(&path)).unwrap();
+            for pair in ["thrum-water", "thrum-render", package] {
+                assert!(scope.contains(pair), "{path} missed {pair}");
+            }
+        }
+        let plain = packages(&graph, &["crates/thrum-game/src/game/run.rs".to_owned()]).unwrap();
+        assert_eq!(plain, BTreeSet::from(["thrum-game".to_owned()]));
     }
 
     #[test]
