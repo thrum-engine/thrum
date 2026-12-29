@@ -112,14 +112,6 @@ struct SkinPass<'a> {
     model: Option<ModelPass<'a>>,
 }
 
-fn maybe_translucent(source: &str, translucent: bool) -> std::borrow::Cow<'_, str> {
-    if translucent {
-        thrum_render::contribution::compose_translucent(source.to_owned()).into()
-    } else {
-        source.into()
-    }
-}
-
 impl Pipelines {
     pub(crate) fn new(
         surface: &SceneSurface<'_>,
@@ -230,7 +222,10 @@ impl Pipelines {
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-        let main_source = maybe_translucent(surface.shader_source, translucent);
+        let main_source = surface
+            .shader_config
+            .with_transmission(translucent)
+            .source();
         // Use the entry from each original scene shader. A rigid placement may
         // select the detail variant on the shared attachment target.
         let main = forward(
@@ -242,9 +237,13 @@ impl Pipelines {
             &main_source,
             surface.fragment_entry,
         );
-        let dry_source = surface
-            .dry_shader_source
-            .map(|source| maybe_translucent(source, translucent));
+        let dry_source = surface.dry_shader_source.map(|_| {
+            surface
+                .shader_config
+                .without_field()
+                .with_transmission(translucent)
+                .source()
+        });
         let dry = dry_source.as_ref().map(|dry_source| {
             forward(
                 textured,
@@ -273,7 +272,7 @@ impl Pipelines {
             .iter()
             .zip(&targets.secondary)
             .map(|(view, target)| {
-                let sec_source = maybe_translucent(view.shader_source, translucent);
+                let sec_source = view.shader_config.with_transmission(translucent).source();
                 let pipeline_layout =
                     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: Some(LABEL),

@@ -605,7 +605,7 @@ override scene_alpha_cutoff: f32 = 0.0;
 override scene_plant_dissolve: bool = false;
 
 fn read_surface_material(input: VertexOutput) -> MaterialRecord {
-    return materials[input.material];
+    return fetch_material(input);
 }
 
 fn shade(input: VertexOutput, receiver: ShadowReceiver, front_facing: bool, shadowed: bool) -> vec4<f32> {

@@ -4,7 +4,7 @@ use crate::{
     capabilities::{AmbientOcclusionMethod, SunShadowMethod},
     hook::{SurfaceShader, is_taken},
     shaders::{AtmosphereVariant, CloudVariant, SceneVariant},
-    synthetic::scene_source::{MappedSunFilter, SunShadows, main_source},
+    synthetic::scene_source::{MappedSunFilter, SunShadows, fixtures::main_source},
 };
 
 fn module(source: &str) -> wgpu::naga::Module {

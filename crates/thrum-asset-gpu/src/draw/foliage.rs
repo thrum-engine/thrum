@@ -341,30 +341,21 @@ fn vertices() -> [Option<wgpu::VertexBufferLayout<'static>>; 3] {
     ]
 }
 
-/// The expression that replaces the scene's material read in a foliage pipeline: `material`, the
-/// record a plant shades with, times the planting's colour. A plant's varying material index
-/// carries that colour, so `material` must not read the index.
-pub(crate) fn coloured_read(material: &str) -> String {
-    format!("plant_coloured({material}, input)")
+/// A plant carries its colour in the varying material index. Read the
+/// batch record first and apply that colour after any cooked hook.
+pub(crate) fn material_reader(scene: &str, material: &str) -> String {
+    format!(
+        "{scene}\nfn fetch_material(input: VertexOutput) -> MaterialRecord {{ return plant_coloured({material}, input); }}"
+    )
 }
 
 /// The one record of a cooked batch's material buffer.
 pub(crate) const BATCH_MATERIAL: &str = "materials[0]";
 
-/// The unhooked forward source: the scene with its material read coloured, the cooked entries
-/// and the foliage ones.
-///
-/// # Panics
-/// Panics if the scene has no single material hook point, which the renderer guarantees.
+/// The unhooked plant provider shares the cooked vertex and wind entries.
 pub(crate) fn forward_source(scene: &str, cooked: &str) -> String {
-    let point = thrum_render::contribution::material_hook_point(scene)
-        .expect("a prepared scene holds one material hook point");
-    format!(
-        "{}{}{}\n{cooked}\n{WIND}\n{FORWARD}",
-        &scene[..point.start],
-        coloured_read(BATCH_MATERIAL),
-        &scene[point.end..]
-    )
+    let source = material_reader(scene, BATCH_MATERIAL);
+    format!("{source}\n{cooked}\n{WIND}\n{FORWARD}")
 }
 
 /// Build one forward foliage pipeline (solid or cutout, main or secondary). Both the unhooked
@@ -467,11 +458,10 @@ impl Pipelines {
             .meshes
             .iter()
             .any(|p| p.foliage.is_some() && p.transmission > 0.0);
-        let main_scene: std::borrow::Cow<'_, str> = if translucent {
-            thrum_render::contribution::compose_translucent(surface.shader_source.to_owned()).into()
-        } else {
-            surface.shader_source.into()
-        };
+        let main_scene = surface
+            .shader_config
+            .with_transmission(translucent)
+            .material_program();
         let source = forward_source(&main_scene, crate::records::COOKED_SHADER);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("foliage forward"),
@@ -519,12 +509,10 @@ impl Pipelines {
                     ],
                     immediate_size: 0,
                 });
-                let sec_scene: std::borrow::Cow<'_, str> = if translucent {
-                    thrum_render::contribution::compose_translucent(view.shader_source.to_owned())
-                        .into()
-                } else {
-                    view.shader_source.into()
-                };
+                let sec_scene = view
+                    .shader_config
+                    .with_transmission(translucent)
+                    .material_program();
                 let sec_source = forward_source(&sec_scene, crate::records::COOKED_SHADER);
                 let sec_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("foliage secondary"),
@@ -556,7 +544,7 @@ impl Pipelines {
                 });
                 secondary_targets.push(crate::material::FoliageSurface {
                     layout: sec_layout,
-                    scene_source: sec_scene.as_ref().into(),
+                    shader_config: view.shader_config,
                     fragment_entry: view.fragment_entry,
                     color_formats: sec_target.color_formats.clone(),
                     depth_format: sec_target.depth_format,
@@ -570,7 +558,7 @@ impl Pipelines {
             cutout: has_cutout,
             main: crate::material::FoliageSurface {
                 layout,
-                scene_source: main_scene.as_ref().into(),
+                shader_config: surface.shader_config,
                 fragment_entry: surface.fragment_entry,
                 color_formats: target.main.color_formats.clone(),
                 depth_format: target.main.depth_format,

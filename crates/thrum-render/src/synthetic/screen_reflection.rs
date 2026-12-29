@@ -1055,7 +1055,7 @@ mod tests {
         SunShadowMethod,
     };
     use crate::shaders::{AtmosphereVariant, CloudVariant, SceneVariant};
-    use crate::synthetic::scene_source::{MappedSunFilter, SunShadows, main_source};
+    use crate::synthetic::scene_source::{MappedSunFilter, SunShadows, fixtures::main_source};
     use glam::Vec4;
 
     fn test_camera() -> Mat4 {

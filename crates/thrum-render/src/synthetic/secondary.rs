@@ -1076,7 +1076,7 @@ impl SceneContext<'_> {
     }
 }
 
-pub(crate) fn composed_source(variant: crate::shaders::SceneVariant) -> String {
+pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
     let atmosphere = variant.atmosphere.present();
     let shadowed_air = variant.atmosphere.air_shadow();
     let cloud = variant.cloud.present();
@@ -1118,6 +1118,8 @@ pub(crate) fn composed_source(variant: crate::shaders::SceneVariant) -> String {
     } else {
         source
     };
+    let mut source = source;
+    source.push_str(reader);
     variant.laid(source, true)
 }
 

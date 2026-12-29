@@ -271,7 +271,7 @@ type Pending<T> = Pin<Box<dyn Future<Output = T>>>;
 #[derive(Clone)]
 pub(crate) struct FoliageSurface {
     pub(crate) layout: thrum_render::runtime::PipelineInput<wgpu::PipelineLayout>,
-    pub(crate) scene_source: Arc<str>,
+    pub(crate) shader_config: thrum_render::SceneShaderConfig,
     pub(crate) fragment_entry: &'static str,
     pub(crate) color_formats: Vec<Option<wgpu::ColorTargetState>>,
     pub(crate) depth_format: wgpu::TextureFormat,
@@ -307,6 +307,9 @@ pub(crate) struct Target {
     pub(crate) epoch: u64,
     pub(crate) device: thrum_render::runtime::DeviceSite,
     pub(crate) scene_source: Arc<str>,
+    shader_config: thrum_render::SceneShaderConfig,
+    secondary_config: Option<thrum_render::SceneShaderConfig>,
+    detail: bool,
     pub(crate) dry_source: Option<Arc<str>>,
     pub(crate) secondary_source: Option<Arc<str>>,
     pub(crate) main: MeshSurface,
@@ -411,14 +414,19 @@ fn fragment_entry(scene: &'static str, detail: bool) -> &'static str {
     }
 }
 
-fn cooked_scene(source: &str, detail: bool, secondary: bool, translucent: bool) -> Arc<str> {
-    let base: std::borrow::Cow<'_, str> = if translucent {
-        thrum_render::contribution::compose_translucent(source.to_owned()).into()
-    } else {
-        source.into()
-    };
+/// A live hook may construct all six surface members without referring to
+/// any field by name. Compile the complete closure for this draw alone.
+fn hook_program(config: thrum_render::SceneShaderConfig, detail: bool) -> Arc<str> {
+    cooked_scene(
+        &config.with_transmission(true).material_program(),
+        detail,
+        config.secondary(),
+    )
+}
+
+fn cooked_scene(base: &str, detail: bool, secondary: bool) -> Arc<str> {
     if !detail {
-        return base.as_ref().into();
+        return base.into();
     }
     let entries = if secondary {
         include_str!("material/detail_secondary.wgsl")
@@ -459,15 +467,39 @@ impl Target {
             generation: surface.generation,
             epoch,
             device: surface.device.clone(),
-            scene_source: cooked_scene(surface.shader_source, detail, false, translucent),
-            dry_source: surface
-                .dry_shader_source
-                .map(|source| cooked_scene(source, detail, false, translucent)),
-            stages: None,
-            secondary_source: surface
+            shader_config: surface.shader_config,
+            secondary_config: surface
                 .secondary_surfaces
                 .first()
-                .map(|view| cooked_scene(view.shader_source, detail, true, translucent)),
+                .map(|view| view.shader_config),
+            detail,
+            scene_source: cooked_scene(
+                &surface
+                    .shader_config
+                    .with_transmission(translucent)
+                    .source(),
+                detail,
+                false,
+            ),
+            dry_source: surface.dry_shader_source.map(|_| {
+                cooked_scene(
+                    &surface
+                        .shader_config
+                        .without_field()
+                        .with_transmission(translucent)
+                        .source(),
+                    detail,
+                    false,
+                )
+            }),
+            stages: None,
+            secondary_source: surface.secondary_surfaces.first().map(|view| {
+                cooked_scene(
+                    &view.shader_config.with_transmission(translucent).source(),
+                    detail,
+                    true,
+                )
+            }),
             main: MeshSurface::new(
                 main_layout.clone(),
                 fragment_entry(surface.fragment_entry, detail),
@@ -604,19 +636,9 @@ fn combine(
     scene_source: &str,
     hook: &str,
 ) -> Result<Combined, thrum_render::contribution::HookPointError> {
-    let composed: std::borrow::Cow<'_, str> =
-        if hook.contains("transmission") && scene_source.contains("fn local_radiance(") {
-            thrum_render::contribution::compose_translucent(scene_source.to_owned()).into()
-        } else {
-            scene_source.into()
-        };
-    let scene_source = composed.as_ref();
-    let point = material_hook_point(scene_source)?;
+    material_hook_point(scene_source)?;
     let mut text = format!(
-        "{}{WRAPPER}({}, input){}",
-        &scene_source[..point.start],
-        &scene_source[point.clone()],
-        &scene_source[point.end..]
+        "{scene_source}\nfn fetch_material(input: VertexOutput) -> MaterialRecord {{ return {WRAPPER}(materials[input.material], input); }}"
     );
     text.push('\n');
     text.push_str(crate::records::COOKED_SHADER);
@@ -713,21 +735,9 @@ fn combine_foliage(
     scene_source: &str,
     hook: &str,
 ) -> Result<Combined, thrum_render::contribution::HookPointError> {
-    let composed: std::borrow::Cow<'_, str> =
-        if hook.contains("transmission") && scene_source.contains("fn local_radiance(") {
-            thrum_render::contribution::compose_translucent(scene_source.to_owned()).into()
-        } else {
-            scene_source.into()
-        };
-    let scene_source = composed.as_ref();
-    let point = material_hook_point(scene_source)?;
+    material_hook_point(scene_source)?;
     let hooked = format!("{WRAPPER}({}, input)", crate::draw::foliage::BATCH_MATERIAL);
-    let mut text = format!(
-        "{}{}{}",
-        &scene_source[..point.start],
-        crate::draw::foliage::coloured_read(&hooked),
-        &scene_source[point.end..]
-    );
+    let mut text = crate::draw::foliage::material_reader(scene_source, &hooked);
     text.push('\n');
     text.push_str(crate::records::COOKED_SHADER);
     text.push('\n');
@@ -874,15 +884,21 @@ fn prepare_foliage_sources(
     hook_name: &str,
     hook_source: &str,
 ) -> Result<(Combined, Vec<Combined>), Vec<MaterialDiagnostic>> {
-    let secondary: Vec<(&str, &str)> = foliage
+    let programs: Vec<_> = foliage
         .secondary
         .iter()
-        .map(|view| (view.scene_source.as_ref(), view.fragment_entry))
+        .map(|view| hook_program(view.shader_config, false))
         .collect();
+    let secondary: Vec<_> = programs
+        .iter()
+        .zip(&foliage.secondary)
+        .map(|(program, view)| (program.as_ref(), view.fragment_entry))
+        .collect();
+    let main = hook_program(foliage.main.shader_config, false);
     validate_foliage_sources(
         foliage.solid,
         foliage.cutout,
-        (&foliage.main.scene_source, foliage.main.fragment_entry),
+        (&main, foliage.main.fragment_entry),
         &secondary,
         hook_name,
         hook_source,
@@ -963,20 +979,17 @@ impl Candidate {
             refused: Vec::new(),
             restore: false,
         };
-        let rigid_sources =
-            combine(&target.scene_source, &candidate.hook.source).and_then(|main| {
-                let secondary = target
-                    .secondary_source
-                    .as_ref()
-                    .map(|source| combine(source, &candidate.hook.source))
-                    .transpose()?;
-                let dry = target
-                    .dry_source
-                    .as_ref()
-                    .map(|source| combine(source, &candidate.hook.source))
-                    .transpose()?;
-                Ok((main, secondary, dry))
-            });
+        let compile =
+            |config| combine(&hook_program(config, target.detail), &candidate.hook.source);
+        let rigid_sources = compile(target.shader_config).and_then(|main| {
+            let secondary = target.secondary_config.map(compile).transpose()?;
+            let dry = target
+                .dry_source
+                .as_ref()
+                .map(|_| compile(target.shader_config.without_field()))
+                .transpose()?;
+            Ok((main, secondary, dry))
+        });
         let foliage_sources = target
             .foliage
             .as_ref()
@@ -1823,7 +1836,7 @@ mod tests {
     };
 
     /// The scene's material read, as the renderer's hook point matches it.
-    const POINT: &str = "materials[input.material]";
+    const POINT: &str = "fetch_material(input)";
 
     fn hook() -> MaterialHook {
         MaterialHook {
@@ -2097,9 +2110,12 @@ mod tests {
         let point = POINT;
         let scene = format!("fn shade() {{ let material={point}; }}");
         let combined = combine(&scene, "fn cooked_surface() {}").expect("one hook point");
-        assert!(combined.text.starts_with(
-            "fn shade() { let material=cooked_hooked_material(materials[input.material], input); }\n"
-        ));
+        assert!(combined.text.starts_with(&scene));
+        assert!(
+            combined
+                .text
+                .contains("return cooked_hooked_material(materials[input.material], input);")
+        );
         assert_eq!(
             &combined.text[combined.hook_offset..],
             "fn cooked_surface() {}"
@@ -2453,5 +2469,20 @@ mod tests {
             ),
             "{outcomes:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod constructor_check {
+    #[test]
+    fn a_surface_constructor_can_enable_thin_light_without_naming_a_member() {
+        let config = thrum_render::SceneShaderConfig::examples()[0];
+        let scene = super::hook_program(config, false);
+        let hook = "fn cooked_surface(given: CookedSurface, at: CookedSurfacePoint) -> CookedSurface {
+            return CookedSurface(given.base_colour, given.roughness, given.metalness, given.emissive, given.occlusion, vec4(1.0,0.2,0.3,1.0));
+        }";
+        let result = super::combine(&scene, hook).unwrap();
+        assert!(result.text.contains("fn direct_brdf_translucent("));
+        wgpu::naga::front::wgsl::parse_str(&result.text).expect("constructed surface");
     }
 }

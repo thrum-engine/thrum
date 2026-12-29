@@ -399,7 +399,13 @@ fn validate_class(
     class: &SeamClass<'_>,
     hooks: &[(&str, &str)],
 ) -> usize {
-    let (secondary, scene_name, scene) = class.representative;
+    let (secondary, scene_name, full) = class.representative;
+    // Exercise every real catalog entry, including programs with a resolve
+    // pass after the table. The live path obtains the unbound program directly.
+    let (before, after) = full
+        .split_once(thrum_render::contribution::TABLE_MATERIAL_WGSL)
+        .expect("one default reader");
+    let scene = &format!("{before}{after}");
     let label = |variant: &str| {
         format!(
             "class {class_index} ({scene_name}, {} members, traced {}) secondary {secondary} {variant}",
@@ -425,7 +431,7 @@ fn validate_class(
     let foliage = crate::records::COOKED_SHADER;
     unhooked(&crate::draw::foliage::forward_source(scene, foliage));
     for detail in [false, true] {
-        let composed = cooked_scene(scene, detail, *secondary, false);
+        let composed = cooked_scene(scene, detail, *secondary);
         unhooked(&composed);
         unhooked(crate::records::COOKED_SHADER);
         for (hook_name, source) in hooks {
@@ -441,7 +447,7 @@ fn validate_class(
         check(&label(&format!("foliage {hook_name}")), &combined.text);
     }
     // A model's own materials have no hook point, so they never read the clock.
-    crate::draw::model::tests::validate_scene(&label("model"), scene, *secondary, class_index);
+    crate::draw::model::tests::validate_scene(&label("model"), full, *secondary, class_index);
     validated
 }
 

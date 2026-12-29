@@ -593,10 +593,10 @@ fn compose_bounce(
     source
 }
 
-pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
-    forward(variant, ForwardPass::Primary)
+pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
+    forward(variant, ForwardPass::Primary, reader)
 }
-fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
+fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &str) -> String {
     let atmosphere = variant.atmosphere.present();
     let air_shadow = variant.atmosphere.air_shadow();
     let ambient = variant.occlusion.is_some();
@@ -755,6 +755,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
         dry_modules(source)
     };
     let mut source = source;
+    source.push_str(reader);
     if variant.occlusion == Some(AmbientOcclusionMethod::Traced) {
         source.push_str(wgsl!("synthetic/raytrace/ambient_receiver.wgsl"));
     }
@@ -765,7 +766,11 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
 /// the scene has: Sun shadows, clouds that shade the ground, and light that bounces. A particle is lit in
 /// its vertices and a mark only where it lies, so nothing there shares its work with a neighbour.
 pub(crate) fn late(variant: crate::shaders::SceneVariant) -> String {
-    let source = forward(variant, ForwardPass::Late);
+    let source = forward(
+        variant,
+        ForwardPass::Late,
+        wgsl!(@file "synthetic/forward/table.wgsl"),
+    );
     let shadowed = variant.shadows == SunShadows::Enabled;
     let cloud = variant.cloud.present();
     let probes = variant.probes;
@@ -800,7 +805,15 @@ fn late_far_light(at: vec3<f32>, normal: vec3<f32>, sky: vec3<f32>) -> vec3<f32>
 }
 
 #[cfg(test)]
-pub(super) mod fixtures {
+pub(crate) mod fixtures {
+    pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
+        crate::shaders::Shader::Scene(variant).source().into_owned()
+    }
+    fn with_table(mut source: String) -> String {
+        source.push_str(crate::contribution::TABLE_MATERIAL_WGSL);
+        source
+    }
+
     use super::{
         Lighting, SunShadows, air_shadow, compose_aerial, dry_modules, secondary_with_lighting,
         surface_source,
@@ -825,7 +838,7 @@ pub(super) mod fixtures {
             super::overlay::ChartBindings::Uniform,
         );
         let raw = super::select_mapped_sun(raw, super::MappedSunFilter::LocalGather);
-        dry_modules(crate::wetness::compose(raw, None))
+        with_table(dry_modules(crate::wetness::compose(raw, None)))
     }
 
     /// A view changes only the decoder's ray origin/distance. The main source is
@@ -849,7 +862,7 @@ pub(super) mod fixtures {
         };
         let raw = super::cloud_variant(raw, variant, super::overlay::ChartBindings::Uniform);
         let raw = super::select_mapped_sun(raw, super::MappedSunFilter::LocalGather);
-        dry_modules(crate::wetness::compose(raw, None))
+        with_table(dry_modules(crate::wetness::compose(raw, None)))
     }
 }
 
@@ -905,10 +918,10 @@ mod tests {
         for backend in [wgpu::Backend::Metal, wgpu::Backend::BrowserWebGpu] {
             let mut recipe = crate::shaders::light_variants()[0];
             recipe.mapped_sun = MappedSunFilter::for_main_view(backend, false);
-            let stock = super::main_source(recipe);
+            let stock = super::fixtures::main_source(recipe);
             assert!(stock.contains("fn terrain_shadow_aperture() -> f32 { return 1.0; }"));
             recipe.mapped_sun = MappedSunFilter::for_main_view(backend, true);
-            let selected = super::main_source(recipe);
+            let selected = super::fixtures::main_source(recipe);
             assert!(selected.contains("let texel_angle = 0.5 * shadows.horizon.w"));
             assert!(selected.contains("atan(SUN_TAN_RADIUS * terrain_shadow_aperture())"));
             assert!(selected.contains("min(distant_terrain_footprint(radius), support)"));
@@ -949,7 +962,7 @@ mod tests {
                 recipe.sun = selection.sun;
                 recipe.lamps = selection.lamps;
                 recipe.soft_sun = sun == SunShadowMethod::Traced;
-                let source = super::main_source(recipe);
+                let source = super::fixtures::main_source(recipe);
                 let module = naga::front::wgsl::parse_str(&source)
                     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
                 naga::valid::Validator::new(
@@ -973,7 +986,7 @@ mod tests {
                 recipe.atmosphere =
                     crate::shaders::AtmosphereVariant::new(atmosphere, atmosphere && shadowed);
                 recipe.shadows = SunShadows::from(shadowed);
-                let source = super::main_source(recipe);
+                let source = super::fixtures::main_source(recipe);
                 let module = naga::front::wgsl::parse_str(&source).expect("WGSL");
                 let info = naga::valid::Validator::new(
                     naga::valid::ValidationFlags::all(),
@@ -1081,7 +1094,7 @@ mod tests {
 
     #[test]
     fn a_missing_or_repeated_hook_point_is_refused_by_name() {
-        let read = "materials[input.material]";
+        let read = "fetch_material(input)";
         assert_eq!(
             material_hook_point(&format!("a {read} b")),
             Ok(2..2 + read.len())
@@ -1104,6 +1117,7 @@ mod tests {
 
 #[cfg(test)]
 mod ambient_occlusion_selection {
+    use super::fixtures::main_source;
     use super::*;
     use crate::capabilities::{
         AmbientOcclusionRequest, AmbientOcclusionSelection, RayStructureSelection,

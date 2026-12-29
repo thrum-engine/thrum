@@ -255,7 +255,9 @@ impl ContributionCandidate {
 /// keeps these names stable for it: `MaterialRecord.base`, `.emissive_cutoff` and `.surface`
 /// (`vec4<f32>`; roughness in `surface.y`, metalness in `surface.z`) and `VertexOutput.uv`,
 /// `.world_position` and `.normal`. Every composed forward variant holds it exactly once.
-const MATERIAL_READ: &str = "materials[input.material]";
+const MATERIAL_READ: &str = "fetch_material(input)";
+/// Default reader for a prepared forward program.
+pub const TABLE_MATERIAL_WGSL: &str = crate::shaders::wgsl!(@file "synthetic/forward/table.wgsl");
 const MATERIAL_HOOK_NAME: &str = "scene material read";
 
 pub use crate::synthetic::translucent::compose_translucent;
@@ -294,7 +296,7 @@ impl std::error::Error for HookPointError {}
 pub const PLANT_DISSOLVE_WGSL: &str = crate::shaders::wgsl!(@file "synthetic/plant_dissolve.wgsl");
 
 /// The byte range of the material hook point in `source`, normally
-/// [`SceneSurface::shader_source`]: the expression a material wrapper replaces.
+/// [`SceneSurface::shader_source`]: the fixed call a contributed reader implements.
 ///
 /// # Errors
 ///

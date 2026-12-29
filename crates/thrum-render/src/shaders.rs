@@ -150,6 +150,7 @@ macro_rules! wgsl {
     };
     (@raw_surface) => {
         concat!(
+            $crate::shaders::wgsl!(@file "synthetic/forward/table.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
             $crate::shaders::wgsl!(@drawn ""),
             $crate::shaders::wgsl!(@file "synthetic/forward/mapped.wgsl"),
@@ -520,6 +521,20 @@ pub(crate) use crate::render_config::AtmosphereVariant;
 pub(crate) use crate::render_config::SceneVariant;
 
 impl SceneVariant {
+    fn program(self, secondary: bool, reader: &str) -> String {
+        #[cfg(not(thrum_flat))]
+        if secondary {
+            crate::synthetic::secondary::material_program(self, reader)
+        } else {
+            crate::synthetic::scene_source::material_program(self, reader)
+        }
+        #[cfg(thrum_flat)]
+        {
+            let _ = (secondary, reader);
+            left_out().into_owned()
+        }
+    }
+
     /// A composed forward source with its surfaces made by rule, where this variant has them, for the
     /// picture or a view beside it.
     pub(crate) fn laid(self, source: String, beside: bool) -> String {
@@ -557,6 +572,14 @@ impl crate::render_config::SceneShaderConfig {
         };
         shader.source().into_owned()
     }
+    /// A complete forward program apart from its one material provider.
+    /// Append a module defining `fetch_material(input: VertexOutput) -> MaterialRecord`.
+    /// The same provider serves the detail-normal and ordinary paths.
+    #[must_use]
+    pub fn material_program(self) -> String {
+        self.recipe.program(self.secondary, "")
+    }
+
     /// Representative configurations for feature contract tests. Each is
     /// assembled by the same catalog used by the device.
     #[doc(hidden)]
@@ -673,7 +696,7 @@ macro_rules! shader_catalog {
                     #[cfg(not(thrum_flat))]
                     Self::WorldLightExposure(variant) => crate::synthetic::exposure::world_light_source(variant).into(),
                     #[cfg(not(thrum_flat))]
-                    Self::Scene(variant) => crate::synthetic::scene_source::main_source(variant).into(),
+                    Self::Scene(variant) => variant.program(false,wgsl!(@file "synthetic/forward/table.wgsl")).into(),
                     #[cfg(not(thrum_flat))]
                     Self::ViewVolume(cascades, cloud, medium, near) => crate::atmosphere::gpu::view_volume::source(cascades, cloud, medium, near).into(),
                     #[cfg(not(thrum_flat))]
@@ -681,7 +704,7 @@ macro_rules! shader_catalog {
                     #[cfg(not(thrum_flat))]
                     Self::AtmosphereOverlayDiffuse(haze, cloud) => crate::atmosphere::overlay::diffuse_source(haze, cloud).into(),
                     #[cfg(not(thrum_flat))]
-                    Self::SecondaryScene(variant) => crate::synthetic::secondary::composed_source(variant).into(),
+                    Self::SecondaryScene(variant) => variant.program(true,wgsl!(@file "synthetic/forward/table.wgsl")).into(),
                 }
             }
         }
