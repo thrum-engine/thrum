@@ -71,8 +71,9 @@ impl World {
             return;
         };
         let display = !link.has_no_display();
-        // Every rule is timed from the first picture on, whether or not a tool asks.
-        game.session.world.authority.time_rules();
+        // Retrospective hitch costs start with the first picture. They
+        // never reactivate a closed profile or clear every rule's row.
+        game.session.world.authority.track_hitches();
         let program = &game.definition.program;
         let late = &mut link.late;
         late.follow(&game.presentation.viewers[0].notes);

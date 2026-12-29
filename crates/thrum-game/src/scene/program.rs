@@ -2459,7 +2459,10 @@ fn dispatch(
     candidate.made_by(world.system_id().0 as usize, None);
     #[cfg(feature = "dev")]
     if world.system_id().0 == 0
-        && let Some(profile) = authority.profile.as_ref().filter(|profile| profile.active)
+        && let Some(profile) = authority
+            .profile
+            .as_ref()
+            .filter(|profile| profile.timing())
     {
         profile.begin_tick(candidate.state.stage.scene);
     }
@@ -2479,7 +2482,10 @@ fn dispatch(
         controlling: false,
         player: None,
         #[cfg(feature = "dev")]
-        profile: authority.profile.as_ref().filter(|profile| profile.active),
+        profile: authority
+            .profile
+            .as_ref()
+            .filter(|profile| profile.timing()),
     };
     // A step's admissions can change the family outside a rule's call, so the
     // step ends with the same check before the next rule can run.

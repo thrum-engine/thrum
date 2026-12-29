@@ -437,7 +437,12 @@ try {
     assert.deepEqual([sharedControl.min, sharedControl.max, sharedControl.step], [0, 8, 1]);
     const sliderPointer = async label => {
         const rect = await inspect(`(() => {
-            const b = document.querySelector('[aria-label="${label}"]').getBoundingClientRect();
+            const element = document.querySelector('[aria-label="${label}"]');
+            element.scrollIntoView({block: "center", inline: "center", behavior: "instant"});
+            const b = element.getBoundingClientRect();
+            if (document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) !== element) {
+                throw new Error("Slider is not reachable with a pointer");
+            }
             return {left: b.left, width: b.width, y: b.top + b.height / 2};
         })()`);
         return (type, fraction) => tools.command("Input.dispatchMouseEvent", {
@@ -569,7 +574,10 @@ try {
     const closedA = await status("status");
     await sleep(400);
     const closedB = await status("status");
+    assert.equal(closedA.result.profile_watchers, 0);
+    assert.equal(closedB.result.profile_watchers, 0);
     assert.equal(closedA.result.profile_work, closedB.result.profile_work);
+    assert(closedB.result.late_work > closedA.result.late_work);
     assert(closedB.tick > closedA.tick);
     const closed = await capture("profile-closed");
     assert.equal(closed.record.timing_requested, false);

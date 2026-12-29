@@ -133,7 +133,11 @@ pub(crate) use web_time::Instant;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 pub(crate) struct Profile {
+    /// A profile subscriber or explicit frame-cost request wants the live rows.
     pub(crate) active: bool,
+    /// An attached display also retains a small running history of late frames.
+    pub(crate) late: bool,
+    late_work: AtomicU64,
     rows: Box<[AtomicU64]>,
     /// Each rule's time, runs and newborns over the ticks since the host last took them.
     call: Box<[(AtomicU64, AtomicU32, AtomicU32)]>,
@@ -146,6 +150,8 @@ impl Profile {
     pub(crate) fn new(slots: usize) -> Self {
         Self {
             active: true,
+            late: false,
+            late_work: AtomicU64::default(),
             starting_scene: AtomicUsize::default(),
             rows: (0..slots).map(|_| AtomicU64::default()).collect(),
             call: (0..slots).map(|_| Default::default()).collect(),
@@ -172,15 +178,32 @@ impl Profile {
         (self.call_ticks.swap(0, Relaxed), rules)
     }
 
+    pub(crate) fn timing(&self) -> bool {
+        self.active || self.late
+    }
+
+    pub(crate) fn late_work(&self) -> u64 {
+        self.late_work.load(Relaxed)
+    }
+
     pub(crate) fn clock(&self) -> Instant {
-        self.work.fetch_add(1, Relaxed);
+        // Count each reading once, including readings made solely for
+        // retrospective hitch reports after the last profile is closed.
+        let work = if self.active {
+            &self.work
+        } else {
+            &self.late_work
+        };
+        work.fetch_add(1, Relaxed);
         Instant::now()
     }
 
     pub(crate) fn record(&self, index: usize, start: Instant, spawned: usize) {
         let nanos = self.clock().saturating_duration_since(start).as_nanos();
         let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
-        self.rows[index].fetch_add(nanos, Relaxed);
+        if self.active {
+            self.rows[index].fetch_add(nanos, Relaxed);
+        }
         let (call, runs, newborn) = &self.call[index];
         call.fetch_add(nanos, Relaxed);
         runs.fetch_add(1, Relaxed);
@@ -191,6 +214,9 @@ impl Profile {
 
     pub(crate) fn begin_tick(&self, scene: usize) {
         self.call_ticks.fetch_add(1, Relaxed);
+        if !self.active {
+            return;
+        }
         self.starting_scene.store(scene, Relaxed);
         for row in &self.rows {
             row.store(0, Relaxed);
@@ -342,3 +368,30 @@ pub(crate) use wire::{
     Address, Connection, CostOperation, CostsAsked, EntityWatch, Envelope, Group, Layers,
     PictureAsk, Pointed, Request, SceneValue,
 };
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[test]
+    fn closing_a_profile_stops_row_updates_and_still_accounts_for_late_frames() {
+        let mut clocks = Profile::new(1);
+        clocks.late = true;
+        clocks.begin_tick(2);
+        clocks.record(0, clocks.clock(), 1);
+        let before = clocks.nanos(0);
+        assert_eq!(clocks.work(), 2);
+        assert_eq!(clocks.late_work(), 0);
+        clocks.active = false;
+        assert!(clocks.timing());
+        clocks.begin_tick(3);
+        clocks.record(0, clocks.clock(), 2);
+        assert_eq!(clocks.work(), 2);
+        assert_eq!(clocks.late_work(), 2);
+        assert_eq!(clocks.nanos(0), before);
+        assert_eq!(clocks.starting_scene(), 2);
+        let (ticks, rows) = clocks.take_call();
+        assert_eq!((ticks, rows[0].runs, rows[0].spawned), (2, 2, 3));
+        clocks.late = false;
+        assert!(!clocks.timing());
+    }
+}

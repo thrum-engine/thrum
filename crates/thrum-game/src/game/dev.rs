@@ -144,6 +144,7 @@ impl TestGame {
             })?));
         if let Some(profile) = &mut self.session.world.authority.profile {
             profile.active = false;
+            profile.late = false;
         }
         Ok(())
     }
@@ -254,6 +255,7 @@ impl TestGame {
             }
             if let Some(profile) = &mut self.session.world.authority.profile {
                 profile.active = false;
+                profile.late = false;
             }
             return false;
         }
@@ -1376,6 +1378,8 @@ impl TestGame {
             "game_tick": self.session.world.authority.state.tick_number(self.session.world.runtime.tick()),
             "tick_rate": self.definition.program.rate(),
             "profile_work": self.session.world.authority.profile.as_ref().map_or(0, dev::Profile::work),
+            "late_work": self.session.world.authority.profile.as_ref().map_or(0, dev::Profile::late_work),
+            "profile_watchers": self.session.dev_link.as_ref().map_or(0, |link| link.profiles.len()),
             "frame_cost_work": self.session.dev_link.as_ref().map_or(0, |link| link.costs.work()),
             "frame_costs": self.session.dev_link.as_ref().map(|link| json!({
                 "armed": link.costs.armed(),
@@ -2076,7 +2080,19 @@ fn lives<'a>(world: &'a WorldRead<'_>) -> impl Iterator<Item = (Entity, Handle)>
 }
 
 impl crate::runtime::Authority {
-    pub(crate) fn time_rules(&mut self) {
+    #[cfg(thrum_play)]
+    pub(super) fn track_hitches(&mut self) {
+        let slots = self.program.profile_slots();
+        self.profile
+            .get_or_insert_with(|| {
+                let mut profile = dev::Profile::new(slots);
+                profile.active = false;
+                profile
+            })
+            .late = true;
+    }
+
+    fn time_rules(&mut self) {
         let slots = self.program.profile_slots();
         let profile = self.profile.get_or_insert_with(|| dev::Profile::new(slots));
         profile.active = true;
