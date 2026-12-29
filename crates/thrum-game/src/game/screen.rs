@@ -1017,7 +1017,7 @@ impl super::FrameDriver<'_> {
         if column.is_selected() {
             page.visit(|handle, id| {
                 if let Some(value) = column.current(handle) {
-                    found.push((handle, crate::Entity(id.0), value.0));
+                    found.push((handle, crate::Entity(id.0), value.0.clone()));
                 }
             });
         }

@@ -142,7 +142,7 @@ macro_rules! bundle {
                 $(expect(Column::of::<$ty>());)+
             }
             fn fields(&self, add: &mut dyn FnMut(&dyn crate::prefab::Field)) {
-                $(add(&Stored(self.$index));)+
+                $(add(&Stored(self.$index.clone()));)+
             }
         }
     )+};
@@ -1347,7 +1347,7 @@ impl Birth {
         }
         if let Some(change) = self.change(Column::of::<T>()) {
             let value = change.value()?.downcast_ref::<Stored<T>>();
-            return value.map(|value| value.0);
+            return value.map(|value| value.0.clone());
         }
         match &self.value {
             BirthValue::Prefab(value) => {
@@ -1356,7 +1356,7 @@ impl Birth {
                     if let Some(value) =
                         staging.get(self.entity.expect("staged spawn"), Column::of::<T>())
                     {
-                        return value.downcast_ref::<T>().copied();
+                        return value.downcast_ref::<T>().cloned();
                     }
                 }
                 value.as_ref().and_then(|value| value.get())
@@ -1364,7 +1364,7 @@ impl Birth {
             BirthValue::Tuple(value) => {
                 let mut result = None;
                 value.fields(&mut |field| {
-                    if let Some(&value) = field.read().downcast_ref::<T>() {
+                    if let Some(value) = field.read().downcast_ref::<T>().cloned() {
                         result = Some(value);
                     }
                 });

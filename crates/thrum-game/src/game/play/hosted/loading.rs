@@ -71,7 +71,7 @@ impl Plan {
         for prefab in game.definition.program.prefabs.prepared() {
             let model = prefab
                 .field(crate::__derive::Column::of::<Model>())
-                .and_then(|field| field.read().downcast_ref::<Model>().copied());
+                .and_then(|field| field.read().downcast_ref::<Model>().cloned());
             for model in model.into_iter().chain(assets::wheel_of(prefab)) {
                 if let Solid::Asset(asset) = model.solid {
                     anywhere.extend(index(asset.name.id()));

@@ -77,7 +77,7 @@ fn car(car: &Car) -> impl Spawn + use<> {
         Body3d::dynamic().mass(1200),
         Collider3d::cuboid(1.7, 0.7, 4),
     );
-    (Transform3d::at(0, 0.55, 0), body, shape, *car)
+    (Transform3d::at(0, 0.55, 0), body, shape, car.clone())
 }
 
 fn only(game: &mut TestGame) -> (Entity, Car) {
@@ -281,17 +281,17 @@ fn a_car_that_cannot_be_is_refused() -> Result {
     let mut said = Vec::new();
     for car in [
         Car::four_wheels(1.5, 0, 0.34),
-        good.keeps(1.5),
-        good.grip(-1),
-        good.gears(0),
-        good.top_speed(0),
+        good.clone().keeps(1.5),
+        good.clone().grip(-1),
+        good.clone().gears(0),
+        good.clone().top_speed(0),
     ] {
         let mut game = parked()?;
         game.spawn(self::car(&car))?;
         said.push(game.step().expect_err("a car that cannot be").to_string());
     }
     let mut game = parked()?;
-    game.spawn((Transform3d::ORIGIN, good))?;
+    game.spawn((Transform3d::ORIGIN, good.clone()))?;
     said.push(game.step().expect_err("no body").to_string());
     for body in [Body3d::fixed(), Body3d::kinematic()] {
         let mut game = parked()?;
@@ -299,7 +299,7 @@ fn a_car_that_cannot_be_is_refused() -> Result {
             Transform3d::ORIGIN,
             body,
             Collider3d::cuboid(1.7, 0.7, 4),
-            good,
+            good.clone(),
         ))?;
         said.push(game.step().expect_err("no driving it").to_string());
     }

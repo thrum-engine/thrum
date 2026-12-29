@@ -615,11 +615,11 @@ fn write_component<'a, T: Component>(
     if !buffers_writes::<T>() {
         // SAFETY: A non-transform row cannot be read through the family view.
         // The projection owns the row and journals its first preimage.
-        return unsafe { column.write(row, pending, |stored| stored.0) }
+        return unsafe { column.write(row, pending, |stored| stored.0.clone()) }
             .map(|stored| &mut stored.0);
     }
     if pending.is_none() {
-        *pending = read_optional(column, row).copied();
+        *pending = read_optional(column, row).cloned();
     }
     if crate::space::path::tracks::<T>()
         && let Some(value) = pending.as_ref()

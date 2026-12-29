@@ -721,7 +721,7 @@ fn model_told(names: &Names, told: &mut Value, model: &Model) {
         Solid::Capsule => "capsule",
         Solid::Cylinder => "cylinder",
         Solid::Cone => "cone",
-        Solid::Made(made) => made.0.called(),
+        Solid::Made(ref made) => made.0.called(),
     };
     told["kind"] = "shape".into();
     told["shape"] = shape.into();

@@ -24,13 +24,13 @@ pub(crate) use asset::Name;
 pub use asset::{ModelAsset, ModelClip, Play};
 pub(crate) use asset::{Played, PlayedPose, Playing};
 pub(crate) use shade::Shade;
+pub(crate) use shape::{Made, Stance};
 #[cfg(all(
     thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 #[cfg(not(thrum_flat))]
-pub(crate) use shape::Shape;
-pub(crate) use shape::{Made, Stance};
+pub(crate) use shape::{Shape, SurfaceCuts};
 pub(crate) use surface::Cover;
 #[cfg(all(
     thrum_play,
@@ -39,7 +39,7 @@ pub(crate) use surface::Cover;
 #[cfg(not(thrum_flat))]
 pub(crate) use surface::{Laid, Pattern, Under};
 
-#[derive(Data, Copy)]
+#[derive(Data)]
 #[thrum_schema("thrum::__internal::model::Solid", "frame::model")]
 pub(crate) enum Solid {
     Cuboid,
@@ -68,6 +68,7 @@ pub(crate) enum Solid {
 /// }
 /// ```
 #[derive(Component)]
+#[component(shared)]
 #[thrum_schema("thrum::Model", "frame::model")]
 pub struct Model {
     pub(crate) solid: Solid,
@@ -200,9 +201,10 @@ impl Model {
     /// assert_eq!(shelf.collider(), Collider3d::cuboid(2, 2, 0.4).standing());
     /// ```
     #[must_use]
-    pub const fn as_box(mut self) -> Self {
-        self.stance.boxed = true;
-        self
+    pub fn as_box(&self) -> Self {
+        let mut boxed = self.clone();
+        boxed.stance.boxed = true;
+        boxed
     }
 
     /// Turn the model about its own upright axis on its entity, to the left for a positive angle.
@@ -329,7 +331,7 @@ impl Model {
     /// # const CRATE: ModelAsset = ModelAsset::new("crate", [-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
     /// let model = Model::new(CRATE);
     /// assert_eq!(model.collider(), Collider3d::cuboid(1, 1, 1).standing());
-    /// let _crate = (Transform3d::at(0, 0, 0), model, model.collider());
+    /// let _crate = (Transform3d::at(0, 0, 0), model.clone(), model.collider());
     /// ```
     #[cfg(not(thrum_flat))]
     pub fn collider(&self) -> Collider3d {
@@ -352,7 +354,7 @@ impl Model {
             _ if self.stance.boxed => Collider3d::cuboid(x, y, z),
             Solid::Sphere => Collider3d::sphere(x / 2),
             Solid::Capsule => Collider3d::capsule(x / 2, y),
-            Solid::Made(made) => self.made_collider(made),
+            Solid::Made(ref made) => self.made_collider(made),
             _ => Collider3d::cuboid(x, y, z),
         };
         let centre = self.centre();

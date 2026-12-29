@@ -186,7 +186,7 @@ impl Wheels {
                     let row = RenderRow::new(first + part, life, id, position, material);
                     place(row.with_basis(basis).with_mesh(mesh));
                 };
-                let Some(model) = model else {
+                let Some(model) = &model else {
                     let [radius, width] = car.wheel_size();
                     let size = Vec3::from_array(placed.scale) * Vec3::new(width, radius, radius);
                     for (part, drawn) in (0..).zip(rows_of(&placed.pose, size)) {
@@ -200,13 +200,12 @@ impl Wheels {
                     }
                     continue;
                 };
-                for (part, drawn) in
-                    (0..).zip(parts(&model, laid(&model, placed.pose), placed.scale))
+                for (part, drawn) in (0..).zip(parts(model, laid(model, placed.pose), placed.scale))
                 {
                     row(
                         part,
                         material + OWN + at,
-                        drawn.mesh(&model, shelf, Near::LEVEL, For::Tick),
+                        drawn.mesh(model, shelf, Near::LEVEL, For::Tick),
                         drawn.basis,
                         drawn.position,
                     );
@@ -250,18 +249,18 @@ fn laid(model: &Model, pose: Pose3d) -> Pose3d {
 }
 
 /// The wheels of a car as this picture shows them. Each looks out of the car along its own x.
-fn under(
+fn under<'a>(
     game: crate::game::PublishedView<'_>,
-    page: &PublicationPage,
+    page: &'a PublicationPage,
     showing: Showing<'_>,
     entity: Entity,
-) -> Option<(Car, [Placed; WHEELS as usize])> {
+) -> Option<(&'a Car, [Placed; WHEELS as usize])> {
     let state = game.state();
     if state.hierarchy.tree.is_disabled(entity) {
         return None;
     }
     let handle = showing.standing.handle(entity)?;
-    let car = page.component::<Stored<Car>>(handle)?.0;
+    let car = &page.component::<Stored<Car>>(handle)?.0;
     let stood = showing.shown::<Transform3d>(handle, entity)?;
     if stood.hidden {
         return None;
@@ -367,7 +366,7 @@ pub(super) fn from_assets(
             each(
                 handle,
                 Shown {
-                    model,
+                    model: model.clone(),
                     pose: placed.pose,
                     scale: placed.scale,
                     key,
@@ -535,7 +534,7 @@ mod tests {
             Transform3d::at(0, 0.55, 0),
             Body3d::dynamic().mass(1200).moving(vec3(0, 0, -20)),
             Collider3d::cuboid(1.7, 0.7, 4),
-            *car,
+            car.clone(),
         ))?;
         for _ in 0..40 {
             let mut driven = game.get::<Car>(car)?;
@@ -645,17 +644,17 @@ mod tests {
             (wheels.cars.len(), wheels.take_notice())
         };
         let car = Car::four_wheels(1.5, 2.6, 0.34);
-        let enter = |game: &mut TestGame, car: Car, count: u32| {
+        let enter = |game: &mut TestGame, car: &Car, count: u32| {
             for _ in 0..count {
-                game.spawn((Transform3d::ORIGIN, car))?;
+                game.spawn((Transform3d::ORIGIN, car.clone()))?;
             }
             game.step()
         };
         // Those with a model of the game's own take no row.
-        enter(&mut game, car.wheel(Model::new(HOOP)), 3)?;
-        enter(&mut game, car, CARS)?;
+        enter(&mut game, &car.clone().wheel(Model::new(HOOP)), 3)?;
+        enter(&mut game, &car, CARS)?;
         assert_eq!(told(&game), (64, None));
-        enter(&mut game, car, 1)?;
+        enter(&mut game, &car, 1)?;
         let (drawn, said) = told(&game);
         assert!(drawn == 64 && said.unwrap().contains("64 cars"));
         for _ in 0..3 {

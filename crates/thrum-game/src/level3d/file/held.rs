@@ -211,7 +211,8 @@ impl Solids {
     /// One shape of them all. Where they are more parts than a body has, each is the box around it,
     /// and where those are too many the first of them is all.
     pub(super) fn collider(&self) -> Option<Collider3d> {
-        let shape = |&(mut model, at): &(Model, Transform3d)| {
+        let shape = |(model, at): &(Model, Transform3d)| {
+            let (mut model, at) = (model.clone(), *at);
             model.size *= at.scale;
             let Transform3d {
                 position, rotation, ..
@@ -230,7 +231,7 @@ impl Solids {
             let count: usize = all.iter().map(|own| own.parts().len()).sum();
             (count <= MAX_PARTS).then(|| Collider3d::compound(&all))
         };
-        let boxed = |&(model, at): &(Model, Transform3d)| shape(&(model.as_box(), at));
+        let boxed = |(model, at): &(Model, Transform3d)| shape(&(model.as_box(), *at));
         let found = whole(&shape).or_else(|| whole(&boxed));
         Some(found.unwrap_or_else(|| shape(first)))
     }

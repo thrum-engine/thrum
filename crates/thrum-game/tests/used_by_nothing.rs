@@ -287,12 +287,12 @@ fn an_entity_that_nothing_shows_is_told_of_once() {
 
 #[test]
 fn a_model_or_a_lamp_in_a_flat_game_is_told_of_once() {
-    fn spawns(scene: &mut Scene, what: impl Spawn + Copy) {
+    fn spawns(scene: &mut Scene, what: impl Spawn + Clone) {
         scene.camera(flat());
         scene.rules((tagged, |_: Query<'_, (&mut Model, &mut Light3d)>| {}));
         scene.on_enter(move |mut entities: Entities<'_>| {
-            entities.spawn(what);
-            entities.spawn(what);
+            entities.spawn(what.clone());
+            entities.spawn(what.clone());
         });
     }
     let place = Transform3d::at(0, 0, 0);
@@ -644,12 +644,12 @@ fn a_clip_that_the_model_does_not_have_is_told_of_once() {
     const BITE: ModelClip = ModelClip::new("fox", "Bite", 0.5);
     const WALK: ModelClip = ModelClip::new("person", "Walk", 0.5);
     fn stands(model: &Model) -> impl FnOnce(&mut Scene) + use<> {
-        let model = *model;
+        let model = model.clone();
         move |scene| {
             scene.camera(deep());
             scene.rules(tagged);
             scene.on_enter(move |mut entities: Entities<'_>| {
-                entities.spawn((Tag, Transform3d::at(0, 0, 0), model));
+                entities.spawn((Tag, Transform3d::at(0, 0, 0), model.clone()));
             });
         }
     }

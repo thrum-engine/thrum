@@ -191,7 +191,7 @@ impl<'a> Watch<'a> {
         let clip = self.bindings.try_read::<Model>().and_then(|read| {
             let look = |stored: &Stored<Model>| {
                 let model = &stored.0;
-                Some((model.solid, model.played.as_ref()?.clip()))
+                Some((model.solid.clone(), model.played.as_ref()?.clip()))
             };
             self.world.with(read, handle, look).ok()?
         });

@@ -94,7 +94,11 @@ fn stairs_that_are_an_entity_are_climbed_to_their_top() -> Result {
         let model = Model::stairs(2, high, deep, steps).standing();
         let landing = Collider3d::cuboid(2, high, 12).standing().on(GROUND);
         let end = num(deep) / 2;
-        game.spawn((Transform3d::ORIGIN, model, model.collider().on(GROUND)))?;
+        game.spawn((
+            Transform3d::ORIGIN,
+            model.clone(),
+            model.collider().on(GROUND),
+        ))?;
         game.spawn((Transform3d::at(0, 0, -end - 6), landing))?;
         let who = game.spawn((Transform3d::at(0, 0, end + 1), person(), Climber))?;
         let mut highest = num(0.0);

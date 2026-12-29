@@ -534,12 +534,8 @@ impl TestMatch {
     /// #[derive(Resource)] struct Score(u32);
     /// fn change(table: &mut TestMatch) -> thrum::Result { table.set_resource(Score(4)) }
     /// ```
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the fixture is owned like TestGame::set_resource"
-    )]
     pub fn set_resource<T: Resource>(&mut self, value: T) -> Result {
-        self.edit_table(|game| game.set_resource(value.clone()))
+        self.edit_table(|game| game.set_resource(value))
     }
 
     /// Spawn the same bundle on the host and every connected peer between ticks.
@@ -553,9 +549,8 @@ impl TestMatch {
     ///     table.spawn((Transform2d::at(1, 2),))
     /// }
     /// ```
-    #[expect(clippy::needless_pass_by_value, reason = "matches TestGame::spawn")]
     pub fn spawn(&mut self, bundle: impl crate::Spawn + Clone) -> Result<crate::Entity> {
-        self.edit_table(|game| game.spawn(bundle.clone()))
+        self.edit_table(|game| game.spawn(bundle))
     }
 
     /// Write a component on every connected machine between the same two ticks.
@@ -586,15 +581,17 @@ impl TestMatch {
     /// use thrum::prelude::*;
     /// fn apply(table: &mut TestMatch) -> Result<u32> { table.run(|| 3) }
     /// ```
-    #[expect(clippy::needless_pass_by_value, reason = "matches TestGame::run")]
     pub fn run<M, O: Send + 'static>(
         &mut self,
         rule: impl crate::rule::RuleFunction<M, O> + Clone,
     ) -> Result<O> {
-        self.edit_table(|game| game.run(rule.clone()))
+        self.edit_table(|game| game.run(rule))
     }
 
-    fn edit_table<T>(&mut self, mut edit: impl FnMut(&mut TestGame) -> Result<T>) -> Result<T> {
+    fn edit_table<T>(
+        &mut self,
+        edit: impl FnOnce(&mut TestGame) -> Result<T> + Clone,
+    ) -> Result<T> {
         self.align_for_edit()?;
         for guest in self.peers.iter_mut().filter(|guest| guest.connected) {
             guest.replica.settle();
@@ -607,9 +604,16 @@ impl TestMatch {
         {
             return Err(session_error("the worlds disagree at the shared edit tick"));
         }
-        let output = edit(self.host())?;
-        for guest in self.peers.iter_mut().filter(|guest| guest.connected) {
-            edit(&mut guest.replica.world_mut().game)?;
+        let peers = self.peers.iter().filter(|guest| guest.connected).count();
+        let mut edits = std::iter::repeat_n(edit, peers + 1);
+        let output = edits.next().expect("host edit")(self.host())?;
+        for (guest, apply) in self
+            .peers
+            .iter_mut()
+            .filter(|guest| guest.connected)
+            .zip(edits)
+        {
+            apply(&mut guest.replica.world_mut().game)?;
         }
         Ok(output)
     }

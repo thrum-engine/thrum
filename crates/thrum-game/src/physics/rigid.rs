@@ -30,8 +30,8 @@ use crate::{
 };
 
 /// A rigid body component beside its collider and transform.
-pub(crate) trait Rigid: Component {
-    type Collider: Component;
+pub(crate) trait Rigid: Component + Copy {
+    type Collider: Component + Copy;
     type Transform: Transform;
     /// What to do about a body that cannot be made.
     const REMEDY: &'static str;

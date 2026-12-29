@@ -4,24 +4,52 @@ use super::*;
 use crate::{Model, frame::model::Solid};
 
 fn made(model: &Model) -> Made {
-    let Solid::Made(made) = model.solid else {
+    let Solid::Made(made) = &model.solid else {
         panic!("{model:?} is a made shape");
     };
-    made
+    made.clone()
 }
 
 #[test]
 fn a_shape_gets_more_triangles_the_nearer_it_is_seen_and_one_mesh_for_each_distance() {
     let shelf = shelf();
     let cup = made(&Model::cylinder(0.04, 0.09).hollow(0.004));
-    let [far, near] =
-        [Near(3), Near(6)].map(|near| surface(&noted::Notes::default(), cup.0, near).indices.len());
+    let [far, near] = [Near(3), Near(6)].map(|near| {
+        surface(&noted::Notes::default(), &cup.0, near)
+            .indices
+            .len()
+    });
     assert!(near > 2 * far, "{near} {far}");
-    let first = shelf.mesh(cup, Near(3), For::Tick);
+    let first = shelf.mesh(&cup, Near(3), For::Tick);
     assert_eq!(first as usize, Mesh::ALL.len(), "after the scene's own");
-    assert_eq!(shelf.mesh(cup, Near(3), For::Tick), first);
-    assert_ne!(shelf.mesh(cup, Near(6), For::Tick), first);
+    assert_eq!(shelf.mesh(&cup, Near(3), For::Tick), first);
+    assert_ne!(shelf.mesh(&cup, Near(6), For::Tick), first);
     assert!(shelf.take_notice().is_none());
+}
+
+#[test]
+fn repeated_draws_share_one_cut_only_for_this_scene_and_shape() {
+    use crate::{Color, Material, ShaderAsset};
+    let shelf = shelf();
+    shelf.begin(7);
+    let dressed = |tint| {
+        Model::capsule(0.5, 2).material(Material::stone(tint).shaded(ShaderAsset::new("wind")))
+    };
+    let red = dressed(Color::RED);
+    let shader = red.material.cover.shade.unwrap().shader;
+    let first = shelf.cuts().whole(&red, &[shader]);
+    let blue = shelf.cuts().whole(&dressed(Color::BLUE), &[shader]);
+    assert_eq!(blue.material.color, Color::BLUE);
+    let piece = made(&first);
+    let same = |other: &Model| std::sync::Arc::ptr_eq(&piece.0, &made(other).0);
+    assert!(same(&blue));
+    assert!(!same(&shelf.cuts().whole(&red, &[])));
+    assert!(!same(
+        &shelf.cuts().whole(&red.clone().height(3), &[shader])
+    ));
+    assert!(same(&shelf.cuts().whole(&red, &[shader])));
+    shelf.begin(8);
+    assert!(!same(&shelf.cuts().whole(&red, &[shader])));
 }
 
 fn shelf() -> Shelf {
@@ -58,7 +86,7 @@ fn a_scene_gives_its_room_to_the_next() {
         shelf.lay_level();
         let first = u16::try_from(room).unwrap() * MANY;
         let own: HashSet<_> = (first..first + MANY)
-            .map(|number| shelf.mesh(vase(number), Near::LEVEL, For::Level))
+            .map(|number| shelf.mesh(&vase(number), Near::LEVEL, For::Level))
             .collect();
         assert_eq!(own.len(), usize::from(MANY), "room {room}");
         assert!(!own.contains(&(Mesh::Cuboid as u32)), "room {room}");
@@ -77,9 +105,9 @@ fn what_a_tick_or_the_level_shows_keeps_its_mesh_and_too_many_are_plainer_and_sa
         if tick == 0 {
             shelf.lay_level();
         }
-        let level = (tick == 0).then(|| shelf.mesh(vase(999), Near::LEVEL, For::Level));
+        let level = (tick == 0).then(|| shelf.mesh(&vase(999), Near::LEVEL, For::Level));
         drawn = (0..450)
-            .map(|number| shelf.mesh(vase(number), Near(2), For::Tick))
+            .map(|number| shelf.mesh(&vase(number), Near(2), For::Tick))
             .collect();
         if let Some(level) = level {
             assert!(!drawn.contains(&level), "the level still shows it");
@@ -115,8 +143,8 @@ fn a_scene_of_too_much_detail_is_drawn_plainer() {
         let mut last = 0;
         let corners = {
             let mut held = shelf.held.borrow_mut();
-            let near = Shelf::light_enough(&mut held, coil(0), Near(6), by);
-            held.corners(coil(0), Near(near))
+            let near = Shelf::light_enough(&mut held, &coil(0), Near(6), by);
+            held.corners(&coil(0), Near(near))
         };
         let many = ROOM[0] as usize / 32 / corners * 5 / 4;
         for tick in 0..8 {
@@ -125,7 +153,7 @@ fn a_scene_of_too_much_detail_is_drawn_plainer() {
                 let eased = shelf.eased();
                 shelf.lay_level();
                 let own: HashSet<_> = (0..many)
-                    .map(|number| shelf.mesh(coil(number), Near(6), by))
+                    .map(|number| shelf.mesh(&coil(number), Near(6), by))
                     .collect();
                 last = own.len();
                 if by == For::Tick || shelf.eased() == eased {
@@ -148,7 +176,7 @@ fn a_shape_with_nothing_to_draw_takes_no_place_and_says_nothing() {
         Model::pipe([[1, 2, 3]; 4], 0.1),
         Model::lathe([[0.5, 0.0]]).size(1, 1, 1),
     ] {
-        shelf.mesh(made(&model), Near::LEVEL, For::Level);
+        shelf.mesh(&made(&model), Near::LEVEL, For::Level);
         let drawn = super::super::solids::parts(&model, crate::Pose3d::default(), [1.0; 3]);
         assert_eq!(drawn.count(), 0, "{model:?}");
     }
@@ -192,7 +220,7 @@ fn a_mesh_fills_its_metre_and_its_rows_stretch_gives_true_normals() {
     ] {
         let shape = made(&model).0;
         let size = Vec3::from_array(shape.size().f32());
-        let mesh = surface(&noted::Notes::default(), shape, Near::LEVEL);
+        let mesh = surface(&noted::Notes::default(), &shape, Near::LEVEL);
         assert_eq!(
             super::super::meshes::tests::open_edges(&mesh),
             0,
@@ -316,9 +344,9 @@ fn a_thin_wall_casts_the_shadow_of_what_it_goes_round() -> Result<(), Box<dyn st
         [0.0, -0.4, -0.06],
     ];
     let shapes = [
-        bucket,
+        bucket.clone(),
         bucket.hollow(0.004),
-        vase,
+        vase.clone(),
         vase.hollow(0.006),
         Model::band(over, 0.3, 0.004),
     ];
@@ -329,7 +357,7 @@ fn a_thin_wall_casts_the_shadow_of_what_it_goes_round() -> Result<(), Box<dyn st
             scene.ground(Ground::flat().material(Color::GREY));
             scene.camera(Camera3d::looking_at([0.0, 4.0, 0.01], [0.0; 3]).fov(45.0));
             scene.on_enter(move |mut level: LevelMut3d<'_>| {
-                for (place, shape) in (-2_i32..).zip(shapes) {
+                for (place, shape) in (-2_i32..).zip(shapes.iter().cloned()) {
                     let at = vec3(Num::from(4 * place) / 5, 0, 0);
                     level.place(shape.standing().material(Color::WHITE), at);
                 }

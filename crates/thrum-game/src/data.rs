@@ -231,7 +231,8 @@ macro_rules! marker {
     };
 }
 
-/// Copyable data attached to an entity.
+/// Data attached to an entity. Deriving a component supplies `Copy` unless
+/// `#[component(shared)]` opts into cloning immutable handles.
 /// ```
 /// #[derive(thrum::Component)]
 /// struct Health(u32);
@@ -244,7 +245,7 @@ macro_rules! marker {
     note = "Put `#[derive(Component)]` on a type of the game's own.",
     note = "`Pose2d` and `Pose3d` are what a picture shows, for a query in a frame function. A rule asks for `Transform2d` or `Transform3d`."
 )]
-pub trait Component: Data + Copy {}
+pub trait Component: Data {}
 
 /// A component that a frame query can read directly from the published row.
 /// ```

@@ -1,15 +1,12 @@
 //! Shapes that a game makes from a few numbers: turned on a lathe, drawn along a path, or cut from a
 //! block.
 //!
-//! A [`Model`] is a component that rules copy, and such a shape has points without number. So the program
-//! keeps each different shape once, for as long as it runs, and a model holds the place. What a world
-//! writes of it is the shape itself.
+//! A model owns its immutable shape. Copies in history, undo and a
+//! published frame share it until the last reader releases it. Its wire
+//! representation remains the recipe itself.
 #[cfg(not(thrum_flat))]
 use crate::Collider3d;
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex, OnceLock, PoisonError},
-};
+use std::sync::{Arc, OnceLock};
 
 use super::{Model, Solid};
 use crate::{
@@ -69,7 +66,7 @@ struct Asked {
     fine: bool,
 }
 
-/// A shape that the program keeps.
+/// The shared recipe and geometry of one model.
 #[derive(Debug)]
 pub(crate) struct Shape {
     asked: Asked,
@@ -82,13 +79,13 @@ pub(crate) struct Shape {
     solid: OnceLock<Built>,
 }
 
-/// A shape that the program keeps, as a model holds it.
-#[derive(Clone, Copy)]
-pub(crate) struct Made(pub(crate) &'static Shape);
+/// Handles share the cooked geometry across immutable pages.
+#[derive(Clone)]
+pub(crate) struct Made(pub(crate) Arc<Shape>);
 
 impl PartialEq for Made {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.0, other.0)
+        Arc::ptr_eq(&self.0, &other.0) || (self.0.id == other.0.id && self.0.asked == other.0.asked)
     }
 }
 
@@ -100,9 +97,6 @@ impl std::fmt::Debug for Made {
 
 /// What the identity of every shape begins with.
 const FIRST_NAME: u128 = 0x6d61_6465_0000_0000_0000_0000_0000_0001;
-
-/// The shapes that this program was asked for, by all that was asked.
-static KEPT: LazyLock<Mutex<HashMap<Vec<u32>, &'static Shape>>> = LazyLock::new(Mutex::default);
 
 impl Asked {
     fn new(form: Form, points: Vec<Vec3>, size: Vec3) -> Self {
@@ -131,7 +125,7 @@ impl Asked {
         name
     }
 
-    /// The one that the program keeps, however often it is asked for.
+    /// Canonical inputs give independently built recipes the same stable identity.
     fn keep(mut self) -> Made {
         let number = |number: Num| {
             if number.float().is_finite() {
@@ -154,20 +148,17 @@ impl Asked {
         ] {
             *part = number(*part).max(0);
         }
-        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
         let name = self.name();
         let id = name
             .iter()
             .fold(FIRST_NAME, |id, part| schema_hash(id, &part.to_le_bytes()));
-        Made(kept.entry(name).or_insert_with(|| {
-            let [low, high] = self.build(&|_| 24).reach();
-            Box::leak(Box::new(Shape {
-                asked: self,
-                id,
-                low,
-                high,
-                solid: OnceLock::new(),
-            }))
+        let [low, high] = self.build(&|_| 24).reach();
+        Made(Arc::new(Shape {
+            asked: self,
+            id,
+            low,
+            high,
+            solid: OnceLock::new(),
         }))
     }
 
@@ -666,7 +657,8 @@ fn points<P: Into<Vec3>>(points: impl IntoIterator<Item = P>) -> Vec<Vec3> {
 impl Model {
     fn of(asked: Asked) -> Self {
         let made = asked.keep();
-        Self::solid(Solid::Made(made), made.0.size())
+        let size = made.0.size();
+        Self::solid(Solid::Made(made), size)
     }
 
     /// A ring that lies flat, by its radius to the outside and the thickness of its bar.
@@ -788,10 +780,11 @@ impl Model {
     /// This shape with its faces cut into small ones, so that a shader which moves its points bends it.
     pub(crate) fn in_pieces(self) -> Self {
         let round = matches!(self.solid, Solid::Sphere | Solid::Capsule);
+        let size = self.size;
         let made = if round { self.whole_capsule() } else { self };
         Self {
             // It stays as large as it is.
-            size: self.size,
+            size,
             ..made.shaped(|asked| asked.fine = true)
         }
     }
@@ -800,7 +793,7 @@ impl Model {
     fn shaped(self, change: impl FnOnce(&mut Asked)) -> Self {
         let Vec3 { x, y, z } = self.size;
         let mut asked = match self.solid {
-            Solid::Made(made) => made.0.asked.clone(),
+            Solid::Made(ref made) => made.0.asked.clone(),
             Solid::Cuboid => Asked::new(Form::Block, Vec::new(), self.size),
             Solid::Cylinder | Solid::Cone => {
                 let top = if matches!(self.solid, Solid::Cone) {
@@ -815,7 +808,7 @@ impl Model {
         };
         // A size that was set stays set.
         let stretched = match self.solid {
-            Solid::Made(made) => made.0.size() != self.size,
+            Solid::Made(ref made) => made.0.size() != self.size,
             Solid::Cuboid => false,
             _ => x != z,
         };
@@ -823,12 +816,12 @@ impl Model {
         change(&mut asked);
         let made = asked.keep();
         Self {
-            solid: Solid::Made(made),
             size: if stretched && !flat {
                 self.size
             } else {
                 made.0.size()
             },
+            solid: Solid::Made(made),
             ..self
         }
     }
@@ -911,7 +904,7 @@ impl Model {
     }
 
     /// How far a made shape is stretched from its own size on each axis.
-    pub(crate) fn drawn_out(&self, made: Made) -> Vec3 {
+    pub(crate) fn drawn_out(&self, made: &Made) -> Vec3 {
         let by = |size: Num, own: Num| if own > 0 { size / own } else { Num::ONE };
         let own = made.0.size();
         vec3(
@@ -938,7 +931,7 @@ impl Model {
             }
             Solid::Cylinder => round(vec3(half.x, 0, half.z)) + down.y.abs() * half.y,
             Solid::Cone => (down.y * half.y).max(round(vec3(half.x, 0, half.z)) - down.y * half.y),
-            Solid::Made(made) => made.0.support(down, self.drawn_out(made)),
+            Solid::Made(ref made) => made.0.support(down, self.drawn_out(made)),
             Solid::Cuboid | Solid::Asset(_) => {
                 down.x.abs() * half.x + down.y.abs() * half.y + down.z.abs() * half.z
             }
@@ -947,7 +940,7 @@ impl Model {
 
     /// Where the middle of a shape that is not standing is from its transform, on its own axes.
     pub(crate) fn off_centre(&self) -> Vec3 {
-        let Solid::Made(made) = self.solid else {
+        let Solid::Made(ref made) = self.solid else {
             return Vec3::ZERO;
         };
         if !made.0.has_origin() {
@@ -959,8 +952,89 @@ impl Model {
 
     /// The collider of a made shape about its middle.
     #[cfg(not(thrum_flat))]
-    pub(super) fn made_collider(&self, made: Made) -> Collider3d {
+    pub(super) fn made_collider(&self, made: &Made) -> Collider3d {
         let parts = made.0.colliders(self.drawn_out(made));
         Collider3d::compound(&parts)
+    }
+}
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+/// Only geometry contributes. Different colours and rotations share a cut.
+#[derive(PartialEq, Eq, Hash)]
+struct Cut {
+    fine: bool,
+    kind: std::mem::Discriminant<Solid>,
+    size: [u32; 3],
+    recipe: Option<u128>,
+}
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(crate) struct SurfaceCuts {
+    limit: usize,
+    entries: std::cell::RefCell<std::collections::HashMap<Cut, Solid>>,
+}
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl SurfaceCuts {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            entries: std::cell::RefCell::default(),
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        self.entries.borrow_mut().clear();
+    }
+
+    /// A covered capsule is seamless. A moving shader also needs
+    /// interior vertices. Keep these cuts with this scene's mesh budget.
+    pub(crate) fn whole(&self, model: &Model, moving: &[u32]) -> Model {
+        let cover = &model.material.cover;
+        let fine = cover
+            .shade
+            .is_some_and(|shade| moving.contains(&shade.shader));
+        let seamless =
+            model.solid == Solid::Capsule && (cover.laid().is_some() || cover.shade.is_some());
+        if (!fine && !seamless) || matches!(model.solid, Solid::Asset(_)) {
+            return model.clone();
+        }
+        let key = Cut {
+            fine,
+            kind: std::mem::discriminant(&model.solid),
+            size: model.size.f32().map(f32::to_bits),
+            recipe: match &model.solid {
+                Solid::Made(made) => Some(made.0.id()),
+                _ => None,
+            },
+        };
+        let mut held = self.entries.borrow_mut();
+        if let Some(solid) = held.get(&key) {
+            let mut shown = model.clone();
+            shown.solid = solid.clone();
+            return shown;
+        }
+        let shown = if fine {
+            model.clone().in_pieces()
+        } else {
+            model.clone().whole_capsule()
+        };
+        if held.len() == self.limit {
+            held.clear();
+        }
+        held.insert(key, shown.solid.clone());
+        shown
     }
 }

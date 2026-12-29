@@ -130,7 +130,7 @@ pub(crate) fn build(mut level: LevelMut3d<'_>) {
 
     let column = Model::cylinder(0.6, 4).material(STONE);
     for (x, z) in [(-6, 4), (-3, 8), (0, 3), (-5, 12), (1, 10)] {
-        level.add(column, Transform3d::at(x, 2, z), GROUND);
+        level.add(column.clone(), Transform3d::at(x, 2, z), GROUND);
     }
     level.add(
         Model::sphere(3).material(STONE),

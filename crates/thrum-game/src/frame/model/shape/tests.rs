@@ -54,15 +54,35 @@ fn drawn() -> Vec<Model> {
 
 fn bytes(model: &Model) -> Vec<u8> {
     let mut bytes = StateBytes::new(4_096);
-    bytes.record(|digest| Stored(*model).encode(digest));
+    bytes.record(|digest| Stored(model.clone()).encode(digest));
     bytes.into_bytes().unwrap()
 }
 
-fn made(model: &Model) -> &'static Shape {
-    let Solid::Made(made) = model.solid else {
+fn made(model: &Model) -> &Shape {
+    let Solid::Made(ref made) = model.solid else {
         panic!("{model:?} is a made shape");
     };
-    made.0
+    &made.0
+}
+
+#[test]
+fn the_last_model_releases_its_shape_and_cooked_geometry() {
+    let make = || Model::pipe([[0, 0, 0], [1, 2, 0], [3, 0, 0]], 0.125);
+    let first = make();
+    let Solid::Made(handle) = &first.solid else {
+        panic!("pipe")
+    };
+    let weak = Arc::downgrade(&handle.0);
+    let _ = handle.0.solid();
+    let other = make();
+    let copy = first.clone();
+    assert_eq!(first, other);
+    assert!(std::ptr::eq(made(&first), made(&copy)));
+    drop(first);
+    assert!(weak.upgrade().is_some());
+    drop(copy);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(other, make());
 }
 
 fn places(built: &Built) -> impl Fn(u32) -> [i32; 3] {
@@ -144,10 +164,13 @@ fn a_shape_is_kept_once_and_told_apart_by_what_it_is_made_from() {
     assert_ne!(cup(0.004), cup(0.005));
     assert_ne!(made(&cup(0.004)).id(), made(&cup(0.005)).id());
     // Nothing that is no number, nor more points than there are, breaks one.
-    let _ = Model::pipe([[f32::NAN, 0.0, 0.0], [0.0, f32::INFINITY, 0.0]], f32::NAN);
-    let _ = Model::pipe((0..999).map(|at| [at, 0, 0]), 0.1).smooth();
-    let _ = Model::lathe([[0.0; 2]; 0]);
-    let _ = Model::band([[0.0; 3]; 3], 0, 0);
+    drop(Model::pipe(
+        [[f32::NAN, 0.0, 0.0], [0.0, f32::INFINITY, 0.0]],
+        f32::NAN,
+    ));
+    drop(Model::pipe((0..999).map(|at| [at, 0, 0]), 0.1).smooth());
+    drop(Model::lathe([[0.0; 2]; 0]));
+    drop(Model::band([[0.0; 3]; 3], 0, 0));
 }
 
 #[test]
@@ -201,12 +224,13 @@ fn a_shape_lies_and_leans_on_the_ground_that_it_stands_on() {
         Model::ring(0.5, 0.1).leaning(Angle::degrees(80)),
         Model::lathe([[0.05, 0.0], [0.1, 0.12], [0.03, 0.25]]).lying(),
     ] {
-        assert!(low(model).abs() < 1e-3, "{model:?}: {}", low(model));
+        let lowest = low(model.clone());
+        assert!(lowest.abs() < 1e-3, "{model:?}: {lowest}");
     }
     // Its top goes ahead, and then where it is turned.
     let log = Model::cylinder(0.2, 3).lying();
     let top = |model: Model| model.facing().rotate(Vec3::UP);
-    assert!(top(log).distance(-Vec3::Z) < num(1e-3));
+    assert!(top(log.clone()).distance(-Vec3::Z) < num(1e-3));
     assert!(top(log.turned_y(Angle::degrees(90))).distance(-Vec3::X) < num(1e-3));
 }
 
@@ -228,7 +252,7 @@ fn a_shape_and_its_surface_come_back_from_a_save_and_old_ones_still_read() {
         .turned(Angle::degrees(30));
     for model in all() {
         let model = model.material(brick).leaning(Angle::degrees(20));
-        for model in [model, model.as_box()] {
+        for model in [model.as_box(), model] {
             let bytes = bytes(&model);
             let mut reader = StateReader::new(&bytes, 4_096).unwrap();
             assert_eq!(Stored::<Model>::decode(&mut reader).unwrap().0, model);
@@ -236,7 +260,7 @@ fn a_shape_and_its_surface_come_back_from_a_save_and_old_ones_still_read() {
     }
     // A model that uses nothing new is written as it was before there was any of it.
     let old = Model::cuboid(1, 2, 3);
-    let standing = bytes(&old.standing());
+    let standing = bytes(&old.clone().standing());
     let mut changed: Vec<_> = bytes(&old).into_iter().zip(&standing).collect();
     changed.retain(|(before, after)| before != *after);
     assert_eq!(changed, [(0, &1)], "one byte says that it stands");
@@ -254,7 +278,7 @@ fn a_shape_cut_for_a_shader_is_the_same_shape_with_points_to_move() {
         Model::cylinder(0.5, 2).size(1, 3, 1),
         Model::sphere(0.5),
     ] {
-        let cut = whole.in_pieces();
+        let cut = whole.clone().in_pieces();
         assert_eq!(cut.size, whole.size);
         let built = made(&cut).build(|_| 48);
         let size = made(&cut).size();

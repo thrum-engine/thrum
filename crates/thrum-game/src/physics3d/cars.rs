@@ -64,7 +64,7 @@ impl Axle {
 ///     car.handbrake(drive.slide.held);
 /// }
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Car {
     /// At the size that the game gave it, whatever its entity's scale.
     given: thrum_dynamics3d::Car,
@@ -146,16 +146,17 @@ impl Car {
     /// let _ = Car::four_wheels(1.5, 2.6, 0.34).to_hundred(seconds(8));
     /// ```
     #[must_use]
-    pub fn to_hundred(mut self, time: Seconds) -> Self {
-        self.given.to_hundred = time.num().0;
-        self
+    pub fn to_hundred(&self, time: Seconds) -> Self {
+        let mut car = self.clone();
+        car.given.to_hundred = time.num().0;
+        car
     }
 
     /// Set how hard its tyres hold, as a share of the weight on them. It is 1.6 unless said; an old
     /// van has 0.8, and a car on ice 0.2. A rule can change it as the ground does.
     /// ```
     /// # use thrum::prelude::*;
-    /// fn on_ice(car: &mut Car) { *car = car.grip(0.2); }
+    /// fn on_ice(car: &mut Car) { *car = car.clone().grip(0.2); }
     /// ```
     #[must_use]
     pub fn grip(mut self, grip: impl Into<Num>) -> Self {
@@ -349,7 +350,7 @@ impl Car {
         }
         Self {
             given: car,
-            wheel: self.wheel,
+            wheel: self.wheel.clone(),
             known: true,
             asked: self.given.wish,
         }
@@ -381,7 +382,7 @@ pub(crate) struct Rolling {
 impl Car {
     /// What each wheel is drawn as, if not as the engine's own.
     pub(crate) fn wheel_model(&self) -> Option<Model> {
-        self.wheel
+        self.wheel.clone()
     }
 
     /// The radius and the width of a wheel.
@@ -487,7 +488,7 @@ impl Scratch {
                 self.moved.push((entity, stepped));
             }
         }
-        for &(entity, stepped) in &self.moved {
+        for (entity, stepped) in self.moved.drain(..) {
             let (_, car) = cars.get_mut(entity).expect("a car the step was given");
             *car = stepped;
         }

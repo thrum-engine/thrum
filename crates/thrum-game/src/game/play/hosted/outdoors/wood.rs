@@ -134,7 +134,7 @@ fn form(wood: &level3d::Wood, assets: &AssetReader) -> Option<PlantForm> {
             look: props::look(model.material),
         });
     }
-    let first = (*model, Transform3d::ORIGIN);
+    let first = (model.clone(), Transform3d::ORIGIN);
     let shapes = std::iter::once(&first).chain(wood.more());
     let shapes = shapes.map(|(model, at)| (shape(model, *at), props::look(model.material)));
     Some(PlantForm::Shapes(shapes.collect()))
@@ -145,7 +145,7 @@ fn shape(model: &Model, at: Transform3d) -> PlantShape {
     static MESHES: OnceLock<Vec<SyntheticMesh>> = OnceLock::new();
     let meshes = MESHES.get_or_init(|| Mesh::ALL.map(Mesh::build).into());
     let made = match model.solid {
-        Solid::Made(made) => Some(made::planted(made)),
+        Solid::Made(ref made) => Some(made::planted(made)),
         _ => None,
     };
     let pose = Pose3d::sample(at, None, 1.0, false, false);

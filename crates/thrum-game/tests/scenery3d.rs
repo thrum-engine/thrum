@@ -269,7 +269,7 @@ fn a_model_that_moves_rolls_stands_and_is_open_as_it_looks() {
     let body = |model: Model, at: Vec3, turn: i32, velocity: Vec3| {
         let place = Transform3d::from(at).turned_y(Angle::degrees(turn));
         let body = Body3d::dynamic().moving(velocity);
-        (place, model, model.collider(), body)
+        (place, model.clone(), model.collider(), body)
     };
     let boxed = Model::new(DRUM).as_box();
     assert_eq!(boxed.collider(), Collider3d::cuboid(1, 0.8, 0.8).standing());

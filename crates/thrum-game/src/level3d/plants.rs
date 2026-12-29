@@ -106,7 +106,7 @@ impl Plants {
     #[must_use]
     pub fn with(mut self, shape: Model, at: impl Into<Transform3d>) -> Self {
         let next = (shape, at.into());
-        self.more = self.more.iter().copied().chain([next]).collect();
+        self.more = self.more.iter().cloned().chain([next]).collect();
         self
     }
 
@@ -238,7 +238,7 @@ impl Plants {
     fn salt(&self) -> u64 {
         let mut digest = thrum_core::profile::Digest::default();
         let writer = &mut DataWriter::new(&mut digest);
-        match self.model.solid {
+        match &self.model.solid {
             model::Solid::Asset(asset) => {
                 let name = asset.name.id();
                 name.write(writer);
@@ -755,7 +755,7 @@ impl Plants {
     /// How far a plant's foot reaches from its middle: its trunk's side, or a part of a shape's.
     fn foot(&self) -> Num {
         let Vec3 { x, y, z } = self.model.size;
-        match (self.trunk, self.model.solid) {
+        match (self.trunk, &self.model.solid) {
             (Some((radius, _)), _) => radius,
             (None, model::Solid::Asset(_)) => y / 50,
             (None, _) => x.min(z) / 4,

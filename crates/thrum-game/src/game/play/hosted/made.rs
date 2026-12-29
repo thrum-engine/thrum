@@ -17,7 +17,7 @@ use crate::{
     Num,
     frame::{
         camera3d::View,
-        model::{Made, Shape},
+        model::{Made, Shape, SurfaceCuts},
     },
 };
 
@@ -115,6 +115,7 @@ pub(super) struct Shelf {
     /// The largest buffer the device binds.
     binding: u64,
     held: RefCell<Held>,
+    cuts: SurfaceCuts,
 }
 
 struct Held {
@@ -164,22 +165,22 @@ impl Held {
     }
 
     /// How many corners the mesh of a shape has, seen from so near.
-    fn corners(&mut self, made: Made, near: Near) -> usize {
+    fn corners(&mut self, made: &Made, near: Near) -> usize {
         let key = (made.0.id(), near);
         if let Some(corners) = self.corners.get(&key) {
             return *corners;
         }
-        let mesh = surface(&self.notes, made.0, near);
+        let mesh = surface(&self.notes, &made.0, near);
         let corners = mesh.vertices.len();
         self.corners.insert(key, corners);
         self.last = Some((key, mesh));
         corners
     }
 
-    fn built(&mut self, made: Made, near: Near) -> SyntheticMesh {
+    fn built(&mut self, made: &Made, near: Near) -> SyntheticMesh {
         let last = self.last.take();
         let same = last.filter(|(key, _)| *key == (made.0.id(), near));
-        same.map_or_else(|| surface(&self.notes, made.0, near), |(_, mesh)| mesh)
+        same.map_or_else(|| surface(&self.notes, &made.0, near), |(_, mesh)| mesh)
     }
 
     /// Give up every mesh that is not in use, so that their room is in one piece.
@@ -232,6 +233,10 @@ impl Held {
 }
 
 impl Shelf {
+    pub(super) const fn cuts(&self) -> &SurfaceCuts {
+        &self.cuts
+    }
+
     pub(super) fn follow(&self, notes: &noted::Notes) {
         self.held.borrow_mut().notes.clone_from(notes);
     }
@@ -255,6 +260,7 @@ impl Shelf {
         Self {
             meshes: meshes.with_shelf(PLACES, vertices, indices),
             binding,
+            cuts: SurfaceCuts::new(PLACES),
             held: RefCell::new(Held {
                 notes: noted::Notes::default(),
                 places: HashMap::new(),
@@ -277,6 +283,7 @@ impl Shelf {
         let mut held = self.held.borrow_mut();
         held.tick += 1;
         if held.entry.replace(entry) != Some(entry) {
+            self.cuts.clear();
             held.tick += 1;
             held.eased = (0, [0; 2]);
             held.short = usize::MAX;
@@ -298,7 +305,7 @@ impl Shelf {
 
     /// The mesh of a shape seen from so near, among the scene's. Where no room is left for it, the next
     /// plainer one that has room.
-    pub(super) fn mesh(&self, made: Made, near: Near, by: For) -> u32 {
+    pub(super) fn mesh(&self, made: &Made, near: Near, by: For) -> u32 {
         let mut held = self.held.borrow_mut();
         let id = made.0.id();
         let plain = if made.0.is_round() {
@@ -344,7 +351,7 @@ impl Shelf {
     }
 
     /// The finest that a shape is drawn at when it is seen from so near.
-    fn light_enough(held: &mut Held, made: Made, Near(near): Near, by: For) -> u8 {
+    fn light_enough(held: &mut Held, made: &Made, Near(near): Near, by: For) -> u8 {
         let plainer = near.saturating_sub(1).max(1);
         let spare = by == For::Level && held.corners(made, Near(plainer)) > CORNERS_IN_LEVEL;
         let mut steps = (2..=if spare { plainer } else { near }).rev();
@@ -353,12 +360,12 @@ impl Shelf {
     }
 
     /// The triangles of a shape seen from so near. All of them cast as wide as the plainest does.
-    fn geometry(&self, held: &mut Held, made: Made, near: Near) -> Option<MeshRowGeometry> {
+    fn geometry(&self, held: &mut Held, made: &Made, near: Near) -> Option<MeshRowGeometry> {
         let width = match held.widths.entry(made.0.id()) {
             Entry::Occupied(width) => *width.get(),
             Entry::Vacant(place) => {
                 let plainest =
-                    MeshRowGeometry::new(surface(&held.notes, made.0, Near(1)), self.binding)
+                    MeshRowGeometry::new(surface(&held.notes, &made.0, Near(1)), self.binding)
                         .ok()?;
                 *place.insert(plainest.cast_width())
             }
@@ -366,7 +373,7 @@ impl Shelf {
         MeshRowGeometry::with_cast_width(held.built(made, near), self.binding, width).ok()
     }
 
-    fn put(&self, held: &mut Held, made: Made, near: Near, by: For) -> Result<u32, Short> {
+    fn put(&self, held: &mut Held, made: &Made, near: Near, by: For) -> Result<u32, Short> {
         let key = (made.0.id(), near);
         if held.places.len() >= PLACES && !held.give_up_one(&self.meshes) {
             return Err(Short::Places);
@@ -410,8 +417,8 @@ impl Shelf {
 }
 
 /// The mesh of a shape that is drawn many times over, such as a tree of a wood.
-pub(super) fn planted(made: Made) -> SyntheticMesh {
-    surface_of(made.0, Near(4))
+pub(super) fn planted(made: &Made) -> SyntheticMesh {
+    surface_of(&made.0, Near(4))
 }
 
 /// A made shape that fills one metre on each axis, as every mesh of a model does.

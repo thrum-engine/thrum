@@ -282,7 +282,7 @@ pub(super) struct Part {
 impl Part {
     /// The mesh the piece of a model is drawn with, when it is seen from so near.
     pub(super) fn mesh(self, model: &Model, shelf: &Shelf, near: Near, by: For) -> u32 {
-        match model.solid {
+        match &model.solid {
             Solid::Made(made) => shelf.mesh(made, near, by),
             _ => self.engines_mesh(),
         }
@@ -291,25 +291,6 @@ impl Part {
     /// The mesh of the engine's own that a piece is drawn with, for a model that is not made.
     pub(super) const fn engines_mesh(self) -> u32 {
         mesh_of(self.pool)
-    }
-}
-
-/// The model that is drawn for one: a capsule with something laid on it is one piece, so that what lies on
-/// it goes on from its ends to its side. One that wears a shader of these `moving` ones has points for it to
-/// move.
-pub(super) fn whole(model: &Model, moving: &[u32]) -> Model {
-    let cover = &model.material.cover;
-    if matches!(model.solid, Solid::Asset(_)) {
-        *model
-    } else if cover
-        .shade
-        .is_some_and(|shade| moving.contains(&shade.shader))
-    {
-        model.in_pieces()
-    } else if model.solid == Solid::Capsule && (cover.laid().is_some() || cover.shade.is_some()) {
-        model.whole_capsule()
-    } else {
-        *model
     }
 }
 
@@ -414,7 +395,7 @@ pub(super) fn parts(
             basis: columns.map(|column| column.to_array()),
         })
     };
-    let pieces: [Option<Part>; PARTS as usize] = match model.solid {
+    let pieces: [Option<Part>; PARTS as usize] = match &model.solid {
         Solid::Capsule => {
             let [across, tall, depth] = size;
             let straight = (tall - across).max(0.0);
@@ -908,7 +889,7 @@ impl Solids {
         }
         let cuts = &retained.cuts;
         let looks = game.presentation.eye().looks.borrow();
-        let showing = game.standing().showing(alpha, Some(&looks));
+        let showing = game.standing().dressed(alpha, &looks);
         let place = |rows: &mut PictureRows<'_>, entity: Entity| {
             let Some(shown) = game.shown_model(showing, entity) else {
                 return;
@@ -917,7 +898,11 @@ impl Solids {
             let held = shown.held;
             let life = life(shown.handle.generation, cuts[slot as usize], held.is_some());
             let mut drawn = [false; POOLS as usize];
-            let model = whole(&shown.model, retained.level.moving());
+            let model = retained
+                .level
+                .shelf()
+                .cuts()
+                .whole(&shown.model, retained.level.moving());
             let made =
                 matches!(model.solid, Solid::Made(_)).then(|| retained.made[slot as usize].0);
             let row = |pool: u32, position: [f32; 3], basis: Basis| {
@@ -1253,7 +1238,7 @@ fn on_model(
     }
     let page = game.page();
     let read = (|| {
-        let model = page.component::<Stored<Model>>(handle)?.0;
+        let model = page.component::<Stored<Model>>(handle)?.0.clone();
         let at = page.component::<Stored<Transform3d>>(handle)?.0;
         let stands = Stands::Free { seed: 0 };
         Some(Covered::with(
@@ -1349,7 +1334,7 @@ mod tests {
                 );
             };
             near(span(&model), [0.5, 3.5]);
-            near(span(&model.standing()), [2.0, 5.0]);
+            near(span(&model.clone().standing()), [2.0, 5.0]);
         }
         // Every piece of a capsule is as deep as its size says.
         let flat = Model::capsule(0.5, 3).size(1, 3, 0.2);
@@ -1386,7 +1371,7 @@ mod tests {
         };
         let mut game = Game::new("Drove").component::<Goes>().scene(field).test()?;
         let man = Model::capsule(0.35, 1.8).standing();
-        game.spawn((Transform3d::ORIGIN, man, Goes))?;
+        game.spawn((Transform3d::ORIGIN, man.clone(), Goes))?;
         for number in 0..90 {
             let at = |up: i32, z: i32| Transform3d::at(number - 45, up, z);
             game.spawn((at(0, -40), Model::cuboid(1, 1, 2).standing(), Goes))?;

@@ -192,9 +192,9 @@ fn period(laid: &Laid) -> Option<f32> {
 fn lie(laid: &Laid, model: &Model, scale: [f32; 3], stands: Stands) -> Lie {
     let size = model.size.f32();
     let size: [f32; 3] = std::array::from_fn(|axis| (size[axis] * scale[axis]).abs());
-    let (made, sharp) = match model.solid {
-        Solid::Made(made) => (Some(made.0), made.0.is_sharp()),
-        solid => (None, solid == Solid::Cuboid),
+    let (made, sharp) = match &model.solid {
+        Solid::Made(made) => (Some(made.0.as_ref()), made.0.is_sharp()),
+        solid => (None, *solid == Solid::Cuboid),
     };
     let boxed = made.map_or(sharp, Shape::is_block);
     let drawn = made.is_some_and(Shape::is_drawn);

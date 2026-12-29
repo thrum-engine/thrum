@@ -154,7 +154,7 @@ pub(super) fn check(device: &OpenedDevice, output: &std::path::Path, log: &mut S
     let post = Model::cuboid(1.2, 2, 1.2)
         .standing()
         .material(Material::matte(Color::BLUE));
-    spawn(&mut host, (Transform3d::ORIGIN, Post, post))?;
+    spawn(&mut host, (Transform3d::ORIGIN, Post, post.clone()))?;
     let late = picture(&mut host, 200, output, "late")?;
     assert_eq!(hue(at_post(&late)), "blue", "{:?}", at_post(&late));
     let sky = late.px(160, 6);
@@ -230,7 +230,7 @@ pub(super) fn check(device: &OpenedDevice, output: &std::path::Path, log: &mut S
         let reloaded = game(&play, 128).test()?;
         install_program(host.host_mut(), reloaded, cooked()?, false)?;
         assert_eq!(pictures(), 10 + waited, "a reload draws no picture");
-        spawn(&mut host, (Transform3d::ORIGIN, Post, post))?;
+        spawn(&mut host, (Transform3d::ORIGIN, Post, post.clone()))?;
         let after = picture(&mut host, 800, output, "reloaded")?;
         assert_eq!(hue(at_post(&after)), "blue", "{:?}", at_post(&after));
         assert_eq!(pictures(), 11 + waited);

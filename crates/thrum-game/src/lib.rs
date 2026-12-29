@@ -217,6 +217,16 @@ pub use weather::{LightningStrike, Thunderhead, Weather};
 /// let copy = health;
 /// assert_eq!(health, copy);
 /// ```
+///
+/// When a component keeps a model, clone its shared recipe when you need another handle.
+/// ```
+/// use thrum::{Component, Model};
+/// #[derive(Component)]
+/// #[component(shared)]
+/// struct Display(Model);
+/// let displayed = Display(Model::ring(0.5, 0.1));
+/// assert_eq!(displayed, displayed.clone());
+/// ```
 #[doc(inline)]
 pub use thrum_derive::Component;
 

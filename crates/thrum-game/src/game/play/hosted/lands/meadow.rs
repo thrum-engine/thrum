@@ -498,7 +498,9 @@ mod tests {
             scene.camera(crate::Camera3d::default());
         };
         let mut game = Game::new("Stall").scene(stall).test().expect("a game");
-        let one = game.spawn((Transform3d::ORIGIN, *model)).expect("one");
+        let one = game
+            .spawn((Transform3d::ORIGIN, model.clone()))
+            .expect("one");
         game.step().expect("a tick");
         let page = game.session.world.runtime.latest().expect("a page");
         let shown = game

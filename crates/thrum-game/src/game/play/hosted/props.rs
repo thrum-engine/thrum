@@ -479,12 +479,12 @@ mod tests {
         near(at(&model, Vec3::ZERO), [5.0, 0.0, 0.0]);
         near(at(&model, Vec3::X), [5.0, 0.0, -1.0]);
         let foot = Vec3::new(1.0, 1.0, 2.0);
-        near(at(&model.standing(), foot), [5.0, 0.0, 0.0]);
-        let tall = model.standing().height(3);
+        near(at(&model.clone().standing(), foot), [5.0, 0.0, 0.0]);
+        let tall = model.clone().standing().height(3);
         near(at(&tall, foot), [5.0, 0.0, 0.0]);
         near(at(&tall, foot + Vec3::Y), [5.0, 3.0, 0.0]);
         near(at(&tall, foot + Vec3::Z), [8.0, 0.0, 0.0]);
-        let wide = model.size(6, 1, 4);
+        let wide = model.clone().size(6, 1, 4);
         near(at(&wide, Vec3::X), [5.0, 0.0, -3.0]);
         // The entity faces -x. A file that faces +z shows its back until it is turned, and its
         // collider turns with it.
@@ -492,7 +492,7 @@ mod tests {
         near(at(&model, front), [9.0, 1.0, -1.0]);
         let turned = model.turned_y(crate::Angle::degrees(180));
         near(at(&turned, front), [1.0, 1.0, 1.0]);
-        near(at(&turned.standing(), front), [3.0, 0.0, 0.0]);
+        near(at(&turned.clone().standing(), front), [3.0, 0.0, 0.0]);
         near(turned.centre().f32().into(), [-1.0, 1.5, -2.0]);
         assert_eq!(turned.collider().parts()[0].offset, turned.centre());
     }

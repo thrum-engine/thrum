@@ -136,7 +136,7 @@ fn a_wall_has_its_pattern_near_and_its_mean_far_off() -> Result<(), Box<dyn std:
                     let striped = Material::stripes(Color::WHITE, Color::BLACK).sized(wide);
                     let wall = Model::cuboid(200, 100, 1).material(striped);
                     scene.on_enter(move |mut level: LevelMut3d<'_>| {
-                        level.place(wall, vec3(0, 0, -0.5));
+                        level.place(wall.clone(), vec3(0, 0, -0.5));
                     });
                 });
         let hosted = LiveHost::new(game.test()?, Assets::default(), None)?;

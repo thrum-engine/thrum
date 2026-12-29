@@ -488,7 +488,7 @@ impl<T: crate::Component> KeptComponents for T {
             .iter()
             .find(|(kind, _)| *kind == TypeId::of::<T>())
             .and_then(|(_, value)| value.any().downcast_ref::<T>())
-            .copied()
+            .cloned()
             .ok_or(crate::names::type_name::<T>())
     }
 }
@@ -618,13 +618,13 @@ unsafe impl Param for Keep<'_> {
 
 impl ReadOnly for Keep<'_> {}
 
-pub(crate) fn component<T: Data + Copy>(
+pub(crate) fn component<T: Data>(
     world: &WorldRead<'_>,
     bindings: &crate::rule::access::Bindings,
     handle: Handle,
 ) -> Option<T> {
     let permit = bindings.try_read::<T>()?;
-    world.with(permit, handle, |stored| stored.0).ok()
+    world.with(permit, handle, |stored| stored.0.clone()).ok()
 }
 
 #[doc(hidden)]

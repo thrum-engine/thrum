@@ -236,7 +236,7 @@ impl Arrival {
             spec: own.prefab.spec(),
             pose: Stored(own.pose),
             standing: Stored(Standing { object: own.object }),
-            model: own.model.filter(|_| lacks.model).map(Stored),
+            model: own.model.clone().filter(|_| lacks.model).map(Stored),
             light: own.light.filter(|_| lacks.light).map(Stored),
             collider: own.collider.filter(|_| lacks.collider).map(Stored),
             held: own.held.clone(),

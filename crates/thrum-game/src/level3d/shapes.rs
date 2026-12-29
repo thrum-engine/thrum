@@ -62,7 +62,7 @@ impl Placed {
             }
         });
         Self {
-            solid: match model.solid {
+            solid: match model.solid.clone() {
                 Solid::Asset(_) if surface.is_none() => Solid::Cuboid,
                 _ if model.stance.boxed => Solid::Cuboid,
                 solid => solid,
@@ -117,7 +117,7 @@ impl Placed {
 
     /// Whether a side of it has no length. A street that was made flat is flat.
     fn flat(&self) -> bool {
-        let made = match (self.solid, &self.surface) {
+        let made = match (&self.solid, &self.surface) {
             (Solid::Asset(asset), Some(_)) => asset.size(),
             _ => vec3(1, 1, 1),
         };
@@ -156,7 +156,7 @@ impl Placed {
             ],
         };
         let mesh = match self.solid {
-            Solid::Made(made) => self.made(made)?,
+            Solid::Made(ref made) => self.made(made)?,
             _ => self.lathe()?,
         };
         builder.mesh(layer, &mesh, placement)
@@ -203,7 +203,7 @@ impl Placed {
                 let round = radius * (tall - local.y) / (tall * 2);
                 return local.y.abs() <= tall && across <= round * round;
             }
-            Solid::Made(made) => return self.surrounds(made, local),
+            Solid::Made(ref made) => return self.surrounds(made, local),
             Solid::Sphere => local.y,
             Solid::Capsule => (local.y.abs() - (tall - radius).max(0)).max(0),
         };
@@ -211,7 +211,7 @@ impl Placed {
     }
 
     /// How far a made shape is stretched from its own size.
-    fn stretch(&self, made: Made) -> Vec3 {
+    fn stretch(&self, made: &Made) -> Vec3 {
         let own = made.0.size() / 2;
         let by = |half: Num, own: Num| if own > 0 { half / own } else { Num::ONE };
         vec3(
@@ -222,7 +222,7 @@ impl Placed {
     }
 
     /// The triangles of a made shape, whose faces share their corners.
-    fn made(&self, made: Made) -> Result<MeshSource, SourceError> {
+    fn made(&self, made: &Made) -> Result<MeshSource, SourceError> {
         let (built, by) = (made.0.solid(), self.stretch(made));
         let mut known = std::collections::HashMap::new();
         let mut corners = Vec::new();
@@ -248,7 +248,7 @@ impl Placed {
 
     /// Whether a point is inside a made shape: a line straight up from it leaves more often than it comes
     /// in.
-    fn surrounds(&self, made: Made, local: Vec3) -> bool {
+    fn surrounds(&self, made: &Made, local: Vec3) -> bool {
         let (built, by) = (made.0.solid(), self.stretch(made));
         // A line through the edge of two faces would meet both or none, so it goes a hair beside.
         let local = local + vec3(num(1.3e-5), 0, num(2.9e-5));

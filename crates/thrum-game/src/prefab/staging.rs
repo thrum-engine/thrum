@@ -163,7 +163,7 @@ impl SpawnPatch<'_> {
         staging
             .get(self.entity, column)
             .and_then(|value| value.downcast_ref::<T>())
-            .copied()
+            .cloned()
             .or_else(|| self.template.and_then(Prepared::get))
     }
 

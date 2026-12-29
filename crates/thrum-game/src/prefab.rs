@@ -467,10 +467,10 @@ impl<T: Component> Field for Stored<T> {
         StateEncode::is_finite(self)
     }
     fn copy_field(&self) -> Box<dyn Field> {
-        Box::new(Stored(self.0))
+        Box::new(Stored(self.0.clone()))
     }
     fn fill(&self, writer: &mut EntityWriter<'_>) -> std::result::Result<(), RegisteredWorldError> {
-        writer.add(Stored(self.0)).map(|_| ())
+        writer.add(Stored(self.0.clone())).map(|_| ())
     }
 }
 
@@ -500,7 +500,7 @@ impl Fields for () {
 impl<T: WritableComponent> Fields for T {
     const TYPES: &'static [InputType] = &[InputType::of::<T>()];
     fn fields(&self, add: &mut dyn FnMut(&dyn Field)) {
-        add(&Stored(*self));
+        add(&Stored(self.clone()));
     }
     fn field_columns(add: &mut dyn FnMut(Column)) {
         add(Column::of::<T>());
@@ -727,7 +727,7 @@ impl Pose {
             Self::Two(pose) => pose,
             Self::Three(pose) => pose,
         };
-        pose.downcast_ref::<T>().copied()
+        pose.downcast_ref::<T>().cloned()
     }
 }
 
@@ -1321,7 +1321,7 @@ impl Prepared {
         self.field(Column::of::<T>())?
             .read()
             .downcast_ref::<T>()
-            .copied()
+            .cloned()
     }
 
     pub(crate) const fn key(&self) -> u128 {

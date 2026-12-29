@@ -162,7 +162,7 @@ fn a_lamp_that_is_out_takes_no_place_and_keeps_its_model_dark() -> Result {
             for index in 0..12 {
                 let lumens = if index % 4 == 3 { 300 } else { 0 };
                 let at = Transform3d::at(0, 0, -index);
-                entities.spawn((at, bulb, Light3d::glow(3).lumens(lumens)));
+                entities.spawn((at, bulb.clone(), Light3d::glow(3).lumens(lumens)));
             }
         },
         Look::standard().lamps(4),

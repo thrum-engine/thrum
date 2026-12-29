@@ -338,7 +338,7 @@ impl<'a> Standing<'a> {
             Source::Page(index) => index
                 .page()
                 .component::<Stored<C>>(handle)
-                .map(|value| value.0),
+                .map(|value| value.0.clone()),
             Source::Committed(bindings, world, _) => kept::component(&world, bindings, handle),
         }
     }

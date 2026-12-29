@@ -325,7 +325,7 @@ impl LightLook3d {
             toward: light.cone.map(|_| toward),
             angle: turn_of(light),
             body: [[half, 0.0, 0.0], [0.0, half, 0.0], [0.0, 0.0, half]],
-            surface: surface(Solid::Sphere, [BARE_BULB; 3]),
+            surface: surface(&Solid::Sphere, [BARE_BULB; 3]),
             carried: None,
             glow: false,
         })
@@ -530,9 +530,9 @@ fn shown(
     } = stood;
     let held = held.and_then(|fov| Some(models.hand()?.shrink(fov)));
     let mut at = pose.position;
-    let (mut solid, mut size) = (Solid::Sphere, [BARE_BULB; 3]);
+    let (mut solid, mut size) = (&Solid::Sphere, [BARE_BULB; 3]);
     if let Some(model) = model {
-        solid = model.solid;
+        solid = &model.solid;
         let own = model.size.f32();
         size = std::array::from_fn(|axis| own[axis] * scale[axis].abs());
         let middle = model.centre().f32();
@@ -601,7 +601,7 @@ fn turn_of(light: &Light3d) -> f32 {
 
 /// The surface of a shape as large as `size`, in square metres. A round shape that a frame function
 /// stretched is taken as round again across the mean of its two widths.
-fn surface(solid: Solid, [x, y, z]: [f32; 3]) -> f32 {
+fn surface(solid: &Solid, [x, y, z]: [f32; 3]) -> f32 {
     use std::f32::consts::PI;
     let across = x.midpoint(z);
     match solid {

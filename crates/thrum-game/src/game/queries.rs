@@ -69,7 +69,7 @@ impl Queries<'_> {
             && world.has_component(handle, column.key)
         {
             return world
-                .with(self.bindings.read::<T>(), handle, |stored| stored.0)
+                .with(self.bindings.read::<T>(), handle, |stored| stored.0.clone())
                 .map_err(|error| Error::invalid(format!("entity {entity}"), error.to_string()));
         }
         if self.is_unread(column) {

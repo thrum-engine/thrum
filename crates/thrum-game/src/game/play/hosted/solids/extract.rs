@@ -6,7 +6,7 @@ use thrum_render::extract::{RenderPatchSink, RenderSink};
 use super::{
     Covered, Entity, ExtractReport, For, Model, PARTS, POOLS, Pose3d, PublicationPage,
     RenderExtractor, RenderRow, Retained, Solid, Solids, SourceTick, Stands, Stored, Transform3d,
-    level_ground, life, parts, whole,
+    level_ground, life, parts,
 };
 use crate::frame::standing::Standing;
 
@@ -193,7 +193,11 @@ impl Models<'_> {
         if self.game.state().hierarchy.tree.is_disabled(entity) {
             return false;
         }
-        let model = whole(model, retained.level.moving());
+        let model = retained
+            .level
+            .shelf()
+            .cuts()
+            .whole(model, retained.level.moving());
         let ends = self.standing.ends::<Transform3d>(handle, entity);
         if ends.swings {
             retained.swinging.push(entity);
@@ -210,7 +214,7 @@ impl Models<'_> {
             retained.materials[slot] = covered;
             retained.changed.push(handle.slot);
         }
-        if let Solid::Made(made) = model.solid {
+        if let Solid::Made(ref made) = model.solid {
             let at = ends.now.position.f32();
             let reach =
                 (model.size.length() / 2 + model.off_centre().length()) * ends.now.scale.abs();

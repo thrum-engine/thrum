@@ -24,7 +24,7 @@ use crate::{
 use super::{
     made::{For, Near, Shelf},
     meshes::{Mesh, vertex},
-    solids::{PARTS, parts, whole},
+    solids::{PARTS, parts},
     surfaces::{Covered, Stands},
 };
 
@@ -228,7 +228,11 @@ impl LevelModels {
                     let pose = Pose3d::sample(at, None, 1.0, false, false);
                     let seed = (piece.0 & 0xffff) as u16;
                     let stands = Stands::Level { pose, seed };
-                    Covered::new(&whole(model, &self.moving), [at.scale.float(); 3], stands)
+                    Covered::new(
+                        &self.shelf.cuts().whole(model, &self.moving),
+                        [at.scale.float(); 3],
+                        stands,
+                    )
                 }
                 Drawn::Terrain(terrain) => terrain.lowest().into(),
             };
@@ -250,7 +254,7 @@ impl LevelModels {
             match drawn {
                 Drawn::Model(model, at) => {
                     let pose = Pose3d::sample(at, None, 1.0, false, false);
-                    let model = whole(model, &self.moving);
+                    let model = self.shelf.cuts().whole(model, &self.moving);
                     let shown = parts(&model, pose, [at.scale.float(); 3]).enumerate();
                     self.rows.extend(shown.map(|(index, part)| {
                         row(index, part.position)

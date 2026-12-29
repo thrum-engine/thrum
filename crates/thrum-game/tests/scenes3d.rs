@@ -818,7 +818,7 @@ fn a_model_from_a_file_is_measured_as_it_is_drawn() {
         Collider3d::cuboid(2, 1, 4).offset(0, 1.5, 2)
     );
     assert_eq!(
-        own.height(3).collider(),
+        own.clone().height(3).collider(),
         Collider3d::cuboid(6, 3, 12).offset(0, 4.5, 6)
     );
     assert_eq!(

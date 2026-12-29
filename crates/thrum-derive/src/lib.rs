@@ -61,8 +61,9 @@ pub fn data(input: TokenStream) -> TokenStream {
 
 /// Declare data attached to an entity.
 ///
-/// It brings `Clone`, `Copy`, `PartialEq` and `Debug`, so derive none of them beside it.
-#[proc_macro_derive(Component, attributes(thrum_schema, thrum_spatial))]
+/// It brings `Clone`, `Copy`, `PartialEq` and `Debug`. Use `#[component(shared)]`
+/// to omit `Copy` on a component that owns handles such as a `Model`.
+#[proc_macro_derive(Component, attributes(component, thrum_schema, thrum_spatial))]
 pub fn component(input: TokenStream) -> TokenStream {
     derive_data(input, Some("Component"))
 }
@@ -760,23 +761,45 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
     expand_data_with(input, marker, None)
 }
 
+fn shared_component(input: &DeriveInput) -> syn::Result<bool> {
+    let mut options = input
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("component"));
+    let Some(option) = options.next() else {
+        return Ok(false);
+    };
+    if option.parse_args::<Ident>()? != "shared" || options.next().is_some() {
+        return Err(syn::Error::new_spanned(
+            option,
+            "expected #[component(shared)] once",
+        ));
+    }
+    Ok(true)
+}
+
 fn marker_impl(
     input: &DeriveInput,
     generics: &syn::Generics,
     marker: Option<&str>,
     variants: &[(Tokens, &Fields)],
+    shared: bool,
 ) -> Option<Tokens> {
     let name = &input.ident;
     marker.map(|marker| {
         let mut generics = generics.clone();
         let mut writable = None;
         if marker == "Component" {
-            for parameter in generics.type_params_mut() {
-                parameter.bounds.push(syn::parse_quote!(::core::marker::Copy));
-            }
+            let copy = (!shared).then(|| {
+                for parameter in generics.type_params_mut() {
+                    parameter.bounds.push(syn::parse_quote!(::core::marker::Copy));
+                }
+                let (parameters, args, requirements) = generics.split_for_impl();
+                quote!(impl #parameters ::core::marker::Copy for #name #args #requirements {})
+            });
             let (parameters, args, requirements) = generics.split_for_impl();
             writable = Some(quote! {
-                impl #parameters ::core::marker::Copy for #name #args #requirements {}
+                #copy
                 impl #parameters ::thrum::__derive::WritableComponent for #name #args #requirements {}
                 impl #parameters ::thrum::__derive::FrameComponent for #name #args #requirements {}
             });
@@ -888,7 +911,8 @@ fn expand_data_with(
         parameter.bounds.push(syn::parse_quote!(::thrum::Data));
     }
     let (implementation_generics, use_generics, requirements) = generics.split_for_impl();
-    let marker = marker_impl(input, &generics, marker, &variants);
+    let shared = shared_component(input)?;
+    let marker = marker_impl(input, &generics, marker, &variants, shared);
     let update = variants.iter().map(|(path, fields)| {
         let values = bindings(fields);
         let pattern = construct(
