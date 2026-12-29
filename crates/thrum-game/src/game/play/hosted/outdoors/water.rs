@@ -88,7 +88,15 @@ pub(super) fn prepare(
         place: ScenePlace::default(),
         shown: Mutex::default(),
     };
-    if let Some(land) = game.session.world.authority.state.level3d.flooded() {
+    if let Some(land) = game
+        .session
+        .world
+        .authority
+        .state
+        .environment
+        .level3d
+        .flooded()
+    {
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let weather = water_weather(game);
         let water = shown
@@ -150,7 +158,14 @@ impl Lakes {
     /// Bring the water to the level and the weather of the picture.
     pub(in super::super) fn show(&self, game: &TestGame) {
         let shown = &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let land = game.session.world.authority.state.level3d.flooded();
+        let land = game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .flooded();
         let same = match (&shown.land, land) {
             (Some(shown), Some(land)) => Arc::ptr_eq(shown, land) || shown.id() == land.id(),
             (None, None) => true,
@@ -809,6 +824,7 @@ mod tests {
                 .world
                 .authority
                 .state
+                .environment
                 .level3d
                 .flooded()
                 .expect("water");
@@ -1023,6 +1039,7 @@ mod tests {
             .world
             .authority
             .state
+            .environment
             .level3d
             .flooded()
             .expect("water");

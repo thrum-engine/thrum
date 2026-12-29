@@ -22,8 +22,8 @@ use crate::{
         params::Context,
     },
     runtime::{
-        Authority, Candidate, CommitPolicy, CommittedTickRecord, EventBuffers, Operation, State,
-        Transition, TripOutputs, ValueRef, history_error, operation_result,
+        Authority, AuthorityState, Candidate, CommitPolicy, CommittedTickRecord, EventBuffers,
+        Operation, Transition, TripOutputs, ValueRef, history_error, operation_result,
     },
     scene::{Definition, Program, SceneDescription, SceneNames},
     settings::For,
@@ -860,14 +860,14 @@ struct WorldRun {
     runtime: GameRuntime<Authority>,
     authority: Authority,
     candidate: Candidate,
-    history: RuntimeHistory<State, TickInputs>,
+    history: RuntimeHistory<AuthorityState, TickInputs>,
     manual_names: RuleNames,
     history_ticks: NonZeroUsize,
 }
 
 /// Immutable facts shared by a test and a bot. No edit, history or advance capability.
 struct Queries<'a> {
-    state: &'a State,
+    state: &'a AuthorityState,
     runtime: &'a GameRuntime<Authority>,
     bindings: &'a Bindings,
     program: &'a Program,
@@ -1132,9 +1132,9 @@ impl TestGame {
     pub fn level2d(&self) -> crate::Level2d<'_> {
         let state = &self.session.world.authority.state;
         crate::Level2d::view(
-            &state.level_built.0,
+            &state.environment.level_built.0,
             &[],
-            state.level.count(),
+            state.environment.level.count(),
             None,
             crate::Num::ratio(1, u64::from(self.definition.program.rate())),
         )
@@ -1283,7 +1283,7 @@ impl TestGame {
     /// assert_eq!(game.players().host(), Player::FIRST);
     /// ```
     pub fn players(&self) -> crate::Players<'_> {
-        crate::Players(&self.session.world.authority.state.roster)
+        crate::Players(&self.session.world.authority.state.players.roster)
     }
 
     /// Admit a person in the next tick and return the reserved identity.
@@ -1347,7 +1347,7 @@ impl TestGame {
     }
 
     fn input_roster(&self) -> Roster {
-        let mut roster = self.session.world.authority.state.roster.clone();
+        let mut roster = self.session.world.authority.state.players.roster.clone();
         for change in &self.session.inputs.roster {
             change.preview(&mut roster);
         }
@@ -1437,7 +1437,7 @@ impl TestGame {
             self.rejoin_recording();
             self.session
                 .sampler
-                .resume(&self.session.world.authority.state.input);
+                .resume(&self.session.world.authority.state.players.input);
             self.sync_input_state();
             #[cfg(feature = "dev")]
             self.publish_dev_tick();
@@ -1504,7 +1504,13 @@ impl TestGame {
     fn record_pose_cuts(&mut self) {
         self.presentation.accept_pose_cuts(
             &self.session.world.runtime,
-            self.session.world.authority.state.cuts.identities(),
+            self.session
+                .world
+                .authority
+                .state
+                .hierarchy
+                .cuts
+                .identities(),
         );
     }
 
@@ -1517,7 +1523,8 @@ impl TestGame {
             #[cfg(feature = "multiplayer")]
             self.presentation.screen.predicted_events.reset();
             let before = events.counts_through(tick.checked_sub(1));
-            for callback in &self.definition.frames[self.session.world.authority.state.scene] {
+            for callback in &self.definition.frames[self.session.world.authority.state.stage.scene]
+            {
                 callback.enter_scene(&mut self.presentation.screen, tick, &before);
             }
         }
@@ -1664,7 +1671,7 @@ impl TestGame {
             .get_mut() = None;
         self.session
             .sampler
-            .resume(&self.session.world.authority.state.input);
+            .resume(&self.session.world.authority.state.players.input);
         self.settle_seats();
         self.sync_input_state();
         Ok(())
@@ -1856,12 +1863,13 @@ impl TestGame {
     pub fn phase<P: PhaseType>(&self) -> Result<P> {
         let state = &self.session.world.authority.state;
         state
+            .stage
             .phase
             .and_then(|phase| {
                 self.definition
                     .program
                     .names()
-                    .phase_value(state.scene, phase)
+                    .phase_value(state.stage.scene, phase)
             })
             .cloned()
             .ok_or_else(|| {
@@ -1882,6 +1890,7 @@ impl TestGame {
             .world
             .authority
             .state
+            .stage
             .scene_value
             .as_ref()
             .and_then(|value| value.0.any().downcast_ref::<S>())
@@ -1899,7 +1908,7 @@ impl TestGame {
     #[doc = harness_example!("Whether a scene of this type is running.", "assert!(game.in_scene::<()>());", "assert!(!game.in_scene::<Finished>());")]
     pub fn in_scene<S: SceneType>(&self) -> bool {
         self.definition.program.names().scene::<S>()
-            == Some(self.session.world.authority.state.scene)
+            == Some(self.session.world.authority.state.stage.scene)
     }
 
     #[doc = harness_example!("Enter the named scene immediately, without advancing a tick.", "game.go_to(Finished(8)).unwrap();", "assert_eq!(game.scene::<Finished>().unwrap().0, 8);")]
@@ -1937,7 +1946,7 @@ impl TestGame {
             .definition
             .program
             .names()
-            .phase(self.session.world.authority.state.scene, &phase)
+            .phase(self.session.world.authority.state.stage.scene, &phase)
             .ok_or_else(|| {
                 Error::refused(
                     "T0503",
@@ -2084,7 +2093,7 @@ impl WorldRun {
     /// A guest may already be showing a later tick. Read the confirmed
     /// resources directly, without restoring, sampling or running a rule.
     #[cfg(feature = "multiplayer")]
-    fn state_at(&self, tick: u64) -> Option<&State> {
+    fn state_at(&self, tick: u64) -> Option<&AuthorityState> {
         let behind = self.history.latest_tick().checked_sub(tick)?;
         self.history.state_behind(usize::try_from(behind).ok()?)
     }

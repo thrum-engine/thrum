@@ -95,7 +95,7 @@ impl Overlay {
         let (mut mesh, mut ways) = (thrum_nav::OverlayGeometry::default(), Vec::new());
         let around = Around::new(
             game.dev_things(false),
-            &game.session.world.authority.state.tree,
+            &game.session.world.authority.state.hierarchy.tree,
         );
         let stage = game.dev_stage(&around);
         if let Some(ground) = stage.ground.as_ref() {

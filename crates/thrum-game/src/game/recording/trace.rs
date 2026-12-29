@@ -187,13 +187,13 @@ pub(in crate::game) struct Stopped {
 fn after_tick(game: &mut TestGame, admitted: &TickInputs) {
     game.session
         .sampler
-        .resume(&game.session.world.authority.state.input);
+        .resume(&game.session.world.authority.state.players.input);
     if !game.session.world.authority.state.paused() || admitted.time_step {
         game.presentation.screen.input.finish_tick();
     }
     if TestGame::ready_command(
         game.presentation.screen.submission.outbox.get_mut(),
-        &game.session.world.authority.state.roster,
+        &game.session.world.authority.state.players.roster,
         admitted,
     )
     .is_some()
@@ -585,7 +585,14 @@ impl Screen {
             .chain(input.pause.iter().filter(asked).copied())
             .map(PauseRequest::describe)
             .collect();
-        let previous = game.session.world.authority.state.input.trace_fields();
+        let previous = game
+            .session
+            .world
+            .authority
+            .state
+            .players
+            .input
+            .trace_fields();
         let mut trace = Box::<RuleTrace>::default();
         trace.previous = previous;
         game.session.world.candidate.trace = Some(trace);
@@ -670,7 +677,7 @@ impl Screen {
             input.frames[first.seat()] =
                 game.session.sampler.frames(&game.input_roster())[first.seat()];
         }
-        let mut roster = game.session.world.authority.state.roster.clone();
+        let mut roster = game.session.world.authority.state.players.roster.clone();
         for change in &input.roster {
             change.preview(&mut roster);
         }

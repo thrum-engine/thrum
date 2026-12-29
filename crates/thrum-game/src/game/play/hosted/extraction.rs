@@ -114,13 +114,14 @@ impl Retained {
             ] {
                 changed.extend_from_slice(slots);
             }
-            if !Arc::ptr_eq(&self.tree, &state.tree) {
+            if !Arc::ptr_eq(&self.tree, &state.hierarchy.tree) {
                 changed.extend(
                     self.tree
                         .hidden_entities()
-                        .chain(state.tree.hidden_entities())
+                        .chain(state.hierarchy.tree.hidden_entities())
                         .filter(|&entity| {
-                            self.tree.is_disabled(entity) != state.tree.is_disabled(entity)
+                            self.tree.is_disabled(entity)
+                                != state.hierarchy.tree.is_disabled(entity)
                         })
                         .filter_map(|entity| {
                             game.session
@@ -133,8 +134,10 @@ impl Retained {
                 changed.extend(
                     self.tree
                         .attached_entities()
-                        .chain(state.tree.attached_entities())
-                        .filter(|&entity| self.tree.parent(entity) != state.tree.parent(entity))
+                        .chain(state.hierarchy.tree.attached_entities())
+                        .filter(|&entity| {
+                            self.tree.parent(entity) != state.hierarchy.tree.parent(entity)
+                        })
                         .filter_map(|entity| {
                             let handle = game.session.world.runtime.handle(entity.stable())?;
                             Some(handle.slot)
@@ -144,7 +147,7 @@ impl Retained {
             changed.extend(
                 self.cuts
                     .iter()
-                    .chain(state.cuts.identities())
+                    .chain(state.hierarchy.cuts.identities())
                     .filter_map(|entity| {
                         game.session
                             .world
@@ -165,6 +168,7 @@ impl Retained {
         } else {
             self.moved.clear();
             state
+                .hierarchy
                 .tree
                 .moved_since(state.tree_before(), |entity| self.moved.push(entity));
             self.sprites.fill(None);
@@ -175,8 +179,8 @@ impl Retained {
             });
         }
         self.changed = changed;
-        self.tree = Arc::clone(&state.tree);
-        state.cuts.identities().clone_into(&mut self.cuts);
+        self.tree = Arc::clone(&state.hierarchy.tree);
+        state.hierarchy.cuts.identities().clone_into(&mut self.cuts);
         self.endpoint = Some((page.id(), page.timeline()));
         self.tiles.extract(sink, game, assets, patch);
         #[cfg(all(test, target_os = "macos"))]
@@ -201,8 +205,9 @@ impl Retained {
         // A thing's last place is told by the tree of the last tick, so it also changes in the
         // tick after the tree did.
         changed.extend(self.moved.drain(..).filter_map(slot));
-        if !Arc::ptr_eq(&self.tree, &state.tree) {
+        if !Arc::ptr_eq(&self.tree, &state.hierarchy.tree) {
             state
+                .hierarchy
                 .tree
                 .moved_since(&self.tree, |entity| self.moved.push(entity));
             changed.extend(self.moved.iter().copied().filter_map(slot));
@@ -222,6 +227,7 @@ impl Retained {
                 continue;
             };
             for slot in state
+                .hierarchy
                 .tree
                 .children(Entity(carrier.0))
                 .iter()
@@ -248,7 +254,7 @@ impl Retained {
         let sample = page.handle(slot).and_then(|handle| {
             let entity = Entity(page.stable_id(slot)?.0);
             page.component::<Stored<Transform2d>>(handle)?;
-            if state.tree.is_disabled(entity) {
+            if state.hierarchy.tree.is_disabled(entity) {
                 return None;
             }
             let ends = standing.ends::<Transform2d>(handle, entity);
@@ -459,7 +465,7 @@ impl Parts {
         parent: Option<Entity>,
         layer: i32,
     ) -> Option<Part> {
-        let tree = &game.session.world.authority.state.tree;
+        let tree = &game.session.world.authority.state.hierarchy.tree;
         let part = |entity: Entity, above: Option<Option<Part>>| {
             if let Some(part) = above.flatten() {
                 let depth = part.depth + 1;
@@ -553,11 +559,11 @@ impl TileRows {
             self.built = 0;
         }
         let unchanged = self.recipe.as_ref().is_some_and(|(scene, recipe)| {
-            *scene == state.scene && Arc::ptr_eq(recipe, &state.level)
+            *scene == state.stage.scene && Arc::ptr_eq(recipe, &state.environment.level)
         });
         if !unchanged {
             self.refresh(sink, game, assets, patch);
-            self.recipe = Some((state.scene, Arc::clone(&state.level)));
+            self.recipe = Some((state.stage.scene, Arc::clone(&state.environment.level)));
         }
         if !patch {
             for layer in self.layers.values() {
@@ -576,14 +582,14 @@ impl TileRows {
         patch: bool,
     ) {
         let state = &game.session.world.authority.state;
-        let (set, _) = game.definition.program.level(state.scene);
+        let (set, _) = game.definition.program.level(state.stage.scene);
         let content = &game.definition.program.content;
         self.revision += 1;
-        for (id, layer) in state.level.drawn_layers(set) {
+        for (id, layer) in state.environment.level.drawn_layers(set) {
             if let Some(old) = self
                 .layers
                 .get_mut(&id)
-                .filter(|old| old.refused == 0 && old.matches(state.scene, &layer))
+                .filter(|old| old.refused == 0 && old.matches(state.stage.scene, &layer))
             {
                 old.revision = self.revision;
             }
@@ -598,7 +604,7 @@ impl TileRows {
             }
             false
         });
-        for (id, layer) in state.level.drawn_layers(set) {
+        for (id, layer) in state.environment.level.drawn_layers(set) {
             self.layers.entry(id).or_insert_with(|| {
                 #[cfg(all(test, target_os = "macos"))]
                 {
@@ -635,7 +641,7 @@ impl TileRows {
                     }
                 });
                 TileLayer {
-                    scene: state.scene,
+                    scene: state.stage.scene,
                     map: layer.map,
                     origin: layer.origin,
                     sheet: layer.sheet.to_owned(),

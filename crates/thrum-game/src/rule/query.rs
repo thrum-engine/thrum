@@ -994,7 +994,7 @@ fn read_rows<D: QueryData, F: Filter>(
     let world = context.world.expect("preparing query matches");
     let columns = D::presence(world, context.bindings);
     let filters = F::bind(world, context.bindings);
-    let tree = &*context.candidate.state.tree;
+    let tree = &*context.candidate.state.hierarchy.tree;
     let mut members = Members::default();
     D::members(&columns, &mut members);
     F::members(&filters, &mut members);
@@ -1164,13 +1164,19 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Query<'_, D, F> {
         Query {
             rows: &mut state.list,
             child_rows: &state.by_entity,
-            tree: Arc::clone(&context.candidate.state.tree),
+            tree: Arc::clone(&context.candidate.state.hierarchy.tree),
             columns: <D::For<'t> as sealed::Data>::bind(
                 context.loans.expect("lending query columns"),
             ),
             executor: context.executor,
             filter: PhantomData,
-            characters: context.candidate.state.roster.characters().collect(),
+            characters: context
+                .candidate
+                .state
+                .players
+                .roster
+                .characters()
+                .collect(),
         }
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
@@ -1436,7 +1442,7 @@ fn frame_rows<D: ReadProjection, F: Filter>(
     let filters = F::bind_published(context.page);
     rows.list.clear();
     rows.by_entity.clear();
-    let tree = &context.world.tree;
+    let tree = &context.world.hierarchy.tree;
     let visibility = F::VISIBILITY.unwrap_or(1);
     let looks = context.looks.borrow();
     let picture = Sampled {
@@ -1489,11 +1495,11 @@ where
         Ok(Query {
             rows: &mut rows.list,
             child_rows: &rows.by_entity,
-            tree: Arc::clone(&context.world.tree),
+            tree: Arc::clone(&context.world.hierarchy.tree),
             columns,
             executor: Executor::serial(),
             filter: PhantomData,
-            characters: context.world.roster.characters().collect(),
+            characters: context.world.players.roster.characters().collect(),
         })
     }
 }

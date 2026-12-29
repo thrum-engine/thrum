@@ -114,7 +114,7 @@ impl Stage {
     ) -> Self {
         let state = standing.state();
         let mut stage = Self {
-            level: state.level3d.clone(),
+            level: state.environment.level3d.clone(),
             ..Self::default()
         };
         let walks = |entity: Entity| {
@@ -127,9 +127,9 @@ impl Stage {
             .filter(|(_, entity, collider)| {
                 !collider.is_sensor()
                     && collider.fault().is_none()
-                    && !state.tree.is_disabled(*entity)
+                    && !state.hierarchy.tree.is_disabled(*entity)
                     && !walks(*entity)
-                    && !state.tree.ancestors(*entity).any(walks)
+                    && !state.hierarchy.tree.ancestors(*entity).any(walks)
             })
             .map(|(handle, entity, collider)| {
                 let id = identity(*entity);

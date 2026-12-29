@@ -1035,12 +1035,19 @@ unsafe impl Param for Level2d<'_> {
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         state
             .built
-            .clone_from(&context.candidate.state.level_built.0);
+            .clone_from(&context.candidate.state.environment.level_built.0);
         state.piece_ids.clear();
-        state
-            .piece_ids
-            .extend(context.candidate.state.level.pieces.iter().map(|p| p.id.0));
-        state.count = context.candidate.state.level.pieces.len();
+        state.piece_ids.extend(
+            context
+                .candidate
+                .state
+                .environment
+                .level
+                .pieces
+                .iter()
+                .map(|p| p.id.0),
+        );
+        state.count = context.candidate.state.environment.level.pieces.len();
         state.requests = Some(Arc::clone(&context.candidate.requests));
         state.dt = context.tick.dt();
         Ok(())
@@ -1369,7 +1376,7 @@ unsafe impl Param for LevelMut2d<'_> {
         let candidate = context.candidate;
         state.edits.recipe = None;
         state.edits.spawns.clear();
-        state.prior.clone_from(&candidate.state.level);
+        state.prior.clone_from(&candidate.state.environment.level);
         state.tiles.clone_from(&candidate.tiles);
         state.content.clone_from(&candidate.content);
         state.limit = candidate.level_limit;
@@ -1389,12 +1396,12 @@ unsafe impl Param for LevelMut2d<'_> {
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
         if let Some(recipe) = state.edits.recipe.take()
-            && recipe != *context.candidate.state.level
+            && recipe != *context.candidate.state.environment.level
         {
             let candidate = &mut *context.candidate;
             let build = || {
                 candidate.derived.level_cache.build(
-                    candidate.state.scene,
+                    candidate.state.stage.scene,
                     &recipe,
                     &candidate.tiles,
                     &candidate.content,
@@ -1403,20 +1410,20 @@ unsafe impl Param for LevelMut2d<'_> {
             let built = candidate
                 .notes
                 .time(Work::Load, || noted::LEVEL.into(), build)?;
-            if !Arc::ptr_eq(&built, &candidate.state.level_built.0) {
-                if candidate.state.level.used() {
+            if !Arc::ptr_eq(&built, &candidate.state.environment.level_built.0) {
+                if candidate.state.environment.level.used() {
                     candidate
                         .derived
                         .level_cache
-                        .retain_tick(state.tick, &candidate.state.level_built.0);
+                        .retain_tick(state.tick, &candidate.state.environment.level_built.0);
                 }
                 candidate
                     .derived
                     .level_cache
                     .retain_tick(state.tick, &built);
-                candidate.state.level_built.0 = built;
+                candidate.state.environment.level_built.0 = built;
             }
-            candidate.state.level = Arc::new(recipe);
+            candidate.state.environment.level = Arc::new(recipe);
         }
         context.candidate.glyphs.extend(
             state

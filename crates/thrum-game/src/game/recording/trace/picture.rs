@@ -65,7 +65,7 @@ impl Screen {
         };
         let state = &game.session.world.authority.state;
         let mut items = json!({"camera":{"centre":camera.centre,"pixels_per_unit":density,"exact":exact},
-            "scene":state.scene,"phase":state.phase,"focus":self.display.focus_node(),"context":game.presentation.screen.input.context.0});
+            "scene":state.stage.scene,"phase":state.stage.phase,"focus":self.display.focus_node(),"context":game.presentation.screen.input.context.0});
         let interface = game.presentation.screen.interface.borrow();
         let mut layout = self.display.trace_witness();
         // Internal action IDs include Rust's host-sized hashing. Identify
@@ -153,7 +153,7 @@ impl Screen {
         .num()
         .float();
         for (entity, handle) in entities {
-            if state.tree.is_disabled(entity) {
+            if state.hierarchy.tree.is_disabled(entity) {
                 continue;
             }
             let Some(stood) = showing.place::<Transform2d>(handle, entity) else {
@@ -217,8 +217,8 @@ impl Screen {
             json!({"effect":format!("{:?}",burst.effect),"position":position,"color":burst.color.dev_read(),"world_bounds":world,"bounds":screen})
         }).collect::<Vec<_>>());
         let program = &game.definition.program;
-        let (tiles, _) = program.level(state.scene);
-        for (piece, layer) in state.level.drawn_layers(tiles) {
+        let (tiles, _) = program.level(state.stage.scene);
+        for (piece, layer) in state.environment.level.drawn_layers(tiles) {
             layer.visit(tiles,&program.content,|sheet,tile,at,size,top|{
                 let pose=Pose2d{position:[at.x.float(),at.y.float()],scale:1.0,..Pose2d::default()};
                 let size=size.float();

@@ -101,7 +101,15 @@ impl TestGame {
         }
         // The picture may have asked too, since the last tick.
         #[cfg(not(thrum_flat))]
-        if let Some(fault) = self.session.world.authority.state.level3d.fault() {
+        if let Some(fault) = self
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .fault()
+        {
             return Err(fault);
         }
         #[cfg(all(feature = "dev", thrum_play))]

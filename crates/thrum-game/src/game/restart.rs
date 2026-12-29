@@ -7,7 +7,7 @@ use super::{Game, TestGame};
 use crate::{
     Data, Result,
     data::DataReader,
-    runtime::{EntryCounts, State, Value, ValueRef},
+    runtime::{AuthorityState, EntryCounts, Value, ValueRef},
     scene::Program,
 };
 
@@ -95,9 +95,9 @@ impl Entry {
         Ok(None)
     }
 
-    pub(super) fn restore_counts(&self, state: &mut State) {
+    pub(super) fn restore_counts(&self, state: &mut AuthorityState) {
         if self.starts_without_player() {
-            state.roster = crate::player::Roster::empty();
+            state.players.roster = crate::player::Roster::empty();
         }
         match self {
             Self::Fresh => state.entry_counts = Some(EntryCounts::default()),
@@ -153,8 +153,8 @@ impl Restart {
         serde_json::to_string(&data).ok()
     }
 
-    pub(super) fn at_start(state: &State, counts: EntryCounts) -> Option<Self> {
-        let value = state.scene_value.as_ref()?;
+    pub(super) fn at_start(state: &AuthorityState, counts: EntryCounts) -> Option<Self> {
+        let value = state.stage.scene_value.as_ref()?;
         let bytes = encode(value.0.as_ref())?;
         Some(Self {
             scene: value.0.label().to_owned(),
@@ -382,7 +382,7 @@ mod tests {
         let mut previous = game().start_for_tool(None, None)?;
         previous.step()?;
         let carried = previous.scene::<Results>()?.0;
-        let entry = previous.session.world.authority.state.scene_entry;
+        let entry = previous.session.world.authority.state.stage.scene_entry;
         let record = Restart::record(&previous).expect("an entered Results scene");
         let mut restored = game().start_for_tool(None, Restart::read(&record))?;
         assert_eq!(restored.scene::<Results>()?.0, carried);
@@ -399,7 +399,10 @@ mod tests {
             },
         )?;
         assert_eq!((stale, awards), (false, 0));
-        assert_eq!(restored.session.world.authority.state.scene_entry, entry);
+        assert_eq!(
+            restored.session.world.authority.state.stage.scene_entry,
+            entry
+        );
         assert_ne!(restored.resource::<Score>()?.0, carried);
 
         let accepted = restored.run(

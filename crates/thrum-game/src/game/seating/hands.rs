@@ -55,7 +55,7 @@ impl TestGame {
         let seat = || self.free_seat().is_some() || self.nobodys(&self.input_roster()).is_some();
         Room {
             alone,
-            menus: !self.definition.views[self.session.world.authority.state.scene].players,
+            menus: !self.definition.views[self.session.world.authority.state.stage.scene].players,
             seat: !alone && seat(),
             own: self.presentation.screen.seats.own.get(),
             modal: self.presentation.screen.interface.borrow().modal(),
@@ -216,6 +216,7 @@ impl TestGame {
                 .world
                 .authority
                 .state
+                .players
                 .roster
                 .occupant(seat.min(PLACES - 1));
             let player = occupant.map_or(Player::FIRST, |occupant| occupant.player);

@@ -1205,9 +1205,11 @@ unsafe impl<T: Data> Param for Offers<'_, T> {
         state.book.clone_from(&context.candidate.state.offers);
         state.read = context.read_answers;
         state.allowed.clone_from(&context.candidate.deal_names);
-        state.roster.clone_from(&context.candidate.state.roster);
-        state.away = context.candidate.state.away;
-        state.entry = context.candidate.state.scene_entry;
+        state
+            .roster
+            .clone_from(&context.candidate.state.players.roster);
+        state.away = context.candidate.state.players.away;
+        state.entry = context.candidate.state.stage.scene_entry;
         state.tick = context.tick.number();
         state.error = None;
         Ok(())

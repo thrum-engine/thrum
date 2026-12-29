@@ -267,7 +267,7 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             }
             let told = told.lock().unwrap().clone();
             // The new scene is not asked for a second time.
-            assert_eq!(game.session.world.authority.state.scene_entry, 2);
+            assert_eq!(game.session.world.authority.state.stage.scene_entry, 2);
             let deaths: Vec<_> = told.iter().filter(|(_, died, ..)| *died > 0).collect();
             assert_eq!(
                 deaths,

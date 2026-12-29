@@ -177,8 +177,8 @@ impl Source {
         let picture = self.picture.as_ref();
         Some(Names {
             page,
-            level: Arc::clone(&state.level3d.recipe),
-            tiles: Arc::clone(&state.level),
+            level: Arc::clone(&state.environment.level3d.recipe),
+            tiles: Arc::clone(&state.environment.level),
             listed: picture.map_or_else(Vec::new, |picture| {
                 self.listed(&looks, picture.view, picture.rows.len())
             }),
@@ -465,7 +465,7 @@ impl Source {
                 cell,
             }) => {
                 let (tileset, _) =
-                    (game.definition.program).level(game.session.world.authority.state.scene);
+                    (game.definition.program).level(game.session.world.authority.state.stage.scene);
                 let tile = maps.get(&map).and_then(|map| {
                     let [across, down] = cell.map(u32::try_from);
                     tileset.drawn(map.glyph_at((across.ok()?, down.ok()?)))
@@ -650,7 +650,7 @@ pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
     // A part of a prefab was made with the whole.
     let pool = game.session.world.candidate.edit_pool.lock();
     let makers = &pool.expect("structural edit pool").makers;
-    let tree = &game.session.world.authority.state.tree;
+    let tree = &game.session.world.authority.state.hierarchy.tree;
     if let Some(parent) = tree.parent(entity) {
         told["part_of"] = format!("{:032x}", parent.0).into();
     }
@@ -750,6 +750,7 @@ fn soil(told: &mut Value, game: &TestGame, of: &Picked) {
         .world
         .authority
         .state
+        .environment
         .level3d
         .view(None, crate::Num::ZERO);
     #[expect(clippy::cast_possible_truncation, reason = "a place in the world")]
@@ -761,7 +762,7 @@ fn soil(told: &mut Value, game: &TestGame, of: &Picked) {
 
 /// The ground of the scene, which its rules did not put there.
 fn ground(game: &TestGame, of: &Picked) -> Value {
-    let view = &game.definition.views[game.session.world.authority.state.scene];
+    let view = &game.definition.views[game.session.world.authority.state.stage.scene];
     let mut told = json!({"kind": "ground"});
     // A game with one scene need not name it.
     if view.label != "()" {
@@ -769,7 +770,15 @@ fn ground(game: &TestGame, of: &Picked) -> Value {
     }
     soil(&mut told, game, of);
     // A terrain that a rule loaded lies in place of the scene's own.
-    let loaded = game.session.world.authority.state.level3d.recipe.terrain();
+    let loaded = game
+        .session
+        .world
+        .authority
+        .state
+        .environment
+        .level3d
+        .recipe
+        .terrain();
     let line = loaded.or_else(|| view.ground.as_ref().map(|ground| ground.made));
     made(&mut told, line.unwrap_or_default());
     told

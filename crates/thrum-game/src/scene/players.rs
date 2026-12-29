@@ -239,7 +239,11 @@ impl SpawnCallback {
                 let character = context.changes.character(player, spawn);
                 Changes::finish_player_edits(context)?;
                 let state = &mut context.candidate.state;
-                let occupant = state.roster.get_mut(player).expect("current player");
+                let occupant = state
+                    .players
+                    .roster
+                    .get_mut(player)
+                    .expect("current player");
                 occupant.character = Some(character);
                 occupant.spawn_pending = false;
                 let event = crate::CharacterSpawned { player, character };
@@ -249,7 +253,7 @@ impl SpawnCallback {
                         Some(crate::runtime::Transition::Scene(..))
                     )
                 {
-                    state.entry_characters.push(event);
+                    state.players.entry_characters.push(event);
                 }
                 context.candidate.events.extend(std::iter::once(event));
                 Ok(())

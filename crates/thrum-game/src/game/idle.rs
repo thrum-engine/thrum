@@ -372,7 +372,7 @@ impl TestGame {
         if seen == Some(endpoint) {
             return lines;
         }
-        let scene = self.session.world.authority.state.scene;
+        let scene = self.session.world.authority.state.stage.scene;
         let watch = Watch::of(
             &self.session.world.authority,
             &self.session.world.runtime,
@@ -384,7 +384,7 @@ impl TestGame {
         // A program built without `play`, such as a match's own host, has no picture to miss.
         #[cfg(not(thrum_flat))]
         if cfg!(thrum_play) && !(watch.deep && watch.aimed) {
-            let level = &self.session.world.authority.state.level3d;
+            let level = &self.session.world.authority.state.environment.level3d;
             let ground = self
                 .definition
                 .views
@@ -457,7 +457,7 @@ impl TestGame {
         let watch = Watch::of(
             &self.session.world.authority,
             &self.session.world.runtime,
-            state.scene,
+            state.stage.scene,
             &self.definition.views,
             self.session.hosted,
         );
@@ -472,7 +472,7 @@ impl TestGame {
             if let Some(handle) = world.handle(entity.stable())
                 && !serves(handle)
             {
-                lines.extend(idle.once(what, state.scene, || {
+                lines.extend(idle.once(what, state.stage.scene, || {
                     format!(
                         "{what}: {} has no {kind}, so dressing it shows nothing. Give it a {kind}, or dress the entity that has one.",
                         watch.who(handle)
@@ -481,8 +481,9 @@ impl TestGame {
             }
         };
         // What an entity carries is shown where its dressing puts it, and so are a lamp and a sound.
-        let carries =
-            |handle, entity| !state.tree.children(entity).is_empty() || watch.has::<Sound>(handle);
+        let carries = |handle, entity| {
+            !state.hierarchy.tree.children(entity).is_empty() || watch.has::<Sound>(handle)
+        };
         for (entity, dressing) in looks.dressing.iter() {
             tell("Shown<Sprite>", "Sprite", entity, &|handle| {
                 watch.has::<Sprite>(handle)
@@ -519,7 +520,7 @@ impl TestGame {
     /// with nearly the name of one that has controls.
     fn idle_controls(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
-        let scene = self.session.world.authority.state.scene;
+        let scene = self.session.world.authority.state.stage.scene;
         let program = &self.definition.program;
         let frames = || {
             let frames = self.definition.frames.iter().flatten();
@@ -573,7 +574,7 @@ impl TestGame {
     /// Say which commands this screen sent that no rule of the scene ever reads.
     fn idle_commands(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
-        let scene = self.session.world.authority.state.scene;
+        let scene = self.session.world.authority.state.stage.scene;
         let program = &self.definition.program;
         for command in self.presentation.screen.submission.outbox.borrow().iter() {
             if !program.reads_command(scene, command.kind()) {

@@ -8,7 +8,7 @@ use super::{Game, NewGame, TestGame, TestSetup};
 use crate::{
     Data, Error, Loaded, PerPlayer, Player, Players, Resource, Result, SaveStatus, SaveType, Slot,
     names::type_name,
-    runtime::{State, Value, ValueRef},
+    runtime::{AuthorityState, Value, ValueRef},
     save::{Aside, Backend, SlotBytes},
 };
 
@@ -25,13 +25,13 @@ enum Owner {
     Player,
 }
 
-type ConfirmedValue = fn(&State, Player) -> Option<&dyn Value>;
+type ConfirmedValue = fn(&AuthorityState, Player) -> Option<&dyn Value>;
 #[cfg(all(feature = "multiplayer", thrum_play))]
-type Bring = fn(&mut State, &dyn Value);
+type Bring = fn(&mut AuthorityState, &dyn Value);
 type InitialValue = fn(
     Option<&SlotBytes>,
     &crate::content::Catalog,
-    &State,
+    &AuthorityState,
 ) -> (ValueRef, Result<SlotBytes>, Unread);
 /// Why a slot that holds something could not be read.
 type Unread = Option<String>;
@@ -186,7 +186,7 @@ fn initial<T: SaveType + Resource + Default>(
 fn game_value<T: SaveType + Resource + Default>(
     bytes: Option<&SlotBytes>,
     content: &crate::content::Catalog,
-    _: &State,
+    _: &AuthorityState,
 ) -> (ValueRef, Result<SlotBytes>, Unread) {
     let (value, unread) = initial::<T>(bytes, content);
     let bytes = SlotBytes::encode(&value);
@@ -196,12 +196,12 @@ fn game_value<T: SaveType + Resource + Default>(
 fn player_value<T: SaveType + Resource + Default>(
     bytes: Option<&SlotBytes>,
     content: &crate::content::Catalog,
-    state: &State,
+    state: &AuthorityState,
 ) -> (ValueRef, Result<SlotBytes>, Unread) {
     let (value, unread) = initial::<T>(bytes, content);
     let bytes = SlotBytes::encode(&value);
     let mut profile = PerPlayer::<T>::default();
-    Data::update_players(&mut profile, Players(&state.roster), true);
+    Data::update_players(&mut profile, Players(&state.players.roster), true);
     if let Some(local) = profile.get_mut(Player::FIRST) {
         *local = value;
     }
@@ -356,7 +356,7 @@ impl Setup {
         self,
         persisted: Arc<[Persisted]>,
         shared: &[crate::settings::Shared],
-        state: &mut State,
+        state: &mut AuthorityState,
         content: &Arc<crate::content::Catalog>,
     ) -> Result<Storage> {
         let mut storage = Storage {
@@ -640,7 +640,7 @@ impl Storage {
         }
     }
 
-    pub(super) fn confirmed(&mut self, state: &State, tick: u64, oldest: u64) {
+    pub(super) fn confirmed(&mut self, state: &AuthorityState, tick: u64, oldest: u64) {
         self.confirmed_for(state, tick, oldest, true, Some(Player::FIRST));
     }
 
@@ -661,7 +661,7 @@ impl Storage {
     #[cfg(feature = "multiplayer")]
     pub(super) fn confirmed_match(
         &mut self,
-        state: &State,
+        state: &AuthorityState,
         tick: u64,
         oldest: u64,
         host: bool,
@@ -672,7 +672,7 @@ impl Storage {
 
     fn confirmed_for(
         &mut self,
-        state: &State,
+        state: &AuthorityState,
         tick: u64,
         oldest: u64,
         game: bool,
@@ -710,7 +710,7 @@ impl Storage {
 
     /// Give a solo world from before a match the progress this player made in it, so no slot goes back.
     #[cfg(all(feature = "multiplayer", thrum_play))]
-    pub(super) fn bring_progress(&mut self, state: &mut State) {
+    pub(super) fn bring_progress(&mut self, state: &mut AuthorityState) {
         for (entry, last) in self.persisted.iter().zip(&self.observed) {
             if let Some(last) = last {
                 (entry.bring)(state, last.as_ref());
@@ -724,7 +724,7 @@ impl Storage {
     fn unsaved<'a>(
         &self,
         index: usize,
-        state: &'a State,
+        state: &'a AuthorityState,
         game: bool,
         local: Option<Player>,
     ) -> Option<&'a dyn Value> {
@@ -762,7 +762,7 @@ impl Storage {
         }
     }
 
-    pub(super) fn rewind(&mut self, state: &State, tick: u64) -> Result {
+    pub(super) fn rewind(&mut self, state: &AuthorityState, tick: u64) -> Result {
         self.check_rewind()?;
         #[cfg(feature = "dev")]
         if self.is_live() {
@@ -788,7 +788,7 @@ impl Storage {
     }
 
     /// Take the progress in this world for what the slots were last given, so that only a change is written.
-    fn observe(&mut self, state: &State) {
+    fn observe(&mut self, state: &AuthorityState) {
         for (entry, last) in self.persisted.iter().zip(&mut self.observed) {
             *last = (entry.confirmed)(state, Player::FIRST).map(Value::copy_box);
         }
@@ -1222,8 +1222,8 @@ impl TestGame {
         crate::Tick {
             number: crate::TickNumber(state.tick_number(self.session.world.runtime.tick())),
             rate,
-            scene_entered: crate::TickNumber(state.scene_entered),
-            phase_time: state.phase_clock.time(rate),
+            scene_entered: crate::TickNumber(state.stage.scene_entered),
+            phase_time: state.stage.phase_clock.time(rate),
         }
     }
 
@@ -1770,7 +1770,7 @@ impl TestGame {
 impl super::SaveCoordinator {
     pub(super) fn confirm_guest_profiles(
         &mut self,
-        confirmed: &State,
+        confirmed: &AuthorityState,
         tick: u64,
         oldest: u64,
         local: Option<Player>,

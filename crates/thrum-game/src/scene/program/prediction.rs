@@ -109,8 +109,9 @@ impl ControllerRules {
         };
         candidate
             .state
+            .hierarchy
             .cuts
-            .gather(&candidate.state.tree, None, |cuts| {
+            .gather(&candidate.state.hierarchy.tree, None, |cuts| {
                 candidate
                     .derived
                     .space
@@ -145,8 +146,8 @@ impl ControllerRules {
     }
 
     fn run(&self, snapshot: &mut Snapshot, candidate: &mut Candidate) -> Result {
-        let scene = candidate.state.scene;
-        let phase = candidate.state.phase;
+        let scene = candidate.state.stage.scene;
+        let phase = candidate.state.stage.phase;
         let mut changes = Changes::default();
         for (id, slot) in &self.scenes[scene] {
             let Step::Main(_, when_phase, rule) = slot.as_ref() else {
@@ -157,11 +158,11 @@ impl ControllerRules {
             }
             let state = &candidate.state;
             let elapsed = if when_phase.is_some() {
-                state.phase_clock.elapsed
+                state.stage.phase_clock.elapsed
             } else {
                 state
                     .tick_number(snapshot.tick)
-                    .saturating_sub(state.scene_entered)
+                    .saturating_sub(state.stage.scene_entered)
             };
             if !rule.active(&self.names, state, elapsed, self.rate) {
                 continue;
@@ -189,8 +190,8 @@ impl ControllerRules {
                 &candidate.events,
             );
         }
-        if candidate.state.phase_clock.remaining == Some(0) {
-            candidate.state.phase_clock.remaining = None;
+        if candidate.state.stage.phase_clock.remaining == Some(0) {
+            candidate.state.stage.phase_clock.remaining = None;
         }
         Ok(())
     }
@@ -209,10 +210,10 @@ impl ControllerRules {
             tick: Tick {
                 number: TickNumber(state.tick_number(snapshot.tick)),
                 rate: self.rate,
-                scene_entered: TickNumber(state.scene_entered),
-                phase_time: state.phase_clock.time(self.rate),
+                scene_entered: TickNumber(state.stage.scene_entered),
+                phase_time: state.stage.phase_clock.time(self.rate),
             },
-            seed: state.seed,
+            seed: state.random.seed,
             stage: Landing::Rules,
             stream: invocation.stream,
             run: snapshot.player.control_stream(),

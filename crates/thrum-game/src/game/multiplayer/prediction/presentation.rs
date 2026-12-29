@@ -14,8 +14,8 @@ impl Poses {
     fn read(view: &ControllerView<Snapshot>) -> Self {
         let entity = view.current.entity;
         let cut = view.previous.entity != entity
-            || view.previous.state.scene_entry != view.current.state.scene_entry
-            || view.current.state.cuts.contains(entity);
+            || view.previous.state.stage.scene_entry != view.current.state.stage.scene_entry
+            || view.current.state.hierarchy.cuts.contains(entity);
         let alpha = fraction(view);
         let two =
             view.current.columns.get::<Transform2d>().map(|at| {
@@ -108,7 +108,7 @@ impl Presentation {
             };
             return;
         };
-        let endpoint = (view.current.entity, view.current.state.scene_entry);
+        let endpoint = (view.current.entity, view.current.state.stage.scene_entry);
         if self.endpoint != Some(endpoint) {
             self.easing = None;
         } else if corrected || (!view.predicted && self.was_predicted) {

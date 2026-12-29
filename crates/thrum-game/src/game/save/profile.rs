@@ -6,7 +6,7 @@ use crate::{
     Data, Player, Resource, SaveType, Slot,
     data::{DataReader, DataWriter, InvalidData},
     player::Seated,
-    runtime::State,
+    runtime::AuthorityState,
     save::SlotBytes,
 };
 
@@ -18,7 +18,7 @@ const MAX_PROFILE_TRANSFER: usize = 64 * 1024 * 1024;
 pub(crate) struct Spec {
     pub(crate) slot: Slot,
     pub(crate) limit: usize,
-    apply: fn(&mut State, Player, Option<&SlotBytes>, &crate::content::Catalog),
+    apply: fn(&mut AuthorityState, Player, Option<&SlotBytes>, &crate::content::Catalog),
 }
 
 impl Spec {
@@ -138,7 +138,7 @@ pub(crate) struct Piece {
 
 pub(crate) fn apply(
     specs: &[Spec],
-    state: &mut State,
+    state: &mut AuthorityState,
     player: Player,
     mut packed: &[u8],
     catalog: &crate::content::Catalog,

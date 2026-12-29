@@ -154,7 +154,8 @@ impl Shades {
             });
         }
         if let Some(pictures) = &self.pictures {
-            let named = game.definition.views[game.session.world.authority.state.scene].shader;
+            let named =
+                game.definition.views[game.session.world.authority.state.stage.scene].shader;
             let shader =
                 named.and_then(|named| pictures.names.iter().position(|name| name == named.0));
             let grade = game

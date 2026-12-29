@@ -22,7 +22,15 @@ pub(super) struct ShownAs {
 impl TestGame {
     /// The model an entity shows in a picture, or `None` when it shows none.
     pub(super) fn shown_model(&self, showing: Showing<'_>, entity: Entity) -> Option<ShownAs> {
-        if self.session.world.authority.state.tree.is_disabled(entity) {
+        if self
+            .session
+            .world
+            .authority
+            .state
+            .hierarchy
+            .tree
+            .is_disabled(entity)
+        {
             return None;
         }
         let handle = self.session.world.runtime.handle(entity.stable())?;

@@ -28,21 +28,23 @@ impl Solids {
         let mut held = self.retained.borrow_mut();
         let retained = &mut *held;
         let previous = retained.source.replace(source);
-        let new_tree = retained.tree_stamp != state.tree.stamp();
-        retained.tree_stamp = state.tree.stamp();
+        let new_tree = retained.tree_stamp != state.hierarchy.tree.stamp();
+        retained.tree_stamp = state.hierarchy.tree.stamp();
         retained.ground[0] = retained.ground[1];
         retained
             .level
             .shelf()
             .follow(&game.presentation.screen.notes);
-        retained.level.shelf().begin(state.scene_entry);
-        let relaid = retained
-            .level
-            .follow(&state.level3d, &mut retained.materials, |material| {
+        retained.level.shelf().begin(state.stage.scene_entry);
+        let relaid = retained.level.follow(
+            &state.environment.level3d,
+            &mut retained.materials,
+            |material| {
                 retained.changed.push(material);
-            });
+            },
+        );
         if let Some(lands) = &mut retained.lands {
-            lands.follow(&state.level3d);
+            lands.follow(&state.environment.level3d);
             lands.ask_who_stands(game.presentation.screen.view3d.map(|view| view.eye));
         }
         let endpoint = page.source_endpoint().map(|(id, timeline)| SourceTick {
@@ -69,7 +71,7 @@ impl Solids {
             && !relaid
             && retained.lands.is_none()
             && game.presentation.screen.pending_pose_cuts.is_empty()
-            && state.cuts.identities().is_empty();
+            && state.hierarchy.cuts.identities().is_empty();
         drop(held);
 
         let models = Models {
@@ -193,6 +195,7 @@ impl Models<'_> {
             .world
             .authority
             .state
+            .hierarchy
             .tree
             .is_disabled(entity)
         {

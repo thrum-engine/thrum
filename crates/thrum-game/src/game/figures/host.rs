@@ -1186,7 +1186,7 @@ impl Host for People {
         }
         let found: Vec<_> = found
             .iter()
-            .filter(|(_, entity, _)| !state.tree.is_disabled(*entity))
+            .filter(|(_, entity, _)| !state.hierarchy.tree.is_disabled(*entity))
             .collect();
         for &&(handle, entity, figure) in &found {
             let Some(model) = standing.read::<Model>(handle) else {

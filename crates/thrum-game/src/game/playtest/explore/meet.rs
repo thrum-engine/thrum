@@ -9,7 +9,7 @@ use super::{
     player::{Known, LOOK, Player},
     sight::{Body, Kind, Reading, is_kept},
 };
-use crate::{Entity, Result, game::TestGame, runtime::State};
+use crate::{Entity, Result, game::TestGame, runtime::AuthorityState};
 
 /// Ticks an action is held to see what it moves.
 const HELD: u32 = 40;
@@ -194,14 +194,14 @@ pub(super) const fn resting(ticks: u32) -> Stretch {
 impl TestGame {
     /// How far the level, or everything in the world, reaches across.
     fn how_far(&self) -> f32 {
-        let state: &State = &self.session.world.authority.state;
+        let state: &AuthorityState = &self.session.world.authority.state;
         if self.level2d().piece_count() > 0 {
             let bounds = self.level2d().bounds();
             return (bounds.max.x - bounds.min.x)
                 .max(bounds.max.y - bounds.min.y)
                 .float();
         }
-        if state.space3d && state.level3d.recipe.piece_count() > 0 {
+        if state.environment.space3d && state.environment.level3d.recipe.piece_count() > 0 {
             let bounds = self.level3d().bounds();
             let far = (bounds.max.x - bounds.min.x).max(bounds.max.z - bounds.min.z);
             if far.float().is_finite() {

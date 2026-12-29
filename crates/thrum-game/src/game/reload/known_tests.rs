@@ -11,7 +11,11 @@ type Lines = Vec<Option<(&'static str, u32)>>;
 /// The line of every piece of the levels and then of every entity that a query finds.
 fn lines(game: &mut TestGame, entities: &[Entity]) -> Lines {
     let state = &game.session.world.authority.state;
-    let pieces = state.level.made_by().chain(state.level3d.recipe.made_by());
+    let pieces = state
+        .environment
+        .level
+        .made_by()
+        .chain(state.environment.level3d.recipe.made_by());
     let mut lines: Lines = pieces.map(|(_, made)| made.line()).collect();
     let pool = game
         .session
@@ -72,7 +76,7 @@ fn a_3d_world_that_goes_on_knows_its_lines_and_its_assets() -> Result {
         "{before:?}"
     );
     let drawn = |game: &TestGame| {
-        let level = &game.session.world.authority.state.level3d;
+        let level = &game.session.world.authority.state.environment.level3d;
         let looks = level.drawn().map(|(_, drawn)| match drawn {
             Drawn::Terrain(terrain) => format!("{:?}", terrain.soils()),
             Drawn::Model(model, _) => format!("{model:?}"),

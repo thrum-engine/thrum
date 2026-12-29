@@ -15,7 +15,7 @@ use super::world::MatchWorld;
 use crate::{
     Data, Entity, Player, PlayerStatus,
     input::frame::session::{Sample, Wire, admitted},
-    runtime::{Resources, State, ValueRef},
+    runtime::{AuthorityState, Resources, ValueRef},
     scene::ControllerRules,
 };
 
@@ -62,7 +62,7 @@ pub(crate) struct Snapshot {
     pub(crate) tick: u64,
     pub(crate) entity: Entity,
     pub(crate) player: Player,
-    pub(crate) state: State,
+    pub(crate) state: AuthorityState,
     pub(crate) columns: Columns,
     pub(crate) resources: Arc<Resources>,
     pub(super) failed: bool,
@@ -115,12 +115,15 @@ impl PredictedController<MatchWorld> for Controller {
     fn read(world: &MatchWorld, slot: usize) -> Option<Snapshot> {
         let game = &world.game;
         let confirmed = &game.session.world.authority.state;
-        let occupant = confirmed.roster.occupant(slot)?;
+        let occupant = confirmed.players.roster.occupant(slot)?;
         let entity = occupant
             .character
             .filter(|_| occupant.status == PlayerStatus::Here)?;
         let handle = game.session.world.runtime.handle(entity.stable())?;
-        let reads = world.controller_rules.as_ref()?.reads(confirmed.scene);
+        let reads = world
+            .controller_rules
+            .as_ref()?
+            .reads(confirmed.stage.scene);
         let bindings = game.session.world.authority.bindings();
         let view = game.session.world.runtime.read();
         let columns = Columns(
@@ -130,24 +133,7 @@ impl PredictedController<MatchWorld> for Controller {
                 .map(|column| (column.type_id, (column.keep)(bindings, &view, handle)))
                 .collect(),
         );
-        let state = State {
-            scene: confirmed.scene,
-            scene_entry: confirmed.scene_entry,
-            scene_entered: confirmed.scene_entered,
-            scene_value: confirmed.scene_value.clone(),
-            phase: confirmed.phase,
-            phase_clock: confirmed.phase_clock,
-            pause: confirmed.pause.clone(),
-            level: Arc::clone(&confirmed.level),
-            level_built: confirmed.level_built.clone(),
-            #[cfg(not(thrum_flat))]
-            level3d: confirmed.level3d.clone(),
-            seed: confirmed.seed,
-            input: confirmed.input.controller(occupant.player),
-            presentation: true,
-            cuts: confirmed.cuts.only(entity),
-            ..State::default()
-        };
+        let state = confirmed.for_controller(occupant.player, entity);
         let mut resources = Resources::default();
         for kind in &reads.resources {
             if let Some(value) = confirmed.resources.value(*kind) {
@@ -182,15 +168,15 @@ impl PredictedController<MatchWorld> for Controller {
             if let Some(pause) = &mut snapshot.state.pause {
                 pause.game_tick += 1;
             }
-            if snapshot.state.phase.is_some() {
-                snapshot.state.phase_clock.advance();
+            if snapshot.state.stage.phase.is_some() {
+                snapshot.state.stage.phase_clock.advance();
             }
             // A control rule that reads the wind must read what the host's will.
             if snapshot.resources.get::<crate::Weather>().is_some() {
                 let resources = Arc::make_mut(&mut snapshot.resources);
                 crate::weather::step(resources);
             }
-            snapshot.state.input.admit(
+            snapshot.state.players.input.admit(
                 snapshot.player,
                 &admitted(input.axes, input.actions),
                 false,
@@ -206,7 +192,7 @@ impl PredictedController<MatchWorld> for Controller {
         let a = &first.state;
         let b = &second.state;
         #[cfg(not(thrum_flat))]
-        if !a.level3d.same(&b.level3d) {
+        if !a.environment.level3d.same(&b.environment.level3d) {
             return false;
         }
         !first.failed
@@ -215,18 +201,21 @@ impl PredictedController<MatchWorld> for Controller {
             && first.player == second.player
             && first.entity == second.entity
             && first.columns.matches(&second.columns)
-            && a.scene == b.scene
-            && a.scene_value == b.scene_value
-            && a.scene_entry == b.scene_entry
-            && a.scene_entered == b.scene_entered
-            && a.phase == b.phase
-            && a.phase_clock.same_encoding(&b.phase_clock)
+            && a.stage.scene == b.stage.scene
+            && a.stage.scene_value == b.stage.scene_value
+            && a.stage.scene_entry == b.stage.scene_entry
+            && a.stage.scene_entered == b.stage.scene_entered
+            && a.stage.phase == b.stage.phase
+            && a.stage.phase_clock.same_encoding(&b.stage.phase_clock)
             && a.pause == b.pause
-            && a.seed == b.seed
+            && a.random.seed == b.random.seed
             && (Arc::ptr_eq(&first.resources, &second.resources)
                 || first.resources == second.resources)
-            && a.input.controller_matches(&b.input, first.player.seat())
-            && (Arc::ptr_eq(&a.level, &b.level) || a.level.same_recipe(&b.level))
+            && a.players
+                .input
+                .controller_matches(&b.players.input, first.player.seat())
+            && (Arc::ptr_eq(&a.environment.level, &b.environment.level)
+                || a.environment.level.same_recipe(&b.environment.level))
     }
 }
 

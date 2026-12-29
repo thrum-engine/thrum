@@ -31,7 +31,7 @@ impl TestGame {
             "from": part.run.initial_tick(),
             "to": tick,
             "digest": format!("{:016x}", part.run.initial_digest),
-            "seed": self.session.world.authority.state.seed,
+            "seed": self.session.world.authority.state.random.seed,
             "tick_rate": rate,
             "handoff": handoff,
         }))

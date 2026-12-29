@@ -715,7 +715,7 @@ impl TestGame {
             }
         }
         let mut value = json!({
-            "scene": self.definition.program.dev_place(self.session.world.authority.state.scene, self.session.world.authority.state.phase),
+            "scene": self.definition.program.dev_place(self.session.world.authority.state.stage.scene, self.session.world.authority.state.stage.phase),
             "modal": interface.modal_title(),
             "paused": self.own_pause(),
             "size": fingers.extent(),

@@ -322,7 +322,7 @@ impl SpaceRows {
             world,
             context.bindings,
             context.entities,
-            &context.candidate.state.tree,
+            &context.candidate.state.hierarchy.tree,
             &mut self.rows,
         );
         if self.current.needs_sync || self.current.rows != self.rows {
@@ -530,7 +530,7 @@ unsafe impl Param for Space3d<'_> {
         state.motion.clone_from(&rows.motion);
         state.paths.clone_from(&rows.paths);
         state.tick_dt = context.tick.dt();
-        state.level = context.candidate.state.level3d.clone();
+        state.level = context.candidate.state.environment.level3d.clone();
         state.requests = Some(Arc::clone(&context.candidate.requests));
         Ok(())
     }

@@ -110,12 +110,28 @@ impl Plan {
                 }
             });
         }
-        for (_, drawn) in game.session.world.authority.state.level3d.drawn() {
+        for (_, drawn) in game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .drawn()
+        {
             if let crate::level3d::Drawn::Model(model, _) = drawn {
                 add(model);
             }
         }
-        for (_, wood) in game.session.world.authority.state.level3d.woods() {
+        for (_, wood) in game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .woods()
+        {
             add(wood.model());
         }
         standing
@@ -182,7 +198,7 @@ impl Loading {
             plan: Plan::new(game, if list.is_some() { models } else { &[] }),
             list,
             stats,
-            entry: (state.scene, state.scene_entry),
+            entry: (state.stage.scene, state.stage.scene_entry),
             needed: Set::new(),
             asked: Set::new(),
             held: None,
@@ -199,13 +215,13 @@ impl Loading {
     fn enter(&mut self, game: &TestGame) {
         let state = &game.session.world.authority.state;
         let from = self.entry.0;
-        self.entry = (state.scene, state.scene_entry);
-        if from != state.scene {
+        self.entry = (state.stage.scene, state.stage.scene_entry);
+        if from != state.stage.scene {
             // The way a game went once, it may go again.
-            self.plan.leads[from].insert(state.scene);
+            self.plan.leads[from].insert(state.stage.scene);
         }
         let standing = self.plan.standing(game);
-        self.plan.shows[state.scene].extend(standing);
+        self.plan.shows[state.stage.scene].extend(standing);
         self.need();
     }
 
@@ -282,7 +298,7 @@ impl Loading {
     fn see(&mut self, game: &TestGame, seen: Seen) {
         self.held = seen.held;
         let state = &game.session.world.authority.state;
-        if self.entry != (state.scene, state.scene_entry) {
+        if self.entry != (state.stage.scene, state.stage.scene_entry) {
             self.opening = true;
             self.enter(game);
             return;

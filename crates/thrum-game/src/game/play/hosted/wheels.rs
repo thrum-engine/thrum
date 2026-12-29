@@ -262,7 +262,7 @@ fn under(
     entity: Entity,
 ) -> Option<(Car, [Placed; WHEELS as usize])> {
     let state = &game.session.world.authority.state;
-    if state.tree.is_disabled(entity) {
+    if state.hierarchy.tree.is_disabled(entity) {
         return None;
     }
     let handle = game.session.world.runtime.handle(entity.stable())?;

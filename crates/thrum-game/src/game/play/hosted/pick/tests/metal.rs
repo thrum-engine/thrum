@@ -532,7 +532,14 @@ pub(super) fn wood() -> Outcome {
 fn names_a_tree(game: Game, of: &str, name: &str, line: u32) -> Outcome {
     let game = game.test()?;
     let near = |at: &&Transform3d| at.position.x.f32().hypot(at.position.z.f32());
-    let mut woods = game.session.world.authority.state.level3d.woods();
+    let mut woods = game
+        .session
+        .world
+        .authority
+        .state
+        .environment
+        .level3d
+        .woods();
     let (_, wood) = woods.next().ok_or("no wood")?;
     let place = wood
         .places()

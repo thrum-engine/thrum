@@ -135,7 +135,7 @@ mod tests {
             .test()
             .expect("a shed");
         let state = game.test_state();
-        let roofs = Roofs::new(state.level3d.view(None, Num::ZERO));
+        let roofs = Roofs::new(state.environment.level3d.view(None, Num::ZERO));
         // The middle of the shed sees out at its sides, where only the way up is hidden.
         let mut sky = Sky::default();
         sky.follow([0.0, 1.0, 0.0], 0.0, Some(&roofs));

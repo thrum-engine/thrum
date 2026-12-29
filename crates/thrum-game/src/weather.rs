@@ -1101,7 +1101,7 @@ pub(crate) struct Shown {
     thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
-impl crate::runtime::State {
+impl crate::runtime::AuthorityState {
     pub(crate) fn weather(&self) -> Option<&Weather> {
         self.resources.get::<Weather>()
     }
@@ -1116,12 +1116,12 @@ impl crate::runtime::State {
 }
 
 /// Give the weather of a scene that opens the world's air. A restored world starts with new air.
-pub(crate) fn enter(state: &mut crate::runtime::State, rate: u32, restored: bool) {
+pub(crate) fn enter(state: &mut crate::runtime::AuthorityState, rate: u32, restored: bool) {
     if restored {
-        state.air = None;
+        state.environment.air = None;
     }
     if let Some(weather) = state.resources.get_mut::<Weather>() {
-        let air = *state.air.get_or_insert_with(|| Air {
+        let air = *state.environment.air.get_or_insert_with(|| Air {
             explicit: 0,
             ..weather.air.at(rate)
         });

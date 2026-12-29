@@ -263,7 +263,8 @@ impl TestGame {
         let mut document: Value = serde_json::from_str(&panel.controls.describe_json())
             .map_err(|error| Error::invalid("scene values", error.to_string()))?;
         document["scene"] = self.dev_scene_name().into();
-        let setters = &self.definition.views[self.session.world.authority.state.scene].setters;
+        let setters =
+            &self.definition.views[self.session.world.authority.state.stage.scene].setters;
         let rows = document["controls"].as_array_mut().into_iter().flatten();
         for (row, dial) in rows.zip(names) {
             row["owner"] = "scene".into();
@@ -282,7 +283,7 @@ impl TestGame {
     fn dev_scene_name(&self) -> &str {
         self.definition
             .program
-            .scene_label(self.session.world.authority.state.scene)
+            .scene_label(self.session.world.authority.state.stage.scene)
     }
 
     /// Set one of them, and hold it for as long as the tool says. Another scene than the running one
@@ -345,7 +346,7 @@ impl TestGame {
     pub(super) fn dev_made(&self, entity: Option<&str>) -> Result<Value> {
         let line = |made: Made| made.json();
         let Some(id) = entity else {
-            let lines = self.definition.views[self.session.world.authority.state.scene].lines;
+            let lines = self.definition.views[self.session.world.authority.state.stage.scene].lines;
             return Ok(json!({
                 "sky": line(lines.sky), "camera": line(lines.camera), "look": line(self.definition.look_made),
             }));

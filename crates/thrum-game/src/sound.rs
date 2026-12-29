@@ -1319,7 +1319,7 @@ impl Speaker {
     /// the picture has an entity, for a sound to be heard there.
     pub(crate) fn finish(
         &mut self,
-        world: &crate::runtime::State,
+        world: &crate::runtime::AuthorityState,
         page: &thrum_core::sim::PublicationPage,
         place: &dyn Fn(thrum_core::Handle, Entity) -> Option<[f32; 3]>,
         music: &Music,
@@ -1338,7 +1338,7 @@ impl Speaker {
             });
         let weather = world.resources.get::<crate::Weather>();
         #[cfg(not(thrum_flat))]
-        let held = crate::runtime::State::paused(world) && !self.stepped;
+        let held = crate::runtime::AuthorityState::paused(world) && !self.stepped;
         #[cfg(not(thrum_flat))]
         self.rain.hear(around.place, weather, held, around.dt);
         let mut said = std::mem::take(&mut self.said);
@@ -1408,12 +1408,12 @@ impl Speaker {
     /// The voice of each sounding entity.
     fn gather_entities(
         &mut self,
-        world: &crate::runtime::State,
+        world: &crate::runtime::AuthorityState,
         page: &thrum_core::sim::PublicationPage,
         place: &dyn Fn(thrum_core::Handle, Entity) -> Option<[f32; 3]>,
     ) {
         use crate::data::Stored;
-        let held = crate::runtime::State::paused(world) && !self.stepped;
+        let held = crate::runtime::AuthorityState::paused(world) && !self.stepped;
         let shown = &self.shown;
         let mut entities = BTreeMap::new();
         let mut hear = |handle, id: thrum_core::StableId, sound: Option<&Stored<Sound>>, stands| {
@@ -1421,7 +1421,7 @@ impl Speaker {
                 return;
             };
             let entity = Entity(id.0);
-            if world.tree.is_disabled(entity) {
+            if world.hierarchy.tree.is_disabled(entity) {
                 return;
             }
             let over = shown.get(&entity).copied().unwrap_or_default();

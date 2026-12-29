@@ -1259,7 +1259,7 @@ unsafe impl Param for Players<'_> {
     }
 
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> crate::Result {
-        state.clone_from(&context.candidate.state.roster);
+        state.clone_from(&context.candidate.state.players.roster);
         Ok(())
     }
 
@@ -1449,7 +1449,9 @@ unsafe impl Param for PlayersMut<'_> {
     }
 
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> crate::Result {
-        state.roster.clone_from(&context.candidate.state.roster);
+        state
+            .roster
+            .clone_from(&context.candidate.state.players.roster);
         state.reserved_seats = context.candidate.reserved_seats;
         state.seat_limit = context.candidate.seat_limit;
         state.live = Some(std::sync::Arc::clone(context.entities));

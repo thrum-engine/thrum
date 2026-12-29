@@ -14,7 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "dev")]
-use crate::{Entity, runtime::State};
+use crate::{Entity, runtime::AuthorityState};
 
 /// How many entities that have gone are still known, for a rewind that brings them back.
 #[cfg(feature = "dev")]
@@ -223,7 +223,11 @@ impl Carried {
     }
 
     /// Note what made everything that stands in a world.
-    pub(crate) fn of(state: &State, makers: &Makers, lives: impl Fn(Entity) -> bool) -> Self {
+    pub(crate) fn of(
+        state: &AuthorityState,
+        makers: &Makers,
+        lives: impl Fn(Entity) -> bool,
+    ) -> Self {
         let mut lines: BTreeMap<_, Of> = BTreeMap::new();
         let mut note = |made: Made, thing: &dyn Fn(&mut Of)| {
             let Some(line) = made.own() else { return };
@@ -241,17 +245,17 @@ impl Carried {
         for (entity, made) in entities {
             note(made, &|of| of.entities.push(entity.0));
         }
-        for (piece, made) in state.level.made_by() {
+        for (piece, made) in state.environment.level.made_by() {
             note(made, &|of| of.pieces.push(piece));
         }
-        for (piece, made) in state.level3d.recipe.made_by() {
+        for (piece, made) in state.environment.level3d.recipe.made_by() {
             note(made, &|of| of.pieces3d.push(piece));
         }
         Self(lines.into_values().collect())
     }
 
     /// Give the lines to a world that was read from their image.
-    pub(crate) fn give(&self, state: &mut State, makers: &mut Makers) {
+    pub(crate) fn give(&self, state: &mut AuthorityState, makers: &mut Makers) {
         if self.is_empty() {
             return;
         }
@@ -270,10 +274,10 @@ impl Carried {
             deep.extend(of.pieces3d.iter().map(|piece| (*piece, made)));
         }
         if !flat.is_empty() {
-            Arc::make_mut(&mut state.level).give_makers(&flat);
+            Arc::make_mut(&mut state.environment.level).give_makers(&flat);
         }
         if !deep.is_empty() {
-            Arc::make_mut(&mut state.level3d.recipe).give_makers(&deep);
+            Arc::make_mut(&mut state.environment.level3d.recipe).give_makers(&deep);
         }
     }
 }

@@ -30,6 +30,7 @@ impl<'a> Queries<'a> {
     pub(super) fn level3d(&self) -> crate::Level3d<'a> {
         let state = self.state;
         state
+            .environment
             .level3d
             .view(None, crate::Num::ratio(1, u64::from(self.program.rate())))
     }
@@ -37,10 +38,10 @@ impl<'a> Queries<'a> {
 
 impl Queries<'_> {
     pub(super) fn character(&self, player: crate::Player) -> Result<Entity> {
-        crate::Players(&self.state.roster)
+        crate::Players(&self.state.players.roster)
             .character(player)
             .ok_or_else(|| {
-                let cause = if crate::Players(&self.state.roster).status(player)
+                let cause = if crate::Players(&self.state.players.roster).status(player)
                     != crate::PlayerStatus::Gone
                 {
                     "the player has no character"
@@ -98,7 +99,7 @@ impl Queries<'_> {
         let world = self.runtime.read();
         let mut entities = Vec::new();
         collect_entities(&world, &mut entities);
-        matching::<F>(&world, &entities, &self.state.tree)
+        matching::<F>(&world, &entities, &self.state.hierarchy.tree)
     }
 
     fn is_unread(&self, column: Column) -> bool {

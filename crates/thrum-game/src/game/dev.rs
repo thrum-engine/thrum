@@ -228,6 +228,7 @@ impl TestGame {
                         .world
                         .authority
                         .state
+                        .players
                         .roster
                         .get(hold.player)
                         .is_some()
@@ -559,7 +560,8 @@ impl TestGame {
                 .expect("active profile");
             let program = &self.definition.program;
             let (prefabs, _) = self.dev_prefab_counts(Some(profile));
-            let rules = program.profile_rows(self.session.world.authority.state.scene, profile);
+            let rules =
+                program.profile_rows(self.session.world.authority.state.stage.scene, profile);
             let result = json!({"rules": rules, "prefabs": prefabs});
             messages.extend(
                 link.profiles.iter().map(
@@ -584,7 +586,7 @@ impl TestGame {
         };
         let first = self.presentation.screen.seats.seating.people()[0].player;
         let screen = &self.presentation.screen.input;
-        let roster = &self.session.world.authority.state.roster;
+        let roster = &self.session.world.authority.state.players.roster;
         link.actions.retain_mut(|hold| {
             if roster.get(hold.player).is_none() {
                 return false;
@@ -945,7 +947,7 @@ impl TestGame {
             .map_err(|error| Error::invalid("code reload", error.to_string()))?;
         Ok(Reply::Now(
             json!({"handoff":raw,"paused":self.session.world.authority.state.paused(),
-                "digest":format!("{:016x}", self.digest()),"seed":self.session.world.authority.state.seed}),
+                "digest":format!("{:016x}", self.digest()),"seed":self.session.world.authority.state.random.seed}),
         ))
     }
 
@@ -1363,7 +1365,7 @@ impl TestGame {
         let mut status = json!({
             "version": dev::VERSION,
             "digest": (in_match || self.session.record.recording.is_some()).then(|| format!("{:016x}", self.digest())),
-            "scene": self.definition.program.dev_place(self.session.world.authority.state.scene, self.session.world.authority.state.phase),
+            "scene": self.definition.program.dev_place(self.session.world.authority.state.stage.scene, self.session.world.authority.state.stage.phase),
             "paused": self.session.world.authority.state.paused() || self.carry_waits() || self.is_stopped(),
             "game_tick": self.session.world.authority.state.tick_number(self.session.world.runtime.tick()),
             "tick_rate": self.definition.program.rate(),
@@ -1735,6 +1737,7 @@ impl TestGame {
             .world
             .authority
             .state
+            .players
             .roster
             .occupant(action.seat)
             .ok_or_else(|| Error::invalid("dev input", "no player in that seat"))?

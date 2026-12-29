@@ -103,10 +103,11 @@ unsafe impl Param for Scenes<'_> {
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         state.requests = Arc::clone(&context.candidate.requests);
         state.names = Arc::clone(context.names);
-        state.scene = context.candidate.state.scene;
+        state.scene = context.candidate.state.stage.scene;
         state.value = context
             .candidate
             .state
+            .stage
             .scene_value
             .as_ref()
             .map(|value| Arc::clone(&value.0));
@@ -142,13 +143,14 @@ impl<'t, P: PhaseType> Phase<'t, P> {
     /// The phase a picture's published world is in.
     pub(crate) fn published(
         scratch: &'t mut PhaseRequests<P>,
-        state: &crate::runtime::State,
+        state: &crate::runtime::AuthorityState,
         names: &Names,
         tick: crate::Tick,
     ) -> Result<Self> {
         scratch.current = state
+            .stage
             .phase
-            .and_then(|phase| names.phase_value(state.scene, phase))
+            .and_then(|phase| names.phase_value(state.stage.scene, phase))
             .cloned();
         if scratch.current.is_none() {
             return Err(super::check::no_phase(
@@ -337,13 +339,14 @@ impl<P: PhaseType> PhaseRequests<P> {
 fn phase_read<P: PhaseType>(state: &mut PhaseRequests<P>, context: &ReadContext<'_>) {
     let current = &context.candidate.state;
     state.current = current
+        .stage
         .phase
-        .and_then(|phase| context.names.phase_value(current.scene, phase))
+        .and_then(|phase| context.names.phase_value(current.stage.scene, phase))
         .cloned();
     state.requests = Arc::clone(&context.candidate.requests);
     state.names = Arc::clone(context.names);
     state.clock = current.clock(context.tick);
-    state.scene = current.scene;
+    state.scene = current.stage.scene;
     state.stage = context.stage;
 }
 

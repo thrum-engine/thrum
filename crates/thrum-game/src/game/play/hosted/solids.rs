@@ -475,7 +475,10 @@ impl Solids {
         let mut retained = self.retained.borrow_mut();
         retained.pictures.read(cooked.clone(), lease);
         if let Some(lands) = &mut retained.lands {
-            lands.read(cooked, &game.session.world.authority.state.level3d);
+            lands.read(
+                cooked,
+                &game.session.world.authority.state.environment.level3d,
+            );
         }
     }
 
@@ -575,7 +578,7 @@ impl Solids {
         );
         materials.extend(wheels.materials());
         level.follow(
-            &game.session.world.authority.state.level3d,
+            &game.session.world.authority.state.environment.level3d,
             &mut materials,
             |_| (),
         );
@@ -914,8 +917,8 @@ impl Solids {
         extent: [u32; 2],
     ) -> Result<SceneFrame, FrameError> {
         let state = &game.session.world.authority.state;
-        let shown = game.presentation.shown_scene == Some(state.scene_entry);
-        let start = &game.definition.views[state.scene];
+        let shown = game.presentation.shown_scene == Some(state.stage.scene_entry);
+        let start = &game.definition.views[state.stage.scene];
         let view = game
             .presentation
             .screen
@@ -930,7 +933,7 @@ impl Solids {
             .unwrap_or(start.sky);
         let eye = Vec3::from_array(view.eye);
         let mut far = device_picture::FAR_M;
-        if let Some(land) = state.level3d.land() {
+        if let Some(land) = state.environment.level3d.land() {
             far = far.max(land.farthest(view.eye));
         }
         if level_ground(game).is_some() {
@@ -1075,7 +1078,7 @@ fn glass(game: &TestGame) -> Option<crate::frame::lens::Glass> {
 
 /// What the scene's ground is made of, where it is level to the horizon.
 fn level_ground(game: &TestGame) -> Option<Material> {
-    game.definition.views[game.session.world.authority.state.scene]
+    game.definition.views[game.session.world.authority.state.stage.scene]
         .ground
         .as_ref()?
         .level()
@@ -1439,6 +1442,7 @@ mod tests {
                 .world
                 .authority
                 .state
+                .hierarchy
                 .tree
                 .stamp()
                 .wrapping_add(1);

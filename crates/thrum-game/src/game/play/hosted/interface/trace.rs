@@ -311,6 +311,7 @@ fn sampling(
         .world
         .authority
         .state
+        .players
         .input
         .trace_bindings(input, |binding| {
             if let Some(key) = key {

@@ -132,6 +132,7 @@ fn missing(game: &TestGame) -> Result<(), String> {
         .world
         .authority
         .state
+        .environment
         .level3d
         .flooded()
         .is_some()
@@ -182,7 +183,14 @@ pub(super) fn prepare(
 fn prepare_rain(game: &TestGame) -> (rain::Rains, ScenePlace) {
     rain::prepare(
         game.session.world.authority.state.weather(),
-        game.session.world.authority.state.level3d.land().is_some(),
+        game.session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .land()
+            .is_some(),
     )
 }
 
@@ -197,7 +205,15 @@ fn show_rain(
     let looks = game.presentation.screen.looks.borrow();
     let input = rain::Input {
         weather: game.session.world.authority.state.weather(),
-        has_land: game.session.world.authority.state.level3d.land().is_some(),
+        has_land: game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .land()
+            .is_some(),
         air,
         detail: game.presentation.look.weather,
         lights: &looks.lamps.lights,

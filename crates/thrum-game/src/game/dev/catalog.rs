@@ -63,7 +63,7 @@ impl TestGame {
             })
             .collect();
         Ok(json!({
-            "scene": program.dev_place(state.scene, state.phase),
+            "scene": program.dev_place(state.stage.scene, state.stage.phase),
             "scenes": program.dev_scenes(),
             "prefabs": prefabs,
             "unassigned": unassigned,

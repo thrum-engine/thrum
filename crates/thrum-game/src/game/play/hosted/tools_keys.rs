@@ -27,7 +27,7 @@ impl Keys {
                 (Key::F2, "Key::F2")
             };
             let mut keys = vec![(tools, Work::OpenTools, false)];
-            if !game.session.world.authority.state.input.binds(name) {
+            if !game.session.world.authority.state.players.input.binds(name) {
                 keys.push((keep, Work::KeepMoment, false));
             }
             keys

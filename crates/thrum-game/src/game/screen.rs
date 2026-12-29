@@ -147,12 +147,12 @@ impl TestGame {
     #[cfg(all(thrum_play, feature = "dev"))]
     pub(super) fn seen_solid(&self) -> Option<crate::dev::costs::Seen> {
         let state = &self.session.world.authority.state;
-        self.definition.views[state.scene].camera3d?;
+        self.definition.views[state.stage.scene].camera3d?;
         let view = self
             .presentation
             .screen
             .view3d
-            .filter(|_| self.presentation.shown_scene == Some(state.scene_entry))?;
+            .filter(|_| self.presentation.shown_scene == Some(state.stage.scene_entry))?;
         Some(crate::dev::costs::Seen::Solid {
             eye: view.eye,
             forward: view.forward(),
@@ -165,7 +165,7 @@ impl TestGame {
         self.presentation.test_picture_discarded = false;
         let state = &self.session.world.authority.state;
         self.presentation.screen.input.paused(state.paused());
-        let entry = state.scene_entry;
+        let entry = state.stage.scene_entry;
         if self.session.input_scene != Some(entry) {
             self.presentation
                 .screen
@@ -174,7 +174,7 @@ impl TestGame {
                 .get_mut()
                 .take();
             *self.presentation.screen.interface.get_mut() = Interface::default();
-            let view = &self.definition.views[state.scene];
+            let view = &self.definition.views[state.stage.scene];
             let context = view.context;
             self.presentation.screen.set_value(context);
             self.presentation.screen.input.context(context);
@@ -239,10 +239,16 @@ impl TestGame {
     }
 
     pub(super) fn sync_touch_bindings(&mut self) {
-        let scene = self.session.world.authority.state.scene;
+        let scene = self.session.world.authority.state.stage.scene;
         self.presentation.screen.sync_touch_bindings(
             &self.definition.frames[scene],
-            self.session.world.authority.state.input.touch_bindings(),
+            self.session
+                .world
+                .authority
+                .state
+                .players
+                .input
+                .touch_bindings(),
         );
     }
 
@@ -252,6 +258,7 @@ impl TestGame {
             .world
             .authority
             .state
+            .players
             .input
             .touch_bindings()
             .any(|(_, list)| !list.is_empty())
@@ -279,13 +286,19 @@ impl TestGame {
     }
 
     pub(super) fn wants_pointer(&self) -> bool {
-        let scene = self.session.world.authority.state.scene;
+        let scene = self.session.world.authority.state.stage.scene;
         if self.presentation.screen.interface.borrow().modal() {
             return false;
         }
         self.presentation.screen.wants_capture(
             &self.definition.frames[scene],
-            self.session.world.authority.state.input.capture_bindings(),
+            self.session
+                .world
+                .authority
+                .state
+                .players
+                .input
+                .capture_bindings(),
         )
     }
 
@@ -601,8 +614,8 @@ impl TestGame {
         }
         for command in &state.commands {
             if self.definition.program.paused_command_reader(
-                state.scene,
-                state.phase,
+                state.stage.scene,
+                state.stage.phase,
                 command.kind(),
             ) {
                 continue;
@@ -811,11 +824,11 @@ impl TestGame {
         let queues = self.queues_before_frame();
         self.prepare_picture_input(dt);
         let state = &self.session.world.authority.state;
-        let entry = state.scene_entry;
+        let entry = state.stage.scene_entry;
         let entering = self.presentation.shown_scene != Some(entry);
         #[cfg(not(thrum_flat))]
         let turn = if entering {
-            self.camera_turn(self.definition.views[state.scene].camera3d.as_ref())
+            self.camera_turn(self.definition.views[state.stage.scene].camera3d.as_ref())
         } else {
             self.camera_turn(self.presentation.screen.value().as_ref())
         };
@@ -836,11 +849,11 @@ impl TestGame {
         let effective_viewport = viewport.or(screen.test_window);
         screen.interface.get_mut().draft_viewport = effective_viewport;
         if entering {
-            self.definition.views[state.scene].start(screen, effective_viewport);
+            self.definition.views[state.stage.scene].start(screen, effective_viewport);
             #[cfg(feature = "dev")]
             self.presentation.tuned.again(
                 &self.definition.program,
-                state.scene,
+                state.stage.scene,
                 screen,
                 &mut self.presentation.look,
             );
@@ -873,7 +886,7 @@ impl TestGame {
         let behind = sample_alpha.map_or(0.0, |_| frame.behind.into());
         screen.shader_clocks = [frame.seconds(), frame.in_scene()];
         let empty = EventRing::default();
-        let frame_scene = state.scene;
+        let frame_scene = state.stage.scene;
         #[cfg(feature = "multiplayer")]
         let frame_scene = if matches!(screen.session.state, crate::SessionState::Closed { .. }) {
             self.definition
@@ -889,9 +902,9 @@ impl TestGame {
         // until a picture shows it.
         let level_bounds = Some(
             crate::Level2d::view(
-                &state.level_built.0,
+                &state.environment.level_built.0,
                 &[],
-                state.level.count(),
+                state.environment.level.count(),
                 None,
                 crate::Num::ratio(1, u64::from(rate)),
             )
@@ -902,7 +915,7 @@ impl TestGame {
         #[cfg(not(thrum_flat))]
         let went = screen.world_went(frame, page.timeline());
         #[cfg(not(thrum_flat))]
-        let view = &self.definition.views[state.scene];
+        let view = &self.definition.views[state.stage.scene];
         #[cfg(not(thrum_flat))]
         let picture3d = view.camera3d.map(|_| super::camera3d::Picture {
             state,
@@ -2344,11 +2357,9 @@ impl TestScreen<'_> {
     /// fn camera(screen: &thrum::TestScreen) -> thrum::Camera2d { screen.camera2d() }
     /// ```
     pub fn camera2d(&self) -> crate::Camera2d {
-        self.0
-            .presentation
-            .screen
-            .value()
-            .unwrap_or(self.0.definition.views[self.0.session.world.authority.state.scene].camera)
+        self.0.presentation.screen.value().unwrap_or(
+            self.0.definition.views[self.0.session.world.authority.state.stage.scene].camera,
+        )
     }
 }
 
@@ -2361,7 +2372,7 @@ impl TestGame {
     )]
     fn gather_lights(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         let state = &self.session.world.authority.state;
-        let view = &self.definition.views[state.scene];
+        let view = &self.definition.views[state.stage.scene];
         let screen = &mut self.presentation.screen;
         let ambient = screen
             .value::<crate::Lighting2d>()
@@ -2372,14 +2383,14 @@ impl TestGame {
         let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
         let showing = standing.showing(alpha, Some(&looks));
         let pose = |handle, entity| {
-            let stood = (!state.tree.is_disabled(entity))
+            let stood = (!state.hierarchy.tree.is_disabled(entity))
                 .then(|| showing.place::<crate::Transform2d>(handle, entity))??;
             (!stood.hidden).then_some(stood.pose)
         };
         let mut diagnostics = Vec::new();
         lights.gather(
             &crate::frame::light::LightScene {
-                scene: state.scene,
+                scene: state.stage.scene,
                 label: view.label,
                 declared: view.lighting,
                 ambient,
@@ -2429,6 +2440,7 @@ impl TestGame {
                 .world
                 .authority
                 .state
+                .environment
                 .level3d
                 .view(None, crate::Num::ZERO);
             settle(
@@ -2472,7 +2484,7 @@ impl TestGame {
     #[cfg(not(thrum_flat))]
     fn gather_lamps(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         let state = &self.session.world.authority.state;
-        if self.definition.views[state.scene].camera3d.is_none() {
+        if self.definition.views[state.stage.scene].camera3d.is_none() {
             return;
         }
         let screen = &mut self.presentation.screen;
@@ -2481,7 +2493,7 @@ impl TestGame {
         let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
         let showing = standing.showing(alpha, Some(&looks));
         let place = |handle, entity| {
-            (!state.tree.is_disabled(entity))
+            (!state.hierarchy.tree.is_disabled(entity))
                 .then(|| showing.shown::<crate::Transform3d>(handle, entity))?
         };
         let carrier = |entity| {
@@ -2503,12 +2515,12 @@ impl TestGame {
         let drawn = looks.drawn3d.as_ref();
         let diagnostic = lamps.gather(
             &crate::frame::light3d::LightScene3d {
-                label: self.definition.views[state.scene].label,
+                label: self.definition.views[state.stage.scene].label,
                 page,
                 eye: screen.view3d.map_or([0.0; 3], |view| view.eye),
                 limit: self.presentation.look.lamps as usize,
                 models: &looks.models,
-                level: &state.level3d.recipe,
+                level: &state.environment.level3d.recipe,
                 place: &place,
                 carrier: &carrier,
                 attached: &|carriers| standing.carried_by(carriers.iter().copied()),
@@ -2538,7 +2550,7 @@ impl TestGame {
         let showing = standing.showing(alpha, Some(&looks));
         page.visit2::<Stored<Sprite>, Stored<Shape2d>>(|handle, stable, sprite, shape| {
             let entity = crate::Entity(stable.0);
-            if sprite.is_none() && shape.is_none() || state.tree.is_disabled(entity) {
+            if sprite.is_none() && shape.is_none() || state.hierarchy.tree.is_disabled(entity) {
                 return;
             }
             let stood = showing.shown::<Transform2d>(handle, entity);
@@ -2605,7 +2617,7 @@ fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::D
 /// Give the speaker what this picture's world and frame functions sound like.
 pub(super) fn finish_sound(
     screen: &mut crate::frame::ScreenState,
-    state: &crate::runtime::State,
+    state: &crate::runtime::AuthorityState,
     runtime: &thrum_core::sim::GameRuntime<crate::runtime::Authority>,
     page: &thrum_core::sim::PublicationPage,
     events: Option<&EventRing>,
@@ -2645,7 +2657,10 @@ pub(super) fn finish_sound(
             #[cfg(not(thrum_flat))]
             doors: &doors,
             ear: Ear::deep(view),
-            level: Some((state.level3d.view(None, crate::Num::ZERO), &acoustics)),
+            level: Some((
+                state.environment.level3d.view(None, crate::Num::ZERO),
+                &acoustics,
+            )),
         },
         _ => Place {
             #[cfg(not(thrum_flat))]

@@ -168,7 +168,14 @@ fn late_join_uses_host_clocks_and_corrects_held_input_resource_and_same_phase() 
     table.step_for(seconds(0.25))?;
     table.host().start()?;
     table.step_for(seconds(0.25))?;
-    let entered = table.host().session.world.authority.state.scene_entered;
+    let entered = table
+        .host()
+        .session
+        .world
+        .authority
+        .state
+        .stage
+        .scene_entered;
     assert!(entered > 0);
     let peer = table.join(Link::delayed(seconds(0.06)))?;
     table.step_for(seconds(0.8))?;
@@ -255,9 +262,10 @@ fn late_join_uses_host_clocks_and_corrects_held_input_resource_and_same_phase() 
                                     .get::<Feel>()
                                     .is_some_and(|feel| feel.extra_dust)
                         } else {
-                            correction.before.state.phase == correction.after.state.phase
-                                && correction.before.state.phase_clock.elapsed
-                                    > correction.after.state.phase_clock.elapsed
+                            correction.before.state.stage.phase
+                                == correction.after.state.stage.phase
+                                && correction.before.state.stage.phase_clock.elapsed
+                                    > correction.after.state.stage.phase_clock.elapsed
                         };
                         if same && changed {
                             corrected = true;

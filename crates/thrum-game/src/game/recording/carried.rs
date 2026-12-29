@@ -220,8 +220,8 @@ impl TestGame {
         let carry = Carry::between(&layout, &layout)
             .ok_or_else(|| Error::invalid("recording", "its actions do not fit an input frame"))?;
         let root = Some(Part::of(
-            &self.session.world.authority.state.input,
-            &self.session.world.authority.state.roster,
+            &self.session.world.authority.state.players.input,
+            &self.session.world.authority.state.players.roster,
         ));
         let tick = self.session.world.runtime.tick();
         self.session.record.carried = Some(Carried {
@@ -334,7 +334,7 @@ impl TestGame {
             }
             carried.before = (at, before);
         }
-        let maps = &self.session.world.authority.state.input;
+        let maps = &self.session.world.authority.state.players.input;
         let (next, before) = &mut carried.before;
         let gone = before.carry(&carried.carry, &mut entry.input.frames, maps);
         *next += 1;

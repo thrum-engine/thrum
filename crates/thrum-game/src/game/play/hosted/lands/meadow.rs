@@ -239,7 +239,14 @@ impl Trodden {
         let looks = game.presentation.screen.looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let eye = game.presentation.screen.view3d.map(|view| view.eye);
-        let land = game.session.world.authority.state.level3d.land();
+        let land = game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .land();
         let ground = |at: Vec3| Some(Num(land?.land().surface(at.x.0, at.z.0)?));
         let nearest = self.nearest(eye, ground);
         let mut before = std::mem::take(&mut self.trails);

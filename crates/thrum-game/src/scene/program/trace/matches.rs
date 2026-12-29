@@ -34,7 +34,7 @@ impl Inputs {
                     if entities.is_empty() {
                         collect_entities(world, &mut entities);
                     }
-                    let tree = &c.state.tree;
+                    let tree = &c.state.hierarchy.tree;
                     let matches =
                         projection.matches_in(world, &entities, |entity| tree.is_disabled(entity));
                     inputs.queries.push((short_type(name), matches));
@@ -69,7 +69,7 @@ impl Inputs {
             }
         }
         if inputs.character.is_some() {
-            let roster = c.state.roster.iter();
+            let roster = c.state.players.roster.iter();
             inputs.characters = roster
                 .filter_map(|entry| Some((entry.player.seat(), entry.character?)))
                 .collect();

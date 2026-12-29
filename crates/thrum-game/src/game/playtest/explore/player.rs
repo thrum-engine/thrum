@@ -435,8 +435,8 @@ impl Player {
         // the game is somewhere else, and drawing it takes longer than a tick.
         let place = |game: &TestGame| {
             (
-                game.session.world.authority.state.scene,
-                game.session.world.authority.state.phase,
+                game.session.world.authority.state.stage.scene,
+                game.session.world.authority.state.stage.phase,
             )
         };
         let mut here = place(game);
@@ -755,7 +755,7 @@ impl Player {
     /// Whether what the screen shows depends on where the pointer is.
     pub(super) fn reads_pointer(&mut self, world: &World) -> Result<bool> {
         let game = self.at(world)?;
-        let scene = game.session.world.authority.state.scene;
+        let scene = game.session.world.authority.state.stage.scene;
         let needs = game.definition.frames[scene]
             .iter()
             .flat_map(|frame| &frame.needs);
@@ -1040,7 +1040,7 @@ impl Bounds {
             own.low = [bounds.min.x.float(), bounds.min.y.float(), 0.0];
             own.high = [bounds.max.x.float(), bounds.max.y.float(), 0.0];
             own.known = true;
-        } else if state.space3d && state.level3d.recipe.piece_count() > 0 {
+        } else if state.environment.space3d && state.environment.level3d.recipe.piece_count() > 0 {
             let bounds = game.level3d().bounds();
             own.low = [bounds.min.x, bounds.min.y, bounds.min.z].map(crate::Num::float);
             own.high = [bounds.max.x, bounds.max.y, bounds.max.z].map(crate::Num::float);

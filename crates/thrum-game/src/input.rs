@@ -898,13 +898,15 @@ unsafe impl<A: Actions> Param for Inputs<'_, A> {
                 .filter(|_| !context.candidate.state.paused())
                 .map(|_| std::sync::atomic::AtomicU16::new(0));
         }
-        state.roster.clone_from(&context.candidate.state.roster);
+        state
+            .roster
+            .clone_from(&context.candidate.state.players.roster);
         // Nobody reads a seat past the last that is taken.
         let seated = state.roster.seated();
         for (seat, value) in state.values[..seated].iter_mut().enumerate() {
             if context.candidate.state.paused() {
                 value.clone_from(&state.idle);
-            } else if let Some(input) = context.candidate.state.input.read::<A>(seat) {
+            } else if let Some(input) = context.candidate.state.players.input.read::<A>(seat) {
                 value.clone_from(input);
                 if input.changed_by_a_press() {
                     context.candidate.hear_a_hand();
@@ -1017,8 +1019,10 @@ unsafe impl<A: Actions> Param for BotInputs<'_, A> {
     }
 
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state.roster.clone_from(&context.candidate.state.roster);
-        state.away = context.candidate.state.away;
+        state
+            .roster
+            .clone_from(&context.candidate.state.players.roster);
+        state.away = context.candidate.state.players.away;
         state.values.fill(None);
         Ok(())
     }
@@ -1029,7 +1033,7 @@ unsafe impl<A: Actions> Param for BotInputs<'_, A> {
 
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
         for (player, input) in state.values.iter_mut().filter_map(Option::take) {
-            context.candidate.state.input.bot(player, &input);
+            context.candidate.state.players.input.bot(player, &input);
         }
         Ok(())
     }

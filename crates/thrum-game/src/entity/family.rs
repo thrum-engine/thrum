@@ -586,7 +586,7 @@ impl FamilyRows {
         candidate: &crate::runtime::Candidate,
         entities: &LiveDirectory,
     ) {
-        self.tree.clone_from(&candidate.state.tree);
+        self.tree.clone_from(&candidate.state.hierarchy.tree);
         self.requests.clone_from(&candidate.requests);
         self.live = Some(Arc::clone(entities));
     }

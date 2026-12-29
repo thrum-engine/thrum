@@ -46,6 +46,7 @@ pub(super) fn prepare(game: &TestGame) -> (Woods, ScenePlace) {
         .world
         .authority
         .state
+        .environment
         .level3d
         .woods()
         .next()
@@ -75,7 +76,15 @@ impl Woods {
         alpha: f32,
     ) {
         let shown = &mut *self.shown.borrow_mut();
-        let woods = || game.session.world.authority.state.level3d.woods();
+        let woods = || {
+            game.session
+                .world
+                .authority
+                .state
+                .environment
+                .level3d
+                .woods()
+        };
         let list = assets.props.as_deref().map(props::Props::list);
         let same_list = match (&shown.models, &list) {
             (Some(shown), Some(list)) => shown.is(list),

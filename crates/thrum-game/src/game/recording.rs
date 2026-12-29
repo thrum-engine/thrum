@@ -14,7 +14,7 @@ use crate::{
         },
     },
     player::{AdmittedInput, RosterChange, SEAT_COUNT, TickInputs},
-    runtime::{State, Value, ValueRef},
+    runtime::{AuthorityState, Value, ValueRef},
 };
 
 #[cfg(feature = "dev")]
@@ -92,7 +92,7 @@ pub(super) struct Start {
 impl Start {
     pub(super) fn new(
         seed: u64,
-        state: &State,
+        state: &AuthorityState,
         starting_values: super::save::StartingValues,
         headless_match: bool,
     ) -> Option<Self> {
@@ -1244,7 +1244,7 @@ pub(super) struct Playback {
 impl Playback {
     fn translate(&mut self, game: &TestGame, tick: u64, input: &mut Input) -> Result {
         if let Some((carry, before)) = &mut self.carry {
-            let maps = &game.session.world.authority.state.input;
+            let maps = &game.session.world.authority.state.players.input;
             let gone = before.carry(carry, &mut input.frames, maps);
             if let Some(gone) = gone.first() {
                 return Err(Error::invalid(
@@ -1275,7 +1275,7 @@ impl TestGame {
         } else {
             self.session
                 .sampler
-                .resume(&self.session.world.authority.state.input);
+                .resume(&self.session.world.authority.state.players.input);
             self.session.record.replay_finished = true;
             self.session.mode = super::SessionMode::Solo;
         }

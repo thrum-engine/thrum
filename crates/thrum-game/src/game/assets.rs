@@ -551,14 +551,30 @@ impl Assets {
             result?;
         }
         #[cfg(not(thrum_flat))]
-        for (_, drawn) in game.session.world.authority.state.level3d.drawn() {
+        for (_, drawn) in game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .drawn()
+        {
             #[cfg(not(thrum_flat))]
             if let crate::level3d::Drawn::Model(model, _) = drawn {
                 self.model(model, "the level")?;
             }
         }
         #[cfg(not(thrum_flat))]
-        for (_, wood) in game.session.world.authority.state.level3d.woods() {
+        for (_, wood) in game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .woods()
+        {
             self.model(wood.model(), "the level")?;
         }
         let cooked = !self.sheets.is_empty() || !self.models.is_empty();

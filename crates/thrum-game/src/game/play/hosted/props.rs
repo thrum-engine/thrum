@@ -379,7 +379,7 @@ impl Props {
             state.way_through(alpha),
             game.definition.program.rate(),
         );
-        for piece in pieces(&state.level3d, time) {
+        for piece in pieces(&state.environment.level3d, time) {
             self.add((&mut list, &mut joints), (models, shades), &piece);
         }
         // One by one: collected at once, a set first lists and sorts every copy.
@@ -387,7 +387,7 @@ impl Props {
         for copy in &list {
             shown.insert(copy.model);
         }
-        for (_, wood) in state.level3d.woods() {
+        for (_, wood) in state.environment.level3d.woods() {
             if let Solid::Asset(asset) = wood.model().solid {
                 shown.extend(models.iter().position(|model| model.id == asset.name.id()));
             }
@@ -503,7 +503,7 @@ mod tests {
                 scene.on_enter(build);
             })
             .test()?;
-        let level = &game.session.world.authority.state.level3d;
+        let level = &game.session.world.authority.state.environment.level3d;
         let shown: Vec<_> = pieces(level, (30, 1.0, 60)).collect();
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].pose.position, [1.0, 2.0, 3.0]);

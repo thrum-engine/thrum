@@ -394,6 +394,7 @@ impl TestGame {
                         .world
                         .authority
                         .state
+                        .players
                         .roster
                         .iter()
                         .find(|entry| entry.status == crate::PlayerStatus::Here)

@@ -842,86 +842,235 @@ impl PauseState {
     }
 }
 
+/// One entry of the current scene and the clock of its active phase.
 #[derive(Default, PartialEq)]
-pub(crate) struct State {
-    pub(crate) restoring: Option<Arc<crate::game::save::Assembly>>,
-    pub(crate) entry_counts: Option<EntryCounts>,
-    pub(crate) resources: Resources,
-    pub(crate) scene_value: Option<SceneValue>,
+pub(crate) struct ScenePhaseState {
     pub(crate) scene: usize,
-    pub(crate) space_cell: Option<crate::CellSize>,
-    pub(crate) level: Arc<crate::level::Recipe>,
-    pub(crate) level_built: crate::level::Derived,
-    /// The scene's rules read colliders in space or edit a 3D level.
-    pub(crate) space3d: bool,
-    #[cfg(not(thrum_flat))]
-    pub(crate) level3d: crate::level3d::Held,
+    pub(crate) scene_value: Option<SceneValue>,
     pub(crate) scene_entered: u64,
-    // The scene entry count scopes offer identities and presentation state.
-    // Several entries can happen at the same game tick.
     pub(crate) scene_entry: u64,
     pub(crate) phase: Option<usize>,
     pub(crate) phase_clock: PhaseTicks,
-    /// What the air has done since the game's first weather. It outlives scenes.
-    pub(crate) air: Option<crate::weather::Air>,
-    pub(crate) presentation: bool,
-    pub(crate) cuts: crate::entity::family::PoseCuts,
-    pub(crate) pause: Option<PauseState>,
-    pub(crate) commands: Vec<crate::input::command::Message>,
-    pub(crate) offers: crate::input::offer::Book,
-    pub(crate) held: Option<Transition>,
-    pub(crate) next_entity: u128,
-    pub(crate) tree: Arc<crate::entity::family::Tree>,
-    /// The tree before the last commit, when that commit changed it. A page's previous transforms
-    /// are relative to its parents.
-    pub(crate) tree_before: Option<Arc<crate::entity::family::Tree>>,
-    pub(crate) seed: u64,
-    pub(crate) random_runs: Vec<(&'static str, u64)>,
+}
+
+/// Seat generations, sampled inputs and arrivals in admission order.
+#[derive(Default, PartialEq)]
+pub(crate) struct RosterState {
     pub(crate) roster: crate::player::Roster,
     pub(crate) input: crate::input::frame::Maps,
     pub(crate) away: crate::Away,
     pub(crate) entry_characters: Vec<crate::CharacterSpawned>,
 }
 
-impl Clone for State {
+/// The current parents and the interpolation boundary of the last commit.
+#[derive(Default, PartialEq)]
+pub(crate) struct TransformHierarchy {
+    pub(crate) tree: Arc<crate::entity::family::Tree>,
+    /// Parents on the page preceding the current interpolation boundary.
+    pub(crate) tree_before: Option<Arc<crate::entity::family::Tree>>,
+    pub(crate) cuts: crate::entity::family::PoseCuts,
+}
+
+/// The recipes that specify the level, their bound products and the air.
+#[derive(Default, PartialEq)]
+pub(crate) struct EnvironmentState {
+    pub(crate) space_cell: Option<crate::CellSize>,
+    pub(crate) level: Arc<crate::level::Recipe>,
+    pub(crate) level_built: crate::level::Derived,
+    pub(crate) space3d: bool,
+    #[cfg(not(thrum_flat))]
+    pub(crate) level3d: crate::level3d::Held,
+    pub(crate) air: Option<crate::weather::Air>,
+}
+impl Clone for EnvironmentState {
     fn clone(&self) -> Self {
         let mut state = Self::default();
         state.clone_from(self);
         state
     }
-
     fn clone_from(&mut self, source: &Self) {
-        self.restoring.clone_from(&source.restoring);
-        self.resources.clone_from(&source.resources);
-        self.scene_value.clone_from(&source.scene_value);
-        self.scene = source.scene;
-        self.space_cell = source.space_cell;
-        self.level.clone_from(&source.level);
-        self.level_built.clone_from(&source.level_built);
-        self.space3d = source.space3d;
+        let Self {
+            space_cell,
+            level,
+            level_built,
+            space3d,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air,
+        } = source;
+        self.space_cell = *space_cell;
+        self.level.clone_from(level);
+        self.level_built.clone_from(level_built);
+        self.space3d = *space3d;
         #[cfg(not(thrum_flat))]
-        self.level3d.clone_from(&source.level3d);
-        self.scene_entered = source.scene_entered;
-        self.scene_entry = source.scene_entry;
-        self.entry_counts = source.entry_counts;
-        self.phase = source.phase;
-        self.phase_clock = source.phase_clock;
-        self.air = source.air;
-        self.presentation = source.presentation;
-        self.cuts.clone_from(&source.cuts);
-        self.pause.clone_from(&source.pause);
-        self.commands.clone_from(&source.commands);
-        self.offers.clone_from(&source.offers);
-        self.held.clone_from(&source.held);
-        self.next_entity = source.next_entity;
-        self.tree.clone_from(&source.tree);
-        self.tree_before.clone_from(&source.tree_before);
-        self.seed = source.seed;
-        self.random_runs.clone_from(&source.random_runs);
-        self.roster.clone_from(&source.roster);
-        self.input.clone_from(&source.input);
-        self.away = source.away;
-        self.entry_characters.clone_from(&source.entry_characters);
+        self.level3d.clone_from(level3d);
+        self.air = *air;
+    }
+}
+
+impl EnvironmentState {
+    fn encode_digest(&self, digest: &mut Digest<'_>) {
+        let Self {
+            space_cell,
+            level,
+            level_built: _,
+            space3d: _,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air: _,
+        } = self;
+        if let Some(cell) = space_cell {
+            cell.write(&mut DataWriter::new(digest));
+        }
+        if level.used() {
+            level.encode(&mut DataWriter::new(digest));
+        }
+        #[cfg(not(thrum_flat))]
+        if level3d.recipe.used() {
+            level3d.recipe.encode(&mut DataWriter::new(digest));
+        }
+    }
+
+    fn encode_air(&self, digest: &mut Digest<'_>) {
+        // A game that never had weather digests as it did before there was any.
+        if let Some(air) = &self.air {
+            digest.bytes(b"thrum air");
+            air.write(&mut DataWriter::new(digest));
+        }
+    }
+
+    // The image header puts weather before the scene, while the
+    // historical digest puts it after the scene clock.
+    fn write_air(&self, sink: &mut Digest<'_>) {
+        (1 + u16::from(self.air.is_some())).encode(sink);
+        if let Some(air) = &self.air {
+            air.write(&mut DataWriter::new(sink));
+        }
+    }
+    fn write_image(&self, sink: &mut Digest<'_>) {
+        let Self {
+            space_cell: _,
+            level,
+            level_built: _,
+            space3d,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air: _,
+        } = self;
+        level.encode(&mut DataWriter::new(sink));
+        #[cfg(not(thrum_flat))]
+        if *space3d {
+            level3d.recipe.write_image(&mut DataWriter::new(sink));
+        }
+        #[cfg(thrum_flat)]
+        let _ = space3d;
+    }
+    fn read_image(
+        reader: &mut thrum_core::profile::StateReader<'_>,
+        program: &crate::scene::Program,
+        scene: usize,
+        space_cell: Option<crate::CellSize>,
+        air: Option<crate::weather::Air>,
+    ) -> std::result::Result<Self, thrum_core::profile::StateDecodeError> {
+        #[cfg(not(thrum_flat))]
+        let (space3d, floor) = program.space3d(scene);
+        #[cfg(thrum_flat)]
+        let space3d = program.has_space3d(scene);
+        let (tiles, limit) = program.level(scene);
+        let level = Arc::new(crate::level::Recipe::read_image(
+            reader,
+            limit,
+            &program.content,
+        )?);
+        let level_built = level.rebuild(tiles, &program.content)?;
+        #[cfg(not(thrum_flat))]
+        let level3d = if space3d {
+            crate::level3d::Recipe::read_image(reader, limit)?
+        } else {
+            crate::level3d::Recipe::default()
+        };
+        #[cfg(not(thrum_flat))]
+        let level3d = level3d.hold(floor)?;
+        Ok(Self {
+            space_cell,
+            level,
+            level_built,
+            space3d,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air,
+        })
+    }
+}
+
+/// The root seed and the ordered counters of rule streams.
+#[derive(Default, PartialEq)]
+pub(crate) struct RandomStreams {
+    pub(crate) seed: u64,
+    pub(crate) random_runs: Vec<(&'static str, u64)>,
+}
+
+/// All non-column simulation state copied to history at a committed tick.
+#[derive(Default, PartialEq)]
+pub(crate) struct AuthorityState {
+    pub(crate) restoring: Option<Arc<crate::game::save::Assembly>>,
+    pub(crate) entry_counts: Option<EntryCounts>,
+    pub(crate) resources: Resources,
+    pub(crate) presentation: bool,
+    pub(crate) pause: Option<PauseState>,
+    pub(crate) commands: Vec<crate::input::command::Message>,
+    pub(crate) offers: crate::input::offer::Book,
+    pub(crate) held: Option<Transition>,
+    pub(crate) next_entity: u128,
+    pub(crate) stage: ScenePhaseState,
+    pub(crate) players: RosterState,
+    pub(crate) hierarchy: TransformHierarchy,
+    pub(crate) environment: EnvironmentState,
+    pub(crate) random: RandomStreams,
+}
+
+impl AuthorityState {
+    pub(crate) fn seeded(seed: u64, resources: Resources) -> Self {
+        Self {
+            restoring: None,
+            entry_counts: None,
+            resources,
+            presentation: false,
+            pause: None,
+            commands: Vec::new(),
+            offers: crate::input::offer::Book::default(),
+            held: None,
+            next_entity: 0,
+            stage: ScenePhaseState::default(),
+            players: RosterState::default(),
+            hierarchy: TransformHierarchy::default(),
+            environment: EnvironmentState::default(),
+            random: RandomStreams {
+                seed,
+                random_runs: Vec::new(),
+            },
+        }
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn for_controller(&self, player: crate::Player, entity: Entity) -> Self {
+        let mut state = Self::seeded(self.random.seed, Resources::default());
+        state.stage.clone_from(&self.stage);
+        state.pause.clone_from(&self.pause);
+        state.environment.level.clone_from(&self.environment.level);
+        state
+            .environment
+            .level_built
+            .clone_from(&self.environment.level_built);
+        #[cfg(not(thrum_flat))]
+        state
+            .environment
+            .level3d
+            .clone_from(&self.environment.level3d);
+        state.players.input = self.players.input.controller(player);
+        state.presentation = true;
+        state.hierarchy.cuts = self.hierarchy.cuts.only(entity);
+        state
     }
 }
 
@@ -949,10 +1098,13 @@ impl Candidate {
     }
 }
 
-impl State {
+impl AuthorityState {
     /// What was attached to what before the last commit.
     pub(crate) fn tree_before(&self) -> &Arc<crate::entity::family::Tree> {
-        self.tree_before.as_ref().unwrap_or(&self.tree)
+        self.hierarchy
+            .tree_before
+            .as_ref()
+            .unwrap_or(&self.hierarchy.tree)
     }
 
     /// Whether the switch or a modal holds the game. The game's clock, its devices, its menus and
@@ -1027,13 +1179,13 @@ impl State {
         Tick {
             number: crate::TickNumber(self.tick_number(committed)),
             rate,
-            scene_entered: crate::TickNumber(self.scene_entered),
-            phase_time: self.phase_clock.time(rate),
+            scene_entered: crate::TickNumber(self.stage.scene_entered),
+            phase_time: self.stage.phase_clock.time(rate),
         }
     }
 
     pub(crate) fn shared_resource<T: Data>(&self) -> Option<Arc<T>> {
-        if let Some(scene) = &self.scene_value
+        if let Some(scene) = &self.stage.scene_value
             && scene.0.id() == TypeId::of::<T>()
         {
             let any: Arc<dyn Any + Send + Sync> = Arc::<dyn Value>::clone(&scene.0);
@@ -1043,7 +1195,8 @@ impl State {
     }
 
     pub(crate) fn resource<T: Data>(&self) -> Option<&T> {
-        self.scene_value
+        self.stage
+            .scene_value
             .as_ref()
             .and_then(|scene| scene.0.any().downcast_ref())
             .or_else(|| self.resources.get::<T>())
@@ -1051,7 +1204,11 @@ impl State {
 
     #[cfg(feature = "dev")]
     pub(crate) fn dev_resources(&self) -> impl Iterator<Item = (&dyn Value, bool)> {
-        let scene = self.scene_value.as_ref().map(|scene| scene.0.as_ref());
+        let scene = self
+            .stage
+            .scene_value
+            .as_ref()
+            .map(|scene| scene.0.as_ref());
         scene
             .into_iter()
             .map(|value| (value, true))
@@ -1083,131 +1240,18 @@ impl State {
 
     pub(crate) fn count_random_run(&mut self, name: &str) -> u64 {
         let index = self
+            .random
             .random_runs
             .binary_search_by_key(&name, |&(registered, _)| registered)
             .expect("registered Random function");
-        let count = &mut self.random_runs[index].1;
+        let count = &mut self.random.random_runs[index].1;
         let previous = *count;
         *count = count.saturating_add(1);
         previous
     }
 
     pub(crate) fn clock(&self, tick: Tick) -> PhaseClock {
-        PhaseClock::capture(self.phase_clock, tick.rate)
-    }
-}
-
-impl StateEncode for State {
-    fn encode(&self, digest: &mut Digest<'_>) {
-        if let Some(restore) = &self.restoring {
-            restore.encode(digest);
-        }
-        (self.scene as u64).encode(digest);
-        if let Some(value) = &self.scene_value {
-            value.0.encode_value(digest);
-        }
-        self.scene_entered.encode(digest);
-        // A first entry carries no additional identity information. Keep its
-        // encoding unchanged for retained traces that never leave that entry.
-        if self.scene_entry > 1 {
-            digest.bytes(b"thrum scene re-entry");
-            self.scene_entry.encode(digest);
-        }
-        self.phase
-            .map_or(u64::MAX, |phase| phase as u64)
-            .encode(digest);
-        self.phase_clock.write(&mut DataWriter::new(digest));
-        // A game that never had weather digests as it did before there was any.
-        if let Some(air) = &self.air {
-            digest.bytes(b"thrum air");
-            air.write(&mut DataWriter::new(digest));
-        }
-        if let Some(pause) = &self.pause {
-            digest.bytes(b"thrum pause");
-            pause.game_tick.encode(digest);
-            let mut writer = DataWriter::new(digest);
-            pause.by.write(&mut writer);
-            (pause.waiting_joins.len() as u64).write(&mut writer);
-            for player in &pause.waiting_joins {
-                player.write(&mut writer);
-            }
-            // A record with no modal hold digests as a record from before holds.
-            if !pause.holds.is_empty() {
-                digest.bytes(b"thrum pause holds");
-                let mut writer = DataWriter::new(digest);
-                (pause.holds.len() as u64).write(&mut writer);
-                for player in &pause.holds {
-                    player.write(&mut writer);
-                }
-            }
-            if pause.still > 0 || pause.stood {
-                digest.bytes(b"thrum hit stop");
-                pause.still.encode(digest);
-                pause.stood.encode(digest);
-            }
-        }
-        if !self.commands.is_empty() {
-            digest.bytes(b"thrum pending commands");
-            (self.commands.len() as u64).encode(digest);
-            for command in &self.commands {
-                command.encode_at(digest, self.resources.epoch());
-            }
-        }
-        self.offers.encode_at(digest, self.resources.epoch());
-        self.held.is_some().encode(digest);
-        if let Some(request) = &self.held {
-            request.encode(digest);
-        }
-        self.next_entity.encode(digest);
-        self.seed.encode(digest);
-        (self
-            .random_runs
-            .iter()
-            .filter(|(_, count)| *count != 0)
-            .count() as u64)
-            .encode(digest);
-        for &(name, count) in &self.random_runs {
-            if count != 0 {
-                (name.len() as u64).encode(digest);
-                digest.bytes(name.as_bytes());
-                count.encode(digest);
-            }
-        }
-        self.resources.encode(digest);
-        if !self.tree.empty() {
-            self.tree.encode(digest);
-        }
-        if let Some(cell) = self.space_cell {
-            cell.write(&mut DataWriter::new(digest));
-        }
-        if self.level.used() {
-            self.level.encode(&mut DataWriter::new(digest));
-        }
-        #[cfg(not(thrum_flat))]
-        if self.level3d.recipe.used() {
-            self.level3d.recipe.encode(&mut DataWriter::new(digest));
-        }
-        self.roster.write(&mut DataWriter::new(digest));
-        self.input.encode(digest, self.roster.is_wide());
-        // Preserve the retained encoding for arrivals in seat order, at most one for each of the first seats.
-        let mut seats = [None; FIRST_SEATS];
-        for &event in &self.entry_characters {
-            if let Some(seat) = seats.get_mut(event.player.seat()) {
-                *seat = Some(event);
-            }
-        }
-        seats.write(&mut DataWriter::new(digest));
-        if !self
-            .entry_characters
-            .iter()
-            .copied()
-            .eq(seats.into_iter().flatten())
-        {
-            (self.entry_characters.len() as u64).encode(digest);
-            for event in &self.entry_characters {
-                event.write(&mut DataWriter::new(digest));
-            }
-        }
+        PhaseClock::capture(self.stage.phase_clock, tick.rate)
     }
 }
 
@@ -1276,7 +1320,7 @@ pub(crate) struct Candidate {
     #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<crate::scene::RuleTrace>>,
     pub(crate) execution: crate::rule::ExecutionScratch,
-    pub(crate) state: State,
+    pub(crate) state: AuthorityState,
     pub(crate) derived: DerivedCaches,
     pub(crate) content: Arc<crate::content::Catalog>,
     pub(crate) tiles: Arc<crate::Tileset>,
@@ -1373,7 +1417,9 @@ impl Candidate {
     /// Whether this tick keeps the paths transforms take: for a space that asks after them, or
     /// for a picture that must not draw across a cut.
     pub(crate) const fn tracks_paths(&self) -> bool {
-        self.state.space_cell.is_some() || self.state.space3d || self.state.presentation
+        self.state.environment.space_cell.is_some()
+            || self.state.environment.space3d
+            || self.state.presentation
     }
 
     /// Forget the built levels of ticks the game can no longer go back to.
@@ -1385,7 +1431,7 @@ impl Candidate {
 
     /// Say what made the things of a world that was read from an image.
     #[cfg(feature = "dev")]
-    pub(crate) fn give_makers(&self, state: &mut State, made: &crate::made::Carried) {
+    pub(crate) fn give_makers(&self, state: &mut AuthorityState, made: &crate::made::Carried) {
         let mut pool = self.edit_pool.lock().expect("structural edit pool");
         made.give(state, &mut pool.makers);
     }
@@ -1478,7 +1524,7 @@ pub(crate) enum Operation {
 pub(crate) struct Authority {
     #[cfg(feature = "dev")]
     pub(crate) profile: Option<crate::dev::Profile>,
-    pub(crate) state: State,
+    pub(crate) state: AuthorityState,
     pub(crate) operation: Operation,
     pub(crate) program: Arc<crate::scene::Program>,
     pub(crate) bound: crate::scene::WorldBindings,
@@ -1498,16 +1544,16 @@ pub(crate) fn history_error(error: HistoryError<Error>) -> Error {
 }
 
 impl HistoryGame for Authority {
-    type HistoryState = State;
+    type HistoryState = AuthorityState;
     type HistoryRecord = TickInputs;
     type TickRequest = TickInputs;
     fn history_revision(&self) -> u64 {
         0
     }
-    fn history_state(&self) -> &State {
+    fn history_state(&self) -> &AuthorityState {
         &self.state
     }
-    fn restore_history_state(&mut self, state: &State) {
+    fn restore_history_state(&mut self, state: &AuthorityState) {
         self.state.clone_from(state);
     }
     fn new_history_record(&self) -> TickInputs {
@@ -1549,7 +1595,7 @@ impl TickGame for Authority {
             newborns.clear();
         }
         candidate.end_motion();
-        let (tiles, level_limit) = self.program.level(candidate.state.scene);
+        let (tiles, level_limit) = self.program.level(candidate.state.stage.scene);
         candidate.tiles.clone_from(tiles);
         candidate.level_limit = level_limit;
         candidate.content.clone_from(&self.program.content);
@@ -1559,7 +1605,7 @@ impl TickGame for Authority {
         candidate.asked = None;
         candidate
             .deal_names
-            .clone_from(self.program.deals(candidate.state.scene));
+            .clone_from(self.program.deals(candidate.state.stage.scene));
         candidate.prefabs.clone_from(&self.program.prefabs);
         candidate.staged_spawns = false;
         if !candidate.prefabs.is_empty() {
@@ -1621,7 +1667,7 @@ impl TickGame for Authority {
         candidate.shapes.settle(
             barrier,
             self.rule_bindings(barrier.system_id()),
-            &candidate.state.tree,
+            &candidate.state.hierarchy.tree,
         )
     }
 
@@ -1638,11 +1684,12 @@ impl TickGame for Authority {
         }
         for &entity in &candidate.retired_entities {
             for seat in 0..SEAT_COUNT {
-                if let Some(occupant) = candidate.state.roster.occupant(seat)
+                if let Some(occupant) = candidate.state.players.roster.occupant(seat)
                     && occupant.character == Some(entity)
                 {
                     candidate
                         .state
+                        .players
                         .roster
                         .get_mut(occupant.player)
                         .expect("current player")
@@ -1673,7 +1720,9 @@ impl TickGame for Authority {
         candidate.entities_at = candidate
             .entities_valid
             .then(|| (world.instance(), world.lives()));
-        if candidate.state.space_cell.is_some() && !candidate.spawned_entities.is_empty() {
+        if candidate.state.environment.space_cell.is_some()
+            && !candidate.spawned_entities.is_empty()
+        {
             let mut space = candidate.derived.space.lock().expect("space births");
             for &entity in &candidate.spawned_entities {
                 let handle = world
@@ -1684,12 +1733,12 @@ impl TickGame for Authority {
                     self.bindings(),
                     entity,
                     handle,
-                    &candidate.state.tree,
+                    &candidate.state.hierarchy.tree,
                 );
             }
         }
         #[cfg(not(thrum_flat))]
-        if candidate.state.space3d && !candidate.spawned_entities.is_empty() {
+        if candidate.state.environment.space3d && !candidate.spawned_entities.is_empty() {
             let mut space = candidate.derived.space3d.lock().expect("space births");
             for &entity in &candidate.spawned_entities {
                 let handle = world
@@ -1700,7 +1749,7 @@ impl TickGame for Authority {
                     self.bindings(),
                     entity,
                     handle,
-                    &candidate.state.tree,
+                    &candidate.state.hierarchy.tree,
                 );
             }
         }
@@ -1718,7 +1767,7 @@ impl TickGame for Authority {
             world,
             &candidate.state,
             &candidate.changed_entities,
-            &candidate.state.tree,
+            &candidate.state.hierarchy.tree,
             tick,
         );
         candidate.changed_entities.clear();
@@ -1738,16 +1787,17 @@ impl TickGame for Authority {
     }
 
     fn apply(&mut self, _: &WorldRead<'_>, _: u64, candidate: &Candidate) {
-        let before = Arc::clone(&self.state.tree);
+        let before = Arc::clone(&self.state.hierarchy.tree);
         self.state.clone_from(&candidate.state);
-        self.state.tree_before = (!Arc::ptr_eq(&before, &self.state.tree)).then_some(before);
+        self.state.hierarchy.tree_before =
+            (!Arc::ptr_eq(&before, &self.state.hierarchy.tree)).then_some(before);
         let mut space = candidate.derived.space.lock().expect("motion scratch");
         #[cfg(not(thrum_flat))]
         let mut space3d = candidate.derived.space3d.lock().expect("motion scratch");
         if self.state.presentation {
-            self.state.cuts.gather(
-                &self.state.tree,
-                self.state.tree_before.as_deref(),
+            self.state.hierarchy.cuts.gather(
+                &self.state.hierarchy.tree,
+                self.state.hierarchy.tree_before.as_deref(),
                 |cuts| {
                     space.cuts(cuts);
                     #[cfg(not(thrum_flat))]
@@ -1967,7 +2017,7 @@ impl TripOutputs {
     pub(crate) fn commit(
         &mut self,
         runtime: &GameRuntime<Authority>,
-        state: &State,
+        state: &AuthorityState,
         candidate: &mut Candidate,
         publish: bool,
         policy: CommitPolicy,
@@ -1987,7 +2037,11 @@ impl TripOutputs {
                 .world_digest(state, |_, _| {})
                 .expect("all SDK columns have canonical encoding")
         });
-        state.cuts.identities().clone_into(&mut next.pose_cuts);
+        state
+            .hierarchy
+            .cuts
+            .identities()
+            .clone_into(&mut next.pose_cuts);
         next.receive(candidate, policy.checkpoints);
         self.ready.push_back(next);
     }
@@ -2060,14 +2114,14 @@ pub(crate) struct EntryCounts {
 }
 
 impl EntryCounts {
-    pub(crate) fn at_entry(state: &State) -> Self {
+    pub(crate) fn at_entry(state: &AuthorityState) -> Self {
         Self {
             entity: state.next_entity,
-            piece: state.level.identity_count(),
-            scene: state.scene_entry,
-            stays: state.roster.identity_counts(),
+            piece: state.environment.level.identity_count(),
+            scene: state.stage.scene_entry,
+            stays: state.players.roster.identity_counts(),
             #[cfg(not(thrum_flat))]
-            piece3d: state.level3d.recipe.identity_count(),
+            piece3d: state.environment.level3d.recipe.identity_count(),
             #[cfg(thrum_flat)]
             piece3d: 0,
         }
@@ -2097,14 +2151,14 @@ impl EntryCounts {
         }
     }
 
-    pub(crate) fn restore(self, state: &mut State) {
+    pub(crate) fn restore(self, state: &mut AuthorityState) {
         state.entry_counts = Some(self);
         // Installation advances the count for the entry that is being rebuilt.
-        state.scene_entry = self.scene.saturating_sub(1);
+        state.stage.scene_entry = self.scene.saturating_sub(1);
         state.next_entity = self.entity;
-        Arc::make_mut(&mut state.level).restore_identity_count(self.piece);
+        Arc::make_mut(&mut state.environment.level).restore_identity_count(self.piece);
         #[cfg(not(thrum_flat))]
-        Arc::make_mut(&mut state.level3d.recipe).restore_identity_count(self.piece3d);
-        state.roster = crate::player::Roster::restarting(self.stays);
+        Arc::make_mut(&mut state.environment.level3d.recipe).restore_identity_count(self.piece3d);
+        state.players.roster = crate::player::Roster::restarting(self.stays);
     }
 }

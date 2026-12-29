@@ -12,14 +12,14 @@ use crate::{
         held::Hand,
         standing::Source,
     },
-    runtime::{Authority, State},
+    runtime::{Authority, AuthorityState},
 };
 use thrum_core::sim::{GameRuntime, PublicationPage};
 
 /// The world and clock one picture is drawn from.
 #[derive(Clone, Copy)]
 pub(super) struct Picture<'a> {
-    pub(super) state: &'a State,
+    pub(super) state: &'a AuthorityState,
     pub(super) runtime: &'a GameRuntime<Authority>,
     pub(super) page: &'a PublicationPage,
     /// The world's ticks in a second.
@@ -85,7 +85,7 @@ impl Picture<'_> {
         let (entity, mine) = match camera.target {
             Target::Point => return None,
             Target::Entity(entity) => (entity, false),
-            Target::Character => (self.state.roster.get(player)?.character?, true),
+            Target::Character => (self.state.players.roster.get(player)?.character?, true),
             Target::Us(_) => {
                 let people = super::camera::ours(screen, self.state);
                 if people.len() > 1 {
@@ -132,7 +132,7 @@ impl Picture<'_> {
         let followed = self.followed(camera, screen);
         let room = Room {
             ground: self.ground,
-            level: Some(self.state.level3d.view(None, crate::Num::ZERO)),
+            level: Some(self.state.environment.level3d.view(None, crate::Num::ZERO)),
         };
         camera.settle(followed, room, self.snap, dt)
     }

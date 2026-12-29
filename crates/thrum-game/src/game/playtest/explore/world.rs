@@ -5,14 +5,14 @@ use thrum_core::sim::{RuntimeCapture, RuntimeHistory};
 use crate::{
     Error, Result,
     game::TestGame,
-    runtime::{Operation, State},
+    runtime::{AuthorityState, Operation},
 };
 
 /// Everything the rules can read at one tick. It holds nothing of the game that made it, so a game
 /// of the same rules on another thread can play on from it.
 pub(super) struct World {
     capture: RuntimeCapture,
-    state: State,
+    state: AuthorityState,
 }
 
 impl World {
@@ -100,6 +100,6 @@ impl TestGame {
     pub(super) fn hold_on(&mut self) {
         self.session
             .sampler
-            .resume(&self.session.world.authority.state.input);
+            .resume(&self.session.world.authority.state.players.input);
     }
 }

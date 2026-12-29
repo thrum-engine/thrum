@@ -60,7 +60,7 @@ impl TestGame {
         #[cfg(not(thrum_flat))]
         let extent = viewport.unwrap_or(DEFAULT_VIEWPORT);
         #[cfg(not(thrum_flat))]
-        let view = &self.definition.views[state.scene];
+        let view = &self.definition.views[state.stage.scene];
         let sight = match screen.view3d {
             #[cfg(not(thrum_flat))]
             Some(seen) if view.camera3d.is_some() => Sight::Deep {
@@ -68,7 +68,7 @@ impl TestGame {
                 extent,
                 room: Room {
                     ground: view.floor(),
-                    level: Some(state.level3d.view(None, Num::ZERO)),
+                    level: Some(state.environment.level3d.view(None, Num::ZERO)),
                 },
             },
             _ => {
@@ -170,7 +170,7 @@ impl TestGame {
     fn there(&self, showing: Showing<'_>, entity: Entity) -> Option<thrum_core::Handle> {
         let state = &self.session.world.authority.state;
         let handle = showing.standing.handle(entity)?;
-        (!state.tree.is_disabled(entity)).then_some(handle)
+        (!state.hierarchy.tree.is_disabled(entity)).then_some(handle)
     }
 }
 

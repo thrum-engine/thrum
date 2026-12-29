@@ -24,8 +24,14 @@ impl TestGame {
             return;
         }
         let stepped = self.session.world.history.latest_tick() == self.session.world.runtime.tick()
-            && self.session.world.history.committed_state().scene_entry
-                == self.session.world.authority.state.scene_entry;
+            && self
+                .session
+                .world
+                .history
+                .committed_state()
+                .stage
+                .scene_entry
+                == self.session.world.authority.state.stage.scene_entry;
         let left = if stepped {
             self.session.world.history.previous_state()
         } else {
@@ -44,7 +50,7 @@ impl TestGame {
             return;
         };
         // A scene that no picture showed tells nobody anything.
-        if self.presentation.shown_scene != Some(state.scene_entry) {
+        if self.presentation.shown_scene != Some(state.stage.scene_entry) {
             return;
         }
         let through = at_the_end(tick);
@@ -55,7 +61,7 @@ impl TestGame {
         };
         #[cfg(not(feature = "multiplayer"))]
         let ahead = false;
-        let callbacks = &self.definition.frames[state.scene];
+        let callbacks = &self.definition.frames[state.stage.scene];
         let waiting: Vec<_> = callbacks
             .iter()
             .filter(|callback| {

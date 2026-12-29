@@ -11,7 +11,7 @@ use crate::{
     Error, TestGame,
     input::frame::session::{Sample, Wire},
     player::TickInputs,
-    runtime::{Candidate, State},
+    runtime::{AuthorityState, Candidate},
     save::params::ScreenSaveRole,
 };
 
@@ -97,7 +97,7 @@ impl MatchWorld {
             .map_or(1, super::Multiplayer::seat_limit);
         settings.tick_us = own.tick_us;
         settings.grace = own.grace;
-        let seed = self.game.session.world.authority.state.seed;
+        let seed = self.game.session.world.authority.state.random.seed;
         let wire = self.wire();
         Host::with_player_limit(self, wire, settings, id, seed, listen, now, player_limit)
             .map_err(|why| Error::invalid("match host", why.to_string()))
@@ -238,6 +238,7 @@ impl MatchWorld {
                     .world
                     .authority
                     .state
+                    .players
                     .roster
                     .occupant(seat)
             })
@@ -312,7 +313,7 @@ impl TestGame {
         self.presentation.passed = None;
         self.session
             .sampler
-            .resume(&self.session.world.authority.state.input);
+            .resume(&self.session.world.authority.state.players.input);
         self.sync_input_state();
     }
 }
@@ -437,7 +438,7 @@ impl MatchWorld {
         &mut self,
         tick: u64,
         image: &[u8],
-        adjust: impl FnOnce(&mut crate::game::save::Storage, &mut State),
+        adjust: impl FnOnce(&mut crate::game::save::Storage, &mut AuthorityState),
     ) -> Result {
         let epoch = WorldEpoch(
             self.epoch()

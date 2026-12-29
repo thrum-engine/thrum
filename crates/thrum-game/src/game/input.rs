@@ -234,6 +234,7 @@ impl TestGame {
                             .world
                             .authority
                             .state
+                            .players
                             .input
                             .look(player, look.map, look.field)
                     })
@@ -273,6 +274,7 @@ impl TestGame {
                 .world
                 .authority
                 .state
+                .players
                 .roster
                 .get(player)
                 .is_some()

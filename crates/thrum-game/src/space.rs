@@ -553,10 +553,15 @@ impl SpaceRows {
     }
 
     fn update(&mut self, context: &ReadContext<'_>) -> Result {
-        let cell = context.candidate.state.space_cell.unwrap_or_default();
+        let cell = context
+            .candidate
+            .state
+            .environment
+            .space_cell
+            .unwrap_or_default();
         let world = context.world.expect("space snapshot before rule loans");
         debug_assert!(context.candidate.lists_world(world));
-        let tree = &context.candidate.state.tree;
+        let tree = &context.candidate.state.hierarchy.tree;
         if self.began || !self.current.current(world, context.bindings, tree, cell) {
             let current = reuse(&mut self.current);
             if std::mem::take(&mut self.began) {
@@ -759,8 +764,8 @@ unsafe impl Param for Space2d<'_> {
         state.tick_dt = context.tick.dt();
         state
             .level
-            .clone_from(&context.candidate.state.level_built.0);
-        state.level_count = context.candidate.state.level.count();
+            .clone_from(&context.candidate.state.environment.level_built.0);
+        state.level_count = context.candidate.state.environment.level.count();
         state.requests = Some(Arc::clone(&context.candidate.requests));
         Ok(())
     }

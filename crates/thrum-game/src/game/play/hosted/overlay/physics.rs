@@ -115,7 +115,7 @@ impl Seen {
             let handle = game.session.world.runtime.handle(id)?;
             let shown = showing.shown::<Transform3d>(handle, entity)?;
             let left = showing.standing.stands::<Transform3d>(entity)?;
-            (!shown.hidden && !state.tree.is_disabled(entity)).then(|| Body {
+            (!shown.hidden && !state.hierarchy.tree.is_disabled(entity)).then(|| Body {
                 left: Stands::new(left.position.f32(), left.rotation),
                 shown: Stands::new(shown.pose.position, shown.pose.rotation),
             })

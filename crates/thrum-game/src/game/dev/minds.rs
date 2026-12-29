@@ -23,7 +23,7 @@ impl TestGame {
         let one = entity.map(|id| self.dev_entity(id)).transpose()?;
         let around = Around::new(
             self.dev_things(true),
-            &self.session.world.authority.state.tree,
+            &self.session.world.authority.state.hierarchy.tree,
         );
         let thinks = |thing: &&Thing| thing.walker.is_some() || thing.senses.is_some();
         let minds = around.things.iter().filter(thinks);
@@ -50,8 +50,9 @@ impl TestGame {
         let rate = self.definition.program.rate();
         Stage {
             around,
-            tree: &state.tree,
+            tree: &state.hierarchy.tree,
             level: state
+                .environment
                 .level3d
                 .view(None, crate::Num::ratio(1, u64::from(rate))),
             ground: self
@@ -73,7 +74,7 @@ impl TestGame {
         } else {
             HashMap::new()
         };
-        let tree = &self.session.world.authority.state.tree;
+        let tree = &self.session.world.authority.state.hierarchy.tree;
         let own = |who| self.get::<Transform3d>(who).ok();
         let mut things: Vec<Thing> = lives(&world)
             .filter_map(|(who, _)| {

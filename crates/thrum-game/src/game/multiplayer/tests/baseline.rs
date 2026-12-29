@@ -229,7 +229,15 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
 fn assert_tile_submission(game: &crate::TestGame) {
     let tiles = game.definition.program.level(0).0;
     let mut submissions = Vec::new();
-    for (_, draw) in game.session.world.authority.state.level.drawn_layers(tiles) {
+    for (_, draw) in game
+        .session
+        .world
+        .authority
+        .state
+        .environment
+        .level
+        .drawn_layers(tiles)
+    {
         draw.visit(
             tiles,
             &game.definition.program.content,

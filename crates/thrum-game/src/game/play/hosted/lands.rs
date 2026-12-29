@@ -67,7 +67,7 @@ impl Lands {
                 clear_of: None,
                 grass_percent: grass_percent_for(game.presentation.look.weather),
             };
-            lands.follow(&game.session.world.authority.state.level3d);
+            lands.follow(&game.session.world.authority.state.environment.level3d);
             lands
         })
     }
@@ -82,7 +82,7 @@ impl Lands {
         lands.executor =
             thrum_core::sim::Executor::for_world(game.session.world.runtime.crew_policy());
         lands.grass_percent = grass_percent_for(game.presentation.look.weather);
-        lands.follow(&game.session.world.authority.state.level3d);
+        lands.follow(&game.session.world.authority.state.environment.level3d);
         Some(lands)
     }
 
@@ -101,7 +101,15 @@ impl Lands {
             .iter()
             .filter_map(|view| view.ground.as_ref());
         grounds.any(|ground| ground.land().is_some())
-            || game.session.world.authority.state.level3d.land().is_some()
+            || game
+                .session
+                .world
+                .authority
+                .state
+                .environment
+                .level3d
+                .land()
+                .is_some()
     }
 
     /// What draws it, for the scene to take.

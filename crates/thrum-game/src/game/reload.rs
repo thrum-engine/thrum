@@ -14,7 +14,7 @@ use super::{Game, TestGame, restart};
 use crate::{
     Error, Result,
     data::ImageContext,
-    runtime::{Authority, Resources, State},
+    runtime::{Authority, AuthorityState, Resources},
     scene::Program,
 };
 
@@ -459,16 +459,17 @@ pub(crate) struct ReloadOutcome {
     pub(crate) setting_clamps: Vec<SettingClamp>,
 }
 
-fn solid_layouts(state: &State, program: &Program) -> BTreeMap<u128, u64> {
+fn solid_layouts(state: &AuthorityState, program: &Program) -> BTreeMap<u128, u64> {
     state
+        .environment
         .level
-        .solid_layouts(program.level(state.scene).0, &program.content)
+        .solid_layouts(program.level(state.stage.scene).0, &program.content)
 }
 
 fn check_layouts(
     context: &ImageContext,
     image: &ReloadImage,
-    state: &State,
+    state: &AuthorityState,
     program: &Program,
 ) -> std::result::Result<(), StateDecodeError> {
     if !image.solid_layouts.is_empty() {
@@ -494,7 +495,7 @@ pub(super) fn restore_reload_image(
     runtime: &mut GameRuntime<Authority>,
     authority: &Authority,
     image: &ReloadImage,
-) -> std::result::Result<State, String> {
+) -> std::result::Result<AuthorityState, String> {
     let limit = IMAGE_LIMIT.saturating_add(runtime.image_storage());
     let mut incoming = authority.incoming_image(RELOAD_IDENTITY, image.tick, &image.bytes, limit);
     incoming
@@ -600,7 +601,7 @@ impl TestGame {
     #[cfg(feature = "dev")]
     pub(crate) fn take_content_handoff(&mut self) -> Result<ReloadHandoff> {
         let mut handoff = self.take_reload_handoff()?;
-        let entry = self.session.world.authority.state.scene_entry;
+        let entry = self.session.world.authority.state.stage.scene_entry;
         let behind = self
             .session
             .level_behind
@@ -618,7 +619,17 @@ impl TestGame {
                     bytes.into_bytes()
                 });
             }
-            Err(error) if self.session.world.authority.state.level3d.recipe.used() => {
+            Err(error)
+                if self
+                    .session
+                    .world
+                    .authority
+                    .state
+                    .environment
+                    .level3d
+                    .recipe
+                    .used() =>
+            {
                 handoff.level_refused = Some(error.to_string());
             }
             Err(_) => {}
@@ -630,7 +641,7 @@ impl TestGame {
     /// None when the scene has none.
     #[cfg(feature = "dev")]
     fn entry_level(&mut self) -> Result<Option<crate::level3d::Recipe>> {
-        if !self.session.world.authority.state.space3d {
+        if !self.session.world.authority.state.environment.space3d {
             return Ok(None);
         }
         let built = std::sync::Arc::default();
@@ -653,7 +664,7 @@ impl TestGame {
         let followed = self.bring_level_up(&before);
         if followed.is_err() {
             self.session.level_behind =
-                Some((self.session.world.authority.state.scene_entry, before));
+                Some((self.session.world.authority.state.stage.scene_entry, before));
         }
         followed
     }
@@ -662,7 +673,7 @@ impl TestGame {
     #[cfg(feature = "dev")]
     fn opening_weather(&self) -> Option<(crate::Weather, Vec<u8>)> {
         let state = &self.session.world.authority.state;
-        let resources = self.definition.program.scene_resources(state.scene);
+        let resources = self.definition.program.scene_resources(state.stage.scene);
         let weather = resources
             .iter()
             .find_map(|value| value.any().downcast_ref::<crate::Weather>())?;
@@ -701,14 +712,21 @@ impl TestGame {
         let (Ok(before), Some(after)) = (before, self.entry_level()?) else {
             return Ok(());
         };
-        let standing = &self.session.world.authority.state.level3d.recipe;
+        let standing = &self
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .recipe;
         let Some(level) = standing.brought_up(&before, &after) else {
             return Ok(());
         };
         let limit = self
             .definition
             .program
-            .level(self.session.world.authority.state.scene)
+            .level(self.session.world.authority.state.stage.scene)
             .1;
         if level.piece_count() > limit {
             return Err(crate::level3d::full(limit, "piece slots"));
@@ -740,8 +758,8 @@ impl TestGame {
                 &self.definition.program,
             ),
             input: Some(crate::input::frame::carry::Part::of(
-                &self.session.world.authority.state.input,
-                &self.session.world.authority.state.roster,
+                &self.session.world.authority.state.players.input,
+                &self.session.world.authority.state.players.roster,
             )),
             #[cfg(feature = "dev")]
             made: {
@@ -1077,6 +1095,7 @@ mod level_tests {
             .world
             .authority
             .state
+            .environment
             .level3d
             .drawn()
             .map(|(id, _)| id)
@@ -1116,7 +1135,15 @@ mod level_tests {
         assert_eq!(height(&next, 8, 0), Some(num(3.0)));
         assert_eq!(height(&next, 12, 0), Some(num(6.0)), "a new one stands");
         assert_eq!(height(&next, 0, 8), Some(num(9.0)), "and what play put in");
-        let shown: Vec<_> = next.session.world.authority.state.level3d.drawn().collect();
+        let shown: Vec<_> = next
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .drawn()
+            .collect();
         let red = |index: usize| {
             matches!(shown[index].1, crate::level3d::Drawn::Model(model, _)
                 if model.material == Color::RED.into())
@@ -1179,7 +1206,7 @@ mod level_tests {
             let handoff = game.take_code_handoff()?;
             game = posts(color, balls).start_for_reload(handoff)?.0;
             let solids = |game: &crate::TestGame| {
-                let level = &game.session.world.authority.state.level3d;
+                let level = &game.session.world.authority.state.environment.level3d;
                 let drawn = level.drawn().map(|(_, drawn)| format!("{drawn:?}"));
                 let mut drawn: Vec<_> = drawn.collect();
                 drawn.sort();

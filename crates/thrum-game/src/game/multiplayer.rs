@@ -326,6 +326,7 @@ impl super::TestGame {
             .world
             .authority
             .state
+            .players
             .roster
             .occupant(seat)
             .map(|entry| entry.player)
@@ -364,7 +365,7 @@ impl super::TestGame {
         }).collect::<Vec<_>>();
         Some(serde_json::json!({
             "commit_tick": self.committed_tick(), "digest": format!("{:016x}", self.digest()),
-            "scene_type": self.session.world.authority.state.scene_value.as_ref().map(|value| value.0.label()),
+            "scene_type": self.session.world.authority.state.stage.scene_value.as_ref().map(|value| value.0.label()),
             "local_seat": self.my_player().ok().map(crate::Player::index),
             "roster": roster,
         }))
@@ -397,7 +398,14 @@ impl super::TestGame {
         }
         for seat in 0..thrum_network::session::SLOTS {
             let bit = 1 << seat;
-            let occupant = self.session.world.authority.state.roster.occupant(seat);
+            let occupant = self
+                .session
+                .world
+                .authority
+                .state
+                .players
+                .roster
+                .occupant(seat);
             if let Some(occupant) = occupant {
                 let player = occupant.player;
                 if events.left & bit != 0 {
@@ -440,7 +448,7 @@ impl super::TestGame {
         {
             // Associate actions with the stay at this commit's barrier,
             // including a person replacing a bot in the same commit.
-            let mut roster = self.session.world.authority.state.roster.clone();
+            let mut roster = self.session.world.authority.state.players.roster.clone();
             for change in &input.roster {
                 change.preview(&mut roster);
             }

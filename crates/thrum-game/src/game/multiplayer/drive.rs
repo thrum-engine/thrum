@@ -334,6 +334,6 @@ fn local_controls(world: &mut MatchWorld, seat: Option<usize>) -> Controls<Sampl
         &game
             .session
             .sampler
-            .frames(&game.session.world.authority.state.roster)[seat],
+            .frames(&game.session.world.authority.state.players.roster)[seat],
     )
 }

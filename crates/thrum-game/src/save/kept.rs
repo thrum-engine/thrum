@@ -549,7 +549,7 @@ unsafe impl Param for Keep<'_> {
         }
         let world = context.world.expect("preparing a kept capture");
         let bindings = context.bindings;
-        let tree = &candidate.state.tree;
+        let tree = &candidate.state.hierarchy.tree;
         let directory = context.entities;
         let handle_for = |entity| {
             directory
@@ -565,6 +565,7 @@ unsafe impl Param for Keep<'_> {
                 || origin.prefab == 0
                 || candidate
                     .state
+                    .players
                     .roster
                     .iter()
                     .any(|seat| seat.character == Some(entity))

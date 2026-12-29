@@ -67,7 +67,14 @@ impl TestGame {
             }
             let start =
                 json!({"tick":game.committed_tick(),"digest":format!("{:016x}",game.digest())});
-            let initial = game.session.world.authority.state.input.trace_fields();
+            let initial = game
+                .session
+                .world
+                .authority
+                .state
+                .players
+                .input
+                .trace_fields();
             let mut budget = FIELD_BYTES;
             charge(&initial, &mut budget)?;
             let mut previous = initial.clone();
@@ -77,7 +84,14 @@ impl TestGame {
                 let entry = entries.next().ok_or_else(|| invalid_tick(last))?;
                 digests.push(format!("{:016x}", entry.digest));
                 game.replay_entry(entry, true)?;
-                let next = game.session.world.authority.state.input.trace_fields();
+                let next = game
+                    .session
+                    .world
+                    .authority
+                    .state
+                    .players
+                    .input
+                    .trace_fields();
                 if next != previous {
                     let change = json!({"at":at,"actions":trace::changes(&previous, &next)});
                     charge(&change, &mut budget)?;

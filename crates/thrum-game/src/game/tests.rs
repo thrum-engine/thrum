@@ -159,7 +159,7 @@ fn a_water_content_field_is_a_declaration_even_without_a_pour_call_or_content_fi
 }
 
 impl super::TestGame {
-    pub(crate) fn test_state(&self) -> &super::State {
+    pub(crate) fn test_state(&self) -> &super::AuthorityState {
         &self.session.world.authority.state
     }
     pub(crate) fn test_program(&self) -> &super::Program {

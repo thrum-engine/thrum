@@ -3,7 +3,7 @@
 //! saves as ever, and what came later stays beside the new slot.
 use std::collections::BTreeSet;
 
-use super::{Aside, SaveStatus, Slot, State, Storage};
+use super::{Aside, AuthorityState, SaveStatus, Slot, Storage};
 
 #[derive(Default)]
 pub(super) struct GoneBack {
@@ -22,7 +22,7 @@ impl GoneBack {
 
 impl Storage {
     /// Stand at a tick that was played already, or go over it again, and write nothing.
-    pub(in crate::game) fn go_over(&mut self, state: &State, tick: u64) {
+    pub(in crate::game) fn go_over(&mut self, state: &AuthorityState, tick: u64) {
         self.gone_back.over = Some(tick);
         self.observe(state);
     }
@@ -52,7 +52,7 @@ impl Storage {
     }
 
     /// Go on from an earlier tick in the game's next build, whose `later` slots are from after it.
-    pub(in crate::game) fn go_on_with(&mut self, later: BTreeSet<String>, state: &State) {
+    pub(in crate::game) fn go_on_with(&mut self, later: BTreeSet<String>, state: &AuthorityState) {
         if !later.is_empty() {
             self.gone_back.later = later;
             self.observe(state);

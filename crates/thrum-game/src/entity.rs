@@ -836,7 +836,7 @@ impl Changes {
         bindings: &Bindings,
         columns: &[Column],
         rule: &str,
-        state: &crate::runtime::State,
+        state: &crate::runtime::AuthorityState,
         shapes: &mut ShapeEdits,
     ) -> Result {
         #[cfg(thrum_flat)]
@@ -1077,6 +1077,7 @@ unsafe impl Param for Entities<'_> {
                     && !context
                         .candidate
                         .state
+                        .players
                         .roster
                         .iter()
                         .any(|entry| entry.character == Some(entity))
@@ -1463,7 +1464,7 @@ impl Changes {
             self.cancel_births();
             return Ok(());
         }
-        let tree = &mut candidate.state.tree;
+        let tree = &mut candidate.state.hierarchy.tree;
         for index in 0..self.family_edits.len() {
             let edit = self.family_edits[index];
             match edit {

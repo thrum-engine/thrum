@@ -24,7 +24,7 @@ use crate::{
     prefab::Catalog,
     rule::{RuleNames, access::Column},
     runtime::{
-        Authority, Candidate, EventBuffers, Operation, State, TripOutputs, ValueRef,
+        Authority, AuthorityState, Candidate, EventBuffers, Operation, TripOutputs, ValueRef,
         operation_result,
     },
     scene::{Definition, Names, Program},
@@ -520,7 +520,7 @@ struct Started {
 }
 
 struct Initial {
-    state: State,
+    state: AuthorityState,
     storage: save::Storage,
     operation: Operation,
     restart_warning: Option<String>,
@@ -550,11 +550,7 @@ impl GameDefinition {
                     "Add its description with Game::scene(..).",
                 )
             })?;
-        let mut state = State {
-            seed,
-            resources: self.defaults.clone(),
-            ..State::default()
-        };
+        let mut state = AuthorityState::seeded(seed, self.defaults.clone());
         for value in overrides {
             crate::runtime::check_value(value.as_ref())?;
             program
@@ -624,8 +620,8 @@ impl GameDefinition {
         let bound = program.bind(&runtime);
         let mut events = self.reads_events.then(EventRing::default);
         state.presentation = self.visible;
-        state.random_runs = program.rule_names.run_counters();
-        state.input.clone_from(&program.input);
+        state.random.random_runs = program.rule_names.run_counters();
+        state.players.input.clone_from(&program.input);
         let global_resources = state.resources.clone();
         let mut authority = Authority {
             #[cfg(feature = "dev")]
@@ -747,7 +743,7 @@ impl GameDefinition {
         let history = RuntimeHistory::new(&runtime, &authority, history_ticks);
         let mut sampler = input::Sampler::new(authority.program.input.clone());
         if installed_image {
-            sampler.resume(&authority.state.input);
+            sampler.resume(&authority.state.players.input);
         }
         let initial_entry = if installed_image {
             None

@@ -16,7 +16,9 @@ use crate::{
         access::{Bindings, Column, Signature},
         params::Context,
     },
-    runtime::{Authority, Candidate, Operation, SceneValue, State, Transition, despawn_all},
+    runtime::{
+        Authority, AuthorityState, Candidate, Operation, SceneValue, Transition, despawn_all,
+    },
     time::PhaseTicks,
 };
 
@@ -217,12 +219,13 @@ impl Step {
 }
 
 impl Rule {
-    fn active(&self, names: &Names, state: &State, elapsed: u64, rate: u32) -> bool {
+    fn active(&self, names: &Names, state: &AuthorityState, elapsed: u64, rate: u32) -> bool {
         (self.phases.is_empty()
             || self.allows_phase(
                 state
+                    .stage
                     .phase
-                    .map(|index| names.0[state.scene].phase_values[index].any()),
+                    .map(|index| names.0[state.stage.scene].phase_values[index].any()),
             ))
             && self.cadence.is_none_or(|interval| {
                 elapsed != 0 && elapsed.is_multiple_of(interval.ticks(rate).max(1))
@@ -836,14 +839,18 @@ impl Program {
         )
     }
 
-    pub(crate) fn prepare_manual<O>(&self, invocation: &Invocation<O>, state: &State) -> Result {
+    pub(crate) fn prepare_manual<O>(
+        &self,
+        invocation: &Invocation<O>,
+        state: &AuthorityState,
+    ) -> Result {
         let signature = &invocation.signature;
         let rule = invocation.name;
         signature.validate_route(rule, "game.run")?;
         signature.validate(
             rule,
             &state.resources.types(),
-            self.names.0.get(state.scene),
+            self.names.0.get(state.stage.scene),
         )?;
         for (column, _) in signature.columns() {
             if !self.columns.iter().any(|known| known.key == column.key) {
@@ -945,10 +952,10 @@ impl Program {
         let at = At::rule(invocation.name, call.tick);
         if invocation.signature.needs_entities() {
             call.candidate.list_entities(&world);
-            call.candidate
-                .derived
-                .hierarchy_rows
-                .prepare(&call.candidate.entities, &call.candidate.state.tree);
+            call.candidate.derived.hierarchy_rows.prepare(
+                &call.candidate.entities,
+                &call.candidate.state.hierarchy.tree,
+            );
         }
         // Entities changed since the last check meet this call's queries as the
         // world and family tree stand now, which is what the call is lent. The
@@ -959,7 +966,7 @@ impl Program {
         if !call.candidate.changed_entities.is_empty()
             && invocation.signature.checks_entity_overlap()
         {
-            let tree = &call.candidate.state.tree;
+            let tree = &call.candidate.state.hierarchy.tree;
             for &entity in &call.candidate.changed_entities {
                 if let Some(handle) = world.handle(entity.stable()) {
                     invocation
@@ -995,8 +1002,8 @@ impl Program {
         let tick = Tick {
             number: TickNumber(call.candidate.state.tick_number(call.tick)),
             rate: self.rate,
-            scene_entered: TickNumber(call.candidate.state.scene_entered),
-            phase_time: call.candidate.state.phase_clock.time(self.rate),
+            scene_entered: TickNumber(call.candidate.state.stage.scene_entered),
+            phase_time: call.candidate.state.stage.phase_clock.time(self.rate),
         };
         let entities = Arc::clone(&call.candidate.entities);
         let mut scratch = call.candidate.execution.changes.take().unwrap_or_default();
@@ -1014,7 +1021,7 @@ impl Program {
             entities: &entities,
             executor: call.executor,
             tick,
-            seed: call.candidate.state.seed,
+            seed: call.candidate.state.random.seed,
             stream: invocation.stream,
             run,
             stage,
@@ -1102,7 +1109,7 @@ impl Program {
         candidate
             .derived
             .hierarchy_rows
-            .prepare(entities, &candidate.state.tree);
+            .prepare(entities, &candidate.state.hierarchy.tree);
         changes.prepare_player_edits(candidate, entities, call.world.read().capacity());
         let mut context = Context {
             world: Some(call.world),
@@ -1179,9 +1186,11 @@ impl Program {
                 PlayerEdit::Roster(command) => {
                     use crate::player::RosterChange;
                     let departing = match command {
-                        RosterChange::Join { seat, .. } => {
-                            state.roster.occupant(seat).map(|entry| entry.player)
-                        }
+                        RosterChange::Join { seat, .. } => state
+                            .players
+                            .roster
+                            .occupant(seat)
+                            .map(|entry| entry.player),
                         RosterChange::Leave(player) => Some(player),
                         RosterChange::Away(_) | RosterChange::Back(_) => None,
                     };
@@ -1206,19 +1215,19 @@ impl Program {
                         .filter(|pause| pause.waits())
                         .map(|pause| &mut pause.waiting_joins);
                     if let Some(entity) = command.apply(
-                        &mut state.roster,
+                        &mut state.players.roster,
                         &mut candidate.events,
                         TickNumber(tick_number),
-                        state.away,
+                        state.players.away,
                         waiting_joins,
                     ) {
                         changes.retire(entity);
                     }
-                    state.resources.update_players(&state.roster, false);
-                    state.input.synchronize(&state.roster);
+                    state.resources.update_players(&state.players.roster, false);
+                    state.players.input.synchronize(&state.players.roster);
                 }
                 PlayerEdit::Respawn(player) => {
-                    if let Some(occupant) = state.roster.get_mut(player) {
+                    if let Some(occupant) = state.players.roster.get_mut(player) {
                         occupant.spawn_pending = true;
                     }
                 }
@@ -1226,17 +1235,17 @@ impl Program {
                     let Some(handle) = world.handle(entity.stable()) else {
                         continue;
                     };
-                    let Some(occupant) = state.roster.get_mut(player) else {
+                    let Some(occupant) = state.players.roster.get_mut(player) else {
                         continue;
                     };
-                    for (phase, function, signature) in &self.scenes[state.scene].controls {
-                        if phase.is_none() || *phase == state.phase {
+                    for (phase, function, signature) in &self.scenes[state.stage.scene].controls {
+                        if phase.is_none() || *phase == state.stage.phase {
                             signature
                                 .validate_character(
                                     function,
                                     player,
                                     entity,
-                                    state.tree.is_disabled(entity),
+                                    state.hierarchy.tree.is_disabled(entity),
                                     |key| world.has_component(handle, key),
                                 )
                                 .map_err(|error| error.failed(At::rule(function, call.tick)))?;
@@ -1277,8 +1286,8 @@ impl Program {
             if let Some(trace) = &mut call.candidate.trace {
                 trace.skip(
                     if !rule.phases.is_empty()
-                        && !rule.allows_phase(call.candidate.state.phase.map(|index| {
-                            self.names.0[call.candidate.state.scene].phase_values[index].any()
+                        && !rule.allows_phase(call.candidate.state.stage.phase.map(|index| {
+                            self.names.0[call.candidate.state.stage.scene].phase_values[index].any()
                         }))
                     {
                         "inactive_phase"
@@ -1351,24 +1360,24 @@ impl Program {
                         &mut candidate.staged_world_edits,
                     );
                 }
-                candidate.state.tree = Arc::default();
+                candidate.state.hierarchy.tree = Arc::default();
                 Arc::get_mut(&mut candidate.entities)
                     .expect("directory loans ended")
                     .clear();
                 candidate.entities_valid = true;
                 candidate.entities_at = None;
                 candidate.derived.hierarchy_rows.invalidate();
-                candidate.state.scene = *index;
+                candidate.state.stage.scene = *index;
                 candidate.state.offers.leave();
                 candidate.deal_names.clone_from(self.deals(*index));
-                candidate.state.space_cell = self.scenes[*index].space_cell;
-                if candidate.state.level.used() {
+                candidate.state.environment.space_cell = self.scenes[*index].space_cell;
+                if candidate.state.environment.level.used() {
                     candidate
                         .derived
                         .level_cache
-                        .retain_tick(call.tick, &candidate.state.level_built.0);
-                    Arc::make_mut(&mut candidate.state.level).leave();
-                    candidate.state.level_built = crate::level::Derived::default();
+                        .retain_tick(call.tick, &candidate.state.environment.level_built.0);
+                    Arc::make_mut(&mut candidate.state.environment.level).leave();
+                    candidate.state.environment.level_built = crate::level::Derived::default();
                 }
                 #[cfg(not(thrum_flat))]
                 candidate.derived.level3d_cache.enter(
@@ -1379,11 +1388,12 @@ impl Program {
                 let (tiles, limit) = self.level(*index);
                 candidate.tiles.clone_from(tiles);
                 candidate.level_limit = limit;
-                candidate.state.away = self.scenes[*index].away;
-                candidate.state.entry_characters.clear();
-                candidate.state.scene_value = Some(SceneValue(Arc::clone(value)));
-                candidate.state.scene_entry = candidate
+                candidate.state.players.away = self.scenes[*index].away;
+                candidate.state.players.entry_characters.clear();
+                candidate.state.stage.scene_value = Some(SceneValue(Arc::clone(value)));
+                candidate.state.stage.scene_entry = candidate
                     .state
+                    .stage
                     .scene_entry
                     .checked_add(1)
                     .expect("scene identity exhausted");
@@ -1391,7 +1401,7 @@ impl Program {
                     candidate.state.entry_counts =
                         Some(crate::runtime::EntryCounts::at_entry(&candidate.state));
                 }
-                candidate.state.scene_entered = candidate.state.tick_number(call.tick);
+                candidate.state.stage.scene_entered = candidate.state.tick_number(call.tick);
                 if let Some(pause) = &mut candidate.state.pause {
                     pause.by = None;
                     pause.holds.clear();
@@ -1406,12 +1416,16 @@ impl Program {
                 }
                 let state = &mut candidate.state;
                 crate::weather::enter(state, self.rate, candidate.restored.is_some());
-                for player in crate::Players(&state.roster).iter() {
-                    let entry = state.roster.get_mut(player).expect("current player");
+                for player in crate::Players(&state.players.roster).iter() {
+                    let entry = state
+                        .players
+                        .roster
+                        .get_mut(player)
+                        .expect("current player");
                     entry.character = None;
                     entry.spawn_pending = true;
                 }
-                state.resources.update_players(&state.roster, false);
+                state.resources.update_players(&state.players.roster, false);
                 set_phase(candidate, None);
             }
             Some(Transition::Phase(phase)) => {
@@ -1673,13 +1687,13 @@ impl Program {
         landed: &[(usize, Vec<u8>)],
     ) -> Result {
         let state = &mut call.candidate.state;
-        state.resources.update_players(&state.roster, true);
+        state.resources.update_players(&state.players.roster, true);
         if !paused {
-            call.candidate.carried_arrivals = state.entry_characters.len();
+            call.candidate.carried_arrivals = state.players.entry_characters.len();
             call.candidate
                 .events
-                .extend(state.entry_characters.drain(..));
-            if std::mem::take(&mut state.roster.announce_first) {
+                .extend(state.players.entry_characters.drain(..));
+            if std::mem::take(&mut state.players.roster.announce_first) {
                 call.candidate
                     .events
                     .extend(std::iter::once(crate::PlayerJoined {
@@ -1725,7 +1739,12 @@ impl Program {
         #[cfg(feature = "multiplayer")]
         for (seat, bytes) in landed {
             let state = &mut call.candidate.state;
-            if let Some(player) = state.roster.occupant(*seat).map(|entry| entry.player) {
+            if let Some(player) = state
+                .players
+                .roster
+                .occupant(*seat)
+                .map(|entry| entry.player)
+            {
                 crate::game::save::profile::apply(
                     &self.profiles,
                     state,
@@ -1773,7 +1792,7 @@ impl Program {
         #[cfg(not(feature = "multiplayer"))]
         let continued: Option<crate::runtime::ValueRef> = None;
         if let Some(request) = continued.as_ref().or(authority.inputs.scene.as_ref()) {
-            let from = &self.scenes[call.candidate.state.scene];
+            let from = &self.scenes[call.candidate.state.stage.scene];
             if !from.accepts.contains(&request.id()) {
                 return Err(Error::refused(
                     "T0305",
@@ -1842,7 +1861,7 @@ impl Program {
                 .inputs
                 .commands
                 .iter()
-                .filter(|message| state.roster.get(message.player).is_some())
+                .filter(|message| state.players.roster.get(message.player).is_some())
                 .cloned(),
         );
         if paused
@@ -1864,11 +1883,11 @@ impl Program {
                     .map(|player| crate::PlayerJoined { player }),
             );
         }
-        let space3d = call.candidate.state.space3d;
-        if has_roster_edits || space3d || call.candidate.state.space_cell.is_some() {
+        let space3d = call.candidate.state.environment.space3d;
+        if has_roster_edits || space3d || call.candidate.state.environment.space_cell.is_some() {
             let world = call.world.read();
             call.candidate.list_entities(&world);
-            if call.candidate.state.space_cell.is_some() {
+            if call.candidate.state.environment.space_cell.is_some() {
                 call.candidate
                     .derived
                     .space
@@ -1877,9 +1896,13 @@ impl Program {
                     .begin(
                         &world,
                         &call.slot.bindings,
-                        &call.candidate.state.tree,
-                        call.candidate.state.space_cell.unwrap_or_default(),
-                        &call.candidate.state.level_built.0,
+                        &call.candidate.state.hierarchy.tree,
+                        call.candidate
+                            .state
+                            .environment
+                            .space_cell
+                            .unwrap_or_default(),
+                        &call.candidate.state.environment.level_built.0,
                     );
             }
             #[cfg(not(thrum_flat))]
@@ -1894,8 +1917,8 @@ impl Program {
                         &world,
                         &call.slot.bindings,
                         &candidate.entities,
-                        &candidate.state.tree,
-                        candidate.state.level3d.clone(),
+                        &candidate.state.hierarchy.tree,
+                        candidate.state.environment.level3d.clone(),
                     );
             }
         }
@@ -1903,7 +1926,7 @@ impl Program {
         let state = &mut call.candidate.state;
         let number = TickNumber(state.tick_number(call.tick));
         state.offers.synchronize(
-            crate::Players(&state.roster),
+            crate::Players(&state.players.roster),
             number,
             &mut call.candidate.offer_notices,
         );
@@ -1912,25 +1935,25 @@ impl Program {
             return Ok(());
         }
         let state = &mut call.candidate.state;
-        state.input.synchronize(&state.roster);
-        for player in crate::Players(&state.roster).iter() {
-            let status = crate::Players(&state.roster).status(player);
-            let is_bot = state.away.is_bot(status);
+        state.players.input.synchronize(&state.players.roster);
+        for player in crate::Players(&state.players.roster).iter() {
+            let status = crate::Players(&state.players.roster).status(player);
+            let is_bot = state.players.away.is_bot(status);
             let frame = if status == crate::PlayerStatus::Here {
                 &authority.inputs.frames[player.seat()]
             } else {
                 &crate::input::frame::OfferedFrame::Neutral
             };
-            state.input.admit(player, frame, is_bot);
+            state.players.input.admit(player, frame, is_bot);
         }
-        for (_, count) in &mut state.random_runs {
+        for (_, count) in &mut state.random.random_runs {
             *count = 0;
         }
-        if state.phase.is_some() {
-            state.phase_clock.advance();
+        if state.stage.phase.is_some() {
+            state.stage.phase_clock.advance();
         }
         if let Some(air) = crate::weather::step(&mut state.resources) {
-            state.air = Some(air);
+            state.environment.air = Some(air);
         }
         Ok(())
     }
@@ -2002,12 +2025,12 @@ impl Program {
         call: &mut Call<'_, '_, '_>,
     ) -> Result {
         match step {
-            Step::Manual => call.candidate.state.level3d.clear(),
-            Step::EnterScene(when, rule) if *when == call.candidate.state.scene => {
+            Step::Manual => call.candidate.state.environment.level3d.clear(),
+            Step::EnterScene(when, rule) if *when == call.candidate.state.stage.scene => {
                 self.rule(rule, Landing::EnteringScene, 0, call)
             }
             Step::SelectPhase => {
-                let level = (*call.candidate.state.level3d.recipe).clone();
+                let level = (*call.candidate.state.environment.level3d.recipe).clone();
                 *built.lock().expect("built level") = Some(level);
                 Err(Error::invalid("level", "it was built to be compared"))
             }
@@ -2026,8 +2049,8 @@ impl Program {
     }
 
     fn execute(&self, authority: &Authority, step: &Step, call: &mut Call<'_, '_, '_>) -> Result {
-        let scene = call.candidate.state.scene;
-        let phase = call.candidate.state.phase;
+        let scene = call.candidate.state.stage.scene;
+        let phase = call.candidate.state.stage.phase;
         let paused = call.candidate.state.rules_wait();
         // A rule for a pause does not run while the world stands still for a blow.
         let paused_rules = call.candidate.state.paused();
@@ -2047,18 +2070,19 @@ impl Program {
                     let elapsed = if rule.cadence.is_none() {
                         0
                     } else if when_phase.is_some() {
-                        call.candidate.state.phase_clock.elapsed
+                        call.candidate.state.stage.phase_clock.elapsed
                     } else {
                         call.candidate
                             .state
                             .tick_number(call.tick)
-                            .saturating_sub(call.candidate.state.scene_entered)
+                            .saturating_sub(call.candidate.state.stage.scene_entered)
                     };
                     if rule.control {
                         call.controlling = true;
-                        for player in crate::Players(&call.candidate.state.roster).iter() {
+                        for player in crate::Players(&call.candidate.state.players.roster).iter() {
                             if let Some(character) =
-                                crate::Players(&call.candidate.state.roster).character(player)
+                                crate::Players(&call.candidate.state.players.roster)
+                                    .character(player)
                             {
                                 call.player = Some((player, Some(character)));
                                 let system = call.world.system_id().0 as usize;
@@ -2093,9 +2117,9 @@ impl Program {
             }
             Step::Spawn(when_scene, seat, at, spawn) if *when_scene == scene => {
                 if let Some(stage) = Self::spawn_stage(authority, call.candidate, *at)
-                    && let Some(occupant) = call.candidate.state.roster.occupant(*seat)
+                    && let Some(occupant) = call.candidate.state.players.roster.occupant(*seat)
                     && occupant.spawn_pending
-                    && !(call.candidate.state.away == crate::Away::Remove
+                    && !(call.candidate.state.players.away == crate::Away::Remove
                         && matches!(occupant.status, crate::PlayerStatus::Away { .. }))
                 {
                     call.player = Some((occupant.player, occupant.character));
@@ -2108,7 +2132,7 @@ impl Program {
             {
                 if matches!(authority.operation, Operation::Tick)
                     && !paused
-                    && call.candidate.state.phase_clock.remaining == Some(0)
+                    && call.candidate.state.stage.phase_clock.remaining == Some(0)
                 {
                     let mut requests = call.candidate.requests.lock().expect("requests");
                     if requests.next.is_none()
@@ -2123,12 +2147,12 @@ impl Program {
             {
                 if matches!(authority.operation, Operation::Tick)
                     && !paused
-                    && call.candidate.state.phase_clock.remaining == Some(0)
+                    && call.candidate.state.stage.phase_clock.remaining == Some(0)
                 {
                     self.rule(
                         rule,
                         Landing::Rules,
-                        call.candidate.state.phase_clock.elapsed,
+                        call.candidate.state.stage.phase_clock.elapsed,
                         call,
                     )?;
                 }
@@ -2148,9 +2172,9 @@ impl Program {
                 };
                 if matches!(operation, Operation::Tick)
                     && !paused
-                    && call.candidate.state.phase_clock.remaining == Some(0)
+                    && call.candidate.state.stage.phase_clock.remaining == Some(0)
                 {
-                    call.candidate.state.phase_clock.remaining = None;
+                    call.candidate.state.stage.phase_clock.remaining = None;
                 }
             }
             Step::Exit(when_scene, when_phase, rule) if *when_scene == scene => {
@@ -2178,7 +2202,7 @@ impl Program {
                 if let Some((phase, clock)) = resume {
                     set_phase(call.candidate, Some(phase));
                     call.candidate.resumed = true;
-                    call.candidate.state.phase_clock = clock.ticks(self.rate);
+                    call.candidate.state.stage.phase_clock = clock.ticks(self.rate);
                 } else {
                     set_phase(call.candidate, self.scenes[scene].first_phase);
                 }
@@ -2195,7 +2219,8 @@ impl Program {
                     Duration::Fixed(seconds) => *seconds,
                     Duration::Read(read) => self.invoke(read, Landing::EnteringPhase, call)?,
                 };
-                call.candidate.state.phase_clock.remaining = Some(time.ticks(self.rate).max(1));
+                call.candidate.state.stage.phase_clock.remaining =
+                    Some(time.ticks(self.rate).max(1));
             }
             Step::Deal(when_scene, deal) if *when_scene == scene => self.deal(&deal.0, call)?,
             Step::FinishRules => {
@@ -2224,8 +2249,8 @@ impl Program {
             SpawnAt::Tick | SpawnAt::Expiry(_) => {
                 let active = match at {
                     SpawnAt::Expiry(phase) => {
-                        candidate.state.phase == Some(phase)
-                            && candidate.state.phase_clock.remaining == Some(0)
+                        candidate.state.stage.phase == Some(phase)
+                            && candidate.state.stage.phase_clock.remaining == Some(0)
                     }
                     _ => true,
                 };
@@ -2237,8 +2262,10 @@ impl Program {
             SpawnAt::Exit(phase) => Self::exit_stage(authority, candidate, phase),
             SpawnAt::SceneEntry => matches!(candidate.transition, Some(Transition::Scene(..)))
                 .then_some(Landing::EnteringScene),
-            SpawnAt::PhaseEntry(phase) => Self::entering(candidate, candidate.state.scene, phase)
-                .then_some(Landing::EnteringPhase),
+            SpawnAt::PhaseEntry(phase) => {
+                Self::entering(candidate, candidate.state.stage.scene, phase)
+                    .then_some(Landing::EnteringPhase)
+            }
         }
     }
 
@@ -2251,10 +2278,14 @@ impl Program {
             return None;
         }
         match &candidate.transition {
-            Some(Transition::Scene(..)) if phase.is_none() || phase == candidate.state.phase => {
+            Some(Transition::Scene(..))
+                if phase.is_none() || phase == candidate.state.stage.phase =>
+            {
                 Some(Landing::LeavingScene)
             }
-            Some(Transition::Phase(_)) if phase.is_some() && phase == candidate.state.phase => {
+            Some(Transition::Phase(_))
+                if phase.is_some() && phase == candidate.state.stage.phase =>
+            {
                 Some(Landing::LeavingPhase)
             }
             _ => None,
@@ -2264,8 +2295,8 @@ impl Program {
     fn entering(candidate: &Candidate, scene: usize, phase: usize) -> bool {
         !candidate.resumed
             && candidate.transition.is_some()
-            && candidate.state.scene == scene
-            && candidate.state.phase == Some(phase)
+            && candidate.state.stage.scene == scene
+            && candidate.state.stage.phase == Some(phase)
     }
 
     /// Checks query overlap after a rule that changed only the family tree.
@@ -2284,7 +2315,7 @@ impl Program {
             &call.world.read(),
             &candidate.state,
             &candidate.changed_entities,
-            &candidate.state.tree,
+            &candidate.state.hierarchy.tree,
             call.tick,
         );
         candidate.changed_entities.clear();
@@ -2294,12 +2325,12 @@ impl Program {
     pub(crate) fn validate_queries(
         &self,
         world: &WorldRead<'_>,
-        state: &State,
+        state: &AuthorityState,
         changed: &[crate::Entity],
         tree: &crate::entity::family::Tree,
         tick: u64,
     ) -> Result {
-        let scene = &self.scenes[state.scene];
+        let scene = &self.scenes[state.stage.scene];
         let signatures = &scene.signatures;
         for &entity in changed {
             if let Some(handle) = world.handle(entity.stable()) {
@@ -2311,6 +2342,7 @@ impl Program {
                         .map_err(|error| error.failed(At::rule(name, tick)))?;
                 }
                 if let Some(occupant) = state
+                    .players
                     .roster
                     .iter()
                     .find(|seat| seat.character == Some(entity))
@@ -2332,7 +2364,7 @@ impl Program {
     fn validate_roster_controls(&self, call: &Call<'_, '_, '_>) -> Result {
         let state = &call.candidate.state;
         let world = call.world.read();
-        for occupant in state.roster.iter() {
+        for occupant in state.players.roster.iter() {
             if let Some(entity) = occupant.character
                 && let Some(handle) = world.handle(entity.stable())
             {
@@ -2340,7 +2372,7 @@ impl Program {
                     state,
                     occupant.player,
                     entity,
-                    state.tree.is_disabled(entity),
+                    state.hierarchy.tree.is_disabled(entity),
                     |key| world.has_component(handle, key),
                     call.tick,
                 )?;
@@ -2351,16 +2383,16 @@ impl Program {
 
     fn validate_controls(
         &self,
-        state: &State,
+        state: &AuthorityState,
         player: crate::Player,
         entity: crate::Entity,
         disabled: bool,
         present: impl Fn(ComponentKey) -> bool,
         tick: u64,
     ) -> Result {
-        let scene = &self.scenes[state.scene];
+        let scene = &self.scenes[state.stage.scene];
         for (phase, name, signature) in &scene.controls {
-            if phase.is_none() || *phase == state.phase.or(scene.first_phase) {
+            if phase.is_none() || *phase == state.stage.phase.or(scene.first_phase) {
                 signature
                     .validate_character(name, player, entity, disabled, &present)
                     .map_err(|error| error.failed(At::rule(name, tick)))?;
@@ -2413,7 +2445,7 @@ fn dispatch(
     if world.system_id().0 == 0
         && let Some(profile) = authority.profile.as_ref().filter(|profile| profile.active)
     {
-        profile.begin_tick(candidate.state.scene);
+        profile.begin_tick(candidate.state.stage.scene);
     }
     #[cfg(feature = "dev")]
     if let Some(mut trace) = candidate.trace.take() {
@@ -2442,7 +2474,7 @@ fn dispatch(
     #[cfg(feature = "dev")]
     if let Some(mut trace) = candidate.trace.take() {
         if matches!(*step, Step::Manual) {
-            trace.actions = candidate.state.input.trace_fields();
+            trace.actions = candidate.state.players.input.trace_fields();
         }
         trace.after(&world.read(), candidate, &slot.bindings);
         candidate.trace = Some(trace);
@@ -2451,8 +2483,8 @@ fn dispatch(
 }
 
 fn set_phase(candidate: &mut Candidate, phase: Option<usize>) {
-    candidate.state.phase = phase;
-    candidate.state.phase_clock = PhaseTicks::default();
+    candidate.state.stage.phase = phase;
+    candidate.state.stage.phase_clock = PhaseTicks::default();
 }
 
 impl Authority {

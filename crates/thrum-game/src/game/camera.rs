@@ -15,7 +15,7 @@ use crate::{
         standing::Source,
     },
     player::PLACES,
-    runtime::{Authority, State},
+    runtime::{Authority, AuthorityState},
 };
 use smallvec::SmallVec;
 use thrum_core::sim::{GameRuntime, PublicationPage};
@@ -29,12 +29,12 @@ pub(super) struct PictureSettle {
 }
 
 /// The characters of everybody who plays at this machine, the first player's first.
-pub(super) fn ours(screen: &ScreenState, state: &State) -> SmallVec<[Entity; PLACES]> {
+pub(super) fn ours(screen: &ScreenState, state: &AuthorityState) -> SmallVec<[Entity; PLACES]> {
     let first = screen.player.unwrap_or(Player::FIRST);
     let friends = screen.input.friends.iter().map(|friend| friend.player);
     std::iter::once(first)
         .chain(friends)
-        .filter_map(|player| state.roster.get(player)?.character)
+        .filter_map(|player| state.players.roster.get(player)?.character)
         .collect()
 }
 
@@ -43,13 +43,13 @@ pub(super) fn ours(screen: &ScreenState, state: &State) -> SmallVec<[Entity; PLA
 fn target_of(
     camera: &Camera2d,
     screen: &ScreenState,
-    state: &State,
+    state: &AuthorityState,
 ) -> (SmallVec<[Entity; PLACES]>, bool) {
     match camera.target {
         Target::Point => (SmallVec::new(), false),
         Target::Character => {
             let player = screen.player.unwrap_or(Player::FIRST);
-            let entry = state.roster.get(player);
+            let entry = state.players.roster.get(player);
             let mine = entry.and_then(|entry| entry.character);
             (mine.into_iter().collect(), true)
         }
@@ -65,7 +65,7 @@ fn target_of(
 fn sample_followed(
     camera: &Camera2d,
     screen: &mut ScreenState,
-    state: &State,
+    state: &AuthorityState,
     runtime: &GameRuntime<Authority>,
     page: &PublicationPage,
     alpha: f32,
@@ -130,7 +130,7 @@ fn sample_followed(
 )]
 pub(super) fn settle_before_frame(
     screen: &mut ScreenState,
-    state: &State,
+    state: &AuthorityState,
     runtime: &GameRuntime<Authority>,
     page: &PublicationPage,
     alpha: f32,
@@ -167,7 +167,7 @@ pub(super) fn settle_before_frame(
 pub(super) fn finish_after_frame(
     before: Option<PictureSettle>,
     screen: &mut ScreenState,
-    state: &State,
+    state: &AuthorityState,
     runtime: &GameRuntime<Authority>,
     page: &PublicationPage,
     alpha: f32,

@@ -88,7 +88,11 @@ impl LevelModels {
         binding: u64,
         soils: Soils,
     ) -> Self {
-        let ground = Ground::new(&game.session.world.authority.state.level3d, binding, soils);
+        let ground = Ground::new(
+            &game.session.world.authority.state.environment.level3d,
+            binding,
+            soils,
+        );
         Self {
             shelf: Shelf::new(ground.meshes.clone(), binding, &ground.prepared),
             eased: 0,
@@ -562,7 +566,7 @@ mod tests {
         })?;
         let mut follow = |game: &TestGame, models: &mut LevelModels| {
             let mut changed = Vec::new();
-            let level = &game.session.world.authority.state.level3d;
+            let level = &game.session.world.authority.state.environment.level3d;
             models.follow(level, &mut materials, |material| changed.push(material));
             let rows: Vec<_> = models
                 .standing()
@@ -605,7 +609,7 @@ mod tests {
                 level.load(&hill(height).material(Color::GREEN), SOLID);
             })?;
             models.follow(
-                &game.session.world.authority.state.level3d,
+                &game.session.world.authority.state.environment.level3d,
                 &mut materials,
                 |_| (),
             );
@@ -641,7 +645,7 @@ mod tests {
             let mut models = LevelModels::new(&game, 1, 0, 1 << 27, soils);
             models.ground.held.clear();
             models.follow(
-                &game.session.world.authority.state.level3d,
+                &game.session.world.authority.state.environment.level3d,
                 &mut materials,
                 |_| (),
             );

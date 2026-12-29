@@ -1392,7 +1392,7 @@ impl World {
         let view3d: Option<()> = None;
         let mut scene_references = Vec::new();
         let content = &game.definition.program.content;
-        let scene_type = state.scene_value.as_ref().map(|value| {
+        let scene_type = state.stage.scene_value.as_ref().map(|value| {
             value.0.visit_content_ids(&mut |kind, key, _| {
                 if let Some(name) = content.reference_name(kind, key) {
                     scene_references.push(name);
@@ -1400,9 +1400,10 @@ impl World {
             });
             value.0.label()
         });
-        let (set, _) = game.definition.program.level(state.scene);
+        let (set, _) = game.definition.program.level(state.stage.scene);
         let looks = game.presentation.screen.looks.borrow();
         let tile_sheets: std::collections::BTreeSet<_> = state
+            .environment
             .level
             .drawn_layers(set)
             .map(|(_, layer)| layer.sheet)
@@ -1414,10 +1415,10 @@ impl World {
                 .map(|slot| format!("Entity({})", slot.stable_id().0))
                 .collect();
             serde_json::json!({
-                "value": state.scene_value.as_ref().map(|value| value.0.describe()),
+                "value": state.stage.scene_value.as_ref().map(|value| value.0.describe()),
                 "alive": ids,
-                "pieces": state.level.describe_pieces(),
-                "seated": state.roster.iter().map(|seat| {
+                "pieces": state.environment.level.describe_pieces(),
+                "seated": state.players.roster.iter().map(|seat| {
                     serde_json::json!({ "player": format!("{:?}", seat.player), "status": format!("{:?}", seat.status) })
                 }).collect::<Vec<_>>(),
             })
@@ -1484,7 +1485,7 @@ impl World {
             "tile_sheets": tile_sheets,
             "scene_type": scene_type,
             "scene_references": scene_references,
-            "scene": state.scene,
+            "scene": state.stage.scene,
             "restart_proof": proof,
         })
     }
@@ -2232,7 +2233,8 @@ impl SceneSource<Arc<PublicationPage>> for Source {
 
     fn extract_sprites(&self, sink: &mut SpriteSink<'_>, page: &Arc<PublicationPage>) {
         let mut game = self.game.borrow_mut();
-        if let Some(shader) = game.definition.views[game.session.world.authority.state.scene].shader
+        if let Some(shader) =
+            game.definition.views[game.session.world.authority.state.stage.scene].shader
         {
             sink.shader(
                 self.assets
@@ -2258,13 +2260,13 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     ) -> Result<SpriteView, FrameError> {
         let game = self.game.borrow_mut();
         let state = &game.session.world.authority.state;
-        let camera = if game.presentation.shown_scene == Some(state.scene_entry) {
+        let camera = if game.presentation.shown_scene == Some(state.stage.scene_entry) {
             game.presentation
                 .screen
                 .value::<Camera2d>()
                 .unwrap_or_default()
         } else {
-            game.definition.views[state.scene].camera
+            game.definition.views[state.stage.scene].camera
         };
         Ok(camera_view(camera, extent))
     }
@@ -2348,7 +2350,7 @@ impl Source {
         rows.push(rectangle(
             shown,
             world_extent,
-            game.definition.views[game.session.world.authority.state.scene].background,
+            game.definition.views[game.session.world.authority.state.stage.scene].background,
             i32::MIN,
         ));
         if let Some([width, height]) = exact {
@@ -2381,7 +2383,7 @@ impl Source {
         let mut changes = std::mem::take(&mut self.changes);
         let retained = self.retained.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
-        let places = retained.picture_places(&page, &state.tree, showing);
+        let places = retained.picture_places(&page, &state.hierarchy.tree, showing);
         let place = |entity: Entity| {
             let handle = game.session.world.runtime.handle(entity.stable())?;
             showing.place::<Transform2d>(handle, entity)
@@ -2493,7 +2495,8 @@ impl Source {
                 .screen
                 .with_value::<crate::ShaderInputs, _>(|inputs| {
                     shader_inputs::fill(
-                        game.definition.views[game.session.world.authority.state.scene].shader,
+                        game.definition.views[game.session.world.authority.state.stage.scene]
+                            .shader,
                         inputs,
                         &mut self.shader_values,
                     )

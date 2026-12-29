@@ -62,7 +62,7 @@ use events::{EventCounts, EventRing, at_the_end};
 use crate::game::Stopped;
 use crate::{
     Cooldown, Data, Error, Event, Events, Res, Result, Tick, TickNumber, Timer, fault::At,
-    runtime::State,
+    runtime::AuthorityState,
 };
 
 /// The screen's elapsed time and the game's time at the sampled picture.
@@ -480,9 +480,9 @@ pub struct FrameContext<'a> {
     #[cfg(feature = "dev")]
     trace: Option<&'a HandlerTrace>,
     pub(crate) frame: Frame,
-    pub(crate) world: &'a State,
+    pub(crate) world: &'a AuthorityState,
     /// What the host of a match last confirmed, where the world is played ahead of it.
-    pub(crate) confirmed: Option<&'a State>,
+    pub(crate) confirmed: Option<&'a AuthorityState>,
     pub(crate) names: &'a crate::scene::Names,
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that this picture has reached.
@@ -527,9 +527,9 @@ type Runtime = thrum_core::sim::GameRuntime<crate::runtime::Authority>;
 /// What one picture shows its frame functions of the world, and how far it has got.
 #[derive(Clone, Copy)]
 pub(crate) struct Picture<'a> {
-    pub(crate) world: &'a State,
+    pub(crate) world: &'a AuthorityState,
     /// What the host of a match last confirmed, where the world is played ahead of it.
-    pub(crate) confirmed: Option<&'a State>,
+    pub(crate) confirmed: Option<&'a AuthorityState>,
     pub(crate) names: &'a crate::scene::Names,
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that it has reached.
@@ -845,7 +845,7 @@ impl FrameArgument for Me {
     fn item<'a>((): &'a mut (), context: &'a FrameContext<'_>, _: &EventCursor) -> Result<Self> {
         Ok(Self {
             player: context.player,
-            character: crate::Players(&context.world.roster).character(context.player),
+            character: crate::Players(&context.world.players.roster).character(context.player),
         })
     }
 }
@@ -872,7 +872,7 @@ impl<T: Data> FrameArgument for Res<'_, T> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Res<'a, T>> {
-        let confirmed = context.confirmed.and_then(State::resource::<T>);
+        let confirmed = context.confirmed.and_then(AuthorityState::resource::<T>);
         let value = context.world.resource::<T>().ok_or_else(|| {
             Error::invalid(
                 crate::names::type_name::<T>(),
@@ -899,7 +899,7 @@ impl<T: Data> FrameArgument for Option<Res<'_, T>> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Option<Res<'a, T>>> {
-        let confirmed = context.confirmed.and_then(State::resource::<T>);
+        let confirmed = context.confirmed.and_then(AuthorityState::resource::<T>);
         let value = context.world.resource::<T>();
         Ok(value.map(|value| Res::guessed(value, confirmed)))
     }
@@ -963,7 +963,7 @@ impl FrameArgument for crate::Players<'_> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Self::Item<'a>> {
-        Ok(crate::Players(&context.world.roster))
+        Ok(crate::Players(&context.world.players.roster))
     }
 }
 
@@ -1379,7 +1379,7 @@ impl ScreenState {
     /// Where the world's entities stand on this screen.
     pub(crate) fn standing<'a>(
         &'a self,
-        world: &'a State,
+        world: &'a AuthorityState,
         runtime: &'a Runtime,
         source: standing::Source<'a>,
     ) -> standing::Standing<'a> {

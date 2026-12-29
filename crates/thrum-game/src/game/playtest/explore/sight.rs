@@ -204,11 +204,12 @@ impl Eyes {
         let state = &game.session.world.authority.state;
         let program = &game.definition.program;
         let mut parts = Vec::new();
-        let place = (state.scene as u64) << 32 | state.phase.map_or(0, |phase| phase as u64 + 1);
+        let place = (state.stage.scene as u64) << 32
+            | state.stage.phase.map_or(0, |phase| phase as u64 + 1);
         parts.push(self.keep((0, place), || {
-            let place = program.dev_place(state.scene, state.phase);
+            let place = program.dev_place(state.stage.scene, state.stage.phase);
             let mut words = vec![Word::new("scene".into(), plain(&place["name"]))];
-            if state.phase.is_some() {
+            if state.stage.phase.is_some() {
                 words.push(Word::new(
                     "phase".into(),
                     plain(&place["phase"]["$variant"]),
@@ -501,7 +502,7 @@ impl TestGame {
             let bounds = self.level2d().bounds();
             return Some([bounds.min, bounds.max].map(|at| [at.x.float(), at.y.float(), 0.0]));
         }
-        if state.space3d && state.level3d.recipe.piece_count() > 0 {
+        if state.environment.space3d && state.environment.level3d.recipe.piece_count() > 0 {
             let bounds = self.level3d().bounds();
             let corners = [bounds.min, bounds.max];
             return Some(corners.map(|at| [at.x, at.y, at.z].map(crate::Num::float)));
@@ -520,7 +521,7 @@ impl TestGame {
         let mut marks: Vec<_> = flat
             .map(|(mark, at)| (format!("{mark:?}"), [at.x.float(), at.y.float(), 0.0]))
             .collect();
-        if self.session.world.authority.state.space3d {
+        if self.session.world.authority.state.environment.space3d {
             marks.extend(self.level3d().every_mark().map(|(mark, at)| {
                 (
                     format!("{mark:?}"),

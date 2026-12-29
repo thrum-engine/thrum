@@ -74,7 +74,7 @@ impl Observation {
             for (entity, handle) in entities {
                 let key = format!("{:032x}", entity.0);
                 if self.structural {
-                    let tree = &c.state.tree;
+                    let tree = &c.state.hierarchy.tree;
                     fields.entities.insert(key.clone(),json!({"enabled":!tree.explicitly_disabled(entity),"parent":tree.parent(entity).map(|p|format!("{:032x}",p.0))}));
                 }
                 for col in &self.columns {
@@ -149,13 +149,13 @@ impl Observation {
             }
         }
         if let Some(before) = &self.level {
-            let after = c.state.level.trace_pieces();
+            let after = c.state.environment.level.trace_pieces();
             if before != &after {
                 changes.push(json!({"kind":"level","before":before,"after":after}));
             }
         }
         if let Some(before) = &self.level3d {
-            let after = c.state.level3d.trace_pieces();
+            let after = c.state.environment.level3d.trace_pieces();
             if before != &after {
                 changes.push(json!({"kind":"level3d","before":before,"after":after}));
             }
@@ -172,15 +172,21 @@ impl Observation {
     fn requested(&self, c: &Candidate, changes: &mut Vec<Value>) {
         changes.extend(c.state.offers.trace_changes(&self.offers));
         for seat in 0..crate::player::SEAT_COUNT {
-            let (before, after) = (self.roster.occupant(seat), c.state.roster.occupant(seat));
+            let (before, after) = (
+                self.roster.occupant(seat),
+                c.state.players.roster.occupant(seat),
+            );
             if before != after {
                 let [before, after] =
                     [before, after].map(|entry| entry.map(|entry| crate::Data::dev_read(&entry)));
                 changes.push(json!({"kind":"player","seat":seat,"before":before,"after":after}));
             }
         }
-        if self.controls != c.state.input {
-            let (before, after) = (self.controls.trace_fields(), c.state.input.trace_fields());
+        if self.controls != c.state.players.input {
+            let (before, after) = (
+                self.controls.trace_fields(),
+                c.state.players.input.trace_fields(),
+            );
             for (key, after) in after.as_object().into_iter().flatten() {
                 // A seat that was just taken has no controls before. Its player row says so.
                 if let Some(before) = before.get(key).filter(|before| *before != after)
@@ -210,10 +216,10 @@ impl RuleTrace {
         let Some((scene, phase, rule)) = step.profile_rule() else {
             return;
         };
-        if scene != c.state.scene {
+        if scene != c.state.stage.scene {
             return;
         }
-        let reason = if phase.is_some() && phase != c.state.phase {
+        let reason = if phase.is_some() && phase != c.state.stage.phase {
             "inactive_phase"
         } else if c.state.paused() {
             "paused"
@@ -265,12 +271,12 @@ impl RuleTrace {
                 .collect(),
             seats: Vec::new(),
             reads: BTreeSet::new(),
-            level: crate::level::edits(sig).then(|| c.state.level.trace_pieces()),
-            level3d: crate::level3d::edits(sig).then(|| c.state.level3d.trace_pieces()),
+            level: crate::level::edits(sig).then(|| c.state.environment.level.trace_pieces()),
+            level3d: crate::level3d::edits(sig).then(|| c.state.environment.level3d.trace_pieces()),
             transition: transition(c),
             offers: c.state.offers.clone(),
-            roster: c.state.roster.clone(),
-            controls: c.state.input.clone(),
+            roster: c.state.players.roster.clone(),
+            controls: c.state.players.input.clone(),
             saves: c.save_requests.len(),
             inputs: matches::Inputs::count(sig, world, c),
         };

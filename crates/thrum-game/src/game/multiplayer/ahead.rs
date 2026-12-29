@@ -383,7 +383,7 @@ impl TestGame {
 
     fn take_back(&mut self, ticks: usize) -> Result {
         let tick = self.session.world.runtime.tick();
-        let scene_entry = self.session.world.authority.state.scene_entry;
+        let scene_entry = self.session.world.authority.state.stage.scene_entry;
         let now = self.places();
         // One tick first, for how fast everything went.
         self.rewind_guesses(1)?;
@@ -509,7 +509,7 @@ impl TestGame {
                 two: paired(&last.0, &now.0),
                 three: paired(&last.1, &now.1),
             };
-            let entry = self.session.world.authority.state.scene_entry;
+            let entry = self.session.world.authority.state.stage.scene_entry;
             self.presentation
                 .screen
                 .prediction
@@ -583,7 +583,8 @@ impl TestGame {
         self.presentation.screen.prediction.whole.births.forget();
         if let Some(events) = &mut self.presentation.frames_events {
             let before = events.counts_through(tick.checked_sub(1));
-            for callback in &self.definition.frames[self.session.world.authority.state.scene] {
+            for callback in &self.definition.frames[self.session.world.authority.state.stage.scene]
+            {
                 callback.enter_scene(&mut self.presentation.screen, tick, &before);
             }
         }

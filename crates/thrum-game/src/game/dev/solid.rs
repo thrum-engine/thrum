@@ -224,7 +224,7 @@ impl TestGame {
             solid.left = link.seen.left(page.id().tick);
         }
         let world = self.session.world.runtime.read();
-        let tree = &self.session.world.authority.state.tree;
+        let tree = &self.session.world.authority.state.hierarchy.tree;
         let deep = self.is_3d();
         for (who, handle) in lives(&world) {
             if tree.is_disabled(who) {

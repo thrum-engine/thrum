@@ -24,7 +24,7 @@ use crate::{
     data::Stored,
     entity::family::{Climb, Tree},
     rule::access::Bindings,
-    runtime::{Authority, State},
+    runtime::{Authority, AuthorityState},
     save::kept,
     transform::Transform,
     vec3,
@@ -190,7 +190,7 @@ pub(crate) trait Placed: Transform {
 /// The world a picture is drawn from, for asking where things in it stand.
 #[derive(Clone, Copy)]
 pub(crate) struct Standing<'a> {
-    state: &'a State,
+    state: &'a AuthorityState,
     runtime: &'a GameRuntime<Authority>,
     source: Source<'a>,
     planar: Option<PublishedColumn<'a, Stored<Transform2d>>>,
@@ -205,7 +205,7 @@ pub(crate) struct Standing<'a> {
 
 impl<'a> Standing<'a> {
     pub(crate) fn new(
-        state: &'a State,
+        state: &'a AuthorityState,
         runtime: &'a GameRuntime<Authority>,
         source: Source<'a>,
         #[cfg(feature = "multiplayer")]
@@ -226,7 +226,7 @@ impl<'a> Standing<'a> {
             prediction,
             kept,
             asking: kept.ask(),
-            families: state.tree.attached() || state.tree_before().attached(),
+            families: state.hierarchy.tree.attached() || state.tree_before().attached(),
         }
     }
 
@@ -256,7 +256,7 @@ impl<'a> Standing<'a> {
     /// What the entity is attached to at this tick.
     pub(crate) fn parent(self, entity: Entity) -> Option<Entity> {
         self.families
-            .then(|| self.state.tree.parent(entity))
+            .then(|| self.state.hierarchy.tree.parent(entity))
             .flatten()
     }
 
@@ -308,7 +308,7 @@ impl<'a> Standing<'a> {
             .ends
             .borrow_mut()
             .by(self.asking)
-            .answer(&self.state.tree, entity, |entity, parent| {
+            .answer(&self.state.hierarchy.tree, entity, |entity, parent| {
                 self.hang(entity, self.handle(entity), parent)
             })
     }
@@ -330,7 +330,7 @@ impl<'a> Standing<'a> {
     /// Nothing carries the entity in this tick or did in the last.
     fn alone(self, entity: Entity) -> bool {
         !self.families
-            || self.state.tree.parent(entity).is_none()
+            || self.state.hierarchy.tree.parent(entity).is_none()
                 && self.state.tree_before().parent(entity).is_none()
     }
 
@@ -364,14 +364,14 @@ impl<'a> Standing<'a> {
         let (Source::Page(page), Some(handle)) = (self.source, handle) else {
             return (own, Origin::OnParent(own));
         };
-        if !page.pair_valid(handle.slot) || self.state.cuts.contains(entity) {
+        if !page.pair_valid(handle.slot) || self.state.hierarchy.cuts.contains(entity) {
             return (own, Origin::OnParent(own));
         }
         let previous = T::selected(self)
             .and_then(|column| column.previous(handle))
             .map(|previous| previous.0);
         if !self.families
-            || self.state.tree_before().parent(entity) == self.state.tree.parent(entity)
+            || self.state.tree_before().parent(entity) == self.state.hierarchy.tree.parent(entity)
         {
             return (own, Origin::OnParent(previous.unwrap_or(own)));
         }
@@ -393,7 +393,7 @@ impl<'a> Standing<'a> {
             let handle = self
                 .handle(entity)
                 .filter(|handle| page.pair_valid(handle.slot))?;
-            if self.state.cuts.contains(entity) {
+            if self.state.hierarchy.cuts.contains(entity) {
                 return None;
             }
             let own = T::selected(self)
@@ -413,7 +413,7 @@ impl<'a> Standing<'a> {
 
     /// What is attached to what at this tick, and one tick ago.
     pub(crate) fn trees(self) -> [&'a Tree; 2] {
-        [self.state.tree.as_ref(), self.state.tree_before()]
+        [self.state.hierarchy.tree.as_ref(), self.state.tree_before()]
     }
 
     /// An entity's own transform one tick ago, on what it was attached to then.
@@ -429,14 +429,14 @@ impl<'a> Standing<'a> {
 
     /// Whether the entity, or anything it is or was attached to, jumped at this tick.
     pub(crate) fn cut(self, entity: Entity) -> bool {
-        self.state.cuts.contains(entity)
+        self.state.hierarchy.cuts.contains(entity)
     }
 
     /// Everything attached to these entities and to that, each once and in order. An entity of
     /// theirs is in it only when it is attached to another.
     pub(crate) fn carried_by(self, entities: impl IntoIterator<Item = Entity>) -> Vec<Entity> {
         if self.families {
-            hanging(&[self.state.tree.as_ref()], entities)
+            hanging(&[self.state.hierarchy.tree.as_ref()], entities)
         } else {
             Vec::new()
         }
@@ -510,7 +510,7 @@ impl<'a> Standing<'a> {
         (own == entity).then_some(run)
     }
 
-    pub(crate) const fn state(self) -> &'a State {
+    pub(crate) const fn state(self) -> &'a AuthorityState {
         self.state
     }
 
@@ -606,7 +606,7 @@ impl Showing<'_> {
         let mut answers = T::answers(standing.kept).pictured.borrow_mut();
         let climb = answers.by(self.asking);
         Some(
-            climb.answer(&standing.state.tree, entity, |entity, parent| {
+            climb.answer(&standing.state.hierarchy.tree, entity, |entity, parent| {
                 let handle = standing.handle(entity);
                 self.picture(entity, handle, parent)
             }),

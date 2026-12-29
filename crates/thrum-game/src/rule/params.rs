@@ -158,7 +158,7 @@ impl ReadContext<'_> {
     /// ```
     pub fn control_input<A: crate::Actions>(&self) -> Result<A> {
         let (player, _) = self.player.ok_or_else(|| character_only(self.name))?;
-        let input = self.candidate.state.input.read::<A>(player.seat());
+        let input = self.candidate.state.players.input.read::<A>(player.seat());
         if input.is_some_and(A::changed_by_a_press) {
             self.candidate.hear_a_hand();
         }

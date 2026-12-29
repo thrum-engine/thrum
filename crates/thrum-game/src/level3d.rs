@@ -888,11 +888,11 @@ impl Cache {
     pub(crate) fn enter(
         &mut self,
         tick: u64,
-        state: &mut crate::runtime::State,
+        state: &mut crate::runtime::AuthorityState,
         (space3d, floor): (bool, Floor),
     ) -> Result {
-        state.space3d = space3d;
-        let Held { recipe, built } = &mut state.level3d;
+        state.environment.space3d = space3d;
+        let Held { recipe, built } = &mut state.environment.level3d;
         let used = recipe.used();
         if used {
             self.retain_tick(tick, recipe, built);
@@ -1742,7 +1742,7 @@ unsafe impl Param for Level3d<'_> {
 
     fn describe(_: &str, _: &mut ParameterList) {}
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state.held = context.candidate.state.level3d.clone();
+        state.held = context.candidate.state.environment.level3d.clone();
         state.requests = Some(Arc::clone(&context.candidate.requests));
         state.dt = context.tick.dt();
         Ok(())
@@ -2025,7 +2025,9 @@ unsafe impl Param for LevelMut3d<'_> {
         let candidate = context.candidate;
         state.executor = context.executor;
         state.edits.0 = None;
-        state.prior.clone_from(&candidate.state.level3d.recipe);
+        state
+            .prior
+            .clone_from(&candidate.state.environment.level3d.recipe);
         state.limit = candidate.level_limit;
         state.tick = context.tick.number().0;
         state.shared = candidate.seat_limit.is_some();
@@ -2049,7 +2051,7 @@ unsafe impl Param for LevelMut3d<'_> {
         let Held {
             recipe: held,
             built: prior,
-        } = candidate.state.level3d.clone();
+        } = candidate.state.environment.level3d.clone();
         if recipe == *held {
             return Ok(());
         }
@@ -2087,7 +2089,7 @@ unsafe impl Param for LevelMut3d<'_> {
                 .derived
                 .level_changed(&mut candidate.state.resources, &before, &after);
         }
-        candidate.state.level3d = after;
+        candidate.state.environment.level3d = after;
         Ok(())
     }
 }
