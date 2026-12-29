@@ -85,6 +85,7 @@ fn game(folder: &Path, side: &'static str, start: u64, speed: u64, heard: &Heard
 fn attached(server: &Server, client: &str) -> Option<Connection> {
     let socket = server.address.strip_prefix("http://")?.parse().ok()?;
     Some(Connection::Attached {
+        credential: crate::mcp::launch_credential(socket).ok()?,
         socket,
         client: client.to_owned(),
     })

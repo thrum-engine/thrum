@@ -32,6 +32,7 @@ export function thrumTell(line) {
     const generation = window.thrumGeneration;
     if (generation === undefined) return;
     request.open("POST", "./__thrum/told?generation=" + generation, false);
+    request.setRequestHeader("Authorization", document.querySelector('meta[name="thrum-authorization"]')?.content ?? "");
     try { request.send(line); } catch { /* The tool went away. */ }
 }
 export function thrumNow() { return performance.now(); }

@@ -684,8 +684,8 @@ target_cost = "No runtime allocation after setup, no device or platform dependen
 [external_dependencies.getrandom]
 requirement = "=0.4.3"
 license = "MIT OR Apache-2.0"
-purpose = "Issue unguessable reconnect tokens and invite codes from platform entropy"
-target_cost = "One 16-byte read per new player, including Web Crypto on Wasm. One five-byte read per invite code draw"
+purpose = "Issue launch, reconnect and invitation credentials from platform entropy"
+target_cost = "One 16-byte read per local server or new player, including Web Crypto on Wasm. One five-byte read per invite code draw"
 
 [external_dependencies.accesskit]
 requirement = "=0.24.1"

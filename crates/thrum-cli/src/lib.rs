@@ -27,6 +27,7 @@ mod get;
 mod inspect;
 mod launch;
 mod listen;
+mod loopback;
 mod mcp;
 mod metadata;
 mod one_graph;

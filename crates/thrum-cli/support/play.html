@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="thrum-authorization" content="__THRUM_AUTHORIZATION__">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Thrum</title>
 <style>
@@ -28,11 +29,12 @@ output { color: white; position: absolute; top: 1rem; left: 1rem; }
 <details id="game-settings" hidden><summary>Game settings</summary><div id="game-controls"></div></details>
 <script type="module">
 import init from "./game.js";
+const authorization = document.querySelector('meta[name="thrum-authorization"]').content;
 window.thrumStore = __THRUM_ASSET_ORIGIN__;
 window.thrumToolsUrl = __THRUM_TOOLS_URL__;
 const generation = window.thrumGeneration = __THRUM_GENERATION__;
 async function syncContent() {
-    const response = await fetch("./__thrum/content.json", {cache: "no-store"});
+    const response = await fetch("./__thrum/content.json", {cache: "no-store", headers: {Authorization: authorization}});
     if (!response.ok) throw new Error("Missing development content");
     window.thrumContent = await response.text();
 }
@@ -48,8 +50,8 @@ async function devInputs() {
         window.thrumNavigation = JSON.stringify({tab, page});
     } catch { /* Storage may be disabled. Editing still works. */ }
     const [pass, hooks] = await Promise.all([
-        fetch("./__thrum/pass.json", {cache: "no-store"}),
-        fetch("./__thrum/shaders.json", {cache: "no-store"}),
+        fetch("./__thrum/pass.json", {cache: "no-store", headers: {Authorization: authorization}}),
+        fetch("./__thrum/shaders.json", {cache: "no-store", headers: {Authorization: authorization}}),
         syncContent()
     ]);
     if (!pass.ok) throw new Error("Missing checked rules receipt");
@@ -59,9 +61,9 @@ async function devInputs() {
 }
 const restartPath = "./entry?generation=" + generation;
 const [response, handoff, replay] = await Promise.all([
-    fetch("./resume?generation=" + generation, {cache: "no-store"}),
-    fetch("./handoff?generation=" + generation, {cache: "no-store"}),
-    fetch("./replay?generation=" + generation, {cache: "no-store"}),
+    fetch("./resume?generation=" + generation, {cache: "no-store", headers: {Authorization: authorization}}),
+    fetch("./handoff?generation=" + generation, {cache: "no-store", headers: {Authorization: authorization}}),
+    fetch("./replay?generation=" + generation, {cache: "no-store", headers: {Authorization: authorization}}),
     devInputs()
 ]);
 window.thrumRestartRecord = response.ok ? await response.text() : null;
@@ -73,7 +75,7 @@ let entryQueue = Promise.resolve();
 window.thrumReportEntry = (record, warning) => {
     entryQueue = entryQueue.catch(() => {}).then(() => fetch(restartPath, {
         method: "POST",
-        headers: {"Content-Type": "application/json"},
+        headers: {Authorization: authorization, "Content-Type": "application/json"},
         body: JSON.stringify({record, warning})
     }));
 };
@@ -107,7 +109,7 @@ async function edition() {
     const started = performance.now();
     try {
         if (started - lastReport >= 100) {
-            const response = await fetch("./generation", {cache: "no-store"});
+            const response = await fetch("./generation", {cache: "no-store", headers: {Authorization: authorization}});
             const update = response.ok ? await response.text() : "";
             if (lastReport < started) await follow(update);
         }
@@ -127,7 +129,7 @@ if (window.thrumToolsUrl) {
             if (window.thrum?.exchangeDev) {
                 if (window.thrumReloadOutcome && !window.thrumOutcomeSent) {
                     const reply = await fetch("./__thrum/outcome?generation=" + generation, {
-                        method: "POST", body: window.thrumReloadOutcome
+                        method: "POST", headers: {Authorization: authorization}, body: window.thrumReloadOutcome
                     });
                     window.thrumOutcomeSent = reply.ok;
                 }
@@ -138,7 +140,8 @@ if (window.thrumToolsUrl) {
                 // Poll by GET while there is nothing to send. Chrome keeps every
                 // POST's resource until the page closes; minutes of POST polling
                 // made a reload lose the tab's renderer.
-                const news = joined ? {} : {"X-Thrum-Page": "new"};
+                const news = {Authorization: authorization};
+                if (!joined) news["X-Thrum-Page"] = "new";
                 const report = await fetch("./dev?generation=" + generation, outgoing
                     ? {method: "POST", headers: news, body: outgoing}
                     : {headers: {"X-Thrum-Dev": "poll", ...news}, cache: "no-store"});

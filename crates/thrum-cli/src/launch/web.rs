@@ -363,6 +363,7 @@ impl Server {
     fn start(edition: Edition, tools: Option<tools_page::Bridge>, announce: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
+        let local = crate::loopback::Loopback::new(listener.local_addr()?.port())?;
         let address = format!("http://{}", listener.local_addr()?);
         if announce {
             writeln!(io::stdout().lock(), "THRUM_GAME_URL={address}/")?;
@@ -380,7 +381,7 @@ impl Server {
                     match listener.accept() {
                         Ok((socket, _)) => {
                             served = Instant::now();
-                            if let Err(error) = respond(socket, &current, &address, tools.as_ref())
+                            if let Err(error) = respond(socket, &current, &local, tools.as_ref())
                                 && !matches!(
                                     error.kind(),
                                     io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
@@ -421,7 +422,7 @@ impl Drop for Server {
 fn respond(
     mut socket: TcpStream,
     edition: &Mutex<Edition>,
-    address: &str,
+    local: &crate::loopback::Loopback,
     tools: Option<&tools_page::Bridge>,
 ) -> io::Result<()> {
     // Darwin can carry nonblocking mode from the listener to an accepted socket.
@@ -445,15 +446,39 @@ fn respond(
             )
         })
     });
-    let headers = read_headers(
-        &mut reader,
-        address,
-        if path == "/dev" {
-            DEV_LIMIT
-        } else {
-            ENTRY_LIMIT
-        },
-    )?;
+    let limit = if path == "/dev" {
+        DEV_LIMIT
+    } else {
+        ENTRY_LIMIT
+    };
+    let Some(headers) = local.headers(&mut reader, limit)? else {
+        return response(
+            reader.get_mut(),
+            "403 Forbidden",
+            "text/plain",
+            b"Unexpected local request",
+        );
+    };
+    if (matches!(
+        path,
+        "/dev"
+            | "/resume"
+            | "/handoff"
+            | "/replay"
+            | "/generation"
+            | "/__thrum/pass.json"
+            | "/__thrum/content.json"
+            | "/__thrum/shaders.json"
+    ) || method == Some("POST"))
+        && (!headers.authorized || method == Some("POST") && !headers.local_origin)
+    {
+        return response(
+            reader.get_mut(),
+            "403 Forbidden",
+            "text/plain",
+            b"Expected this game's page",
+        );
+    }
     if method == Some("POST") && matches!(path, "/__thrum/validated" | "/__thrum/outcome") {
         let Some(length) = headers.length.filter(|_| headers.local_origin) else {
             return response(
@@ -549,6 +574,17 @@ fn respond(
         );
     }
     drop(reader);
+    serve_page(socket, edition, local, method, path, generation)
+}
+
+fn serve_page(
+    mut socket: TcpStream,
+    edition: &Mutex<Edition>,
+    local: &crate::loopback::Loopback,
+    method: Option<&str>,
+    path: &str,
+    generation: Option<u64>,
+) -> io::Result<()> {
     let edition = edition.lock().expect("game server edition");
     let (mime, body) = match (method, path) {
         (Some("GET"), "/" | "/index.html") => ("text/html", edition.page.as_bytes().to_vec()),
@@ -630,61 +666,21 @@ fn respond(
         _ => return response(&mut socket, "404 Not Found", "text/plain", b"Not found"),
     };
     drop(edition);
-    response(&mut socket, "200 OK", mime, &body)
-}
-
-struct Headers {
-    local_origin: bool,
-    length: Option<usize>,
-    /// The page's own empty dev-link poll (`X-Thrum-Dev: poll`).
-    dev_poll: bool,
-    /// The first exchange of a page (`X-Thrum-Page: new`).
-    dev_joins: bool,
-}
-
-fn read_headers(
-    reader: &mut BufReader<&mut TcpStream>,
-    address: &str,
-    limit: usize,
-) -> io::Result<Headers> {
-    let mut headers = Headers {
-        local_origin: false,
-        length: None,
-        dev_poll: false,
-        dev_joins: false,
-    };
-    let mut line = String::new();
-    for _ in 0..96 {
-        line.clear();
-        if (&mut *reader).take(8192).read_line(&mut line)? == 0 || line == "\r\n" {
-            return Ok(headers);
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("origin") {
-                headers.local_origin = value.trim() == address;
-            } else if name.eq_ignore_ascii_case("x-thrum-dev") {
-                headers.dev_poll = value.trim() == "poll";
-            } else if name.eq_ignore_ascii_case("x-thrum-page") {
-                headers.dev_joins = value.trim() == "new";
-            } else if name.eq_ignore_ascii_case("content-length") {
-                headers.length = value
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|len| *len <= limit);
-            }
-        }
+    if mime == "text/html" {
+        return response(
+            &mut socket,
+            "200 OK",
+            mime,
+            local.page(&String::from_utf8_lossy(&body)).as_bytes(),
+        );
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "too many HTTP request headers",
-    ))
+    response(&mut socket, "200 OK", mime, &body)
 }
 
 fn receive_entry(
     mut reader: BufReader<&mut TcpStream>,
     edition: &Mutex<Edition>,
-    headers: &Headers,
+    headers: &crate::loopback::Headers,
     generation: Option<u64>,
 ) -> io::Result<()> {
     let Some(length) = headers.length.filter(|_| headers.local_origin) else {
@@ -737,7 +733,7 @@ fn reply(
     update: Option<&str>,
 ) -> io::Result<()> {
     let mut header = format!(
-        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n",
+        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: frame-ancestors 'self'\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n",
         body.len()
     );
     if let Some(update) = update {

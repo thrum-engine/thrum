@@ -18,6 +18,7 @@ try {
 }
 await fetch("/__thrum/validated?generation=" + number, {
     method: "POST",
+    headers: {Authorization: "__THRUM_AUTHORIZATION__"},
     body: JSON.stringify(result)
 });
 </script>

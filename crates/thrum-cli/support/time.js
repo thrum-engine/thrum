@@ -79,7 +79,11 @@ export function timeStrip({ send, error }) {
         button.disabled = true;
         $("time-kept").textContent = "Keeping it…";
         try {
-            const reply = await fetch("/review/keep", { method: "POST", body: "{}" });
+            const reply = await fetch("/review/keep", {
+                method: "POST",
+                headers: {Authorization: document.querySelector('meta[name="thrum-authorization"]').content},
+                body: "{}",
+            });
             const kept = await reply.json();
             if (!kept.marker) throw new Error(kept.message ?? kept.error ?? "Nothing was kept");
             $("time-kept").textContent = `${kept.says}. Paste this to your agent:`;

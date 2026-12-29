@@ -288,7 +288,7 @@ mod tests {
             outcome: None,
             generation: 7,
             root: PathBuf::new(),
-            page: String::new(),
+            page: "__THRUM_AUTHORIZATION__".into(),
             replay: None,
             resume: None,
             handoff: None,
@@ -307,15 +307,35 @@ mod tests {
             Ok(reply)
         };
         let address = server.address.clone();
+        let authority = address.trim_start_matches("http://");
+        let landing = ask(format!("GET / HTTP/1.1\r\nHost: {authority}\r\n\r\n"))?;
+        let token = landing.split_once("\r\n\r\n").expect("landing page").1;
+        assert!(token.starts_with("Bearer "));
+        for headers in [
+            "Host: foreign.invalid\r\n".to_owned(),
+            String::new(),
+            format!("Host: {authority}\r\nSec-Fetch-Site: cross-site\r\n"),
+            format!("Host: {authority}\r\nOrigin: https://foreign.invalid\r\n"),
+        ] {
+            let refused = ask(format!("GET / HTTP/1.1\r\n{headers}\r\n"))?;
+            assert!(refused.starts_with("HTTP/1.1 403") && !refused.contains(token));
+        }
+        let no_key = ask(format!(
+            "GET /dev?generation=7 HTTP/1.1\r\nHost: {authority}\r\nX-Thrum-Dev: poll\r\n\r\n"
+        ))?;
+        assert!(no_key.starts_with("HTTP/1.1 403") && !bridge.ready());
+        let access = format!(
+            "Host: {authority}\r\nAuthorization: {token}\r\nSec-Fetch-Site: same-origin\r\n"
+        );
         let poll = |generation: u64| {
             ask(format!(
-                "POST /dev?generation={generation} HTTP/1.1\r\nOrigin: {address}\r\nContent-Length: 0\r\n\r\n"
+                "POST /dev?generation={generation} HTTP/1.1\r\n{access}Origin: {address}\r\nContent-Length: 0\r\n\r\n"
             ))
         };
         // The page's empty poll is a GET with its own header; a GET without it is refused.
         let get = |generation: u64, header: &str| {
             ask(format!(
-                "GET /dev?generation={generation} HTTP/1.1\r\n{header}\r\n"
+                "GET /dev?generation={generation} HTTP/1.1\r\n{access}{header}\r\n"
             ))
         };
         assert!(get(6, "")?.starts_with("HTTP/1.1 400 Bad Request"));

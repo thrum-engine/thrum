@@ -358,6 +358,7 @@ impl Server {
         let http = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let socket = http.local_addr()?;
         let address = format!("http://{socket}");
+        let local = crate::loopback::Loopback::new(socket.port())?;
         http.set_nonblocking(true)?;
         let bridge = Bridge::default();
         {
@@ -401,7 +402,7 @@ impl Server {
                 let stop = Arc::clone(&server.stop);
                 let stage = Stage::new(game, &browser.vars);
                 let keeper = Keeper::new(game, &server.address, browser);
-                move || serve(&http, socket, &bridge, &stop, stage, &keeper)
+                move || serve(&http, &local, &bridge, &stop, stage, &keeper)
             })?);
         server
             .workers
@@ -631,7 +632,7 @@ fn as_lines(lines: impl IntoIterator<Item = String>) -> String {
 
 fn serve(
     http: &TcpListener,
-    address: SocketAddr,
+    local: &crate::loopback::Loopback,
     bridge: &Bridge,
     stop: &AtomicBool,
     mut stage: Stage,
@@ -653,7 +654,7 @@ fn serve(
             Ok((socket, _)) => {
                 drop(respond(
                     socket,
-                    address,
+                    local,
                     bridge,
                     &mut pending,
                     &mut stage,
@@ -669,7 +670,7 @@ fn serve(
 
 fn respond(
     mut socket: TcpStream,
-    address: SocketAddr,
+    local: &crate::loopback::Loopback,
     bridge: &Bridge,
     pending: &mut polls::Pending,
     stage: &mut Stage,
@@ -684,51 +685,46 @@ fn respond(
     let mut request = line.split_ascii_whitespace();
     let method = request.next().unwrap_or("").to_owned();
     let path = request.next().unwrap_or("").to_owned();
-    let mut length = 0;
-    let mut host = false;
-    let mut local = false;
-    let authority = address.to_string();
-    let origin = format!("http://{address}");
-    for _ in 0..96 {
-        line.clear();
-        (&mut reader).take(8192).read_line(&mut line)?;
-        if line == "\r\n" {
-            break;
-        }
-        let Some((name, value)) = line.split_once(':') else {
-            return Ok(());
-        };
-        let value = value.trim();
-        if name.eq_ignore_ascii_case("host") {
-            host = value == authority;
-        }
-        if name.eq_ignore_ascii_case("origin") {
-            local = value == origin;
-        }
-        if name.eq_ignore_ascii_case("content-length") {
-            length = value.parse::<usize>().unwrap_or(usize::MAX);
-        }
-    }
-    if !host {
+    let Some(headers) = local.headers(&mut reader, 64 * 1024)? else {
         return reply(
             &mut socket,
             "403 Forbidden",
             "text/plain",
-            "Unexpected host",
+            "Unexpected local request",
+        );
+    };
+    if method == "GET" && path == "/__thrum/launch" && headers.attach {
+        return reply(&mut socket, "200 OK", "text/plain", local.credential());
+    }
+    if method == "GET" && path == "/" {
+        return reply(
+            &mut socket,
+            "200 OK",
+            "text/html; charset=utf-8",
+            &local.page(PAGE),
         );
     }
-    if (&*method, &*path) == ("POST", "/poll") && local && length <= 64 * 1024 {
+    if method == "POST" && !(headers.local_origin && headers.authorized) {
+        return reply(
+            &mut socket,
+            "403 Forbidden",
+            "text/plain",
+            "Expected this tools page",
+        );
+    }
+    let length = headers.length.unwrap_or(usize::MAX);
+    if (&*method, &*path) == ("POST", "/poll") && length <= 64 * 1024 {
         let mut payload = vec![0; length];
         reader.read_exact(&mut payload)?;
         return pending.poll(socket, bridge, &payload);
     }
-    if (&*method, &*path) == ("POST", "/review/beside") && local && length <= 1024 {
+    if (&*method, &*path) == ("POST", "/review/beside") && length <= 1024 {
         let mut payload = vec![0; length];
         reader.read_exact(&mut payload)?;
         stage.ask(serde_json::from_slice(&payload)?);
         return reply(&mut socket, "200 OK", "application/json", "{}");
     }
-    if (&*method, &*path) == ("POST", "/review/keep") && local && length <= 1024 {
+    if (&*method, &*path) == ("POST", "/review/keep") && length <= 1024 {
         let mut payload = vec![0; length];
         reader.read_exact(&mut payload)?;
         keeper.for_the_page(socket, &serde_json::from_slice(&payload)?);
@@ -742,7 +738,6 @@ fn respond(
         return reply_bytes(&mut socket, "200 OK", mime, &body);
     }
     let (mime, body) = match (&*method, &*path) {
-        ("GET", "/") => ("text/html; charset=utf-8", PAGE),
         ("GET", "/tools.js") => ("text/javascript", SCRIPT),
         ("GET", "/time.js") => ("text/javascript", TIME),
         ("GET", "/changes.js") => ("text/javascript", CHANGES),
@@ -762,7 +757,7 @@ fn reply(socket: &mut TcpStream, status: &str, mime: &str, body: &str) -> io::Re
 fn reply_bytes(socket: &mut TcpStream, status: &str, mime: &str, body: &[u8]) -> io::Result<()> {
     write!(
         socket,
-        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: {mime}\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Type: {mime}\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nContent-Length: {}\r\n\r\n",
         body.len()
     )?;
     socket.write_all(body)

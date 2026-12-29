@@ -327,7 +327,7 @@ fn check_live_refusal(inspect: bool) {
         } else {
             "trace_recording"
         };
-        for action in ["health", "status", request, "close"] {
+        for action in ["health", "launch", "status", request, "close"] {
             let mut socket = loop {
                 match listener.accept() {
                     Ok((socket, _)) => break socket,
@@ -351,6 +351,7 @@ fn check_live_refusal(inspect: bool) {
             let mut first = String::new();
             reader.read_line(&mut first).expect("HTTP request line");
             let mut length = 0;
+            let mut authorized = false;
             loop {
                 let mut header = String::new();
                 assert_ne!(
@@ -360,6 +361,8 @@ fn check_live_refusal(inspect: bool) {
                 if header == "\r\n" {
                     break;
                 }
+                authorized |=
+                    header == "Authorization: Bearer 0123456789abcdef0123456789abcdef\r\n";
                 if let Some(size) = header.strip_prefix("Content-Length: ") {
                     length = size.trim().parse::<usize>().expect("HTTP body size");
                 }
@@ -367,7 +370,11 @@ fn check_live_refusal(inspect: bool) {
             let response = if action == "health" {
                 assert_eq!(first, "GET /health HTTP/1.1\r\n");
                 String::from("Thrum tools ready")
+            } else if action == "launch" {
+                assert_eq!(first, "GET /__thrum/launch HTTP/1.1\r\n");
+                String::from("Bearer 0123456789abcdef0123456789abcdef")
             } else {
+                assert!(authorized);
                 assert_eq!(first, "POST /poll HTTP/1.1\r\n");
                 let mut bytes = vec![0; length];
                 reader.read_exact(&mut bytes).expect("poll body");

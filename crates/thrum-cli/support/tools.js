@@ -14,6 +14,7 @@ const ms = nanos => `${(nanos / 1e6).toFixed(3)} ms`;
 const buttons = [...document.querySelectorAll("nav button")];
 const layerBoxes = [...document.querySelectorAll("#layers input")];
 const client = crypto.randomUUID();
+const headers = {Authorization: document.querySelector('meta[name="thrum-authorization"]').content};
 const replies = new Map(), subscriptions = new Map(), networkReplies = new Set();
 let serial = 0, outbox = [], connected = false, view = "entities";
 let catalog, rows = [], fields = [], ordered = [], sort, selection, entityWatch, profileWatch, mindsWatch, mindsPending = false, latePending = false;
@@ -96,6 +97,7 @@ function reset() {
 async function pump() {
     try {
         const response = await fetch("/poll", {
+            headers,
             method: "POST",
             body: JSON.stringify({ client, requests: outbox.splice(0, 16) }),
         });
@@ -134,7 +136,8 @@ async function pump() {
     setTimeout(pump, connected ? 55 : 300);
 }
 addEventListener("pagehide", () => {
-    navigator.sendBeacon("/poll", JSON.stringify({ client, requests: [], close: true }));
+    void fetch("/poll", {method: "POST", headers, keepalive: true,
+        body: JSON.stringify({client, requests: [], close: true})}).catch(() => {});
 });
 function connectionLabel() {
     if (!connected) return "Waiting for game";
@@ -1260,7 +1263,7 @@ $("copy-marker").onclick = async () => {
 // Play beside. The tool runs both games and compares them, and this shows what it says.
 let beside, besideRead = 0;
 async function askBeside(what) {
-    const response = await fetch("/review/beside", { method: "POST", body: JSON.stringify(what) });
+    const response = await fetch("/review/beside", { method: "POST", headers, body: JSON.stringify(what) });
     if (!response.ok) throw new Error("The tool did not take that");
 }
 function showBeside() {

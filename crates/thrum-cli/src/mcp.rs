@@ -200,6 +200,7 @@ enum Connection {
     Scene(Box<crate::scene::Scene>),
     Attached {
         socket: std::net::SocketAddr,
+        credential: String,
         client: String,
     },
 }
@@ -1393,7 +1394,12 @@ impl<'a> Session<'a> {
         self.generation += 1;
         let nth = JOINED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let client = format!("mcp-attach-{}-{nth}", std::process::id());
-        self.running = Some(Connection::Attached { socket, client });
+        let credential = launch_credential(socket)?;
+        self.running = Some(Connection::Attached {
+            socket,
+            credential,
+            client,
+        });
         match self.first_status(timeout) {
             Ok(status) => {
                 self.inspect_live = status["result"]["recording"]["inspect"] == true;
@@ -1422,8 +1428,19 @@ impl<'a> Session<'a> {
         let closed = match self.running.take() {
             None => false,
             Some(Connection::Owned(_) | Connection::Scene(_)) => true,
-            Some(Connection::Attached { socket, client }) => {
-                drop(poll_attached(socket, &client, &[], true, false));
+            Some(Connection::Attached {
+                socket,
+                credential,
+                client,
+            }) => {
+                drop(poll_attached(
+                    socket,
+                    &credential,
+                    &client,
+                    &[],
+                    true,
+                    false,
+                ));
                 true
             }
         };
@@ -1467,9 +1484,11 @@ impl<'a> Session<'a> {
                 }
                 poll_owned(&scene.tools.bridge, pending)
             }
-            Connection::Attached { socket, client } => {
-                poll_attached(*socket, client, pending, false, wait)
-            }
+            Connection::Attached {
+                socket,
+                credential,
+                client,
+            } => poll_attached(*socket, credential, client, pending, false, wait),
         }
     }
 }
@@ -1487,8 +1506,33 @@ fn poll_owned(bridge: &Bridge, pending: &[Value]) -> Result<(VecDeque<Value>, bo
         .ok_or_else(|| "cannot open a dev link client".into())
 }
 
+/// Attach once using a non-simple header. An unrelated web origin cannot
+/// obtain a credential by embedding the URL or sending a form.
+fn launch_credential(socket: std::net::SocketAddr) -> Result<String> {
+    use std::io::Read as _;
+    let mut stream = std::net::TcpStream::connect_timeout(&socket, Duration::from_secs(2))?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    write!(
+        stream,
+        "GET /__thrum/launch HTTP/1.1\r\nHost: {socket}\r\nX-Thrum-Client: mcp\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut response = String::new();
+    stream.take(4096).read_to_string(&mut response)?;
+    if response.starts_with("HTTP/1.1 200 ")
+        && let Some((_, body)) = response.split_once("\r\n\r\n")
+        && let Some(key) = body.strip_prefix("Bearer ")
+        && key.len() == 32
+        && key.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Ok(body.to_owned());
+    }
+    Err("could not join this tools launch".into())
+}
+
 fn poll_attached(
     socket: std::net::SocketAddr,
+    credential: &str,
     client: &str,
     pending: &[Value],
     close: bool,
@@ -1502,7 +1546,7 @@ fn poll_attached(
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     write!(
         stream,
-        "POST /poll HTTP/1.1\r\nHost: {socket}\r\nOrigin: http://{socket}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /poll HTTP/1.1\r\nHost: {socket}\r\nOrigin: http://{socket}\r\nAuthorization: {credential}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     let mut response = Vec::new();
