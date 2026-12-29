@@ -14,7 +14,7 @@ use crate::pass_key::PassKey;
 pub(crate) mod program;
 use crate::timing::GpuTimings;
 
-pub(super) const SAMPLE_BYTES: u64 = size_of::<crate::records::ExposureSample>() as u64;
+pub(super) use crate::records::EXPOSURE_SAMPLE_BYTES as SAMPLE_BYTES;
 pub(super) const POLICY_BYTES: u64 = size_of::<crate::records::Policy>() as u64;
 pub(super) struct ExposureResolve {
     pub(super) policy: wgpu::Buffer,

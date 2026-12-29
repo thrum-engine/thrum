@@ -891,6 +891,14 @@ impl SyntheticView {
         self.view_proj
     }
 
+    /// The submitted depth plane must use the exact camera that rasterized it.
+    pub(crate) fn raster_camera(&self) -> crate::resources::readback::RasterCamera {
+        crate::resources::readback::RasterCamera::looking(
+            self.camera_position(),
+            self.raster_projection(),
+        )
+    }
+
     pub(super) fn raster_projection(&self) -> Mat4 {
         if self.raster_jitter_enabled() {
             self.jittered_projection()

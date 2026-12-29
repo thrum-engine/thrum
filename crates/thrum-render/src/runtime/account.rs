@@ -8,13 +8,13 @@ use super::{
     OffscreenTarget, PreparedRenderer, PreparedSynthetic, RenderError, RenderWorld, SceneSource,
 };
 use crate::{
-    atmosphere::ViewVolumeStorage,
     capabilities::{
         AmbientOcclusionSelection, CameraChainSelection, GlobalIlluminationSelection,
         HitRadianceSelection, RayStructureSelection, ReflectionsSelection, ShadowSelection,
     },
     graph::CompiledGraph,
     look::ResolvedLook,
+    memory::ViewVolumeStorage,
 };
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {

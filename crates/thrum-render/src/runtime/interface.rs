@@ -72,7 +72,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             || self
                 .submitted_capture
                 .as_ref()
-                .is_some_and(|tap| tap.source == crate::synthetic::CaptureSource::Sdr);
+                .is_some_and(|tap| tap.source == crate::resources::readback::CaptureSource::Sdr);
         let sdr_extent = sdr.then(|| match &self.active.slots[slot_index].target {
             FrameTarget::TwoD(target) => target.extent,
             FrameTarget::ThreeD(target) => {

@@ -16,7 +16,8 @@ use {
     crate::{
         contribution::{ExtentResizeJob, SecondaryResize, SecondaryViewSlot},
         resources::presentation::PresenterInputs,
-        synthetic::{CaptureSource, secondary::SecondarySet},
+        resources::readback::CaptureSource,
+        synthetic::secondary::SecondarySet,
     },
     std::sync::atomic::{AtomicBool, Ordering},
 };

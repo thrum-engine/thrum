@@ -19,13 +19,18 @@ pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingS
 use crate::contribution::{ContributionPasses, FeatureEntry};
 use crate::{
     capabilities::DeviceContext,
+    capabilities::culling::{CullMode, CullingReason, CullingSelection},
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     history::RenderViewId,
+    render_config::scale::RenderScale,
     resources::presentation::{PresentError, PresentationBinding, SurfacePresenter},
+    resources::{
+        native::NativeFrame,
+        readback::{CaptureSource, PixelReadback},
+    },
     synthetic::{
-        CaptureSource, CullMode, CullingCounts, CullingReason, CullingSelection, FrameLighting,
-        NativeFrame, OffscreenTarget, PictureRows, PixelReadback, PreparedSynthetic, RenderScale,
+        CullingCounts, FrameLighting, OffscreenTarget, PictureRows, PreparedSynthetic,
         SceneApplyReport, SceneTimingLayout, SyntheticScene, SyntheticView, ViewDiscontinuity,
         ViewStorage,
     },
@@ -268,7 +273,7 @@ pub trait SceneSource<P> {
         &self,
         _source: SourceTick,
         _alpha: f32,
-        _lights: &mut [crate::synthetic::SyntheticPointLight],
+        _lights: &mut [crate::lighting::lamps::SyntheticPointLight],
     ) {
     }
 
@@ -336,7 +341,7 @@ pub struct SpriteSceneRequests {
     /// An explicit camera culling selection.
     pub culling: Option<CullMode>,
     /// A requested reconstruction provider or explicitly disabled reconstruction.
-    pub reconstruction: crate::synthetic::Reconstruction,
+    pub reconstruction: crate::render_config::display::Reconstruction,
     /// A requested camera chain stage, refused on 2D scenes.
     pub camera_chain: crate::capabilities::CameraChainRequest,
 }
@@ -499,7 +504,7 @@ pub struct FrameSample {
     /// unsupported or unusable counters; optional absent passes have no entry.
     pub gpu_pass_ns: Option<crate::timing::SceneGpuTimings>,
     /// Dedicated Metal segment times, separate from wgpu query clock counters.
-    pub native_segment: Option<crate::synthetic::NativeSegment>,
+    pub native_segment: Option<crate::resources::native::NativeSegment>,
     /// GPU time for the optional surface blit, when it was submitted and timed.
     pub gpu_present_ns: Option<f64>,
     /// GPU time for a scene contribution's compute pass alone (already in forward), when one is
@@ -518,7 +523,7 @@ pub struct FrameSample {
     /// Preparation-time request and capability reason for this frame's generation.
     pub culling_selection: CullingSelection,
     /// Requested and resolved direct-light shadow methods.
-    pub shadow_selection: crate::synthetic::ShadowSelection,
+    pub shadow_selection: crate::capabilities::ShadowSelection,
     /// Requested and resolved ambient occlusion.
     pub ambient_occlusion: crate::capabilities::AmbientOcclusionSelection,
     /// Instances camera culling drew, read back on completion without
@@ -1031,18 +1036,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         &self.source
     }
     /// The reconstruction provider prepared for the live scene generation.
-    pub fn reconstruction(&self) -> crate::synthetic::Reconstruction {
+    pub fn reconstruction(&self) -> crate::render_config::display::Reconstruction {
         match &self.prepared {
             PreparedRenderer::ThreeD(scene) => {
                 if self.native_provider_report().is_some_and(|report| {
                     report.pass == crate::features::metalfx::PASS && report.twin.is_none()
                 }) {
-                    crate::synthetic::Reconstruction::MetalFx
+                    crate::render_config::display::Reconstruction::MetalFx
                 } else {
                     scene.reconstruction()
                 }
             }
-            PreparedRenderer::TwoD(_) => crate::synthetic::Reconstruction::Off,
+            PreparedRenderer::TwoD(_) => crate::render_config::display::Reconstruction::Off,
         }
     }
 
@@ -1080,7 +1085,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// The temporal reconstructor resolved for the prepared scene, when active.
     pub fn resolved_reconstructor(&self) -> Option<crate::capabilities::Reconstructor> {
-        use crate::{capabilities::Reconstructor, synthetic::Reconstruction};
+        use crate::{capabilities::Reconstructor, render_config::display::Reconstruction};
         match self.reconstruction() {
             Reconstruction::MetalFx => Some(Reconstructor::MetalFx),
             Reconstruction::Taau => Some(Reconstructor::Taau),

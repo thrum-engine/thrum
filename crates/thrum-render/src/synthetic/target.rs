@@ -17,8 +17,12 @@ impl OffscreenTarget {
         prepared: &super::SyntheticTargetInputs,
         profile: crate::resources::presentation::SurfaceProfile,
     ) -> Result<(), RenderError> {
-        let compiled =
-            prepared.compile_graph(self.width, self.height, self.capture_source, Some(profile))?;
+        let compiled = prepared.compile_graph(
+            self.width,
+            self.height,
+            self.capture_layout.source(),
+            Some(profile),
+        )?;
         if self.capture_layout != compiled.capture_layout {
             return Err(RenderError::GraphPassMismatch);
         }
@@ -59,7 +63,7 @@ impl OffscreenTarget {
                 let compiled = prepared.compile_graph_with_observation(
                     self.width,
                     self.height,
-                    self.capture_source,
+                    self.capture_layout.source(),
                     Some(profile),
                     super::ForwardObservationMode::Depth,
                 )?;
@@ -76,7 +80,7 @@ impl OffscreenTarget {
                 let compiled = prepared.compile_graph_with_observation(
                     self.width,
                     self.height,
-                    self.capture_source,
+                    self.capture_layout.source(),
                     Some(profile),
                     super::ForwardObservationMode::DepthAndIdentity,
                 )?;

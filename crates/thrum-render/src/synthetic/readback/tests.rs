@@ -65,8 +65,8 @@ fn metal_readback_preserves_sdr_and_linear_channels_and_removes_row_padding() {
                     });
                 }
                 let mut readback = target.readback(&device);
-                readback
-                    .copy_into(&mut encoder, &target, None, None)
+                target
+                    .copy_into(&mut encoder, &mut readback, None, None)
                     .unwrap();
                 queue.submit([encoder.finish()]);
                 device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

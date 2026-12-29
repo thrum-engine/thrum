@@ -278,8 +278,8 @@ fn submitted_colour(
 ) -> Vec<u8> {
     let mut readback = target.readback(device);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    readback
-        .copy_into(&mut encoder, target, None, None)
+    target
+        .copy_into(&mut encoder, &mut readback, None, None)
         .expect("submitted colour copy");
     queue.submit([encoder.finish()]);
     device

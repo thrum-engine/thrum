@@ -12,7 +12,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         canvas: Option<&wgpu::Texture>,
     ) -> Result<
         (
-            Option<crate::synthetic::PixelReadback>,
+            Option<crate::resources::readback::PixelReadback>,
             wgpu::SubmissionIndex,
         ),
         FrameError,
@@ -96,7 +96,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .view_with_history_reset(&frame_scene.view)
             .without_jitter();
         let cut = self.scene.view.camera_cut();
-        if self.prepared.reconstruction() != crate::synthetic::Reconstruction::Off {
+        if self.prepared.reconstruction() != crate::render_config::display::Reconstruction::Off {
             // This detached endpoint oracle owns no submitted temporal sample.
             // The real T2 tap instead captures the ordinary reconstructed frame.
             self.scene.view = self

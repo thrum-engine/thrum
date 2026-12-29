@@ -169,7 +169,6 @@ impl OffscreenTarget {
             device,
             &inputs,
             [width, height],
-            capture_source,
             compiled,
             selection,
             None,
@@ -374,7 +373,7 @@ impl PreparedSynthetic {
         observation: Option<ForwardObservationFrame<'_>>,
     ) -> Result<ForwardObservationResult, RenderError> {
         if let Some(readback) = readback.as_deref() {
-            readback.check_target(target)?;
+            target.check_readback(readback)?;
         }
         let attachment_extent = target.extent();
         let active_rect = target.forward_rect();

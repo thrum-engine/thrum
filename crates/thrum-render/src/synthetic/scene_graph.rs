@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 const SUN_MAPS_OWNER: u64 = 0x5355_4e4d;
 
 pub(crate) struct CompiledScene {
-    pub(super) capture_layout: super::readback::CaptureLayout,
+    pub(super) capture_layout: crate::resources::readback::CaptureLayout,
     pub(super) day: SceneGraphs<CompiledGraph>,
     pub(super) night: Option<SceneGraphs<CompiledGraph>>,
     pub(super) ids: TargetResources,
@@ -33,7 +33,7 @@ pub(crate) struct CompiledScene {
 
 impl CompiledScene {
     pub(crate) fn capture_extent(&self) -> [u32; 2] {
-        self.capture_layout.extent
+        self.capture_layout.extent()
     }
 
     /// The most timestamped passes any variant records.
@@ -1118,7 +1118,7 @@ impl super::SyntheticTargetInputs {
         else {
             return Err(RenderError::GraphPassMismatch);
         };
-        let capture_layout = super::readback::CaptureLayout::new(
+        let capture_layout = crate::resources::readback::CaptureLayout::new(
             [*width, *height],
             capture_source,
             self.capabilities.limits(),
@@ -1484,10 +1484,9 @@ impl super::SyntheticTargetInputs {
         graph: &mut FrameGraph,
         output: &ResourceId,
         exposure: &ResourceId,
-        layout: super::readback::CaptureLayout,
+        layout: crate::resources::readback::CaptureLayout,
     ) -> Result<PassBody, RenderError> {
-        let bytes =
-            u64::from(layout.row_bytes) * u64::from(layout.extent[1]) + exposure::SAMPLE_BYTES;
+        let bytes = layout.staging_bytes();
         let destination = graph.resource(
             ResourceDescriptor::Buffer {
                 bytes,

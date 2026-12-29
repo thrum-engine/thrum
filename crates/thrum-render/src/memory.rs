@@ -7,6 +7,15 @@
 
 use std::collections::HashSet;
 
+/// Resident storage of the opted-in view volume, for renderer diagnostics.
+#[derive(Debug)]
+pub struct ViewVolumeStorage {
+    /// Cells across, down and along one view ray.
+    pub grid: [u32; 3],
+    /// Logical bytes of each prepared buffer and texture.
+    pub resources: Vec<(&'static str, u64)>,
+}
+
 /// What one owner holds.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MemoryHeld {

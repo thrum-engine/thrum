@@ -8,15 +8,6 @@ use glam::Vec3;
 /// follow the same tangent as molecular and aerosol transport.
 pub const PLANET_RADIUS_METRES: f32 = crate::shader_constants::PLANET_RADIUS;
 
-/// Resident storage of the opted-in view volume, for renderer diagnostics.
-#[derive(Debug)]
-pub struct ViewVolumeStorage {
-    /// Cells across, down and along one view ray.
-    pub grid: [u32; 3],
-    /// Logical bytes of each prepared buffer and texture.
-    pub resources: Vec<(&'static str, u64)>,
-}
-
 /// Submitted frames for the view volume's temporal blend to settle after a cut.
 /// The reset frame already contains a complete transport column.
 pub const VIEW_VOLUME_SETTLE_FRAMES: u32 = 8;

@@ -138,14 +138,14 @@ impl<'a, W: FrameWorld, V: SceneSource<W::Page>> AdvancedFrame<'a, W, V> {
     /// Returns an extraction, scale selection or GPU encoding fault.
     pub fn encode_scene_with_scale(
         self,
-        scale_for_tick: impl FnOnce(u64) -> crate::synthetic::RenderScale,
+        scale_for_tick: impl FnOnce(u64) -> crate::render_config::scale::RenderScale,
     ) -> Result<EncodedFrame<'a, W, V>, FrameError> {
         self.encode_scene_at_scale(|tick| Some(scale_for_tick(tick)))
     }
 
     fn encode_scene_at_scale(
         mut self,
-        scale_for_tick: impl FnOnce(u64) -> Option<crate::synthetic::RenderScale>,
+        scale_for_tick: impl FnOnce(u64) -> Option<crate::render_config::scale::RenderScale>,
     ) -> Result<EncodedFrame<'a, W, V>, FrameError> {
         if !self.can_acquire_serial() {
             return Err(FrameError::InvalidState(

@@ -7,6 +7,7 @@ use super::{
     RenderView, RenderWorld, SceneSource, SplitViews, SubmitFrame, TemporalMode, ViewDiscontinuity,
     ViewPane, preparation,
 };
+use crate::resources::readback::CaptureLayout;
 use std::mem::swap;
 
 impl RenderView {
@@ -429,13 +430,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if !readback {
             return Ok((None, last));
         }
-        let row = (grid.window[0] * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let layout = CaptureLayout::for_extent(grid.window, CaptureSource::Sdr)
+            .map_err(FrameError::Render)?;
         let mut pixels = PixelReadback::new(
             &self.device,
             self.generation,
-            grid.window,
-            CaptureSource::Sdr,
-            row,
+            layout,
             "split-screen endpoint",
         );
         let mut encoder = self

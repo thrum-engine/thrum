@@ -4,7 +4,7 @@ use super::{
     PickAsk, Picked, PickedThing, Thing,
     probe::{Bytes, Landing, Layer, Stored},
 };
-use crate::{resources::columns::SourceTick, synthetic::RasterCamera};
+use crate::{resources::columns::SourceTick, resources::readback::RasterCamera};
 
 /// Less of a pixel than this is not worth a word.
 const LEAST: f32 = 0.02;

@@ -6,9 +6,10 @@ use super::{
     preparation,
 };
 use crate::{
+    capabilities::{ShadowSelection, culling::CullMode},
     contribution::{EffectTime, FeatureEntry, SpriteContributionSurface},
+    resources::readback::{CaptureSource, PixelReadback},
     sprite::SpriteTarget,
-    synthetic::{CaptureSource, CullMode, PixelReadback, ShadowSelection},
 };
 use std::{sync::Arc, time::Duration};
 

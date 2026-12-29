@@ -6,8 +6,9 @@ use crate::{
         DisplayRecord, FrameCost, GivesWay, Governor, Limit, Order, QualityState, SampleMark,
         TimingSource,
     },
+    resources::native::{NativeOutcome, NativeSegment},
     resources::quality::QualityKnob,
-    synthetic::{NativeOutcome, NativeSegment, PreparedSynthetic},
+    synthetic::PreparedSynthetic,
     timing::TimingCategory,
 };
 use std::{

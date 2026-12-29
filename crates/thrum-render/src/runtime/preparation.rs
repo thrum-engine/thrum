@@ -11,11 +11,12 @@ use crate::{
     capabilities::{DeviceContext, RayStructureSelection},
     contribution::ContributionPasses,
     resources::presentation::{SurfacePresenter, SurfaceProfile},
+    resources::readback::CaptureSource,
     solid::Solid,
     sprite::{PreparedSprites, SpriteTarget, interface::SpriteInputs},
     synthetic::{
-        CaptureSource, ForwardObservationRequest, ForwardObservationSelection, FrameLighting,
-        OffscreenTarget, PreparedSynthetic, RetainedRayMeshes, SceneTimingLayout, SyntheticScene,
+        ForwardObservationRequest, ForwardObservationSelection, FrameLighting, OffscreenTarget,
+        PreparedSynthetic, RetainedRayMeshes, SceneTimingLayout, SyntheticScene,
         SyntheticTargetInputs, select_forward_observation_for_capabilities,
     },
     timing::{GpuTimings, TimingRecords},
@@ -371,7 +372,10 @@ impl FrameTarget {
         }
     }
 
-    pub(super) fn readback(&self, device: &wgpu::Device) -> crate::synthetic::PixelReadback {
+    pub(super) fn readback(
+        &self,
+        device: &wgpu::Device,
+    ) -> crate::resources::readback::PixelReadback {
         match self {
             Self::ThreeD(target) => target.readback(device),
             Self::TwoD(target) => target.readback(device),
@@ -1005,7 +1009,6 @@ impl TargetPreparation {
                         capabilities.device(),
                         prepared,
                         extent,
-                        source,
                         compiled,
                         observed,
                         Some(flight),

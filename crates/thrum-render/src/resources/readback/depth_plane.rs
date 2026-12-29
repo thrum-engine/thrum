@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use glam::{DMat4, DVec3, Mat4, Vec3};
 
-use super::{RenderError, SyntheticView};
+use crate::error::RenderError;
 
 /// The camera one submission rasterized with, sub-pixel offset included.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,10 +15,6 @@ pub(crate) struct RasterCamera {
 }
 
 impl RasterCamera {
-    pub(crate) fn of(view: &SyntheticView) -> Self {
-        Self::looking(view.camera_position(), view.raster_projection())
-    }
-
     /// The camera at a place, with its world to clip matrix.
     pub(crate) fn looking(position: [f32; 3], view_proj: Mat4) -> Self {
         let position = Vec3::from_array(position);
@@ -89,7 +85,7 @@ impl DepthPlane {
 }
 
 /// The buffer one submission copies its depth into.
-pub(crate) struct DepthReadback {
+pub(super) struct DepthReadback {
     pub(super) buffer: wgpu::Buffer,
     extent: [u32; 2],
     bytes_per_row: u32,
@@ -100,7 +96,11 @@ pub(crate) struct DepthReadback {
 
 impl DepthReadback {
     pub(super) fn new(device: &wgpu::Device, extent: [u32; 2]) -> Self {
-        let bytes_per_row = (extent[0] * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let bytes_per_row = u32::try_from(super::layout::padded_bytes(
+            extent[0],
+            u32::try_from(size_of::<f32>()).expect("depth texel size"),
+        ))
+        .expect("prepared depth row");
         Self {
             buffer: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("submitted depth readback"),
@@ -185,7 +185,7 @@ impl DepthReadback {
 
 #[cfg(test)]
 mod tests {
-    use super::{DepthPlane, RasterCamera};
+    use super::DepthPlane;
     use crate::synthetic::SyntheticView;
 
     #[test]
@@ -208,7 +208,7 @@ mod tests {
         .expect("a checked view");
         let point = glam::DVec3::new(40_016.0, 9.5, -10.0);
         // Project the way the vertex shader does, relative to the camera.
-        let raster = RasterCamera::of(&view);
+        let raster = view.raster_camera();
         let clip = raster
             .clip_to_offset
             .inverse()

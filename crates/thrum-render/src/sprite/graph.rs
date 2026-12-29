@@ -29,10 +29,8 @@ use crate::{
     resources::presentation::{
         self as present, PresentationBinding, SurfacePresenter, SurfaceProfile,
     },
-    synthetic::{
-        CaptureSource, PixelReadback,
-        display::{DISPLAY_REFERRED_PASS, DisplayReferredStage},
-    },
+    resources::readback::{CaptureLayout, CaptureSource, PixelReadback},
+    synthetic::display::{DISPLAY_REFERRED_PASS, DisplayReferredStage},
     timing::{GpuTimings, PassTiming, ScenePassContext, TimingCategory, TimingRecord},
 };
 use crate::{
@@ -418,8 +416,8 @@ impl SpriteTarget {
         let capabilities = &prepared.capabilities;
         let device = capabilities.site();
         let generation = capabilities.generation();
-        let row_bytes = padded_row_bytes(extent, source)?;
-        let readback_bytes = u64::from(row_bytes) * u64::from(extent[1]) + 32;
+        let layout = CaptureLayout::for_extent(extent, source)?;
+        let readback_bytes = layout.staging_bytes();
         let float = surface_profile.is_some_and(|profile| profile.format == SCENE_FORMAT);
         if float && prepared.tone.float().is_none() {
             return Err(RenderError::Present(
@@ -431,12 +429,8 @@ impl SpriteTarget {
         {
             return Err(RenderError::UnsupportedSpriteCapture);
         }
-        if extent
-            .into_iter()
-            .any(|side| side == 0 || side > capabilities.limits().max_texture_dimension_2d)
-            || readback_bytes > capabilities.limits().max_buffer_size
-            || surface_profile.is_some_and(|profile| profile.extent != extent)
-        {
+        layout.validate(capabilities.limits())?;
+        if surface_profile.is_some_and(|profile| profile.extent != extent) {
             return Err(RenderError::TargetExtent);
         }
 
@@ -538,8 +532,7 @@ impl SpriteTarget {
         } else {
             &sdr
         };
-        let sdr_bytes =
-            u64::from(padded_row_bytes(extent, CaptureSource::Sdr)?) * u64::from(extent[1]) + 32;
+        let sdr_bytes = CaptureLayout::for_extent(extent, CaptureSource::Sdr)?.staging_bytes();
         // Ordinary SDR and an EDR host recording SDR use the same transfer
         // and checkpoint. Stages writing the image belong before this copy.
         let sdr_output = output_graphs(
@@ -704,9 +697,7 @@ impl SpriteTarget {
         PixelReadback::new(
             device,
             self.generation,
-            self.extent,
-            source,
-            padded_row_bytes(self.extent, source).expect("validated sprite row size"),
+            CaptureLayout::for_extent(self.extent, source).expect("validated sprite row size"),
             "sprite pixel readback",
         )
     }
@@ -850,14 +841,6 @@ fn contribution_passes(
     }
     ordered.extend(effects.simulate);
     Ok(ordered)
-}
-
-fn padded_row_bytes(extent: [u32; 2], source: CaptureSource) -> Result<u32, RenderError> {
-    extent[0]
-        .checked_mul(source.bytes_per_pixel())
-        .and_then(|value| value.checked_add(255))
-        .map(|value| value / 256 * 256)
-        .ok_or(RenderError::TargetExtent)
 }
 
 fn colour_usage() -> wgpu::TextureUsages {

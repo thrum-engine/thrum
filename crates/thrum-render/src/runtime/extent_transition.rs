@@ -1,7 +1,7 @@
 //! Debounce and single-owner preparation for a native surface generation.
 
 use super::{FrameError, FrameOutput, PreparedExtent, SurfaceSwitch};
-use crate::synthetic::RenderScale;
+use crate::render_config::scale::RenderScale;
 use std::{
     sync::{
         Arc,

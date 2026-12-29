@@ -9,8 +9,8 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::{
-    LensPicture, MOTION_FORMAT, OffscreenTarget, PreparedSynthetic, REACTIVE_FORMAT, RasterCamera,
-    RenderError, SCENE_FORMAT, camera_culling, caster_box, forward::CameraDraw,
+    LensPicture, MOTION_FORMAT, OffscreenTarget, PreparedSynthetic, REACTIVE_FORMAT, RenderError,
+    SCENE_FORMAT, camera_culling, caster_box, forward::CameraDraw,
 };
 use crate::pick::{
     MOST_LAYERS, PickPass, PickView, QUERIES, Thing, across, box_corners, ndc,
@@ -18,6 +18,7 @@ use crate::pick::{
     screen_box,
     taken::{Place, Solids},
 };
+use crate::resources::readback::RasterCamera;
 
 /// What a pick needs of the frame that was just submitted.
 struct Look {

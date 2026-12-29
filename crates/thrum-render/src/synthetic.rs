@@ -50,11 +50,9 @@ pub use cluster_probe::LightListProbe;
 pub(crate) mod camera_bloom;
 pub(crate) mod camera_eye;
 mod contributed;
-mod depth_plane;
 pub(crate) mod display;
 pub(crate) mod exposure;
-pub(crate) use depth_plane::RasterCamera;
-pub use depth_plane::{DepthPlane, SurfacePoint};
+use crate::resources::readback::CaptureLayout;
 mod forward;
 mod forward_observation;
 mod memory;
@@ -94,7 +92,7 @@ pub(crate) mod raytrace;
 pub(crate) use raytrace::RetainedRayMeshes;
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
-pub(crate) mod readback;
+mod readback;
 pub use crate::render_config::scale::RenderScale;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
@@ -130,8 +128,8 @@ use crate::resources::native::{NativeBinding, NativeGraph, NativeProvider};
 pub use crate::resources::native::{
     NativeOutcome, NativeProviderReport, NativeSegment, NativeTwinSelection, TwinReason,
 };
+pub use crate::resources::readback::{CaptureSource, DepthPlane, PixelReadback, SurfacePoint};
 pub use native_witness::{NativeWitness, NativeWitnessReport};
-pub use readback::{CaptureSource, PixelReadback};
 pub use temporal::TEMPORAL_WITNESS_JSON;
 pub use view::JITTER_FRAMES;
 
@@ -565,15 +563,14 @@ impl SceneContext<'_> {
     }
 
     fn copy(&mut self, _pass: &CompiledPass) -> Result<(), RenderError> {
-        self.readback
-            .as_deref_mut()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .copy_into(
-                self.encoder,
-                self.target,
-                Some(&self.prepared.exposure.samples[self.exposure_side]),
-                self.native,
-            )
+        self.target.copy_into(
+            self.encoder,
+            self.readback
+                .as_deref_mut()
+                .ok_or(RenderError::GraphPassMismatch)?,
+            Some(&self.prepared.exposure.samples[self.exposure_side]),
+            self.native,
+        )
     }
 }
 
@@ -1577,7 +1574,7 @@ impl PreparedSynthetic {
         let mut readback = readback;
         let Some(depth) = readback.as_deref().and_then(PixelReadback::depth_buffer) else {
             if let Some(readback) = readback.as_deref() {
-                readback.check_target(target)?;
+                target.check_readback(readback)?;
             }
             return self.encode_inner(
                 encoder,
@@ -1616,7 +1613,7 @@ impl PreparedSynthetic {
         };
         let view = self.pending_view().unwrap_or(&self.view_sample);
         let [_, _, width, height] = result.active_rect;
-        readback.depth_recorded(encoder, [width, height], RasterCamera::of(view));
+        readback.depth_recorded(encoder, [width, height], view.raster_camera());
         Ok(())
     }
 
@@ -1632,7 +1629,7 @@ impl PreparedSynthetic {
         timings: Option<&mut GpuTimings>,
         readback: &mut PixelReadback,
     ) -> Result<(), RenderError> {
-        readback.check_target(target)?;
+        target.check_readback(readback)?;
         self.encode_inner(
             encoder,
             generation,
@@ -1932,7 +1929,6 @@ pub struct OffscreenTarget {
     bloom: Option<camera_bloom::BloomTarget>,
     eye: Option<camera_eye::EyeTarget>,
     screen_reflection: Option<screen_reflection::Target>,
-    capture_source: CaptureSource,
     device: wgpu::Device,
     prepared_owner: Arc<()>,
     day_graphs: SceneGraphs<ExecutableGraph<SceneFamily>>,
@@ -1969,7 +1965,7 @@ pub struct OffscreenTarget {
     width: u32,
     height: u32,
     generation: u64,
-    capture_layout: readback::CaptureLayout,
+    capture_layout: CaptureLayout,
     frame_revision: u64,
 }
 
@@ -2080,21 +2076,19 @@ impl OffscreenTarget {
             return Err(RenderError::StaleTarget);
         }
         let compiled = inputs.compile_graph(width, height, capture_source, None)?;
-        Self::from_compiled_graph(device, &inputs, [width, height], capture_source, compiled)
+        Self::from_compiled_graph(device, &inputs, [width, height], compiled)
     }
 
     pub(crate) fn from_compiled_graph(
         device: &wgpu::Device,
         prepared: &SyntheticTargetInputs,
         extent: [u32; 2],
-        capture_source: CaptureSource,
         compiled: scene_graph::CompiledScene,
     ) -> Result<Self, RenderError> {
         Self::from_compiled_graph_with_observation(
             device,
             prepared,
             extent,
-            capture_source,
             compiled,
             ForwardObservationSelection::default(),
             None,
@@ -2109,7 +2103,6 @@ impl OffscreenTarget {
         device: &wgpu::Device,
         prepared: &SyntheticTargetInputs,
         [width, height]: [u32; 2],
-        capture_source: CaptureSource,
         compiled: scene_graph::CompiledScene,
         observation_selection: ForwardObservationSelection,
         mut flight: Option<&mut crate::graph::ViewGraphSlot>,
@@ -2307,14 +2300,13 @@ impl OffscreenTarget {
             device,
             prepared,
             [width, height],
-            capture_source,
+            capture_layout.source(),
             observation_selection,
         )?;
         Ok(Self {
             draws: crate::device::draws::DrawCounts::default(),
             secondary,
             native,
-            capture_source,
             effects,
             soft_sun,
             ambient,
@@ -2410,11 +2402,11 @@ impl OffscreenTarget {
     }
 
     pub(crate) fn capture_source(&self) -> CaptureSource {
-        self.capture_source
+        self.capture_layout.source()
     }
 
     pub(crate) fn capture_extent(&self) -> [u32; 2] {
-        self.capture_layout.extent
+        self.capture_layout.extent()
     }
 
     fn set_drawn_viewport(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -2495,9 +2487,7 @@ impl OffscreenTarget {
         PixelReadback::new(
             device,
             self.generation,
-            self.capture_layout.extent,
-            self.capture_source,
-            self.capture_layout.row_bytes,
+            self.capture_layout,
             "synthetic pixel readback",
         )
     }

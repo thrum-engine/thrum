@@ -3,11 +3,9 @@
 
 mod aerosol;
 mod frame;
+pub use crate::memory::ViewVolumeStorage;
 pub use aerosol::Aerosol;
-pub use frame::{
-    AtmosphereFrame, PLANET_GROUND, PLANET_RADIUS_METRES, VIEW_VOLUME_SETTLE_FRAMES,
-    ViewVolumeStorage,
-};
+pub use frame::{AtmosphereFrame, PLANET_GROUND, PLANET_RADIUS_METRES, VIEW_VOLUME_SETTLE_FRAMES};
 
 pub(crate) mod camera;
 pub(crate) mod charts;

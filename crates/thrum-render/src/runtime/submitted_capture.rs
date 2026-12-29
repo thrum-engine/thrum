@@ -4,7 +4,9 @@ use super::Instant;
 use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
 use crate::extract::SourceTick;
 use crate::resources::presentation::SurfacePresenter;
-use crate::synthetic::{CaptureSource, DepthPlane, PixelReadback, readback::CopyTiming};
+use crate::resources::readback::{
+    CaptureLayout, CaptureSource, CopyTiming, DepthPlane, PixelReadback,
+};
 
 /// Operational capture working-set policy, validated before allocation.
 #[derive(Clone, Copy, Debug)]
@@ -346,16 +348,9 @@ impl Tap {
             let mut readback = if self.source == CaptureSource::Edr
                 || self.extent != target.capture_extent()
             {
-                let row = (self.extent[0] * self.source.bytes_per_pixel())
-                    .next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-                PixelReadback::new(
-                    device,
-                    self.generation,
-                    self.extent,
-                    self.source,
-                    row,
-                    "window readback",
-                )
+                let layout = CaptureLayout::for_extent(self.extent, self.source)
+                    .expect("admitted window capture");
+                PixelReadback::new(device, self.generation, layout, "window readback")
             } else {
                 match target {
                     super::FrameTarget::TwoD(target) => target.readback_from(device, self.source),
@@ -367,7 +362,7 @@ impl Tap {
             {
                 readback = readback.with_depth(device, target.extent());
             }
-            readback.copy_timing = self.spare_timers.pop();
+            readback.attach_timer(self.spare_timers.pop());
             self.slots.push(Slot {
                 readback,
                 reserved: false,
@@ -391,7 +386,7 @@ impl Tap {
     fn trim_retired(&mut self, spare_timers: &mut Vec<CopyTiming>) {
         self.slots.retain_mut(|slot| {
             if !slot.reserved && !slot.retired {
-                spare_timers.extend(slot.readback.copy_timing.take());
+                spare_timers.extend(slot.readback.take_timer());
             }
             slot.reserved
         });
@@ -403,7 +398,7 @@ impl Tap {
     }
 
     fn allocation_bytes(&self) -> u64 {
-        let (staging, cpu) = capture_buffer_bytes(self.extent, self.source);
+        let (staging, cpu) = self.source.buffer_bytes(self.extent);
         staging * self.slots.len() as u64 + cpu * self.cpu_capacity as u64
     }
 
@@ -823,7 +818,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if tap.source != CaptureSource::Edr && target.capture_source() != tap.source {
             return;
         }
-        let (staging_bytes, cpu_bytes) = capture_buffer_bytes(tap.extent, tap.source);
+        let (staging_bytes, cpu_bytes) = tap.source.buffer_bytes(tap.extent);
         // Keep every active allocation and find room for one CPU buffer before
         // adding staging slots. A queue of copies with no CPU capacity can't drain.
         let min_cpu = tap.cpu_capacity.max(1);
@@ -909,7 +904,7 @@ pub(super) fn validate_capture_budget(
     source: CaptureSource,
     limits: CaptureLimits,
 ) -> Result<(), FrameError> {
-    let (staging_bytes, cpu_bytes) = capture_buffer_bytes(extent, source);
+    let (staging_bytes, cpu_bytes) = source.buffer_bytes(extent);
     let bytes = staging_bytes
         .checked_mul(limits.staging_slots as u64)
         .zip(cpu_bytes.checked_mul(limits.cpu_buffers as u64))
@@ -923,16 +918,6 @@ pub(super) fn validate_capture_budget(
         ));
     }
     Ok(())
-}
-
-fn capture_buffer_bytes(extent: [u32; 2], source: CaptureSource) -> (u64, u64) {
-    let row = u64::from(extent[0]) * u64::from(source.bytes_per_pixel());
-    let height = u64::from(extent[1]);
-    let padded_row = row.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
-    (
-        padded_row.saturating_mul(height).saturating_add(32),
-        row.saturating_mul(height),
-    )
 }
 
 impl Tap {
@@ -955,14 +940,14 @@ impl Tap {
             .and_then(|stamp| stamp.sample.native_segment.as_ref())
         {
             match segment.outcome() {
-                crate::synthetic::NativeOutcome::Pending => return Ok(None),
-                crate::synthetic::NativeOutcome::Failed => {
+                crate::resources::native::NativeOutcome::Pending => return Ok(None),
+                crate::resources::native::NativeOutcome::Failed => {
                     return Err(FrameError::NativeCommandBuffer {
                         generation: segment.generation,
                     });
                 }
-                crate::synthetic::NativeOutcome::Timed(_)
-                | crate::synthetic::NativeOutcome::Unmeasured => {}
+                crate::resources::native::NativeOutcome::Timed(_)
+                | crate::resources::native::NativeOutcome::Unmeasured => {}
             }
         }
         // Resolve only after completion, in later render-coordinator work.
