@@ -281,12 +281,13 @@ struct Mind {
     down: bool,
 }
 
-pub(super) fn step(
+pub(super) fn step<'a>(
     walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
     others: &Others<'_, '_, '_, '_>,
     watchers: &mut Watchers<'_, '_, '_, '_>,
     noises: &mut Noises3d,
-    (level, family, down, rooms): (&Level3d<'_>, &Family<'_>, &[Entity], Option<&Rooms<'_>>),
+    (level, family, down): (&Level3d<'_>, &Family<'_>, &[Entity]),
+    rooms: impl FnOnce(usize) -> Option<Rooms<'a>>,
     tick: Tick,
 ) -> Result {
     let tree = family.tree();
@@ -330,10 +331,17 @@ pub(super) fn step(
     for (.., ago) in noises.0.iter_mut().filter_map(|noise| noise.tells.as_mut()) {
         *ago += passed;
     }
+    // Partitioning the ground is only needed when somebody can hear.
+    let listens = |mind: &Mind| !mind.down && mind.senses.hears != 0;
+    let rooms = if !noises.0.is_empty() && minds.iter().any(listens) {
+        rooms(noises.0.len())
+    } else {
+        None
+    };
     for mind in &mut minds {
         mind.remember(passed, tick, &body);
-        if !mind.down {
-            mind.listen(&noises.0, rooms, tick, &body);
+        if !noises.0.is_empty() && listens(mind) {
+            mind.listen(&noises.0, rooms.as_ref(), tick, &body);
         }
     }
     noises.0.clear();
@@ -521,17 +529,18 @@ impl Mind {
     ) {
         let senses = &mut self.senses;
         let mut loudest: Option<(Num, Vec3, Seconds)> = None;
-        for noise in noises {
+        let parted = rooms.map(|rooms| rooms.listening(senses.at));
+        for (index, noise) in noises.iter().enumerate() {
             let off = noise.place - senses.at;
             let louder = noise.carries * senses.hears - off.length();
             // Nobody hears himself. Whoever cries out stands where the cry is.
             let here = || vec3(off.x, 0, off.z).length() < 0.5 && off.y.abs() < 2.5;
             let own = noise.by == Some(self.watcher.who) || noise.tells.is_some() && here();
-            if senses.hears == 0 || louder < 0 || own {
+            if louder < 0 || own {
                 continue;
             }
             // A shut door takes half of it.
-            let muffled = rooms.is_some_and(|rooms| rooms.part(noise.place, senses.at));
+            let muffled = parted.as_ref().is_some_and(|shut| shut(index, noise.place));
             let louder = if muffled {
                 louder - noise.carries * senses.hears / 2
             } else {
@@ -685,3 +694,6 @@ impl Senses3d {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

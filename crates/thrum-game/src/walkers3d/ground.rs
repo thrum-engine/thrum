@@ -6,6 +6,7 @@
 //! from a restored image or on the first request after a rewind.
 
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
@@ -689,16 +690,17 @@ impl GroundWork {
 
     /// The ground with all its doors open and with those walled up that are shut, by which it is known
     /// who is shut off from whom. Nothing when no door is.
-    pub(super) fn rooms(&mut self, shut: &Barred) -> Option<Rooms<'_>> {
+    pub(super) fn rooms(&mut self, shut: Barred, noises: usize) -> Option<Rooms<'_>> {
         if shut.is_empty() || self.memory.sorts.is_empty() {
             return None;
         }
-        self.walled(0, shut);
-        let derived = self.derived(0);
+        let derived = self.derived_mut(0);
+        derived.prepare(&shut);
         Some(Rooms {
             joined: &derived.ground,
-            parted: derived.walled.get(shut)?,
-            shut: shut.clone(),
+            parted: derived.walled.get(&shut)?,
+            shut,
+            noises: (0..noises).map(|_| OnceCell::new()).collect(),
         })
     }
 
@@ -1517,30 +1519,55 @@ pub(super) struct Ask {
     pub(super) goal: usize,
 }
 
-/// The rooms of a level, as its doors stand.
+/// The rooms for one step. The noises keep their order while everybody listens.
 pub(super) struct Rooms<'a> {
     joined: &'a Ground,
     parted: &'a Ground,
     shut: Barred,
+    noises: Vec<OnceCell<Option<HearingPlace>>>,
+}
+
+/// The polygon with the doors open, then its sides with the doors shut.
+/// A doorway belongs to every room it opens into.
+struct HearingPlace {
+    poly: PolyRef,
+    joined: Option<u32>,
+    sides: OnceCell<Vec<u32>>,
 }
 
 impl Rooms<'_> {
-    /// Whether only shut doors lead from one place to another. A doorway is part of the rooms on both of
-    /// its sides, so what is done to a leaf is heard in either.
-    pub(super) fn part(&self, one: Vec3, other: Vec3) -> bool {
-        let spot = |at| {
-            let near = [num(1.0).0, num(2.5).0];
-            self.joined.nearest(point(at), near, |_| true)
-        };
-        let Some((one, other)) = spot(one).zip(spot(other)) else {
-            return false;
-        };
-        if self.joined.island(one.poly) != self.joined.island(other.poly) {
-            return false;
+    fn locate(&self, at: Vec3) -> Option<HearingPlace> {
+        let near = [num(1.0).0, num(2.5).0];
+        let poly = self.joined.nearest(point(at), near, |_| true)?.poly;
+        Some(HearingPlace {
+            poly,
+            joined: self.joined.island(poly),
+            sides: OnceCell::new(),
+        })
+    }
+
+    fn sides<'a>(&self, at: &'a HearingPlace) -> &'a [u32] {
+        at.sides
+            .get_or_init(|| self.parted.islands_at(self.joined, at.poly, &self.shut))
+    }
+
+    /// Whether a shut door parts this listener from each noise in range.
+    /// Locate the listener and each noise only on their first audible pair.
+    pub(super) fn listening(&self, at: Vec3) -> impl Fn(usize, Vec3) -> bool + '_ {
+        let ears = OnceCell::new();
+        move |index, there| {
+            let Some(listener) = ears.get_or_init(|| self.locate(at)) else {
+                return false;
+            };
+            let Some(sound) = self.noises[index].get_or_init(|| self.locate(there)) else {
+                return false;
+            };
+            if listener.joined != sound.joined {
+                return false;
+            }
+            let rooms = self.sides(listener);
+            !self.sides(sound).iter().any(|room| rooms.contains(room))
         }
-        let rooms = |spot: Spot| self.parted.islands_at(self.joined, spot.poly, &self.shut);
-        let others = rooms(other);
-        !rooms(one).iter().any(|room| others.contains(room))
     }
 }
 

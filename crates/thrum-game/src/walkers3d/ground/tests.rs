@@ -300,3 +300,58 @@ fn the_seventeenth_set_of_shut_doors_cannot_open_an_earlier_one() {
         assert_eq!(cache.finish(restored), saved);
     }
 }
+
+#[test]
+fn hearing_uses_the_rooms_at_each_end_only_while_these_doors_are_shut() {
+    let game = game();
+    let level = game.level3d();
+    let mut work = passage(&level, 2);
+    // A disconnected island and a position off the ground.
+    let stands = work.stands();
+    let sort = work.sort(0);
+    let far = [5, 0];
+    let price = Land::new(&level, &sort.on, &stands)
+        .price(&sort.agent, far)
+        .1;
+    work.lay(&level, &stands, 0, &[(far, price)], None);
+    let sounds = [1, 4, 7, 41, 300].map(|x| vec3(x, 0, 4));
+    let [left, door, right, island, absent] = sounds;
+    assert!(GroundWork::default().rooms(vec![1], sounds.len()).is_none());
+    assert!(work.rooms(Vec::new(), sounds.len()).is_none());
+    let rooms = work.rooms(vec![1], sounds.len()).unwrap();
+    // A listener off the ground needs no polygons for the noises.
+    assert!(!rooms.listening(absent)(0, left));
+    assert!(rooms.noises.iter().all(|cell| cell.get().is_none()));
+    assert!(!rooms.listening(island)(0, left));
+    let cached = rooms.noises[0].get().unwrap().as_ref().unwrap();
+    assert!(cached.sides.get().is_none());
+    assert!(rooms.listening(left)(2, right));
+    assert!(rooms.listening(right)(0, left));
+    assert!(!rooms.listening(left)(1, door));
+    assert!(!rooms.listening(right)(1, door));
+    assert!(!rooms.listening(door)(2, right));
+    assert!(!rooms.listening(right)(4, absent));
+    assert!(rooms.noises[4].get().unwrap().is_none());
+    assert!(rooms.noises[3].get().is_none());
+    // Compare every pair to an independent lookup, even with repeated listeners.
+    for at in sounds.into_iter().cycle().take(100) {
+        let listen = rooms.listening(at);
+        for (index, there) in sounds.into_iter().enumerate() {
+            let locate = |p| {
+                rooms
+                    .joined
+                    .nearest(point(p), [num(1.0).0, num(2.5).0], |_| true)
+            };
+            let separated = locate(at).zip(locate(there)).is_some_and(|(one, other)| {
+                let sides = |spot: Spot| rooms.parted.islands_at(rooms.joined, spot.poly, &[1]);
+                let first = sides(one);
+                rooms.joined.island(one.poly) == rooms.joined.island(other.poly)
+                    && !sides(other).iter().any(|side| first.contains(side))
+            });
+            assert_eq!(listen(index, there), separated);
+        }
+    }
+    let next = work.rooms(vec![2], sounds.len()).unwrap();
+    assert!(next.noises.iter().all(|cell| cell.get().is_none()));
+    assert!(!next.listening(left)(2, right));
+}

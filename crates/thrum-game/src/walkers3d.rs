@@ -638,18 +638,13 @@ pub fn step(
         players,
         &mut hands,
     )?;
-    // Who is shut off from whom matters only to what is heard.
-    let rooms = if noises.0.is_empty() {
-        None
-    } else {
-        ground.rooms(&gates.shut())
-    };
     notice::step(
         &mut walkers,
         &others,
         &mut watchers,
         &mut noises,
-        (&level, &family, &down, rooms.as_ref()),
+        (&level, &family, &down),
+        |count| ground.rooms(gates.shut(), count),
         tick,
     )
 }
