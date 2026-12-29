@@ -371,22 +371,13 @@ pub fn compose_translucent(mut source: String) -> String {
     }
 
     // 6. Update `material_lighting.wgsl`'s Sun evaluation and call `opaque_radiance_translucent`.
-    let has_rain = source.contains("weather_extra_light(input.world_position");
-    let sun_irr = if has_rain {
-        "cached_sun_irradiance"
-    } else {
-        "sun_irradiance(input.world_position)"
-    };
+    let sun_irr = "cached_sun_irradiance";
     let sun_irradiance_expr = if has_cloud {
         format!("{sun_irr}*sun_factor*cloud_factor(input.world_position)")
     } else {
         format!("{sun_irr}*sun_factor")
     };
-    let sun_arg = if has_rain {
-        "sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor, cached_sun_irradiance)"
-    } else {
-        "sun"
-    };
+    let sun_arg = "sun + evaluate_weather_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor, cached_sun_irradiance)";
     let old_sun_block = format!(
         "    let sun = direct_brdf(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{sun_irradiance_expr},h,fresnel_power);\n    return opaque_radiance(input, surface_base, metalness, roughness, n, v, surface_ao,\n        {sun_arg}, material.emissive_cutoff.rgb*emissive.rgb, submerged);"
     );

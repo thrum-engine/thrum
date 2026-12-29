@@ -12,6 +12,7 @@ use crate::light_group::WETNESS_FIELD as BINDING;
 /// the adjusted base and roughness in a `vec4<f32>`.
 #[derive(Clone, Debug)]
 pub struct WetnessProvider {
+    local: bool,
     source: &'static str,
     width: u32,
     static_rows: Arc<[[f32; 4]]>,
@@ -25,7 +26,26 @@ struct State {
     active: bool,
 }
 
+use crate::render_config::FieldProgram;
+
 impl WetnessProvider {
+    /// The evaluator also defines `wet_sample` with the arguments of `wet_material`.
+    /// Its `WetSample` result holds `material: vec4f` and `coverage: u32`.
+    /// Zero leaves the point to precipitation, one owns it dry, two owns it wet.
+    #[must_use]
+    pub fn with_receivers(mut self) -> Self {
+        self.local = true;
+        self
+    }
+
+    pub(crate) fn program(&self) -> FieldProgram {
+        if self.local {
+            FieldProgram::Receivers(self.source)
+        } else {
+            FieldProgram::Global(self.source)
+        }
+    }
+
     /// Create a field made of contiguous RGBA32F rows. The initial dynamic
     /// rows precede the static rows. Both slices must contain whole rows.
     #[must_use]
@@ -45,6 +65,7 @@ impl WetnessProvider {
             return None;
         }
         Some(Self {
+            local: false,
             source,
             width,
             static_rows: static_rows.into(),
@@ -99,6 +120,10 @@ pub struct PreparedWetness {
 }
 
 impl PreparedWetness {
+    pub(crate) fn program(&self) -> FieldProgram {
+        self.field.program()
+    }
+
     /// Prepare the field for a device.
     /// # Errors
     /// Refuses a field beyond the device limits.
@@ -274,22 +299,22 @@ fn field_source(source: &str, group: u32, binding: u32) -> String {
     format!("@group({group}) @binding({binding}) var wetness_field: texture_2d<f32>;\n{source}")
 }
 
-pub(crate) fn compose(scene: String, source: Option<&str>) -> String {
-    const MATERIAL: &str = "    let surface_base = material.base.rgb*base.rgb;\n    let metalness = material.surface.z*orm_rm.y;\n    let roughness = material.surface.y*orm_rm.x;";
-    let Some(source) = source else {
-        return scene;
-    };
-    let (before, after) = scene
-        .split_once(MATERIAL)
-        .expect("forward wetness material input");
-    let field = field_source(source, 1, BINDING);
-    format!(
-        "{before}    let dry_base = material.base.rgb*base.rgb;
-    let metalness = material.surface.z*orm_rm.y;
-    let dry_roughness = material.surface.y*orm_rm.x;
-    let wet = wet_material(input.world_position, normalize(input.normal),
-        dry_base, dry_roughness, metalness);
-    let surface_base = wet.rgb;
-    let roughness = wet.a;{after}\n{field}"
-    )
+/// Every path declares exactly one sample function. A dry scene has no
+/// texture or sampler declaration, even with snow or falling precipitation.
+pub(crate) fn compose(mut scene: String, provider: Option<FieldProgram>) -> String {
+    const RESULT: &str = "\nstruct WetSample { material: vec4f, coverage: u32 }\n";
+    const SAMPLE: &str = "fn wet_sample(at:vec3f, facing:vec3f, base:vec3f, roughness:f32, metalness:f32)->WetSample {\n";
+    match provider {
+        None => scene.push_str(include_str!("synthetic/forward/no_field.wgsl")),
+        Some(FieldProgram::Global(source)) => {
+            scene.push_str(&field_source(source, 1, BINDING));
+            scene.push_str(RESULT);
+            scene.push_str(SAMPLE);
+            scene.push_str(
+                "return WetSample(wet_material(at, facing, base, roughness, metalness),2u);\n}\n",
+            );
+        }
+        Some(FieldProgram::Receivers(source)) => scene.push_str(&field_source(source, 1, BINDING)),
+    }
+    scene
 }

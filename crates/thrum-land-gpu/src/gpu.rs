@@ -388,15 +388,11 @@ fn ground_weather_bridge(has_rain: bool, has_weather_extra: bool, has_sun_path: 
         } else {
             "return 0.0;"
         },
-        if has_rain {
-            "let r = rain_wetted(at, facing, base, metalness, roughness, normal, dx, dy);
-            return GroundWetted(r.base, r.metalness, r.roughness, r.normal, r.snow);"
-        } else {
-            "return GroundWetted(base, metalness, roughness, normal, 0.0);"
-        },
+        "let r = evaluate_weather_surface(at, facing, base, metalness, roughness, normal, dx, dy, 1u);
+            return GroundWetted(r.base, r.metalness, r.roughness, r.normal, r.snow);",
         if has_weather_extra {
             "if snow > 0.05 || shadows.weather_flash.w > 0.001 {
-                return weather_extra_light(at, facing, base, metalness, roughness, n, v, snow, sun_factor, raw_sun);
+                return evaluate_weather_light(at, facing, base, metalness, roughness, n, v, snow, sun_factor, raw_sun);
             }
             return vec3(0.0);"
         } else {
@@ -501,7 +497,7 @@ fn forward_source(scene: &str, entries: &str) -> String {
     // A scene whose Sun is traced by rays takes the triangle that each pixel lies on as well.
     let traced = scene.contains("fn shadow_tangent_surface(");
     let has_rain = scene.contains("fn rain_wetted(");
-    let has_weather_extra = scene.contains("fn weather_extra_light(");
+    let has_weather_extra = has_rain;
     let has_sun_path = scene.contains("fn sun_path(");
     let has_fast_shadows = !traced
         && scene.contains("fn sun_cascade_choice(")

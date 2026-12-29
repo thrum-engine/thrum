@@ -63,7 +63,7 @@ pub(super) fn prepare(
     device: &crate::runtime::DeviceSite,
     atmosphere: crate::shaders::AtmosphereVariant,
     weather: super::forward::Weather,
-    wetness: Option<&'static str>,
+    wetness: Option<crate::render_config::FieldProgram>,
     sun_path: Option<&'static str>,
     shadowed: SunShadows,
     selection: ShadowSelection,
@@ -172,67 +172,17 @@ fn traced(
     source
 }
 
-/// Let the weather wet, snow, frost, freeze, and flash a surface before and during lighting.
-fn rained(source: &str) -> String {
-    let mut wetted = source.to_owned();
-    let facing = "    var n = select(shading_normal, -shading_normal, scene_two_sided_material && !front_facing);\n";
-    let touched = format!(
-        "{facing}{}",
-        wgsl!(@bytes "synthetic/forward/rain_surface.wgsl")
-    );
-    for (from, to) in [
-        ("    let surface_base =", "    var surface_base ="),
-        ("    let metalness =", "    var metalness ="),
-        (
-            "    let roughness = material",
-            "    var roughness = material",
-        ),
-        (facing, touched.as_str()),
-    ] {
-        // Ground that stays dry in a storm looks plausible, so a line that no longer fits is an error.
-        let parts: Vec<_> = wetted.split(from).collect();
-        assert!(parts.len() > 1, "the light step has no place for `{to}`");
-        wetted = parts.join(to);
-    }
-    wetted.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
-    wetted.push_str(wgsl!("synthetic/forward/rain.wgsl"));
-    wetted
-}
-
-/// Add weather lighting (snow subsurface wrap, snow sparkles, HDR lightning flash) onto `sun`
-/// after `traced` and `compose_translucent` so opaque, thin-translucent, and terrain shaders share
-/// identical cloud-shadow gating and hardware ray-traced lightning visibility (with portable
-/// fallback), while caching `sun_irradiance(input.world_position)` once.
-fn rained_light(source: &str) -> String {
-    let mut out = source.to_owned();
-    for (from, to) in [
-        (
-            "    let sun = direct_brdf",
-            "    let cached_sun_irradiance = sun_irradiance(input.world_position);\n    let sun = direct_brdf",
-        ),
-        (
-            "sun_irradiance(input.world_position)*",
-            "cached_sun_irradiance*",
-        ),
-        (
-            "        sun, material.emissive_cutoff.rgb",
-            "        sun + weather_extra_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor, cached_sun_irradiance), material.emissive_cutoff.rgb",
-        ),
-    ] {
-        let parts: Vec<_> = out.split(from).collect();
-        assert_eq!(
-            parts.len(),
-            2,
-            "the light step expected exactly one `{from}` for `{to}`"
-        );
-        out = parts.join(to);
-    }
-    let local_cloud = if out.contains("fn cloud_factor(") {
+/// Assemble the two operations used by both ordinary and authored materials.
+fn weather_modules(mut out: String, cloud: bool, rays: bool) -> String {
+    out.push_str(wgsl!("synthetic/forward/rain_surface.wgsl"));
+    out.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
+    out.push_str(wgsl!("synthetic/forward/rain.wgsl"));
+    let local_cloud = if cloud {
         "fn weather_local_cloud(at: vec3<f32>) -> f32 { return cloud_factor(at); }\n"
     } else {
         "fn weather_local_cloud(at: vec3<f32>) -> f32 { return 1.0; }\n"
     };
-    let flash_rays = if out.contains("fn shadow_ray_blocked(") {
+    let flash_rays = if rays {
         "fn weather_flash_hash(at: vec3<f32>) -> vec2<f32> {
     let a = fract(sin(dot(at, vec3(127.1, 311.7, 74.7))) * 43758.5453);
     let b = fract(sin(dot(at, vec3(269.5, 183.3, 246.1))) * 43758.5453);
@@ -393,7 +343,7 @@ fn apply_providers(source: String, cloud: bool, shadowed: SunShadows) -> String 
     if !cloud {
         return source;
     }
-    let direct = "sun_irradiance(input.world_position)*sun_factor";
+    let direct = "cached_sun_irradiance*sun_factor";
     // Ground that clouds do not shade looks plausible, so a line that no longer fits is an error.
     assert!(
         source.contains(direct),
@@ -401,33 +351,21 @@ fn apply_providers(source: String, cloud: bool, shadowed: SunShadows) -> String 
     );
     let shaded = source.replace(
         direct,
-        "sun_irradiance(input.world_position)*sun_factor*cloud_factor(input.world_position)",
+        "cached_sun_irradiance*sun_factor*cloud_factor(input.world_position)",
     );
     format!("{shaded}\n{}", crate::atmosphere::CLOUD_SHADER_SOURCE)
 }
 
-/// The forward WGSL for a scene with or without the atmosphere and its aerial shadow.
-pub(super) fn compose(atmosphere: bool, air_shadow: bool, ambient: bool) -> String {
-    compose_with_lighting(atmosphere, air_shadow, ambient, Lighting::Clear)
-}
-
-fn compose_with_lighting(
-    atmosphere: bool,
-    air_shadow: bool,
-    ambient: bool,
-    lighting: Lighting,
-) -> String {
-    compose_aerial(
-        atmosphere,
-        &air_shadow::aerial_source(atmosphere, air_shadow, lighting),
-        surface_source(ambient, None),
-        lighting,
-    )
+pub(super) fn dry_modules(mut out: String) -> String {
+    out.push_str(wgsl!("synthetic/forward/dry_surface.wgsl"));
+    out
 }
 
 pub(super) fn surface_source(ambient: bool, sun_path: Option<SunShadows>) -> &'static str {
     match (ambient, sun_path) {
-        (false, None) => wgsl!("synthetic.wgsl"),
+        (false, None) => {
+            wgsl!(@opaque_forward dry, wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), colour)
+        }
         (true, None) => wgsl!(@ambient_opaque_forward),
         (false, Some(SunShadows::Disabled)) => wgsl!(@sun_path_opaque_forward
             wgsl!(@bytes "synthetic/forward/water_sun_unshadowed.wgsl"), default),
@@ -468,24 +406,6 @@ fn compose_aerial(atmosphere: bool, aerial: &str, surface: &str, lighting: Light
         surface,
         aerial,
         environment
-    )
-}
-
-/// A view changes only the decoder's ray origin/distance. The main source is
-/// assembled as before, and no view declarations add text to that source.
-pub(super) fn secondary(
-    atmosphere: bool,
-    shadowed_air: bool,
-    cloud: bool,
-    shadows: SunShadows,
-) -> String {
-    secondary_with_lighting(
-        atmosphere,
-        shadowed_air,
-        cloud,
-        shadows,
-        Lighting::Clear,
-        surface_source(false, None),
     )
 }
 
@@ -800,8 +720,6 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
             crate::atmosphere::gpu::view_volume::aerial_source(grid),
         );
         compose_aerial(true, &aerial, surface, variant.lighting)
-    } else if !variant.bounce && variant.sun_path.is_none() && variant.lighting == Lighting::Clear {
-        compose(atmosphere, air_shadow, ambient)
     } else {
         compose_aerial(
             atmosphere,
@@ -825,7 +743,7 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
             )
         };
         format!(
-            "{source}\nconst AMBIENT_SHADOWED_AIR: bool = {air_shadow};\n{transmission}\n{closure}{}{}{}{}{}",
+            "{source}\nconst AMBIENT_SHADOWED_AIR: bool = {air_shadow};\n{transmission}\n{closure}{}{}{}{}",
             wgsl!("synthetic/forward/ambient_output.wgsl"),
             wgsl!("synthetic/raytrace/ambient_common.wgsl"),
             wgsl!("synthetic/raytrace/ambient_forward.wgsl"),
@@ -833,11 +751,6 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
                 ""
             } else {
                 "fn contact_tap(at: vec2<i32>, weight: f32) {}\n"
-            },
-            if variant.occlusion == Some(AmbientOcclusionMethod::Traced) {
-                wgsl!("synthetic/raytrace/ambient_receiver.wgsl")
-            } else {
-                ""
             },
         )
     } else {
@@ -860,11 +773,6 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
         source
     };
     let weather_ambient = !variant.probes && variant.rain;
-    let source = if variant.rain {
-        rained(&source)
-    } else {
-        source
-    };
     let source = if weather_ambient {
         compose_weather_ambient(
             source,
@@ -928,14 +836,11 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
         // (the default `Look::standard()` path on RT hardware even when Sun shadows use maps or
         // the Sun is below the horizon), expose `shadows.wgsl` so lightning shafts and storm-sky
         // aperture fill use hardware ray queries instead of falling back to the rain heightmap.
-        let source = if variant.lamps == Some(LampShadowMethod::Traced)
-            && !source.contains("fn shadow_ray_blocked(")
-        {
-            let enable = if source.starts_with("enable wgpu_ray_query;") {
-                ""
-            } else {
-                "enable wgpu_ray_query;\n"
-            };
+        let traced_sun =
+            variant.sun == SunShadowMethod::Traced && variant.shadows == SunShadows::Enabled;
+        let traced_lamps = variant.lamps == Some(LampShadowMethod::Traced);
+        let source = if traced_lamps && !traced_sun {
+            let enable = "enable wgpu_ray_query;\n";
             format!(
                 "{enable}{source}\n{}",
                 wgsl!("synthetic/raytrace/shadows.wgsl")
@@ -943,10 +848,14 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
         } else {
             source
         };
-        rained_light(&source)
+        weather_modules(source, variant.cloud.present(), traced_sun || traced_lamps)
     } else {
-        source
+        dry_modules(source)
     };
+    let mut source = source;
+    if variant.occlusion == Some(AmbientOcclusionMethod::Traced) {
+        source.push_str(wgsl!("synthetic/raytrace/ambient_receiver.wgsl"));
+    }
     variant.laid(source, false)
 }
 
@@ -990,8 +899,49 @@ fn late_far_light(at: vec3<f32>, normal: vec3<f32>, sky: vec3<f32>) -> vec3<f32>
 }
 
 #[cfg(test)]
+pub(super) mod fixtures {
+    use super::{
+        Lighting, SunShadows, air_shadow, compose_aerial, dry_modules, secondary_with_lighting,
+        surface_source,
+    };
+    pub(in crate::synthetic) fn compose(
+        atmosphere: bool,
+        air_shadow: bool,
+        ambient: bool,
+    ) -> String {
+        let lighting = Lighting::Clear;
+        let raw = compose_aerial(
+            atmosphere,
+            &air_shadow::aerial_source(atmosphere, air_shadow, lighting),
+            surface_source(ambient, None),
+            lighting,
+        );
+        dry_modules(crate::wetness::compose(raw, None))
+    }
+
+    /// A view changes only the decoder's ray origin/distance. The main source is
+    /// assembled as before, and no view declarations add text to that source.
+    pub(in crate::synthetic) fn secondary(
+        atmosphere: bool,
+        shadowed_air: bool,
+        cloud: bool,
+        shadows: SunShadows,
+    ) -> String {
+        let raw = secondary_with_lighting(
+            atmosphere,
+            shadowed_air,
+            cloud,
+            shadows,
+            Lighting::Clear,
+            surface_source(false, None),
+        );
+        dry_modules(crate::wetness::compose(raw, None))
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{SunShadows, apply_providers, compose};
+    use super::{SunShadows, apply_providers, fixtures::compose};
     use crate::contribution::{HookPointError, material_hook_point};
 
     #[test]

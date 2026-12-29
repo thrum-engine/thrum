@@ -102,7 +102,7 @@ pub(super) fn mapped_sun_pipeline(
 }
 
 pub(super) fn secondary_pipeline(device: &wgpu::Device, observer: &str) -> wgpu::ComputePipeline {
-    use crate::synthetic::scene_source::{SunShadows, secondary};
+    use crate::synthetic::scene_source::{SunShadows, fixtures::secondary};
     let mut source = secondary(false, false, false, SunShadows::Enabled);
     source.push_str(observer);
     visibility_pipeline(device, &source)

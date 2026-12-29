@@ -409,7 +409,8 @@ fn probe(
             let p = points[id.x];
             let w = ground_wetness(p.position.xyz, p.normal.xyz);
             let film = ground_wetness_footprint(p.position.xyz, p.normal.xyz, 0.02);
-            answers[id.x][0] = vec4(w.pores, w.surface, w.cover, 0.0);
+            let sample = wet_sample(p.position.xyz, p.normal.xyz, vec3(0.4), 0.88, 0.0);
+            answers[id.x][0] = vec4(w.pores, w.surface, w.cover, f32(sample.coverage));
             answers[id.x][1] = vec4(film.pores, film.surface, film.cover, 0.0);
             answers[id.x][2] = wet_material(p.position.xyz, p.normal.xyz, vec3(0.4), 0.88, 0.0);
         }
@@ -697,6 +698,25 @@ fn slanted_shelter_wetness(opened: &thrum_test_support::Opened) {
         expected.push(cpu);
     }
     let output = probe(opened, &prepared, &points);
+    let covered = |code: f32| {
+        output
+            .iter()
+            .any(|answer| answer[0][3].to_bits() == code.to_bits())
+    };
+    assert!(
+        covered(1.0) && covered(2.0),
+        "sheltered dry tiles and exposed wet tiles are both owned"
+    );
+    let orphan = probe(
+        opened,
+        &prepared,
+        &[[[10_000.0, 12.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]],
+    );
+    assert_eq!(
+        orphan[0][0][3].to_bits(),
+        0,
+        "precipitation owns an unmatched receiver"
+    );
     let changed = expected
         .iter()
         .zip(&appearance)

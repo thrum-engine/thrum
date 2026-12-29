@@ -133,8 +133,11 @@ macro_rules! wgsl {
         )
     };
     ("synthetic.wgsl") => {
-        $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"),
-            colour)
+        concat!(
+            $crate::shaders::wgsl!(@file "synthetic/forward/no_field.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/dry_surface.wgsl"),
+            $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), colour)
+        )
     };
     (@ambient_opaque_forward) => {
         $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"),
@@ -565,7 +568,7 @@ pub(crate) struct SceneVariant {
     pub(crate) charts: crate::atmosphere::overlay::ChartBindings,
     pub(crate) atmosphere: AtmosphereVariant,
     pub(crate) cloud: CloudVariant,
-    pub(crate) wetness: Option<&'static str>,
+    pub(crate) wetness: Option<crate::render_config::FieldProgram>,
     pub(crate) sun_path: Option<&'static str>,
     pub(crate) shadows: SunShadows,
     pub(crate) mapped_sun: crate::synthetic::scene_source::MappedSunFilter,
@@ -1458,14 +1461,14 @@ pub(crate) fn light_variants() -> [SceneVariant; 6] {
             ..base
         },
         SceneVariant {
-            wetness: Some(WET),
+            wetness: Some(crate::render_config::FieldProgram::Global(WET)),
             ..base
         },
         SceneVariant {
             lighting: Lighting::OverlayAndHaze,
             cloud: CloudVariant::GpuGround,
             charts: crate::atmosphere::overlay::ChartBindings::Storage,
-            wetness: Some(WET),
+            wetness: Some(crate::render_config::FieldProgram::Global(WET)),
             sun_path: Some(PATH),
             ..base
         },
@@ -1475,6 +1478,27 @@ pub(crate) fn light_variants() -> [SceneVariant; 6] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rain_and_a_wet_field_share_one_material_operation() {
+        let mut scene = super::light_variants()[4];
+        scene.rain = true;
+        for sun in [scene.sun_path, None] {
+            scene.sun_path = sun;
+            for translucent in [false, true] {
+                scene.translucent = translucent;
+                let source = Shader::Scene(scene).source();
+                let module = wgpu::naga::front::wgsl::parse_str(&source)
+                    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::all(),
+                )
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+            }
+        }
+    }
+
     use super::{CLUSTER_PROBE_WORKGROUP, Shader};
     use crate::shader_constants::{
         AERIAL_WORKGROUP_EDGE, ATMOSPHERE_EXTENTS, HISTORY_WORKGROUP, LUT_WORKGROUP_EDGE,

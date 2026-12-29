@@ -3,13 +3,18 @@
     // Material occlusion (the record's strength times the ORM texture's red) attenuates
     // ambient light alone. Flag bit 0 marks an occlusion-only texture, such as a greyscale
     // map with R = G = B, whose green and blue must not scale roughness or metalness.
-    var surface_ao = clamp(material.surface.x*orm.r, 0.0, 1.0);
-    var weather_fresnel = 1.0;
     let orm_rm = select(orm.gb, vec2(1.0), (material.flags.x & 1u) != 0u);
-    let surface_base = material.base.rgb*base.rgb;
-    let metalness = material.surface.z*orm_rm.y;
-    let roughness = material.surface.y*orm_rm.x;
-    var n = select(shading_normal, -shading_normal, scene_two_sided_material && !front_facing);
+    let turn_over = scene_two_sided_material && !front_facing;
+    let rain_facing = select(normalize(input.normal), -normalize(input.normal), turn_over);
+    let rained = evaluate_weather_surface(input.world_position, rain_facing,
+        material.base.rgb*base.rgb, material.surface.z*orm_rm.y, material.surface.y*orm_rm.x,
+        select(shading_normal, -shading_normal, turn_over), receiver.dx, receiver.dy, (material.flags.x >> 4u) & 7u);
+    let surface_base = rained.base;
+    let metalness = rained.metalness;
+    let roughness = rained.roughness;
+    var n = rained.normal;
+    let surface_ao = mix(clamp(material.surface.x*orm.r, 0.0, 1.0), 1.0, smoothstep(0.20, 0.68, rained.snow));
+    let weather_fresnel = rained.fresnel_scale;
     var v = vec3(0.0,0.0,-1.0);
     var h = light.half_vector_fresnel.xyz;
     var fresnel_power = light.half_vector_fresnel.w;

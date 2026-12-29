@@ -302,7 +302,8 @@ impl WetGround {
         }
         static_rows.resize(static_rows.len().next_multiple_of(width), [0.0; 4]);
         let mut wet = Self {
-            provider: WetnessProvider::new(SOURCE, row_width, rows.clone(), static_rows)?,
+            provider: WetnessProvider::new(SOURCE, row_width, rows.clone(), static_rows)?
+                .with_receivers(),
             rows,
             class_count: classes.len(),
             hollow_count,

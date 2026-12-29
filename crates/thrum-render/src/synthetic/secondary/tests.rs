@@ -52,7 +52,7 @@ pub(in crate::synthetic) fn draw_sun_probe<'a>(
 fn secondary_fragment_variants_validate_with_the_shared_shading_source() {
     for atmosphere in [false, true] {
         for air_shadow in [false, true] {
-            let source = shader_source(&crate::synthetic::scene_source::secondary(
+            let source = shader_source(&crate::synthetic::scene_source::fixtures::secondary(
                 atmosphere,
                 air_shadow && atmosphere,
                 false,

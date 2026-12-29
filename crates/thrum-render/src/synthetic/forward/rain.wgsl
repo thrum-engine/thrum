@@ -146,16 +146,6 @@ fn puddle_rain_rings(at: vec2<f32>, footprint: f32, detail: f32) -> vec3<f32> {
     return vec3(slope * seen, unseen);
 }
 
-struct RainWetted {
-    base: vec3<f32>,
-    metalness: f32,
-    roughness: f32,
-    normal: vec3<f32>,
-    snow: f32,
-    ice: f32,
-    fresnel_scale: f32,
-}
-
 fn weather_wind_dir() -> vec2<f32> {
     let w = shadows.weather_wind.xy;
     let len = length(w);
@@ -163,15 +153,17 @@ fn weather_wind_dir() -> vec2<f32> {
 }
 
 fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32, roughness: f32,
-               normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> RainWetted {
+               normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, surface_class: u32,
+               coverage: u32) -> RainWetted {
     var out = RainWetted(base, metalness, roughness, normal, 0.0, 0.0, 1.0);
-    let wet = shadows.rain_state.x;
+    // A hydrological receiver owns its water content, even when it is dry.
+    let wet = select(0.0, shadows.rain_state.x, coverage == 0u);
     let falling = shadows.rain_state.y;
     let clock = shadows.rain_state.z;
     let temp = shadows.rain_state.w;
     let snow_cover = shadows.weather_surface.x;
     let ice_cover = shadows.weather_surface.y;
-    let melt = shadows.weather_surface.z;
+    let melt = select(0.0, shadows.weather_surface.z, coverage == 0u);
     let detail = shadows.weather_surface.w;
     let dust = shadows.rain_from.w;
 
@@ -191,33 +183,15 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
     let top_catch = top_up * smoothstep(-0.05, 0.35, dot(facing, shadows.rain_from.xyz));
     let faces_precip = clamp(top_catch + windward_wall * 0.78, 0.0, 1.0);
 
-    // Meadow turf (`surface_sheen < 1` under standing grass), green foliage canopies, and permeable
-    // sandy/earthy soils (`roughness >= 0.84` with warm chroma) absorb water and stay firmly matte
-    // without forming mirror puddles, glossy sheet-flow rivulets, or plastic specular hotspots.
-    // Under snowpack, terrain shading attenuates `surface.grown` by up to 85% (shrinking
-    // `1 - surface_sheen` down to ~0.15 while solid meshes remain 0.0) and cools turf toward pale
-    // frost (`winter_soil`), so recover full turf/soil detection before gating puddles and slush.
-    let turf_raw = clamp(1.0 - surface_sheen, 0.0, 1.0);
-    let turf = clamp(turf_raw / mix(1.0, 0.14, smoothstep(0.05, 0.45, snow_cover)), 0.0, 1.0);
-    let base_luma = dot(base, vec3(0.2126, 0.7152, 0.0722));
-    let winter_soil = smoothstep(0.02, 0.15, max(snow_cover, ice_cover))
-        * smoothstep(0.86, 0.91, roughness) * (1.0 - metalness)
-        * smoothstep(0.14, 0.24, base_luma)
-        * smoothstep(0.98, 1.06, base.b / max(base.r, 0.01));
-    let green_ratio = smoothstep(1.12, 1.32, base.g / max(max(base.r, base.b), 0.01));
-    let green_veg = max(turf, smoothstep(0.68, 0.74, roughness) * (1.0 - metalness) * green_ratio);
-    let foliage_canopy = smoothstep(0.74, 0.82, roughness) * (1.0 - metalness) * green_ratio;
-    let warm_chroma = smoothstep(1.50, 1.80, base.r / max(base.b, 0.01));
-    let permeable_soil = max(max(turf, winter_soil), smoothstep(0.81, 0.85, roughness) * (1.0 - metalness) * warm_chroma);
-    let permeable_ground = max(max(turf, winter_soil), smoothstep(0.87, 0.91, roughness) * (1.0 - metalness) * warm_chroma);
+    // The producer identifies the substrate independently of paint, frost or dye.
+    let turf = select(0.0, 1.0, surface_class == 1u);
+    let foliage_canopy = select(0.0, 1.0, surface_class == 2u);
+    let wood_plank = select(0.0, 1.0, surface_class == 3u);
+    let fibre = select(0.0, 1.0, surface_class == 4u);
+    let green_veg = max(turf, foliage_canopy);
+    let permeable_soil = max(turf, fibre);
+    let permeable_ground = permeable_soil;
     let hard_surface = (1.0 - smoothstep(0.82, 0.905, roughness))
-        * (1.0 - max(foliage_canopy, permeable_ground));
-    // Warm-brown slotted wood planks (piers, barrel tops) drain through seams and grain rather than
-    // holding flat silver mirror stickers, while neutral/cool stone and slate keep full puddles.
-    let wood_plank = smoothstep(1.65, 2.35, base.r / max(base.b, 0.01))
-        * smoothstep(1.22, 1.55, base.r / max(base.g, 0.01))
-        * (1.0 - smoothstep(0.75, 0.84, roughness))
-        * (1.0 - metalness)
         * (1.0 - max(foliage_canopy, permeable_ground));
 
     // Gentle low-frequency border feathering scaled by upwardness avoids harsh texel zig-zags
@@ -357,8 +331,7 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         // Covers 10..44 deg slopes cleanly (facing.y ~ 0.72..0.985), giving glistening braided streams
         // racing down 16..19 deg stone ramps without glazing foliage, grass, cloth, or loose sand.
         let sloped = smoothstep(0.62, 0.74, facing.y) * (1.0 - smoothstep(0.980, 0.990, facing.y));
-        let loose_sand = smoothstep(0.895, 0.918, roughness) * (1.0 - metalness)
-            * smoothstep(1.35, 1.65, base.r / max(base.b, 0.01));
+        let loose_sand = turf * smoothstep(0.895, 0.918, roughness);
         let runoff_surface = (1.0 - smoothstep(0.905, 0.938, roughness))
             * (1.0 - loose_sand) * (1.0 - max(max(foliage_canopy, green_veg), permeable_soil));
         let runoff_drive = clamp(max(falling * 1.15, max(0.0, eff_wet - 0.30) * 1.45), 0.0, 1.0)
@@ -612,11 +585,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         // Separate slope thresholds so all pine bough tiers catch natural snowy blankets and gentle
         // meadow/boulder slopes hold lush drifts, while steep rocky cliffs shed snow cleanly to
         // expose dark rugged granite faces and ledges.
-        let base_max = max(max(base.r, base.g), base.b);
-        let base_min = min(min(base.r, base.g), base.b);
-        let base_sat = (base_max - base_min) / max(base_max, 0.02);
-        let rocky_surface = smoothstep(0.62, 0.74, roughness) * (1.0 - metalness)
-            * (1.0 - smoothstep(0.32, 0.52, base_sat)) * (1.0 - max(foliage_canopy, turf));
+        let rocky_surface = select(0.0, 1.0, surface_class == 5u ||
+            (surface_class == 0u && roughness >= 0.70 && metalness < 0.5));
         let foliage_up = smoothstep(0.32, 0.52, facing.y);
         let gentle_up = smoothstep(0.62, 0.84, facing.y);
         let rock_up = smoothstep(0.72, 0.90, facing.y);

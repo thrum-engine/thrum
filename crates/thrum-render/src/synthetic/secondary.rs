@@ -414,7 +414,7 @@ impl SecondaryPrepared {
             wetness: prepared
                 .wetness
                 .as_ref()
-                .map(crate::wetness::PreparedWetness::source),
+                .map(crate::wetness::PreparedWetness::program),
             sun_path: prepared
                 .sun_path
                 .as_ref()
@@ -1074,24 +1074,19 @@ pub(crate) fn composed_source(variant: crate::shaders::SceneVariant) -> String {
     let atmosphere = variant.atmosphere.present();
     let shadowed_air = variant.atmosphere.air_shadow();
     let cloud = variant.cloud.present();
-    let scene = if variant.sun_path.is_none()
-        && variant.lighting == crate::atmosphere::overlay::Lighting::Clear
-    {
-        super::scene_source::secondary(atmosphere, shadowed_air, cloud, variant.shadows)
-    } else {
-        super::scene_source::secondary_with_lighting(
-            atmosphere,
-            shadowed_air,
-            cloud,
-            variant.shadows,
-            variant.lighting,
-            super::scene_source::surface_source(false, variant.sun_path.map(|_| variant.shadows)),
-        )
-    };
+    let scene = super::scene_source::secondary_with_lighting(
+        atmosphere,
+        shadowed_air,
+        cloud,
+        variant.shadows,
+        variant.lighting,
+        super::scene_source::surface_source(false, variant.sun_path.map(|_| variant.shadows)),
+    );
+
     let scene = super::scene_source::select_mapped_sun(scene, variant.mapped_sun);
     let source =
         super::scene_source::cloud_variant(shader_source(&scene), variant.cloud, variant.charts);
-    let source = crate::wetness::compose(source, variant.wetness);
+    let source = super::scene_source::dry_modules(crate::wetness::compose(source, variant.wetness));
     let source = crate::sun_path::compose(
         source,
         variant.sun_path,

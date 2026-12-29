@@ -35,7 +35,9 @@ fn wet_local_material(body:u32,p:vec3f,detail:f32,base:vec3f,roughness:f32,metal
     return moving_finish(index,detail,base,roughness,metalness);
 }
 
-fn wet_material(p:vec3f,_normal:vec3f,base:vec3f,roughness:f32,metalness:f32)->vec4f {
+struct WetSample { material: vec4f, coverage: u32 }
+
+fn wet_sample(p:vec3f,_normal:vec3f,base:vec3f,roughness:f32,metalness:f32)->WetSample {
     let count=u32(moving_fetch(0u).x);
     for(var body=0u;body<count;body+=1u){
         let start=1u+4u*body;
@@ -46,7 +48,15 @@ fn wet_material(p:vec3f,_normal:vec3f,base:vec3f,roughness:f32,metalness:f32)->v
         let a=2.0*cross(q.xyz,d);
         let local=d+q.w*a+cross(q.xyz,a);
         let index=moving_address(start,local);
-        if index.x!=0u {return moving_finish(index,0.0,base,roughness,metalness);}
+        if index.x!=0u {
+            let film = moving_fetch(index.x);
+            let coverage = select(1u, 2u, film.x > 0.0 || film.w > 0.0);
+            return WetSample(moving_finish(index,0.0,base,roughness,metalness), coverage);
+        }
     }
-    return vec4f(base,roughness);
+    return WetSample(vec4f(base,roughness), 0u);
+}
+
+fn wet_material(p:vec3f,normal:vec3f,base:vec3f,roughness:f32,metalness:f32)->vec4f {
+    return wet_sample(p,normal,base,roughness,metalness).material;
 }

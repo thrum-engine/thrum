@@ -2,7 +2,7 @@
 // - Snow subsurface wrap scattering, cool-blue shadow bounce, and crisp sunlit micro-crystal glints.
 // - Directional electric-blue lightning flash (vivid cyan-blue diffuse + gloss-gated vertical-bolt wet specular).
 
-fn weather_extra_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32,
+fn evaluate_weather_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32,
                        roughness: f32, n: vec3<f32>, v: vec3<f32>, snow: f32, sun_factor: f32,
                        raw_sun: vec3<f32>) -> vec3<f32> {
     var extra = vec3(0.0);

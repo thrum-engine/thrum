@@ -4,6 +4,7 @@ struct GroundWetness {
     cover: f32,
     class_index: u32,
     hollows_ground: bool,
+    covered: bool,
 }
 
 fn wet_load(index: u32) -> vec4<f32> {
@@ -158,6 +159,7 @@ fn wet_ground_sample(point: vec3<f32>, normal: vec3<f32>, footprint: f32, shade:
     let lattice = wet_load(2u);
     var cell = vec4(0.0, -1.0, 0.0, 0.0);
     var ground = false;
+    var covered = true;
     var tile = 0u;
     if lattice.z > 0.0 {
         let at = floor((point.xz - lattice.xy) / lattice.z);
@@ -197,7 +199,9 @@ fn wet_ground_sample(point: vec3<f32>, normal: vec3<f32>, footprint: f32, shade:
                 relief_water = finish.x;
             }
         } else {
-            store = wet_side(point, normal, header);
+            let side = wet_side(point, normal, header);
+            store = side.xy;
+            covered = side.z > 0.0;
             relief_water = store.x;
         }
     } else {
@@ -233,7 +237,7 @@ fn wet_ground_sample(point: vec3<f32>, normal: vec3<f32>, footprint: f32, shade:
     }
     let admission = wet_load(10u);
     let resolved_film = ground && admission.z > 0.0;
-    let open = GroundWetness(pores, surface, cover, class_index, resolved_film);
+    let open = GroundWetness(pores, surface, cover, class_index, resolved_film, covered);
     if cell.y < 0.0 { return open; }
     let hollow = wet_load(39u + u32(cell.y));
     let datum = admission.w;
@@ -244,13 +248,13 @@ fn wet_ground_sample(point: vec3<f32>, normal: vec3<f32>, footprint: f32, shade:
         // partly covered edge up to the maximum width in hollows_contact.
         // Point samples and the submerged water account still have no film.
         let contact = select(0.0, cover, footprint > 0.0 && hollow.x - height < 0.009);
-        return GroundWetness(1.0, 0.0, contact, class_index, resolved_film);
+        return GroundWetness(1.0, 0.0, contact, class_index, resolved_film, covered);
     }
     let margin = select(0.0, wet_band(height - hollow.x, hollow.z), hollow.z > 0.0);
     if hollow.y > pit && height < hollow.y {
-        return GroundWetness(max(hollow.w, margin), 0.0, 0.0, class_index, resolved_film);
+        return GroundWetness(max(hollow.w, margin), 0.0, 0.0, class_index, resolved_film, covered);
     }
-    return GroundWetness(max(open.pores, margin), surface, cover, class_index, resolved_film);
+    return GroundWetness(max(open.pores, margin), surface, cover, class_index, resolved_film, covered);
 }
 
 fn ground_wetness_footprint(point: vec3<f32>, normal: vec3<f32>, footprint: f32) -> GroundWetness {
@@ -261,11 +265,13 @@ fn ground_wetness(point: vec3<f32>, normal: vec3<f32>) -> GroundWetness {
     return ground_wetness_footprint(point, normal, 0.0);
 }
 
-fn wet_material(point: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, roughness: f32,
-                metalness: f32) -> vec4<f32> {
+struct WetSample { material: vec4f, coverage: u32 }
+
+fn wet_sample(point: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, roughness: f32,
+                metalness: f32) -> WetSample {
     let wet = wet_ground_sample(point, normal, 0.0, true);
     if wet.pores <= 0.0 && (wet.hollows_ground || wet.cover <= 0.0) {
-        return vec4(base, roughness);
+        return WetSample(vec4(base, roughness), select(0u, 1u, wet.covered));
     }
     let index = wet_class_start(wet.class_index);
     let class_data = wet_load(index);
@@ -276,5 +282,9 @@ fn wet_material(point: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, roughness:
     let dark = 0.98 * (1.0 - share) * base / max(vec3(0.01), vec3(1.0) - share * base);
     let film = select(wet.cover * (1.0 - metalness), 0.0, wet.hollows_ground);
     let gloss = max(0.5 * weight, film);
-    return vec4(mix(base, dark, weight), mix(roughness, min(roughness, appearance.y), gloss));
+    return WetSample(vec4(mix(base, dark, weight), mix(roughness, min(roughness, appearance.y), gloss)), 2u);
+}
+
+fn wet_material(point: vec3f, normal: vec3f, base: vec3f, roughness: f32, metalness: f32) -> vec4f {
+    return wet_sample(point, normal, base, roughness, metalness).material;
 }

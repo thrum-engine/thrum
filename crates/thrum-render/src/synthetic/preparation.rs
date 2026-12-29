@@ -807,7 +807,7 @@ impl PreparedSynthetic {
             scene
                 .wetness
                 .as_ref()
-                .map(crate::wetness::WetnessProvider::source),
+                .map(crate::wetness::WetnessProvider::program),
         );
         let (dry_shader_source, dry_shader) = if wetness.is_some() {
             let (source, module, _) = prepare_shader(None);

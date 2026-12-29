@@ -62,7 +62,8 @@ impl MovingWetness {
             first += count;
         }
         voxels.resize(voxels.len().div_ceil(WIDTH) * WIDTH, [0.; 4]);
-        let provider = WetnessProvider::new(SOURCE, ROW_WIDTH, rows.clone(), voxels)?;
+        let provider =
+            WetnessProvider::new(SOURCE, ROW_WIDTH, rows.clone(), voxels)?.with_receivers();
         provider.publish_state(&rows, false);
         Some(Self {
             provider,

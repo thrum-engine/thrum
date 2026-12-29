@@ -888,7 +888,7 @@
         "crates/thrum-asset-gpu/src/material.rs": 2,
         "crates/thrum-asset-gpu/src/wood/programs.rs": 1,
         "crates/thrum-render/src/shaders.rs": 1,
-        "crates/thrum-render/src/synthetic/scene_source.rs": 6,
+        "crates/thrum-render/src/synthetic/scene_source.rs": 3,
         "crates/thrum-render/src/synthetic/translucent.rs": 2,
         "crates/thrum-water/src/caustics.rs": 1
       }
