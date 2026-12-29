@@ -260,6 +260,7 @@ fn sun_cascades_gpu_per_pass_caster_lists_draw_the_unculled_depth_and_image() {
         return;
     };
     let (scene, slots) = field();
+    check_mapped_counts(&gpu, &scene, &slots);
     let total = u32::try_from(scene.instances.len()).expect("small");
     let rows = [CullMode::Frustum, CullMode::Occlusion]
         .map(|mode| (mode, compare(&gpu, &scene, &slots, mode)));
@@ -291,5 +292,54 @@ fn sun_cascades_gpu_per_pass_caster_lists_draw_the_unculled_depth_and_image() {
                 .any(|(_, _, casters)| casters[shadow::HEIGHT_LAYER - 1] < total),
             "the last cascade culls on some pose"
         );
+    }
+}
+
+/// Compare the slot's single mapped report with the actual GPU argument records
+/// of every Sun drawing, including outline samples and a repeat of the same view.
+fn check_mapped_counts(gpu: &Gpu, scene: &SyntheticScene, slots: &[SyntheticMeshChoice]) {
+    let mut scene = scene.clone();
+    let ([width, height], view) = poses().remove(0);
+    scene.view = view;
+    scene.camera_culling = CullMode::Frustum;
+    let mut prepared = gpu.prepare_field(&scene, slots.to_vec());
+    let mut target = OffscreenTarget::new(&gpu.device, &prepared, width, height).expect("target");
+    for frame in 0..2 {
+        prepared
+            .update_frame(
+                &gpu.queue,
+                &mut target,
+                &scene,
+                FrameLighting::Diagnostic(light()),
+                1.0,
+            )
+            .expect("update");
+        let counted = prepared
+            .submit_counted((&gpu.device, &gpu.queue), 41, &mut target, None)
+            .expect("submit");
+        gpu.wait();
+        let counts = counted.take().expect("mapped caster counts");
+        let (culling, _) = prepared.caster_culling.as_ref().expect("caster culling");
+        let by_list: Vec<_> = culling.lists().map(|(_, args)| gpu.drawn(args)).collect();
+        let drawings = shadow::drawing_layers(
+            prepared.shadow_cascade_count(),
+            prepared.shadow_outline_count(),
+        );
+        let kept = prepared.shadow.as_ref().expect("Sun").kept();
+        let mut layers = 0;
+        let mut casters = 0;
+        for layer in drawings {
+            let (list, _) = shadow::layer_sample(layer as usize, shadow::MAPS);
+            if kept.draws(list) {
+                layers += 1;
+                casters += by_list[list];
+            }
+        }
+        drop(kept);
+        if frame == 0 {
+            assert!(layers > 0 && casters > 0);
+        }
+        assert_eq!((counts.sun_layers, counts.casters), (layers, casters));
+        prepared.commit_frame();
     }
 }

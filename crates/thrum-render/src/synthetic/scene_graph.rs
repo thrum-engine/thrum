@@ -189,7 +189,7 @@ impl super::SyntheticTargetInputs {
             crate::visibility::ARGS_BYTES,
             VisibilityPrepared::args_bytes,
         );
-        PreparedSynthetic::append_camera_stats(graph, stats, bytes)?;
+        super::camera_culling::CullingStats::append(graph, stats, bytes)?;
         self.append_history_publish(
             graph,
             keys,

@@ -589,20 +589,6 @@ impl BucketRoute {
         self.buckets.segments()
     }
 
-    /// The forward view-group entry the route binds per bucket.
-    pub(super) fn view_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-        wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(4),
-            },
-            count: None,
-        }
-    }
-
     /// Direct: the member list, bound one segment wide.
     pub(super) fn members_entry(&self, binding: u32) -> wgpu::BindGroupEntry<'_> {
         members_entry(&self.members, self.segment_bytes, binding)

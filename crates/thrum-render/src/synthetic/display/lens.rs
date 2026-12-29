@@ -5,6 +5,9 @@
 //! drawn by the plain display.
 use crate::shaders::display::{BEND, lens};
 
+type LensWords = [f32; 8];
+pub(super) const LENS_BYTES: u64 = size_of::<LensWords>() as u64;
+
 /// The text a display pass draws a lens with.
 #[derive(Clone, Copy, Debug)]
 pub struct LensShader(fn(bool) -> String);
@@ -112,7 +115,7 @@ impl LensPicture {
         self.parts().iter().all(|part| (0.0..=1.0).contains(part))
     }
 
-    pub(super) fn words(self) -> [f32; 8] {
+    pub(super) fn words(self) -> LensWords {
         let [vignette, grain, fringe, bend] = self.parts();
         let picture = f32::from_bits(self.picture);
         [vignette, grain, fringe, bend, picture, 0.0, 0.0, 0.0]

@@ -179,7 +179,7 @@ impl super::SyntheticTargetInputs {
                 motion,
                 exposure: &self.exposure_samples,
                 glow: bloom.map(super::camera_bloom::BloomTarget::glow),
-                made: Some(super::display::made::MadeViews {
+                made: Some(super::display::MadeViews {
                     depth,
                     marks: marks.map(super::marks::Target::seen),
                 }),

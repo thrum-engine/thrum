@@ -143,6 +143,12 @@ impl MeshArena {
         &self.rows
     }
 
+    pub(super) fn visibility_records(
+        &self,
+    ) -> Result<Vec<crate::visibility::MeshRecord>, ArenaError> {
+        self.rows.iter().map(MeshRow::visibility_record).collect()
+    }
+
     pub(super) fn enable_ray_demand(&mut self, meshes: Vec<MeshStructure>) {
         self.ray_meshes = Some(meshes);
     }

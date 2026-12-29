@@ -187,6 +187,11 @@ impl CasterCulling {
         u64::from(self.shape.buckets.max(1)) * super::ARGS_BYTES
     }
 
+    /// The argument records for one counted Sun list, without walking the other lists.
+    pub(crate) fn arguments(&self, list: usize) -> Option<&wgpu::Buffer> {
+        self.lists.get(list).map(|list| &list.args)
+    }
+
     /// Each Sun pass's list and records, in pass order.
     pub(crate) fn lists(&self) -> impl Iterator<Item = (&wgpu::Buffer, &wgpu::Buffer)> {
         self.lists.iter().map(|list| (&list.visible, &list.args))

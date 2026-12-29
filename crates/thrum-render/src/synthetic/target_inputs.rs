@@ -87,8 +87,18 @@ pub(crate) struct SyntheticTargetInputs {
 /// What a frame target binds to look the Sun's shadow up.
 pub(super) struct TargetSun {
     pub(super) samples: wgpu::Buffer,
-    pub(super) filter_sampler: wgpu::Sampler,
+    filter_sampler: wgpu::Sampler,
     pub(super) maps: shadow::ShadowTarget,
+}
+
+impl TargetSun {
+    pub(super) fn bindings(&self) -> super::forward::bindings::Sun<'_> {
+        super::forward::bindings::Sun {
+            samples: &self.samples,
+            maps: &self.maps.array_view,
+            filter_sampler: &self.filter_sampler,
+        }
+    }
 }
 
 impl SyntheticTargetInputs {

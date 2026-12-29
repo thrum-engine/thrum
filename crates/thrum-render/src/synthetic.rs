@@ -105,6 +105,7 @@ pub(crate) mod scene_source;
 mod screen_occlusion;
 /// Number of frames used to settle screen-space ambient occlusion.
 pub const SCREEN_OCCLUSION_SETTLE_FRAMES: u32 = screen_occlusion::SETTLE;
+mod marking;
 pub mod marks;
 pub mod screen_reflection;
 pub(crate) mod secondary;
@@ -2263,17 +2264,26 @@ impl OffscreenTarget {
         );
         let visible = match (&prepared.bucket_route, &visibility, &prepared.visibility) {
             (Some(_), Some(target), Some(culling)) => Some(wgpu::BindGroupEntry {
-                binding: camera_culling::VISIBLE_BINDING,
+                binding: forward::bindings::VISIBLE_BINDING,
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: target.visible(),
                     offset: 0,
                     size: culling.segment_bytes().and_then(wgpu::BufferSize::new),
                 }),
             }),
-            (Some(route), _, _) => Some(route.members_entry(camera_culling::VISIBLE_BINDING)),
-            (None, ..) => camera_culling::visible_entry(visibility.as_ref()),
+            (Some(route), _, _) => Some(route.members_entry(forward::bindings::VISIBLE_BINDING)),
+            (None, ..) => forward::bindings::visible_entry(visibility.as_ref()),
         };
-        let view_entries = prepared.view_entries(&aux, visible);
+        let view_entries = forward::bindings::entries(
+            &prepared.view_buffer,
+            &aux,
+            visible,
+            prepared
+                .shadow
+                .as_ref()
+                .map(target_inputs::TargetSun::bindings),
+            prepared.air_shadow.as_ref(),
+        );
         let secondary = prepared
             .secondary
             .iter()

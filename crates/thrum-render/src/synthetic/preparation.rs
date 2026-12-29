@@ -891,7 +891,7 @@ impl PreparedSynthetic {
         } else {
             (None, None)
         };
-        let vertex_entry = camera_culling::vertex_entry(camera_mode);
+        let vertex_entry = forward::bindings::vertex_entry(camera_mode);
         let opaque_targets = [
             Some(wgpu::ColorTargetState {
                 format: SCENE_FORMAT,
@@ -1092,7 +1092,9 @@ impl PreparedSynthetic {
                 let mut culling = CasterCulling::new(
                     device,
                     queue,
-                    &camera_culling::mesh_records(&mesh_arena)?,
+                    &mesh_arena
+                        .visibility_records()
+                        .map_err(RenderError::Arena)?,
                     route.shape()?,
                     &CasterInputs {
                         instances: instance_upload.buffer(),

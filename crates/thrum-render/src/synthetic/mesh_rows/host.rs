@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::super::{
-    PreparedSynthetic, RenderError, camera_culling,
+    PreparedSynthetic, RenderError,
     mesh_arena::{MeshArena, MeshId},
 };
 
@@ -80,7 +80,7 @@ impl PreparedSynthetic {
         if let Some(route) = route {
             *boxes = Some(route.refresh_rows(arena)?);
         }
-        let records = camera_culling::mesh_records(arena)?;
+        let records = arena.visibility_records().map_err(RenderError::Arena)?;
         if let Some(visibility) = visibility {
             visibility.update_meshes(queue, &records);
         }

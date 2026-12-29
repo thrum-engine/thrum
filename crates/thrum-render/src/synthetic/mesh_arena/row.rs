@@ -54,6 +54,19 @@ pub(in crate::synthetic) struct MeshRow {
 }
 
 impl MeshRow {
+    /// Index range and bounds shared by the camera and every caster list.
+    pub(in crate::synthetic) fn visibility_record(
+        &self,
+    ) -> Result<crate::visibility::MeshRecord, ArenaError> {
+        Ok(crate::visibility::MeshRecord {
+            first_index: self.first_index,
+            index_count: self.index_count,
+            base_vertex: self.draw_base_vertex()?,
+            bounds_min: self.bounds[0],
+            bounds_max: self.bounds[1],
+        })
+    }
+
     pub(super) fn vertices(&self) -> Range<usize> {
         self.base_vertex as usize..(self.base_vertex + self.vertex_count) as usize
     }

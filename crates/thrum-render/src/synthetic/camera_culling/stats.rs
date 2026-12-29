@@ -14,14 +14,13 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-use super::super::{OffscreenTarget, PreparedSynthetic, RenderError, SceneContext};
-use super::CullMode;
+use crate::capabilities::culling::CullMode;
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassScope, ResourceDescriptor, ResourceId,
     ResourceScope,
 };
-use crate::timing::GpuTimings;
-use crate::visibility::{ARGS_BYTES, VisibilityTarget};
+use crate::synthetic::shadow::{ShadowPrepared, kept::SHEETS};
+use crate::visibility::{ARGS_BYTES, VisibilityTarget, casters::CasterCulling};
 
 /// Word index of `instance_count` in an indexed indirect argument record.
 const COUNT_WORD: usize = 1;
@@ -71,7 +70,7 @@ struct CountedDraws {
     /// drew more buckets.
     records: u32,
     /// For each Sun list, how many depth layers the frame drew from it.
-    sun_layers: [u32; super::super::shadow::kept::SHEETS],
+    sun_layers: [u32; SHEETS],
 }
 
 /// One Sun list that is counted, and how many depth layers are drawn from it.
@@ -126,10 +125,10 @@ impl CullingStats {
     }
 }
 
-impl PreparedSynthetic {
+impl CullingStats {
     /// Declare the untimed copy of each culling list's argument records,
     /// after the passes that write them. Direct declares nothing.
-    pub(in crate::synthetic) fn append_camera_stats(
+    pub(in crate::synthetic) fn append(
         graph: &mut FrameGraph,
         lists: &[ResourceId],
         args_bytes: u64,
@@ -167,11 +166,18 @@ impl PreparedSynthetic {
 /// mapped, holding its target until the counts are taken.
 #[must_use = "take the counts, or the next counted frame discards them"]
 pub struct CountedFrame<'target> {
-    target: &'target mut OffscreenTarget,
+    stats: Option<&'target mut CullingStats>,
     submission: wgpu::SubmissionIndex,
 }
 
-impl CountedFrame<'_> {
+impl<'target> CountedFrame<'target> {
+    pub(super) fn new(
+        stats: Option<&'target mut CullingStats>,
+        submission: wgpu::SubmissionIndex,
+    ) -> Self {
+        Self { stats, submission }
+    }
+
     /// The submission to wait on before taking the counts.
     #[must_use]
     pub fn submission(&self) -> &wgpu::SubmissionIndex {
@@ -184,148 +190,93 @@ impl CountedFrame<'_> {
     /// settled when it was armed.
     #[must_use]
     pub fn take(self) -> Option<CullingCounts> {
-        self.target.take_culling_counts()
+        self.stats?.take()
     }
 }
 
-impl PreparedSynthetic {
-    /// Record, submit and map one frame with its culling counts, in the order
-    /// `RenderWorld` uses: arm the count copy, encode the scene (closing the
-    /// timestamp batch when `timings` is given), submit, then map with this
-    /// prepared scene's mode and active prefix. Call after `update_frame`
-    /// and commit the view afterwards, as for `encode`.
-    /// # Errors
-    /// Returns encoding and timestamp errors before anything is submitted.
-    pub fn submit_counted<'target>(
+impl CullingStats {
+    pub(super) fn armed(&self) -> bool {
+        self.armed
+    }
+
+    pub(super) fn copy(
         &self,
-        (device, queue): (&wgpu::Device, &wgpu::Queue),
-        generation: u64,
-        target: &'target mut OffscreenTarget,
-        mut timings: Option<&mut GpuTimings>,
-    ) -> Result<CountedFrame<'target>, RenderError> {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("counted synthetic frame"),
+        encoder: &mut wgpu::CommandEncoder,
+        drawn: &VisibilityTarget,
+        prepass: Option<&VisibilityTarget>,
+        casters: Option<&CasterCulling>,
+    ) {
+        if !self.armed {
+            // Still mapping an earlier frame, or a capture.
+            return;
+        }
+        let suns = casters.into_iter().flat_map(|casters| {
+            self.suns
+                .iter()
+                .filter_map(move |sun| casters.arguments(sun.list))
         });
-        target.arm_culling_stats(true);
-        self.encode(&mut encoder, generation, target, timings.as_deref_mut())?;
-        if let Some(timings) = timings {
-            timings
-                .finish_render(generation, &encoder)
-                .map_err(RenderError::Timing)?;
-        }
-        let submission = queue.submit([encoder.finish()]);
-        target.map_culling_stats(self);
-        Ok(CountedFrame { target, submission })
-    }
-}
-
-impl SceneContext<'_> {
-    /// Copy each list's instance count into the slot's count buffer.
-    pub(in crate::synthetic) fn culling_stats(&mut self) -> Result<(), RenderError> {
-        let target = self.target;
-        let (Some(stats), Some(drawn)) = (&target.culling_stats, &target.visibility) else {
-            return Err(RenderError::GraphPassMismatch);
-        };
-        if !stats.armed {
-            // Still mapping an earlier frame, or a capture: no count.
-            return Ok(());
-        }
-        let prepass = target
-            .occlusion
-            .as_ref()
-            .map(|prepass| prepass.target.prepass());
-        let suns = self
-            .prepared
-            .caster_culling
-            .iter()
-            .flat_map(|(culling, _)| {
-                let lists: Vec<_> = culling.lists().map(|(_, args)| args).collect();
-                stats
-                    .suns
-                    .iter()
-                    .filter_map(move |sun| lists.get(sun.list).copied())
-            });
         let lists = std::iter::once(drawn)
             .chain(prepass)
             .map(VisibilityTarget::args)
             .chain(suns);
         for (index, args) in (0..).zip(lists) {
-            self.encoder.copy_buffer_to_buffer(
+            encoder.copy_buffer_to_buffer(
                 args,
                 0,
-                &stats.buffer,
-                index * stats.args_bytes,
-                stats.args_bytes,
+                &self.buffer,
+                index * self.args_bytes,
+                self.args_bytes,
             );
         }
-        Ok(())
     }
-}
 
-impl OffscreenTarget {
-    /// Before the host encodes this slot: arm the count copy unless the
-    /// buffer is still mapping. Either way the earlier frame's metadata is
-    /// forgotten, so a mapping that settles later is reaped without being
-    /// attributed to this frame. A count the last frame left untaken is
-    /// discarded and unmapped.
-    /// `requested` false arms nothing: the frame records no count copy or map.
-    pub(crate) fn arm_culling_stats(&mut self, requested: bool) {
-        let Some(stats) = self.culling_stats.as_mut() else {
-            return;
-        };
-        stats.armed = match stats.mapping.load(Ordering::Acquire) {
+    pub(super) fn arm(&mut self, requested: bool) {
+        self.armed = match self.mapping.load(Ordering::Acquire) {
             PENDING => {
-                stats.frame = None;
+                self.frame = None;
                 false
             }
             state => {
                 if state == READY {
-                    stats.buffer.unmap();
+                    self.buffer.unmap();
                 }
-                stats.frame = None;
-                stats.mapping.store(IDLE, Ordering::Release);
+                self.frame = None;
+                self.mapping.store(IDLE, Ordering::Release);
                 requested
             }
         };
     }
 
-    /// This frame copies its draw counts and will map them after submission.
-    #[must_use]
-    pub fn culling_stats_armed(&self) -> bool {
-        self.culling_stats.as_ref().is_some_and(|stats| stats.armed)
-    }
-
-    /// After the host submits this slot: map an armed frame's count,
-    /// recording its mode, active prefix and how many argument records it wrote.
-    /// Nothing waits on the mapping.
-    pub(crate) fn map_culling_stats(&mut self, scene: &PreparedSynthetic) {
-        let Some(stats) = self.culling_stats.as_mut() else {
-            return;
-        };
-        if !std::mem::take(&mut stats.armed) {
+    pub(super) fn map(
+        &mut self,
+        mode: CullMode,
+        active: u32,
+        records: u32,
+        shadow: Option<&ShadowPrepared>,
+    ) {
+        if !std::mem::take(&mut self.armed) {
             return;
         }
-        stats.frame = Some(CountedDraws {
-            mode: scene.camera_culling(),
-            active: scene.active_instance_count(),
-            records: scene
-                .visibility
-                .as_ref()
-                .map_or(0, crate::visibility::VisibilityPrepared::live_records),
-            sun_layers: std::array::from_fn(|list| {
-                let sun = stats.suns.get(list);
-                let layers = scene
-                    .shadow
-                    .as_ref()
-                    .zip(sun)
-                    .filter(|(shadow, sun)| shadow.kept().draws(sun.list));
-                layers.map_or(0, |(_, sun)| sun.layers)
-            }),
+        // Every list belongs to the same recording. Snapshot their layer counts
+        // under one guard and release it before asking the device to map.
+        let mut sun_layers = [0; SHEETS];
+        if let Some(shadow) = shadow.filter(|_| !self.suns.is_empty()) {
+            let kept = shadow.kept();
+            for (count, sun) in sun_layers.iter_mut().zip(&self.suns) {
+                if kept.draws(sun.list) {
+                    *count = sun.layers;
+                }
+            }
+        }
+        self.frame = Some(CountedDraws {
+            mode,
+            active,
+            records,
+            sun_layers,
         });
-        stats.mapping.store(PENDING, Ordering::Release);
-        let mapping = Arc::clone(&stats.mapping);
-        stats
-            .buffer
+        self.mapping.store(PENDING, Ordering::Release);
+        let mapping = Arc::clone(&self.mapping);
+        self.buffer
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
                 let state = if result.is_ok() { READY } else { FAILED };
@@ -333,22 +284,17 @@ impl OffscreenTarget {
             });
     }
 
-    /// The submitted frame's counts if its mapping has settled, unmapping
-    /// the buffer. `None` for Direct, a failed mapping, a mapping still
-    /// pending (left for the next arm), and an unarmed frame, which reaps
-    /// an earlier frame's settled mapping without reporting it.
-    pub(crate) fn take_culling_counts(&mut self) -> Option<CullingCounts> {
-        let stats = self.culling_stats.as_mut()?;
-        if stats.mapping.load(Ordering::Acquire) == PENDING {
+    pub(super) fn take(&mut self) -> Option<CullingCounts> {
+        if self.mapping.load(Ordering::Acquire) == PENDING {
             return None;
         }
-        let state = stats.mapping.swap(IDLE, Ordering::AcqRel);
-        let frame = stats.frame.take();
+        let state = self.mapping.swap(IDLE, Ordering::AcqRel);
+        let frame = self.frame.take();
         if state != READY {
             return None;
         }
-        let stride = usize::try_from(stats.args_bytes / ARGS_BYTES).unwrap_or(0);
-        let counts = stats
+        let stride = usize::try_from(self.args_bytes / ARGS_BYTES).unwrap_or(0);
+        let counts = self
             .buffer
             .slice(..)
             .get_mapped_range()
@@ -371,10 +317,10 @@ impl OffscreenTarget {
                         mode: frame.mode,
                         active: frame.active,
                         drawn: count(0),
-                        prepass: if stats.lists > 1 { count(1) } else { 0 },
-                        casters: (stats.lists..)
+                        prepass: if self.lists > 1 { count(1) } else { 0 },
+                        casters: (self.lists..)
                             .zip(frame.sun_layers)
-                            .take(stats.suns.len())
+                            .take(self.suns.len())
                             .map(|(at, layers)| {
                                 count(usize::try_from(at).unwrap_or(0)).saturating_mul(layers)
                             })
@@ -383,7 +329,7 @@ impl OffscreenTarget {
                     }
                 })
             });
-        stats.buffer.unmap();
+        self.buffer.unmap();
         counts
     }
 }
@@ -391,7 +337,8 @@ impl OffscreenTarget {
 /// Test hooks for a mapping callback that has not arrived.
 #[cfg(test)]
 mod hooks {
-    use super::{AtomicU8, IDLE, OffscreenTarget, Ordering, PENDING};
+    use super::{AtomicU8, IDLE, Ordering, PENDING};
+    use crate::synthetic::OffscreenTarget;
     use std::sync::Arc;
 
     impl OffscreenTarget {

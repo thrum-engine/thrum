@@ -46,7 +46,10 @@ impl Sun {
                 let mut culling = CasterCulling::new(
                     device,
                     queue,
-                    &super::super::camera_culling::mesh_records(&scene.mesh_arena)?,
+                    &scene
+                        .mesh_arena
+                        .visibility_records()
+                        .map_err(RenderError::Arena)?,
                     route.shape()?,
                     &CasterInputs {
                         instances: scene.instance_upload.buffer(),

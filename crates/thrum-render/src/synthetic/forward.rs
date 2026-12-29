@@ -3,7 +3,8 @@
 //! prepass shares with it.
 
 use super::mesh_arena::MeshId;
-use crate::binding;
+pub(super) mod bindings;
+pub(super) use bindings::{CameraDraw, Weather, view_entries};
 pub(super) mod cache;
 mod light;
 use super::{
@@ -11,76 +12,6 @@ use super::{
     OffscreenTarget, PreparedSynthetic, Projection, RenderError, TargetResources,
 };
 pub(super) use light::{AerialBindings, LightBindings};
-
-/// One layout decision for primary, dry, and mirrored forward draws.
-/// The full prepared cloud field stays available to the sky and exposure.
-#[derive(Clone, Copy)]
-pub(super) struct Weather {
-    pub(super) cloud: crate::shaders::CloudVariant,
-    pub(super) charts: crate::atmosphere::overlay::ChartBindings,
-    pub(super) mapped: binding::StageBindings,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CameraDraw {
-    Forward,
-    Depth,
-    AmbientReceiver,
-}
-
-pub(super) fn view_entries(
-    meshes: bool,
-    camera_mode: super::CullMode,
-    shadow_stages: Option<wgpu::ShaderStages>,
-    air_shadow: bool,
-) -> Vec<wgpu::BindGroupLayoutEntry> {
-    let mut entries = vec![
-        wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX
-                | wgpu::ShaderStages::FRAGMENT
-                | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(super::VIEW_BYTES as u64),
-            },
-            count: None,
-        },
-        binding::uniform(
-            1,
-            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            super::AUX_BYTES as u64,
-        ),
-    ];
-    if meshes {
-        entries.push(super::BucketRoute::view_layout_entry(
-            super::camera_culling::VISIBLE_BINDING,
-        ));
-    } else {
-        entries.extend(super::camera_culling::view_layout_entry(camera_mode));
-    }
-    if let Some(stages) = shadow_stages {
-        entries.extend([
-            binding::uniform(2, stages, super::shadow::SAMPLE_BYTES as u64),
-            binding::texture(
-                3,
-                stages,
-                wgpu::TextureSampleType::Depth,
-                wgpu::TextureViewDimension::D2Array,
-            ),
-            binding::sampler(
-                super::shadow::FILTER_SAMPLER_BINDING,
-                stages,
-                wgpu::SamplerBindingType::NonFiltering,
-            ),
-        ]);
-        if air_shadow {
-            entries.push(super::air_shadow::VIEW_ENTRY);
-        }
-    }
-    entries
-}
 
 impl PreparedSynthetic {
     pub(super) fn draws_dry_material(&self) -> bool {
@@ -382,53 +313,5 @@ impl OffscreenTarget {
             .as_ref()
             .filter(|_| !self.draw_stars && !observing_depth)
             .map_or(&self.depth, |(_, view)| view)
-    }
-}
-
-impl super::SyntheticTargetInputs {
-    /// What the scene's view group holds, over a target's own `aux` record. `visible` is the list
-    /// of rows that a scene which culls or sorts its meshes draws from.
-    pub(super) fn view_entries<'a>(
-        &'a self,
-        aux: &'a wgpu::Buffer,
-        visible: Option<wgpu::BindGroupEntry<'a>>,
-    ) -> Vec<wgpu::BindGroupEntry<'a>> {
-        let mut entries = vec![
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &self.view_buffer,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(super::VIEW_BYTES as u64),
-                }),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: aux.as_entire_binding(),
-            },
-        ];
-        entries.extend(visible);
-        if let Some(sun) = &self.shadow {
-            entries.extend([
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: sun.samples.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&sun.maps.array_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: super::shadow::FILTER_SAMPLER_BINDING,
-                    resource: wgpu::BindingResource::Sampler(&sun.filter_sampler),
-                },
-            ]);
-        }
-        entries.extend(
-            self.air_shadow
-                .as_ref()
-                .map(super::AirShadowPrepared::view_entry),
-        );
-        entries
     }
 }

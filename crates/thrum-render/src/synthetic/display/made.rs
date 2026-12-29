@@ -7,9 +7,12 @@
 use crate::records::MadePicture;
 use glam::{Mat4, Vec3, Vec4};
 
-use super::{LENS_BYTES, LensPicture, Text, Tone};
+use super::{
+    inputs::{MadeViews, PICTURE_BYTES, VALUES_BYTES},
+    lens::{LENS_BYTES, LensPicture},
+    tone::{Text, Tone},
+};
 use crate::{
-    binding,
     device::PipelineDevice,
     hook::{PictureChange, PictureShader, PictureShaders},
     shaders::display::made,
@@ -20,9 +23,6 @@ use crate::{
 const NOWHERE: f32 = 1e6;
 /// How wide an outline is, in pixels of a picture of 1,080 lines.
 const OUTLINE: f32 = 3.0;
-
-const PICTURE_BYTES: u64 = size_of::<MadePicture>() as u64;
-const VALUES_BYTES: u64 = size_of::<crate::hook::Block>() as u64;
 
 impl MadePicture {
     fn new(
@@ -75,28 +75,6 @@ impl MadePicture {
     }
 }
 
-/// What such a display reads beside what the lens reads, in the order of its bindings.
-#[derive(Clone, Copy)]
-pub(crate) struct MadeViews<'a> {
-    /// How far away everything is, on the scene's grid.
-    pub(crate) depth: &'a wgpu::TextureView,
-    /// The colours of the marks, and their numbers.
-    pub(crate) marks: Option<[&'a wgpu::TextureView; 2]>,
-}
-
-pub(super) fn layout() -> [wgpu::BindGroupLayoutEntry; 5] {
-    let fragment = wgpu::ShaderStages::FRAGMENT;
-    let flat = wgpu::TextureViewDimension::D2;
-    let colour = wgpu::TextureSampleType::Float { filterable: true };
-    [
-        binding::texture(8, fragment, wgpu::TextureSampleType::Depth, flat),
-        binding::texture(9, fragment, colour, flat),
-        binding::texture(10, fragment, wgpu::TextureSampleType::Uint, flat),
-        binding::uniform(11, fragment, PICTURE_BYTES),
-        binding::uniform(12, fragment, VALUES_BYTES),
-    ]
-}
-
 /// The displays of a scene whose finished pictures its game has a hand in, prepared beside the plain one.
 #[derive(Clone)]
 pub(super) struct MadeTone {
@@ -114,7 +92,7 @@ pub(super) struct MadeTone {
     unmarked: [wgpu::TextureView; 2],
     /// The one that the next picture is drawn with.
     on: Option<usize>,
-    pub(super) bend: f32,
+    bend: f32,
 }
 
 fn tone(device: &PipelineDevice, shader: Option<&PictureShader>, glow: bool) -> Tone {
@@ -226,6 +204,10 @@ impl MadeTone {
     /// One of its displays, whose bindings all the others take too.
     pub(super) fn first(&self) -> &Tone {
         &self.tones[0].1
+    }
+
+    pub(super) fn bend(&self) -> Option<f32> {
+        self.on.map(|_| self.bend)
     }
 
     /// The display of the next picture, if something is done to it.

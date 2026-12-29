@@ -14,7 +14,7 @@ pub(crate) fn prepass_args(target: &OffscreenTarget) -> Option<&wgpu::Buffer> {
     target
         .occlusion
         .as_ref()
-        .map(|prepass| prepass.target.prepass().args())
+        .map(|prepass| prepass.visible().args())
 }
 
 fn instances(device: &wgpu::Device, queue: &wgpu::Queue, args: &wgpu::Buffer) -> u32 {
@@ -93,10 +93,7 @@ fn the_grazing_view_hides_slots_and_replays_its_visible_set() {
                 queue.submit([encoder.finish()]);
                 prepared.commit_frame();
                 let drawn = target.visibility.as_ref().expect("culled");
-                let prepass = target
-                    .occlusion
-                    .as_ref()
-                    .map(|prepass| prepass.target.prepass());
+                let prepass = target.occlusion.as_ref().map(PrepassCulling::visible);
                 frames.push((
                     instances(&device, &queue, drawn.args()),
                     prepass.map(|prepass| instances(&device, &queue, prepass.args())),
@@ -272,7 +269,7 @@ fn list_depth(
             .bind_forward(
                 &mut pass,
                 target,
-                &prepass.view_bind_group,
+                prepass.group(),
                 0,
                 if depth_only {
                     CameraDraw::Depth
@@ -281,7 +278,7 @@ fn list_depth(
                 },
             )
             .expect("bind");
-        pass.draw_indexed_indirect(prepass.target.prepass().args(), 0);
+        pass.draw_indexed_indirect(prepass.visible().args(), 0);
     }
     let readback = thrum_test_support::readback::Readback::texture(
         device,
@@ -520,12 +517,7 @@ fn an_entering_slot_on_a_tie_is_drawn_by_the_final_list_alone() {
                 queue.submit([encoder.finish()]);
                 prepared.commit_frame();
                 let drawn = target.visibility.as_ref().expect("culled");
-                let prepass = target
-                    .occlusion
-                    .as_ref()
-                    .expect("occlusion")
-                    .target
-                    .prepass();
+                let prepass = target.occlusion.as_ref().expect("occlusion").visible();
                 counts.push((
                     instances(&device, &queue, prepass.args()),
                     instances(&device, &queue, drawn.args()),

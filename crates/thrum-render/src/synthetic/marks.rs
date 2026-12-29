@@ -6,16 +6,14 @@
 //! display reads where they are seen. The view is not shaken, so that an outline stands still. A picture that
 //! marks nothing pays one comparison, and a scene that never does prepares none of this.
 
-use crate::features::entry::FeatureEntry;
 mod picture;
 pub use picture::{MOST_KINDS, Mark, Marks};
 
 use wgpu::util::DeviceExt;
 
 use super::{
-    CompiledPass, DEPTH_FORMAT, GraphColorAttachment, GraphTextures, MOTION_FORMAT,
-    PreparedSynthetic, REACTIVE_FORMAT, RenderError, SCENE_FORMAT, SceneContext,
-    forward::CameraDraw,
+    DEPTH_FORMAT, GraphColorAttachment, GraphTextures, MOTION_FORMAT, REACTIVE_FORMAT, RenderError,
+    SCENE_FORMAT, recording::PassRecording,
 };
 use crate::{
     binding,
@@ -26,7 +24,7 @@ use crate::{
         ResourceId, ResourceScope, TextureKind,
     },
     pass_key::{PassKey, PipelineRole},
-    pick::{PickPass, PickView, Thing},
+    pick::Thing,
 };
 
 /// The colours of the marks that are seen, and their numbers.
@@ -43,7 +41,7 @@ pub(super) struct Resources {
 /// What finds out where a marked thing is seen, prepared with a scene that may have some.
 #[derive(Clone)]
 pub(super) struct Prepared {
-    pub(super) marks: Marks,
+    marks: Marks,
     seen: RenderPipeline,
     layout: wgpu::BindGroupLayout,
 }
@@ -192,7 +190,7 @@ pub(super) fn append_graph(
 }
 
 /// The part of a picture that some things may be in: left, top, width and height in the scene's pixels.
-fn region(boxes: impl Iterator<Item = [f32; 4]>, [w, h]: [u32; 2]) -> [u32; 4] {
+pub(super) fn region(boxes: impl Iterator<Item = [f32; 4]>, [w, h]: [u32; 2]) -> [u32; 4] {
     let whole = boxes.reduce(|all, one| {
         [
             all[0].min(one[0]),
@@ -221,143 +219,57 @@ fn region(boxes: impl Iterator<Item = [f32; 4]>, [w, h]: [u32; 2]) -> [u32; 4] {
     ]
 }
 
-impl PreparedSynthetic {
-    /// Whether the next picture has a mark, and whether it has an outline.
+impl Prepared {
     pub(super) fn marked(&self) -> [bool; 2] {
-        self.marks
-            .as_ref()
-            .map_or([false; 2], |prepared| prepared.marks.any())
+        self.marks.any()
     }
 
-    /// The frame's view with its shaking taken out, in each of the places that a frame reads its own from.
-    fn steady_view(&self, device: &wgpu::Device) -> wgpu::Buffer {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
-        record.audience = u32::from(self.view_id.audience());
-        record.view_proj = view.view_proj_columns();
-        let mut bytes = vec![0_u8; self.view_stride as usize + size_of_val(&record)];
-        for at in [0, self.view_stride as usize] {
-            bytes[at..at + size_of_val(&record)].copy_from_slice(bytemuck::bytes_of(&record));
+    pub(super) fn kinds(&self) -> Vec<(Mark, Vec<Thing>)> {
+        self.marks.snapshot()
+    }
+
+    pub(super) fn overlay<'a>(
+        &'a self,
+        device: &'a PipelineDevice,
+        target: &'a Target,
+        depth: &'a wgpu::TextureView,
+        shaken: [f32; 2],
+    ) -> Overlay<'a> {
+        Overlay {
+            prepared: self,
+            device,
+            target,
+            depth,
+            shaken,
         }
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("steady view"),
-            contents: &bytes,
-            usage: wgpu::BufferUsages::UNIFORM,
-        })
     }
 }
 
-impl SceneContext<'_> {
-    pub(super) fn marks(&mut self, compiled: &CompiledPass) -> Result<(), RenderError> {
-        let missing = || RenderError::GraphPassMismatch;
-        let prepared = self.prepared.marks.as_ref().ok_or_else(missing)?;
-        let target = self.target.marks.as_ref().ok_or_else(missing)?;
-        let ids = self.graph_ids.marks.as_ref().ok_or_else(missing)?;
-        let kinds = prepared.marks.snapshot();
-        if kinds.is_empty() {
-            return Ok(());
-        }
-        // The images are cleared before anything is drawn alone.
-        drop(
-            compiled
-                .begin_render(
-                    self.encoder,
-                    [0, 1].map(|at| {
-                        Some(GraphColorAttachment {
-                            resource: &ids.seen[at],
-                            range: 0..1,
-                            view: &target.seen[at],
-                            clear: wgpu::Color::TRANSPARENT,
-                        })
-                    }),
-                    None,
-                    self.generation,
-                    self.timings.as_deref_mut(),
-                )?
-                .ok_or_else(missing)?,
-        );
-        let device = self.prepared.capabilities.site();
-        let steady = self.prepared.steady_view(device);
-        let group = self
-            .prepared
-            .whole_view_group(device, self.target, Some(&steady));
-        let drawn = self.target.drawn;
-        for (mark, things) in &kinds {
-            let contribution = self.contribution.as_deref();
-            let boxes = things
-                .iter()
-                .filter_map(|thing| self.prepared.marked_box(contribution, thing, drawn));
-            let [left, top, width, height] = region(boxes, drawn);
-            if width == 0 || height == 0 {
-                continue;
-            }
-            self.draw_marked(target, &group, things)?;
-            let device = self.prepared.capabilities.site();
-            let colour = mark.outline.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]);
-            let shaken = self.prepared.shaken();
-            let told = crate::records::MarkTold {
-                outline: colour,
-                shaken: [shaken[0], shaken[1], f32::from(mark.number), 0.0],
-            };
-            let told = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mark"),
-                contents: bytemuck::bytes_of(&told),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("mark"),
-                layout: &prepared.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&target.depth),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&self.target.depth),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: told.as_entire_binding(),
-                    },
-                ],
-            });
-            let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("marks"),
-                color_attachments: &target.seen.each_ref().map(|view| {
-                    Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })
-                }),
-                ..wgpu::RenderPassDescriptor::default()
-            });
-            pass.set_scissor_rect(left, top, width, height);
-            pass.set_pipeline(&prepared.seen);
-            pass.set_bind_group(0, &bound, &[]);
-            pass.draw(0..3, 0..1);
-        }
+impl Target {
+    /// Clear both images once, before drawing any of the marked things alone.
+    pub(super) fn clear(
+        &self,
+        ids: &Resources,
+        recording: PassRecording<'_>,
+    ) -> Result<(), RenderError> {
+        recording.render(
+            [0, 1].map(|at| {
+                Some(GraphColorAttachment {
+                    resource: &ids.seen[at],
+                    range: 0..1,
+                    view: &self.seen[at],
+                    clear: wgpu::Color::TRANSPARENT,
+                })
+            }),
+            None,
+        )?;
         Ok(())
     }
 
-    /// Draw these things alone, for how far off each pixel of them is.
-    fn draw_marked(
-        &mut self,
-        target: &Target,
-        group: &wgpu::BindGroup,
-        things: &[Thing],
-    ) -> Result<(), RenderError> {
-        let view = self.prepared.pending_view.as_ref();
-        let view = view.unwrap_or(&self.prepared.view_sample);
-        let whole = view.view_proj_columns();
-        let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+    pub(super) fn draw<'a>(&self, encoder: &'a mut wgpu::CommandEncoder) -> wgpu::RenderPass<'a> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("marked things"),
-            color_attachments: &target.drawn.each_ref().map(|view| {
+            color_attachments: &self.drawn.each_ref().map(|view| {
                 Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -369,7 +281,7 @@ impl SceneContext<'_> {
                 })
             }),
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &target.depth,
+                view: &self.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
                     store: wgpu::StoreOp::Store,
@@ -377,72 +289,75 @@ impl SceneContext<'_> {
                 stencil_ops: None,
             }),
             ..wgpu::RenderPassDescriptor::default()
-        });
-        self.target.set_drawn_viewport(&mut pass);
-        let mut picked = PickPass {
-            pass: &mut pass,
-            view: PickView {
-                pixel: whole,
-                view_proj: whole,
-            },
-            things: Vec::new(),
-            seen: 0,
-            from: 0,
-            only: Some(things),
-        };
-        let side = self.exposure_side;
-        let rows: Vec<u32> = things.iter().filter_map(Thing::row).collect();
-        if !rows.is_empty() {
-            self.prepared.bind_forward(
-                picked.pass,
-                self.target,
-                group,
-                side,
-                CameraDraw::Forward,
-            )?;
-            let offset = self.prepared.view_stride * (self.target.frame_revision & 1) as u32;
-            self.prepared
-                .draw_rows(&mut picked, (group, offset), &|slot| rows.contains(&slot))?;
-        }
-        if let Some(contribution) = self.contribution.as_deref() {
-            self.prepared.bind_forward(
-                picked.pass,
-                self.target,
-                group,
-                side,
-                CameraDraw::Forward,
-            )?;
-            contribution.draw_picked(&mut picked);
-        }
-        Ok(())
+        })
     }
 }
 
-impl PreparedSynthetic {
-    fn shaken(&self) -> [f32; 2] {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        if view.raster_jitter_enabled() {
-            view.raster_jitter_pixels()
-        } else {
-            [0.0; 2]
-        }
-    }
+/// Compare the marked things' private depth with this picture's scene depth.
+pub(super) struct Overlay<'a> {
+    prepared: &'a Prepared,
+    device: &'a PipelineDevice,
+    target: &'a Target,
+    depth: &'a wgpu::TextureView,
+    shaken: [f32; 2],
+}
 
-    /// The box that a marked thing fills on the scene as it is drawn, in its pixels, or none for one that
-    /// shows nothing now.
-    fn marked_box(
+impl Overlay<'_> {
+    pub(super) fn apply(
         &self,
-        contribution: Option<&dyn FeatureEntry>,
-        thing: &Thing,
-        drawn: [u32; 2],
-    ) -> Option<[f32; 4]> {
-        let filled = match thing {
-            Thing::Instance(slot) => self.row_box(*slot),
-            _ => contribution?.thing_bounds(thing),
-        }?;
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        let corners = crate::pick::box_corners(filled);
-        crate::pick::screen_box(view.view_proj_columns(), corners, drawn)
+        encoder: &mut wgpu::CommandEncoder,
+        mark: Mark,
+        [left, top, width, height]: [u32; 4],
+    ) {
+        let colour = mark.outline.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]);
+        let told = crate::records::MarkTold {
+            outline: colour,
+            shaken: [self.shaken[0], self.shaken[1], f32::from(mark.number), 0.0],
+        };
+        let told = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mark"),
+                contents: bytemuck::bytes_of(&told),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bound = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mark"),
+            layout: &self.prepared.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.target.depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(self.depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: told.as_entire_binding(),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("marks"),
+            color_attachments: &self.target.seen.each_ref().map(|view| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })
+            }),
+            ..wgpu::RenderPassDescriptor::default()
+        });
+        pass.set_scissor_rect(left, top, width, height);
+        pass.set_pipeline(&self.prepared.seen);
+        pass.set_bind_group(0, &bound, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 

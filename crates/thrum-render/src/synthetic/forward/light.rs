@@ -16,7 +16,7 @@ pub(in crate::synthetic) struct LightBindings<'a> {
     pub(in crate::synthetic) indices: &'a wgpu::Buffer,
     pub(in crate::synthetic) atmosphere: Option<&'a crate::atmosphere::AtmospherePrepared>,
     pub(in crate::synthetic) cloud: Option<&'a crate::atmosphere::CloudPrepared>,
-    pub(in crate::synthetic) weather: super::Weather,
+    pub(in crate::synthetic) weather: super::bindings::Weather,
     pub(in crate::synthetic) wetness: Option<&'a crate::wetness::PreparedWetness>,
     pub(in crate::synthetic) sun_path: Option<&'a crate::sun_path::SunPathTarget>,
     pub(in crate::synthetic) aerial: Option<AerialBindings<'a>>,

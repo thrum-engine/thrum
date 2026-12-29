@@ -9,17 +9,18 @@
 //! the final list, so atmosphere, the list in slot order into cleared depth,
 //! then any contribution draw exactly as in Direct.
 
-use crate::binding;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole};
+use crate::timing::GpuTimings;
 use std::collections::BTreeSet;
 
 use super::forward::CameraDraw;
 use super::mesh_arena::MeshArena;
 use super::mesh_route::BucketRoute;
+use super::recording::PassRecording;
 use super::{
-    CompiledPass, DEPTH_FORMAT, GraphColorAttachment, GraphDepthAttachment, OffscreenTarget,
-    PreparedSynthetic, RenderError, SYNTHETIC_REVISION, SceneContext, VIEW_BYTES, history_gpu,
+    CompiledPass, DEPTH_FORMAT, OffscreenTarget, PreparedSynthetic, RenderError,
+    SYNTHETIC_REVISION, SceneContext, VIEW_BYTES, history_gpu,
 };
 use crate::capabilities::culling::CullMode;
 use crate::graph::{
@@ -30,21 +31,11 @@ use crate::graph::{
 use crate::visibility::{
     MeshRecord, OcclusionTarget, VisibilityIds, VisibilityPrepared, VisibilityTarget,
 };
+mod prepass;
+pub(crate) use prepass::DEPTH_PREPASS_PASS;
+pub(super) use prepass::{PrepassCulling, prepass_view_group};
 pub use stats::{CountedFrame, CullingCounts};
 pub(super) use stats::{CountedSun, CullingStats};
-
-/// Forward view-group binding of the camera's visible slot list.
-pub(super) const VISIBLE_BINDING: u32 = 5;
-/// Graph and timing name of Occlusion's depth-only prepass.
-pub(crate) const DEPTH_PREPASS_PASS: &str = PassKey::DepthPrepass.constant_name();
-
-/// One frame slot's prepass list, its pyramid, the private depth the
-/// prepass draws, and the view group that reads the prepass list.
-pub(super) struct PrepassCulling {
-    target: OcclusionTarget,
-    view_bind_group: wgpu::BindGroup,
-    depth: wgpu::TextureView,
-}
 
 /// What the scene graph needs back from camera culling's declarations.
 pub(super) struct CameraGraph {
@@ -82,7 +73,7 @@ pub(super) fn prepare(
         // The legacy forward pass binds only the selected cube row’s index slice.
         let mesh = MeshRecord {
             first_index: 0,
-            ..mesh_record(row)?
+            ..row.visibility_record().map_err(RenderError::Arena)?
         };
         return Ok(Some(VisibilityPrepared::new(
             device,
@@ -94,7 +85,7 @@ pub(super) fn prepare(
             mode,
         )));
     };
-    let meshes = mesh_records(arena)?;
+    let meshes = arena.visibility_records().map_err(RenderError::Arena)?;
     let mut prepared = VisibilityPrepared::new_members(
         device,
         queue,
@@ -106,81 +97,6 @@ pub(super) fn prepare(
     );
     prepared.set_member_counts(route.counts());
     Ok(Some(prepared))
-}
-
-/// The arena's rows as the compaction's mesh table: index range and bounds.
-pub(super) fn mesh_records(arena: &MeshArena) -> Result<Vec<MeshRecord>, RenderError> {
-    arena.rows().iter().map(mesh_record).collect()
-}
-
-fn mesh_record(row: &super::mesh_arena::MeshRow) -> Result<MeshRecord, RenderError> {
-    Ok(MeshRecord {
-        first_index: row.first_index,
-        index_count: row.index_count,
-        base_vertex: row.draw_base_vertex().map_err(RenderError::Arena)?,
-        bounds_min: row.bounds[0],
-        bounds_max: row.bounds[1],
-    })
-}
-
-/// Culled modes: the forward view-group entry for the compacted slot list.
-pub(super) fn view_layout_entry(mode: CullMode) -> Option<wgpu::BindGroupLayoutEntry> {
-    (mode != CullMode::Direct)
-        .then(|| binding::storage(VISIBLE_BINDING, wgpu::ShaderStages::VERTEX, true, 4))
-}
-
-pub(super) fn visible_entry(target: Option<&VisibilityTarget>) -> Option<wgpu::BindGroupEntry<'_>> {
-    target.map(|target| wgpu::BindGroupEntry {
-        binding: VISIBLE_BINDING,
-        resource: target.visible().as_entire_binding(),
-    })
-}
-
-/// Forward vertex entry: Direct reads the physical slot with no list fetch.
-pub(super) fn vertex_entry(mode: CullMode) -> &'static str {
-    match mode {
-        CullMode::Direct => "vertex",
-        CullMode::Frustum | CullMode::Occlusion => "compacted_vertex",
-    }
-}
-
-/// Occlusion only: the prepass view group, the forward entries with the
-/// prepass list in place of the final one.
-pub(super) fn prepass_view_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    entries: &[wgpu::BindGroupEntry<'_>],
-    target: Option<OcclusionTarget>,
-    depth: Option<(ResourceId, wgpu::TextureView)>,
-) -> Option<PrepassCulling> {
-    let (target, (_, depth)) = target.zip(depth)?;
-    let entries: Vec<_> = entries
-        .iter()
-        .map(|entry| match entry.binding {
-            VISIBLE_BINDING => wgpu::BindGroupEntry {
-                binding: VISIBLE_BINDING,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: target.prepass().visible(),
-                    offset: 0,
-                    size: match &entry.resource {
-                        wgpu::BindingResource::Buffer(binding) => binding.size,
-                        _ => None,
-                    },
-                }),
-            },
-            _ => entry.clone(),
-        })
-        .collect();
-    let view_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("synthetic prepass view and target aux"),
-        layout,
-        entries: &entries,
-    });
-    Some(PrepassCulling {
-        target,
-        view_bind_group,
-        depth,
-    })
 }
 
 impl super::SyntheticTargetInputs {
@@ -294,33 +210,49 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         draw: CameraDraw,
     ) -> Result<(), RenderError> {
+        let indirect = target
+            .visibility
+            .as_ref()
+            .filter(|_| self.visibility.is_some())
+            .map(VisibilityTarget::args);
+        self.draw_camera_rows(
+            pass,
+            target.frame_revision,
+            &target.view_bind_group,
+            indirect,
+            draw,
+        )
+    }
+
+    /// The prepass, final colour and ambient receiver must agree on geometry.
+    fn draw_camera_rows(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        revision: u64,
+        group: &wgpu::BindGroup,
+        indirect: Option<&wgpu::Buffer>,
+        draw: CameraDraw,
+    ) -> Result<(), RenderError> {
         if let Some(route) = &self.bucket_route {
-            let view_offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
+            let view_offset = self.view_stride * u32::from(revision & 1 != 0);
             let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
             let orthographic = matches!(view.projection(), super::Projection::OrthographicFixture);
-            let indirect = target
-                .visibility
-                .as_ref()
-                .filter(|_| self.visibility.is_some())
-                .map(VisibilityTarget::args);
             return route.draw(
                 pass,
-                (&target.view_bind_group, view_offset),
+                (group, view_offset),
                 &self.mesh_arena,
                 orthographic,
                 indirect,
                 draw,
-                self.draws_dry_material(),
+                draw != CameraDraw::Depth && self.draws_dry_material(),
                 self.row_materials
                     .as_ref()
                     .map(|rows| (rows, &self.materials)),
             );
         }
-        match &target.visibility {
-            Some(culled) if self.visibility.is_some() => {
-                pass.draw_indexed_indirect(culled.args(), 0);
-            }
-            _ => {
+        match indirect {
+            Some(args) => pass.draw_indexed_indirect(args, 0),
+            None => {
                 for rows in self.instance_upload.draw_ranges() {
                     pass.draw_indexed(
                         0..self.cube_draw.0.end - self.cube_draw.0.start,
@@ -377,59 +309,34 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         graph_ids: &super::TargetResources,
         compiled: &CompiledPass,
-        timings: Option<&mut crate::timing::GpuTimings>,
+        timings: Option<&mut GpuTimings>,
         exposure_side: usize,
     ) -> Result<(), RenderError> {
         let prepass = target
             .occlusion
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
-        let no_color: [Option<GraphColorAttachment<'_>>; 0] = [];
-        let mut pass = compiled
-            .begin_render(
-                encoder,
-                no_color,
-                Some(GraphDepthAttachment {
-                    resource: graph_ids
-                        .prepass_depth
-                        .as_ref()
-                        .ok_or(RenderError::GraphPassMismatch)?,
-                    range: 0..1,
-                    view: &prepass.depth,
-                    clear: 0.0,
-                    renewed: false,
-                }),
-                self.key.device_generation,
-                timings,
-            )?
+        let resource = graph_ids
+            .prepass_depth
+            .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
+        let recording = PassRecording::new(compiled, encoder, self.key.device_generation, timings);
+        let mut pass = prepass.begin(recording, resource)?;
         target.set_drawn_viewport(&mut pass);
         self.bind_forward(
             &mut pass,
             target,
-            &prepass.view_bind_group,
+            prepass.group(),
             exposure_side,
             CameraDraw::Depth,
         )?;
-        if let Some(route) = &self.bucket_route {
-            let view_offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
-            let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-            route.draw(
-                &mut pass,
-                (&prepass.view_bind_group, view_offset),
-                &self.mesh_arena,
-                matches!(view.projection(), super::Projection::OrthographicFixture),
-                Some(prepass.target.prepass().args()),
-                CameraDraw::Depth,
-                false,
-                self.row_materials
-                    .as_ref()
-                    .map(|rows| (rows, &self.materials)),
-            )?;
-        } else {
-            pass.draw_indexed_indirect(prepass.target.prepass().args(), 0);
-        }
-        Ok(())
+        self.draw_camera_rows(
+            &mut pass,
+            target.frame_revision,
+            prepass.group(),
+            Some(prepass.visible().args()),
+            CameraDraw::Depth,
+        )
     }
 }
 
@@ -453,7 +360,7 @@ impl SceneContext<'_> {
     pub(super) fn visibility(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
         let frame_target = self.target;
         let target = match &frame_target.occlusion {
-            Some(prepass) => prepass.target.prepass(),
+            Some(prepass) => prepass.visible(),
             None => frame_target
                 .visibility
                 .as_ref()
@@ -508,7 +415,7 @@ impl SceneContext<'_> {
         };
         let encoded = prepared.encode_pyramid(
             self.encoder,
-            &prepass.target,
+            prepass.pyramid(),
             self.generation,
             pass,
             self.timings.as_deref_mut(),
@@ -525,6 +432,100 @@ impl SceneContext<'_> {
             self.timings.as_deref_mut(),
             self.exposure_side,
         )
+    }
+}
+
+impl PreparedSynthetic {
+    /// Record, submit and map one frame with its culling counts, in the order
+    /// `RenderWorld` uses: arm the count copy, encode the scene (closing the
+    /// timestamp batch when `timings` is given), submit, then map with this
+    /// prepared scene's mode and active prefix. Call after `update_frame`
+    /// and commit the view afterwards, as for `encode`.
+    /// # Errors
+    /// Returns encoding and timestamp errors before anything is submitted.
+    pub fn submit_counted<'target>(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        generation: u64,
+        target: &'target mut OffscreenTarget,
+        mut timings: Option<&mut GpuTimings>,
+    ) -> Result<CountedFrame<'target>, RenderError> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("counted synthetic frame"),
+        });
+        target.arm_culling_stats(true);
+        self.encode(&mut encoder, generation, target, timings.as_deref_mut())?;
+        if let Some(timings) = timings {
+            timings
+                .finish_render(generation, &encoder)
+                .map_err(RenderError::Timing)?;
+        }
+        let submission = queue.submit([encoder.finish()]);
+        target.map_culling_stats(self);
+        Ok(CountedFrame::new(target.culling_stats.as_mut(), submission))
+    }
+}
+
+impl SceneContext<'_> {
+    /// Copy each list's instance count into the slot's count buffer.
+    pub(in crate::synthetic) fn culling_stats(&mut self) -> Result<(), RenderError> {
+        let target = self.target;
+        let (Some(stats), Some(drawn)) = (&target.culling_stats, &target.visibility) else {
+            return Err(RenderError::GraphPassMismatch);
+        };
+        let prepass = target.occlusion.as_ref().map(PrepassCulling::visible);
+        let casters = self
+            .prepared
+            .caster_culling
+            .as_ref()
+            .map(|(culling, _)| culling);
+        stats.copy(self.encoder, drawn, prepass, casters);
+        Ok(())
+    }
+}
+
+impl OffscreenTarget {
+    /// Before the host encodes this slot: arm the count copy unless the
+    /// buffer is still mapping. Either way the earlier frame's metadata is
+    /// forgotten, so a mapping that settles later is reaped without being
+    /// attributed to this frame. A count the last frame left untaken is
+    /// discarded and unmapped.
+    /// `requested` false arms nothing: the frame records no count copy or map.
+    pub(crate) fn arm_culling_stats(&mut self, requested: bool) {
+        if let Some(stats) = &mut self.culling_stats {
+            stats.arm(requested);
+        }
+    }
+
+    /// This frame copies its draw counts and will map them after submission.
+    #[must_use]
+    pub fn culling_stats_armed(&self) -> bool {
+        self.culling_stats.as_ref().is_some_and(CullingStats::armed)
+    }
+
+    /// After the host submits this slot: map an armed frame's count,
+    /// recording its mode, active prefix and how many argument records it wrote.
+    /// Nothing waits on the mapping.
+    pub(crate) fn map_culling_stats(&mut self, scene: &PreparedSynthetic) {
+        if let Some(stats) = &mut self.culling_stats {
+            stats.map(
+                scene.camera_culling(),
+                scene.active_instance_count(),
+                scene
+                    .visibility
+                    .as_ref()
+                    .map_or(0, VisibilityPrepared::live_records),
+                scene.shadow.as_ref(),
+            );
+        }
+    }
+
+    /// The submitted frame's counts if its mapping has settled, unmapping
+    /// the buffer. `None` for Direct, a failed mapping, a mapping still
+    /// pending (left for the next arm), and an unarmed frame, which reaps
+    /// an earlier frame's settled mapping without reporting it.
+    pub(crate) fn take_culling_counts(&mut self) -> Option<CullingCounts> {
+        self.culling_stats.as_mut()?.take()
     }
 }
 

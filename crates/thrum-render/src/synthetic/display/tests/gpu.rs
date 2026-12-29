@@ -162,7 +162,7 @@ fn gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range() {
             (None, false),
             false,
         );
-        let original = legacy_pipeline(&device, &display.plain.layout);
+        let original = legacy_pipeline(&device, display.plain.reference_layout());
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         for gain in [
             f32::MIN_POSITIVE * 0.5,
@@ -181,9 +181,9 @@ fn gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range() {
                 contents: words.map(u32::to_le_bytes).as_flattened(),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
-            let group = prepare_group(&device, &display.plain.layout, &view, &view, &sample, &[]);
+            let (pipeline, group) = display.plain.sample(&device, &view, &sample);
             let expected_legacy = render(&device, &queue, &original, &group, width);
-            let actual_legacy = render(&device, &queue, &display.plain.pipeline, &group, width);
+            let actual_legacy = render(&device, &queue, pipeline, &group, width);
             // The display adds a fixed one-step triangular dither; the legacy reference has none.
             for (index, (actual, expected)) in
                 actual_legacy.iter().zip(&expected_legacy).enumerate()
@@ -202,7 +202,7 @@ fn gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range() {
             for tone in [SdrToneMap::NeutralHighlights, SdrToneMap::Filmic] {
                 words[7] = tone as u32;
                 queue.write_buffer(&sample, 0, words.map(u32::to_le_bytes).as_flattened());
-                let actual = render(&device, &queue, &display.plain.pipeline, &group, width);
+                let actual = render(&device, &queue, pipeline, &group, width);
                 for (rgb, pixel) in cases.iter().zip(actual.as_chunks::<4>().0) {
                     let oracle = if tone == SdrToneMap::Filmic {
                         filmic_reference
@@ -340,7 +340,7 @@ fn gpu_exposure_zones_band_exposed_luminance_for_every_tone_map_and_gain() {
                 contents: words.map(u32::to_le_bytes).as_flattened(),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
-            let group = prepare_group(&device, &display.plain.layout, &view, &view, &sample, &[]);
+            let (pipeline, group) = display.plain.sample(&device, &view, &sample);
             let mut outputs = Vec::new();
             for tone_map in [
                 SdrToneMap::Reinhard,
@@ -350,7 +350,7 @@ fn gpu_exposure_zones_band_exposed_luminance_for_every_tone_map_and_gain() {
             ] {
                 words[7] = display_selectors(tone_map, DisplayOverlay::ExposureZones);
                 queue.write_buffer(&sample, 0, words.map(u32::to_le_bytes).as_flattened());
-                let actual = render(&device, &queue, &display.plain.pipeline, &group, width);
+                let actual = render(&device, &queue, pipeline, &group, width);
                 for (index, (pixel, expected)) in
                     actual.as_chunks::<4>().0.iter().zip(&expected).enumerate()
                 {

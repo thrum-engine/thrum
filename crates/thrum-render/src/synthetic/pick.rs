@@ -10,7 +10,8 @@ use wgpu::util::DeviceExt;
 
 use super::{
     LensPicture, MOTION_FORMAT, OffscreenTarget, PreparedSynthetic, REACTIVE_FORMAT, RenderError,
-    SCENE_FORMAT, camera_culling, caster_box, forward::CameraDraw,
+    SCENE_FORMAT, caster_box,
+    forward::{CameraDraw, bindings},
 };
 use crate::pick::{
     MOST_LAYERS, PickPass, PickView, QUERIES, Thing, across, box_corners, ndc,
@@ -126,11 +127,10 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         view: Option<&wgpu::Buffer>,
     ) -> wgpu::BindGroup {
-        let inputs = self.target_inputs();
         let every: wgpu::Buffer;
-        let visible = if let Some(route) = &inputs.bucket_route {
-            Some(route.members_entry(camera_culling::VISIBLE_BINDING))
-        } else if inputs.visibility.is_some() {
+        let visible = if let Some(route) = &self.bucket_route {
+            Some(route.members_entry(bindings::VISIBLE_BINDING))
+        } else if self.visibility.is_some() {
             let rows: Vec<u32> = (0..self.instance_count).collect();
             every = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("pick rows"),
@@ -138,18 +138,19 @@ impl PreparedSynthetic {
                 usage: wgpu::BufferUsages::STORAGE,
             });
             Some(wgpu::BindGroupEntry {
-                binding: camera_culling::VISIBLE_BINDING,
+                binding: bindings::VISIBLE_BINDING,
                 resource: every.as_entire_binding(),
             })
         } else {
             None
         };
-        let mut entries = inputs.view_entries(&target.aux_buffer, visible);
-        if let Some(view) = view
-            && let wgpu::BindingResource::Buffer(own) = &mut entries[0].resource
-        {
-            own.buffer = view;
-        }
+        let entries = bindings::entries(
+            view.unwrap_or(&self.view_buffer),
+            &target.aux_buffer,
+            visible,
+            self.shadow.as_ref().map(bindings::Sun::from),
+            self.air_shadow.as_ref(),
+        );
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pick view"),
             layout: &self.view_layout,
