@@ -5,6 +5,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
 
     python3 scripts/repo_check.py                 every check, over the repository
     python3 scripts/repo_check.py --only PATH...  what can be judged from those files alone, in seconds
+    python3 scripts/repo_check.py --quick PATH...  --only plus the affected isolated feature cases
     python3 scripts/repo_check.py --feature-trees   list and verify the exact engine packages in each build
     python3 scripts/repo_check.py --isolated-tests  prove named feature-off cases outside the unified build
     python3 scripts/repo_check.py --stage-budgets   require the composed WebGPU layouts and buffer ranges
@@ -1187,6 +1188,34 @@ STAGE_BUDGETS = (
 )
 
 
+def isolated_for(paths, cases=ISOLATED_TESTS):
+    """Select from the same package and case names as CI, even for deleted source files."""
+    changed = set(paths)
+    if changed.intersection({
+        "Cargo.toml", "Cargo.lock", "scripts/repo_check.py", "tools/dev-features/Cargo.toml",
+        "crates/thrum-test-support/Cargo.toml", "crates/thrum-game/build.rs",
+        "crates/thrum-game/Cargo.toml", "crates/thrum-cli/Cargo.toml",
+    }):
+        return cases
+
+    def touches(package, case):
+        # The CLI cases are in the it integration binary. A Rust module
+        # can live inline in any ancestor, in name.rs or in name/mod.rs.
+        base = f"crates/{package}/"
+        directory, entry = ("tests/", "it.rs") if package == "thrum-cli" else ("src/", "lib.rs")
+        folder = base + directory
+        if folder + entry in changed:
+            return True
+        for part in case.split("::")[:-1]:
+            folder += part
+            if folder + ".rs" in changed or folder + "/mod.rs" in changed:
+                return True
+            folder += "/"
+        return False
+
+    return tuple(row for row in cases if touches(row[0], row[2]))
+
+
 def isolated_tests(root, cases=ISOLATED_TESTS):
     """Run one library with only the requested features and verify the exact libtest verdict."""
     errors = []
@@ -1220,10 +1249,13 @@ def main():
         return int(report(isolated_tests(ROOT, STAGE_BUDGETS)))
     if sys.argv[1:] == ["--isolated-tests"]:
         return int(report(isolated_tests(ROOT)))
-    if sys.argv[1:2] == ["--only"]:
+    if sys.argv[1:2] in (["--only"], ["--quick"]):
         paths = sys.argv[2:]
         if report(only(paths)):
             return 1
+        if sys.argv[1] == "--quick" and (cases := isolated_for(paths)):
+            if report(isolated_tests(ROOT, cases)):
+                return 1
         print(f"Repository checks passed for {len(paths)} files.")
         return 0
     files = markdown_files(ROOT)

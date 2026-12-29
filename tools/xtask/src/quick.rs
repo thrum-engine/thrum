@@ -239,8 +239,8 @@ fn steps(
             crate::run("rustfmt", &args)
         })?;
     }
-    record.step("guards on the changed files", |_| {
-        let mut args = vec!["scripts/repo_check.py", "--only"];
+    record.step("guards and isolated tests on changed files", |_| {
+        let mut args = vec!["scripts/repo_check.py", "--quick"];
         args.extend(paths.iter().map(String::as_str));
         python_cpu_only(&args)
     })?;
@@ -248,24 +248,6 @@ fn steps(
         check::require_nextest()?;
         record.step("Clippy", |_| check::clippy_selected(&scope.packages))?;
         tests(record, root, graph, scope)?;
-    }
-    if paths.iter().any(|path| {
-        matches!(
-            path.as_str(),
-            "crates/thrum-game/Cargo.toml"
-                | "tools/dev-features/Cargo.toml"
-                | "crates/thrum-cli/Cargo.toml"
-                | "crates/thrum-test-support/Cargo.toml"
-                | "crates/thrum-game/src/game/assets.rs"
-                | "crates/thrum-game/src/game/recording/sent.rs"
-                | "crates/thrum-game/src/game/recording/sent/tests.rs"
-                | "scripts/repo_check.py"
-                | "crates/thrum-game/src/game/play/hosted/outdoors.rs"
-        )
-    }) {
-        record.step("isolated feature tests", |_| {
-            python_cpu_only(&["scripts/repo_check.py", "--isolated-tests"])
-        })?;
     }
     if !matches!(&scope.suites, suites::Selection::Suites(names) if names.is_empty()) {
         record.step("script suites", |_| {

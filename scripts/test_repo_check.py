@@ -530,6 +530,55 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(profiles["weather-water"][group],
                              profiles["weather"][group] | profiles["water"][group])
 
+    def test_quick_selects_the_case_in_its_own_file_or_a_parent(self):
+        cases = repo_check.ISOLATED_TESTS
+        cli = tuple(row for row in cases if row[0] == "thrum-cli")
+        self.assertTrue({"cloth", "figures", "sound_catalog", "effect_files_cli"} <=
+                        {row[2].split("::")[0] for row in cli})
+        for row in cli:
+            module = row[2].split("::")[0]
+            path = f"crates/thrum-cli/tests/{module}.rs"
+            self.assertEqual(repo_check.isolated_for([path, path]), (row,))
+        self.assertEqual(repo_check.isolated_for(["crates/thrum-cli/tests/it.rs"]), cli)
+        def group(prefix):
+            return tuple(row for row in cases if row[2].startswith(prefix))
+
+        self.assertEqual(repo_check.isolated_for(["crates/thrum-game/src/game/assets.rs"]),
+                         group("game::assets::"))
+        for tail in ["recording/sent.rs", "recording/sent/tests.rs", "recording/sent/mod.rs"]:
+            path = "crates/thrum-game/src/game/" + tail
+            self.assertEqual(repo_check.isolated_for([path]), group("game::recording::sent::"))
+        for tail in ["play/hosted.rs", "play/hosted/outdoors.rs"]:
+            path = "crates/thrum-game/src/game/" + tail
+            self.assertEqual(repo_check.isolated_for([path]), group("game::play::hosted::outdoors::"))
+        self.assertEqual(repo_check.isolated_for(["tools/dev-features/Cargo.toml"]), cases)
+        self.assertEqual(repo_check.isolated_for(["crates/thrum-game/src/game/screen.rs"]), ())
+
+    def test_every_named_feature_case_has_a_source_that_triggers_it(self):
+        root = Path(__file__).resolve().parents[1]
+        cases = repo_check.ISOLATED_TESTS
+        found = set()
+        for package in {row[0] for row in cases}:
+            folder = root / "crates" / package / ("tests" if package == "thrum-cli" else "src")
+            for source in folder.rglob("*.rs"):
+                path = source.relative_to(root).as_posix()
+                for row in repo_check.isolated_for([path]):
+                    if "fn " + row[2].split("::")[-1] + "(" in source.read_text():
+                        found.add(row)
+        self.assertEqual(found, set(cases))
+
+    def test_only_stays_static_and_quick_propagates_an_isolated_failure(self):
+        source = "crates/thrum-cli/tests/cloth.rs"
+        with patch("repo_check.only", return_value=[]), patch("repo_check.isolated_tests") as run:
+            with patch.object(sys, "argv", ["repo_check.py", "--only", source]):
+                self.assertEqual(repo_check.main(), 0)
+                run.assert_not_called()
+            with patch.object(sys, "argv", ["repo_check.py", "--quick", source]):
+                run.return_value = ["the required case was filtered out"]
+                with patch("sys.stderr"):
+                    self.assertEqual(repo_check.main(), 1)
+                run.assert_called_once_with(repo_check.ROOT, repo_check.isolated_for([source]))
+
     def test_isolated_feature_case_must_execute_exactly_once(self):
         cases = [("a-package", "play", "tests::visible")]
         ok = "test tests::visible ... ok\n"
