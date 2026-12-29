@@ -893,9 +893,7 @@ impl GameDefinition {
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 dev_access: dev::Access::Solo,
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
-                pending_match_settings: std::collections::VecDeque::new(),
-                #[cfg(all(feature = "dev", feature = "multiplayer"))]
-                in_flight_setting_replies: std::collections::VecDeque::new(),
+                match_settings: session::settings::MatchSettings::default(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 pending_match_edits: std::collections::VecDeque::new(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]

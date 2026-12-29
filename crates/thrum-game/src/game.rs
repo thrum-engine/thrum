@@ -1004,9 +1004,7 @@ struct RunSession {
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
     dev_access: dev::Access,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    pending_match_settings: std::collections::VecDeque<(ValueRef, u64)>,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    in_flight_setting_replies: std::collections::VecDeque<Option<u64>>,
+    match_settings: session::settings::MatchSettings,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
     pending_match_edits: std::collections::VecDeque<(recording::DevEdit, u64)>,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]

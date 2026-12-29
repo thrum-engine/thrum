@@ -338,20 +338,14 @@ impl TestGame {
                 if let Some(id) = dev_id
                     && !matches!(self.session.dev_access, crate::game::dev::Access::Solo)
                 {
-                    let mut overlay = self.session.inputs.settings.clone();
-                    for (queued, _) in &self.session.pending_match_settings {
-                        if let Some(slot) = overlay.iter_mut().find(|w| w.id() == queued.id()) {
-                            *slot = std::sync::Arc::clone(queued);
-                        } else {
-                            overlay.push(std::sync::Arc::clone(queued));
-                        }
-                    }
-                    let next = (setting.edit)(
+                    // Validate the request now, then resolve the rest of the
+                    // group against the state available when the action is sent.
+                    drop((setting.edit)(
                         &self.session.world.authority.state.resources,
-                        &overlay,
+                        &self.session.inputs.settings,
                         field,
                         value,
-                    )?;
+                    )?);
                     // Several unconditional edits may share one match tick. Preserve each
                     // accepted step here, before the next request can replace the display.
                     let document: Json = serde_json::from_str(&panel.controls.describe_json())
@@ -366,7 +360,7 @@ impl TestGame {
                     if let Some(link) = &mut self.session.dev_link {
                         link.edits.wait(id, key.to_owned(), Some(accepted));
                     }
-                    self.session.pending_match_settings.push_back((next, id));
+                    self.session.match_settings.queue(setting, field, value, id);
                     return Ok(owner);
                 }
                 let _ = dev_id;

@@ -886,14 +886,7 @@ impl TestGame {
         self.session.match_network = MatchNetworkState::default();
         let tick = self.session.world.runtime.tick();
         let mut abandoned = Vec::new();
-        while let Some((_, id)) = self.session.pending_match_settings.pop_front() {
-            abandoned.push(id);
-        }
-        while let Some(id) = self.session.in_flight_setting_replies.pop_front() {
-            if let Some(id) = id {
-                abandoned.push(id);
-            }
-        }
+        abandoned.extend(self.session.match_settings.abandon());
         while let Some((_, id)) = self.session.pending_match_edits.pop_front() {
             abandoned.push(id);
         }

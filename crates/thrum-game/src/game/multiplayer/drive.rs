@@ -248,20 +248,17 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
             Sample::shared_setting(setting.as_ref(), &game.definition.shared_settings)
         {
             orders.push(sample);
-            #[cfg(feature = "dev")]
-            game.session.in_flight_setting_replies.push_back(None);
         }
     }
     #[cfg(feature = "dev")]
-    while orders.len() < max_orders
-        && let Some((setting, id)) = game.session.pending_match_settings.pop_front()
     {
-        if let Some(sample) =
-            Sample::shared_setting(setting.as_ref(), &game.definition.shared_settings)
-        {
-            orders.push(sample);
-            game.session.in_flight_setting_replies.push_back(Some(id));
-        }
+        let refused = game.session.match_settings.stage(
+            &game.session.world.authority.state.resources,
+            &game.definition.shared_settings,
+            &mut orders,
+            max_orders,
+        );
+        game.send_match_dev_replies(refused, Vec::new());
     }
     #[cfg(feature = "dev")]
     if orders.len() < max_orders

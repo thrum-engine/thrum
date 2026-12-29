@@ -698,3 +698,112 @@ fn code_reload_in_match_is_refused_with_reason() {
     );
     println!("code_reload_match_refused_verified");
 }
+
+// Submitting one field must preserve another while the earlier action is
+// beyond the local queue but has not arrived back as an admitted input.
+#[derive(Settings)]
+struct Pace {
+    #[slider(1.0..=10.0, default = 2.0, label = "Walk")]
+    walk: Num,
+    #[slider(1.0..=10.0, default = 3.0, label = "Run")]
+    run: Num,
+}
+
+fn pace_game() -> Game {
+    match_game().settings::<Pace>()
+}
+
+#[test]
+fn delayed_setting_on_another_field_preserves_the_first_and_replays() {
+    let mut table = TestMatch::setup(pace_game)
+        .start_match_with_no_window()
+        .unwrap();
+    table.host().start_recording().unwrap();
+    let seat = table.join(Link::delayed(seconds(0.06))).unwrap();
+    let _second = table.join(Link::default()).unwrap();
+    table.step_for(seconds(0.35)).unwrap();
+    assert!(table.digests_agree());
+    table
+        .peer(seat)
+        .panel_edit_for_dev("pace.walk", &json!(6.0), 10)
+        .unwrap();
+    table.step_for(seconds(0.04)).unwrap();
+    assert_eq!(table.peer(seat).resource::<Pace>().unwrap().walk, 2);
+    table
+        .peer(seat)
+        .panel_edit_for_dev("pace.run", &json!(9.0), 11)
+        .unwrap();
+    table.step_for(seconds(0.75)).unwrap();
+    assert!(table.digests_agree());
+    let recording = table.host().finish_recording().unwrap();
+    let replayed = pace_game().play_run(recording).unwrap();
+    assert_eq!(replayed.digest(), table.host().digest());
+    for endpoints in [
+        table.host().resource::<Pace>().unwrap().clone(),
+        table.peer(seat).resource::<Pace>().unwrap().clone(),
+        replayed.resource::<Pace>().unwrap().clone(),
+    ] {
+        assert_eq!(endpoints.run, 9);
+        assert_eq!(
+            endpoints.walk, 6,
+            "editing pace.run restored the stale pace.walk"
+        );
+    }
+}
+
+#[test]
+fn one_match_batch_preserves_screen_and_tool_fields_in_wire_order() {
+    let mut table = TestMatch::setup(pace_game).start_match().unwrap();
+    table.step_for(seconds(0.15)).unwrap();
+    let host = table.host();
+    host.panel_edit_for_dev("pace.run", &json!(9.0), 41)
+        .unwrap();
+    // The local screen is sent first even if the tool was asked first.
+    host.panel_edit("pace.walk", &json!(6.0)).unwrap();
+    table.step_for(seconds(0.2)).unwrap();
+    let value = table.host().resource::<Pace>().unwrap();
+    assert_eq!(value.run, 9);
+    assert_eq!(value.walk, 6);
+}
+
+#[test]
+fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
+    use crate::game::session::settings::MatchSettings;
+    use crate::settings::SettingValue;
+    let game = pace_game().test().unwrap();
+    let declared = &game.definition.shared_settings;
+    let group = *declared
+        .iter()
+        .find(|group| group.kind == std::any::TypeId::of::<Pace>())
+        .unwrap();
+    let world = &game.session.world.authority.state.resources;
+    let mut settings = MatchSettings::default();
+    let mut batch = Vec::new();
+    settings.queue(group, "walk", SettingValue::Number(6.0), 20);
+    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert_eq!(batch.len(), 1);
+    batch.clear();
+    settings.queue(group, "run", SettingValue::Number(9.0), 21);
+    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert!(batch.is_empty(), "the old group is still in flight");
+    // The first action is refused. No write of pace.walk is committed.
+    assert_eq!(settings.answer(), Some(20));
+    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    let accepted = batch[0]
+        .admitted_shared_setting()
+        .unwrap()
+        .any()
+        .downcast_ref::<Pace>()
+        .unwrap();
+    assert_eq!(accepted.walk, 2);
+    assert_eq!(accepted.run, 9);
+    settings.queue(group, "walk", SettingValue::Number(4.0), 22);
+    assert_eq!(settings.abandon().collect::<Vec<_>>(), [21, 22]);
+    assert!(settings.answer().is_none());
+    batch.clear();
+    settings.queue(group, "walk", SettingValue::Number(4.0), 23);
+    let refused = settings.stage(world, &[], &mut batch, 1);
+    assert!(matches!(refused.as_slice(), [(23, Err(_))]));
+    assert!(batch.is_empty());
+    assert_eq!(settings.abandon().count(), 0);
+}

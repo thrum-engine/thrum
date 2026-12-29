@@ -5,6 +5,9 @@ use std::any::TypeId;
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
 
+#[cfg(all(feature = "dev", feature = "multiplayer"))]
+pub(super) mod settings;
+
 pub(super) enum SessionMode {
     Solo,
     Replay,

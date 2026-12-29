@@ -535,8 +535,7 @@ impl super::TestGame {
                         }
                         #[cfg(feature = "dev")]
                         if local_seat == Some(seat)
-                            && let Some(Some(id)) =
-                                self.session.in_flight_setting_replies.pop_front()
+                            && let Some(id) = self.session.match_settings.answer()
                         {
                             let outcome = if allowed {
                                 Ok(())
