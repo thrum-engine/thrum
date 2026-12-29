@@ -38,7 +38,7 @@ use crate::Result;
 #[cfg(all(feature = "dev", target_os = "macos"))]
 #[doc(hidden)]
 pub fn __dev_deliver_game(game: fn() -> Game) -> Result<Game> {
-    crate::fault::made(game)
+    super::made(game)
 }
 
 /// Entry point for the persistent macOS two-part development host.

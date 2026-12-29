@@ -305,6 +305,19 @@ impl GameDefinition {
     }
 }
 
+/// Make the game with its own function `game`, which can fail and hang as a rule does.
+///
+/// ```
+/// use thrum::{Game, Scene};
+/// let game = || Game::new("Sketch").scene(|_: &mut Scene| {});
+/// assert!(thrum::__derive::made(game).is_ok());
+/// ```
+#[cfg(feature = "dev")]
+#[doc(hidden)]
+pub fn made(game: impl FnOnce() -> Game) -> Result<Game> {
+    crate::fault::run(crate::fault::At::making(), game)
+}
+
 impl Game {
     /// Choose the key that opens the tools page in a game started by the tool.
     ///

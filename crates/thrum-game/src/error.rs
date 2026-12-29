@@ -74,9 +74,9 @@ pub struct Diagnostic {
     pub(crate) remedy: Cow<'static, str>,
     pub(crate) made: Box<Made>,
     /// The line a panic names, which has no caller to track.
-    pub(crate) line: Option<Box<crate::fault::Written>>,
+    pub(crate) line: Option<Box<crate::fault::report::Written>>,
     /// The rule or the frame function that this ended.
-    pub(crate) fault: Option<Box<crate::fault::Fault>>,
+    pub(crate) fault: Option<Box<crate::fault::report::Fault>>,
 }
 
 /// The outcome of a game operation.

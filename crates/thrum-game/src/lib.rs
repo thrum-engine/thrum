@@ -456,7 +456,9 @@ pub mod prelude {
 #[doc(hidden)]
 pub mod __derive {
     #[cfg(feature = "dev")]
-    pub use crate::fault::{made, said::said};
+    pub use crate::fault::said::said;
+    #[cfg(feature = "dev")]
+    pub use crate::game::made;
     /// Whether [`log!`](crate::log) says anything in this build.
     /// ```
     /// assert!(thrum::__derive::SAYS || !thrum::__derive::SAYS);

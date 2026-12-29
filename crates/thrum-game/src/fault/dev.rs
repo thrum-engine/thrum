@@ -13,8 +13,9 @@ use std::{
 
 use thrum_link::pulse;
 
-use super::{At, Kind, words};
-use crate::{Entity, ids::location};
+use super::report::{At, Kind, words};
+use crate::ids::location;
+use thrum_core::StableId;
 
 #[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(super) mod page;
@@ -40,9 +41,9 @@ thread_local! {
     static AT: Cell<Option<At>> = const { Cell::new(None) };
     /// The number of this call of a rule or a frame function, or zero.
     static CALL: Cell<u64> = const { Cell::new(0) };
-    static IN_HAND: Cell<[Option<Entity>; HANDS]> = const { Cell::new([None; HANDS]) };
+    static IN_HAND: Cell<[Option<StableId>; HANDS]> = const { Cell::new([None; HANDS]) };
     /// The entity that a query was asked for last and does not hold, and where it was asked.
-    static MISSED: Cell<Option<(Entity, &'static Location<'static>)>> = const { Cell::new(None) };
+    static MISSED: Cell<Option<(StableId, &'static Location<'static>)>> = const { Cell::new(None) };
     /// Whether an error was made in this call, so that a loop which ends early ends because of it.
     static REFUSED: Cell<bool> = const { Cell::new(false) };
     static PANIC: RefCell<Option<Panic>> = const { RefCell::new(None) };
@@ -60,10 +61,10 @@ pub(crate) fn here() -> (Option<At>, u64) {
 }
 
 /// Names what runs until it is dropped.
-pub(super) struct Scope(Option<At>, u64);
+pub(super) struct Scope(Option<At>, u64, fn(At, u64));
 
 impl Scope {
-    pub(super) fn enter(at: At) -> Self {
+    pub(super) fn enter(at: At, ended: fn(At, u64)) -> Self {
         static HOOK: Once = Once::new();
         static CALLS: AtomicU64 = AtomicU64::new(1);
         HOOK.call_once(listen);
@@ -73,7 +74,7 @@ impl Scope {
         #[cfg(not(target_arch = "wasm32"))]
         watch::pulse().begin(at.name, at.tick, at.into());
         let call = CALLS.fetch_add(1, Ordering::Relaxed);
-        Self(AT.replace(Some(at)), CALL.replace(call))
+        Self(AT.replace(Some(at)), CALL.replace(call), ended)
     }
 }
 
@@ -82,7 +83,7 @@ impl Drop for Scope {
         #[cfg(not(target_arch = "wasm32"))]
         watch::pulse().end();
         if let (Some(at), call) = here() {
-            super::said::ended(at, call);
+            (self.2)(at, call);
         }
         CALL.set(self.1);
         AT.set(self.0);
@@ -132,18 +133,19 @@ pub(super) fn line_of(words: &str) -> Option<String> {
 }
 
 /// The entities of the loops that a failure was in, as the tools write them.
-pub(super) fn hands() -> Vec<String> {
-    let hands = IN_HAND.replace([None; HANDS]);
-    hands
-        .into_iter()
-        .flatten()
-        .map(|hand| hand.to_string())
-        .collect()
+pub(super) fn hands() -> impl Iterator<Item = StableId> {
+    IN_HAND.take().into_iter().flatten()
+}
+
+/// Set the invocation identity on a worker with a scoped loan.
+pub(super) fn install(at: Option<At>, call: u64) {
+    AT.set(at);
+    CALL.set(call);
 }
 
 /// The entity that this line of the game asked a query for, which does not hold it. What another line
 /// asked has nothing to do with a failure here.
-pub(super) fn missed(line: &str) -> Option<Entity> {
+pub(super) fn missed(line: &str) -> Option<StableId> {
     let (entity, asked) = MISSED.take()?;
     let asked = format!("{}:{}:", asked.file(), asked.line());
     line.starts_with(&asked).then_some(entity)
@@ -157,7 +159,7 @@ pub(crate) fn refused() {
 /// A query does not hold this entity.
 #[cold]
 #[track_caller]
-pub(crate) fn missing(entity: Entity) {
+pub(super) fn missing(entity: StableId) {
     MISSED.set(Some((entity, Location::caller())));
 }
 
@@ -167,7 +169,7 @@ pub(crate) fn missing(entity: Entity) {
 /// pays for nothing. A page has no such moment, because a panic stops it where it is, and there every
 /// step is noted.
 #[derive(Default)]
-pub(crate) struct Hand(Option<Entity>);
+pub(crate) struct Hand(Option<StableId>);
 
 pub(crate) const fn hand() -> Hand {
     Hand(None)
@@ -175,7 +177,7 @@ pub(crate) const fn hand() -> Hand {
 
 impl Hand {
     #[inline]
-    pub(crate) fn hold(&mut self, entity: Option<Entity>) {
+    pub(super) fn hold_id(&mut self, entity: Option<StableId>) {
         self.0 = entity;
         #[cfg(target_arch = "wasm32")]
         IN_HAND.set([entity, None, None]);
@@ -193,7 +195,7 @@ impl Drop for Hand {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn left(entity: Entity) {
+fn left(entity: StableId) {
     if !(REFUSED.get() || std::thread::panicking()) {
         return;
     }
@@ -207,25 +209,17 @@ fn left(entity: Entity) {
     }
 }
 
-/// The context of the invocation that owns a batch of query rows.
-pub(crate) struct Lent {
-    at: Option<At>,
-    call: u64,
-    ear: super::said::Lent,
-    seen: Option<std::sync::Arc<crate::dev::seen::Seen>>,
-}
-
 /// A worker can retire from one game and run another. Its temporary
 /// observations belong to the invocation, including on unwind.
-struct Observations {
-    hands: [Option<Entity>; HANDS],
-    missed: Option<(Entity, &'static Location<'static>)>,
+pub(super) struct Observations {
+    hands: [Option<StableId>; HANDS],
+    missed: Option<(StableId, &'static Location<'static>)>,
     refused: bool,
     panic: Option<Panic>,
 }
 
 impl Observations {
-    fn take() -> Self {
+    pub(super) fn take() -> Self {
         Self {
             hands: IN_HAND.take(),
             missed: MISSED.take(),
@@ -234,69 +228,10 @@ impl Observations {
         }
     }
 
-    fn restore(self) {
+    pub(super) fn restore(self) {
         IN_HAND.set(self.hands);
         MISSED.set(self.missed);
         REFUSED.set(self.refused);
         PANIC.set(self.panic);
-    }
-}
-
-/// The executor chooses one failure after joining the workers. Keep the
-/// exact observations with that payload, even when two panic texts match.
-struct WorkerFailure {
-    original: Box<dyn std::any::Any + Send>,
-    observed: Observations,
-}
-
-/// Deliver the selected failure on the rule's thread with its original
-/// payload, so even a caller catching a typed panic receives the same value.
-pub(crate) fn lend(run: impl FnOnce(&Lent)) {
-    let lent = Lent::here();
-    if let Err(payload) = panic::catch_unwind(panic::AssertUnwindSafe(|| run(&lent))) {
-        match payload.downcast::<WorkerFailure>() {
-            Ok(failure) => {
-                failure.observed.restore();
-                panic::resume_unwind(failure.original);
-            }
-            Err(original) => panic::resume_unwind(original),
-        }
-    }
-}
-
-impl Lent {
-    fn here() -> Self {
-        let (at, call) = here();
-        Self {
-            at,
-            call,
-            ear: super::said::Lent::here(),
-            seen: crate::dev::seen::here(),
-        }
-    }
-
-    fn install(&self) {
-        AT.set(self.at);
-        CALL.set(self.call);
-        self.ear.take();
-        crate::dev::seen::stay(self.seen.clone());
-    }
-
-    /// A serial share already has the rule's context. A worker borrows it
-    /// only for this batch and returns to the context it had on entry.
-    pub(crate) fn batch(&self, run: impl FnOnce()) {
-        if CALL.get() == self.call {
-            return run();
-        }
-        let before = Self::here();
-        let saved = Observations::take();
-        self.install();
-        let result = panic::catch_unwind(panic::AssertUnwindSafe(run));
-        let observed = Observations::take();
-        before.install();
-        saved.restore();
-        if let Err(original) = result {
-            panic::resume_unwind(Box::new(WorkerFailure { original, observed }));
-        }
     }
 }
