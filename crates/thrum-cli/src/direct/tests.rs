@@ -183,13 +183,24 @@ fn with_game(root: &Path, compiler: &Path, path: &Path, check: impl FnOnce(&Carg
     fs::create_dir_all(game.join("src")).unwrap();
     fs::create_dir_all(tides.join("src")).unwrap();
     fs::write(tides.join("src/lib.rs"), "").unwrap();
+    for folder in ["unused", "tools", "extra", "platform"] {
+        let path = root.join(folder).join("src");
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("lib.rs"), "").unwrap();
+    }
     let package = |id: &str, folder: &Path| {
         json!({"id": id, "source": null, "manifest_path": folder.join("Cargo.toml"),
             "targets": [{"kind": ["lib"]}]})
     };
     let metadata = json!({
-        "packages": [package("game", &game), package("tides", &tides)],
-        "resolve": {"nodes": [{"id": "game", "deps": []}]},
+        "packages": [package("game", &game), package("tides", &tides),package("unused",&root.join("unused")),
+        package("tools",&root.join("tools")),package("extra",&root.join("extra")),
+        package("platform",&root.join("platform")),package("root",root)],
+        "resolve": {"nodes": [{"id": "game", "deps": [
+            {"pkg":"tides"},{"pkg":"tools","dep_kinds":[{"kind":"dev"}]},
+            {"pkg":"platform","dep_kinds":[{"kind":null,"target":"cfg(target_arch = \"wasm32\")"}]},
+            {"pkg":"root"}
+        ]},{"id":"tides","deps":[{"pkg":"extra","dep_kinds":[{"kind":"build"}]}]}]},
     });
     let assets =
         crate::catalog::Assets::prepare(&game, game.join("target"), false, true, None).unwrap();
@@ -321,7 +332,7 @@ fn a_game_opened_again_finds_the_commands_kept_for_the_same_inputs() {
     let names: Vec<_> = commands.iter().map(|kept| kept.name.as_str()).collect();
     assert_eq!(names, ["rules-bb", "rules-aa"]);
 
-    let (inputs, others) = (Inputs("1".into()), Inputs("2".into()));
+    let (inputs, others) = (Inputs("1".into(), true), Inputs("2".into(), true));
     remember(&project, &inputs, &commands).unwrap();
     assert_eq!(recall(&project, &root.0, &inputs), Some(commands));
     assert_eq!(recall(&project, &root.0, &others), None);
@@ -332,4 +343,74 @@ fn a_game_opened_again_finds_the_commands_kept_for_the_same_inputs() {
     assert_eq!(recall(&copy, &root.0, &inputs), None);
     fs::remove_file(root.0.join("compiler-commands/rules-aa")).unwrap();
     assert_eq!(recall(&project, &root.0, &inputs), None);
+}
+
+#[test]
+fn only_resolved_sources_and_their_includes_retire_a_command() {
+    let root = Folder::new("resolved");
+    let rustc = root.0.join("rustc");
+    fs::write(&rustc, "").unwrap();
+    with_game(&root.0, &rustc, &root.0, |cargo| {
+        let first = || Inputs::read(cargo, cargo.directory, None, &[]).unwrap();
+        let previous = first();
+        for other in [
+            "unused/src/lib.rs",
+            "platform/src/lib.rs",
+            "tools/src/lib.rs",
+            "tides/src/unrelated.rs",
+            "sibling.png",
+            "game/src/lib.rs",
+        ] {
+            fs::write(root.0.join(other), "pub fn sun() {}").unwrap();
+            assert!(
+                previous == first(),
+                "changing {other} cannot change this game command"
+            );
+        }
+        fs::write(root.0.join("extra/src/lib.rs"), "pub fn moon() {}").unwrap();
+        assert!(previous != first(), "transitive build dependency");
+        fs::write(
+            root.0.join("tides/src/lib.rs"),
+            "#[path=\"clock/mod.rs\"] mod clock;",
+        )
+        .unwrap();
+        fs::create_dir_all(root.0.join("tides/src/clock")).unwrap();
+        fs::write(
+            root.0.join("tides/src/clock/mod.rs"),
+            "include!(\"phase.rs\");",
+        )
+        .unwrap();
+        fs::write(root.0.join("tides/src/clock/phase.rs"),
+            r#"const PHASE:&str=include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/../phase.txt"));"#).unwrap();
+        let phase = root.0.join("phase.txt");
+        fs::write(&phase, "fall").unwrap();
+        let stamp = fs::metadata(&phase).unwrap().modified().unwrap();
+        let before = first();
+        assert!(before.1);
+        fs::write(&phase, "rise").unwrap();
+        fs::open(&phase).unwrap().set_modified(stamp).unwrap();
+        assert!(
+            before != first(),
+            "input bytes even when time and size match"
+        );
+        fs::write(
+            cargo.directory.join("src/lib.rs"),
+            r#"scenery!(include_bytes!("../../bytes"));"#,
+        )
+        .unwrap();
+        let absent = first();
+        assert!(
+            super::Sources::new(cargo, true)
+                .unwrap()
+                .files()
+                .iter()
+                .any(|p| p.ends_with("bytes"))
+        );
+        fs::write(root.0.join("bytes"), [0, 1]).unwrap();
+        assert!(absent != first());
+        let present = first();
+        assert!(present.1);
+        fs::write(root.0.join("bytes"), [1, 0]).unwrap();
+        assert!(present != first());
+    });
 }

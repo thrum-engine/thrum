@@ -9,6 +9,7 @@ use std::{
 
 use crate::{
     Result, catalog,
+    direct::Sources,
     rules::{self, Cargo},
 };
 use serde_json::Value;
@@ -55,6 +56,8 @@ pub(super) struct Changes {
     tried: Files,
     pending: Option<(Files, Instant)>,
     models: RefCell<Models>,
+    sources: Sources,
+    external: std::collections::BTreeSet<PathBuf>,
 }
 
 impl Changes {
@@ -63,9 +66,13 @@ impl Changes {
         let workspace = workspace(cargo.metadata, base);
         let rules = local_rules(cargo)?;
         let models = RefCell::default();
+        let sources = Sources::new(cargo, true)?;
+        let external = sources.files();
         Ok(Self {
             base: base.to_owned(),
-            tried: snapshot(base, &workspace, rules.as_ref(), &models)?,
+            tried: snapshot(base, &workspace, rules.as_ref(), &models, &external)?,
+            sources,
+            external,
             models,
             workspace,
             rules,
@@ -76,8 +83,17 @@ impl Changes {
     pub(super) fn retarget(&mut self, cargo: &Cargo<'_>) -> Result<()> {
         let workspace = workspace(cargo.metadata, &self.base);
         let rules = local_rules(cargo)?;
-        if self.workspace != workspace || self.rules != rules {
-            let mut tried = snapshot(&self.base, &workspace, rules.as_ref(), &self.models)?;
+        let sources = Sources::new(cargo, true)?;
+        if self.workspace != workspace || self.rules != rules || self.sources != sources {
+            self.external = sources.files();
+            self.sources = sources;
+            let mut tried = snapshot(
+                &self.base,
+                &workspace,
+                rules.as_ref(),
+                &self.models,
+                &self.external,
+            )?;
             for (file, stamp) in &mut tried {
                 if let Some(previous) = self.tried.get(file) {
                     *stamp = *previous;
@@ -113,6 +129,7 @@ impl Changes {
             &self.workspace,
             self.rules.as_ref(),
             &self.models,
+            &self.external,
         )?;
         if current == self.tried {
             self.pending = None;
@@ -159,6 +176,7 @@ fn snapshot(
     workspace: &Path,
     rules: Option<&(PathBuf, PathBuf)>,
     models: &RefCell<Models>,
+    external: &std::collections::BTreeSet<PathBuf>,
 ) -> Result<Files> {
     let mut models = models.borrow_mut();
     let mut source = catalog::files(&base.join("src"))?;
@@ -182,6 +200,7 @@ fn snapshot(
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
         .chain(content)
         .chain(manifests)
+        .chain(external.iter().cloned())
     {
         match fs::metadata(&path) {
             Ok(meta) => {
@@ -324,6 +343,8 @@ impl Edition {
 
 impl Changes {
     pub(super) fn read(&mut self, keep_records: bool) -> Result<Edition> {
+        // Follow a newly edited include directive once per build. Polling only needs metadata.
+        self.external = self.sources.files();
         let (files, edition) = self.sample(keep_records)?;
         self.tried = files;
         self.pending = None;
@@ -362,6 +383,7 @@ impl Changes {
             &self.workspace,
             self.rules.as_ref(),
             &self.models,
+            &self.external,
         )?;
         let root = self.base.join("assets/content");
         let (source, catalog) = (self.base.join("src"), self.base.join("src/art.rs"));

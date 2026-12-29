@@ -294,7 +294,11 @@ impl Answer {
 
 /// Everything besides a save's own source that a kept command depends on.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Inputs(String);
+pub(crate) struct Inputs(String, bool);
+
+mod files;
+mod resolution;
+pub(crate) use files::Sources;
 
 impl Inputs {
     /// `fixed` is what the caller knows must not change. To it this adds this tool, the compiler,
@@ -317,48 +321,16 @@ impl Inputs {
         hash.update(engine::compiler_identity(cargo));
         hash.update(engine.map_or("", |set| &set.mark));
         hash.update(cargo.engine.choices(directory));
-        let rules = cargo.rules_package()?.map(|(_, package)| &package["id"]);
-        for package in cargo.metadata["packages"].as_array().into_iter().flatten() {
-            if !package["source"].is_null()
-                || engine.is_some() && package["name"] == source::GAME_CRATE
-                || package["id"] == cargo.game["id"]
-                || Some(&package["id"]) == rules
-            {
-                continue;
-            }
-            let manifest = package["manifest_path"].as_str().map(Path::new);
-            if let Some(folder) = manifest.and_then(Path::parent) {
-                stamps(folder, &mut hash)?;
-            }
-        }
-        Ok(Self(format!("{:x}", hash.finalize())))
+        let reusable = Sources::new(cargo, engine.is_some())?.fingerprint(&mut hash);
+        Ok(Self(format!("{:x}", hash.finalize()), reusable))
     }
-}
-
-fn stamps(folder: &Path, hash: &mut Sha256) -> Result<()> {
-    let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-        let (name, path) = (entry.file_name(), entry.path());
-        if name.as_encoded_bytes().starts_with(b".") || name == "target" {
-            continue;
-        }
-        let data = entry.metadata()?;
-        hash.update(path.as_os_str().as_encoded_bytes());
-        hash.update([0]);
-        if data.is_dir() {
-            stamps(&path, hash)?;
-        } else {
-            let modified = data.modified()?.duration_since(SystemTime::UNIX_EPOCH);
-            hash.update(modified.unwrap_or_default().as_nanos().to_le_bytes());
-            hash.update(data.len().to_le_bytes());
-        }
-    }
-    Ok(())
 }
 
 /// Keep the names of `commands` in `project`, for the next process that finds the same inputs.
 pub(crate) fn remember(project: &Path, inputs: &Inputs, commands: &[Kept]) -> std::io::Result<()> {
+    if !inputs.1 {
+        return Ok(());
+    }
     let mut text = inputs.0.clone();
     for command in commands {
         text.push('\n');
@@ -371,6 +343,9 @@ pub(crate) fn remember(project: &Path, inputs: &Inputs, commands: &[Kept]) -> st
 
 /// The commands kept in `folder` that `remember` named for these inputs, if they are all there.
 pub(crate) fn recall(project: &Path, folder: &Path, inputs: &Inputs) -> Option<Vec<Kept>> {
+    if !inputs.1 {
+        return None;
+    }
     let text = fs::read_to_string(project.join(REMEMBERED)).ok()?;
     let mut lines = text.lines();
     if lines.next()? != inputs.0 {
@@ -408,7 +383,7 @@ impl<T: Clone> Memory<T> {
     pub(crate) fn recall(&self, folder: &Path, inputs: &Inputs) -> Option<T> {
         let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (place, known, value) = kept.as_ref()?;
-        (place == folder && known == inputs).then(|| value.clone())
+        (inputs.1 && place == folder && known == inputs).then(|| value.clone())
     }
 
     pub(crate) fn keep(&self, folder: &Path, inputs: Inputs, value: Option<T>) {
