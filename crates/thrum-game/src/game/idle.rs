@@ -110,7 +110,7 @@ impl<'a> Watch<'a> {
             .columns
             .iter()
             .filter(|column| {
-                !column.name.starts_with("thrum::") && self.world.has_component(handle, column.key)
+                !crate::names::engine(column.name) && self.world.has_component(handle, column.key)
             })
             .map(|column| short(column.name))
             .take(3)

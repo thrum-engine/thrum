@@ -1350,11 +1350,11 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Query<'_, D, F> {
 /// A [`Single`] that matches none or several, with those that it does.
 #[cold]
 fn not_single<D, F, R>(object: &str, rows: &[Row<R>]) -> Error {
-    let mut wanted = crate::names::type_name::<D>().to_owned();
+    let mut wanted = crate::names::type_name::<D>().into_owned();
     let filter = crate::names::type_name::<F>();
     if filter != "()" {
         wanted += ", ";
-        wanted += filter;
+        wanted += &filter;
     }
     let mut some: Vec<_> = rows
         .iter()

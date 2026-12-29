@@ -119,7 +119,7 @@ impl Persisted {
                 TypeId::of::<PerPlayer<T>>()
             },
             saves: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             initial,
             confirmed,
             #[cfg(all(feature = "multiplayer", thrum_play))]
@@ -1040,7 +1040,7 @@ pub(crate) struct Decoder {
 impl Decoder {
     pub(super) fn of<T: SaveType>() -> Self {
         Self {
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             #[cfg(feature = "multiplayer")]
             layout: T::LAYOUT,
             max: T::MAX_BYTES + crate::save::HEADER_BYTES,
@@ -1084,7 +1084,7 @@ impl Capture {
         T::__kept_columns(&mut columns);
         Self {
             kind: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             columns,
             reader: Arc::new(Invocation {
                 name,
@@ -1265,7 +1265,7 @@ impl TestGame {
     /// # Errors
     /// The save type has no capture or a capture parameter is unavailable.
     pub fn save<T: SaveType>(&mut self) -> Result<T> {
-        let captured = self.capture_for(TypeId::of::<T>(), type_name::<T>())?;
+        let captured = self.capture_for(TypeId::of::<T>(), crate::names::registered::<T>())?;
         Arc::downcast::<T>(captured.value)
             .map(|value| (*value).clone())
             .map_err(|_| Error::invalid(type_name::<T>(), "capture returned another save type"))
@@ -1472,7 +1472,7 @@ impl Assembly {
         let slot = text(reader)?;
         let max = decoders
             .iter()
-            .find(|entry| entry.name == name)
+            .find(|entry| crate::names::presented(entry.name) == name)
             .ok_or(StateDecodeError::Invalid)?
             .max;
         let total = read_index(reader)?;
@@ -1601,7 +1601,7 @@ impl TestGame {
         let offset = restore.offset;
         let end = offset + count;
         let piece = Piece {
-            name: restore.save.name.into(),
+            name: crate::names::presented(restore.save.name).into_owned(),
             slot: name.into(),
             total: restore.bytes.0.len(),
             offset,
@@ -1699,7 +1699,7 @@ impl TestGame {
         let offset = transfer.offset;
         let end = offset.saturating_add(len).min(total);
         self.session.inputs.restore = Some(Piece {
-            name: transfer.save.name.into(),
+            name: crate::names::presented(transfer.save.name).into_owned(),
             slot: transfer.save.slot.name().into(),
             total,
             offset,

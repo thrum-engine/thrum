@@ -4,7 +4,10 @@
 use std::collections::BTreeSet;
 
 use super::{AccessMode, Program, Slot, Step};
-use crate::rule::access::{Kind, Parameter};
+use crate::{
+    names::presented,
+    rule::access::{Kind, Parameter},
+};
 use serde_json::{Value, json};
 
 impl Program {
@@ -23,9 +26,9 @@ impl Program {
                 Step::Manual|Step::Expire(..)|Step::Choose|Step::Install|Step::SelectPhase|Step::FinishRules=>return None,
             };
             let mut signatures=step.signatures();
-            let name=signatures.next()?.0;
-            let conditions=signatures.map(|(condition,_)|condition).collect::<Vec<_>>();
-            let scene=self.scene_label(step.scene()?);
+            let name=presented(signatures.next()?.0);
+            let conditions=signatures.map(|(condition,_)|presented(condition)).collect::<Vec<_>>();
+            let scene=presented(self.scene_label(step.scene()?));
             let mut access=Accesses::default();
             access.include(slot);
             Some(json!({"slot":index,"scene":scene,"phase_index":phase,"stage":stage,"name":name,
@@ -47,7 +50,7 @@ impl Accesses {
         } else {
             &mut self.reads
         };
-        to.insert(format!("{kind}/{name}"));
+        to.insert(format!("{kind}/{}", presented(name)));
     }
 
     fn include(&mut self, slot: &Slot) {

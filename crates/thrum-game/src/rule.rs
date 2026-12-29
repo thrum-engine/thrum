@@ -1,6 +1,7 @@
 use std::{
     any::{Any, TypeId},
-    collections::HashMap,
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
 };
 
@@ -54,7 +55,8 @@ impl RuleIdentity {
     pub(crate) fn of<F: 'static>() -> Self {
         // A named function item has its own zero-sized type. Closures and
         // function pointers cannot supply a distinct, portable name.
-        let named = size_of::<F>() == 0 && !type_name::<F>().ends_with("::{{closure}}");
+        let named =
+            size_of::<F>() == 0 && !crate::names::registered::<F>().ends_with("::{{closure}}");
         Self(named.then(TypeId::of::<F>))
     }
 }
@@ -74,14 +76,21 @@ impl std::fmt::Display for RuleOrigin {
     }
 }
 
+struct RegisteredRule {
+    identity: TypeId,
+    origin: RuleOrigin,
+    key: &'static str,
+}
+
 #[derive(Default)]
-pub(crate) struct RuleNames(HashMap<&'static str, (TypeId, RuleOrigin)>);
+pub(crate) struct RuleNames(BTreeMap<Cow<'static, str>, RegisteredRule>);
 
 impl RuleNames {
     pub(crate) fn check(&self, name: &str, identity: TypeId, origin: RuleOrigin) -> Result {
-        if let Some(&(known, first)) = self.0.get(name)
-            && known != identity
+        if let Some(known) = self.0.get(crate::names::presented(name).as_ref())
+            && known.identity != identity
         {
+            let first = known.origin;
             return Err(Error::refused(
                 "T0206",
                 name,
@@ -93,7 +102,13 @@ impl RuleNames {
     }
 
     pub(crate) fn remember(&mut self, name: &'static str, identity: TypeId, origin: RuleOrigin) {
-        self.0.entry(name).or_insert((identity, origin));
+        self.0
+            .entry(crate::names::presented(name))
+            .or_insert(RegisteredRule {
+                identity,
+                origin,
+                key: name,
+            });
     }
 
     pub(crate) fn register<O>(&mut self, invocation: &Invocation<O>, origin: RuleOrigin) -> Result {
@@ -105,9 +120,8 @@ impl RuleNames {
     }
 
     pub(crate) fn run_counters(&self) -> Vec<(&'static str, u64)> {
-        let mut counts: Vec<_> = self.0.keys().map(|&name| (name, 0)).collect();
-        counts.sort_unstable_by_key(|&(name, _)| name);
-        counts
+        // The serialized counter order is by the name the game sees.
+        self.0.values().map(|rule| (rule.key, 0)).collect()
     }
 }
 
@@ -244,7 +258,7 @@ where
     fn compile(self) -> Invocation<O> {
         let function = Mutex::new(self);
         Invocation {
-            name: type_name::<F>(),
+            name: crate::names::registered::<F>(),
             identity: RuleIdentity::of::<F>(),
             stream: 0,
             signature: Signature::default(),
@@ -258,7 +272,7 @@ where
 impl<F: Fn() -> O + Send + Sync + 'static, O: 'static> ScheduledFunction<(), O> for F {
     fn schedule(self) -> Invocation<O> {
         Invocation {
-            name: type_name::<F>(),
+            name: crate::names::registered::<F>(),
             identity: RuleIdentity::of::<F>(),
             stream: 0,
             signature: Signature::default(),
@@ -269,9 +283,11 @@ impl<F: Fn() -> O + Send + Sync + 'static, O: 'static> ScheduledFunction<(), O> 
 impl<F: Fn() -> O + Send + Sync + 'static, O: 'static> ReadFunction<(), O> for F {}
 
 fn stream(name: &str) -> u64 {
-    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
+    crate::names::presented(name)
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
 }
 
 // Only the immediate TestGame::run adapter accepts a mutable capture. Compiled
@@ -295,7 +311,7 @@ macro_rules! compile_rule {
     ($mode:ident, $f:ident, $function:expr, $($parameter:ident $value:ident $index:tt),*) => {{
         let mut list = ParameterList::default();
         $($parameter::describe(&format!("parameter {} ({})", $index + 1, type_name::<$parameter>()), &mut list);)*
-        let name = type_name::<$f>();
+        let name = crate::names::registered::<$f>();
         let stream = list.0.random_parameter().map_or(0, |_| stream(name));
         let loan_types = list.0.loan_types();
         let family = list.0.reads_family();
@@ -731,7 +747,7 @@ impl<P: crate::PhaseType> PhaseSelection for P {
 
     fn missing(&self, declared: &[&dyn Any]) -> Option<(&'static str, String)> {
         let known = declared.iter().any(|phase| self.has(*phase));
-        (!known).then(|| (type_name::<P>(), format!("{self:?}")))
+        (!known).then(|| (crate::names::registered::<P>(), format!("{self:?}")))
     }
 }
 
@@ -796,8 +812,9 @@ rule_tuples!((A MA a), (A MA a, B MB b), (A MA a, B MB b, C MC c), (A MA a, B MB
 
 #[cfg(test)]
 mod sdk_names {
-    use super::{RuleFunction, stream};
+    use super::{RuleFunction, RuleNames, RuleOrigin, stream};
     use crate::Random;
+    use std::any::TypeId;
 
     fn internal_draw(_: Random) {}
 
@@ -820,5 +837,21 @@ mod sdk_names {
         call.is_own::<()>("thrum::sample");
         assert_ne!(original, call.stream);
         assert_eq!(call.stream, stream("thrum::sample"));
+    }
+
+    #[test]
+    fn moved_rules_keep_their_random_stream_and_their_slot_in_a_recording() {
+        let current = "thrum_game::ids::entity::Entity::draw";
+        let original = "thrum::entity::Entity::draw";
+        let other = "thrum_actor::draw";
+        assert_eq!(stream(current), stream(original));
+        let mut names = RuleNames::default();
+        names.remember(other, TypeId::of::<u16>(), RuleOrigin::Manual);
+        names.remember(current, TypeId::of::<u32>(), RuleOrigin::Manual);
+        assert_eq!(names.run_counters(), [(current, 0), (other, 0)]);
+        let duplicate = names
+            .check(original, TypeId::of::<u8>(), RuleOrigin::Manual)
+            .expect_err("one function per stream");
+        assert!(duplicate.to_string().contains("T0206"));
     }
 }

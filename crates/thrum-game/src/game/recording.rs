@@ -276,7 +276,7 @@ struct Portable {
 impl Portable {
     fn new(value: &dyn Value) -> Result<Self> {
         Ok(Self {
-            name: value.label().into(),
+            name: crate::names::presented(value.label()).into_owned(),
             schema: value.saved(),
             bytes: restart::encode(value)
                 .ok_or_else(|| Error::invalid(value.label(), "value exceeds recording limit"))?,
@@ -530,7 +530,7 @@ impl Input {
                 let reader = program
                     .command_readers
                     .iter()
-                    .find(|reader| reader.name == portable.name)
+                    .find(|reader| crate::names::presented(reader.name) == portable.name)
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded command is not registered")
                     })?;
@@ -559,7 +559,7 @@ impl Input {
                 #[cfg(feature = "multiplayer")]
                 if let Some(setup) = program
                     .lobby_setup
-                    .filter(|setup| setup.name == portable.name)
+                    .filter(|setup| crate::names::presented(setup.name) == portable.name)
                 {
                     return portable.check(
                         (setup.decode)(&portable.bytes, &program.content)
@@ -570,7 +570,7 @@ impl Input {
                     .definition
                     .shared_settings
                     .iter()
-                    .find(|setting| setting.name == portable.name)
+                    .find(|setting| crate::names::presented(setting.name) == portable.name)
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded setting is not registered")
                     })?;

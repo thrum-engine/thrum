@@ -15,7 +15,7 @@ use thrum_core::{
 use crate::{
     Data, Entity, Error, Event, PhaseClock, Result, Tick,
     data::DataWriter,
-    names::type_name,
+    names::registered,
     player::{FIRST_SEATS, SEAT_COUNT, TickInputs},
     save::params::SaveRequest,
     time::PhaseTicks,
@@ -120,7 +120,7 @@ impl<T: Data> Value for T {
         T::FORMER_SCHEMA_ID
     }
     fn label(&self) -> &'static str {
-        type_name::<T>()
+        registered::<T>()
     }
     fn any(&self) -> &dyn Any {
         self
@@ -371,10 +371,10 @@ impl crate::ids::Epoch {
         }
     }
 
-    fn name(self, value: &dyn Value) -> &'static str {
+    fn name(self, value: &dyn Value) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Canonical => value.name(),
-            Self::Original => value.label(),
+            Self::Canonical => std::borrow::Cow::Borrowed(value.name()),
+            Self::Original => crate::names::presented(value.label()),
         }
     }
 }
@@ -600,7 +600,7 @@ impl<E: Event> EventsBuffer for Vec<E> {
     }
     #[cfg(feature = "sound")]
     fn name(&self) -> &'static str {
-        type_name::<E>()
+        registered::<E>()
     }
     fn len(&self) -> usize {
         self.len()
@@ -1295,7 +1295,9 @@ impl AuthorityState {
         let index = self
             .random
             .random_runs
-            .binary_search_by_key(&name, |&(registered, _)| registered)
+            .binary_search_by_key(&crate::names::presented(name), |&(registered, _)| {
+                crate::names::presented(registered)
+            })
             .expect("registered Random function");
         let count = &mut self.random.random_runs[index].1;
         let previous = *count;

@@ -157,7 +157,7 @@ impl Restart {
         let value = state.stage.scene_value.as_ref()?;
         let bytes = encode(value.0.as_ref())?;
         Some(Self {
-            scene: value.0.label().to_owned(),
+            scene: crate::names::presented(value.0.label()).into_owned(),
             schema: format!("{:032x}", value.0.saved()),
             bytes,
             counts,
@@ -171,7 +171,7 @@ impl Restart {
             .0
             .iter()
             .enumerate()
-            .find(|(index, _)| program.scene_label(*index) == self.scene)
+            .find(|(index, _)| crate::names::presented(program.scene_label(*index)) == self.scene)
             .ok_or("its name is gone")?;
         let known =
             [names.saved, names.schema, names.former_schema].map(|schema| format!("{schema:032x}"));

@@ -5,7 +5,7 @@ use thrum_core::profile::{Digest, StateEncode};
 use crate::{
     Data, Player, Result,
     frame::{EventCursor, FrameArgument, FrameContext},
-    names::type_name,
+    names::registered,
     rule::params::{Context, Param, ParameterList, ReadContext},
     runtime::ValueRef,
 };
@@ -211,7 +211,7 @@ unsafe impl<T: Command> Param for Commands<'_, T> {
         ));
         list.0.1.push(CommandReader {
             kind: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: registered::<T>(),
             max_bytes: T::MAX_ENCODED_BYTES,
             decode: crate::game::restart::decode::<T>,
             #[cfg(feature = "multiplayer")]

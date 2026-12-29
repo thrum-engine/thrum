@@ -104,7 +104,7 @@ fn a_saved_change_keeps_what_the_player_keeps() {
             .screen()
             .edit_setting("view.shake", false)
             .expect("a setting");
-        let close = crate::frame::pad::field_key(crate::names::type_name::<Menu>(), "close");
+        let close = crate::frame::pad::field_key(crate::names::registered::<Menu>(), "close");
         let remap = first.presentation.primary_mut().input.remap.get_mut();
         remap.bindings.push((close, vec!["Key::Q".to_owned()]));
         remap.changed = true;

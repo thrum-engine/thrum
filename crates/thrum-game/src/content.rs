@@ -508,7 +508,7 @@ pub struct Catalog {
 }
 
 #[cfg(feature = "multiplayer")]
-type MatchRecord = (&'static str, u128, String);
+type MatchRecord = (std::borrow::Cow<'static, str>, u128, String);
 
 struct DecodeNames<'a> {
     prefabs: &'a crate::prefab::PrefabNames,
@@ -760,7 +760,7 @@ impl Source {
             load: load::<T>,
             water: T::declares_water(&mut Vec::new()),
             id: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             #[cfg(feature = "multiplayer")]
             schema: T::SCHEMA,
         }
@@ -789,8 +789,12 @@ impl Source {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(crate) fn match_source(&self) -> (&'static str, u128, &Path) {
-        (self.name, self.schema, &self.folder)
+    pub(crate) fn match_source(&self) -> (std::borrow::Cow<'static, str>, u128, &Path) {
+        (
+            crate::names::presented(self.name),
+            self.schema,
+            &self.folder,
+        )
     }
 }
 

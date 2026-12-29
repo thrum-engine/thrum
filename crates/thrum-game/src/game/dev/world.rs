@@ -18,7 +18,7 @@ impl TestGame {
             .dev_resources()
             .map(|(value, _)| {
                 Ok((
-                    value.label(),
+                    crate::names::presented(value.label()),
                     value.read_field(&[], &self.session.world.authority.layers)?,
                 ))
             })

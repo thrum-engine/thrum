@@ -191,3 +191,22 @@ fn cancel_retry_and_legacy_streams_keep_the_same_verified_digest() -> crate::Res
     assert_eq!(laps::game().play_run(old)?.digest(), digest);
     Ok(())
 }
+
+#[test]
+fn a_recorded_scene_is_found_by_the_name_the_game_writes() -> crate::Result {
+    use crate::{Game, Scene};
+    #[derive(crate::Scene, Default)]
+    struct Opening;
+
+    let game = Game::new("Recorded label")
+        .scene(|_: &mut Scene<Opening>| {})
+        .test()?;
+    let input = super::Portable::new(&Opening)?;
+    assert!(input.name.starts_with("thrum::"), "{}", input.name);
+    let restored = game
+        .definition
+        .program
+        .read_scene(&input.name, &input.bytes)?;
+    assert_eq!(restored.id(), std::any::TypeId::of::<Opening>());
+    Ok(())
+}

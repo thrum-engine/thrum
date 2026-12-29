@@ -136,7 +136,7 @@ pub(super) fn reads(scene: &Definition, resource: TypeId) -> bool {
 
 /// Whether the SDK owns a type, which its own code sends and reads.
 fn own(name: &str) -> bool {
-    name.starts_with("thrum::")
+    crate::names::engine(name)
 }
 
 /// Say what nothing in the game reads.

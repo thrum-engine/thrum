@@ -75,7 +75,7 @@ impl Column {
         Self {
             key: ComponentKey::of::<Stored<T>>(),
             type_id: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             keep: |bindings, world, handle| {
                 world
                     .with(bindings.read::<T>(), handle, |stored| {
@@ -116,7 +116,7 @@ impl Column {
                     .map_err(|error| Error::invalid(type_name::<T>(), error.to_string()))?;
                 next.dev_edit(field, value, names)?;
                 crate::runtime::check_value(&next)?;
-                content.check_value(&next, || type_name::<T>().to_owned())?;
+                content.check_value(&next, || type_name::<T>().into_owned())?;
                 Ok(std::sync::Arc::new(crate::runtime::SetComponent(next)))
             },
             spatial: T::SPATIAL,
@@ -135,7 +135,7 @@ impl Column {
                     .map(|key| {
                         // A world that holds none of an engine component keeps its digest
                         // when the engine gains that component or changes it.
-                        if type_name::<T>().starts_with("thrum::") {
+                        if crate::names::engine(crate::names::registered::<T>()) {
                             registry.leave_out_while_unused(key);
                         }
                     })
@@ -285,7 +285,7 @@ pub(crate) fn leave_out(
     mut names: Vec<&'static str>,
     first_time: impl FnOnce(&mut Vec<&'static str>),
 ) -> Result {
-    if let Some(own) = names.iter().find(|name| name.starts_with("thrum::")) {
+    if let Some(own) = names.iter().find(|name| crate::names::engine(name)) {
         return Err(unregistered(rule, own));
     }
     first_time(&mut names);
@@ -333,7 +333,7 @@ pub(crate) fn never_kept(code: &'static str, subject: String, component: Column)
 /// step, so registering it would only hide that nothing comes of it.
 pub(crate) fn unregistered(rule: &str, component: &'static str) -> Error {
     let short = crate::scene::check::short(component);
-    let (problem, remedy) = match component.strip_prefix("thrum::").map(|_| short) {
+    let (problem, remedy) = match crate::names::engine(component).then_some(short) {
         Some("Model" | "Light3d") => (
             format!("no scene of the game shows a {short}"),
             "Make the scene 3D with scene.camera(Camera3d::looking_at(..)) or another Camera3d.",

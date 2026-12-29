@@ -149,7 +149,7 @@ impl Tuned {
         screen: &mut ViewerScreen,
         look: &mut Look,
     ) {
-        let scene = program.scene_label(scene);
+        let scene = crate::names::presented(program.scene_label(scene));
         self.for_each(|adjusted, key, value, own| {
             if let Some(dial) = DIALS.iter().find(|dial| dial.key() == key)
                 && (adjusted == scene || matches!(dial.of, Of::Exposure))
@@ -229,7 +229,7 @@ impl TestGame {
             else {
                 continue;
             };
-            let turned = self.presentation.tuned().of(dial, self.dev_scene_name());
+            let turned = self.presentation.tuned().of(dial, &self.dev_scene_name());
             let [low, high] = dial.reach(turned.map_or(Some(value), Turned::own));
             // A frame function may have set it further still.
             let range = low.min(value)..=high.max(value);
@@ -238,7 +238,7 @@ impl TestGame {
         }
         let mut document: Value = serde_json::from_str(&panel.controls.describe_json())
             .map_err(|error| Error::invalid("scene values", error.to_string()))?;
-        document["scene"] = self.dev_scene_name().into();
+        document["scene"] = self.dev_scene_name().into_owned().into();
         let setters =
             &self.definition.views[self.session.world.authority.state.stage.scene].setters;
         let rows = document["controls"].as_array_mut().into_iter().flatten();
@@ -256,10 +256,12 @@ impl TestGame {
         Ok(document)
     }
 
-    fn dev_scene_name(&self) -> &str {
-        self.definition
-            .program
-            .scene_label(self.session.world.authority.state.stage.scene)
+    fn dev_scene_name(&self) -> std::borrow::Cow<'static, str> {
+        crate::names::presented(
+            self.definition
+                .program
+                .scene_label(self.session.world.authority.state.stage.scene),
+        )
     }
 
     /// Set one of them, and hold it for as long as the tool says. Another scene than the running one
@@ -271,7 +273,7 @@ impl TestGame {
             scene,
             hold,
         } = set;
-        let running = self.dev_scene_name().to_owned();
+        let running = self.dev_scene_name().into_owned();
         let runs = scene.as_ref().is_none_or(|scene| *scene == running);
         let scene = scene.unwrap_or(running);
         let dial = DIALS.iter().find(|dial| dial.key() == key);

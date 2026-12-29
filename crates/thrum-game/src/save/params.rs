@@ -6,7 +6,7 @@ use std::{
 use crate::{
     Loaded, Result, SaveStatus, SaveType, Slot,
     frame::{EventCursor, FrameArgument, FrameContext},
-    names::type_name,
+    names::registered,
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     scene::Landing,
 };
@@ -22,7 +22,7 @@ impl SaveRequest {
     pub(crate) fn for_type<T: SaveType>(slot: Slot) -> Self {
         Self {
             kind: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: registered::<T>(),
             slot,
         }
     }

@@ -1530,9 +1530,9 @@ impl Program {
                     (
                         (at != starting_scene, rule.written_order),
                         crate::dev::RuleTime {
-                            scene: self.scenes[at].label,
+                            scene: crate::names::presented(self.scenes[at].label),
                             phase: self.profile_phase(at, phase, rule),
-                            rule: rule.invoke.name,
+                            rule: crate::names::presented(rule.invoke.name),
                             nanos: profile.nanos(index),
                         },
                     )
@@ -1558,9 +1558,9 @@ impl Program {
                 Some((
                     (at, rule.written_order),
                     crate::dev::costs::RuleCost {
-                        scene: self.scenes[at].label.to_owned(),
+                        scene: crate::names::presented(self.scenes[at].label).into_owned(),
                         phase: self.profile_phase(at, phase, rule),
-                        rule: rule.invoke.name.to_owned(),
+                        rule: crate::names::presented(rule.invoke.name).into_owned(),
                         nanos: ran.nanos,
                         runs: ran.runs,
                     },
@@ -1579,7 +1579,9 @@ impl Program {
     pub(crate) fn rule_name(&self, slot: usize) -> String {
         let step = self.slots[slot].step.as_ref();
         let rule = step.profile_rule();
-        rule.map_or_else(String::new, |(.., rule)| rule.invoke.name.to_owned())
+        rule.map_or_else(String::new, |(.., rule)| {
+            crate::names::presented(rule.invoke.name).into_owned()
+        })
     }
 
     #[cfg(feature = "dev")]
@@ -1627,7 +1629,7 @@ impl Program {
             .zip(&self.names.0)
             .map(|(scene, names)| {
                 let phases: Vec<_> = names.phase_values.iter().map(|p| p.read_fields(&self.layers)).collect();
-                serde_json::json!({"name": scene.label, "phases": phases, "fields": (names.shape)()})
+                serde_json::json!({"name": crate::names::presented(scene.label), "phases": phases, "fields": (names.shape)()})
             })
             .collect()
     }
@@ -1637,14 +1639,14 @@ impl Program {
     pub(crate) fn dev_place(&self, scene: usize, phase: Option<usize>) -> serde_json::Value {
         let phase =
             phase.map(|phase| self.names.0[scene].phase_values[phase].read_fields(&self.layers));
-        serde_json::json!({"name": self.scenes[scene].label, "phase": phase})
+        serde_json::json!({"name": crate::names::presented(self.scenes[scene].label), "phase": phase})
     }
 
     pub(crate) fn read_scene(&self, name: &str, bytes: &[u8]) -> Result<crate::runtime::ValueRef> {
         let scene = self
             .scenes
             .iter()
-            .position(|scene| scene.label == name)
+            .position(|scene| crate::names::presented(scene.label) == name)
             .ok_or_else(|| Error::invalid(name, "recorded scene is not registered"))?;
         (self.names.0[scene].portable)(bytes, &self.content)
             .map_err(|why| Error::invalid(name, why))
@@ -1658,7 +1660,7 @@ impl Program {
             let decoder = self
                 .save_decoders
                 .iter()
-                .find(|decoder| decoder.name == piece.name)
+                .find(|decoder| crate::names::presented(decoder.name) == piece.name)
                 .ok_or_else(|| {
                     Error::invalid(&piece.name, "save type has no registered capture")
                 })?;

@@ -79,7 +79,7 @@ pub(crate) fn scalar<T: serde::de::DeserializeOwned>(field: &[String], value: &V
 }
 
 pub(crate) fn names_match(full: &str, name: &str) -> bool {
-    full == name || full.rsplit("::").next() == Some(name)
+    full == name || full.rsplit("::").next() == Some(name) || crate::names::presented(full) == name
 }
 
 /// A type's name without lifetimes or the modules its parts live in, as in `PerPlayer<Score>`.
@@ -242,9 +242,9 @@ impl Profile {
 
 #[derive(serde::Serialize)]
 pub(crate) struct RuleTime {
-    pub(crate) scene: &'static str,
+    pub(crate) scene: std::borrow::Cow<'static, str>,
     pub(crate) phase: Option<FieldValue>,
-    pub(crate) rule: &'static str,
+    pub(crate) rule: std::borrow::Cow<'static, str>,
     pub(crate) nanos: u64,
 }
 

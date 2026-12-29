@@ -521,6 +521,7 @@ impl super::RandomStreams {
         (random_runs.iter().filter(|(_, count)| *count != 0).count() as u64).encode(digest);
         for &(name, count) in random_runs {
             if count != 0 {
+                let name = crate::names::presented(name);
                 (name.len() as u64).encode(digest);
                 digest.bytes(name.as_bytes());
                 count.encode(digest);

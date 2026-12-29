@@ -695,7 +695,7 @@ impl Ui<'_> {
     /// ```
     pub fn settings<T: SettingFields>(&mut self, value: &mut T) {
         let mut panel = Panel::default();
-        let group = crate::names::type_name::<T>();
+        let group = crate::names::registered::<T>();
         let group = group.rsplit("::").next().unwrap_or(group).to_lowercase();
         let changed = value.declare(&group, &mut panel).and_then(|()| {
             for (key, to) in panel.draw(self, true) {

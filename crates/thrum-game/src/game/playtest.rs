@@ -436,7 +436,7 @@ impl Game {
     {
         #[cfg(feature = "dev")]
         {
-            let path = crate::names::type_name::<F>();
+            let path = crate::names::registered::<F>();
             let name = path.rsplit("::").next().unwrap_or(path);
             let name = if name.starts_with('{') || name.contains(['(', '<']) {
                 Err(Error::invalid(

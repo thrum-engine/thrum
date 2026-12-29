@@ -60,10 +60,10 @@ impl Epoch {
     }
 
     /// Diagnostic names in a handoff are compared across rebuilds too.
-    pub(crate) fn label(self, rust: &'static str, schema: &'static str) -> &'static str {
+    pub(crate) fn label(self, rust: &str, schema: &str) -> String {
         match self {
-            Self::Canonical if schema.starts_with("thrum::") => schema,
-            _ => rust,
+            Self::Canonical if schema.starts_with("thrum::") => schema.to_owned(),
+            _ => crate::names::presented(rust).into_owned(),
         }
     }
 

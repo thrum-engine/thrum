@@ -825,6 +825,7 @@ impl TestGame {
         field: &str,
     ) -> Option<crate::Aim> {
         let link = self.session.dev_link.as_ref()?;
+        let map = crate::names::presented(map);
         link.actions
             .iter()
             .filter(|hold| {
@@ -1793,7 +1794,9 @@ impl TestGame {
             .ok_or_else(|| Error::invalid("dev input", "no player in that seat"))?
             .player;
         let (name, context, edit) = self.session.sampler.validate_dev_control(player, &action)?;
-        name.clone_into(&mut action.map);
+        crate::names::presented(name)
+            .as_ref()
+            .clone_into(&mut action.map);
         action.edit = edit;
         if let Some(ticks) = action.ticks
             && (!(1..=120).contains(&ticks)
@@ -2014,7 +2017,7 @@ impl TestGame {
                     .iter()
                     .filter(|other| dev::names_match(other.name, last))
                     .count();
-                if shared == 1 { last } else { column.name }
+                crate::names::presented(if shared == 1 { last } else { column.name }).into_owned()
             })
             .collect()
     }
@@ -2069,7 +2072,7 @@ impl TestGame {
                 )
                 .map(|fields| {
                     (
-                        *name,
+                        crate::names::presented(name),
                         fields.expect("an empty path reads the whole component"),
                     )
                 })

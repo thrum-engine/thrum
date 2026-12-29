@@ -648,7 +648,7 @@ impl Need {
             kind,
             optional: false,
             id: std::any::TypeId::of::<T>(),
-            name: crate::names::type_name::<T>(),
+            name: crate::names::registered::<T>(),
         }
     }
 
@@ -1241,7 +1241,7 @@ impl<F: Fn() + Send + Sync + 'static> FrameFunction<()> for F {
                 self();
                 Ok(())
             }),
-            ..FrameCallback::named(crate::names::type_name::<F>())
+            ..FrameCallback::named(crate::names::registered::<F>())
         }
     }
 }
@@ -1264,7 +1264,7 @@ macro_rules! functions {
                 let mut needs = Vec::new();
                 $($p::columns(&mut columns); $p::screens(&mut screens); $p::captures(&mut capture); $p::touch_bindings(&mut touch); $p::actions(&mut actions); $p::needs(&mut needs);)+
                 FrameCallback {
-                    name: crate::names::type_name::<F>(),
+                    name: crate::names::registered::<F>(),
                     call: Box::new(move |context, cursor| {
                         cursor.with_arguments::<($($p::Scratch,)+)>(|scratch, cursor| {
                             $(let $v = $p::item(&mut scratch.$i, context, cursor)?;)+
@@ -1820,7 +1820,7 @@ impl ViewerScreen {
                 trace
                     .lock()
                     .expect("frame trace")
-                    .push(serde_json::json!({"handler":callback.name}));
+                    .push(serde_json::json!({"handler":crate::names::presented(callback.name)}));
             }
             let draft = CallbackDraft::begin(self);
             #[cfg(feature = "multiplayer")]
@@ -1877,7 +1877,10 @@ impl ViewerScreen {
             let at = At::picture(callback.name, page.id().tick);
             let call = || (callback.call)(&context, &mut cursor);
             #[cfg(feature = "dev")]
-            let call = || self.notes.time(Work::Frame, || callback.name.into(), call);
+            let call = || {
+                self.notes
+                    .time(Work::Frame, || crate::names::presented(callback.name), call)
+            };
             let ran = crate::fault::run(at, call).flatten();
             self.cursors[callback.slot] = cursor;
             let fault = self.interface.get_mut().fault.take();
@@ -1985,7 +1988,7 @@ impl CallbackDraft {
             .lock()
             .expect("frame trace");
         for msg in screen.submission.outbox.borrow().iter().skip(self.commands) {
-            rows.push(json!({"command":msg.name(),"fields":msg.value.read_fields(layers),"seat":msg.player.seat()}));
+            rows.push(json!({"command":crate::names::presented(msg.name()),"fields":msg.value.read_fields(layers),"seat":msg.player.seat()}));
         }
         for r in screen.submission.replies.borrow().iter().skip(self.replies) {
             rows.push(json!({"reply":r.key().1.dev_read(),"choice":r.choice().read_fields(layers),"seat":r.player.seat()}));
@@ -1997,7 +2000,7 @@ impl CallbackDraft {
             .iter()
             .skip(self.saves)
         {
-            rows.push(json!({"request":"save","type":save.name,"slot":format!("{:?}",save.slot)}));
+            rows.push(json!({"request":"save","type":crate::names::presented(save.name),"slot":format!("{:?}",save.slot)}));
         }
         if let Some(value) = screen.submission.requested_pause.get()
             && self.pause != Some(value)
@@ -2008,7 +2011,7 @@ impl CallbackDraft {
             && let Some(scene) = screen.submission.requested_scene.borrow().as_ref()
         {
             rows.push(
-                json!({"request":"scene","scene":scene.target.label(),"fields":scene.target.read_fields(layers)}),
+                json!({"request":"scene","scene":crate::names::presented(scene.target.label()),"fields":scene.target.read_fields(layers)}),
             );
         }
         if let Some(context) = screen.value::<InputContext>()

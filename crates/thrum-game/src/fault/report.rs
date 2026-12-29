@@ -46,6 +46,7 @@ impl At {
 impl fmt::Display for At {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { name, tick, .. } = self;
+        let name = crate::names::presented(name);
         match self.kind {
             Kind::Rule => write!(output, "rule {name} at tick {tick}"),
             Kind::Frame => write!(output, "frame function {name} after tick {tick}"),

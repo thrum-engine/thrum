@@ -731,7 +731,7 @@ impl Remap {
 
 /// The key naming one field of an action map in the remap table.
 pub(crate) fn field_key(map: &str, field: &str) -> String {
-    format!("{map}.{field}")
+    format!("{}.{field}", crate::names::presented(map))
 }
 
 /// One bound field of an action map, as the derive declares it.
@@ -870,7 +870,7 @@ impl Bindings<'_> {
         {
             return;
         }
-        let key = field_key(crate::names::type_name::<A>(), field.name);
+        let key = field_key(crate::names::registered::<A>(), field.name);
         let mut remap = self.input.remap.borrow_mut();
         remap.bind(key, field, (input.device(), input.source()), self.halves);
     }
@@ -978,7 +978,7 @@ impl Bindings<'_> {
         self.input
             .remap
             .borrow()
-            .look(&field_key(crate::names::type_name::<A>(), field.name))
+            .look(&field_key(crate::names::registered::<A>(), field.name))
             .cloned()
     }
 
@@ -988,7 +988,7 @@ impl Bindings<'_> {
         edit: impl FnOnce(&mut LookSetting),
     ) {
         if let Some(field) = field_of(action) {
-            let key = field_key(crate::names::type_name::<A>(), field.name);
+            let key = field_key(crate::names::registered::<A>(), field.name);
             self.input.set_look(&key, field.bindings, edit);
         }
     }

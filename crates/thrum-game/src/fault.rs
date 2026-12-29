@@ -143,7 +143,9 @@ impl Error {
         #[cfg(not(feature = "dev"))]
         let hands = Vec::new();
         // A rule that is named already says nothing by naming itself again.
-        if let Some(rest) = diagnostic.object.strip_prefix(at.name)
+        if let Some(rest) = diagnostic
+            .object
+            .strip_prefix(crate::names::presented(at.name).as_ref())
             && let Some(rest) = rest.strip_prefix(", ").or(rest.is_empty().then_some(""))
         {
             diagnostic.object = rest.to_owned();

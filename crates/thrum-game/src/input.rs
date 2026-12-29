@@ -931,7 +931,7 @@ unsafe impl<A: Actions> Param for Inputs<'_, A> {
         if let (Some(read), Some(trace)) = (state.read.take(), &mut context.candidate.trace) {
             for seat in 0..SEAT_COUNT {
                 if read.load(std::sync::atomic::Ordering::Relaxed) & (1 << seat) != 0 {
-                    trace.read(crate::names::type_name::<A>(), seat);
+                    trace.read(crate::names::registered::<A>(), seat);
                 }
             }
         }

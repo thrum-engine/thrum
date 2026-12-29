@@ -60,7 +60,7 @@ impl ParameterList {
             Exclusive {
                 kind: Kind::Resource,
                 id: TypeId::of::<T>(),
-                name: type_name::<T>(),
+                name: crate::names::registered::<T>(),
                 write,
                 needed: true,
                 column: None,
@@ -81,7 +81,7 @@ impl ParameterList {
     }
 
     pub(crate) fn phase<P: crate::PhaseType>(&mut self, name: &str) {
-        let (id, kind) = (TypeId::of::<P>(), type_name::<P>());
+        let (id, kind) = (TypeId::of::<P>(), crate::names::registered::<P>());
         self.0.0.push(Parameter::Phase(name.to_owned(), id, kind));
     }
 
@@ -104,7 +104,7 @@ impl ParameterList {
             Exclusive {
                 kind,
                 id: TypeId::of::<T>(),
-                name: type_name::<T>(),
+                name: crate::names::registered::<T>(),
                 write: true,
                 needed: true,
                 column: None,
@@ -811,7 +811,7 @@ unsafe impl<E: Event> Param for Events<'_, E> {
         list.0.0.push(Parameter::Events(
             name.to_owned(),
             TypeId::of::<E>(),
-            type_name::<E>(),
+            crate::names::registered::<E>(),
         ));
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {

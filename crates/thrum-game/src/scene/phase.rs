@@ -156,7 +156,7 @@ impl<'t, P: PhaseType> Phase<'t, P> {
             return Err(super::check::no_phase(
                 "a frame function",
                 "Phase",
-                crate::names::type_name::<P>(),
+                crate::names::registered::<P>(),
             ));
         }
         scratch.clock = state.clock(tick);

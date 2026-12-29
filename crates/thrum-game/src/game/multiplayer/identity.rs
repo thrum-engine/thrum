@@ -56,30 +56,30 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
     if let Some(checkpoint) = &description.lobby_checkpoint {
         let (slot, decoder, layout, max, selector) = checkpoint.manifest();
         hash.field(slot.as_bytes());
-        hash.field(decoder.as_bytes());
+        hash.declaration(decoder);
         hash.field(&layout.to_le_bytes());
         hash.number(max);
-        hash.field(selector.unwrap_or_default().as_bytes());
+        hash.declaration(selector.unwrap_or_default());
     }
     if let Some(selector) = &description.lobby_selector {
-        hash.field(selector.name.as_bytes());
+        hash.declaration(selector.name);
     }
     hash.number(description.persisted.len());
     for saved in &description.persisted {
         let (slot, kind, layout, personal) = saved.match_descriptor();
         hash.field(slot.as_bytes());
-        hash.field(kind.as_bytes());
+        hash.declaration(kind);
         hash.field(&layout.to_le_bytes());
         hash.field(&[u8::from(personal)]);
     }
     hash.number(description.captures.len());
     for capture in &description.captures {
         let (kind, layout, max, reader, condition) = capture.match_descriptor();
-        hash.field(kind.as_bytes());
+        hash.declaration(kind);
         hash.field(&layout.to_le_bytes());
         hash.number(max);
-        hash.field(reader.as_bytes());
-        hash.field(condition.unwrap_or_default().as_bytes());
+        hash.declaration(reader);
+        hash.declaration(condition.unwrap_or_default());
     }
     hash.number(description.resources.len());
     for value in &description.resources {
@@ -106,7 +106,7 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
         let (names, scene) = scene
             .as_ref()
             .map_err(|why| crate::Error::invalid(&description.name, why.to_string()))?;
-        hash.field(scene.label.as_bytes());
+        hash.declaration(scene.label);
         hash.field(&names.schema.to_le_bytes());
         hash.scene_rules(scene, &names.phase_values, description);
         hash.tiles(&scene.tiles);
@@ -114,7 +114,7 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
         scene.auxiliary_callback_names(&mut callbacks);
         hash.number(callbacks.len());
         for callback in callbacks {
-            hash.field(callback.as_bytes());
+            hash.declaration(callback);
         }
         hash.number(scene.resources.len());
         for value in &scene.resources {
@@ -137,24 +137,24 @@ impl Identity {
         let maps = program.input.wire_layout();
         self.number(maps.len());
         for (name, schema, axis_bits, action_bytes) in maps {
-            self.field(name.as_bytes());
+            self.declaration(name);
             self.data(&schema);
             self.number(axis_bits);
             self.number(action_bytes);
         }
         self.number(program.command_readers.len());
         for reader in &program.command_readers {
-            self.field(reader.name.as_bytes());
+            self.declaration(reader.name);
             self.data(&reader.schema);
         }
         self.number(usize::from(program.lobby_setup.is_some()));
         if let Some(setup) = program.lobby_setup {
-            self.field(setup.name.as_bytes());
+            self.declaration(setup.name);
             self.data(&setup.schema);
         }
         self.number(program.save_decoders.len());
         for decoder in &program.save_decoders {
-            self.field(decoder.name.as_bytes());
+            self.declaration(decoder.name);
             self.field(&decoder.layout.to_le_bytes());
             self.number(decoder.max);
         }
@@ -242,6 +242,10 @@ impl Identity {
         }
         Ok(())
     }
+    fn declaration(&mut self, key: &str) {
+        self.field(crate::names::presented(key).as_bytes());
+    }
+
     fn field(&mut self, value: &[u8]) {
         self.number(value.len());
         self.0.update(value);
@@ -279,7 +283,7 @@ impl Identity {
         }
         if let Some((position, name, prefab)) = scene.match_player_spawn() {
             self.number(position + 1);
-            self.field(name.as_bytes());
+            self.declaration(name);
             self.data(&prefab);
         } else {
             self.number(0);
@@ -309,7 +313,7 @@ impl Identity {
                 }
                 Some(crate::scene::Duration::Read(read)) => {
                     self.field(&[2]);
-                    self.field(read.name.as_bytes());
+                    self.declaration(read.name);
                 }
             }
             match &phase.expiry {
@@ -334,7 +338,7 @@ impl Identity {
     }
 
     fn rule(&mut self, rule: &crate::rule::Rule, rate: u32, phases: &[ValueRef]) {
-        self.field(rule.invoke.name.as_bytes());
+        self.declaration(rule.invoke.name);
         self.field(&[
             u8::from(rule.control),
             u8::from(rule.unpredicted),
@@ -353,7 +357,7 @@ impl Identity {
         self.field(&allowed);
         self.number(rule.conditions.len());
         for condition in &rule.conditions {
-            self.field(condition.name.as_bytes());
+            self.declaration(condition.name);
         }
     }
 
@@ -363,7 +367,7 @@ impl Identity {
         self.number(glyphs.len());
         for (glyph, spawn) in glyphs {
             self.data(&glyph);
-            self.field(spawn.unwrap_or_default().as_bytes());
+            self.declaration(spawn.unwrap_or_default());
         }
     }
 

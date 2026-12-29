@@ -77,16 +77,14 @@ impl WorldShape {
             .columns
             .iter()
             .map(|column| NamedSchema {
-                name: epoch.label(column.name, column.schema_name).to_owned(),
+                name: epoch.label(column.name, column.schema_name),
                 schema: column.schema_id(epoch),
             })
             .collect();
         let global_resources = global_resources
             .active()
             .map(|slot| ResourceShape {
-                name: epoch
-                    .label(slot.value.label(), slot.value.name())
-                    .to_owned(),
+                name: epoch.label(slot.value.label(), slot.value.name()),
                 schema: epoch.schema(slot.value.as_ref()),
                 local: slot.local,
             })
@@ -103,12 +101,12 @@ impl WorldShape {
                     .scene_resources(index)
                     .iter()
                     .map(|value| NamedSchema {
-                        name: epoch.label(value.label(), value.name()).to_owned(),
+                        name: epoch.label(value.label(), value.name()),
                         schema: epoch.schema(value.as_ref()),
                     })
                     .collect();
                 SceneShape {
-                    name: program.scene_label(index).to_owned(),
+                    name: crate::names::presented(program.scene_label(index)).into_owned(),
                     schema: names.schema,
                     phases,
                     resources,
@@ -128,7 +126,9 @@ impl WorldShape {
             .image_readers
             .iter()
             .filter(|&(&(kind, _), _)| kind == crate::runtime::image::ValueKind::Offer)
-            .map(|(&(_, schema), &(_, name, _))| (schema, name.to_owned()))
+            .map(|(&(_, schema), &(_, name, _))| {
+                (schema, crate::names::presented(name).into_owned())
+            })
             .collect();
         Self {
             epoch,

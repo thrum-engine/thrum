@@ -24,7 +24,7 @@ pub struct ActionMap {
 impl ActionMap {
     pub(crate) fn of<A: ScreenActions>() -> Self {
         Self {
-            name: crate::names::type_name::<A>(),
+            name: crate::names::registered::<A>(),
             context: A::CONTEXT,
             fields: A::FIELDS,
         }

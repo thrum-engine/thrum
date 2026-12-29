@@ -103,7 +103,7 @@ impl Continue {
     {
         let mut result = Self::of::<T>(slot);
         result.selector = Some(Selector {
-            name: crate::names::type_name::<F>(),
+            name: crate::names::registered::<F>(),
             scene: std::any::TypeId::of::<S>(),
             named: crate::rule::RuleIdentity::of::<F>().id().is_some(),
             choose: Box::new(move |save| {
@@ -230,7 +230,7 @@ pub(crate) fn read_checkpoint(
 }
 
 fn decoder_key(decoder: Decoder) -> u128 {
-    crate::data::schema_id(decoder.name, &[])
+    crate::data::schema_id(&crate::names::presented(decoder.name), &[])
 }
 
 fn lobby_tick(tick: u64, rate: u32) -> Tick {

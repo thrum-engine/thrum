@@ -18,7 +18,7 @@ impl Sample {
         let decoder = program
             .save_decoders
             .iter()
-            .position(|decoder| decoder.name == piece.name)?;
+            .position(|decoder| crate::names::presented(decoder.name) == piece.name)?;
         let slot = piece.slot.as_bytes();
         let size = PIECE_HEADER + slot.len() + piece.bytes.len();
         if size > max.min(ACTION_BYTES) || piece.total > program.save_decoders[decoder].max {
@@ -102,7 +102,7 @@ impl Sample {
             return None;
         }
         Some(Piece {
-            name: decoder.name.into(),
+            name: crate::names::presented(decoder.name).into_owned(),
             slot: slot.into(),
             total,
             offset,

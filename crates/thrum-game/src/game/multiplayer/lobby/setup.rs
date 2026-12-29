@@ -5,7 +5,7 @@ use std::{any::TypeId, sync::Arc};
 use super::{Lobby, Panel};
 use crate::{
     Content, ContentType, Error, Res, Resource, Result, Scene, SceneType, Screen, Ui,
-    names::type_name,
+    names::registered,
     runtime::{DecodeValue, Value, ValueRef},
 };
 
@@ -87,7 +87,7 @@ impl SetupWire {
     pub(super) fn of<T: Resource>() -> Self {
         Self {
             kind: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: registered::<T>(),
             schema: T::SCHEMA_ID,
             decode: crate::game::restart::decode::<T>,
         }
@@ -114,7 +114,7 @@ impl SetupSelector {
         Self {
             scene: TypeId::of::<S>(),
             setup: SetupWire::of::<T>(),
-            name: type_name::<F>(),
+            name: registered::<F>(),
             named: crate::rule::RuleIdentity::of::<F>().id().is_some(),
             choose: Box::new(move |value| {
                 value

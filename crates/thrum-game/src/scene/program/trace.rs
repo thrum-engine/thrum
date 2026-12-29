@@ -4,12 +4,14 @@ mod matches;
 
 use super::{AccessMode, Bindings, Candidate, Column, Slot, Transition, WorldRead};
 use crate::{
+    names::presented,
     rule::access::{Kind, Parameter},
     runtime::{ValueRef, collect_entities},
 };
 use serde_json::{Value, json};
 use std::{
     any::TypeId,
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
 };
 
@@ -29,9 +31,9 @@ struct Observation {
     emitted: Vec<(TypeId, &'static str, usize)>,
     commands: Vec<(usize, &'static str, usize, Value)>,
     answers: Vec<crate::input::offer::Reply>,
-    maps: Vec<&'static str>,
+    maps: Vec<Cow<'static, str>>,
     seats: Vec<usize>,
-    reads: BTreeSet<(&'static str, usize)>,
+    reads: BTreeSet<(Cow<'static, str>, usize)>,
     level: Option<Value>,
     level3d: Option<Value>,
     transition: Value,
@@ -65,7 +67,7 @@ impl Observation {
         for &id in &self.resources {
             if let Some(value) = c.state.resources.value(id) {
                 fields.data.insert(
-                    format!("resource/{}", value.label()),
+                    format!("resource/{}", presented(value.label())),
                     value.copy_box().into(),
                 );
             }
@@ -83,7 +85,7 @@ impl Observation {
                     if let Some(value) = (col.keep)(bindings, world, handle) {
                         fields
                             .data
-                            .insert(format!("component/{key}/{}", col.name), value);
+                            .insert(format!("component/{key}/{}", presented(col.name)), value);
                     }
                 }
             }
@@ -147,7 +149,7 @@ impl Observation {
         }
         for &(id, name, count) in &self.emitted {
             for event in c.events.emitted(id, count, &c.layers) {
-                changes.push(json!({"kind":"event","type":name,"value":event}));
+                changes.push(json!({"kind":"event","type":presented(name),"value":event}));
             }
         }
         if let Some(before) = &self.level {
@@ -200,7 +202,8 @@ impl Observation {
             }
         }
         for save in &c.save_requests[self.saves..] {
-            changes.push(json!({"kind":"save","type":save.name,"slot":save.slot.name()}));
+            changes
+                .push(json!({"kind":"save","type":presented(save.name),"slot":save.slot.name()}));
         }
     }
 }
@@ -231,7 +234,7 @@ impl RuleTrace {
             "inactive_phase"
         };
         self.rows.push(
-            json!({"slot":index,"rule":rule.invoke.name,"ran":false,"skip":reason,"reads":[],"changes":[]}),
+            json!({"slot":index,"rule":presented(rule.invoke.name),"ran":false,"skip":reason,"reads":[],"changes":[]}),
         );
         let sig = &rule.invoke.signature;
         let mut item = Observation {
@@ -267,7 +270,7 @@ impl RuleTrace {
                 .0
                 .iter()
                 .filter_map(|parameter| match parameter {
-                    Parameter::Input(_, map, true) => Some(map.name),
+                    Parameter::Input(_, map, true) => Some(presented(map.name)),
                     _ => None,
                 })
                 .collect(),
@@ -304,7 +307,7 @@ impl RuleTrace {
     }
     pub(crate) fn read(&mut self, map: &'static str, seat: usize) {
         if let Some(item) = &mut self.current {
-            item.reads.insert((map, seat));
+            item.reads.insert((presented(map), seat));
         }
     }
 
@@ -331,7 +334,9 @@ impl RuleTrace {
         let mut reads = Vec::new();
         for (id, name, seat, value) in &item.commands {
             if !c.state.commands.iter().any(|m| m.send_identity() == *id) {
-                reads.push(json!({"kind":"Commands","type":name,"seat":seat,"fields":value}));
+                reads.push(
+                    json!({"kind":"Commands","type":presented(name),"seat":seat,"fields":value}),
+                );
             }
         }
         let remaining = c.state.offers.pending_answers();
@@ -348,10 +353,10 @@ impl RuleTrace {
                 let Ok(seat) = seat.parse::<usize>() else {
                     continue;
                 };
-                let control = item.maps.contains(&map) && item.seats.contains(&seat);
+                let control = item.maps.contains(&Cow::Borrowed(map)) && item.seats.contains(&seat);
                 for (kind, used) in [
                     ("control", control),
-                    ("Inputs", item.reads.contains(&(map, seat))),
+                    ("Inputs", item.reads.contains(&(Cow::Borrowed(map), seat))),
                 ] {
                     if used {
                         reads.push(json!({"kind":kind,"seat":seat,"map":map,"changed":self.previous[key]!=*after}));

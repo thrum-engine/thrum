@@ -306,7 +306,7 @@ impl Maps {
     pub(crate) fn frame_layout(&self) -> Layout {
         let mut layout = Layout::default();
         for (map, _) in &self.maps {
-            layout.add(map.name, map.slots);
+            layout.add(&crate::names::presented(map.name), map.slots);
         }
         layout
     }

@@ -376,7 +376,7 @@ impl TestScreen<'_> {
     ) -> crate::Zoom {
         crate::frame::pad::field_of(action)
             .and_then(|field| {
-                let map = crate::names::type_name::<A>();
+                let map = crate::names::registered::<A>();
                 self.0
                     .presentation
                     .primary()

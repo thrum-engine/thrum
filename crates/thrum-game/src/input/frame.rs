@@ -10,7 +10,7 @@ use thrum_core::profile::{Digest, StateBytes, StateReader};
 use super::Actions;
 use crate::{
     Data, Error, Player, Players, Result,
-    names::type_name,
+    names::registered,
     player::{FIRST_SEATS, Roster, SEAT_COUNT},
 };
 
@@ -248,7 +248,7 @@ impl Map {
     pub(crate) fn of<A: Actions>() -> Self {
         Self {
             id: TypeId::of::<A>(),
-            name: type_name::<A>(),
+            name: registered::<A>(),
             #[cfg(feature = "multiplayer")]
             schema: A::WIRE_SCHEMA,
             bits: A::AXIS_BITS,
@@ -332,7 +332,7 @@ impl Maps {
             values.bindings(screen, &mut |field, source| {
                 if matches(source) {
                     rows.push(
-                        serde_json::json!({"map":map.name,"field":field,"source":source,
+                        serde_json::json!({"map":crate::names::presented(map.name),"field":field,"source":source,
                         "active":screen.context.0,"required":map.capture.0.map(|ctx|ctx.0),
                         "enabled": screen.binding_epoch(map.capture.0).is_some()}),
                     );
@@ -347,7 +347,10 @@ impl Maps {
         for (map, values) in &self.maps {
             for (seat, player) in self.players.iter().enumerate() {
                 if player.is_some() {
-                    rows.insert(format!("{seat}/{}", map.name), values.fields(seat));
+                    rows.insert(
+                        format!("{seat}/{}", crate::names::presented(map.name)),
+                        values.fields(seat),
+                    );
                 }
             }
         }
@@ -438,7 +441,7 @@ impl Maps {
                 unique.push(map);
             }
         }
-        unique.sort_unstable_by_key(|map| map.name);
+        unique.sort_unstable_by_key(|map| crate::names::presented(map.name));
         let bits = unique
             .iter()
             .map(|map| map.bits)
@@ -546,7 +549,7 @@ impl Maps {
     pub(crate) fn dev_actions(&self) -> serde_json::Value {
         self.maps
             .iter()
-            .map(|(map, values)| serde_json::json!({"map": map.name, "fields": values.actions()}))
+            .map(|(map, values)| serde_json::json!({"map": crate::names::presented(map.name), "fields": values.actions()}))
             .collect()
     }
     pub(crate) fn capture(&self, player: Player) -> Frame {
@@ -656,7 +659,7 @@ impl Maps {
 
     pub(crate) fn encode(&self, digest: &mut Digest<'_>, wide: bool) {
         for (map, values) in &self.maps {
-            digest.bytes(map.name.as_bytes());
+            digest.bytes(crate::names::presented(map.name).as_bytes());
             values.encode(digest, wide);
         }
     }

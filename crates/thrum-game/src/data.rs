@@ -174,7 +174,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[cfg(feature = "dev")]
     #[doc(hidden)]
     fn dev_shape() -> crate::ids::FieldValue {
-        crate::dev::short_type(crate::names::type_name::<Self>()).into()
+        crate::dev::short_type(crate::names::registered::<Self>()).into()
     }
 
     /// Whether this value contains seats that follow the current roster.

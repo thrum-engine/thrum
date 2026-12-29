@@ -267,7 +267,7 @@ impl Eyes {
             let columns = columns.iter().enumerate();
             columns
                 .filter_map(|(column, held)| {
-                    let engine = held.name.starts_with(ENGINE);
+                    let engine = crate::names::engine(held.name);
                     (!engine).then(|| Own {
                         column,
                         name: Some(short(held.name)),

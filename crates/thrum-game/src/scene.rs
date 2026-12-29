@@ -3,7 +3,7 @@ use std::{any::TypeId, marker::PhantomData, sync::Arc};
 use crate::{
     Error, PhaseType, Resource, Result, SceneType, Seconds,
     frame::{FrameCallback, NeedKind},
-    names::type_name,
+    names::registered,
     rule::{Invocation, ReadFunction, Rule, RuleShape, Rules, Scheduling},
     runtime::ValueRef,
 };
@@ -505,7 +505,7 @@ impl<S: SceneType> Default for Scene<S> {
     fn default() -> Self {
         Self {
             definition: Definition {
-                label: type_name::<S>(),
+                label: registered::<S>(),
                 ..Definition::default()
             },
             marker: PhantomData,
@@ -555,7 +555,7 @@ impl<S: SceneType> Scene<S> {
     /// Scene::<()>::default().accepts::<Results>();
     /// ```
     pub fn accepts<T: SceneType>(&mut self) {
-        self.accepts_kind(TypeId::of::<T>(), type_name::<T>());
+        self.accepts_kind(TypeId::of::<T>(), registered::<T>());
     }
 
     pub(crate) fn accepts_kind(&mut self, kind: TypeId, name: &'static str) {

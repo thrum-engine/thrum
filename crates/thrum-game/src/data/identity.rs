@@ -106,3 +106,40 @@ fn the_epoch_locks_the_digest_of_a_scene_with_engine_resources() {
     assert_eq!(super::WORLD_DIGEST_EPOCH, 2);
     assert_eq!(room.digest(), 10_135_942_391_283_943_710);
 }
+
+#[test]
+fn an_entity_keeps_its_original_label_inside_aggregate_fields() {
+    type Group = (Option<Entity>, [Entity; 2]);
+    type Entries = [Option<Group>; 2];
+    let original = ids::Epoch::Original;
+    assert_eq!(Entity::SCHEMA, "thrum::Entity");
+    assert_eq!(
+        crate::names::type_name::<Entity>().to_string(),
+        "thrum::entity::Entity"
+    );
+    assert_eq!(
+        crate::names::type_name::<Group>().to_string(),
+        "(core::option::Option<thrum::entity::Entity>, [thrum::entity::Entity; 2])"
+    );
+    assert_eq!(
+        crate::rule::access::Column::of::<Entity>().schema_id(original),
+        277_146_583_150_828_905_907_849_582_833_539_777_436
+    );
+    assert_eq!(
+        crate::rule::access::Column::of::<Group>().schema_id(original),
+        169_484_156_987_015_032_765_174_328_873_530_408_902
+    );
+    let entries = crate::rule::access::Column::of::<Entries>();
+    assert_eq!(
+        entries.schema_id(original),
+        310_547_542_208_704_567_858_286_332_985_271_223_210
+    );
+    assert_eq!(
+        entries.stable_schema().0,
+        323_262_095_850_848_159_829_253_279_315_048_742_651
+    );
+    assert_eq!(
+        Entries::SAVED_ID,
+        312_940_518_089_877_078_994_343_459_268_211_443_319
+    );
+}

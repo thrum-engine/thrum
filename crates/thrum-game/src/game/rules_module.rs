@@ -228,6 +228,7 @@ impl RulesModule {
             path.trim_start_matches("::").to_owned()
         };
         let module = crate::names::as_reached(module);
+        let name = crate::names::presented(name);
         let object = format!("{route} {name}, declared rules module {path}");
         if !named {
             return Err(Error::refused(
@@ -238,7 +239,7 @@ impl RulesModule {
             ));
         }
         // The steps are rules of the SDK's own, admitted by name.
-        if crate::physics::is_own(name) {
+        if crate::physics::is_own(&name) {
             return Ok(());
         }
         if name

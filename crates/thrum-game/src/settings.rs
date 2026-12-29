@@ -732,7 +732,7 @@ pub(crate) struct Shared {
 }
 
 fn group<T>() -> String {
-    let name = type_name::<T>();
+    let name = crate::names::registered::<T>();
     name.split('<')
         .next()
         .unwrap_or(name)
@@ -747,7 +747,7 @@ impl Local {
         Self {
             whose,
             kind: TypeId::of::<T>(),
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             group: group::<T>,
             initialize: |screen| screen.set_value(T::default()),
             snapshot: |value| Box::new(value.downcast_ref::<T>().expect("local setting").clone()),
@@ -820,7 +820,7 @@ impl Shared {
     pub(crate) fn of<T: Settings>(whose: For) -> Self {
         Self {
             whose,
-            name: type_name::<T>(),
+            name: crate::names::registered::<T>(),
             decode: crate::game::restart::decode::<T>,
             kind: TypeId::of::<T>(),
             group: group::<T>,

@@ -299,7 +299,7 @@ impl Sounded {
     pub(super) fn count(&mut self, events: &EventRing, reached: u64) {
         for (kind, name, count) in events.sent(self.through, reached) {
             // What the engine sends of its own accord is no cue that a game forgot.
-            if name.starts_with("thrum::") {
+            if crate::names::engine(name) {
                 continue;
             }
             let sent = self.of.entry(kind).or_insert(Sent {

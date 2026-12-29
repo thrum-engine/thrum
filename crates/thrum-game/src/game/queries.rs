@@ -117,7 +117,7 @@ impl Queries<'_> {
         if let Some(column) = asked.present.iter().find(|column| self.is_unread(**column)) {
             return Err(access::never_kept(
                 "T0304",
-                type_name::<F>().to_owned(),
+                type_name::<F>().into_owned(),
                 *column,
             ));
         }

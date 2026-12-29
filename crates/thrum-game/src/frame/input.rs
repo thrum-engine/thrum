@@ -639,7 +639,7 @@ impl ScreenInput {
         let Some(field) = super::pad::field_of(action) else {
             return (String::new(), device, None);
         };
-        let key = super::pad::field_key(crate::names::type_name::<A>(), field.name);
+        let key = super::pad::field_key(crate::names::registered::<A>(), field.name);
         let remap = self.remap.borrow();
         let owned: Vec<&str>;
         let sources: &[&str] = if let Some(sources) = remap.binding(&key) {
@@ -1254,7 +1254,7 @@ impl<'a> DeviceInput<'a> {
         bindings: &[&str],
         sample: impl FnOnce(&Field<'_>),
     ) {
-        let map = crate::names::type_name::<A>();
+        let map = crate::names::registered::<A>();
         let once = self.screen.press_once
             && A::FIELDS
                 .iter()

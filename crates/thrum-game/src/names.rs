@@ -5,40 +5,74 @@
 //! save, a recording and the digest of a world hold them. So the engine's own items are always
 //! `thrum`'s, whichever crate they are in.
 
-use std::{
-    collections::BTreeMap,
-    sync::{PoisonError, RwLock},
-};
+use std::borrow::Cow;
 
 /// How the compiler spells the engine's own crate, and what a game calls it.
 const OWN: &str = "thrum_game::";
 const REACHED: &str = "thrum::";
 
-/// The name of a type or a function.
-pub(crate) fn type_name<T: ?Sized>() -> &'static str {
-    /// Each name once, for as long as the program runs.
-    static NAMED: RwLock<BTreeMap<&str, &str>> = RwLock::new(BTreeMap::new());
-    let spelled = std::any::type_name::<T>();
-    if !spelled.contains(OWN) {
-        return spelled;
+/// A borrowed key for engine-internal registrations. Before writing it to a
+/// file, a digest or a person, use [`presented`]. This borrows only a compiler
+/// literal and holds nothing after the registration is gone.
+pub(crate) fn registered<T: ?Sized>() -> &'static str {
+    std::any::type_name::<T>()
+}
+
+/// The name of a type or function as the game sees it.
+pub(crate) fn type_name<T: ?Sized>() -> Cow<'static, str> {
+    presented(registered::<T>())
+}
+
+pub(crate) fn engine(name: &str) -> bool {
+    name.starts_with(OWN) || name.starts_with(REACHED)
+}
+
+/// A declaration's original module is part of early recordings, even
+/// when its type appears inside another type. Keep both paths qualified
+/// as a game spells them. The type's schema has its own explicit origin.
+const MOVED: &[(&str, &str)] = &[("thrum::ids::entity::Entity", "thrum::entity::Entity")];
+
+/// Apply relocations at complete path boundaries. A move of Entity does
+/// not change EntityRef or an unrelated crate's path ending in thrum.
+pub(crate) fn presented(text: &str) -> Cow<'_, str> {
+    let mut shown = if text.contains(OWN) {
+        Cow::Owned(text.replace(OWN, REACHED))
+    } else {
+        Cow::Borrowed(text)
+    };
+    if !shown.contains(REACHED) {
+        return shown;
     }
-    let known = NAMED.read().unwrap_or_else(PoisonError::into_inner);
-    if let Some(name) = known.get(spelled) {
-        return name;
+    let ident = |letter: char| letter == '_' || letter.is_alphanumeric();
+    for &(current, original) in MOVED {
+        let mut next = String::new();
+        let mut from = 0;
+        for (start, _) in shown.match_indices(current) {
+            let end = start + current.len();
+            let before = &shown[..start];
+            let before = before.strip_suffix("::").unwrap_or(before);
+            if before.chars().next_back().is_some_and(ident)
+                || shown[end..].chars().next().is_some_and(ident)
+            {
+                continue;
+            }
+            next.push_str(&shown[from..start]);
+            next.push_str(original);
+            from = end;
+        }
+        if from != 0 {
+            next.push_str(&shown[from..]);
+            shown = Cow::Owned(next);
+        }
     }
-    drop(known);
-    let mut named = NAMED.write().unwrap_or_else(PoisonError::into_inner);
-    named
-        .entry(spelled)
-        .or_insert_with(|| spelled.replace(OWN, REACHED).leak())
+    shown
 }
 
 /// Text that may name the engine's own items, with the names a game gives them.
 pub(crate) fn as_reached(text: String) -> String {
-    if text.contains(OWN) {
-        text.replace(OWN, REACHED)
-    } else {
-        text
+    match presented(&text) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(shown) => shown,
     }
 }
 
@@ -57,15 +91,24 @@ pub(crate) const fn reached(text: &str) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_reached, reached, type_name};
+    use super::{as_reached, engine, presented, reached, registered, type_name};
     use crate::{Data, Entity};
 
     #[test]
     fn the_engines_items_have_the_names_a_game_gives_them() {
         assert_eq!(type_name::<u8>(), "u8");
+        let key = registered::<Vec<Entity>>();
         let named = type_name::<Vec<Entity>>();
         assert!(named.starts_with("alloc::vec::Vec<thrum::"), "{named}");
-        assert_eq!(named.as_ptr(), type_name::<Vec<Entity>>().as_ptr());
+        assert_eq!(key.as_ptr(), registered::<Vec<Entity>>().as_ptr());
+        assert_eq!(named, presented(key));
+        assert!(matches!(
+            type_name::<u8>(),
+            std::borrow::Cow::Borrowed("u8")
+        ));
+        assert!(engine(registered::<Entity>()));
+        assert!(engine("thrum::Transform2d"));
+        assert!(!engine(key));
 
         assert_eq!(as_reached(type_name::<u8>().into()), "u8");
         assert_eq!(as_reached(Entity::SCHEMA.into()).find("thrum::"), Some(0));
@@ -74,5 +117,21 @@ mod tests {
             (&b"thrum::"[..], &b"Angle"[..])
         );
         assert_eq!(reached("thrum_game"), (&b""[..], &b"thrum_game"[..]));
+    }
+
+    #[test]
+    fn original_paths_apply_to_whole_names_including_nested_arguments() {
+        let path = "thrum::ids::entity::Entity";
+        let old = "thrum::entity::Entity";
+        let nested = format!("fn(&::{path}, [Option<{path}>; 8]) -> <{path} as Thing>::Value");
+        let expected = format!("fn(&::{old}, [Option<{old}>; 8]) -> <{old} as Thing>::Value");
+        assert_eq!(presented(&nested), expected);
+        assert_eq!(as_reached(nested), expected);
+        assert_eq!(
+            presented("thrum_game::ids::entity::Entity::read"),
+            "thrum::entity::Entity::read"
+        );
+        let other = format!("({path}Ref, {path}_x, {path}2, my{path}, local::{path})");
+        assert!(matches!(presented(&other), std::borrow::Cow::Borrowed(text) if text == other));
     }
 }

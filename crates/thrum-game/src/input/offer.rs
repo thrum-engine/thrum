@@ -5,7 +5,7 @@ use thrum_core::profile::{Digest, StateEncode};
 use crate::{
     Data, Error, Player, Players, Result, TickNumber,
     frame::{EventCursor, FrameArgument, FrameContext},
-    names::type_name,
+    names::registered,
     rule::{
         Invocation, ReadFunction, RuleIdentity,
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},
@@ -235,7 +235,7 @@ impl<T: Data> Offer<T> {
     ) -> Self {
         fn name<F: 'static>(_: &F) -> DealName {
             DealName {
-                name: type_name::<F>(),
+                name: registered::<F>(),
                 identity: RuleIdentity::of::<F>(),
             }
         }

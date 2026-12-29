@@ -110,7 +110,7 @@ pub fn said(of: Option<Entity>, text: fmt::Arguments<'_>) {
     hear(&ear, || Said {
         at: line,
         tick: at.map(|at| at.tick),
-        rule: at.map(|at| at.name.to_owned()),
+        rule: at.map(|at| crate::names::presented(at.name).into_owned()),
         entity: of.map(|of| of.to_string()),
         text: text.to_string(),
         more: 0,
@@ -156,7 +156,7 @@ pub(super) fn ended(at: super::At, call: u64) {
             hear(&ear, || Said {
                 at: Some(format!("{file}:{line}:{column}")),
                 tick: Some(at.tick),
-                rule: Some(at.name.to_owned()),
+                rule: Some(crate::names::presented(at.name).into_owned()),
                 more: count - MOST,
                 ..Said::default()
             });

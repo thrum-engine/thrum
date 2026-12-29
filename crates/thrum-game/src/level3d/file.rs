@@ -270,7 +270,7 @@ impl LevelFile<'_> {
         self.plan.says.properties.push(Property {
             water: V::declares_water(&mut Vec::new()),
             name: name.to_owned(),
-            component: crate::names::type_name::<T>(),
+            component: crate::names::registered::<T>(),
             check: |value, names, accepted| read::<V>(value, names, accepted).map(drop),
             held: |prefab| prefab.get::<T>().is_some(),
             tweak: Box::new(move |value| {

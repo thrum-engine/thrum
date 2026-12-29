@@ -410,7 +410,10 @@ impl TestGame {
             let mut met: Vec<_> = met.collect();
             met.dedup();
             let mut row = row([
-                ("rule", from.name.into()),
+                (
+                    "rule",
+                    crate::names::presented(from.name).into_owned().into(),
+                ),
                 ("line", json!(from.line())),
                 ("call", asked.call.into()),
                 ("from", numbers(asked.from)),
@@ -481,7 +484,10 @@ fn row<const N: usize>(fields: [(&'static str, Value); N]) -> Value {
 fn marked((from, sketch): &(From, Sketch)) -> Value {
     let mut told = row([
         ("name", sketch.name.as_str().into()),
-        ("rule", from.name.into()),
+        (
+            "rule",
+            crate::names::presented(from.name).into_owned().into(),
+        ),
         ("line", json!(from.line())),
         ("at", numbers(sketch.at)),
     ]);

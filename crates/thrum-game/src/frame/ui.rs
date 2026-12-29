@@ -540,7 +540,7 @@ impl Interface {
 
     /// Say that the screen shows the keys of this map to its player.
     pub(crate) fn shows_keys_of<A: ScreenActions>(&mut self) {
-        let map = (std::any::TypeId::of::<A>(), crate::names::type_name::<A>());
+        let map = (std::any::TypeId::of::<A>(), crate::names::registered::<A>());
         if !self.prompted.contains(&map) {
             self.prompted.push(map);
         }
