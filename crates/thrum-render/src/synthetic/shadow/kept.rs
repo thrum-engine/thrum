@@ -369,7 +369,8 @@ pub(in crate::synthetic) struct Kept {
     measured: bool,
     /// Rows that were uploaded since the last submitted picture, each once.
     was: Vec<Was>,
-    noted: Vec<bool>,
+    /// Index into `was`, or u32::MAX. A scene holds at most u32::MAX instances.
+    noted: Vec<u32>,
     /// Rows between two poses, each once.
     moving: Vec<u32>,
     paces: Vec<Pace>,
@@ -390,7 +391,7 @@ impl Kept {
             bounds: None,
             measured: false,
             was: Vec::new(),
-            noted: vec![false; instances.len()],
+            noted: vec![u32::MAX; instances.len()],
             moving: Vec::new(),
             paces: vec![Pace::Stands; instances.len()],
             alpha: 1.0,
@@ -429,12 +430,11 @@ impl Kept {
         let Some(noted) = self.noted.get_mut(slot as usize) else {
             return;
         };
-        if std::mem::replace(noted, true) {
-            if reshaped && let Some(was) = self.was.iter_mut().find(|was| was.slot == slot) {
-                was.reshaped = true;
-            }
+        if let Some(was) = self.was.get_mut(*noted as usize) {
+            was.reshaped |= reshaped;
             return;
         }
+        *noted = u32::try_from(self.was.len()).expect("one old row per validated instance slot");
         self.was.push(Was {
             slot,
             record: *rows.row(slot),
@@ -566,7 +566,7 @@ impl Kept {
         self.drawn_alpha = planned.alpha;
         self.drawn_manner = planned.manner;
         for was in self.was.drain(..) {
-            self.noted[was.slot as usize] = false;
+            self.noted[was.slot as usize] = u32::MAX;
         }
         let paces = &mut self.paces;
         self.moving.retain(|&slot| {
@@ -607,7 +607,8 @@ impl Kept {
         let passed = (self.alpha - self.drawn_alpha).abs();
         if passed > 0.0 {
             for &slot in &self.moving {
-                if self.paces[slot as usize] == Pace::Moves && !self.noted[slot as usize] {
+                if self.paces[slot as usize] == Pace::Moves && self.noted[slot as usize] == u32::MAX
+                {
                     let farthest = farthest_in_a_tick(rows.row(slot), rows.caster(slot));
                     changes.stood(slot, self.stands[slot as usize], farthest * passed, true);
                 }

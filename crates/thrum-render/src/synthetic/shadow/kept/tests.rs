@@ -594,3 +594,44 @@ fn sun_maps_kept_only_what_stands_in_the_level_draws_the_rain_again() {
     world.change(1, body(1, Vec3::new(0.0, 3.0, 4.0), 2.0));
     assert!(matches!(world.picture()[RAINED], Redraw::Part(_)));
 }
+
+#[test]
+fn shared_mesh_changes_keep_the_first_pose_by_slot_until_submitted() {
+    const SLOTS: u32 = 4096;
+    let first = body(0, Vec3::NEG_Z, 0.5);
+    let next = body(0, Vec3::NEG_Z * 2.0, 0.5);
+    let mut world = World::new(vec![first; SLOTS as usize]);
+    world.picture();
+    for slot in (0..SLOTS).rev() {
+        world.change(slot, next);
+    }
+
+    // Recording a picture, losing it and starting another one must not retire the old rows.
+    world.record(None);
+    world.kept.forget();
+    world.kept.submitted();
+    let rows = Rows {
+        records: &world.rows,
+        places: &world.places,
+        casters: None,
+        two_sided: false,
+    };
+    for slot in 0..SLOTS {
+        world.kept.note(slot, &rows, true);
+    }
+    assert_eq!(world.kept.was.len(), SLOTS as usize);
+    for (index, was) in world.kept.was.iter().enumerate() {
+        assert_eq!(world.kept.noted[was.slot as usize] as usize, index);
+        assert!(was.reshaped);
+        assert_eq!(was.record.current, first.current);
+    }
+    world.record(None);
+    world.picture();
+    assert!(world.kept.was.is_empty());
+    world.change(19, first);
+    assert_eq!(world.kept.was.len(), 1);
+    let was = &world.kept.was[0];
+    assert_eq!(was.slot, 19);
+    assert!(!was.reshaped);
+    assert_eq!(was.record.current, next.current);
+}
