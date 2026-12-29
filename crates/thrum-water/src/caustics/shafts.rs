@@ -80,6 +80,7 @@ pub(crate) struct Shafts {
     texture: wgpu::Texture,
     pipeline: thrum_render::runtime::ComputePipeline,
     inputs: wgpu::BindGroup,
+    sun: thrum_render::atmosphere::DirectSun,
 }
 
 fn texture(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
@@ -102,19 +103,10 @@ impl Shafts {
         u64::from(self.texture.width()) * u64::from(self.texture.height()) * 8
     }
 
-    pub(crate) fn new(
-        surface: &SceneSurface<'_>,
-        shader: &wgpu::ShaderModule,
-        image: &Image,
-        environment: &EnvironmentProducts,
-        optics: &wgpu::Buffer,
-        (water_layout, water_bindings): (
-            &[wgpu::BindGroupLayoutEntry],
-            &[wgpu::BindGroupEntry<'_>],
-        ),
-        field: &thrum_render::sun_path::SunPathTarget,
-    ) -> Self {
-        let device = surface.device;
+    pub(crate) fn field_entries(
+        water_layout: &[wgpu::BindGroupLayoutEntry],
+        mapping_bytes: u64,
+    ) -> Vec<wgpu::BindGroupLayoutEntry> {
         let stage = wgpu::ShaderStages::COMPUTE;
         let mut entries: Vec<_> = water_layout
             .iter()
@@ -126,11 +118,6 @@ impl Shafts {
                 visibility: stage,
                 ..*entry
             })
-            .collect();
-        let mut bindings: Vec<_> = water_bindings
-            .iter()
-            .filter(|entry| entries.iter().any(|layout| layout.binding == entry.binding))
-            .cloned()
             .collect();
         entries.extend([
             crate::optics::uniform(stage),
@@ -148,7 +135,7 @@ impl Shafts {
                 wgpu::TextureViewDimension::D2Array,
             ),
             binding::sampler(SAMPLER, stage, wgpu::SamplerBindingType::Filtering),
-            binding::uniform(MAPPING, stage, field.mapping.size()),
+            binding::storage(MAPPING, stage, true, mapping_bytes),
             binding::texture(
                 COLUMNS,
                 stage,
@@ -156,6 +143,38 @@ impl Shafts {
                 wgpu::TextureViewDimension::D2,
             ),
         ]);
+        entries
+    }
+
+    pub(crate) fn new(
+        surface: &SceneSurface<'_>,
+        shader: &wgpu::ShaderModule,
+        image: &Image,
+        environment: &EnvironmentProducts,
+        (water_layout, water_bindings): (
+            &[wgpu::BindGroupLayoutEntry],
+            &[wgpu::BindGroupEntry<'_>],
+        ),
+        field: &thrum_render::sun_path::SunPathTarget,
+    ) -> Result<Self, String> {
+        let device = surface.device;
+        let entries = Self::field_entries(water_layout, field.mapping.size());
+        let sun = surface
+            .direct_sun(environment)
+            .ok_or("Sun shafts require the scene atmosphere")?;
+        let inputs = Self::declaration(0).input_entries();
+        let groups = [surface.view_entries, &inputs, &sun.entries, &entries];
+        if !binding::StageBindings::fit_every_stage(&groups, &surface.limits) {
+            let counts = binding::StageBindings::count(groups, wgpu::ShaderStages::COMPUTE);
+            return Err(format!(
+                "underwater Sun shafts exceed the compute binding budget {counts:?}"
+            ));
+        }
+        let mut bindings: Vec<_> = water_bindings
+            .iter()
+            .filter(|entry| entries.iter().any(|layout| layout.binding == entry.binding))
+            .cloned()
+            .collect();
         let output = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(PASS),
             entries: &entries,
@@ -175,7 +194,6 @@ impl Shafts {
             ..Default::default()
         });
         bindings.extend([
-            crate::optics::entry(optics),
             texture(OUTPUT, &image.view),
             texture(FIELD, &field_view),
             texture(COLUMNS, &column_view),
@@ -200,7 +218,7 @@ impl Shafts {
             bind_group_layouts: &[
                 Some(surface.view_layout),
                 Some(&sampled),
-                Some(&environment.layout),
+                Some(&sun.layout),
                 Some(&output),
             ],
             immediate_size: 0,
@@ -213,14 +231,15 @@ impl Shafts {
             cache: None,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         });
-        Self {
+        Ok(Self {
             texture: image.texture.clone(),
             pipeline,
             inputs,
-        }
+            sun,
+        })
     }
 
-    fn declaration(gather: usize) -> AfterOpaquePass {
+    pub(crate) fn declaration(gather: usize) -> AfterOpaquePass {
         AfterOpaquePass {
             name: PASS.into(),
             kind: AfterOpaqueKind::Compute,
@@ -271,11 +290,14 @@ impl Shafts {
         &self,
         pass: &mut wgpu::ComputePass<'_>,
         frame: &thrum_render::contribution::ContributionFrame,
-        environment: &wgpu::BindGroup,
         divisor: u32,
     ) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(2, environment, &[]);
+        pass.set_bind_group(
+            2,
+            self.sun.group(frame.exposure_side).expect("exposure side"),
+            &[],
+        );
         pass.set_bind_group(3, &self.inputs, &[]);
         let [x, y] = Self::extent(frame.render_extent, divisor).map(|size| size.div_ceil(8));
         pass.dispatch_workgroups(x, y, 1);

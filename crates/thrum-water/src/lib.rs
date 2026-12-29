@@ -2487,14 +2487,10 @@ impl SceneContribution for Water {
                 let quality = caustics::quality::Values::read(
                     self.light_quality.as_ref().expect("shaft quality"),
                 );
-                p.shafts.as_ref().expect("shaft pass").encode(
-                    pass,
-                    frame,
-                    p.environment
-                        .group(frame.exposure_side)
-                        .expect("exposure side"),
-                    quality.shaft_divisor,
-                );
+                p.shafts
+                    .as_ref()
+                    .expect("shaft pass")
+                    .encode(pass, frame, quality.shaft_divisor);
             } else if p.overlay_depth_index() == Some(index) {
                 p.overlay_depth
                     .as_ref()

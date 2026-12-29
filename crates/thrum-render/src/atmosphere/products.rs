@@ -88,6 +88,123 @@ impl EnvironmentProducts {
     }
 }
 
+/// A compute pass tracing direct sunlight only. It samples no sky, aerial volume,
+/// diffuse irradiance, reflection or overlay charts. The transmission, exposure
+/// and cloud field are the same publications as the receiver's full products.
+pub struct DirectSun {
+    /// Group layout for the direct irradiance and storage-scale operations.
+    pub layout: wgpu::BindGroupLayout,
+    /// Corresponding entries for whole-pipeline admission.
+    pub entries: Vec<wgpu::BindGroupLayoutEntry>,
+    groups: [wgpu::BindGroup; 2],
+}
+
+impl DirectSun {
+    /// Select the resolved exposure side for the submitted view.
+    #[must_use]
+    pub fn group(&self, side: usize) -> Option<&wgpu::BindGroup> {
+        self.groups.get(side)
+    }
+
+    /// The same declaration is used for device creation and portable budget tests.
+    #[must_use]
+    pub fn layout_entries(cloud: bool, ground: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+        let stage = wgpu::ShaderStages::COMPUTE;
+        let texture = |slot| {
+            binding::texture(
+                slot,
+                stage,
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D2,
+            )
+        };
+        let mut entries = vec![
+            binding::uniform(0, stage, super::gpu::UNIFORM_BYTES),
+            texture(1),
+            binding::sampler(2, stage, wgpu::SamplerBindingType::Filtering),
+            binding::uniform(10, stage, size_of::<[f32; 4]>() as u64),
+            binding::uniform(11, stage, crate::light::DIRECTIONAL_BYTES),
+        ];
+        if cloud {
+            entries.extend([texture(13), binding::uniform(14, stage, 0)]);
+            if ground {
+                entries.extend(super::ground_band::GroundBandPrepared::layout(stage));
+            }
+        }
+        entries
+    }
+
+    pub(crate) fn new(
+        atmosphere: &AtmospherePrepared,
+        device: &wgpu::Device,
+        directional: &wgpu::Buffer,
+        exposure: &[wgpu::Buffer; 2],
+        cloud: Option<&super::CloudPrepared>,
+        ground: bool,
+    ) -> Self {
+        let band = cloud
+            .and_then(|field| field.band.as_ref())
+            .filter(|_| ground);
+        let entries = Self::layout_entries(cloud.is_some(), band.is_some());
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("direct Sun transport"),
+            entries: &entries,
+        });
+        let (_, sampler, uniform) = atmosphere.aerial_sampled();
+        let mut bindings = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(atmosphere.transmittance_view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: directional.as_entire_binding(),
+            },
+        ];
+        if let Some(field) = cloud {
+            bindings.extend([
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&field.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: field.uniform.as_entire_binding(),
+                },
+            ]);
+            if let Some(band) = band {
+                bindings.extend(band.entries());
+            }
+        }
+        let groups = std::array::from_fn(|side| {
+            bindings.push(wgpu::BindGroupEntry {
+                binding: 10,
+                resource: exposure[side].as_entire_binding(),
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("direct Sun transport"),
+                layout: &layout,
+                entries: &bindings,
+            });
+            bindings.pop();
+            group
+        });
+        Self {
+            layout,
+            entries,
+            groups,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ProductSelection<'a> {
     pub(crate) far_aerial: bool,

@@ -2,7 +2,7 @@
 @group(3) @binding(28) var shaft_output: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(29) var shaft_field: texture_2d_array<f32>;
 @group(3) @binding(30) var shaft_sampler: sampler;
-@group(3) @binding(31) var<uniform> shaft_mapping: ShaftMapping;
+@group(3) @binding(31) var<storage, read> shaft_mapping: ShaftMapping;
 @group(3) @binding(32) var shaft_columns: texture_2d<f32>;
 
 struct ShaftMapping {

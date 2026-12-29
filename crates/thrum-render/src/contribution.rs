@@ -567,6 +567,23 @@ impl SceneSurface<'_> {
         }
     }
 
+    /// Bind only the resources used by direct Sun transport, retaining the
+    /// receiving surface's choice of cloud Ground band.
+    #[must_use]
+    pub fn direct_sun(
+        &self,
+        receiver: &crate::atmosphere::EnvironmentProducts,
+    ) -> Option<crate::atmosphere::DirectSun> {
+        Some(crate::atmosphere::DirectSun::new(
+            self.environment?,
+            self.device,
+            self.directional,
+            self.exposure,
+            self.cloud,
+            receiver.reads_ground_band() == Some(true),
+        ))
+    }
+
     /// Sun visibility at a mean water exit from the Sun-path scene's cascades and
     /// height layer. Its resources are in the executor's bound view group.
     #[must_use]

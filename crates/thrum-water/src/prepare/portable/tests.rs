@@ -224,6 +224,32 @@ fn wet_front_surface_and_film_share_the_portable_limits() {
                 }
                 let lens_field =
                     fit_receiver(&mut field, groups, &limits, true, foam).expect("connected draw");
+                if lens {
+                    let lens = lens_field.as_deref().unwrap_or(&field);
+                    let stage = ShaderStages::COMPUTE;
+                    let env = thrum_render::atmosphere::DirectSun::layout_entries(true, true);
+                    let view: Vec<_> = view
+                        .iter()
+                        .map(|e| BindGroupLayoutEntry {
+                            visibility: stage,
+                            ..*e
+                        })
+                        .collect();
+                    let output = crate::caustics::shafts::Shafts::field_entries(lens, 80);
+                    let samples = crate::caustics::shafts::Shafts::declaration(0).input_entries();
+                    let groups = [view.as_slice(), &env, &samples, &output];
+                    let counts = StageBindings::count(groups, stage);
+                    assert!(
+                        StageBindings::fit_every_stage(&groups, &limits),
+                        "shaft compute {counts:?}"
+                    );
+                    assert_eq!(counts.uniform_buffers, 12);
+                    assert!(
+                        counts.sampled_textures <= 16
+                            && counts.storage_buffers <= 8
+                            && counts.samplers <= 16
+                    );
+                }
                 let surface_counts = check(&field, &water);
                 if let Some(full) = lens_field.filter(|_| lens) {
                     assert!(

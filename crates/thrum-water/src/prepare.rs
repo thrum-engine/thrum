@@ -1266,19 +1266,18 @@ pub(super) fn new(
     let shafts = shaft_image
         .as_ref()
         .zip(pipelines.lens_shader.as_ref())
-        .zip(gather.as_ref())
         .zip(surface.sun_path)
-        .map(|(((image, shader), gather), field)| {
+        .map(|((image, shader), field)| {
             shafts::Shafts::new(
                 surface,
                 shader,
                 image,
                 &environment,
-                gather.buffer(),
                 (lens_entries, &bindings),
                 field,
             )
-        });
+        })
+        .transpose()?;
     #[cfg(not(target_arch = "wasm32"))]
     let surface_bindings = (mirrors.is_some() || lens_history.is_some())
         .then(|| Bindings::new(device, &layout, &bindings));

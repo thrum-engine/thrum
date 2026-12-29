@@ -441,10 +441,6 @@ impl Gather {
         self.profile.paths
     }
 
-    pub(super) fn buffer(&self) -> &wgpu::Buffer {
-        &self.buffer
-    }
-
     pub(super) fn new(
         surface: &SceneSurface<'_>,
         environment: &EnvironmentProducts,

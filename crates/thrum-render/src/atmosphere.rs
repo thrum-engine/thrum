@@ -28,7 +28,7 @@ pub use gpu::medium::ViewVolumeMediumTarget;
 pub(crate) use gpu::{AtmospherePrepared, SecondaryAerial};
 pub(crate) use graph::overlay_reads;
 pub use ground_band::{GroundBand, GroundBandMapping};
-pub use products::EnvironmentProducts;
+pub use products::{DirectSun, EnvironmentProducts};
 
 /// Radius in metres used by the Earth profile. Long cloud rays must
 /// follow the same tangent as molecular and aerosol transport.
