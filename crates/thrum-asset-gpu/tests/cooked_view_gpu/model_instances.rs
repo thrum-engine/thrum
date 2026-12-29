@@ -664,3 +664,63 @@ fn returning_to_a_scene_reuses_only_submitted_models_on_this_device() {
     assert_eq!(warm, 0);
     assert_eq!(replaced, cold);
 }
+
+#[test]
+fn two_players_draw_opposite_rigged_copies_from_one_cooked_product() {
+    let Some(Opened {
+        queue,
+        capabilities,
+        ..
+    }) = device("two model cameras")
+    else {
+        return;
+    };
+    let scratch = Scratch::new("two-model-cameras");
+    let store = cooked(&scratch, |source| {
+        gate().write_glb(&source.join("gate.glb")).expect("gate");
+    });
+    let list = ModelInstances::new(vec![InstancedModel {
+        name: "gate".into(),
+        clips: vec!["Open".into(), "Away".into()],
+        walks: false,
+        cloths: Vec::new(),
+    }]);
+    list.keep([0]);
+    let mut config = CookedConfig::new(store.root().to_path_buf(), Vec::new());
+    config.instances = Some(list.clone());
+    let mut models = Models::open(&queue, &capabilities, [EXPOSURE, SUN_LUX], config);
+    let initial = models.stats.lock().expect("models").swaps.len();
+    let blue = InstanceLook::Painted {
+        colour: [0.02, 0.02, 0.8],
+        roughness: 0.8,
+        metalness: 0.,
+        glow: [0.; 3],
+    };
+    for seat in [1, 2, 2, 1] {
+        let pose = Some(InstancePose::Clips(InstanceClips {
+            to: at(0, 1.0),
+            from: None,
+            blend: 1.0,
+        }));
+        let red = ModelInstance {
+            audience_mask: seat,
+            ..copy([0.; 3], OWN, pose)
+        };
+        let other = ModelInstance {
+            audience_mask: 3 - seat,
+            key: 2,
+            ..copy([0.; 3], blue, pose)
+        };
+        list.show(vec![red, other]);
+        let mut pixels = models.split_at(OPEN);
+        if seat == 2 {
+            pixels.swap(0, 1);
+        }
+        let [[r, _, b], [x, _, z]] = pixels;
+        assert!(r > 50 && r > b && z > 50 && z > x, "{pixels:?}");
+    }
+    models.solo();
+    assert_eq!(hue(&models.first_picture(OPEN, 14.), OPEN), "red");
+    assert_eq!(list.clips(0).len(), 2);
+    assert_eq!(models.stats.lock().expect("product").swaps.len(), initial);
+}

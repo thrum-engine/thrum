@@ -1,6 +1,5 @@
 //! Scene-owned features declare their role and the resources that follow a view.
 //! The table erases only the view storage type. Draw protocols stay typed.
-use std::any::Any;
 
 /// A single replaceable role in the scene. The order of first installation
 /// determines draw order. Test and game extensions may have repeated roles.
@@ -93,51 +92,4 @@ pub struct FeatureCapabilities {
     pub views: ViewSupport,
     /// Whether this feature can publish geometry for ray traversal.
     pub ray_instances: bool,
-}
-
-/// State that belongs to a single view of a feature. Moving a camera into
-/// the encoder swaps this value with that camera's saved state.
-pub trait RenderFeature: wgpu::WasmNotSend + Any {
-    /// Histories, attachments and visibility for one camera. Use () only
-    /// when camera changes need no retained state.
-    type ViewState: Default + wgpu::WasmNotSend + Any;
-    /// Describe the complete contract before any GPU work.
-    fn capabilities(&self) -> FeatureCapabilities;
-    /// Exchange the active view and its stored state without recreating the world.
-    fn exchange_view(&mut self, state: &mut Self::ViewState);
-}
-
-/// Typed at the slot, erased once for heterogeneous storage.
-#[derive(Default)]
-pub struct FeatureView {
-    state: Option<Box<dyn StoredView>>,
-}
-
-trait StoredView: wgpu::WasmNotSend + Any {}
-impl<T: wgpu::WasmNotSend + Any> StoredView for T {}
-
-/// Object-safe side of the typed feature contract.
-pub trait FeatureViews: wgpu::WasmNotSend + Any {
-    /// Inspect capabilities without a downcast.
-    fn declared(&self) -> FeatureCapabilities;
-    /// Activate a camera's retained resources on this feature.
-    fn swap_view(&mut self, state: &mut FeatureView);
-}
-
-impl<F: RenderFeature> FeatureViews for F {
-    fn declared(&self) -> FeatureCapabilities {
-        self.capabilities()
-    }
-    fn swap_view(&mut self, state: &mut FeatureView) {
-        let view = state
-            .state
-            .get_or_insert_with(|| Box::<F::ViewState>::default());
-        let Some(view) = (view.as_mut() as &mut dyn Any).downcast_mut::<F::ViewState>() else {
-            // A replacement may have a different view representation.
-            state.state = None;
-            self.swap_view(state);
-            return;
-        };
-        self.exchange_view(view);
-    }
 }

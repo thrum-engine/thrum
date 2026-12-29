@@ -117,6 +117,7 @@ struct Gpu {
     max_buffer: u64,
     max_storage: u64,
     tile_layout: wgpu::BindGroupLayout,
+    statics_layout: wgpu::BindGroupLayout,
     statics: [wgpu::BindGroup; 2],
     params: wgpu::Buffer,
     /// The extent the params hold once every submitted copy lands, and the one this recording copies.
@@ -338,6 +339,34 @@ fn solid_pipeline(
 }
 
 impl Gpu {
+    fn eye_groups(
+        device: &wgpu::Device,
+        statics_layout: &wgpu::BindGroupLayout,
+        params_buffer: &wgpu::Buffer,
+        exposure: &[&wgpu::Buffer; 2],
+    ) -> [wgpu::BindGroup; 2] {
+        [0, 1].map(|side| {
+            let exposure = exposure[side];
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("navigation overlay style"),
+                layout: statics_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: params_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: exposure,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(16),
+                        }),
+                    },
+                ],
+            })
+        })
+    }
     fn new(surface: &SceneSurface<'_>, style: &OverlayStyle) -> Self {
         let device: &wgpu::Device = surface.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -395,29 +424,10 @@ impl Gpu {
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });
-        let statics = [0, 1].map(|side| {
-            let exposure = products
-                .as_ref()
-                .map_or(&fallback, |products| &products.exposure_buffers()[side]);
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("navigation overlay style"),
-                layout: &statics_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: params_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: exposure,
-                            offset: 0,
-                            size: wgpu::BufferSize::new(16),
-                        }),
-                    },
-                ],
-            })
+        let exposure = products.as_ref().map_or([&fallback; 2], |products| {
+            products.exposure_buffers().each_ref()
         });
+        let statics = Self::eye_groups(device, &statics_layout, &params_buffer, &exposure);
         let targets = |blend: bool| -> [Option<wgpu::ColorTargetState>; 3] {
             let colour = surface.color_formats[0];
             surface.color_formats.map(|format| {
@@ -477,6 +487,7 @@ impl Gpu {
             max_buffer: surface.limits.max_buffer_size,
             max_storage: surface.limits.max_storage_buffer_binding_size,
             tile_layout,
+            statics_layout,
             statics,
             params: params_buffer,
             extent: [1, 1],
@@ -615,8 +626,14 @@ impl Job {
     }
 }
 
+/// Marks drawn for a camera and the camera's own exposure bindings.
+#[derive(Default)]
+pub struct OverlayView {
+    frame: Option<FrameView>,
+    groups: Option<[wgpu::BindGroup; 2]>,
+}
 impl thrum_render::contribution::RenderFeature for NavOverlay {
-    type ViewState = ();
+    type ViewState = OverlayView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -628,7 +645,31 @@ impl thrum_render::contribution::RenderFeature for NavOverlay {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    fn create_view(&self, surface: &SceneSurface<'_>) -> Result<OverlayView, FrameError> {
+        let groups = self
+            .gpu
+            .as_ref()
+            .zip(surface.environment_products())
+            .map(|(gpu, air)| {
+                Gpu::eye_groups(
+                    surface.device,
+                    &gpu.statics_layout,
+                    &gpu.params,
+                    &air.exposure_buffers().each_ref(),
+                )
+            });
+        Ok(OverlayView {
+            frame: None,
+            groups,
+        })
+    }
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.frame, &mut view.frame);
+        if let (Some(gpu), Some(groups)) = (&mut self.gpu, &mut view.groups) {
+            swap(&mut gpu.statics, groups);
+        }
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for NavOverlay {}

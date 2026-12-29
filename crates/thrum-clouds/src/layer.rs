@@ -21,7 +21,6 @@ mod overlay;
 pub(crate) mod prepare;
 mod programs;
 pub(crate) mod refresh;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod resize;
 mod temporal;
 mod trace_group;
@@ -282,9 +281,9 @@ pub(crate) struct Layer {
     /// The march attribution's arm; production otherwise.
     march_arm: crate::shade::MarchArm,
     billow_detail: BillowDetail,
-    #[cfg(not(target_arch = "wasm32"))]
     resize_bindings: resize::Bindings,
     compose_group: wgpu::BindGroup,
+    field_bindings: trace_group::TraceBindings,
     field_group: [wgpu::BindGroup; 2],
     has_placed_map: bool,
     stops: Stops,

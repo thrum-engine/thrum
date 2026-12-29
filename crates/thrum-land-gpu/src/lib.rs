@@ -12,6 +12,7 @@
 //! its surface (`mirrored.wgsl`).
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 mod among;
 mod casts;
@@ -468,8 +469,28 @@ impl Live {
     }
 }
 
+/// Per-camera terrain selection. The page cache, soil and page maker
+/// remain attached to the land across changes of camera.
+#[derive(Default)]
+pub struct GroundView {
+    cast: Option<Cast>,
+    clock: Option<Instant>,
+    land: std::sync::Weak<thrum_land::Land>,
+    patches: PatchView,
+}
+
+#[derive(Default)]
+struct PatchView {
+    drawn: Drawn,
+    seen: [Run; 2],
+    casting: [Run; 2],
+    boxes: Vec<ShadowBounds>,
+    mirrored: [[Vec<Run>; 2]; SecondaryViewSlot::MAX_COUNT],
+    known: bool,
+    grass: grass::History,
+}
 impl thrum_render::contribution::RenderFeature for Ground {
-    type ViewState = ();
+    type ViewState = GroundView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
@@ -484,7 +505,26 @@ impl thrum_render::contribution::RenderFeature for Ground {
             ray_instances: true,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.cast, &mut view.cast);
+        swap(&mut self.clock, &mut view.clock);
+        if let Some(live) = &mut self.live {
+            if !std::ptr::eq(view.land.as_ptr(), std::sync::Arc::as_ptr(&live.shown.land)) {
+                view.land = std::sync::Arc::downgrade(&live.shown.land);
+                view.patches = PatchView::default();
+            }
+            let patches = &mut view.patches;
+            swap(&mut live.drawn, &mut patches.drawn);
+            swap(&mut live.seen, &mut patches.seen);
+            swap(&mut live.casting, &mut patches.casting);
+            swap(&mut live.boxes, &mut patches.boxes);
+            swap(&mut live.mirrored, &mut patches.mirrored);
+            swap(&mut live.known, &mut patches.known);
+            live.store.exchange_grass(&mut patches.grass);
+        }
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for Ground {

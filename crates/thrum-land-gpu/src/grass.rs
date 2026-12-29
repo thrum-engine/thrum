@@ -452,6 +452,27 @@ pub(crate) struct Field<'a> {
     pub(crate) blooms: bool,
 }
 
+/// The shared grass buffers are written completely before each draw.
+/// Interpolation and quality settling advance on each viewer's clock.
+pub(crate) struct History {
+    share: f32,
+    blew: Option<Blows>,
+}
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            share: f32::NAN,
+            blew: None,
+        }
+    }
+}
+impl History {
+    pub(crate) fn exchange(&mut self, grass: &mut Grass) {
+        std::mem::swap(&mut self.share, &mut grass.share);
+        std::mem::swap(&mut self.blew, &mut grass.blew);
+    }
+}
+
 impl Grass {
     pub(crate) fn new(kit: &Kit) -> Self {
         use wgpu::BufferUsages as U;

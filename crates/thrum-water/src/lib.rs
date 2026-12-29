@@ -193,9 +193,25 @@ pub struct MirrorViewDraw {
     pub extent: [u32; 2],
 }
 
+/// Last accepted water picture for a local player. The previous eye is
+/// the one whose surface and mirror histories are resident in this view.
+#[derive(Clone, Copy, Debug)]
+pub struct WaterCameraReport {
+    /// Camera in world coordinates.
+    pub eye: [f32; 3],
+    /// Camera of the last submitted picture on this screen.
+    pub previous_eye: Option<[f32; 3]>,
+    /// Mirror levels selected from this player's frustum.
+    pub mirrors: [Option<MirrorViewDraw>; 2],
+    /// Whether this camera reuses its preceding lens coverage.
+    pub lens_history_valid: Option<bool>,
+}
+
 /// Preparation facts read by diagnostics without retaining GPU resources.
 #[derive(Clone, Debug, Default)]
 pub struct WaterReport {
+    /// Per-player pictures, indexed by local seat.
+    pub players: [Option<WaterCameraReport>; 4],
     /// The quality selection asked for and the one that runs, at the last preparation.
     pub quality: Option<quality::Resolved>,
     /// Allocated ray projection after checking device limits. Absent when caustics are off.
@@ -287,8 +303,9 @@ pub fn dormant_sun_path() -> thrum_render::sun_path::SunPathProvider {
     caustics::provider().disabled()
 }
 
-/// A single contribution containing the ambient passes and the displaced surface.
-pub struct Water {
+/// The single water slot of a scene. All body, wave, buoyancy,
+/// interaction, shoreline and rain producers share one world clock.
+pub struct WaterFeature {
     report: Arc<Mutex<WaterReport>>,
     map: Arc<Mutex<Map>>,
     mapped: bool,
@@ -299,7 +316,8 @@ pub struct Water {
     recorded_overlay: u32,
     crest_wind: Option<[f32; 2]>,
     recorded_crest: crest::Crests,
-    previous_crest: Option<crest::Crests>,
+    history: ViewHistory,
+    camera: (u8, [f32; 3]),
     recorded_forcing: Option<ForcingWitness>,
     long_variances: [[f32; 4]; 8],
     recovery: [[f32; 4]; 3],
@@ -343,7 +361,7 @@ pub struct Water {
     foam_pattern: Option<thrum_asset_gpu::ProductLease>,
     opaque: OpticsBodies,
     underwater: Option<underwater::Underwater>,
-    prepared: Option<prepare::Prepared>,
+    prepared: Option<prepare::WaterWorldState>,
     rain_quality: Option<QualitySettings>,
     spatial_rain: Option<SpatialRain>,
     light_quality: Option<QualitySettings>,
@@ -358,10 +376,29 @@ pub struct Water {
     flow: Option<flow::Flow>,
     flow_query_pending: Option<f64>,
     rivers_enabled: bool,
-    previous: Option<records::Presentation>,
+    world_previous: Option<records::Presentation>,
     recorded: Option<records::Presentation>,
     invalid: bool,
 }
+/// The water builder also serves as the feature once attached.
+pub use WaterFeature as Water;
+
+/// Per-camera reprojection data. A second player must never advance
+/// an absent first player's history or inherit their underwater lens.
+#[derive(Default)]
+pub struct WaterViewState {
+    environment: Option<thrum_render::atmosphere::EnvironmentProducts>,
+    images: prepare::camera::Images,
+    history: ViewHistory,
+}
+
+#[derive(Default)]
+struct ViewHistory {
+    eye: Option<[f32; 3]>,
+    previous: Option<records::Presentation>,
+    previous_crest: Option<crest::Crests>,
+}
+
 // A mapped scene may start with a hollows body anywhere in world space.
 // Its reference row is needed for shared surface parameters. Each tile still
 // reads its own level from the map.
@@ -777,7 +814,8 @@ impl Water {
             recorded_overlay: 0,
             crest_wind: None,
             recorded_crest: bytemuck::Zeroable::zeroed(),
-            previous_crest: None,
+            history: ViewHistory::default(),
+            camera: (0, [0.; 3]),
             recorded_forcing: None,
             long_variances: records::long_variances(&spectrum.long),
             recovery: {
@@ -850,7 +888,7 @@ impl Water {
             flow,
             flow_query_pending: None,
             rivers_enabled: true,
-            previous: None,
+            world_previous: None,
             recorded: None,
             invalid: true,
         };
@@ -1152,7 +1190,7 @@ impl Water {
         surface: &SceneSurface<'_>,
         profile: Profile,
         carried: Option<prepare::Carried>,
-    ) -> Result<(prepare::Prepared, PreviousReport), thrum_render::runtime::FrameError> {
+    ) -> Result<(prepare::WaterWorldState, PreviousReport), thrum_render::runtime::FrameError> {
         let map = self.map.lock().map_err(|_| {
             thrum_render::runtime::FrameError::Scene(WaterError::UnavailableMap.to_string())
         })?;
@@ -1206,7 +1244,7 @@ impl Water {
 
     fn install_prepared(
         &mut self,
-        prepared: prepare::Prepared,
+        prepared: prepare::WaterWorldState,
         reset_query: bool,
         PreviousReport {
             interaction,
@@ -1235,6 +1273,7 @@ impl Water {
         }
         self.prepared = Some(prepared);
         *self.report.lock().expect("water report") = WaterReport {
+            players: [None; 4],
             quality: Some(self.quality.clone()),
             kernel_path: Some("portable-wgsl"),
             caustic_projection: self
@@ -1279,7 +1318,8 @@ impl Water {
             submitted_mirrors: None,
             submitted_mirror_visibility: false,
         };
-        self.previous = None;
+        self.history = ViewHistory::default();
+        self.world_previous = None;
         self.submitted_cache_levels = 0;
         self.submitted_mesh_density = 0;
         self.cache_cadence = wave_quality::Cadence::default();
@@ -1315,7 +1355,7 @@ impl Water {
 }
 
 impl thrum_render::contribution::RenderFeature for Water {
-    type ViewState = ();
+    type ViewState = WaterViewState;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -1327,7 +1367,32 @@ impl thrum_render::contribution::RenderFeature for Water {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    fn create_view(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<WaterViewState, thrum_render::runtime::FrameError> {
+        let environment = self
+            .prepared
+            .as_ref()
+            .map(|world| surface.camera_environment(&world.environment))
+            .transpose()?;
+        Ok(WaterViewState {
+            environment,
+            images: prepare::camera::Images::default(),
+            history: ViewHistory::default(),
+        })
+    }
+    fn exchange_view(&mut self, state: &mut WaterViewState) {
+        if let (Some(world), Some(env)) = (&mut self.prepared, &mut state.environment) {
+            std::mem::swap(&mut world.environment, env);
+        }
+        if let Some(world) = &mut self.prepared
+            && state.images.exchange(world)
+        {
+            state.history = ViewHistory::default();
+        }
+        std::mem::swap(&mut self.history, &mut state.history);
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for Water {
@@ -1650,7 +1715,7 @@ impl thrum_render::contribution::FeatureCameras for Water {
         Ok(self
             .prepared
             .as_ref()
-            .and_then(prepare::Prepared::mirror_resize_job))
+            .and_then(prepare::WaterWorldState::mirror_resize_job))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1682,7 +1747,7 @@ impl thrum_render::contribution::FeatureEffects for Water {
     fn effect_graph(&self) -> EffectGraph {
         self.prepared
             .as_ref()
-            .map_or_else(EffectGraph::default, prepare::Prepared::graph)
+            .map_or_else(EffectGraph::default, prepare::WaterWorldState::graph)
     }
     fn effect_draw_target(
         &self,
@@ -2043,6 +2108,7 @@ impl FeatureEntry for Water {
         let Some(p) = self.prepared.as_mut() else {
             return;
         };
+        self.camera = (frame.view_id.audience(), frame.camera);
         *p.recorded_indices.get_mut() = 0;
         if let Some(work) = &p.river_work {
             encoder.clear_buffer(work, 0, None);
@@ -2084,20 +2150,22 @@ impl FeatureEntry for Water {
         let gale_hitch = self.recorded_crest.active()
             && p.roster.position(WaterDrawKey::Spray).is_some()
             && self
+                .history
                 .previous
                 .is_some_and(|p| frame.time.tick.saturating_sub(p.endpoint.tick) > 8);
         // A camera cut resets motion vectors. Water already in flight
         // belongs to the world clock and continues across that cut.
-        let restart = self.previous.is_none_or(|p| {
+        let restart = self.world_previous.is_none_or(|p| {
             frame.time.epoch != p.endpoint.epoch
                 || frame.time.timeline != p.endpoint.timeline
                 || frame.time.tick_duration != p.endpoint.tick_duration
                 || frame.time.tick < p.endpoint.tick
         });
-        self.invalid = frame.history_reset
+        self.invalid = self.history.previous.is_none()
+            || frame.history_reset
             || gale_hitch
             || restart
-            || now < self.previous.map_or(now, |p| p.seconds);
+            || now < self.history.previous.map_or(now, |p| p.seconds);
         let cache_levels = self.cache_quality.knobs()[0].value;
         let cache_changed = self.submitted_cache_levels != cache_levels;
         let mesh_density = self.cache_quality.knobs()[3].value;
@@ -2128,7 +2196,7 @@ impl FeatureEntry for Water {
                 rebuild_cache && self.raised.swell(),
             );
         }
-        let previous = self.previous.map_or(now, |p| p.seconds);
+        let previous = self.world_previous.map_or(now, |p| p.seconds);
         let map = self.map.lock().expect("water map lock");
         let rivers_enabled = map.rivers_enabled();
         let flow_bands_enabled = rivers_enabled && map.flow_bands_enabled();
@@ -2407,10 +2475,10 @@ impl FeatureEntry for Water {
             now,
             frame.time,
             row.level,
-            self.previous.filter(|_| !self.invalid),
+            self.history.previous.filter(|_| !self.invalid),
         );
         self.recorded = Some(sample);
-        let previous_level = self.previous.map_or(row.level, |p| p.level);
+        let previous_level = self.history.previous.map_or(row.level, |p| p.level);
         if let Some(ambient) = &mut p.ambient {
             if let Some(live) = &live {
                 ambient
@@ -2460,7 +2528,7 @@ impl FeatureEntry for Water {
         parameters.crest_before = if self.invalid {
             self.recorded_crest
         } else {
-            self.previous_crest.unwrap_or(self.recorded_crest)
+            self.history.previous_crest.unwrap_or(self.recorded_crest)
         };
         if let Some(live) = &live {
             parameters.lengths[3] = live.tail;
@@ -2540,7 +2608,7 @@ impl FeatureEntry for Water {
 
     fn submitted(&mut self, history_advanced: bool) {
         if history_advanced {
-            self.previous_crest = Some(self.recorded_crest);
+            self.history.previous_crest = Some(self.recorded_crest);
         }
         if let Some(p) = &mut self.prepared {
             if let Some(mirrors) = &mut p.mirrors {
@@ -2640,6 +2708,17 @@ impl FeatureEntry for Water {
                     .lens_history
                     .as_ref()
                     .map(underwater::history::History::history_valid);
+                let (audience, eye) = self.camera;
+                let player = audience.trailing_zeros() as usize;
+                if player < report.players.len() {
+                    report.players[player] = Some(WaterCameraReport {
+                        eye,
+                        previous_eye: self.history.eye,
+                        mirrors: p.mirrors.as_ref().map_or([None; 2], |m| m.draws),
+                        lens_history_valid: report.lens_history_valid,
+                    });
+                }
+                self.history.eye = Some(eye);
                 report.submitted_wind_bands = p.ambient.as_ref().map(|_| {
                     self.raised.wind(
                         self.display_only
@@ -2666,7 +2745,8 @@ impl FeatureEntry for Water {
                         p.surf_cache.as_ref().map(|cache| cache.witness(&p.mesh));
                 }
             }
-            self.previous = self.recorded.take();
+            self.world_previous = self.recorded;
+            self.history.previous = self.recorded.take();
             if let Some(map) = self.prepared.as_mut().and_then(|p| p.map.as_mut()) {
                 map.commit();
             }

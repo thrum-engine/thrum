@@ -1,4 +1,5 @@
 //! The contribution that draws a sea of cloud over the finished scene, under all that hangs over it.
+#[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::FeatureEffects as _;
 use std::sync::PoisonError;
 
@@ -212,7 +213,7 @@ fn relief(surface: &SceneSurface<'_>) -> wgpu::TextureView {
 }
 
 impl crate::contribution::RenderFeature for Drawer {
-    type ViewState = ();
+    type ViewState = bool;
     fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
         use crate::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -224,7 +225,11 @@ impl crate::contribution::RenderFeature for Drawer {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.shows, view);
+    }
 }
 
 impl crate::contribution::FeatureDraw for Drawer {

@@ -36,9 +36,12 @@ const SUN: [f64; 3] = [0.5, 0.5, 0.7];
 #[derive(Clone, Copy)]
 struct Shot(SyntheticView, FrameLighting, SyntheticPointLight);
 
-struct Lit(Arc<Mutex<Shot>>);
+struct Lit(Arc<Mutex<Shot>>, u8);
 
 impl SceneSource<SourceTick> for Lit {
+    fn local_views(&self) -> u8 {
+        self.1
+    }
     fn extract(&self, into: &mut RenderExtractor, page: &SourceTick) -> ExtractReport {
         into.extract(*page, [0.0; 3], |_| {})
     }
@@ -258,7 +261,7 @@ impl Models {
                 surface: None,
             },
             World,
-            Lit(Arc::clone(&shot)),
+            Lit(Arc::clone(&shot), 1),
             scene,
             exposure,
         ))
@@ -294,6 +297,21 @@ impl Models {
         inspect(false);
         await_drawn(&mut self.host, &self.stats, Drawn::Any).expect("resident on replacement");
         inspect(true);
+    }
+
+    /// The pixel at the centre of each player's pane, in the same picture.
+    pub(super) fn split_at(&mut self, point: [f32; 3]) -> [[u8; 3]; 2] {
+        self.host.continuous_source_mut().1 = 2;
+        let picture = self.first_picture(point, 14.);
+        let width = SIZE as usize;
+        [width / 4, 3 * width / 4].map(|x| {
+            let at = 4 * ((width / 2) * width + x);
+            std::array::from_fn(|i| picture.pixels[at + i])
+        })
+    }
+
+    pub(super) fn solo(&mut self) {
+        self.host.continuous_source_mut().1 = 1;
     }
 
     /// The picture from `distance` in front of the point `at`, behind it when negative.

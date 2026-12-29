@@ -18,7 +18,7 @@ use thrum_render::synthetic::surfaces::SurfaceStage;
 use crate::draw::model::Finish;
 
 mod shapes;
-pub use shapes::ShadedShapes;
+pub use shapes::{ShadedShapes, ShapeView};
 
 const LABEL: &str = "shaded surfaces";
 const LIVE: &str = include_str!("instances/live.wgsl");

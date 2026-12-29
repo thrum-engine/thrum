@@ -192,8 +192,16 @@ impl Sky {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct FrontView {
+    environment: Option<EnvironmentProducts>,
+    previous: Option<Origins>,
+    pending: Option<Origins>,
+    active: [u32; 2],
+}
+
 impl thrum_render::contribution::RenderFeature for Sky {
-    type ViewState = ();
+    type ViewState = FrontView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -205,7 +213,30 @@ impl thrum_render::contribution::RenderFeature for Sky {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    fn create_view(&self, surface: &SceneSurface<'_>) -> Result<FrontView, FrameError> {
+        let environment = self
+            .gpu
+            .as_ref()
+            .map(|gpu| surface.camera_environment(&gpu.environment))
+            .transpose()?;
+        Ok(FrontView {
+            environment,
+            previous: None,
+            pending: None,
+            active: [0; 2],
+        })
+    }
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        if let Some(gpu) = &mut self.gpu {
+            if let Some(environment) = &mut view.environment {
+                swap(&mut gpu.environment, environment);
+            }
+            swap(&mut gpu.previous, &mut view.previous);
+            swap(&mut gpu.pending, &mut view.pending);
+            swap(&mut gpu.active, &mut view.active);
+        }
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for Sky {

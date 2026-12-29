@@ -37,6 +37,26 @@ fn capture_group(
 }
 
 impl Glass {
+    /// Keep pipeline compilation on the device. A camera owns its water
+    /// on the lens, both wet pages and the light refracted through it.
+    pub(crate) fn fork(&self, device: &PipelineDevice, history: &History) -> Self {
+        let (state, light) = targets(device);
+        Self {
+            capture: capture_group(device, &self.layout, history, &state, &light),
+            image: image_group(device, &self.image_layout, &light),
+            state,
+            light,
+            wet: self.wet.clone(),
+            refract: self.refract.clone(),
+            draw: self.draw.clone(),
+            layout: self.layout.clone(),
+            image_layout: self.image_layout.clone(),
+            accepted: None,
+            recorded: None,
+            side: 0,
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resize_reader(
         &self,
@@ -55,28 +75,7 @@ impl Glass {
 
     pub(crate) fn new(surface: &SceneSurface<'_>, history: &History) -> Self {
         let device = surface.device;
-        let state = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(WET),
-            size: BYTES,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::VERTEX
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let light = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(DRAW),
-            size: wgpu::Extent3d {
-                width: WIDTH,
-                height: HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+        let (state, light) = targets(device);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(WET),
             entries: &[
@@ -124,7 +123,7 @@ impl Glass {
                 cache: None,
             })
         };
-        let (draw, image) = composite(surface, &light, &shader);
+        let (draw, image, image_layout) = composite(surface, &light, &shader);
         Self {
             state,
             light,
@@ -133,8 +132,8 @@ impl Glass {
             draw,
             capture,
             image,
-            #[cfg(not(target_arch = "wasm32"))]
             layout: layout.into_raw(),
+            image_layout,
             accepted: None,
             recorded: None,
             side: 0,
@@ -146,7 +145,7 @@ fn composite(
     surface: &SceneSurface<'_>,
     light: &wgpu::Texture,
     shader: &wgpu::ShaderModule,
-) -> (RenderPipeline, wgpu::BindGroup) {
+) -> (RenderPipeline, wgpu::BindGroup, wgpu::BindGroupLayout) {
     let device = surface.device;
     let sample = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(DRAW),
@@ -160,26 +159,7 @@ fn composite(
             binding::sampler(5, Stage::FRAGMENT, wgpu::SamplerBindingType::Filtering),
         ],
     });
-    let view = light.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
-    let image = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(DRAW),
-        layout: &sample,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-        ],
-    });
+    let image = image_group(device, &sample, light);
     let inputs = Glass::pass(false).input_layout(device);
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(DRAW),
@@ -239,5 +219,58 @@ fn composite(
         multiview_mask: None,
         cache: None,
     });
-    (pipeline, image)
+    (pipeline, image, sample.into_raw())
+}
+
+fn targets(device: &PipelineDevice) -> (wgpu::Buffer, wgpu::Texture) {
+    let state = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(WET),
+        size: BYTES,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let light = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(DRAW),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    (state, light)
+}
+
+fn image_group(
+    device: &PipelineDevice,
+    layout: &wgpu::BindGroupLayout,
+    light: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let view = light.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(DRAW),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    })
 }

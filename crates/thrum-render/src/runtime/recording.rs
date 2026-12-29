@@ -1,6 +1,8 @@
 //! Reserve and record one scene candidate before drawable acquisition.
 
-use super::{CaptureSource, NativeFrame, PreparedSynthetic, RenderViewId};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use super::NativeFrame;
+use super::{CaptureSource, PreparedSynthetic, RenderViewId};
 use super::{
     Clock, CommandRecording, FrameError, FrameTarget, FrameWorld, Instant, PreparedRenderer,
     PreparedSample, RecordedScene, RenderError, RenderWorld, SceneSource, command_recording,

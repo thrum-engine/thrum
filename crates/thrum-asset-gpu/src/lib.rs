@@ -38,6 +38,7 @@
     )
 )]
 
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 mod draw;
 #[cfg(not(target_arch = "wasm32"))]
@@ -2002,8 +2003,18 @@ impl CookedAssets {
     }
 }
 
+/// LOD selection, cull buffers, poses and visibility for one camera.
+/// Immutable geometry, textures, materials and loading stay with the
+/// resident product. A publication retires every camera's previous LOD.
+#[derive(Default)]
+pub struct CookedView {
+    product: std::sync::Weak<load::ResidentSet>,
+    bound: Option<Solid<draw::Bound>>,
+    secondary: Vec<thrum_render::contribution::SecondaryViewFrame>,
+}
+
 impl thrum_render::contribution::RenderFeature for CookedAssets {
-    type ViewState = ();
+    type ViewState = CookedView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
@@ -2018,7 +2029,27 @@ impl thrum_render::contribution::RenderFeature for CookedAssets {
             ray_instances: true,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        swap(&mut live.secondary_views, &mut view.secondary);
+        let Some((set, bound)) = &mut live.current else {
+            view.product = std::sync::Weak::new();
+            view.bound = None;
+            return;
+        };
+        if !std::ptr::eq(view.product.as_ptr(), Arc::as_ptr(set)) {
+            view.product = Arc::downgrade(set);
+            view.bound = live
+                .pipelines
+                .as_ref()
+                .map(|pipelines| Solid::new(pipelines.bind(set, &self.config)));
+        }
+        swap(bound, &mut view.bound);
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for CookedAssets {

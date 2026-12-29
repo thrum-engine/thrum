@@ -148,3 +148,41 @@ fn traced_depth(gpu: &thrum_test_support::Opened, input: &thrum_clouds::WeatherI
     };
     -transmission.ln()
 }
+
+#[test]
+fn the_cloud_resolve_advances_once_per_camera_and_resets_after_a_gap() {
+    let Some(gpu) = thrum_test_support::open(
+        "camera cloud history",
+        Some(wgpu::Backend::Metal),
+        thrum_test_support::Profile::Portable,
+        &thrum_test_support::Restriction::default(),
+    ) else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let (mut host, input) =
+        pollster::block_on(fixture.submit(&gpu, [0., 10.], true, false, [0., 1., 0.]));
+    let before = input.sky_products().expect("single camera");
+    let far = ray_at(55., 30.);
+    host.continuous_source_mut().other = Some(far);
+    let target = output(&gpu);
+    for draw in 1_u32..=6 {
+        frame(
+            &gpu,
+            &mut host,
+            &target,
+            Duration::from_millis(u64::from(draw + 1) * 16),
+        );
+        let sky = input.sky_products().expect("primary cloud layer");
+        assert_eq!(sky.submitted_frames, before.submitted_frames + draw);
+        assert_eq!(sky.fresh_transport, before.fresh_transport);
+        if draw == 1 {
+            assert!(!sky.history_valid);
+        } else {
+            assert!(sky.history_valid, "lost history at {draw}");
+        }
+    }
+    host.continuous_source_mut().other = None;
+    frame(&gpu, &mut host, &target, Duration::from_millis(128));
+    assert!(!input.sky_products().expect("solo").history_valid);
+}

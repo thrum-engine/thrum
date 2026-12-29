@@ -27,6 +27,8 @@ use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
 pub(crate) const EXTENT: [u32; 2] = [192, 108];
 
 pub(crate) struct Fixed {
+    pub(crate) other: Option<SyntheticView>,
+    seat: u8,
     pub(crate) view: SyntheticView,
     pub(crate) light: FrameLighting,
     objects: Vec<([f64; 3], u32)>,
@@ -36,6 +38,8 @@ impl Fixed {
     pub(crate) fn new(view: &SyntheticView, light: FrameLighting) -> Self {
         Self {
             view: *view,
+            other: None,
+            seat: 0,
             light,
             objects: Vec::new(),
         }
@@ -43,6 +47,12 @@ impl Fixed {
 }
 
 impl SceneSource<SourceTick> for Fixed {
+    fn local_views(&self) -> u8 {
+        1 + u8::from(self.other.is_some())
+    }
+    fn select_view(&mut self, seat: u8) {
+        self.seat = seat;
+    }
     fn extract(&self, into: &mut RenderExtractor, tick: &SourceTick) -> ExtractReport {
         into.extract(*tick, [0.0; 3], |sink| {
             for (id, &(position, material)) in (0_u32..).zip(&self.objects) {
@@ -65,7 +75,7 @@ impl SceneSource<SourceTick> for Fixed {
         _: Option<FrameLighting>,
     ) -> Result<SceneFrame, FrameError> {
         Ok(SceneFrame {
-            view: self.view,
+            view: self.other.filter(|_| self.seat == 1).unwrap_or(self.view),
             lighting: self.light,
         })
     }
@@ -189,6 +199,8 @@ impl Rig {
         }
         let source = Fixed {
             view: *view,
+            other: None,
+            seat: 0,
             light,
             objects: panels
                 .iter()

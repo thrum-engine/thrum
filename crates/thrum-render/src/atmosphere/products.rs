@@ -8,6 +8,7 @@ use crate::shaders::wgsl;
 /// group changes declarations only, including borrowed cloud records.
 #[derive(Clone, Copy, Debug)]
 struct ProductProgram {
+    reflection: bool,
     far_aerial: bool,
     grid: Option<super::gpu::view_volume::DepthGrid>,
     lighting: super::overlay::Lighting,
@@ -63,6 +64,19 @@ pub struct EnvironmentProducts {
 }
 
 impl EnvironmentProducts {
+    pub(crate) fn selection<'a>(
+        &self,
+        cloud: Option<&'a super::CloudPrepared>,
+    ) -> ProductSelection<'a> {
+        ProductSelection {
+            far_aerial: self.program.far_aerial,
+            cloud: cloud.filter(|_| self.program.cloud.is_some()),
+            reflection: self.program.reflection,
+            surface_sky: self.program.surface_sky,
+            ground_band: self.ground_band.unwrap_or(GroundBand::Omitted),
+            charts: self.program.charts,
+        }
+    }
     /// The library for a pipeline that binds [`Self::layout`] as another group than 0.
     #[must_use]
     pub fn shader_source_in(&self, group: u32) -> String {
@@ -393,6 +407,7 @@ pub(crate) fn create(
     });
     let lighting = atmosphere.overlay_lighting();
     let program = ProductProgram {
+        reflection,
         far_aerial,
         grid: atmosphere.view_volume.as_ref().map(|volume| volume.grid()),
         lighting,
@@ -421,6 +436,7 @@ pub(crate) fn create(
 
 pub(crate) fn library(far_aerial: bool) -> String {
     ProductProgram {
+        reflection: true,
         far_aerial,
         grid: None,
         lighting: super::overlay::Lighting::Clear,
@@ -434,6 +450,7 @@ pub(crate) fn library(far_aerial: bool) -> String {
 impl ProductProgram {
     fn source(self, group: u32) -> String {
         let Self {
+            reflection: _,
             far_aerial,
             grid,
             lighting,

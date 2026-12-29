@@ -765,8 +765,13 @@ impl Drawer {
     }
 }
 
+#[derive(Default)]
+pub(super) struct RainView {
+    active: ActiveDraws,
+    environment: Option<EnvironmentProducts>,
+}
 impl crate::contribution::RenderFeature for Drawer {
-    type ViewState = ();
+    type ViewState = RainView;
     fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
         use crate::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -778,7 +783,33 @@ impl crate::contribution::RenderFeature for Drawer {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    fn create_view(&self, surface: &SceneSurface<'_>) -> Result<RainView, FrameError> {
+        let environment = match &self.gpu {
+            Some(Gpu {
+                shaft_trace: ShaftTrace::Compute { environment, .. },
+                ..
+            }) => Some(surface.camera_environment(environment)?),
+            _ => None,
+        };
+        Ok(RainView {
+            active: ActiveDraws::default(),
+            environment,
+        })
+    }
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.active, &mut view.active);
+        if let (
+            Some(Gpu {
+                shaft_trace: ShaftTrace::Compute { environment, .. },
+                ..
+            }),
+            Some(eye),
+        ) = (&mut self.gpu, &mut view.environment)
+        {
+            swap(environment, eye);
+        }
+    }
 }
 
 impl crate::contribution::FeatureDraw for Drawer {

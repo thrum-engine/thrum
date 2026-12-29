@@ -53,8 +53,8 @@ pub(crate) struct Glass {
     draw: RenderPipeline,
     capture: wgpu::BindGroup,
     image: wgpu::BindGroup,
-    #[cfg(not(target_arch = "wasm32"))]
     layout: wgpu::BindGroupLayout,
+    image_layout: wgpu::BindGroupLayout,
     accepted: Option<Exposure>,
     recorded: Option<Exposure>,
     side: u32,

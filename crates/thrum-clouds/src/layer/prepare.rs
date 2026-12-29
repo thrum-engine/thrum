@@ -352,7 +352,7 @@ impl Layer {
             )
         )]
         let programs = std::sync::Arc::new(recipe).make(choices);
-        let (field_layout, field_group) = field_bindings(
+        let (field_layout, field_bindings) = field_bindings(
             device,
             weather,
             target.0,
@@ -360,6 +360,7 @@ impl Layer {
             environment.exposure_buffers(),
             ground.map(|(field, _, band, _)| (field, band)),
         );
+        let field_group = field_bindings.field_groups(device, environment.exposure_buffers());
         let (compose, compose_group, compose_layout) = compose(
             surface,
             &params,
@@ -381,7 +382,6 @@ impl Layer {
             stops.per_pixel(),
         );
         let trace_groups = trace_bindings.bind(device, &textures, &temporal.targets);
-        #[cfg(not(target_arch = "wasm32"))]
         let resize_bindings = super::resize::Bindings {
             trace: trace_bindings,
             compose_layout,
@@ -421,9 +421,9 @@ impl Layer {
                 cost_arm: (crate::shade::CostArm::Production, false),
                 march_arm: crate::shade::MarchArm::Production,
                 billow_detail: super::BillowDetail::Enabled,
-                #[cfg(not(target_arch = "wasm32"))]
                 resize_bindings,
                 compose_group,
+                field_bindings,
                 field_group,
                 has_placed_map: placed_map.is_some(),
                 stops,
@@ -550,7 +550,10 @@ fn field_bindings(
     placed_map: Option<&wgpu::Texture>,
     exposure: &[wgpu::Buffer; 2],
     ground: Option<(&GroundField, &Band)>,
-) -> (PipelineInput<wgpu::BindGroupLayout>, [wgpu::BindGroup; 2]) {
+) -> (
+    PipelineInput<wgpu::BindGroupLayout>,
+    super::trace_group::TraceBindings,
+) {
     use wgpu::TextureViewDimension::{D2, D2Array};
     let fields = [
         (&weather.textures()[0], D2Array),
@@ -598,39 +601,33 @@ fn field_bindings(
             ..Default::default()
         })
     });
-    let groups = std::array::from_fn(|side| {
-        let mut entries: Vec<_> = views
-            .iter()
-            .zip(0..)
-            .map(|(view, binding)| wgpu::BindGroupEntry {
-                binding,
-                resource: wgpu::BindingResource::TextureView(view),
-            })
-            .collect();
-        entries.push(wgpu::BindGroupEntry {
-            binding: 4,
-            resource: exposure[side].as_entire_binding(),
-        });
-        if let Some((field, band)) = ground {
-            entries.extend(field.entries(5));
-            entries.extend([
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::TextureView(&band.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: band.mapping.as_entire_binding(),
-                },
-            ]);
-        }
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cloud internal fields"),
-            layout: &layout,
-            entries: &entries,
+    let mut entries: Vec<_> = views
+        .iter()
+        .zip(0..)
+        .map(|(view, binding)| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
         })
+        .collect();
+    entries.push(wgpu::BindGroupEntry {
+        binding: 4,
+        resource: exposure[0].as_entire_binding(),
     });
-    (layout, groups)
+    if let Some((field, band)) = ground {
+        entries.extend(field.entries(5));
+        entries.extend([
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::TextureView(&band.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: band.mapping.as_entire_binding(),
+            },
+        ]);
+    }
+    let fixed = super::trace_group::TraceBindings::new(&layout, None, &entries);
+    (layout, fixed)
 }
 
 pub(super) fn compose(

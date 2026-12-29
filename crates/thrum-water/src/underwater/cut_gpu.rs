@@ -83,7 +83,6 @@ pub(crate) struct Cut {
     resolve: thrum_render::runtime::ComputePipeline,
     resolve_field: wgpu::BindGroup,
     resolve_output: wgpu::BindGroup,
-    #[cfg(not(target_arch = "wasm32"))]
     output_layout: wgpu::BindGroupLayout,
     cells: Vec<[u32; 4]>,
 }
@@ -219,7 +218,6 @@ impl Cut {
             resolve,
             resolve_field,
             resolve_output,
-            #[cfg(not(target_arch = "wasm32"))]
             output_layout: output_layout.into_raw(),
             cells: Vec::new(),
         }
@@ -292,7 +290,6 @@ impl Cut {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resize_writer(
         &self,
     ) -> impl FnOnce(&PipelineDevice, &History) -> wgpu::BindGroup + use<> {
@@ -309,6 +306,10 @@ impl Cut {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn install_writer(&mut self, group: wgpu::BindGroup) {
         self.resolve_output = group;
+    }
+
+    pub(crate) fn exchange_writer(&mut self, other: &mut wgpu::BindGroup) {
+        std::mem::swap(&mut self.resolve_output, other);
     }
 
     pub(crate) fn runs(&self) -> bool {

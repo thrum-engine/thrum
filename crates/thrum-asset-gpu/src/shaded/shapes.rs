@@ -240,8 +240,16 @@ fn places(range: Range<usize>) -> Range<u32> {
     place(range.start)..place(range.end)
 }
 
+/// Logical rows and previous transforms for one camera's surface pass.
+#[derive(Default)]
+pub struct ShapeView {
+    asked: Vec<ShadedRow>,
+    placed: Vec<Placed>,
+    before: HashMap<u32, Was>,
+    drew: Cell<bool>,
+}
 impl thrum_render::contribution::RenderFeature for ShadedShapes {
-    type ViewState = ();
+    type ViewState = ShapeView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
@@ -256,7 +264,14 @@ impl thrum_render::contribution::RenderFeature for ShadedShapes {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.asked, &mut view.asked);
+        swap(&mut self.placed, &mut view.placed);
+        swap(&mut self.before, &mut view.before);
+        swap(&mut self.drew, &mut view.drew);
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for ShadedShapes {

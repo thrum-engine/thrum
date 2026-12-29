@@ -150,7 +150,17 @@ impl Mirrors {
             .to_vec()
             .try_into()
             .map_err(|_| "missing water mirror slots")?;
-        let filter = texture::Filter::new(surface, buffered);
+        Self::for_slots(slots, texture::Filter::new(surface, buffered))
+    }
+
+    /// The secondary passes run in order. Only the filtered images,
+    /// level selection and reprojection must survive the next pane.
+    pub(crate) fn fork(&self) -> Self {
+        Self::for_slots(self.slots.clone(), self.filter.clone())
+            .expect("an admitted mirror extent on the original device")
+    }
+
+    fn for_slots(slots: [SecondaryView; COUNT], filter: texture::Filter) -> Result<Self, String> {
         let state = filter.state(&slots)?;
         let images = texture::Images::new(&filter, &slots, &state);
         Ok(Self {

@@ -1,6 +1,6 @@
 //! Foam, still water and waterfalls share a pass after the surface.
 //! Only then can airborne drops test against both the pool and the land.
-use super::{AfterOpaquePass, Foam, Prepared, foam};
+use super::{AfterOpaquePass, Foam, WaterWorldState, foam};
 
 pub(super) fn declaration() -> AfterOpaquePass {
     AfterOpaquePass {
@@ -10,7 +10,7 @@ pub(super) fn declaration() -> AfterOpaquePass {
         ..super::declaration(false)
     }
 }
-impl Prepared {
+impl WaterWorldState {
     pub(super) fn airborne(&self) -> bool {
         self.spray.is_some() || self.sheet.is_some()
     }

@@ -73,15 +73,28 @@ impl FrameWorld for World {
     }
 }
 pub(crate) struct Source {
+    pub(crate) other: Option<SyntheticView>,
+    seat: u8,
     pub(crate) view: SyntheticView,
     light: FrameLighting,
 }
 impl Source {
     pub(crate) fn with_light(view: &SyntheticView, light: FrameLighting) -> Self {
-        Self { view: *view, light }
+        Self {
+            view: *view,
+            light,
+            other: None,
+            seat: 0,
+        }
     }
 }
 impl SceneSource<SourceTick> for Source {
+    fn local_views(&self) -> u8 {
+        1 + u8::from(self.other.is_some())
+    }
+    fn select_view(&mut self, seat: u8) {
+        self.seat = seat;
+    }
     fn extract(&self, into: &mut RenderExtractor, page: &SourceTick) -> ExtractReport {
         into.extract(*page, [0.0; 3], |sink| {
             sink.push(0, 1, 1, [0.0; 3], 0);
@@ -95,7 +108,7 @@ impl SceneSource<SourceTick> for Source {
         light: Option<FrameLighting>,
     ) -> Result<SceneFrame, FrameError> {
         Ok(SceneFrame {
-            view: self.view,
+            view: self.other.filter(|_| self.seat == 1).unwrap_or(self.view),
             lighting: light.unwrap_or(self.light),
         })
     }

@@ -6,6 +6,7 @@ use crate::{
 use std::sync::{Arc, Mutex};
 use thrum_cloud_model::{Field, HeapedForm, Profile, State, Type};
 use thrum_render::contribution::FeatureCameras as _;
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 use thrum_render::{
     atmosphere::SunOpticalDepth,
@@ -527,8 +528,15 @@ impl Shade {
     }
 }
 
+/// Camera-local cloud resolve and the weather generation its history saw.
+#[derive(Default)]
+pub struct CloudView {
+    view: Option<Box<crate::layer::resize::View>>,
+    gap: u64,
+}
+
 impl thrum_render::contribution::RenderFeature for Shade {
-    type ViewState = ();
+    type ViewState = CloudView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -540,7 +548,23 @@ impl thrum_render::contribution::RenderFeature for Shade {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    fn create_view(&self, surface: &SceneSurface<'_>) -> Result<CloudView, FrameError> {
+        let view = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.sky.as_ref())
+            .map(|sky| crate::layer::resize::View::create(sky, surface))
+            .transpose()?;
+        Ok(CloudView { view, gap: 0 })
+    }
+    fn exchange_view(&mut self, state: &mut Self::ViewState) {
+        if let Some(gpu) = &mut self.gpu {
+            std::mem::swap(&mut gpu.gap, &mut state.gap);
+            if let (Some(sky), Some(view)) = (&mut gpu.sky, &mut state.view) {
+                view.exchange(sky);
+            }
+        }
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for Shade {

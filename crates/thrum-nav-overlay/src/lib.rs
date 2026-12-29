@@ -68,7 +68,7 @@ mod solid;
 mod style;
 
 pub use feed::{OverlayFeed, OverlayStats};
-pub use gpu::{GRID_PASS, NavOverlay, PASS, SOLIDS_PASS};
+pub use gpu::{GRID_PASS, NavOverlay, OverlayView, PASS, SOLIDS_PASS};
 pub use mark::OverlayMark;
 pub use solid::OverlaySolid;
 pub use style::{OverlayLayers, OverlayStyle};

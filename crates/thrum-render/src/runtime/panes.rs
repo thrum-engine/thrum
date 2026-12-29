@@ -144,6 +144,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 } else {
                     None
                 };
+                // Acquire camera-specific view and environment groups while
+                // the new eye is mounted. Restore the first eye even on error.
+                let features = match (self.prepared.three_d(), self.contribution.as_ref()) {
+                    (Some(scene), Some(feature)) => {
+                        feature.camera_storage(&scene.scene_surface(&self.queue))
+                    }
+                    _ => Ok(crate::contribution::FeatureView::default()),
+                };
                 let inputs = preparation::TargetPreparation::new(&self.prepared)
                     .shown_on(self.destination().pane(viewport.extent));
                 if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), camera.as_mut()) {
@@ -174,7 +182,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                         pick: super::pick::Desk::default(),
                     },
                     scene: camera,
-                    features: crate::contribution::FeatureView::default(),
+                    features: features?,
                 });
             }
             let format = slots[0].target.pane_texture().format();

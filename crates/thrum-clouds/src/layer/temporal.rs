@@ -22,9 +22,7 @@ pub(super) struct Temporal {
     pub(super) clock: EffectState,
     pub(super) targets: Targets,
     pipeline: thrum_render::runtime::ComputePipeline,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) exposure: [wgpu::Buffer; 2],
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) layout: wgpu::BindGroupLayout,
 }
 
@@ -149,9 +147,7 @@ impl Temporal {
             clock,
             targets,
             pipeline,
-            #[cfg(not(target_arch = "wasm32"))]
             exposure: exposure.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
             layout: layout.into_raw(),
         }
     }

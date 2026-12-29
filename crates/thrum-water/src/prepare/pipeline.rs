@@ -28,7 +28,11 @@ pub(super) enum SurfaceDraw<'a> {
 }
 
 impl super::UnderwaterPipelines {
-    pub(crate) fn draw_medium(&self, pass: &mut wgpu::RenderPass<'_>, field: &super::Prepared) {
+    pub(crate) fn draw_medium(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        field: &super::WaterWorldState,
+    ) {
         pass.set_pipeline(&self.through_lens);
         let header = field.lens_cut.as_ref().expect("prepared lens").output();
         pass.set_vertex_buffer(0, header.slice(..8));
@@ -37,7 +41,11 @@ impl super::UnderwaterPipelines {
 
     /// The medium goes down first. Only after the interface writes
     /// depth can it hide bubbles beyond the end of the wet ray.
-    pub(crate) fn draw_plumes(&self, pass: &mut wgpu::RenderPass<'_>, field: &super::Prepared) {
+    pub(crate) fn draw_plumes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        field: &super::WaterWorldState,
+    ) {
         if let Some(pipeline) = &self.plumes
             && let Some((instances, count)) = field
                 .interaction

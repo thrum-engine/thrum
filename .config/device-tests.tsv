@@ -36,6 +36,7 @@ thrum-asset-gpu::it	cooked_view_gpu::model_instances::a_list_shows_each_copy_as_
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::a_moving_copy_stops_a_lamps_light	workspace
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::replacing_a_device_retires_borrowed_models_with_their_resident_set	workspace
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::returning_to_a_scene_reuses_only_submitted_models_on_this_device	workspace
+thrum-asset-gpu::it	cooked_view_gpu::model_instances::two_players_draw_opposite_rigged_copies_from_one_cooked_product	workspace, feature:thrum-asset-gpu:draw-probe,fault-probe
 thrum-asset-gpu::it	cooked_view_gpu::model_materials::a_model_draws_the_materials_in_its_own_file	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	drawn_publication::remote_feed_reports_the_head_its_drawn_set_was_fetched_with	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	drawn_publication::stores_report_their_own_roots_and_a_reload_switches_on_submit	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
@@ -75,6 +76,7 @@ thrum-clouds::it	ground_band_gpu::metal_tall_fog_keeps_sun_attenuation_through_t
 thrum-clouds::it	ground_map_gpu::world_probes_and_sight_line_keep_surface_and_air_in_their_own_frames	workspace
 thrum-clouds::it	heaped_erosion_gpu::heaped_column_erodes_the_weather_volume_profile_at_the_core_overlap_and_fade	workspace
 thrum-clouds::it	heaped_placed_gpu::heaped_column_never_counts_a_placed_footprint_twice_across_the_volume_edge	workspace
+thrum-clouds::it	heaped_placed_gpu::the_cloud_resolve_advances_once_per_camera_and_resets_after_a_gap	workspace
 thrum-clouds::it	medium_coefficients_gpu::metal_medium_writes_the_near_share_at_the_current_jittered_points	workspace
 thrum-clouds::it	medium_coefficients_gpu::metal_sun_kernel_retains_fog_attenuation_above_96_metres	workspace
 thrum-clouds::it	placed_gpu::cooked_slabs_stay_isolated_at_every_readable_mip	workspace
@@ -992,6 +994,7 @@ water-scene::it	mirror_units_gpu::low_exposure_near_panel	workspace
 water-scene::it	mirror_units_gpu::low_exposure_panel_through_mist	workspace
 water-scene::it	mirror_units_gpu::low_exposure_roof_shadow_in_mist	workspace
 water-scene::it	mirror_units_gpu::low_exposure_roof_shadow_in_mist_with_twice_the_slices	workspace
+water-scene::it	mirror_views_gpu::two_players_keep_their_own_mirror_levels_and_previous_eyes	workspace
 water-scene::it	mirror_views_gpu::two_viewports_draw_and_keep_level_identity	workspace
 water-scene::it	optics_once_gpu::gather_applies_exposure_and_aerial_transport_once	workspace
 water-scene::it	plunge_gpu::a_falling_sheet_throws_water_over_the_moving_pool	workspace

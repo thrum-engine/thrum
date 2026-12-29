@@ -145,7 +145,6 @@ impl History {
         self.valid
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resize(
         &self,
         extent: [u32; 2],

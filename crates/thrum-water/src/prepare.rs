@@ -1,3 +1,4 @@
+pub(super) mod camera;
 mod carried;
 #[cfg(test)]
 pub(crate) mod frame_tests;
@@ -14,9 +15,7 @@ use super::{river_work, underwater::glass::Glass};
 use pipeline::{SurfaceDraw, create_pipeline};
 pub(super) mod support;
 pub(super) use carried::Carried;
-#[cfg(not(target_arch = "wasm32"))]
 mod mirror_bindings;
-#[cfg(not(target_arch = "wasm32"))]
 use mirror_bindings::Bindings;
 
 use super::{
@@ -63,7 +62,8 @@ pub(crate) const SURF_TWO_METRE_RING_HALF_WIDTH: i32 = 72;
 pub(crate) const SURF_FOUR_METRE_RING_HALF_WIDTH: i32 = 40;
 pub(crate) const SURF_EIGHT_METRE_RING_HALF_WIDTH: i32 = 40;
 
-pub(super) struct Prepared {
+pub(super) struct WaterWorldState {
+    view_epoch: std::sync::Arc<()>,
     pub(super) caustics: Option<Caustics>,
     pub(super) shafts: Option<shafts::Shafts>,
     pub(super) ambient: Option<thrum_sea::Ambient>,
@@ -80,11 +80,9 @@ pub(super) struct Prepared {
     pub(super) gather: Option<Gather>,
     pub(super) mirrors: Option<Mirrors>,
     pub(super) mirror_visibility: Option<optics::mirror::visibility::Visibility>,
-    #[cfg(not(target_arch = "wasm32"))]
     surface_bindings: Option<Bindings>,
     #[cfg(not(target_arch = "wasm32"))]
     overlay_bindings: Option<Bindings>,
-    #[cfg(not(target_arch = "wasm32"))]
     film_mirror_bindings: Option<Bindings>,
     pub(super) pipeline: thrum_render::runtime::RenderPipeline,
     pub(super) sea_depth: Option<thrum_render::runtime::RenderPipeline>,
@@ -207,7 +205,7 @@ fn rain_streaks_declaration() -> AfterOpaquePass {
         ..declaration(false)
     }
 }
-impl Prepared {
+impl WaterWorldState {
     pub(super) fn draw_rain_streaks(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -655,7 +653,7 @@ pub(super) fn new(
         Option<Carried>,
         bool,
     ),
-) -> Result<Prepared, String> {
+) -> Result<WaterWorldState, String> {
     let device = surface.device;
     let carried = carried.unwrap_or_default();
     let map_gpu = carried::map(carried.map, surface, mapped.then_some(map))?;
@@ -1249,10 +1247,8 @@ pub(super) fn new(
             )
         })
         .transpose()?;
-    #[cfg(not(target_arch = "wasm32"))]
     let surface_bindings = (mirrors.is_some() || lens_history.is_some())
         .then(|| Bindings::new(device, &layout, &bindings));
-    #[cfg(not(target_arch = "wasm32"))]
     let film_mirror_bindings = film_resources
         .as_ref()
         .map(|(layout, entries)| Bindings::new(device, layout, entries));
@@ -1276,7 +1272,8 @@ pub(super) fn new(
             .map(|draw| draw.indices(reduced).len())
             .sum()
     });
-    let mut prepared = Prepared {
+    let mut prepared = WaterWorldState {
+        view_epoch: std::sync::Arc::new(()),
         caustics: pipelines.caustics,
         shafts,
         ambient,
@@ -1296,11 +1293,9 @@ pub(super) fn new(
             .as_ref()
             .map(|_| optics::mirror::visibility::Visibility::new(surface)),
         mirrors,
-        #[cfg(not(target_arch = "wasm32"))]
         surface_bindings,
         #[cfg(not(target_arch = "wasm32"))]
         overlay_bindings,
-        #[cfg(not(target_arch = "wasm32"))]
         film_mirror_bindings,
         film_group,
         pipeline: pipelines.sheet,

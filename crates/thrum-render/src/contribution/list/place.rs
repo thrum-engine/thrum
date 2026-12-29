@@ -1,5 +1,6 @@
 //! A place in a list of effects whose member comes and goes while the scene runs.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::FeatureEffects as _;
 use std::sync::{Arc, Mutex, PoisonError};
 

@@ -573,6 +573,20 @@ test_role="fixtures"
         self.write(table, "impl crate::contribution::FeatureDraw for FeatureTable { fn draw(&self) {} fn pick(&self) {} }")
         self.assertEqual(self.found("feature-forwarding", table), [])
 
+    def test_production_and_erased_view_hooks_both_need_forwarding(self):
+        api = "crates/thrum-render/src/contribution.rs"
+        table = "crates/thrum-render/src/contribution/list.rs"
+        traits = ("trait RenderFeature { fn create_view(&self) {} }"
+                  "trait FeatureViews { fn camera_storage(&self) {} }")
+        blanket = "impl<F: RenderFeature> FeatureViews for F { fn camera_storage(&self) {} }"
+        self.write(api, traits + blanket)
+        self.write(table, "impl RenderFeature for FeatureTable {}")
+        self.assertTrue(self.found("feature-forwarding", table))
+        self.write(table, "impl RenderFeature for FeatureTable { fn create_view(&self) {} }")
+        self.assertEqual(self.found("feature-forwarding", api), [])
+        self.write(api, traits + blanket.replace("camera_storage", "another_name"))
+        self.assertTrue(self.found("feature-forwarding", api))
+
     def test_engine_schemas_survive_module_moves_and_have_a_single_owner(self):
         root = "crates/thrum-game/src/"
         file = root + "profile.rs"

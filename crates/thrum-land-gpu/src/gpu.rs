@@ -1132,6 +1132,12 @@ impl Store {
         grass.map_or_else(Seen::default, |grass| grass.seen)
     }
 
+    pub(crate) fn exchange_grass(&mut self, history: &mut crate::grass::History) {
+        if let Some(grass) = &mut self.grass {
+            history.exchange(grass);
+        }
+    }
+
     /// The grass of this picture, if it has any.
     pub(crate) fn grass(&self) -> Option<&Grass> {
         self.grass.as_ref().filter(|grass| grass.waits())

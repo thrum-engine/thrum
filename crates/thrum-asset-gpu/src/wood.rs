@@ -15,6 +15,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 
 use glam::{Mat4, Vec2};
@@ -673,8 +674,27 @@ impl Wood {
     }
 }
 
+/// Per-eye wind history, caster changes and near and far draw lists.
+/// Trees are identified by their lifetime in the planting, never by row.
+#[derive(Default)]
+pub struct WoodView {
+    cast: Vec<(u64, ShadowBounds)>,
+    beats: [f32; 2],
+    drew: Cell<bool>,
+    runs: std::collections::BTreeMap<u64, PlantView>,
+}
+#[derive(Default)]
+struct PlantView {
+    whole: Vec<Range<u32>>,
+    thinning: Vec<Range<u32>>,
+    cards: Runs,
+    mirrored: [Runs; SecondaryViewSlot::MAX_COUNT],
+    leans: [Vec<Vec2>; 2],
+    swayed: Vec<(ShadowBounds, f32)>,
+}
+
 impl thrum_render::contribution::RenderFeature for Wood {
-    type ViewState = ();
+    type ViewState = WoodView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
@@ -689,7 +709,32 @@ impl thrum_render::contribution::RenderFeature for Wood {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.cast, &mut view.cast);
+        swap(&mut self.beats, &mut view.beats);
+        swap(&mut self.drew, &mut view.drew);
+        for live in &mut self.live {
+            let runs = view.runs.entry(live.id).or_insert_with(|| {
+                let mut fresh = PlantView::default();
+                for leans in &mut fresh.leans {
+                    leans.resize(live.stand.plants.len(), Vec2::ZERO);
+                }
+                fresh
+            });
+            swap(&mut live.whole, &mut runs.whole);
+            swap(&mut live.thinning, &mut runs.thinning);
+            swap(&mut live.cards, &mut runs.cards);
+            swap(&mut live.mirrored, &mut runs.mirrored);
+            swap(&mut live.leans, &mut runs.leans);
+            swap(&mut live.swayed, &mut runs.swayed);
+        }
+        if view.runs.len() != self.live.len() {
+            view.runs
+                .retain(|id, _| self.live.iter().any(|live| live.id == *id));
+        }
+    }
 }
 
 impl thrum_render::contribution::FeatureDraw for Wood {

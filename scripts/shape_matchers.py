@@ -426,9 +426,13 @@ def feature_forwarding(root, only):
             for method in re.finditer(r"\bfn\s+(\w+)\b", code[group.end():end]):
                 yield (group[1], method[1]), line_of(code, group.end() + method.start())
 
-    declared = methods(api, r"\btrait\s+(Feature\w+)\b[^{;]*\{")
-    members = methods(table, r"\bimpl\s+(?:[\w:]+::)?(Feature\w+)\s+for\s+FeatureTable\s*\{")
+    declared = methods(api, r"\btrait\s+(RenderFeature|Feature\w+)\b[^{;]*\{")
+    members = methods(table, r"\bimpl\s+(?:[\w:]+::)?(RenderFeature|Feature\w+)\s+for\s+FeatureTable\s*\{")
     provided = {key for key, _ in members}
+    # The erased protocol is implemented once for every typed feature. The table
+    # still has to provide every underlying RenderFeature method itself.
+    erased = methods(api, r"\bimpl\s*<\s*F\s*:\s*RenderFeature\s*>\s*(FeatureViews)\s+for\s+F\s*\{")
+    provided.update(key for key, _ in erased)
     for key, line in declared:
         if key not in provided:
             yield api, line

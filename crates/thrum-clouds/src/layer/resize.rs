@@ -1,9 +1,12 @@
 //! Detached preparation of the textures and bindings sized by the render extent.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::{HISTORY_TEXTURE_OWNER, TRACE_TEXTURE_OWNER};
 use super::{
-    HISTORY_TEXTURE_OWNER, Layer, TRACE_TEXTURE_OWNER, prepare, temporal,
+    Layer, prepare, temporal,
     trace_group::{TraceBindings, TraceGroups},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::{
     contribution::EffectGraph,
     graph::{ResourceDescriptor, ResourceScope},
@@ -73,6 +76,7 @@ impl Inputs {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Targets {
     pub(crate) fn update_graph(&self, graph: &mut EffectGraph) {
         // The bindings and subresource accesses are unchanged. Only the
@@ -105,5 +109,64 @@ impl Targets {
         layer.compose_group = self.compose;
         layer.temporal.targets = self.resolve;
         layer.invalidate();
+    }
+}
+
+/// Each camera resolves into its own two sides. The weather, pipelines,
+/// density field and lighting tables outlive every camera.
+pub(crate) struct View {
+    targets: Targets,
+    fields: [wgpu::BindGroup; 2],
+    environment: super::EnvironmentProducts,
+    clock: thrum_render::contribution::EffectState,
+    refresh: super::refresh::RefreshCycle,
+    committed: Option<super::LayerSample>,
+    pending: Option<super::LayerSample>,
+    ordinal: u32,
+    stride: u32,
+    render_extent: [u32; 2],
+}
+
+impl View {
+    pub(crate) fn create(
+        layer: &Layer,
+        surface: &super::SceneSurface<'_>,
+    ) -> Result<Box<Self>, thrum_render::runtime::FrameError> {
+        let environment = surface.camera_environment(&layer.environment)?;
+        let mut inputs = layer.resize_inputs([1; 2]);
+        inputs.exposure.clone_from(environment.exposure_buffers());
+        let fields = layer
+            .field_bindings
+            .field_groups(surface.device, &inputs.exposure);
+        let mut clock = thrum_render::contribution::EffectState::new(2);
+        clock.rebuild(surface.generation, 1);
+        Ok(Box::new(Self {
+            fields,
+            environment,
+            targets: inputs.prepare(surface.device),
+            clock,
+            refresh: super::refresh::RefreshCycle::default(),
+            committed: None,
+            pending: None,
+            ordinal: 0,
+            stride: 1,
+            render_extent: layer.render_extent,
+        }))
+    }
+    pub(crate) fn exchange(&mut self, layer: &mut Layer) {
+        use std::mem::swap;
+        swap(&mut self.targets.fresh, &mut layer.textures);
+        swap(&mut self.targets.trace, &mut layer.trace_groups);
+        swap(&mut self.targets.compose, &mut layer.compose_group);
+        swap(&mut self.targets.resolve, &mut layer.temporal.targets);
+        swap(&mut self.fields, &mut layer.field_group);
+        swap(&mut self.environment, &mut layer.environment);
+        swap(&mut self.clock, &mut layer.temporal.clock);
+        swap(&mut self.refresh, &mut layer.refresh);
+        swap(&mut self.committed, &mut layer.committed);
+        swap(&mut self.pending, &mut layer.pending);
+        swap(&mut self.ordinal, &mut layer.ordinal);
+        swap(&mut self.stride, &mut layer.trace_stride);
+        swap(&mut self.render_extent, &mut layer.render_extent);
     }
 }

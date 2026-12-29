@@ -102,6 +102,29 @@ pub(crate) struct Visibility {
 }
 
 impl Visibility {
+    /// Work storage is overwritten in queue order. Mapping and the depth
+    /// sample it will publish can outlive that submission.
+    pub(crate) fn fork(&self, device: &thrum_render::runtime::PipelineDevice) -> Self {
+        Self {
+            pipeline: self.pipeline.clone(),
+            group: self.group.clone(),
+            storage: self.storage.clone(),
+            extent: self.extent.clone(),
+            readback: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(PASS),
+                size: BYTES,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            mapping: None,
+            map_state: Arc::new(AtomicU8::new(PENDING)),
+            sample: None,
+            pending: None,
+            copied: false,
+            cut: false,
+        }
+    }
+
     pub(crate) fn new(surface: &SceneSurface<'_>) -> Self {
         use wgpu::BufferUsages as Usage;
 

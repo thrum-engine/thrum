@@ -89,6 +89,32 @@ impl TraceBindings {
         }
     }
 
+    pub(super) fn field_groups(
+        &self,
+        device: &wgpu::Device,
+        exposure: &[wgpu::Buffer; 2],
+    ) -> [wgpu::BindGroup; 2] {
+        std::array::from_fn(|side| {
+            let entries: Vec<_> = self
+                .fixed
+                .iter()
+                .map(|(binding, item)| wgpu::BindGroupEntry {
+                    binding: *binding,
+                    resource: if *binding == 4 {
+                        exposure[side].as_entire_binding()
+                    } else {
+                        item.binding()
+                    },
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cloud internal fields"),
+                layout: &self.weather,
+                entries: &entries,
+            })
+        })
+    }
+
     pub(super) fn bind(
         &self,
         device: &wgpu::Device,

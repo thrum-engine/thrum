@@ -18,7 +18,9 @@ pub use layer::{SkyProducts, SkyProfile};
 pub use open_sky::OpenSky;
 #[cfg(target_arch = "wasm32")]
 pub use shade::{CloudSubmission, HeapedRecord, VolumeSubmission};
-pub use shade::{Shade, ShadeConfig, WeatherInput, WeatherPublisher, WeatherVolumeReadback};
+pub use shade::{
+    CloudView, Shade, ShadeConfig, WeatherInput, WeatherPublisher, WeatherVolumeReadback,
+};
 pub use shapes::{ShapesConfig, ShapesReport};
 pub use sun_path::{SunLevel, SunPath, SunProfile};
 pub use weather::{RowStamp, WeatherMap, WeatherProfile, far_form};

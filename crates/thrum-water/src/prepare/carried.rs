@@ -1,6 +1,6 @@
 //! Tick state that a re-preparation of presentation keeps, as for a change of quality.
 
-use super::Prepared;
+use super::WaterWorldState;
 use crate::{
     foam::Foam, interaction::Interaction, map_gpu::MapGpu, query::Readback, records::Parameters,
     surf::SurfGpu,
@@ -27,7 +27,7 @@ impl Carried {
     }
 }
 
-impl Prepared {
+impl WaterWorldState {
     /// Release presentation and keep the tick's state for the next preparation.
     pub(crate) fn into_carried(self) -> Carried {
         Carried {

@@ -1,17 +1,19 @@
 //! Detached capacity preparation. Snapshot only immutable bindings and
 //! replacement recipes. The live contribution can still advance before
 //! publication, including while a candidate is discarded.
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::{
     contribution::{EffectGraph, ExtentResizeJob, SecondaryResize, SecondaryResizeJob},
     graph::{AccessKind, ResourceDescriptor},
-    runtime::PipelineDevice,
 };
 
-use super::Prepared;
+#[cfg(not(target_arch = "wasm32"))]
+use super::WaterWorldState;
+use thrum_render::runtime::PipelineDevice;
 
 #[derive(Clone)]
 pub(super) struct Bindings {
-    device: PipelineDevice,
+    pub(super) device: PipelineDevice,
     layout: wgpu::BindGroupLayout,
     field: Vec<(u32, Binding)>,
 }
@@ -66,7 +68,10 @@ impl Bindings {
         }
     }
 
-    fn replace<'a>(&mut self, replacements: impl IntoIterator<Item = wgpu::BindGroupEntry<'a>>) {
+    pub(super) fn replace<'a>(
+        &mut self,
+        replacements: impl IntoIterator<Item = wgpu::BindGroupEntry<'a>>,
+    ) {
         for entry in replacements {
             let resource = self
                 .field
@@ -77,7 +82,7 @@ impl Bindings {
         }
     }
 
-    fn bind(&self, label: &str) -> wgpu::BindGroup {
+    pub(super) fn bind(&self, label: &str) -> wgpu::BindGroup {
         let entries = self
             .field
             .iter()
@@ -96,6 +101,7 @@ impl Bindings {
 
 // Both the coverage and overlay late passes own one storage write.
 // Keep resource identity and all readers, replacing only its dimensions.
+#[cfg(not(target_arch = "wasm32"))]
 fn target(graph: &mut EffectGraph, index: usize, descriptor: ResourceDescriptor) {
     let output = graph.after_opaque[index]
         .accesses
@@ -105,7 +111,8 @@ fn target(graph: &mut EffectGraph, index: usize, descriptor: ResourceDescriptor)
     graph.resources[output.resource].0 = descriptor;
 }
 
-impl Prepared {
+#[cfg(not(target_arch = "wasm32"))]
+impl WaterWorldState {
     pub(crate) fn mirror_resize_job(&self) -> Option<SecondaryResizeJob> {
         let job = self.resize_job(None, true)?;
         Some(Box::new(move |slots| job(Some(slots))))
@@ -204,6 +211,7 @@ impl Prepared {
             Ok(
                 SecondaryResize::new(graph, move |water: &mut crate::Water| {
                     let p = water.prepared.as_mut().expect("prepared water");
+                    p.view_epoch = std::sync::Arc::new(());
                     p.roster.graph = installed;
                     if let Some(group) = group {
                         p.surface_bindings = surface;

@@ -1,5 +1,6 @@
 //! The contribution that draws a picture's records over the finished scene, before it is rebuilt at
 //! the window's size: decals first, on what they lie on, and then everything that hangs in the air.
+#[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::FeatureEffects as _;
 use std::sync::Arc;
 
@@ -375,8 +376,16 @@ impl Gpu {
     }
 }
 
+/// These are the ranges and pick identities of one screen, independent
+/// of the GPU upload buffers reused by successive queue submissions.
+#[derive(Default)]
+pub(super) struct Batches {
+    quads: Vec<Batch>,
+    marks: Vec<Batch>,
+    sources: Vec<Source>,
+}
 impl crate::contribution::RenderFeature for Drawer {
-    type ViewState = ();
+    type ViewState = Batches;
     fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
         use crate::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
@@ -388,7 +397,13 @@ impl crate::contribution::RenderFeature for Drawer {
             ray_instances: false,
         }
     }
-    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+
+    fn exchange_view(&mut self, view: &mut Self::ViewState) {
+        use std::mem::swap;
+        swap(&mut self.quads, &mut view.quads);
+        swap(&mut self.marks, &mut view.marks);
+        swap(&mut self.sources, &mut view.sources);
+    }
 }
 
 impl crate::contribution::FeatureDraw for Drawer {

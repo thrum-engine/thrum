@@ -504,6 +504,13 @@ impl RenderFeature for FeatureTable {
             ray_instances: rays,
         }
     }
+    fn create_view(&self, surface: &SceneSurface<'_>) -> Result<TableViews, FrameError> {
+        let mut views = Vec::with_capacity(self.entries.len());
+        for (entry, (_, generation)) in self.entries.iter().zip(&self.slots) {
+            views.push((*generation, entry.camera_storage(surface)?));
+        }
+        Ok(TableViews(views))
+    }
     fn exchange_view(&mut self, state: &mut TableViews) {
         state.0.resize_with(self.entries.len(), Default::default);
         for ((entry, (_, generation)), (saved, view)) in
