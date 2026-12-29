@@ -163,3 +163,23 @@ fn covered_pixels_include_the_pixel_filter_margin() {
         Some(48.0 * 48.0)
     );
 }
+
+#[test]
+fn identical_order_reuses_the_resident_buffer_on_a_new_tick() {
+    let mut resident = Vec::new();
+    for (order, expected) in [
+        (&[2, 0, 3][..], 12),
+        (&[2, 0, 3], 0),
+        (&[], 0),
+        (&[2, 0, 3], 0),
+        (&[3, 0, 2], 12),
+        (&[3, 2], 8),
+    ] {
+        let mut writes = 0;
+        let bytes = super::upload_order(order, &mut resident, |bytes| {
+            assert_eq!(bytemuck::cast_slice::<u32, u8>(order), bytes);
+            writes += 1;
+        });
+        assert_eq!((writes, bytes), (usize::from(expected > 0), expected));
+    }
+}

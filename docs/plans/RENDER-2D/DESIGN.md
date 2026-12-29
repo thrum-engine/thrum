@@ -90,6 +90,10 @@ Rows sort by layer, then by sort value, then by identity. The sort value default
 screen is in front. A frame row goes before the first world row on its layer with a greater value (`merge_order`,
 `sprite/world.rs`).
 
+When a patch changes a few rows, adjacent swaps settle the exact order. Once the number of swaps reaches the
+number of kept rows, a sort finishes in O(n log n) using the merge buffer. Ties keep their previous order. A
+picture uploads its list of four-byte slots only when it differs from the list on the device, even across ticks.
+
 An exact sort flickers in a packed crowd: neighbours push each other back and forth and swap every few ticks.
 `SpriteScene::order_band` is the cure. With a band above zero the order is **kept** from tick to tick, and two
 neighbours in the list swap only when one has passed the other by more than the band. The band applies only to rows that

@@ -258,13 +258,20 @@ pub(crate) fn check() {
             flip_x: true,
             ..base_change()
         });
+        assert_eq!(
+            base.sample
+                .sprites
+                .expect("sprite stats")
+                .order_upload_bytes,
+            8
+        );
         for (alpha, pivot, flash, colours, order_bytes) in [
             (
                 0.25,
                 -10,
                 Some([1.0, 0.0, 0.0, 0.5]),
                 [FLASHED_CYAN, FLASHED_BLACK, FLASHED_BLUE],
-                8,
+                0,
             ),
             (0.75, 6, None, [CYAN, CLEAR, PURE_BLUE], 0),
         ] {

@@ -8,6 +8,10 @@ use super::{InstanceUploadReport, RenderError};
 
 const MAX_PARTIAL_WRITES: usize = 64;
 
+/// Past the write budget, coalesce tied gaps only if each saves a write
+/// for less than a KiB of extra traffic (five unchanged instance rows).
+const SPLIT_TIE_BYTES: usize = 1024;
+
 /// How many materials and authored meshes a row can name.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Tables {
@@ -383,15 +387,27 @@ fn build_runs(dirty: &[u32], gaps: &mut Vec<u32>, runs: &mut Vec<Range<u32>>) {
             .filter(|&gap| gap > 1),
     );
     let kept = MAX_PARTIAL_WRITES - 1;
-    let narrowest = if gaps.len() > kept {
-        // The widest gap that has to close, so equal ones close with it.
-        *gaps.select_nth_unstable_by(kept, |a, b| b.cmp(a)).1
+    let (cutoff, mut ties) = if gaps.len() > kept {
+        // Reserve a cut for every strictly wider gap. Among equal wide
+        // gaps spend the remaining cuts in row order.
+        let (widest, cutoff, _) = gaps.select_nth_unstable_by(kept, |a, b| b.cmp(a));
+        let extra = (*cutoff as usize - 1).saturating_mul(abi::INSTANCE_BYTES);
+        let ties = if extra >= SPLIT_TIE_BYTES {
+            widest.iter().filter(|&&gap| gap == *cutoff).count()
+        } else {
+            0
+        };
+        (*cutoff, ties)
     } else {
-        1
+        (1, 0)
     };
     let mut start = first;
     for pair in dirty.windows(2) {
-        if pair[1] - pair[0] > narrowest {
+        let gap = pair[1] - pair[0];
+        if gap > cutoff || (gap == cutoff && ties > 0) {
+            if gap == cutoff {
+                ties -= 1;
+            }
             runs.push(start..pair[0] + 1);
             start = pair[1];
         }

@@ -139,3 +139,34 @@ fn part_identity_and_audience_share_unchanged_instance_stride() {
     row.set_generation(0x7f_ffff);
     assert_eq!(row.ids[3], u32::MAX);
 }
+
+#[test]
+fn equally_wide_gaps_only_bridge_enough_rows_to_fit_the_write_budget() {
+    let dirty: Vec<u32> = (0..=64).map(|i| i * 128).collect();
+    let mut runs = Vec::new();
+    build_runs(&dirty, &mut Vec::new(), &mut runs);
+    let bytes = runs
+        .iter()
+        .map(|run| run.len() * abi::INSTANCE_BYTES)
+        .sum::<usize>();
+    assert_eq!((runs.len(), bytes), (64, 36_864));
+    assert!(
+        dirty
+            .iter()
+            .all(|row| runs.iter().any(|run| run.contains(row)))
+    );
+}
+
+#[test]
+fn spend_cuts_on_wide_ties_only_after_reserving_wider_gaps() {
+    for (stride, writes, bridged) in [(6, 2, 64), (7, 64, 2), (128, 64, 2)] {
+        let mut dirty: Vec<u32> = (0..=64).map(|i| i * stride).collect();
+        dirty.push(10_000);
+        let mut runs = Vec::new();
+        build_runs(&dirty, &mut Vec::new(), &mut runs);
+        assert_eq!(runs.last(), Some(&(10_000..10_001)));
+        assert_eq!(runs.len(), writes);
+        let rows: usize = runs.iter().map(ExactSizeIterator::len).sum();
+        assert_eq!(rows, dirty.len() + bridged * (stride as usize - 1));
+    }
+}

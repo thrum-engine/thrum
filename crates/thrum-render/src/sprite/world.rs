@@ -576,19 +576,9 @@ impl SpriteWorld {
             })
         });
 
-        // Each swap can expose a new inversion on either side. Back up one
-        // place after the swap and walk forward again once that pair settles.
-        let mut index = 1;
-        while index < self.order.len() {
-            let left = row(self.order[index - 1]).ordered;
-            let right = row(self.order[index]).ordered;
-            if exchanges(left, right, band) {
-                self.order.swap(index - 1, index);
-                index = (index - 1).max(1);
-            } else {
-                index += 1;
-            }
-        }
+        settle_order(&mut self.order, &mut self.merged, band, |slot| {
+            row(slot).ordered
+        });
 
         self.fresh.clear();
         self.fresh.extend(
@@ -602,6 +592,48 @@ impl SpriteWorld {
             self.merged.clear();
             merge_order(&self.order, &self.fresh, &mut self.merged, compare);
             std::mem::swap(&mut self.order, &mut self.merged);
+        }
+    }
+}
+
+/// Keep short moves local. Exact order is transitive, so after one swap
+/// per retained row a sort can finish the job. A band has pairwise memory
+/// and must settle each crossing, however many there are.
+fn settle_order(
+    order: &mut Vec<u32>,
+    scratch: &mut Vec<u32>,
+    band: f64,
+    mut row: impl FnMut(u32) -> OrderedRow,
+) {
+    let mut swaps = 0;
+    let mut index = 1;
+    while index < order.len() {
+        let left = row(order[index - 1]);
+        let right = row(order[index]);
+        if !exchanges(left, right, band) {
+            index += 1;
+            continue;
+        }
+        order.swap(index - 1, index);
+        index = (index - 1).max(1);
+        if band == 0.0 {
+            swaps += 1;
+            if swaps == order.len() {
+                // Sort the ranks to keep ties in their prior order. No allocation:
+                // the fresh-row merge needs this scratch only after we settle.
+                scratch.clear();
+                scratch.extend(0..u32::try_from(order.len()).expect("bounded sprite slots"));
+                scratch.sort_unstable_by(|&a, &b| {
+                    let left = row(order[a as usize]);
+                    let right = row(order[b as usize]);
+                    left.key.compare(right.key).then(a.cmp(&b))
+                });
+                for rank in &mut *scratch {
+                    *rank = order[*rank as usize];
+                }
+                std::mem::swap(order, scratch);
+                return;
+            }
         }
     }
 }
@@ -690,4 +722,73 @@ fn an_unordered_cooked_pose_survives_the_first_upload() {
         world.order_tick(scene.order_band);
         assert_eq!(world.order.len(), if tick < 4 { 1 } else { 2 });
     }
+}
+
+#[test]
+fn reverse_patch_bounds_the_order_work() {
+    let count = 4096_u32;
+    let mut scene = SpriteScene::empty(0);
+    scene.add_cooked_sheet("crowd").unwrap();
+    let mut order: Vec<_> = (0..count).collect();
+    let mut reads = 0_usize;
+    let rows: Vec<_> = (0..count)
+        .map(|slot| {
+            describe(
+                &scene,
+                SpriteRow::new(0, [0.0, f64::from(slot)]),
+                false,
+                u128::from(slot),
+            )
+            .unwrap()
+        })
+        .collect();
+    settle_order(
+        &mut order,
+        &mut Vec::with_capacity(count as usize),
+        0.0,
+        |slot| {
+            reads += 1;
+            rows[slot as usize]
+        },
+    );
+    assert!(order.iter().copied().eq((0..count).rev()));
+    assert!(reads <= count as usize * 128, "{reads} row reads");
+}
+
+#[test]
+fn a_large_exact_patch_keeps_ties_and_admits_new_parts_after_the_old_ones() {
+    let mut scene = SpriteScene::empty(0);
+    scene.add_cooked_sheet("crowd").unwrap();
+    let mut world = SpriteWorld::new(18);
+    let at = |tick| SourceTick {
+        epoch: 1,
+        timeline: 3,
+        tick,
+    };
+    let draw = |sink: &mut SpriteSink<'_>, slot: u32, sort: f64| {
+        let mut row = SpriteRow::new(0, [0.0; 2]);
+        row.sort = Some(sort);
+        sink.push(slot, 1, u128::from(slot / 2), row);
+    };
+    world.extract(&scene, at(1), [1.0; 2], |sink| {
+        for slot in 0..16 {
+            draw(sink, slot, -f64::from(slot));
+        }
+    });
+    world.order_tick(0.0);
+    world.extract(&scene, at(2), [1.0; 2], |sink| {
+        assert!(sink.retain_unchanged(at(1)));
+        for slot in (0..16).filter(|&slot| slot != 6) {
+            draw(sink, slot, f64::from(slot / 2));
+        }
+        sink.remove(6);
+        draw(sink, 16, 3.5);
+        sink.push(17, 1, 4, SpriteRow::new(0, [0.0; 2]));
+        sink.draw_as_part(17, 4, 4.0, 1);
+    });
+    world.order_tick(0.0);
+    assert_eq!(
+        world.order,
+        [1, 0, 3, 2, 5, 4, 7, 16, 9, 8, 17, 11, 10, 13, 12, 15, 14]
+    );
 }

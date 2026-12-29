@@ -837,13 +837,10 @@ impl SpritePass {
             |left, right| key(*left).compare(key(*right)),
         );
         stats.order_cpu = start.elapsed();
-        if (new_tick || self.current_order != self.uploaded_order) && !self.current_order.is_empty()
-        {
-            let bytes = bytemuck::cast_slice(&self.current_order);
-            queue.write_buffer(&self.order, 0, bytes);
-            stats.order_upload_bytes = bytes.len();
-        }
-        self.uploaded_order.clone_from(&self.current_order);
+        stats.order_upload_bytes =
+            upload_order(&self.current_order, &mut self.uploaded_order, |bytes| {
+                queue.write_buffer(&self.order, 0, bytes);
+            });
         Self::write_view(queue, bindings, frame.view, clip_scale, alpha);
         let value_bytes = self
             .hooks
@@ -1132,4 +1129,17 @@ fn angles(previous: f32, current: f32) -> (f32, f32) {
     let current = f64::from(current) % turn;
     let delta = (current - previous + half).rem_euclid(turn) - half;
     (previous as f32, delta as f32)
+}
+
+/// The queue serializes order writes with draws, including across ticks
+/// and eyes. Drawing nothing leaves the previous order resident.
+fn upload_order(current: &[u32], uploaded: &mut Vec<u32>, write: impl FnOnce(&[u8])) -> usize {
+    if current.is_empty() || current == uploaded {
+        return 0;
+    }
+    let bytes = bytemuck::cast_slice(current);
+    write(bytes);
+    uploaded.clear();
+    uploaded.extend_from_slice(current);
+    bytes.len()
 }
