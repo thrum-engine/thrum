@@ -52,6 +52,7 @@ mod extent;
 #[cfg(not(target_arch = "wasm32"))]
 mod extent_transition;
 mod frame_timing;
+mod monitors;
 mod panes;
 pub use frame_timing::NumberedFrameAdmission;
 #[cfg(target_os = "macos")]
@@ -63,7 +64,8 @@ mod leave_out;
 mod pick;
 mod picture_part;
 pub use crate::device::PipelineInput;
-pub use crate::present::output::{FrameConfig, SceneKind, SurfaceOutput, TemporalMode, ViewPane};
+pub use crate::monitor::TemporalMode;
+pub use crate::present::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
 pub use governor::GovernorFrame;
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
@@ -73,6 +75,7 @@ mod preparation;
 mod presentation;
 mod recording;
 mod scene_replace;
+mod scene_tables;
 mod sprite_shader;
 mod sprites;
 pub mod staging;
@@ -159,6 +162,21 @@ pub trait SceneSource<P> {
 
     /// Start one display sample, before any camera reads its screen.
     fn begin_views(&mut self, _window: [u32; 2]) {}
+
+    /// Sample visible in-world cameras once for this display sample.
+    /// # Errors
+    /// Refuses a missing mount or a duplicate camera identity.
+    fn monitors(
+        &self,
+        _source: SourceTick,
+        _alpha: f32,
+        _window: [u32; 2],
+    ) -> Result<crate::monitor::Monitors, FrameError> {
+        Ok(crate::monitor::Monitors::default())
+    }
+
+    /// Reveal this slot only after the new camera's picture is on the queue.
+    fn monitor_submitted(&self, _slot: usize) {}
 
     /// Select a screen before sampling its camera, rows, UI and immediate draws.
     fn select_view(&mut self, _seat: u8) {}
@@ -837,6 +855,7 @@ struct RecordedScene {
 /// Camera-local controls, interface, pick readbacks and the in-flight target ring. The scene
 /// and its world tick remain with the shared renderer when the active camera changes.
 pub struct RenderView {
+    monitor: Option<(u32, crate::monitor::Monitor)>,
     pane: Option<ViewPane>,
     id: RenderViewId,
     temporal: TemporalMode,
@@ -867,6 +886,13 @@ struct ParkedView {
     features: crate::contribution::FeatureView,
 }
 
+struct MonitorViews {
+    order: crate::monitor::Rotation,
+    parked: [Option<ParkedView>; crate::monitor::MONITOR_SLOTS],
+    ring: [crate::graph::ViewGraphSlot; IN_FLIGHT],
+    visible: bool,
+}
+
 struct SplitViews {
     window: [u32; 2],
     others: Vec<ParkedView>,
@@ -881,6 +907,7 @@ struct SplitViews {
 pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     active: RenderView,
     panes: Option<SplitViews>,
+    monitors: Option<Box<MonitorViews>>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Stable across visual changes. Backend device IDs can repeat across instances.
@@ -1612,9 +1639,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     ) -> Self {
         Self {
             panes: None,
+            monitors: None,
             active: RenderView {
                 pane: None,
                 id: RenderViewId::PRIMARY,
+                monitor: None,
                 temporal: TemporalMode::EveryFrame,
                 last_submitted_frame_id: None,
                 still: StillPicture::default(),
@@ -2251,12 +2280,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         // particular, applying columns first could make a same-source retry
         // mistake the new CPU scene for already uploaded data.
         let upload_start = Instant::now();
-        let frame_scene = self.source.frame(
+        let mut frame_scene = self.source.frame(
             frame.source,
             frame.presentation_alpha,
             self.active.extent(),
             self.visual_lighting(),
         )?;
+        self.active.mount_monitor(&mut frame_scene)?;
         self.focus_players(
             frame.source,
             frame.presentation_alpha,
@@ -2453,6 +2483,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         } else {
             ViewDiscontinuity::CameraCut
         };
+        if self.active.monitor.is_some() {
+            return view
+                .with_discontinuity(discontinuity)
+                .with_output_extent(self.active.extent());
+        }
         let output = self.active.pane.map_or_else(
             || {
                 self.presenter
@@ -2463,51 +2498,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         );
         view.with_discontinuity(discontinuity)
             .with_output_extent(output)
-    }
-
-    /// Give each changed row its mesh before the Sun's view is fitted to it.
-    fn follow_meshes(&mut self) {
-        if let Some(prepared) = self.prepared.three_d_mut() {
-            prepared.follow_meshes(&self.scene.instances, &self.changed_slots);
-        }
-    }
-
-    /// Take this picture's materials and the rows it places itself, and return
-    /// how many the scene refused.
-    fn sample_scene_tables(&mut self, source: SourceTick, alpha: f32) -> Result<usize, FrameError> {
-        self.source
-            .sample_materials(source, alpha, &mut self.scene.materials);
-        let refused = self.prepared.three_d_mut().map_or(Ok(0), |prepared| {
-            prepared
-                .upload_materials(&self.queue, &mut self.scene.materials)
-                .map_err(|error| FrameError::gpu("material update", error))
-        })?;
-        if let Some(prepared) = self.prepared.three_d_mut() {
-            prepared.follow_laid(&self.queue);
-        }
-        let sampler = &self.source;
-        let dropped = self.scene.apply_picture_rows(
-            self.extractor.frame(),
-            &mut self.changed_slots,
-            |rows| sampler.sample_rows(source, alpha, rows),
-        );
-        Ok(refused + dropped)
-    }
-
-    fn restore_upload_slots(&mut self) -> Result<(), FrameError> {
-        if self.upload_reset_pending {
-            self.changed_slots.clear();
-            let count = u32::try_from(self.scene.instances.len())
-                .map_err(|_| FrameError::InvalidState("scene instance slots exceed u32"))?;
-            self.changed_slots.extend(0..count);
-        }
-        Ok(())
-    }
-
-    fn retry_upload(&mut self) {
-        self.upload_reset_pending = true;
-        self.request_history_reset(true);
-        self.active.last_view_source = None;
     }
 
     fn submit_segments(

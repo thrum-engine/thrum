@@ -52,6 +52,13 @@ pub(super) enum Stands {
 }
 
 impl Covered {
+    pub(super) fn shows_camera(&self) -> bool {
+        matches!(
+            self.material.cover.under,
+            crate::frame::model::Under::View { .. }
+        )
+    }
+
     /// A model's own material, laid on its shape at a scale.
     pub(super) fn new(model: &Model, scale: [f32; 3], stands: Stands) -> Self {
         Self::with(model.material, model, scale, stands)
@@ -87,6 +94,33 @@ impl Covered {
             [r, g, b].map(|channel| channel.clamp(0.0, 1.0))
         };
         let [r, g, b] = light_of(material.color);
+        if let crate::frame::model::Under::View { name, window } = material.cover.under {
+            let camera = pictures.cameras.as_deref().and_then(|channels| {
+                (0u32..).zip(channels).find_map(|(slot, channel)| {
+                    channel
+                        .filter(|channel| channel.name == name && channel.ready)
+                        .map(|channel| (slot, channel.size))
+                })
+            });
+            let Some((slot, [width, height])) = camera else {
+                return MaterialRecord {
+                    base_rgba: [0.0, 0.0, 0.0, 1.0],
+                    ..MaterialRecord::default()
+                };
+            };
+            let gain = material.glow.float().max(0.0);
+            return MaterialRecord {
+                flags: [
+                    MaterialRecord::VIEW,
+                    slot,
+                    u32::from(window),
+                    u32::from(width) | (u32::from(height) << 16),
+                ],
+                base_rgba: [0.0, 0.0, 0.0, 1.0],
+                emissive_cutoff: [r * gain, g * gain, b * gain, 0.0],
+                ..MaterialRecord::default()
+            };
+        }
         let shine = material.glow.float() * GLOW * light;
         let [red, green, blue, _] = material.color.0.map(Num::float);
         let weather = match material.cover.laid().map(|cover| cover.pattern) {
@@ -246,8 +280,22 @@ fn lie(laid: &Laid, model: &Model, scale: [f32; 3], stands: Stands) -> Lie {
     }
 }
 
+/// A channel can change its owner when an entity is retired. Until the
+/// replacement has submitted a picture, every one of its screens is dark.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Channel {
+    pub(super) camera: u128,
+    pub(super) name: crate::ViewName,
+    pub(super) size: [u16; 2],
+    pub(super) ready: bool,
+}
+
+pub(super) type Channels = [Option<Channel>; thrum_render::monitor::MONITOR_SLOTS];
+
 /// The pictures that lie on shapes in this game, in the places that rows name them by.
 pub(super) struct Shown {
+    pub(super) cameras: Option<Box<Channels>>,
+    pub(super) changed_cameras: bool,
     pictures: laid::Pictures,
     soils: Cooked,
     lease: Option<ProductLease>,
@@ -277,6 +325,8 @@ impl Shown {
     pub(super) fn new(cooked: Option<CookedSource>, lease: Option<ProductLease>) -> Self {
         Self {
             pictures: laid::Pictures::default(),
+            cameras: None,
+            changed_cameras: false,
             soils: Cooked::new(cooked),
             lease,
             offered: None,

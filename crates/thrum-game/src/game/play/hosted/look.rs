@@ -60,6 +60,7 @@ impl Look {
 fn order(parts: impl Iterator<Item = GivesWay>) -> Order {
     let parts: Vec<_> = parts
         .map(|part| match part {
+            GivesWay::Views => Part::Views,
             GivesWay::Size => Part::Size,
             GivesWay::Outdoors => Part::Effects,
             GivesWay::Water => Part::Water,
@@ -86,6 +87,7 @@ mod tests {
                 sampling: Sampling::Governed,
                 // The engine's own order, with the clouds nearer the front.
                 gives_way: Order::new(&[
+                    Part::Views,
                     Part::Size,
                     Part::Effects,
                     Part::Water,

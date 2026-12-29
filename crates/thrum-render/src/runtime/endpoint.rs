@@ -65,12 +65,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             capture_alpha,
             &mut self.scene.local_lights,
         );
-        let frame_scene = self.source.frame(
+        let mut frame_scene = self.source.frame(
             self.world.source(),
             capture_alpha,
             self.active.extent(),
             self.visual_lighting(),
         )?;
+        self.active.mount_monitor(&mut frame_scene)?;
         self.focus_players(
             self.world.source(),
             capture_alpha,
@@ -177,6 +178,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.active.interface.as_deref(),
             )
             .map_err(|error| FrameError::gpu("capture render/readback", error))?;
+        if let Some((index, camera)) = self.active.monitor {
+            self.prepared
+                .three_d()
+                .ok_or(FrameError::InvalidState("missing 3D camera"))?
+                .publish_monitor(&mut encoder, &target, index, camera)?;
+        }
         if let (Some(pane), Some(output)) = (self.active.pane, canvas) {
             pane.copy(&mut encoder, target.output_view().texture(), output)?;
         }

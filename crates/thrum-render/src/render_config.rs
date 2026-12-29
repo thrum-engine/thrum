@@ -160,6 +160,7 @@ pub(crate) struct SceneVariant {
     pub(crate) reflections: bool,
     /// Surfaces made by rule, asked for before the light step.
     pub(crate) laid: bool,
+    pub(crate) view_sheet: bool,
     /// Rain wets every surface that it reaches.
     pub(crate) rain: bool,
 }
@@ -176,6 +177,7 @@ impl SceneShaderConfig {
     pub(crate) fn for_draw(mut recipe: SceneVariant, secondary: bool) -> Self {
         // A feature supplies its own material reader.
         recipe.laid = false;
+        recipe.view_sheet = false;
         Self { recipe, secondary }
     }
 

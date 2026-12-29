@@ -486,6 +486,7 @@ mod tests {
                 translucent: false,
                 reflections: false,
                 laid: false,
+                view_sheet: false,
                 rain: false,
             };
             let off_source = main_source(base);
@@ -559,6 +560,7 @@ mod tests {
                 translucent: false,
                 reflections: false,
                 laid: false,
+                view_sheet: false,
                 rain: true,
             };
             let opaque_rain = main_source(base);

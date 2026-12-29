@@ -20822,7 +20822,7 @@ fn drive(car: &mut Car, drive: &Drive) {
 }
 ```
 
-Implements `Clone`, `Component`, `Copy`, `Data`, `Debug`, `PartialEq`, `StructuralPartialEq`, `TrivialClone`.
+Implements `Clone`, `Component`, `Data`, `Debug`, `PartialEq`, `StructuralPartialEq`.
 
 ### `Car::four_wheels`
 
@@ -20852,7 +20852,7 @@ let _ = Car::four_wheels(1.5, 2.6, 0.34).top_speed(50);
 ### `Car::to_hundred`
 
 ```rust
-pub fn to_hundred(self, time: Seconds) -> Self
+pub fn to_hundred(&self, time: Seconds) -> Self
 ```
 
 Set how long it takes to 100 km/h, if its tyres can. It is four seconds unless said.
@@ -20869,7 +20869,7 @@ pub fn grip(self, grip: impl Into<Num>) -> Self
 Set how hard its tyres hold, as a share of the weight on them. It is 1.6 unless said; an old
 van has 0.8, and a car on ice 0.2. A rule can change it as the ground does.
 ```rust
-fn on_ice(car: &mut Car) { *car = car.grip(0.2); }
+fn on_ice(car: &mut Car) { *car = car.clone().grip(0.2); }
 ```
 
 ### `Car::keeps`
@@ -21798,10 +21798,11 @@ fn sell(mut commands: thrum::Commands<Buy>) { let _ = commands.read().count(); }
 ## `thrum::Component`
 
 ```rust
-pub trait Component: Data + Copy
+pub trait Component: Data
 ```
 
-Copyable data attached to an entity.
+Data attached to an entity. Deriving a component supplies `Copy` unless
+`#[component(shared)]` opts into cloning immutable handles.
 ```rust
 #[derive(thrum::Component)]
 struct Health(u32);
@@ -21823,6 +21824,16 @@ use thrum::Component;
 let health = Health(3);
 let copy = health;
 assert_eq!(health, copy);
+```
+
+When a component keeps a model, clone its shared recipe when you need another handle.
+```rust
+use thrum::{Component, Model};
+#[derive(Component)]
+#[component(shared)]
+struct Display(Model);
+let displayed = Display(Model::ring(0.5, 0.1));
+assert_eq!(displayed, displayed.clone());
 ```
 
 ## `thrum::ConfiguredRules`
@@ -25558,6 +25569,7 @@ let _builder = builder.tick_rate(30);
 
 ```rust
 pub enum GivesWay {
+    Views,
     Size,
     Outdoors,
     Water,
@@ -25575,7 +25587,7 @@ A part of the picture that can give way when a device cannot draw it in time: se
 
 ```rust
 use thrum::GivesWay;
-assert_eq!(GivesWay::STANDARD[0], GivesWay::Size);
+assert_eq!(GivesWay::STANDARD[0], GivesWay::Views);
 ```
 
 Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `StructuralPartialEq`, `TrivialClone`.
@@ -25583,7 +25595,7 @@ Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `StructuralPartialEq`, `
 ### `GivesWay::STANDARD`
 
 ```rust
-pub const STANDARD: [Self; 9]
+pub const STANDARD: [Self; 10]
 ```
 
 The order of a look that names none. What a player notices least goes first.
@@ -30482,6 +30494,32 @@ use thrum::prelude::*;
 let _upright_boards = Material::planks(Color::hex(0x6b4a2f)).turned(Angle::degrees(90));
 ```
 
+### `Material::monitor`
+
+```rust
+pub fn monitor(name: ViewName) -> Self
+```
+
+Show the finished picture from a named camera. Adjust its brightness with [`Self::glow`].
+
+```rust
+use thrum::prelude::*;
+let _glass = Material::monitor(ViewName::new("gate")).glow(0.4);
+```
+
+### `Material::window_onto`
+
+```rust
+pub fn window_onto(name: ViewName) -> Self
+```
+
+Show the light through a scope or mirror in the viewer's exposure.
+
+```rust
+use thrum::prelude::*;
+let _mirror = Material::window_onto(ViewName::new("rear"));
+```
+
 ### `Material::matte`
 
 ```rust
@@ -30682,7 +30720,7 @@ fn stage(mut entities: Entities) {
 }
 ```
 
-Implements `Clone`, `Component`, `Copy`, `Data`, `Debug`, `PartialEq`.
+Implements `Clone`, `Component`, `Data`, `Debug`, `PartialEq`.
 
 ### `Model::ring`
 
@@ -30959,7 +30997,7 @@ let _tree = (Transform3d::ORIGIN, Model::cone(1, 3).standing());
 ### `Model::as_box`
 
 ```rust
-pub const fn as_box(self) -> Self
+pub fn as_box(&self) -> Self
 ```
 
 Make it only as solid as the box around it, where a level holds it and in its
@@ -31101,7 +31139,7 @@ What stands still belongs in the level, where a model is solid by its own surfac
 use thrum::prelude::*;
 let model = Model::new(CRATE);
 assert_eq!(model.collider(), Collider3d::cuboid(1, 1, 1).standing());
-let _crate = (Transform3d::at(0, 0, 0), model, model.collider());
+let _crate = (Transform3d::at(0, 0, 0), model.clone(), model.collider());
 ```
 
 ### `Model::material`
@@ -48878,6 +48916,160 @@ Rules keep a [`Vec3`]; `thrum check` refuses `.f32()` in rules.
 ```rust
 use thrum::prelude::*;
 assert_eq!(vec3(1.5, -2.5, 4.0).f32(), [1.5_f32, -2.5_f32, 4.0_f32]);
+```
+
+## `thrum::View3d`
+
+```rust
+pub struct View3d {
+    /* private fields */
+}
+```
+
+A camera in the world. The entity's transform places and turns it.
+Publish its column with [`Game::component`](crate::Game::component) when
+no rule reads the camera. A screen uses [`Material::monitor`](crate::Material::monitor).
+
+```rust
+use thrum::prelude::*;
+const GATE: ViewName = ViewName::new("gate");
+fn guard_room(mut entities: Entities) {
+    let camera = View3d::new(GATE).toward(vec3(0, -4, -10)).fov(70).every(seconds(0.1));
+    entities.spawn((Transform3d::at(0, 4, -20), camera));
+    let screen = Model::cuboid(0.8, 0.45, 0.03).material(Material::monitor(GATE).glow(0.4));
+    entities.spawn((Transform3d::at(2, 1.4, 0), screen));
+}
+let _game = Game::new("Guard room").component::<View3d>().scene(|scene: &mut Scene| {
+    scene.camera(Camera3d::default());
+    scene.on_enter(guard_room);
+});
+```
+
+Implements `Clone`, `Component`, `Copy`, `Data`, `Debug`, `PartialEq`.
+
+### `View3d::new`
+
+```rust
+pub fn new(name: ViewName) -> Self
+```
+
+A 512 by 288 camera pointing forward, updated at most 30 times a second.
+
+```rust
+let _camera = thrum::View3d::new(thrum::ViewName::new("stairs"));
+```
+
+### `View3d::toward`
+
+```rust
+pub fn toward(self, direction: Vec3) -> Self
+```
+
+Set the local direction. Zero leaves the current direction alone.
+
+```rust
+use thrum::prelude::*;
+let _rear = View3d::new(ViewName::new("behind")).toward(Vec3::Z);
+```
+
+### `View3d::fov`
+
+```rust
+pub fn fov(self, degrees: impl Into<Num>) -> Self
+```
+
+Set the vertical field of view, in degrees from one to 175.
+
+```rust
+use thrum::prelude::*;
+let _scope = View3d::new(ViewName::new("scope")).fov(20);
+```
+
+### `View3d::size`
+
+```rust
+pub fn size(self, width: u32, height: u32) -> Self
+```
+
+Choose a resolution in pixels, up to 512 on each axis.
+
+```rust
+use thrum::prelude::*;
+let _gate = View3d::new(ViewName::new("gate")).size(256,144);
+```
+
+### `View3d::every`
+
+```rust
+pub const fn every(self, interval: Seconds) -> Self
+```
+
+Limit updates to one per interval. Zero requests each visible picture.
+
+```rust
+use thrum::prelude::*;
+let _live = View3d::new(ViewName::new("door")).every(Seconds::ZERO);
+```
+
+### `View3d::mirrored`
+
+```rust
+pub const fn mirrored(self) -> Self
+```
+
+Reverse left and right when showing this view.
+
+```rust
+use thrum::prelude::*;
+let _back = View3d::new(ViewName::new("rear")).mirrored();
+```
+
+## `thrum::ViewName`
+
+```rust
+pub struct ViewName {
+    /* private fields */
+}
+```
+
+The link between an in-world camera and the surfaces showing its picture.
+Equal names work across saves, replays and a new build of a game.
+
+```rust
+use thrum::ViewName;
+const DECK: ViewName = ViewName::new("deck");
+assert_ne!(DECK, DECK.nth(1));
+```
+
+Implements `Clone`, `Copy`, `Data`, `Debug`, `Display`, `Eq`, `Hash`, `Ord`, `PartialEq`, `PartialOrd`.
+
+### `ViewName::new`
+
+```rust
+pub const fn new(label: &str) -> Self
+```
+
+Name the first camera in a set. Names are case sensitive.
+
+#### Panics
+The name is empty, contains a zero byte or exceeds 32 UTF-8 bytes.
+
+```rust
+let gate = thrum::ViewName::new("gate");
+assert_eq!(gate.to_string(), "gate");
+```
+
+### `ViewName::nth`
+
+```rust
+pub const fn nth(self, index: u32) -> Self
+```
+
+Give each car its own rear camera, starting at zero.
+
+```rust
+const REAR: thrum::ViewName = thrum::ViewName::new("rear");
+assert_eq!(REAR.nth(0), REAR);
 ```
 
 ## `thrum::Walkable3d`

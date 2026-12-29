@@ -222,6 +222,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.install_prepared_for_display(next.prepared);
         self.active = next.active;
         self.panes = next.panes;
+        self.monitors = next.monitors;
         self.presenter = next.presenter;
         self.presenter_generation += 1;
         self.surface_output_policy = next.surface_output_policy;

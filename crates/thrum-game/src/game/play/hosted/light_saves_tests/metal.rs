@@ -652,3 +652,76 @@ pub(super) fn working() -> Outcome {
     );
     Ok(())
 }
+
+fn guard_room(turn: std::sync::Arc<std::sync::atomic::AtomicUsize>, mirror: bool) -> Game {
+    const GATE: ViewName = ViewName::new("gate");
+    Game::new("Guard room")
+        .look(Look::plain())
+        .component::<View3d>()
+        .scene(move |scene: &mut Scene| {
+            scene.camera(Camera3d::looking_at([0.0, 0.0, 6.0], [0.0; 3]).fov(50.0));
+            scene.on_enter(move |mut entities: Entities<'_>| {
+                let view = View3d::new(GATE).size(128, 72);
+                let (camera, glass) = if mirror {
+                    (
+                        view.every(Seconds::ZERO).mirrored(),
+                        Material::window_onto(GATE),
+                    )
+                } else {
+                    (view.every(seconds(0.10)), Material::monitor(GATE))
+                };
+                entities.spawn((Transform3d::at(24, 0, 4), camera));
+                entities.spawn((Transform3d::ORIGIN, Model::cuboid(5, 3, 1).material(glass)));
+                for (x, color) in [(22, Color::RED), (26, Color::BLUE)] {
+                    let model = Model::cuboid(4, 6, 1).material(color);
+                    entities.spawn((Transform3d::at(x, 0, 0), model));
+                }
+            });
+            scene.each_frame(move |mut camera: Screen<'_, Camera3d>| {
+                let n = turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let x = if (2..=3).contains(&n) { -20.0 } else { 0.0 };
+                *camera = Camera3d::looking_at([x, 0.0, 6.0], [x, 0.0, 0.0]).fov(50.0);
+            });
+        })
+}
+
+pub(super) fn monitor() -> Outcome {
+    let opened = device()?;
+    let mut before = None;
+    for mirror in [false, true] {
+        let turn = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut stage = Stage::new(&opened, guard_room(std::sync::Arc::clone(&turn), mirror))?;
+        let first = stage.picture(1)?;
+        let last = |stage: &Stage| {
+            stage
+                .host
+                .host()
+                .camera_view(0)
+                .and_then(thrum_render::runtime::RenderView::last_submitted_frame_id)
+                .expect("camera submitted")
+        };
+        let start = last(&stage);
+        let sample = |pixels: &[[u8; 4]], x: usize| pixels[54 * 192 + x];
+        let (left, right) = (sample(&first, 76), sample(&first, 116));
+        let red = |[r, _, b, _]: [u8; 4]| i16::from(r) - i16::from(b);
+        assert!(
+            red(left).abs() > 48
+                && red(right).abs() > 48
+                && red(left).signum() != red(right).signum(),
+            "the only colour comes through the screen, mirror={mirror}, {left:?} and {right:?}"
+        );
+        if let Some(previous) = before {
+            assert_ne!(red(left) > 0, previous);
+        }
+        before = Some(red(left) > 0);
+        stage.picture(1)?;
+        let visible = last(&stage);
+        assert_eq!(visible > start, mirror);
+        stage.picture(2)?;
+        assert_eq!(last(&stage), visible);
+        stage.picture(3)?;
+        assert!(last(&stage) > visible);
+        assert_eq!(turn.load(std::sync::atomic::Ordering::Relaxed), 7);
+    }
+    Ok(())
+}

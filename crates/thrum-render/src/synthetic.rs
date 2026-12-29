@@ -75,9 +75,12 @@ mod lighting;
 use lighting::pack_frame_lighting;
 pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
 mod live_materials;
+use crate::runtime::RenderPipeline;
 mod mesh_arena;
 mod mesh_route;
 pub mod mesh_rows;
+mod monitor_publish;
+mod monitor_sheet;
 pub(crate) mod native_witness;
 pub(crate) mod pick;
 mod preparation;
@@ -611,6 +614,7 @@ impl PreparedSynthetic {
 /// Fully prepared opaque/static forward and SDR display roles. Both pipelines
 /// finish creation before this object is returned; encode never builds them.
 pub struct PreparedSynthetic {
+    monitors: Option<(monitor_sheet::Sheet, RenderPipeline)>,
     world_owner: Arc<()>,
     view_id: crate::history::RenderViewId,
     pub(crate) native: Option<Arc<dyn NativeProvider>>,
@@ -627,13 +631,13 @@ pub struct PreparedSynthetic {
     classes: TextureClasses,
     owner: Arc<()>,
     key: PipelineKey,
-    pipeline: crate::runtime::RenderPipeline,
-    pipeline_two_sided: crate::runtime::RenderPipeline,
-    dry_pipelines: Option<[crate::runtime::RenderPipeline; 2]>,
+    pipeline: RenderPipeline,
+    pipeline_two_sided: RenderPipeline,
+    dry_pipelines: Option<[RenderPipeline; 2]>,
     /// Occlusion only: the depth-only twins of `pipeline` and
     /// `pipeline_two_sided`, for the depth prepass.
-    depth_prepass: Option<[crate::runtime::RenderPipeline; 2]>,
-    ambient_receiver_pipelines: Option<[crate::runtime::RenderPipeline; 2]>,
+    depth_prepass: Option<[RenderPipeline; 2]>,
+    ambient_receiver_pipelines: Option<[RenderPipeline; 2]>,
     /// Camera and Sun caster passes pull vertices and indices from the arena;
     /// it holds the cube (row 0) and its orthographic winding (row 1) over
     /// shared vertices.
@@ -994,6 +998,7 @@ impl SceneContext<'_> {
 /// A parked camera. Exchange it only between submissions. The opaque world
 /// identity prevents pairing one scene's mesh table with another's history.
 pub struct ViewStorage {
+    eye: Option<camera_eye::EyePipelines>,
     world_owner: Arc<()>,
     view_id: crate::history::RenderViewId,
     owner: Arc<()>,
@@ -2403,7 +2408,7 @@ pub struct OffscreenTarget {
     day_depth: Option<(wgpu::Texture, wgpu::TextureView)>,
     drawn: [u32; 2],
     #[cfg(feature = "creation-counters")]
-    border_witness: Option<crate::runtime::RenderPipeline>,
+    border_witness: Option<RenderPipeline>,
     width: u32,
     height: u32,
     generation: u64,

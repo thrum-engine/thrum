@@ -93,7 +93,7 @@ pub use entity::{Attach, Detach, Entities, Entity, Reparenting, Spawn};
 pub use error::{Diagnostic, Error, Result};
 pub use frame::SceneRequest;
 pub use frame::camera::Camera2d;
-pub use frame::camera3d::{Camera3d, Ray3d};
+pub use frame::camera3d::{Camera3d, Ray3d, View3d};
 pub use frame::cloth::{ClothLook, ClothPart};
 pub use frame::draw3d::{
     BurstDraw3d, DecalDraw, Draw3d, DrawnBurst3d, DrawnDecal, DrawnLine3d, DrawnLineKind3d,
@@ -141,6 +141,7 @@ pub use game::{
     HostPanel, Invite, Link, Lobby, MatchPose, Multiplayer, Pausing, Peer, Session, SessionState,
     StandardLobby, TestMatch, TestMatchSetup, TestService,
 };
+pub use ids::ViewName;
 pub use input::aim::Aim;
 pub use input::command::{Command, Commands, Delivery, Outbox};
 pub use input::offer::{
@@ -415,8 +416,8 @@ pub mod prelude {
         Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split, Sprite,
         SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
         Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui, Unheard, Vec2, Vec3,
-        Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics, prefabs,
-        rules_module, seconds, sketch, test_id, vec2, vec3,
+        View3d, ViewName, Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics,
+        prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
     };
     #[cfg(not(thrum_flat))]
     pub use crate::{

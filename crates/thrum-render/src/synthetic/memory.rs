@@ -64,6 +64,9 @@ impl PreparedSynthetic {
         self.mesh_arena.tally(&mut meshes);
         meshes.bytes("instances", self.instance_bytes);
         meshes.bytes("materials", self.material_bytes);
+        if let Some((sheet, _)) = &self.monitors {
+            meshes.texture("in-world cameras", &sheet.texture);
+        }
         let mut accounts = vec![meshes.finish("built-in meshes", None)];
         let mut lights = MemoryTally::default();
         lights.bytes("lamps", self.local_light_bytes);

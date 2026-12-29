@@ -357,6 +357,7 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
         let mut scene = shaders::light_variants()[4];
         scene.cloud = weather.cloud;
         scene.charts = weather.charts;
+
         scene.occlusion = Some(AmbientOcclusionMethod::ScreenSpace);
         for shader in [
             Shader::Scene(scene),
@@ -487,6 +488,7 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
         let mut scene = shaders::light_variants()[4];
         scene.cloud = weather.cloud;
         scene.charts = weather.charts;
+        scene.view_sheet = view_sheet;
         let whole = shaders::SceneVariant {
             occlusion: features
                 .ambient_enabled

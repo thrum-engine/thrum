@@ -176,6 +176,7 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!(@local_light),
             $crate::shaders::wgsl!(@solid_light),
             $crate::shaders::wgsl!(@file "synthetic/forward/table.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/no_sheet.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
             $crate::shaders::wgsl!(@drawn ""),
             $crate::shaders::wgsl!(@file "synthetic/forward/mapped.wgsl"),
@@ -581,9 +582,10 @@ impl SceneVariant {
     /// The text that contributions are composed from. They bring their own materials, so it holds none
     /// of the surfaces made by rule.
     pub(crate) fn contributed(self, shader: fn(Self) -> Shader, own: String) -> String {
-        if self.laid {
+        if self.laid || self.view_sheet {
             shader(Self {
                 laid: false,
+                view_sheet: false,
                 ..self
             })
             .source()
@@ -934,6 +936,7 @@ shader_catalog! {
         wgsl!("synthetic/probe_volume/write.wgsl"),
     ]);
     LaidGrain => crate::synthetic::laid::grain_source();
+    MonitorSheet => wgsl!("synthetic/monitor_sheet.wgsl");
     LaidGrainHalving => wgsl!("synthetic/laid/halve.wgsl");
 }
 
@@ -1351,6 +1354,7 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
                     translucent: false,
                     reflections: false,
                     laid: false,
+                    view_sheet: false,
                     rain: false,
                 };
                 sources.push(("SecondaryScene", of(Shader::SecondaryScene(variant))));
@@ -1456,6 +1460,7 @@ pub(crate) fn light_variants() -> [SceneVariant; 6] {
         translucent: false,
         reflections: false,
         laid: false,
+        view_sheet: false,
         rain: false,
     };
     [

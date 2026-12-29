@@ -1461,6 +1461,7 @@ mod tests {
                             translucent: false,
                             reflections: false,
                             laid: false,
+                            view_sheet: false,
                             rain: false,
                         };
                         let off_src = main_source(off_variant);

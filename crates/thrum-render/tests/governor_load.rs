@@ -101,7 +101,8 @@ impl Machine {
             thermal: ThermalState::Nominal,
         };
         Self {
-            policy: Governor::new(RenderScale::Native, display).with_order(order, &GivesWay::ALL),
+            policy: Governor::new(RenderScale::Native, display)
+                .with_order(order, GivesWay::MAIN_PICTURE),
             refresh,
             now: Duration::ZERO,
             frame: 0,
@@ -297,8 +298,9 @@ fn a_load_on_the_graphics_chip_takes_the_size_to_two_thirds_and_then_quality() {
             reached.push(*last);
         }
     }
-    let rest = GivesWay::ALL[1..]
+    let rest = GivesWay::MAIN_PICTURE
         .iter()
+        .filter(|&&part| part != GivesWay::Size)
         .flat_map(|part| [(*part, 1), (*part, 2)]);
     let want: Vec<_> = (1..=3)
         .map(|step| (GivesWay::Size, step))

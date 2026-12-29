@@ -340,6 +340,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// The parts of the prepared scene that have something to give.
     fn offered(&self) -> Vec<GivesWay> {
         let mut parts = vec![GivesWay::Size];
+        if self.prepared.has_monitors() {
+            parts.push(GivesWay::Views);
+        }
         for (part, knob) in self.knobs_by_part() {
             if knob.governor_steps.is_some() && !parts.contains(&part) {
                 parts.push(part);

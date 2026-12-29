@@ -56,6 +56,7 @@ use super::{
 
 /// Rows a world slot owns: one for each mesh, and a second dome for a capsule's other end.
 mod extract;
+mod monitors;
 
 const POOLS: u32 = FAR_DOME + 1;
 const FAR_DOME: u32 = 5;
@@ -88,6 +89,7 @@ static STARS: LazyLock<Vec<[f32; 4]>> = LazyLock::new(|| {
 });
 
 pub(super) struct Solids {
+    pub(super) has_monitors: bool,
     capacity: u32,
     /// Three addressable pieces for the eye currently being submitted.
     /// Equal addresses on different screens have distinct view histories.
@@ -616,6 +618,7 @@ impl Solids {
         Self {
             capacity,
             override_base,
+            has_monitors: Self::needs_cameras(game.page()),
             asked: game.presentation.look,
             drawn_lamps: if game.definition.art.drawn.is_some() {
                 crate::frame::draw3d::MOST_LIGHTS
@@ -756,6 +759,7 @@ impl Solids {
         scene.star_catalogue = Some(&STARS);
         scene.lens = self.lens;
         self.look.request(&mut scene)?;
+        scene.view = scene.view.with_view_sheet(self.has_monitors);
         scene.sun_shadows = true;
         // What the camera or a layer of the Sun's shadows cannot see is not drawn, so a picture costs
         // what it shows and not what the scene holds.
@@ -801,6 +805,7 @@ impl Solids {
         let pictured = retained
             .pictures
             .follow(&assets.catalog, &game.definition.program.content.labels);
+        let feeds = std::mem::take(&mut retained.pictures.changed_cameras);
         let mut table = Table {
             rows: table,
             light,
@@ -813,11 +818,15 @@ impl Solids {
         let relit = retained.light.to_bits() != light.to_bits();
         let first = retained.light.is_nan();
         retained.light = light;
-        if relit || pictured {
+        if relit || pictured || feeds {
             for (slot, covered) in (0..).zip(&retained.materials) {
                 let material = &covered.material;
                 let glows = relit && material.glow > crate::Num::ZERO;
-                if first || glows || (pictured && material.cover.laid().is_some()) {
+                if first
+                    || glows
+                    || (pictured && material.cover.laid().is_some())
+                    || (feeds && covered.shows_camera())
+                {
                     table.write(slot, covered);
                 }
             }
@@ -1019,6 +1028,7 @@ impl Solids {
             view.near,
             far,
         )?
+        .with_view_sheet(self.has_monitors)
         .with_history_epoch(game.presentation.eye().view3d_cuts);
         let holds = shown
             && game

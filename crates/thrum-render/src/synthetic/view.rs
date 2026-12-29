@@ -360,6 +360,41 @@ impl SyntheticView {
         })
     }
 
+    /// Replace the lens and pose while keeping the world's weather, lights
+    /// and colour processing. A sparse view never accumulates a prior sample.
+    pub(crate) fn mount(&mut self, camera: crate::monitor::Monitor) -> Result<(), RenderError> {
+        let [w, h] = camera.render_extent().ok_or(RenderError::InvalidView)?;
+        let forward = Vec3::from_array(camera.forward);
+        let eye = Vec3::from_array(camera.eye);
+        let target = eye + forward * (1.0 + eye.length());
+        let (near, far) = match self.projection {
+            Projection::Perspective { near, far, .. } => (near, far),
+            Projection::OrthographicFixture => (0.01, 10000.0),
+        };
+        let lens = Self::perspective(
+            camera.eye,
+            target.to_array(),
+            camera.up,
+            camera.fov,
+            w as f32 / h as f32,
+            near,
+            far,
+        )?;
+        self.projection = lens.projection;
+        self.view_proj = lens.view_proj;
+        self.camera = lens.camera;
+        self.hand = lens.hand;
+        self.output_extent = Some([w, h]);
+        self.render_scale = super::RenderScale::Native;
+        if camera.temporal() == crate::monitor::TemporalMode::ThrottledSupersampled {
+            *self = self
+                .without_jitter()
+                .with_reconstruction(false)
+                .with_history_reset(true);
+        }
+        Ok(())
+    }
+
     /// Prepare the ordinary scene with a secondary view's Sun profile.
     /// Zero cascades uses only the scene's distant height map; one uses a
     /// single full-reach cascade. Each finer cascade serves half the radius

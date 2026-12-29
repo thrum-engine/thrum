@@ -59,6 +59,7 @@ fn every_scene_can_ask_what_is_laid_on_a_surface() {
     for variant in light_variants() {
         let variant = crate::shaders::SceneVariant {
             laid: true,
+            view_sheet: false,
             ..variant
         };
         for (name, shader, fragments) in [
@@ -113,8 +114,8 @@ fn a_row_holds_its_pattern_and_the_colour_it_has_from_far_off() {
     assert!((row.surface[1] - 0.5).abs() < 1e-6);
     // Only a scene that was prepared for it takes such a row.
     let classes = TextureClasses::defaults(&wgpu::Limits::default()).expect("one layer of each");
-    assert!(crate::synthetic::live_materials::pack(&row, &classes, true).is_ok());
-    assert!(crate::synthetic::live_materials::pack(&row, &classes, false).is_err());
+    assert!(crate::synthetic::live_materials::pack(&row, &classes, true, false).is_ok());
+    assert!(crate::synthetic::live_materials::pack(&row, &classes, false, false).is_err());
 }
 
 #[test]

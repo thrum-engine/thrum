@@ -167,6 +167,7 @@ impl RowMaterials {
                     &self.defaults[3],
                 ],
                 &self.sampler,
+                self.defaults.get(4),
             ),
             mean_rgb: None,
         }

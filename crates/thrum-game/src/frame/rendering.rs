@@ -175,10 +175,16 @@ impl WeatherDetail {
 ///
 /// ```
 /// use thrum::GivesWay;
-/// assert_eq!(GivesWay::STANDARD[0], GivesWay::Size);
+/// assert_eq!(GivesWay::STANDARD[0], GivesWay::Views);
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GivesWay {
+    /// How often an in-world camera shows a new picture.
+    ///
+    /// ```
+    /// let _scope = thrum::Look::standard().gives_way(&[thrum::GivesWay::Views]);
+    /// ```
+    Views,
     /// The size the picture is drawn at before it is rebuilt at the window's. It goes down in steps
     /// of 85, 75 and 67 parts of a hundred in each direction, and never lower.
     ///
@@ -250,7 +256,8 @@ impl GivesWay {
     /// use thrum::GivesWay;
     /// assert_eq!(GivesWay::STANDARD.last(), Some(&GivesWay::Reflections));
     /// ```
-    pub const STANDARD: [Self; 9] = [
+    pub const STANDARD: [Self; 10] = [
+        Self::Views,
         Self::Size,
         Self::Outdoors,
         Self::Water,

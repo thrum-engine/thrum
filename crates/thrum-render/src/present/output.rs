@@ -47,16 +47,6 @@ impl FrameConfig {
     }
 }
 
-/// Reconstruction policy selected by a camera. Sparse cameras supersample each update
-/// independently. A continuous camera can use its submitted temporal history.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TemporalMode {
-    /// Accumulate consecutive submissions, cutting history at a gap.
-    EveryFrame,
-    /// Reconstruct the current picture without accumulating between updates.
-    ThrottledSupersampled,
-}
-
 /// A whole-pixel destination in the shared window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ViewPane {

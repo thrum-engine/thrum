@@ -71,3 +71,9 @@ fn a_rules_trip_leaves_the_previous_page_live_until_a_whole_tick_arrives_on_meta
 {
     metal::working()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_in_world_camera_only_renders_while_its_screen_is_visible_on_metal() -> metal::Outcome {
+    metal::monitor()
+}

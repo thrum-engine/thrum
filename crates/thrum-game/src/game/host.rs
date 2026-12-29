@@ -1047,6 +1047,7 @@ fn register_picture_columns(
         (labels, Column::of::<crate::Collider2d>()),
         #[cfg(not(thrum_flat))]
         (deep, Column::of::<crate::Collider3d>()),
+        (deep, Column::of::<crate::View3d>()),
     ]
     .map(|(needed, column)| (needed && registry.holds(column.key)).then_some(column));
     let own = frame_columns

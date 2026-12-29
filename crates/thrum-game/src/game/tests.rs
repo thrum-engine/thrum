@@ -177,3 +177,38 @@ impl super::TestGame {
             .path_count()
     }
 }
+
+#[test]
+fn view_cameras_are_opt_in_published_components() -> crate::Result {
+    use crate::{Camera3d, Seconds, Transform3d, View3d, ViewName, data::Stored};
+    let room = |scene: &mut Scene| {
+        scene.camera(Camera3d::default());
+    };
+    let old = Game::new("Ordinary").scene(room).test()?;
+    assert!(
+        !old.presentation
+            .published
+            .slots
+            .page()
+            .bind::<Stored<View3d>>()
+            .is_selected()
+    );
+    let mut game = Game::new("Room").component::<View3d>().scene(room).test()?;
+    let view = View3d::new(ViewName::new("gate"))
+        .every(Seconds::ZERO)
+        .mirrored();
+    let entity = game.spawn((Transform3d::ORIGIN, view))?;
+    game.step()?;
+    let slots = &game.presentation.published.slots;
+    let handle = slots.handle(entity.stable()).unwrap();
+    assert_eq!(
+        slots
+            .page()
+            .bind::<Stored<View3d>>()
+            .current(handle)
+            .unwrap()
+            .0,
+        view
+    );
+    Ok(())
+}

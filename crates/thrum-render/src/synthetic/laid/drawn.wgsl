@@ -35,6 +35,7 @@ fn laid_shade(input: VertexOutput, receiver: ShadowReceiver, front_facing: bool,
     if scene_plant_dissolve && plant_dissolved(input.position.xy, input.plant_cover) { discard; }
     let laid = laid_surface(input, read_surface_material(input), normalize(input.normal));
     // No row of the table has pictures of its own here: the arrays hold the grains.
-    return shade_texels(input, receiver, front_facing, shadowed, laid.material, laid.normal,
+    let shaded = shade_texels(input, receiver, front_facing, shadowed, laid.material, laid.normal,
         vec4(1.0), vec4(1.0), vec4(1.0));
+    return display_in_world(input.uv, laid.material, shaded);
 }

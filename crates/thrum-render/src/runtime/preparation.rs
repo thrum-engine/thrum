@@ -297,6 +297,10 @@ impl PreparedRenderer {
         }
     }
 
+    pub(super) fn has_monitors(&self) -> bool {
+        self.three_d().is_some_and(PreparedSynthetic::has_monitors)
+    }
+
     pub(super) fn three_d(&self) -> Option<&PreparedSynthetic> {
         match self {
             Self::ThreeD(scene) => Some(scene),

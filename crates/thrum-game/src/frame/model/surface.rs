@@ -62,6 +62,10 @@ pub(crate) enum Under {
     /// An asset's own materials, with the colour multiplied over theirs.
     Own,
     Laid(Laid),
+    View {
+        name: crate::ViewName,
+        window: bool,
+    },
 }
 
 /// What covers a model, and the game's own shader over that, if it wears one.
@@ -106,6 +110,7 @@ impl Cover {
 
 /// How much is added to the first byte of what is under a shader.
 const SHADED: u8 = 3;
+const _: () = assert!(crate::ViewName::MAX_ENCODED_BYTES < Laid::MAX_ENCODED_BYTES);
 
 /// The first byte is the one that said, before there were surfaces, whether a material was an asset's
 /// own. One with a shader starts with another byte, so that every other material is kept as it was.
@@ -129,15 +134,21 @@ impl Data for Cover {
     }
 
     fn write(&self, writer: &mut DataWriter<'_, '_>) {
-        let under = match self.under {
-            Under::Plain => 0_u8,
-            Under::Own => 1,
-            Under::Laid(_) => 2,
-        };
-        let shaded = if self.shade.is_some() { SHADED } else { 0 };
-        (under + shaded).write(writer);
-        if let Under::Laid(laid) = &self.under {
-            laid.write(writer);
+        // Bytes 0 through 5 are the historical combinations. A camera
+        // surface has a separate tag, followed by its channel name.
+        let shaded = u8::from(self.shade.is_some());
+        match &self.under {
+            Under::Plain => (shaded * SHADED).write(writer),
+            Under::Own => (1 + shaded * SHADED).write(writer),
+            Under::Laid(laid) => {
+                (2 + shaded * SHADED).write(writer);
+                laid.write(writer);
+            }
+            Under::View { name, window } => {
+                (2 * SHADED + shaded).write(writer);
+                name.write(writer);
+                window.write(writer);
+            }
         }
         if let Some(shade) = &self.shade {
             shade.write(writer);
@@ -146,6 +157,18 @@ impl Data for Cover {
 
     fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
         let first = u8::read(reader)?;
+        if first == 2 * SHADED || first == 2 * SHADED + 1 {
+            let under = Under::View {
+                name: crate::ViewName::read(reader)?,
+                window: bool::read(reader)?,
+            };
+            let shade = if first == 2 * SHADED + 1 {
+                Some(Shade::read(reader)?)
+            } else {
+                None
+            };
+            return Ok(Self { under, shade });
+        }
         let under = match first % SHADED {
             0 => Under::Plain,
             1 => Under::Own,
@@ -405,7 +428,7 @@ impl Material {
                 Self { cover, ..self }
             }
             Under::Plain => self.lay(Pattern::Coat, self.color, Num::ONE),
-            Under::Own | Under::Laid(_) => self,
+            Under::Own | Under::Laid(_) | Under::View { .. } => self,
         };
         laid.change(|laid| laid.age = share)
     }
@@ -434,5 +457,36 @@ impl From<SoilAsset> for Material {
                 .lay(Pattern::Soil, soil.colour(), Num::ratio(5, 2))
                 .showing(name.id),
         }
+    }
+}
+
+impl Material {
+    /// Show the finished picture from a named camera. Adjust its brightness with [`Self::glow`].
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _glass = Material::monitor(ViewName::new("gate")).glow(0.4);
+    /// ```
+    #[must_use]
+    pub fn monitor(name: crate::ViewName) -> Self {
+        let mut material = Self::glowing(Color::WHITE).glow(1);
+        material.cover.under = Under::View {
+            name,
+            window: false,
+        };
+        material
+    }
+
+    /// Show the light through a scope or mirror in the viewer's exposure.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _mirror = Material::window_onto(ViewName::new("rear"));
+    /// ```
+    #[must_use]
+    pub fn window_onto(name: crate::ViewName) -> Self {
+        let mut material = Self::monitor(name);
+        material.cover.under = Under::View { name, window: true };
+        material
     }
 }

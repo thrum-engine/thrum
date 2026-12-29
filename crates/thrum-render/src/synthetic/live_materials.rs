@@ -19,6 +19,7 @@ pub(super) struct LiveMaterials {
     translucent: bool,
     /// The shaders were composed with surfaces made by rule.
     laid: bool,
+    view_sheet: bool,
 }
 
 impl LiveMaterials {
@@ -28,10 +29,11 @@ impl LiveMaterials {
         materials: &[MaterialRecord],
         classes: TextureClasses,
         laid: bool,
+        view_sheet: bool,
     ) -> Result<Box<Self>, RenderError> {
         let mut bytes = Vec::with_capacity(size_of_val(materials));
         for material in materials {
-            bytes.extend_from_slice(&pack(material, &classes, laid)?);
+            bytes.extend_from_slice(&pack(material, &classes, laid, view_sheet)?);
         }
         Ok(Box::new(Self {
             buffer: storage_buffer(
@@ -46,6 +48,7 @@ impl LiveMaterials {
             translucent: materials.iter().any(transmits),
             classes,
             laid,
+            view_sheet,
         }))
     }
 
@@ -100,7 +103,7 @@ impl LiveMaterials {
             if material == held {
                 continue;
             }
-            if pack(material, &self.classes, self.laid).is_err()
+            if pack(material, &self.classes, self.laid, self.view_sheet).is_err()
                 || (transmits(material) && !self.translucent)
             {
                 *material = *held;
@@ -128,7 +131,25 @@ pub(super) fn pack(
     material: &MaterialRecord,
     classes: &TextureClasses,
     laid: bool,
+    view_sheet: bool,
 ) -> Result<[u8; MATERIAL_BYTES], RenderError> {
+    if material.flags[0] & MaterialRecord::VIEW != 0 {
+        let [flags, slot, window, size] = material.flags;
+        let sides = [size & 65535, size >> 16];
+        if !view_sheet
+            || flags != MaterialRecord::VIEW
+            || slot as usize >= crate::monitor::MONITOR_SLOTS
+            || window > 1
+            || !sides
+                .into_iter()
+                .all(|side| (1..=crate::monitor::MONITOR_SIDE).contains(&side))
+            || material.texture_layers != [0; 4]
+            || transmits(material)
+        {
+            return Err(RenderError::UnsupportedSyntheticMaterial);
+        }
+        return Ok(material.pack(classes)?);
+    }
     if laid && super::laid::sound(material) {
         let plain = MaterialRecord {
             texture_layers: [0; 4],
@@ -180,5 +201,41 @@ impl PreparedSynthetic {
         materials: &mut [MaterialRecord],
     ) -> Result<usize, RenderError> {
         self.live_materials.update(queue, materials)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_registered_sheet_takes_a_bounded_camera_row() {
+        let classes = TextureClasses::defaults(&wgpu::Limits::default()).expect("one layer");
+        let valid = [MaterialRecord::VIEW, 7, 1, 512 | (288 << 16)];
+        let legal = |flags, sheet| {
+            pack(
+                &MaterialRecord {
+                    flags,
+                    ..MaterialRecord::default()
+                },
+                &classes,
+                true,
+                sheet,
+            )
+            .is_ok()
+        };
+        assert!(legal(valid, true));
+        assert!(!legal(valid, false));
+        for (field, wrong) in [
+            (0, MaterialRecord::VIEW | MaterialRecord::LAID),
+            (1, 8),
+            (2, 2),
+            (3, 512),
+            (3, 512 << 16),
+            (3, (513 << 16) | 512),
+        ] {
+            let mut bad = valid;
+            bad[field] = wrong;
+            assert!(!legal(bad, true));
+        }
     }
 }

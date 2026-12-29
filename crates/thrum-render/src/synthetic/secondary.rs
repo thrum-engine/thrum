@@ -433,6 +433,7 @@ impl SecondaryPrepared {
             translucent: prepared.translucent,
             reflections: false,
             laid: prepared.laid.is_some(),
+            view_sheet: prepared.monitors.is_some(),
             rain: prepared
                 .shadow
                 .as_ref()
@@ -1120,6 +1121,7 @@ pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &s
     let source = super::scene_source::surface_light(source, variant.translucent, variant.shadows);
     let mut source = source;
     source.push_str(reader);
+    source.push_str(super::scene_source::sheet(variant.view_sheet));
     variant.laid(source, true)
 }
 

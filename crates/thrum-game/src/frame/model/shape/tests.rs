@@ -291,3 +291,24 @@ fn a_shape_cut_for_a_shader_is_the_same_shape_with_points_to_move() {
         }
     }
 }
+
+#[test]
+fn named_view_surfaces_round_trip_without_changing_ordinary_materials() {
+    use crate::ViewName;
+    let gate = ViewName::new("gate");
+    let plain = Model::cuboid(1, 1, 1);
+    let monitor = plain.clone().material(Material::monitor(gate));
+    let window = plain.clone().material(Material::window_onto(gate));
+    let next = plain.clone().material(Material::monitor(gate.nth(1)));
+    assert_ne!(bytes(&monitor), bytes(&window));
+    assert_ne!(bytes(&monitor), bytes(&next));
+    assert_eq!(
+        bytes(&monitor).len() - bytes(&plain).len(),
+        ViewName::MAX_ENCODED_BYTES + 1
+    );
+    for model in [monitor, window, next] {
+        let encoded = bytes(&model);
+        let mut reader = StateReader::new(&encoded, 4096).unwrap();
+        assert_eq!(Stored::<Model>::decode(&mut reader).unwrap().0, model);
+    }
+}

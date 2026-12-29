@@ -133,6 +133,10 @@ impl PreparedSynthetic {
                 .as_ref()
                 .map(|plan| plan.for_camera(device, queue)),
             history,
+            eye: self
+                .eye
+                .as_ref()
+                .map(|eye| eye.for_camera(device, &exposure_resolve)),
             exposure: exposure_resolve,
             history_source: None,
             light,
@@ -177,6 +181,7 @@ impl PreparedSynthetic {
         swap(&mut self.visibility, &mut next.visibility);
         swap(&mut self.history, &mut next.history);
         swap(&mut self.exposure, &mut next.exposure);
+        swap(&mut self.eye, &mut next.eye);
         swap(&mut self.history_source, &mut next.history_source);
         swap(&mut self.light, &mut next.light);
         swap(&mut self.still_light_groups, &mut next.still_light_groups);

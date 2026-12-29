@@ -83,6 +83,7 @@ pub(super) mod shades;
 mod shapes;
 #[cfg(not(thrum_flat))]
 mod solids;
+mod submission;
 #[cfg(not(thrum_flat))]
 mod surfaces;
 #[cfg(feature = "dev")]
@@ -2209,62 +2210,6 @@ struct Picture {
     shader_values: Vec<thrum_render::hook::HookValue<'static>>,
 }
 
-impl Source {
-    /// Sprites drawn with no entity that the scene's limit refused, over the run.
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-    pub(super) const fn dropped_drawn(&self) -> u64 {
-        self.dropped_drawn
-    }
-
-    #[cfg(all(thrum_ui, target_os = "ios"))]
-    pub(super) fn set_interface_output(&self, output: thrum_app::OutputMetrics) {
-        if let Some(interface) = &self.interface {
-            interface.borrow_mut().output(output);
-        }
-    }
-
-    /// Start a host frame: forget the last frame's picture and remember the
-    /// latest submission, so [`Self::commit_submission`] sees only this frame's.
-    pub(super) fn begin_frame(&mut self, prior: Option<u64>) {
-        self.prior_submission.set(prior);
-        self.drawn.set(false);
-        self.recycle_picture();
-    }
-
-    /// Commit the picture this frame drew once the host has submitted it:
-    /// the screen's interface swaps in (pauses and input contexts take effect),
-    /// burst lifetimes start, and the camera rig keeps its damping. Every host
-    /// (Mac, web and iOS) calls this after its frame; returns whether a new
-    /// picture was committed.
-    pub(super) fn commit_submission(&self, game: &mut RunningGame, latest: Option<u64>) -> bool {
-        let submitted = latest != self.prior_submission.get() && self.drawn.get();
-        if submitted {
-            self.prior_submission.set(latest);
-            if game.frozen_trace() {
-                return true;
-            }
-            game.screen().__picture_submitted();
-            #[cfg(feature = "dev")]
-            if let Some(link) = &mut game.session.dev_link {
-                {
-                    link.settling = link.settling.saturating_sub(1);
-                }
-                if let Some(hands) = &mut link.hands {
-                    hands.picture_shown();
-                }
-            }
-            #[cfg(thrum_ui)]
-            if let Some(interface) = &self.interface {
-                let mut display = interface.borrow_mut();
-                let mut shown = game.presentation.viewers[0].interface.borrow_mut();
-                display.submitted(&mut shown, game.presentation.viewers[0].observed);
-                display.tell(&shown, game.presentation.viewers[0].observed);
-            }
-        }
-        submitted
-    }
-}
-
 impl SceneSource<Arc<PublicationPage>> for Source {
     fn local_views(&self) -> u8 {
         let game = self.game.borrow_mut();
@@ -2272,8 +2217,35 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     }
 
     fn begin_views(&mut self, window: [u32; 2]) {
-        self.display_window = (self.local_views() > 1).then_some(window);
+        #[cfg(not(thrum_flat))]
+        let cameras = self
+            .solids
+            .as_ref()
+            .is_some_and(|solids| solids.has_monitors);
+        #[cfg(thrum_flat)]
+        let cameras = false;
+        self.display_window = (self.local_views() > 1 || cameras).then_some(window);
         self.display_dt.set(None);
+    }
+
+    #[cfg(not(thrum_flat))]
+    fn monitors(
+        &self,
+        source: SourceTick,
+        alpha: f32,
+        window: [u32; 2],
+    ) -> Result<thrum_render::monitor::Monitors, FrameError> {
+        self.draw(source, alpha, window)
+            .map_err(FrameError::Scene)?;
+        self.solids()?
+            .monitors(self.game.borrow_mut().published_view(), alpha, window)
+    }
+
+    #[cfg(not(thrum_flat))]
+    fn monitor_submitted(&self, slot: usize) {
+        if let Some(solids) = &self.solids {
+            solids.monitor_submitted(slot);
+        }
     }
 
     fn select_view(&mut self, seat: u8) {

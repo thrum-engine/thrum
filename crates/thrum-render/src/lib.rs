@@ -53,6 +53,7 @@ mod live_pipeline;
 pub mod live_shaders;
 pub mod look;
 pub mod memory;
+pub mod monitor;
 mod pass_key;
 pub mod pick;
 pub mod present;

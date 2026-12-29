@@ -133,6 +133,8 @@ impl Limit {
 /// A part of the picture that can give way.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GivesWay {
+    /// How often visible in-world cameras take a turn.
+    Views,
     /// The size the picture is drawn at, before it is rebuilt at the size it is shown.
     Size,
     /// How often the sky's light and the air are worked out again.
@@ -158,7 +160,8 @@ pub enum GivesWay {
 
 impl GivesWay {
     /// Every part, as [`Order::STANDARD`] has them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
+        Self::Views,
         Self::Size,
         Self::Water,
         Self::Air,
@@ -170,10 +173,15 @@ impl GivesWay {
         Self::Reflections,
     ];
 
+    /// The parts offered by a scene without in-world cameras. Only a mounted screen
+    /// can trade away the cadence of its auxiliary picture.
+    pub const MAIN_PICTURE: &'static [Self] = Self::ALL.split_at(1).1;
+
     /// The part in a few words, for a person who reads a report.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Views => "views",
             Self::Size => "size",
             Self::Air => "air",
             Self::LampShadows => "lamp shadows",
@@ -399,13 +407,14 @@ pub struct Governor {
 }
 
 impl Governor {
-    /// Start at one of the recipe's prepared render scales, with every part free to give way in
-    /// the standard order.
+    /// Start at one of the recipe's prepared render scales, with every part of the main
+    /// picture free to give way. A scene that also offers in-world cameras declares them
+    /// with [`Self::with_order`].
     #[must_use]
     pub fn new(initial: RenderScale, display: DisplayRecord) -> Self {
         let mut governor = Self {
             order: Order::STANDARD,
-            offered: GivesWay::ALL.to_vec(),
+            offered: GivesWay::MAIN_PICTURE.to_vec(),
             first: initial,
             least: least_scale(100),
             ladder: Vec::new(),

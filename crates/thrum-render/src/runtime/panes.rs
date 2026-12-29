@@ -143,6 +143,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .submitted_capture
                 .as_ref()
                 .is_some_and(|tap| tap.accepting)
+            || self.monitors.as_ref().is_some_and(|bank| bank.visible)
             || view.pick.asked.is_some()
             || view.pick.flying.is_some()
             || view.last_submitted_frame_id.is_none()
@@ -182,6 +183,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             scene.retire_clusters();
         }
         self.panes = None;
+        self.monitors = None;
         self.active.pane = None;
     }
 
@@ -226,7 +228,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         Ok(())
     }
 
-    fn set_other(&mut self, other: &mut ParkedView, seat: u8) -> Result<(), FrameError> {
+    pub(super) fn set_other(&mut self, other: &mut ParkedView, seat: u8) -> Result<(), FrameError> {
         if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), other.scene.as_mut()) {
             scene.exchange_view(state).map_err(FrameError::Render)?;
         }
@@ -235,11 +237,74 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         // Interface rows are written on the same queue as each eye. Its one
         // upload arena can serve every pane, with a different CPU layout.
-        swap(&mut self.active.interface, &mut other.view.interface);
+        if self.active.monitor.is_none() && other.view.monitor.is_none() {
+            swap(&mut self.active.interface, &mut other.view.interface);
+        }
         swap(&mut self.active, &mut other.view);
-        self.active.render_scale = other.view.render_scale;
+        if self.active.monitor.is_some() {
+            self.active.render_scale = super::RenderScale::Native;
+        } else if other.view.monitor.is_none() {
+            self.active.render_scale = other.view.render_scale;
+        }
         self.source.select_view(seat);
         Ok(())
+    }
+
+    pub(super) fn park_view(
+        &mut self,
+        id: RenderViewId,
+        window: [u32; 2],
+        viewport: Option<ViewPane>,
+        ring: &mut [crate::graph::ViewGraphSlot; super::IN_FLIGHT],
+    ) -> Result<ParkedView, FrameError> {
+        let extent = viewport.map_or(window, |pane| pane.extent);
+        let mut camera = if let Some(scene) = self.prepared.three_d_mut() {
+            let mut view = Box::new(
+                scene
+                    .prepare_view(id, &self.scene)
+                    .map_err(FrameError::Render)?,
+            );
+            scene.exchange_view(&mut view).map_err(FrameError::Render)?;
+            Some(view)
+        } else {
+            None
+        };
+        // Acquire camera-specific view and environment groups while
+        // the new eye is mounted. Restore the first eye even on error.
+        let features = match (self.prepared.three_d(), self.contribution.as_ref()) {
+            (Some(scene), Some(feature)) => {
+                feature.camera_storage(&scene.scene_surface(&self.queue))
+            }
+            _ => Ok(crate::contribution::FeatureView::default()),
+        };
+        let inputs = preparation::TargetPreparation::new(&self.prepared)
+            .shown_on(self.destination().pane(extent));
+        if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), camera.as_mut()) {
+            scene.exchange_view(state).map_err(FrameError::Render)?;
+        }
+        let targets =
+            inputs.prepare_view(&self.queue, extent, CaptureSource::Sdr, None, None, ring)?;
+        Ok(ParkedView {
+            view: RenderView {
+                id,
+                temporal: TemporalMode::EveryFrame,
+                pane: viewport,
+                monitor: None,
+                render_extent: window,
+                last_submitted_frame_id: None,
+                still: StillPicture::default(),
+                history_reset_pending: ViewDiscontinuity::CameraCut,
+                submitted_view_history_epoch: 0,
+                last_view_source: None,
+                render_scale: self.active.render_scale,
+                interface: None,
+                slots: targets,
+                retired_slots: Vec::new(),
+                pick: super::pick::Desk::default(),
+            },
+            scene: camera,
+            features: features?,
+        })
     }
 
     pub(super) fn prepare_grid(&mut self) -> Result<(), FrameError> {
@@ -277,58 +342,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 let id =
                     RenderViewId::player(seat).ok_or(FrameError::InvalidState("unknown player"))?;
                 let viewport = pane(seat)?;
-                let mut camera = if let Some(scene) = self.prepared.three_d_mut() {
-                    let mut view = Box::new(
-                        scene
-                            .prepare_view(id, &self.scene)
-                            .map_err(FrameError::Render)?,
-                    );
-                    scene.exchange_view(&mut view).map_err(FrameError::Render)?;
-                    Some(view)
-                } else {
-                    None
-                };
-                // Acquire camera-specific view and environment groups while
-                // the new eye is mounted. Restore the first eye even on error.
-                let features = match (self.prepared.three_d(), self.contribution.as_ref()) {
-                    (Some(scene), Some(feature)) => {
-                        feature.camera_storage(&scene.scene_surface(&self.queue))
-                    }
-                    _ => Ok(crate::contribution::FeatureView::default()),
-                };
-                let inputs = preparation::TargetPreparation::new(&self.prepared)
-                    .shown_on(self.destination().pane(viewport.extent));
-                if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), camera.as_mut()) {
-                    scene.exchange_view(state).map_err(FrameError::Render)?;
-                }
-                let targets = inputs.prepare_view(
-                    &self.queue,
-                    viewport.extent,
-                    CaptureSource::Sdr,
-                    None,
-                    None,
-                    &mut ring,
-                )?;
-                others.push(ParkedView {
-                    view: RenderView {
-                        id,
-                        temporal: TemporalMode::EveryFrame,
-                        pane: Some(viewport),
-                        render_extent: window,
-                        last_submitted_frame_id: None,
-                        still: StillPicture::default(),
-                        history_reset_pending: ViewDiscontinuity::CameraCut,
-                        submitted_view_history_epoch: 0,
-                        last_view_source: None,
-                        render_scale: self.active.render_scale,
-                        interface: None,
-                        slots: targets,
-                        retired_slots: Vec::new(),
-                        pick: super::pick::Desk::default(),
-                    },
-                    scene: camera,
-                    features: features?,
-                });
+                others.push(self.park_view(id, window, Some(viewport), &mut ring)?);
             }
             let format = slots[0].target.pane_texture().format();
             let output = std::array::from_fn(|_| {
@@ -387,6 +401,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     ) -> Result<(Option<PixelReadback>, wgpu::SubmissionIndex), FrameError> {
         self.require_ready()?;
         self.prepare_grid()?;
+        self.with_monitor(1.0, 0, |world| {
+            world.record_one_endpoint(false, None)?;
+            Ok(true)
+        })?;
         let Some(mut grid) = self.panes.take() else {
             return self.record_one_endpoint(readback, None);
         };
@@ -442,6 +460,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     ) -> Result<Option<PreparedSample>, FrameError> {
         self.prepare_grid()?;
         let mut frame = frame;
+        let economy = self
+            .governor_state()
+            .map_or(0, |quality| quality.level(crate::governor::GivesWay::Views));
+        if self.with_monitor(frame.presentation_alpha, economy, |world| {
+            world.render_pane(slot, report, frame, None)?;
+            Ok(world.active.last_submitted_frame_id == Some(world.next_submission_order))
+        })? {
+            frame.reused_source = true;
+        }
         if let Some(mut grid) = self.panes.take() {
             let result = self.render_other_views(slot, report, frame, &mut grid);
             self.panes = Some(grid);
@@ -463,7 +490,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut frame = frame;
         for (seat, other) in (1_u8..).zip(&mut grid.others) {
             self.set_other(other, seat)?;
-            let result = self.render_pane(slot, report, frame, &grid.output[slot]);
+            let result = self.render_pane(slot, report, frame, Some(&grid.output[slot]));
             self.set_other(other, 0)?;
             result?;
             frame.reused_source = true;
@@ -476,7 +503,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         slot: usize,
         report: &mut DriveReport,
         frame: SubmitFrame,
-        canvas: &wgpu::Texture,
+        canvas: Option<&wgpu::Texture>,
     ) -> Result<(), FrameError> {
         let Some(mut sample) = self.prepare_eye(slot, report, frame)? else {
             return Err(FrameError::InvalidState("stale player view"));
@@ -484,15 +511,24 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         sample.sample.timing_requested = false;
         let epoch = sample.view_history_epoch;
         let mut rendered = self.encode_scene_only(slot, sample)?;
-        let pane = self
-            .active
-            .pane
-            .ok_or(FrameError::InvalidState("missing viewport"))?;
-        pane.copy(
-            &mut rendered.encoder,
-            self.active.slots[slot].target.pane_texture(),
-            canvas,
-        )?;
+        let target = &self.active.slots[slot].target;
+        if let Some((index, camera)) = self.active.monitor {
+            let scene = self
+                .prepared
+                .three_d()
+                .ok_or(FrameError::InvalidState("missing 3D camera"))?;
+            let target = target
+                .three_d()
+                .ok_or(FrameError::InvalidState("missing 3D camera target"))?;
+            scene.publish_monitor(&mut rendered.encoder, target, index, camera)?;
+        } else {
+            let pane = self
+                .active
+                .pane
+                .ok_or(FrameError::InvalidState("missing viewport"))?;
+            let canvas = canvas.ok_or(FrameError::InvalidState("missing window"))?;
+            pane.copy(&mut rendered.encoder, target.pane_texture(), canvas)?;
+        }
         if !Self::submit_segments(
             &self.gate,
             &self.queue,

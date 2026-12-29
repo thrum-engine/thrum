@@ -35,6 +35,23 @@ fn observe(policy: &mut Governor, order: u64, duration: u64) {
 }
 
 #[test]
+fn only_a_scene_that_offers_views_can_slow_its_cameras_before_reducing_size() {
+    use thrum_render::governor::{GivesWay, Order};
+    assert_eq!(
+        GivesWay::ALL.split_first(),
+        Some((&GivesWay::Views, GivesWay::MAIN_PICTURE))
+    );
+    let mut policy =
+        Governor::new(RenderScale::Native, display(16)).with_order(Order::STANDARD, &GivesWay::ALL);
+    for order in 1..=3 {
+        observe(&mut policy, order, 15);
+    }
+    assert!(policy.commit(ms(48)));
+    assert_eq!(policy.state().level(GivesWay::Views), 1);
+    assert_eq!(policy.state().scale, RenderScale::Native);
+}
+
+#[test]
 fn panic_requires_three_consecutive_over_budget_frames() {
     let mut policy = Governor::new(RenderScale::Native, display(16));
     for (order, duration) in [(1, 15), (2, 15), (3, 13), (4, 15), (5, 15)] {

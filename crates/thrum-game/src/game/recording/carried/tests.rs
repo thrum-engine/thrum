@@ -383,7 +383,7 @@ fn the_game_receipts_a_deferred_setting_only_on_its_admitting_tick() -> Result {
     game.__dev_connect(local.local_addr().unwrap())?;
     let (mut client, _) = local.accept().unwrap();
     client
-        .set_read_timeout(Some(Duration::from_secs(3)))
+        .set_read_timeout(Some(Duration::from_millis(10)))
         .unwrap();
     writeln!(
         client,
@@ -397,17 +397,38 @@ fn the_game_receipts_a_deferred_setting_only_on_its_admitting_tick() -> Result {
         json!({"request":"set_setting","id":44,"key":"feel.drift","value":6.0,"base_rev":0})
     )
     .unwrap();
-    assert!(game.__dev_pump());
-    let mut answers = BufReader::new(client)
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(&line.unwrap()).unwrap())
-        .filter(|row| row.get("id").is_some());
-    let stale = answers.next().expect("second edit");
+    // The host pumps between frames. The two requests and a single reply can each
+    // span several TCP reads, even on loopback.
+    let mut client = BufReader::new(client);
+    let mut answer = |game: &mut TestGame| {
+        let mut line = Vec::new();
+        thrum_test_support::wait::until("live setting receipt", Duration::from_secs(3), || {
+            assert!(game.__dev_pump());
+            match client.read_until(b'\n', &mut line) {
+                Ok(0) => panic!("game closed the live link"),
+                Ok(_) => {
+                    let row = serde_json::from_slice::<serde_json::Value>(&line).unwrap();
+                    line.clear();
+                    row.get("id").is_some().then_some(row)
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    None
+                }
+                Err(error) => panic!("live link read failed: {error}"),
+            }
+        })
+    };
+    let stale = answer(&mut game);
     assert_eq!(stale["id"], 44, "the first must wait for admission");
     assert!(stale["error"].is_string());
     assert_eq!(game.committed_tick(), tick);
     game.dev_step(1)?;
-    let admitted = answers.next().expect("first edit");
+    let admitted = answer(&mut game);
     assert_eq!(admitted["id"], 43);
     assert_eq!(admitted["result"]["accepted"], 7.0);
     assert_eq!(admitted["result"]["applied_tick"], tick + 1);

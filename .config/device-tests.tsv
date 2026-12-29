@@ -136,6 +136,7 @@ thrum-game	game::play::hosted::light_saves_tests::a_save_changes_the_sky_of_a_ru
 thrum-game	game::play::hosted::light_saves_tests::a_save_changes_what_the_ground_of_a_running_game_is_made_of_on_metal	workspace
 thrum-game	game::play::hosted::light_saves_tests::a_save_moves_and_clears_the_sea_of_cloud_below_a_running_game_on_metal	workspace
 thrum-game	game::play::hosted::light_saves_tests::a_shader_save_cannot_claim_an_unused_slot_before_a_code_save_on_metal	workspace
+thrum-game	game::play::hosted::light_saves_tests::an_in_world_camera_only_renders_while_its_screen_is_visible_on_metal	workspace
 thrum-game	game::play::hosted::light_saves_tests::two_players_see_their_own_half_of_a_2d_and_a_3d_window	workspace
 thrum-game	game::play::hosted::lights_tests::lights_on_metal	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::made::tests::a_scene_opens_with_every_made_shape	feature:thrum-game:multiplayer,dev, workspace

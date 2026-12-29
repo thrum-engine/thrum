@@ -250,6 +250,8 @@ impl MaterialRecord {
     /// In the first of the flags: [`laid`](crate::synthetic::laid) says what lies on the surface, and
     /// the other flags, the texture layers and the transmission hold its numbers.
     pub const LAID: u32 = 8;
+    /// Read one in-world camera. The other words are slot, optical mode and packed size.
+    pub const VIEW: u32 = 128;
     /// The bits in the first flag word reserved for a surface's weather class.
     pub const WEATHER: u32 = 0x70;
 

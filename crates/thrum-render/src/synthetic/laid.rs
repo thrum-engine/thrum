@@ -429,7 +429,14 @@ impl Grains {
             made(1).unwrap_or(&self.plain[2]),
             brought(1).unwrap_or(&self.plain[3]),
         ];
-        super::material_group(device, layout, table, views, &self.sampler)
+        super::material_group(
+            device,
+            layout,
+            table,
+            views,
+            &self.sampler,
+            self.plain.get(4),
+        )
     }
 }
 

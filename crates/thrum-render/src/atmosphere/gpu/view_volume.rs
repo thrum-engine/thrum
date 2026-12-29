@@ -1129,6 +1129,7 @@ mod tests {
                         translucent: false,
                         reflections: false,
                         laid: false,
+                        view_sheet: false,
                         rain: false,
                     };
                     let source = Shader::Scene(variant).source();

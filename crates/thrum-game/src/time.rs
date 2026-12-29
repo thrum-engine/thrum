@@ -72,6 +72,15 @@ impl Seconds {
         Num::ratio(self.0, NANOS_PER_SECOND)
     }
 
+    #[cfg(all(
+        thrum_play,
+        not(thrum_flat),
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) const fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_nanos(self.0)
+    }
+
     pub(crate) fn ticks(self, rate: u32) -> u64 {
         let rate = u128::from(rate);
         let ticks = (u128::from(self.0) * rate)

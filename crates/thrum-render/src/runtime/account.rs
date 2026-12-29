@@ -186,11 +186,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     pub(super) fn target_tally(&self, transient: bool) -> crate::memory::MemoryTally {
         let mut tally = crate::memory::MemoryTally::default();
-        for view in std::iter::once(&self.active).chain(
-            self.panes
-                .iter()
-                .flat_map(|grid| grid.others.iter().map(|eye| &eye.view)),
-        ) {
+        for view in std::iter::once(&self.active)
+            .chain(
+                self.panes
+                    .iter()
+                    .flat_map(|grid| grid.others.iter().map(|eye| &eye.view)),
+            )
+            .chain(
+                self.monitors
+                    .iter()
+                    .flat_map(|bank| bank.parked.iter().flatten().map(|eye| &eye.view)),
+            )
+        {
             for slot in &view.slots {
                 match &slot.target {
                     FrameTarget::TwoD(target) => target.tally(&mut tally),

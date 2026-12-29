@@ -43,6 +43,7 @@ fn the_light_step_lights_what_was_kept_in_every_scene() {
             translucent: false,
             reflections,
             laid,
+            view_sheet: false,
             rain: laid,
         });
         let module = module(&lit_source(&forward, shadows == SunShadows::Enabled));

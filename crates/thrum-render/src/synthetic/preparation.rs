@@ -411,6 +411,7 @@ impl PreparedSynthetic {
             &scene.materials,
             classes.clone(),
             scene.laid.is_some(),
+            scene.view.has_view_sheet(),
         )?;
         let caster_boxes = meshes
             .map(|selection| {
@@ -608,9 +609,18 @@ impl PreparedSynthetic {
             None,
             None,
         );
+        let monitors = scene.view.has_view_sheet().then(|| {
+            let module = scene_source::camera_sheet(device);
+            let finish = device.render(&super::monitor_sheet::pipeline(&module));
+            (super::monitor_sheet::Sheet::new(device), finish)
+        });
+        let mut entries = binding::scene_material_entries().to_vec();
+        if monitors.is_some() {
+            entries.push(super::monitor_sheet::Sheet::entry());
+        }
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ABI2 material table and classes"),
-            entries: &binding::scene_material_entries(),
+            entries: &entries,
         });
         if mesh_arena.buffers().is_none() {
             mesh_arena.upload(device, queue);
@@ -697,7 +707,7 @@ impl PreparedSynthetic {
             .as_ref()
             .filter(|_| shadow_enabled && atmosphere.is_some() && !view_volume)
             .map(|shadow| AirShadowPrepared::new(device, shadow, &directional, copy_heights));
-        let views: Vec<wgpu::TextureView> = classes
+        let mut views: Vec<wgpu::TextureView> = classes
             .arrays()
             .iter()
             .map(|array| {
@@ -740,6 +750,9 @@ impl PreparedSynthetic {
                 })
             })
             .collect();
+        if let Some((sheet, _)) = &monitors {
+            views.push(sheet.view());
+        }
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let mut laid = scene
             .laid
@@ -756,6 +769,7 @@ impl PreparedSynthetic {
                     live_materials.buffer(),
                     [&views[0], &views[1], &views[2], &views[3]],
                     &sampler,
+                    views.get(4),
                 )
             },
             |grains| grains.group(device, &material_layout, live_materials.buffer()),
@@ -831,6 +845,7 @@ impl PreparedSynthetic {
                     translucent,
                     reflections_enabled,
                     scene.laid.is_some(),
+                    scene.view.has_view_sheet(),
                     standing.is_some(),
                 ),
                 fail_traced_pipeline,
@@ -1258,6 +1273,7 @@ impl PreparedSynthetic {
             culling_selection,
             classes,
             world_owner: Arc::new(()),
+            monitors,
             owner: Arc::new(()),
             view_id: crate::history::RenderViewId::PRIMARY,
             key: PipelineRole::Opaque.pipeline_key(generation, SYNTHETIC_REVISION),
@@ -1444,36 +1460,32 @@ pub(super) fn material_group(
     table: &wgpu::Buffer,
     views: [&wgpu::TextureView; 4],
     sampler: &wgpu::Sampler,
+    sheet: Option<&wgpu::TextureView>,
 ) -> wgpu::BindGroup {
+    let mut entries = vec![wgpu::BindGroupEntry {
+        binding: 0,
+        resource: table.as_entire_binding(),
+    }];
+    for (binding, view) in (1u32..).zip(views) {
+        entries.push(wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        });
+    }
+    entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    if let Some(view) = sheet {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::TextureView(view),
+        });
+    }
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("synthetic material classes"),
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: table.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(views[0]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(views[1]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(views[2]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(views[3]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
+        entries: &entries,
     })
 }
 

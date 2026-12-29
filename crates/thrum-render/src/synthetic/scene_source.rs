@@ -6,6 +6,7 @@ use crate::atmosphere::overlay::{self, Lighting};
 use crate::capabilities::{
     AmbientOcclusionMethod, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
+use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::shaders::wgsl;
 
 pub(crate) use crate::render_config::{MappedSunFilter, SunShadows};
@@ -29,9 +30,13 @@ impl MappedSunFilter {
     }
 }
 
+pub(super) fn camera_sheet(device: &PipelineDevice) -> PipelineInput<wgpu::ShaderModule> {
+    crate::shaders::Shader::MonitorSheet.compile(device, "publish in-world camera")
+}
+
 /// Prepare one coherent forward source, shader module and entry selection.
 pub(super) fn prepare(
-    device: &crate::runtime::PipelineDevice,
+    device: &PipelineDevice,
     atmosphere: crate::shaders::AtmosphereVariant,
     weather: super::forward::Weather,
     wetness: Option<crate::render_config::FieldProgram>,
@@ -39,9 +44,10 @@ pub(super) fn prepare(
     shadowed: SunShadows,
     selection: ShadowSelection,
     mapped_sun: MappedSunFilter,
-    (soft_sun, occlusion, bounce, probes, translucent, reflections, laid, rain): (
+    (soft_sun, occlusion, bounce, probes, translucent, reflections, laid, view_sheet, rain): (
         bool,
         Option<AmbientOcclusionMethod>,
+        bool,
         bool,
         bool,
         bool,
@@ -53,7 +59,7 @@ pub(super) fn prepare(
     lighting: Option<&crate::atmosphere::AtmospherePrepared>,
 ) -> (
     String,
-    crate::runtime::PipelineInput<wgpu::ShaderModule>,
+    PipelineInput<wgpu::ShaderModule>,
     &'static str,
     crate::render_config::SceneShaderConfig,
 ) {
@@ -78,6 +84,7 @@ pub(super) fn prepare(
         translucent,
         reflections,
         laid,
+        view_sheet,
         rain,
     };
     let (source, module) = crate::shaders::Shader::Scene(variant).compile_with_source(
@@ -532,6 +539,13 @@ fn compose_bounce(
 pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
     forward(variant, ForwardPass::Primary, reader)
 }
+pub(super) fn sheet(enabled: bool) -> &'static str {
+    if enabled {
+        wgsl!("synthetic/forward/sheet.wgsl")
+    } else {
+        wgsl!("synthetic/forward/no_sheet.wgsl")
+    }
+}
 fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &str) -> String {
     let atmosphere = variant.atmosphere.present();
     let air_shadow = variant.atmosphere.air_shadow();
@@ -651,6 +665,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
     };
     let mut source = source;
     source.push_str(reader);
+    source.push_str(sheet(variant.view_sheet));
     if variant.occlusion == Some(AmbientOcclusionMethod::Traced) {
         source.push_str(wgsl!("synthetic/raytrace/ambient_receiver.wgsl"));
     }
@@ -706,6 +721,7 @@ pub(crate) mod fixtures {
     }
     fn with_table(mut source: String) -> String {
         source.push_str(crate::contribution::TABLE_MATERIAL_WGSL);
+        source.push_str(super::sheet(false));
         source
     }
 
@@ -1068,6 +1084,7 @@ mod ambient_occlusion_selection {
                 translucent: false,
                 reflections: false,
                 laid: false,
+                view_sheet: false,
                 rain: false,
             };
             let source = |request| {
@@ -1149,6 +1166,7 @@ mod ambient_occlusion_selection {
                     translucent: false,
                     reflections,
                     laid,
+                    view_sheet: false,
                     rain: false,
                 });
                 // With occlusion, the light contact leaves is dimmed as the whole of it is. A surface
@@ -1230,6 +1248,7 @@ mod ambient_occlusion_selection {
                     translucent,
                     reflections,
                     laid: false,
+                    view_sheet: false,
                     rain: true,
                 };
                 let source = main_source(variant);
@@ -1324,6 +1343,7 @@ mod ambient_occlusion_selection {
                         translucent,
                         reflections: false,
                         laid,
+                        view_sheet: false,
                         rain: true,
                     };
                     let source = main_source(variant);

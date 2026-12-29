@@ -739,7 +739,7 @@
         "crates/thrum-render/src/sprite/pass/pick.rs": 1,
         "crates/thrum-render/src/sprite/pass/typeset.rs": 1,
         "crates/thrum-render/src/sprite/world.rs": 1,
-        "crates/thrum-render/src/synthetic.rs": 24,
+        "crates/thrum-render/src/synthetic.rs": 19,
         "crates/thrum-render/src/synthetic/after_opaque.rs": 16,
         "crates/thrum-render/src/synthetic/air_shadow.rs": 1,
         "crates/thrum-render/src/synthetic/camera_bloom.rs": 4,

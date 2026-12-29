@@ -618,7 +618,8 @@ fn shade_material(input: VertexOutput, receiver: ShadowReceiver, front_facing: b
     if scene_alpha_cutoff > 0.0 && base.a < scene_alpha_cutoff { discard; }
     let orm=textureSampleBias(orm_textures,material_sampler,input.uv,i32(material.texture_layers.z),view.mip_bias);
     let emissive=textureSampleBias(emissive_textures,material_sampler,input.uv,i32(material.texture_layers.w),view.mip_bias);
-    return shade_texels(input, receiver, front_facing, shadowed, material, shading_normal, base, orm, emissive);
+    let shaded = shade_texels(input, receiver, front_facing, shadowed, material, shading_normal, base, orm, emissive);
+    return display_in_world(input.uv, material, shaded);
 }
 
 // How much more of the Sun a surface throws back the more the Sun grazes it. What is no surface but

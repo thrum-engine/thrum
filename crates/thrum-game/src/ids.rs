@@ -68,3 +68,76 @@ impl Epoch {
         }
     }
 }
+
+/// The link between an in-world camera and the surfaces showing its picture.
+/// Equal names work across saves, replays and a new build of a game.
+///
+/// ```
+/// use thrum::ViewName;
+/// const DECK: ViewName = ViewName::new("deck");
+/// assert_ne!(DECK, DECK.nth(1));
+/// ```
+#[derive(crate::Data, Copy, Eq, PartialOrd, Ord, Hash)]
+#[thrum_schema("thrum::ViewName", "ids")]
+pub struct ViewName {
+    label: [u8; 32],
+    index: u32,
+}
+
+impl ViewName {
+    /// Name the first camera in a set. Names are case sensitive.
+    ///
+    /// # Panics
+    /// The name is empty, contains a zero byte or exceeds 32 UTF-8 bytes.
+    ///
+    /// ```
+    /// let gate = thrum::ViewName::new("gate");
+    /// assert_eq!(gate.to_string(), "gate");
+    /// ```
+    #[must_use]
+    pub const fn new(label: &str) -> Self {
+        let bytes = label.as_bytes();
+        assert!(
+            !bytes.is_empty() && bytes.len() <= 32,
+            "a view name needs 1 to 32 bytes"
+        );
+        let mut name = Self {
+            label: [0; 32],
+            index: 0,
+        };
+        let mut at = 0;
+        while at < bytes.len() {
+            assert!(bytes[at] != 0, "a view name contains a zero byte");
+            name.label[at] = bytes[at];
+            at += 1;
+        }
+        name
+    }
+
+    /// Give each car its own rear camera, starting at zero.
+    ///
+    /// ```
+    /// const REAR: thrum::ViewName = thrum::ViewName::new("rear");
+    /// assert_eq!(REAR.nth(0), REAR);
+    /// ```
+    #[must_use]
+    pub const fn nth(mut self, index: u32) -> Self {
+        self.index = index;
+        self
+    }
+}
+
+impl std::fmt::Display for ViewName {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self
+            .label
+            .iter()
+            .position(|v| *v == 0)
+            .unwrap_or(self.label.len());
+        out.write_str(std::str::from_utf8(&self.label[..n]).unwrap_or("?"))?;
+        if self.index != 0 {
+            write!(out, "[{}]", self.index)?;
+        }
+        Ok(())
+    }
+}

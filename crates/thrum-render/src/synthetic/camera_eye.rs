@@ -12,7 +12,7 @@ use crate::graph::{
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{Eye, EyeStep};
-use crate::runtime::{PipelineDevice, PipelineInput};
+use crate::runtime::{ComputePipeline, PipelineDevice, PipelineInput};
 use crate::shaders::Shader;
 
 /// Bytes of the settled reading and what it was held against.
@@ -36,7 +36,7 @@ pub(crate) fn allocate_state(device: &wgpu::Device) -> wgpu::Buffer {
 /// The meter's pipeline and buffers for the device's lifetime.
 #[derive(Clone)]
 pub(crate) struct EyePipelines {
-    meter: crate::runtime::ComputePipeline,
+    meter: ComputePipeline,
     layout: PipelineInput<wgpu::BindGroupLayout>,
     step: wgpu::Buffer,
     state: wgpu::Buffer,
@@ -75,6 +75,25 @@ impl EyePipelines {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        Self::with_meter(device, exposure, meter, layout)
+    }
+
+    /// The program and its layout are device objects. The measured light
+    /// feeds only this eye's policy and history, even on the first frame.
+    pub(super) fn for_camera(
+        &self,
+        device: &wgpu::Device,
+        exposure: &super::ExposureResolve,
+    ) -> Self {
+        Self::with_meter(device, exposure, self.meter.clone(), self.layout.clone())
+    }
+
+    fn with_meter(
+        device: &wgpu::Device,
+        exposure: &super::ExposureResolve,
+        meter: ComputePipeline,
+        layout: PipelineInput<wgpu::BindGroupLayout>,
+    ) -> Self {
         let step = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera eye step"),
             size: STEP_BYTES,
