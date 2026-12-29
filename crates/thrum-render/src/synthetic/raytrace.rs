@@ -451,13 +451,13 @@ impl SceneStructure {
                     device,
                     queue,
                     (color, emission),
-                    recorded.motion(slot, row.ids[3], &placed),
+                    recorded.motion(slot, row.generation(), &placed),
                     mesh_structure.normals.as_ref(),
                 );
             }
             let reach =
                 super::caster_box(scene.caster_boxes.as_deref(), slot as usize).axis_reach();
-            let since_record = recorded.step(slot, row.ids[3], &placed, reach);
+            let since_record = recorded.step(slot, row.generation(), &placed, reach);
             let moved = motion_classes(row, since_record, reach);
             let shape = arena.row(mesh);
             let drawn = shape.is_some_and(|row| row.index_count != 0);

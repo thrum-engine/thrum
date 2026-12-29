@@ -377,11 +377,15 @@ impl PreparedSynthetic {
             Some(culled) if self.visibility.is_some() => {
                 pass.draw_indexed_indirect(culled.args(), 0);
             }
-            _ => pass.draw_indexed(
-                0..self.cube_draw.0.end - self.cube_draw.0.start,
-                self.cube_draw.1,
-                0..self.instance_upload.active_count(),
-            ),
+            _ => {
+                for rows in self.instance_upload.draw_ranges() {
+                    pass.draw_indexed(
+                        0..self.cube_draw.0.end - self.cube_draw.0.start,
+                        self.cube_draw.1,
+                        rows,
+                    );
+                }
+            }
         }
         Ok(())
     }

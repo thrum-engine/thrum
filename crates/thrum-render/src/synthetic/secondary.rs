@@ -1052,11 +1052,9 @@ impl SceneContext<'_> {
             if let Some((_, target)) = &slot.culling {
                 pass.draw_indexed_indirect(target.args(), 0);
             } else {
-                pass.draw_indexed(
-                    prepared.cube_draw.0.clone(),
-                    prepared.cube_draw.1,
-                    0..prepared.instance_upload.active_count(),
-                );
+                for rows in prepared.instance_upload.draw_ranges() {
+                    pass.draw_indexed(prepared.cube_draw.0.clone(), prepared.cube_draw.1, rows);
+                }
             }
         }
         if let Some(contribution) = self

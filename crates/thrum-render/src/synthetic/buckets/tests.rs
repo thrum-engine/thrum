@@ -146,7 +146,7 @@ fn members_follow_upload_activity_churn() {
         instances[slot as usize].deactivate();
     }
     let mut buckets = Buckets::new(2, 2, count as usize, LIMITS, false).expect("admitted");
-    let packed = PackedInstances::new(&instances, Tables::ONE).expect("pack");
+    let packed = PackedInstances::new(&instances, Tables::ONE, None).expect("pack");
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("bucket test instances"),
         size: u64::from(count) * crate::abi::INSTANCE_BYTES as u64,

@@ -56,7 +56,7 @@ fn packed_rows_put_active_slots_first_without_changing_logical_identity() {
         .collect();
     instances[1].deactivate();
     instances[3].deactivate();
-    let packed = PackedInstances::new(&instances, Tables::ONE).unwrap();
+    let packed = PackedInstances::new(&instances, Tables::ONE, None).unwrap();
     assert_eq!(packed.active_count, 2);
     assert_eq!(packed.physical_to_slot, [0, 2, 1, 3]);
     assert_eq!(packed.slot_to_physical, [0, 2, 1, 3]);
@@ -111,7 +111,31 @@ fn shared_pack_validation_refuses_invalid_updates() {
     ];
     duplicate[1].set_logical_slot(0);
     assert!(matches!(
-        PackedInstances::new(&duplicate, Tables::ONE),
+        PackedInstances::new(&duplicate, Tables::ONE, None),
         Err(RenderError::InvalidInstanceIdentity)
     ));
+}
+
+#[test]
+fn part_identity_and_audience_share_unchanged_instance_stride() {
+    let mut row = abi::InstanceRecord::identity(79, 2);
+    assert_eq!(size_of_val(&row), 192);
+    assert!(row.canonical());
+    assert_eq!(row.audience(), u8::MAX);
+    for canonical in [true, false] {
+        for mask in 0..=u8::MAX {
+            row.set_audience(mask, canonical);
+            row.set_generation(0x80_0000);
+            assert_eq!(row.canonical(), canonical);
+            assert_eq!(row.audience(), mask);
+            assert_eq!(row.generation(), 1);
+            assert_eq!(row.part().slot(), 79);
+            assert_eq!(row.ids[3] >> 31, u32::from(canonical));
+            assert_eq!((row.ids[3] >> 23) & 255, u32::from(mask));
+        }
+    }
+    row.deactivate();
+    assert_eq!(row.ids[3], 0);
+    row.set_generation(0x7f_ffff);
+    assert_eq!(row.ids[3], u32::MAX);
 }

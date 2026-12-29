@@ -306,7 +306,8 @@ impl PreparedSynthetic {
                 u32::try_from(mesh_arena.selected_count()).unwrap_or(u32::MAX)
             }),
         };
-        let mut packed_instances = PackedInstances::new(&scene.instances, tables)?;
+        let mut packed_instances =
+            PackedInstances::new(&scene.instances, tables, scene.override_base)?;
         let needs_structure = traced_forward
             || scene.ray_structure
             || scene.view.traced_geometry()
@@ -619,13 +620,18 @@ impl PreparedSynthetic {
                 ),
             ],
         });
-        let history = TransformHistory::new(
+        let mut history = TransformHistory::new(
             device,
             queue,
             instance_upload.buffer(),
             &arena_buffers.vertices,
             &instance_layout,
             instance_count,
+        );
+        history.update_layout(
+            queue,
+            crate::history::RenderViewId::PRIMARY,
+            &instance_upload,
         );
         let lamp_shadows = shadow_selection.lamps.map(|method| {
             let mut lamps = LampShadows::new(device, queue, method, &instance_layout);
@@ -960,7 +966,7 @@ impl PreparedSynthetic {
             queue,
             generation,
             camera_mode,
-            (instance_count, instance_upload.active_count()),
+            (instance_count, instance_upload.drawn_count()),
             bucket_route.as_ref(),
             &mesh_arena,
         )?;

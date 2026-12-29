@@ -52,15 +52,15 @@ fn vertex_at(vertex_index: u32, slot: u32) -> VertexOutput {
     output.position = view.view_proj * world;
     output.position.z *= presented_nearer(slot);
     output.current_clip = view.unjittered_view_proj * world;
-    if instance.ids.w == 0u { output.position = vec4(2.0, 2.0, 2.0, 1.0); }
+    if ((instance.ids.w >> 23u) & serials.audience) == 0u { output.position = vec4(2.0, 2.0, 2.0, 1.0); }
     output.world_position = world.xyz;
     output.normal = presented_normal(slot, model) * n;
     output.uv = vertex.b.zw;
     output.material = instance.ids.y;
-    let prior = history[slot];
+    let prior = history[instance.ids.x];
     let valid = (serials.previous_lo != 0u || serials.previous_hi != 0u)
         && prior.identity.x == instance.ids.x
-        && prior.identity.y == instance.ids.w
+        && prior.identity.y == (instance.ids.w & 0x007fffffu)
         && prior.identity.z == serials.previous_lo
         && prior.identity.w == serials.previous_hi;
     output.history_valid = select(0u, 1u, valid);

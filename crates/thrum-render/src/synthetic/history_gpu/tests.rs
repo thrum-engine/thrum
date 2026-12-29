@@ -251,18 +251,99 @@ fn metal_motion_history_follows_submitted_frames_and_resets() {
             46,
         );
         compacted_scene.instances[0].deactivate();
+        compacted_scene.instances[1].set_audience(0b0000_0001, true);
         let after_compaction = submitted_motion_x(
             &device,
             &queue,
             &mut compacted,
             &mut compacted_target,
             &compacted_scene,
-            &[0],
+            &[0, 1],
             46,
         );
         assert!(
-            after_compaction.to_bits() == 65504.0_f32.to_bits(),
-            "physical-slot compaction resets motion: {after_compaction}"
+            after_compaction.abs() < 0.001,
+            "a stationary bystander keeps its motion vector across compaction: {after_compaction}"
         );
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn two_dressed_partitions_keep_casters_picks_and_motion_separate() {
+    pollster::block_on(async {
+        let Some(crate::test_device::Opened { device, queue, .. }) = crate::test_device::open(
+            "two_dressed_partitions_keep_casters_picks_and_motion_separate",
+            None,
+            crate::capabilities::DeviceProfile::Portable,
+            &tests::support::NO_FEATURES,
+        ) else {
+            return;
+        };
+        for mode in [CullMode::Direct, CullMode::Frustum, CullMode::Occlusion] {
+            let mut scene = SyntheticScene::grid(4).expect("two owners with one override each");
+            scene.override_base = Some(2);
+            scene.camera_culling = mode;
+            for (i, part) in scene.instances.iter_mut().enumerate() {
+                part.current[3][1] = 0.0;
+                part.previous = part.current;
+                if i < 2 {
+                    part.set_audience(2, true);
+                } else {
+                    part.set_audience(1, false);
+                }
+            }
+            let mut prepared = PreparedSynthetic::prepare(&device, &queue, 41, &scene)
+                .await
+                .expect("scene with two partitions");
+            let mut target = OffscreenTarget::new(&device, &prepared, 64, 64).unwrap();
+            submitted_motion_x(&device, &queue, &mut prepared, &mut target, &scene, &[], 46);
+            scene.instances[0].deactivate();
+            scene.instances[2].deactivate();
+            scene.instances[3].current[3][0] += 0.1;
+            let moved = submitted_motion_x(
+                &device,
+                &queue,
+                &mut prepared,
+                &mut target,
+                &scene,
+                &[0, 2, 3],
+                50,
+            );
+            assert!(
+                (moved + 3.2).abs() < 0.5,
+                "{mode:?} override motion {moved}"
+            );
+            let upload = &prepared.instance_upload;
+            assert_eq!(upload.draw_ranges().collect::<Vec<_>>(), [0..1, 2..3]);
+            assert_eq!(
+                upload
+                    .active_rows()
+                    .map(|(slot, _)| slot)
+                    .collect::<Vec<_>>(),
+                [1]
+            );
+            assert_eq!(upload.visible_part(0, 1), None);
+            assert_eq!(upload.visible_part(0, 2), Some(1));
+            assert_eq!(upload.visible_part(2, 1), Some(3));
+            assert_eq!(upload.visible_part(2, 2), None);
+            scene.instances[1].deactivate();
+            scene.instances[3].current[3][0] += 0.1;
+            let moved = submitted_motion_x(
+                &device,
+                &queue,
+                &mut prepared,
+                &mut target,
+                &scene,
+                &[1, 3],
+                53,
+            );
+            assert!(
+                (moved + 3.2).abs() < 0.5,
+                "{mode:?} no canonical rows {moved}"
+            );
+            assert_eq!(prepared.instance_upload.active_count(), 0);
+            assert_eq!(prepared.active_instance_count(), 1);
+        }
     });
 }

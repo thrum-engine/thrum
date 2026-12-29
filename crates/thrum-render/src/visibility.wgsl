@@ -103,11 +103,11 @@ fn world_bounds(slot: u32, mesh: MeshRecord) -> Bounds {
 }
 
 fn in_view(slot: u32, mesh: MeshRecord) -> bool {
-    if slot >= params.active_count {
+    if slot >= params.active_count + serials.gap {
         return false;
     }
     // Field loads, not a whole-record copy: this pass is bandwidth bound.
-    if instances[slot].ids.w == 0u {
+    if ((instances[slot].ids.w >> 23u) & serials.audience) == 0u {
         return false;
     }
     let bounds = world_bounds(slot, mesh);
@@ -181,12 +181,18 @@ fn scan_workgroup(local: u32) {
 fn count(@builtin(global_invocation_id) global: vec3<u32>,
          @builtin(local_invocation_id) local: vec3<u32>,
          @builtin(workgroup_id) group: vec3<u32>) {
-    let word = count_word(listed(global.x, global.x, meshes[params.mesh]), local.x, group.x);
+    let slot = draw_row(global.x);
+    var draw = false;
+    if global.x < params.active_count {
+        let logical = instances[slot].ids.x;
+        draw = listed(slot, logical, meshes[params.mesh]);
+        if draw && params.phase == PHASE_FINAL {
+            atomicOr(&next_bits[logical / MASK_WORD_BITS], 1u << (logical % MASK_WORD_BITS));
+        }
+    }
+    let word = count_word(draw, local.x, group.x);
     if local.x < WORDS {
         masks[group.x * WORDS + local.x] = word;
-        if params.phase == PHASE_FINAL {
-            atomicStore(&next_bits[group.x * WORDS + local.x], word);
-        }
     }
 }
 
@@ -321,7 +327,7 @@ fn scatter(@builtin(global_invocation_id) global: vec3<u32>,
     for (var index = 0u; index < word_index; index = index + 1u) {
         before = before + countOneBits(masks[group.x * WORDS + index]);
     }
-    visible[group_offsets[group.x] + before] = global.x;
+    visible[group_offsets[group.x] + before] = draw_row(global.x);
 }
 
 @compute @workgroup_size(WORKGROUP)

@@ -4,7 +4,7 @@ struct Serials {
     current_lo: u32,
     current_hi: u32,
     presentation_alpha: f32,
-    padding0: u32,
-    padding1: u32,
-    padding2: u32,
+    audience: u32,
+    canonical_count: u32,
+    gap: u32,
 }

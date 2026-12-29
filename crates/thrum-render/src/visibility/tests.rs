@@ -45,7 +45,7 @@ struct Instance {
     hidden: bool,
 }
 
-fn instance_bytes(instance: &Instance) -> Vec<u8> {
+fn instance_bytes((slot, instance): (u32, &Instance)) -> Vec<u8> {
     let mut previous = instance.current;
     previous.w_axis = instance.previous.extend(1.0);
     let mut floats = Vec::with_capacity(48);
@@ -56,7 +56,11 @@ fn instance_bytes(instance: &Instance) -> Vec<u8> {
         .iter()
         .flat_map(|value| value.to_le_bytes())
         .collect();
-    for id in [0_u32, 0, 0, u32::from(!instance.hidden)] {
+    let mut row = crate::abi::InstanceRecord::identity(slot, 0);
+    if instance.hidden {
+        row.deactivate();
+    }
+    for id in row.ids {
         bytes.extend(id.to_le_bytes());
     }
     bytes
@@ -155,7 +159,8 @@ fn view_bytes(view_proj: Mat4) -> Vec<u8> {
 fn serial_bytes(alpha: f32) -> Vec<u8> {
     let mut bytes = vec![0; 16];
     bytes.extend(alpha.to_le_bytes());
-    bytes.extend([0; 12]);
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend([0; 8]);
     bytes
 }
 
@@ -261,7 +266,7 @@ impl Fixture {
     }
 
     fn upload(&mut self, view_proj: Mat4, instances: &[Instance], alpha: f32) {
-        let bytes: Vec<u8> = instances.iter().flat_map(instance_bytes).collect();
+        let bytes: Vec<u8> = (0_u32..).zip(instances).flat_map(instance_bytes).collect();
         self.queue.write_buffer(&self.instances, 0, &bytes);
         self.queue
             .write_buffer(&self.view, 0, &view_bytes(view_proj));

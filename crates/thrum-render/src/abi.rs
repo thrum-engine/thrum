@@ -281,6 +281,28 @@ impl MaterialRecord {
 /// Object-to-world columns: orientation and scale, without translation.
 pub type Basis = [[f32; 3]; 3];
 
+/// Lifetime address of one drawable part. Dense GPU row numbers can change
+/// on every upload. The slot is unique across canonical and dressed parts.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+pub struct LogicalPartId(u32);
+
+impl LogicalPartId {
+    /// Reserve an address within a scene's instance capacity.
+    pub const fn new(slot: u32) -> Self {
+        Self(slot)
+    }
+
+    /// The history index and owner lookup key placed in C06 lane x.
+    pub const fn slot(self) -> u32 {
+        self.0
+    }
+}
+
+const GENERATION_MASK: u32 = 0x007f_ffff;
+const AUDIENCE_SHIFT: u32 = 23;
+const CANONICAL: u32 = 1 << 31;
+const ALL_EYES: u32 = 0xff << AUDIENCE_SHIFT;
+
 /// Static/instanced geometry record. Prior transforms are supplied by the actual
 /// history sample owner; copying the current matrix does not certify history.
 #[repr(C)]
@@ -298,7 +320,7 @@ pub struct InstanceRecord {
     /// none; the third marks a basis that blends.
     pub normal: [[f32; 4]; 3],
     /// Logical GPU slot (never a StableId value), material row, chosen mesh,
-    /// source generation. The renderer validates the slot on packing.
+    /// canonical bit, eight audience bits and 23 generation bits.
     pub ids: [u32; 4],
 }
 impl InstanceRecord {
@@ -319,7 +341,7 @@ impl InstanceRecord {
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
-            ids: [instance, material, 0, 1],
+            ids: [instance, material, 0, CANONICAL | ALL_EYES | 1],
         }
     }
 
@@ -358,21 +380,68 @@ impl InstanceRecord {
         self.ids[2] = mesh.map_or(0, |mesh| mesh.saturating_add(1));
     }
 
-    /// Source generation (`ids` lane 3). Zero marks the row inactive.
+    /// Address shared by submitted motion history and the pick lookup.
+    #[must_use]
+    pub fn part(&self) -> LogicalPartId {
+        LogicalPartId::new(self.logical_slot())
+    }
+
+    /// Fold a long-lived identity into the nonzero C06 motion token.
+    /// This token never names a simulation handle.
+    pub(crate) fn motion_token(generation: u64) -> u32 {
+        generation.checked_sub(1).map_or(0, |before| {
+            u32::try_from(before % u64::from(GENERATION_MASK) + 1)
+                .expect("wrapped motion token fits in 23 bits")
+        })
+    }
+
+    /// Source generation token. Zero marks an unused row.
     #[must_use]
     pub fn generation(&self) -> u32 {
-        self.ids[3]
+        self.ids[3] & GENERATION_MASK
     }
 
-    /// Set the source generation (`ids` lane 3); zero deactivates the row.
+    /// Change identity, preserving the audience of a live row. Reactivating
+    /// starts with an ordinary canonical row visible to every player.
     pub fn set_generation(&mut self, generation: u32) {
-        self.ids[3] = generation;
+        if generation == 0 {
+            self.deactivate();
+            return;
+        }
+        let flags = if self.is_active() {
+            self.ids[3] & !GENERATION_MASK
+        } else {
+            CANONICAL | ALL_EYES
+        };
+        self.ids[3] = flags | Self::motion_token(u64::from(generation));
     }
 
-    /// Whether the row is drawn: its source generation (`ids` lane 3) is nonzero.
+    /// Set which eyes see this part. A canonical part can have no audience
+    /// while still supplying its owner's shadow, rays and reflection geometry.
+    pub fn set_audience(&mut self, mask: u8, canonical: bool) {
+        if self.is_active() {
+            self.ids[3] = self.generation()
+                | (u32::from(mask) << AUDIENCE_SHIFT)
+                | if canonical { CANONICAL } else { 0 };
+        }
+    }
+
+    /// One bit per screen, independent of both identity and ray masks.
+    #[must_use]
+    pub fn audience(&self) -> u8 {
+        ((self.ids[3] & ALL_EYES) >> AUDIENCE_SHIFT) as u8
+    }
+
+    /// Only canonical parts participate in shadow and ray acceleration.
+    #[must_use]
+    pub fn canonical(&self) -> bool {
+        self.ids[3] & CANONICAL != 0
+    }
+
+    /// Whether a row is allocated in either draw partition.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.ids[3] != 0
+        self.generation() != 0
     }
 
     /// Hide the row by zeroing its source generation (`ids` lane 3).

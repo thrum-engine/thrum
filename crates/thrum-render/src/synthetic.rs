@@ -202,6 +202,9 @@ pub struct SyntheticScene {
     pub materials: Vec<MaterialRecord>,
     /// Nonempty indexed draw instances.
     pub instances: Vec<InstanceRecord>,
+    /// First logical part reserved for per-eye appearances. Shadows and rays
+    /// only see the preceding canonical slots. Fixed at scene preparation.
+    pub override_base: Option<u32>,
     /// Fixed-view local sources for the synthetic diagnostic. Game light
     /// ownership and live extraction belong to the later V3 scene bridge.
     pub local_lights: Vec<SyntheticPointLight>,
@@ -390,6 +393,7 @@ impl SyntheticScene {
             rain: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
+            override_base: None,
             applied: None,
             pictured: Vec::new(),
             carried: Vec::new(),
@@ -534,6 +538,7 @@ impl SyntheticScene {
             rain: None,
             meshes: None,
             aloft_mesh_rows: Vec::new(),
+            override_base: None,
             applied: None,
             pictured: Vec::new(),
             carried: Vec::new(),
@@ -826,7 +831,7 @@ impl SceneContext<'_> {
             self.encoder,
             self.generation,
             pass,
-            self.prepared.instance_upload.active_count(),
+            self.prepared.instance_upload.drawn_count(),
             self.timings.as_deref_mut(),
         )
     }
@@ -1376,7 +1381,7 @@ impl PreparedSynthetic {
     }
     /// Number of active instance rows submitted by each opaque and shadow draw.
     pub fn active_instance_count(&self) -> u32 {
-        self.instance_upload.active_count()
+        self.instance_upload.drawn_count()
     }
     /// Whether the renderer's own synthetic instances or bucket route draw in this scene.
     pub(crate) fn has_synthetic_geometry(&self) -> bool {
@@ -1523,6 +1528,7 @@ impl PreparedSynthetic {
             origin_epoch: 0,
             correspondence_epoch: view.history_epoch(),
         });
+        self.history.select(self.view_id, &self.instance_upload);
         self.history
             .prepare_sample(queue, presentation_alpha, view.history_reset());
         self.update_auxiliary_history(queue, target, &view, drawn, output, &light_data);
@@ -1740,8 +1746,10 @@ impl PreparedSynthetic {
                 kept.follow(slot, &rows);
             }
         }
+        self.history
+            .update_layout(queue, self.view_id, &self.instance_upload);
         if let Some(visibility) = &mut self.visibility {
-            visibility.set_active(queue, self.instance_upload.active_count());
+            visibility.set_active(queue, self.instance_upload.drawn_count());
         }
         self.follow_surfaces(queue);
         if let Some(route) = &mut self.bucket_route {

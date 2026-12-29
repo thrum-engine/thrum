@@ -7,6 +7,12 @@
 // columns untouched. One that blends keeps, in `previous`, its earlier shape in
 // the current orientation and half the turn back to the earlier orientation, as
 // axis times angle, in the three spare lanes.
+// Only active parts are dispatched. Cross the unused canonical tail
+// once, keeping the override storage disjoint even when the prefix is empty.
+fn draw_row(index: u32) -> u32 {
+    return index + select(0u, serials.gap, index >= serials.canonical_count);
+}
+
 fn presented_translation(slot: u32) -> vec3<f32> {
     let was = instances[slot].previous[3].xyz;
     let now = instances[slot].current[3].xyz;

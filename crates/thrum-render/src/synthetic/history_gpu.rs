@@ -1,5 +1,5 @@
-//! Two GPU-retained transform samples. Physical instance slots are the index;
-//! identity, generation and submitted serial reject history after compaction.
+//! Two GPU-retained transform samples. Logical part IDs survive compaction.
+//! A generation or submitted serial change rejects the old sample.
 
 use crate::binding;
 use crate::records::{HistoryRecord, Serials};
@@ -24,6 +24,10 @@ pub(super) struct TransformHistory {
     next_serial: u64,
     submitted_serial: u64,
     presentation_alpha: f32,
+    audience: u8,
+    canonical_count: u32,
+    gap: u32,
+    reset_sample: bool,
     key: Option<crate::history::HistoryKey>,
     pending_key: Option<crate::history::HistoryKey>,
 }
@@ -118,6 +122,10 @@ impl TransformHistory {
             next_serial: 1,
             submitted_serial: 0,
             presentation_alpha: 1.0,
+            audience: 1,
+            canonical_count: count,
+            gap: 0,
+            reset_sample: false,
             key: None,
             pending_key: None,
         };
@@ -180,12 +188,40 @@ impl TransformHistory {
         self.pending_key = Some(key);
     }
 
+    pub(super) fn select(
+        &mut self,
+        view: crate::history::RenderViewId,
+        rows: &super::InstanceUpload,
+    ) {
+        self.audience = view.audience();
+        self.canonical_count = rows.active_count();
+        self.gap = rows.gap();
+    }
+
+    /// Compaction may occur after the camera was sampled. Refresh only
+    /// the draw layout without admitting an abandoned history sample.
+    pub(super) fn update_layout(
+        &mut self,
+        queue: &wgpu::Queue,
+        view: crate::history::RenderViewId,
+        rows: &super::InstanceUpload,
+    ) {
+        if self.canonical_count != rows.active_count()
+            || self.gap != rows.gap()
+            || self.audience != view.audience()
+        {
+            self.select(view, rows);
+            self.write_serials(queue, self.reset_sample);
+        }
+    }
+
     pub(super) fn prepare_sample(&mut self, queue: &wgpu::Queue, alpha: f32, reset: bool) {
         self.presentation_alpha = if alpha.is_finite() {
             alpha.clamp(0.0, 1.0)
         } else {
             1.0
         };
+        self.reset_sample = reset;
         self.write_serials(queue, reset);
     }
 
@@ -209,9 +245,9 @@ impl TransformHistory {
                 .expect("masked serial fits u32"),
             current_hi: u32::try_from(self.next_serial >> 32).expect("high serial word fits u32"),
             presentation_alpha: self.presentation_alpha,
-            padding0: 0,
-            padding1: 0,
-            padding2: 0,
+            audience: u32::from(self.audience),
+            canonical_count: self.canonical_count,
+            gap: self.gap,
         };
         queue.write_buffer(&self.serial_buffer, 0, bytemuck::bytes_of(&serial));
     }

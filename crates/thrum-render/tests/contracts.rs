@@ -430,7 +430,7 @@ fn abi_encodes_semantic_offsets_and_rejects_wrong_references() {
     assert_eq!(&bytes[104..108], &0.75_f32.to_le_bytes());
     assert_eq!(&bytes[176..180], &17_u32.to_le_bytes());
     assert_eq!(&bytes[180..184], &1_u32.to_le_bytes());
-    assert_eq!(&bytes[188..192], &29_u32.to_le_bytes());
+    assert_eq!(&bytes[188..192], &0xff80_001d_u32.to_le_bytes());
     assert_eq!(instance.pack(1), Err(AbiError::MaterialIndex));
     instance.normal[0][0] = f32::INFINITY;
     assert_eq!(instance.pack(2), Err(AbiError::InvalidTransform));

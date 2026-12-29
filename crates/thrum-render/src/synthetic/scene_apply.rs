@@ -78,12 +78,11 @@ impl Pose {
             return Written::Refused;
         }
         // Zero marks an inactive GPU row. A nonzero wrapped token also
-        // distinguishes consecutive physical-slot generations.
+        // distinguishes consecutive logical-part generations.
         if self.generation == 0 {
             return Written::Refused;
         }
-        let generation = u32::try_from((self.generation - 1) % u64::from(u32::MAX) + 1)
-            .expect("nonzero wrapped generation fits u32");
+        let generation = InstanceRecord::motion_token(self.generation);
         let turns = self
             .basis
             .zip(self.previous_basis)

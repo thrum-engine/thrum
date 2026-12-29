@@ -29,7 +29,7 @@
 fn caster_at(vertex_index: u32, slot: u32) -> vec4<f32> {
     let local = mesh_vertices[vertex_index].a.xyz;
     let instance = instances[slot];
-    if instance.ids.w == 0u || shadow_rejects_width(shadow_cast_width(instance), shadow_view.minimum_cast_width.x)
+    if (instance.ids.w >> 31u) == 0u || shadow_rejects_width(shadow_cast_width(instance), shadow_view.minimum_cast_width.x)
         || shadow_leaves_out(instance.ids.x, shadow_view.standing) { return vec4(2.0, 2.0, 2.0, 1.0); }
     var model = instance.current;
     model[3] = vec4(presented_translation(slot), instance.current[3].w);
@@ -46,7 +46,7 @@ fn caster_at(vertex_index: u32, slot: u32) -> vec4<f32> {
 fn turning_caster_at(vertex_index: u32, slot: u32) -> vec4<f32> {
     let local = mesh_vertices[vertex_index].a.xyz;
     let instance = instances[slot];
-    if instance.ids.w == 0u || shadow_rejects_width(shadow_cast_width(instance), shadow_view.minimum_cast_width.x)
+    if (instance.ids.w >> 31u) == 0u || shadow_rejects_width(shadow_cast_width(instance), shadow_view.minimum_cast_width.x)
         || shadow_leaves_out(instance.ids.x, shadow_view.standing) { return vec4(2.0, 2.0, 2.0, 1.0); }
     var clip = shadow_view.light_view_proj * presented_model(slot) * vec4(local, 1.0);
     if shadow_view.minimum_cast_width.z == 0.0 {

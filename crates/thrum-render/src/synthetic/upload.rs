@@ -20,28 +20,44 @@ pub(super) struct PackedInstances {
     physical_to_slot: Vec<u32>,
     slot_to_physical: Vec<u32>,
     active_count: u32,
+    override_base: u32,
+    active_overrides: u32,
 }
 
 impl PackedInstances {
-    pub(super) fn new(instances: &[InstanceRecord], tables: Tables) -> Result<Self, RenderError> {
+    pub(super) fn new(
+        instances: &[InstanceRecord],
+        tables: Tables,
+        override_base: Option<u32>,
+    ) -> Result<Self, RenderError> {
         let count =
             u32::try_from(instances.len()).map_err(|_| RenderError::InstanceTableCapacity)?;
+        let override_base = override_base.unwrap_or(count);
+        if override_base > count {
+            return Err(RenderError::InstanceTableCapacity);
+        }
         let mut physical_to_slot = Vec::with_capacity(instances.len());
-        for active in [true, false] {
-            for (slot, instance) in instances.iter().enumerate() {
-                if instance.is_active() == active {
-                    physical_to_slot
-                        .push(u32::try_from(slot).map_err(|_| RenderError::InstanceTableCapacity)?);
+        let mut active = [0; 2];
+        for (partition, slots) in [0..override_base, override_base..count]
+            .into_iter()
+            .enumerate()
+        {
+            for allocated in [true, false] {
+                for slot in slots.clone() {
+                    let instance = &instances[slot as usize];
+                    if instance.is_active() == allocated {
+                        if allocated {
+                            if instance.canonical() != (partition == 0) {
+                                return Err(RenderError::InvalidInstanceIdentity);
+                            }
+                            active[partition] += 1;
+                        }
+                        physical_to_slot.push(slot);
+                    }
                 }
             }
         }
-        let active_count = u32::try_from(
-            instances
-                .iter()
-                .filter(|instance| instance.is_active())
-                .count(),
-        )
-        .map_err(|_| RenderError::InstanceTableCapacity)?;
+        let [active_count, active_overrides] = active;
         let mut slot_to_physical = vec![0; instances.len()];
         let mut rows = Vec::with_capacity(instances.len());
         for (physical, &slot) in physical_to_slot.iter().enumerate() {
@@ -59,6 +75,8 @@ impl PackedInstances {
             physical_to_slot,
             slot_to_physical,
             active_count,
+            override_base,
+            active_overrides,
         })
     }
     pub(super) fn set_cast_widths(&mut self, boxes: Option<&[super::CasterBox]>) {
@@ -82,6 +100,8 @@ pub(super) struct InstanceUpload {
     slot_to_physical: Vec<u32>,
     active_slots: Vec<bool>,
     active_count: u32,
+    override_base: u32,
+    active_overrides: u32,
     two_sided: Vec<bool>,
     active_two_sided: usize,
 }
@@ -95,10 +115,7 @@ impl InstanceUpload {
         instance_count: u32,
     ) -> Self {
         let count = instance_count as usize;
-        let mut active_slots = vec![false; count];
-        for &slot in &initial.physical_to_slot[..initial.active_count as usize] {
-            active_slots[slot as usize] = true;
-        }
+        let active_slots = instances.iter().map(InstanceRecord::is_active).collect();
         let two_sided: Vec<bool> = instances
             .iter()
             .map(|instance| instance.is_active() && needs_two_sided(instance))
@@ -119,6 +136,8 @@ impl InstanceUpload {
             slot_to_physical: initial.slot_to_physical,
             active_slots,
             active_count: initial.active_count,
+            override_base: initial.override_base,
+            active_overrides: initial.active_overrides,
             two_sided,
             active_two_sided,
         }
@@ -139,11 +158,36 @@ impl InstanceUpload {
         &self.buffer
     }
 
+    /// The two compact ranges have a permanent boundary. An index from
+    /// either range always addresses an owner of the same kind after churn.
+    pub(super) fn draw_ranges(&self) -> impl Iterator<Item = Range<u32>> {
+        [
+            0..self.active_count,
+            self.override_base..self.override_base + self.active_overrides,
+        ]
+        .into_iter()
+        .filter(|range| !range.is_empty())
+    }
+
+    pub(super) fn drawn_count(&self) -> u32 {
+        self.active_count + self.active_overrides
+    }
+
+    pub(super) fn gap(&self) -> u32 {
+        self.override_base - self.active_count
+    }
+
+    pub(super) fn visible_part(&self, physical: u32, audience: u8) -> Option<u32> {
+        let row = self.packed.get(physical as usize)?;
+        (row.audience() & audience != 0).then_some(row.part().slot())
+    }
+
+    /// The prefix eligible for shadows, lamps, TLAS and the portable scene tree.
     pub(super) fn active_count(&self) -> u32 {
         self.active_count
     }
 
-    /// The accepted rows and logical slots the vertex stage will actually read.
+    /// Canonical rows in the physical order seen by ray and lamp consumers.
     pub(super) fn active_rows(&self) -> impl Iterator<Item = (u32, &InstanceRecord)> {
         self.physical_to_slot[..self.active_count as usize]
             .iter()
@@ -192,6 +236,10 @@ impl InstanceUpload {
                 dropped_invalid += 1;
                 continue;
             };
+            if record.is_active() && record.canonical() != (slot < self.override_base) {
+                dropped_invalid += 1;
+                continue;
+            }
             let physical = self.slot_to_physical[index] as usize;
             set_cast_width(&mut record, super::caster_box(boxes, index).cast_width);
             if bytemuck::bytes_of(&self.packed[physical]) != bytemuck::bytes_of(&record) {
@@ -215,13 +263,18 @@ impl InstanceUpload {
             let new_active = instances[logical].is_active();
             let old_physical = self.slot_to_physical[logical];
             if new_active != self.active_slots[logical] {
-                let boundary = if new_active {
-                    let boundary = self.active_count;
-                    self.active_count += 1;
-                    boundary
+                let (base, active) = if slot < self.override_base {
+                    (0, &mut self.active_count)
                 } else {
-                    self.active_count -= 1;
-                    self.active_count
+                    (self.override_base, &mut self.active_overrides)
+                };
+                let boundary = if new_active {
+                    let next = base + *active;
+                    *active += 1;
+                    next
+                } else {
+                    *active -= 1;
+                    base + *active
                 };
                 swap_physical(
                     &mut self.packed,
@@ -365,7 +418,7 @@ fn validate_synthetic_instance(
     tables: Tables,
     logical_slot: u32,
 ) -> Result<InstanceRecord, RenderError> {
-    if instance.logical_slot() != logical_slot {
+    if instance.part() != abi::LogicalPartId::new(logical_slot) {
         return Err(RenderError::InvalidInstanceIdentity);
     }
     if instance.mesh().is_some_and(|mesh| mesh >= tables.meshes) {

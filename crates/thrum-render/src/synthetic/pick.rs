@@ -284,11 +284,11 @@ impl PreparedSynthetic {
         admits: &dyn Fn(u32) -> bool,
     ) -> Result<(), RenderError> {
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        let slots: Vec<u32> = self
-            .instance_upload
-            .active_rows()
-            .map(|(slot, _)| slot)
-            .collect();
+        let pick_slot = |row| {
+            self.instance_upload
+                .visible_part(row, self.view_id.audience())
+                .filter(|&slot| admits(slot))
+        };
         if let Some(route) = &self.bucket_route {
             let orthographic = matches!(view.projection(), super::Projection::OrthographicFixture);
             return route.draw_picked(
@@ -299,15 +299,12 @@ impl PreparedSynthetic {
                 self.row_materials
                     .as_ref()
                     .map(|rows| (rows, &self.materials)),
-                |row| {
-                    let slot = *slots.get(row as usize)?;
-                    admits(slot).then_some(slot)
-                },
+                pick_slot,
             );
         }
         let indices = 0..self.cube_draw.0.end - self.cube_draw.0.start;
-        for (row, &slot) in (0_u32..).zip(&slots) {
-            if admits(slot) {
+        for row in self.instance_upload.draw_ranges().flatten() {
+            if let Some(slot) = pick_slot(row) {
                 picked.thing(Thing::Instance(slot), |pass| {
                     pass.draw_indexed(indices.clone(), self.cube_draw.1, row..row + 1);
                 });

@@ -311,6 +311,7 @@ thrum-render	synthetic::exposure::tests::gpu::gpu_meter_calibration_fixed_bits_b
 thrum-render	synthetic::exposure::tests::gpu::gpu_meter_follows_cached_light_policy_submission_cancellation_and_capture	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::history_gpu::tests::metal_motion_history_follows_submitted_frames_and_resets	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::history_gpu::tests::metal_motion_history_uses_interpolated_display_samples	feature:thrum-render:creation-counters, workspace
+thrum-render	synthetic::history_gpu::tests::two_dressed_partitions_keep_casters_picks_and_motion_separate	workspace
 thrum-render	synthetic::mesh_arena::tests::growth_keeps_every_row_and_live_reservation_follows_the_scene	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::mesh_route::tests::admission::invalid_selections_are_refused_and_a_valid_one_prepares	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::mesh_route::tests::aloft::sun_cascades_gpu_aloft_casters_draw_into_cascades_only	feature:thrum-render:creation-counters, workspace
