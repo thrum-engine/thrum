@@ -1,6 +1,6 @@
 use std::{
     any::TypeId,
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, VecDeque, hash_map::Entry},
     sync::Arc,
 };
 
@@ -38,6 +38,8 @@ pub(crate) struct Happened {
     /// The match itself says so.
     pub(crate) confirmed: bool,
     pub(crate) events: EventBuffers,
+    /// The stable identity of each control emission survives a mode change.
+    pub(crate) ranges: Vec<Range>,
     /// The events that answer a press, which the screen reads at once.
     pub(crate) answered: Vec<Answer>,
     /// How many of each type, at the head of its buffer, are not for this scene's screen.
@@ -63,17 +65,92 @@ pub(super) struct Batch {
 /// The most batches kept for a screen that draws nothing.
 const UNDRAWN: usize = 64;
 
+/// One branch, whether predicted by a single controller or the whole world.
+/// A pending moment can be withdrawn on rollback. A delivered control
+/// keeps its key until the host confirms it.
+#[derive(Default)]
+pub(crate) struct FeedbackLedger {
+    controls: HashMap<Emission, Option<u64>>,
+    pub(crate) effects: Told,
+}
+
+fn control(ranges: &[Range], tick: u64, kind: TypeId, index: usize) -> Option<Emission> {
+    ranges
+        .iter()
+        .find(|entry| entry.kind == kind && (entry.start..entry.end).contains(&index))
+        .map(|entry| entry.key(tick, index))
+}
+
+impl FeedbackLedger {
+    fn first(&mut self, emission: Emission, moment: u64) -> bool {
+        if let Entry::Vacant(slot) = self.controls.entry(emission) {
+            slot.insert(Some(moment));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Controls are identified by player, invocation and ordinal in either
+    /// predictor. Incidental effects can instead move slightly on replay.
+    pub(crate) fn announce(
+        &mut self,
+        happened: &Happened,
+        position: (TypeId, usize),
+        moment: u64,
+        near: u64,
+        who: &dyn Fn(Entity) -> u128,
+    ) -> bool {
+        let (kind, index) = position;
+        if let Some(key) = control(&happened.ranges, happened.tick, kind, index) {
+            return self.first(key, moment);
+        }
+        self.effects.tell(
+            (happened.tick, moment),
+            kind,
+            happened.events.mark(kind, index, who),
+            near,
+        )
+    }
+
+    fn reached(&mut self, moment: u64) {
+        for pending in self.controls.values_mut() {
+            if pending.is_some_and(|at| at <= moment) {
+                *pending = None;
+            }
+        }
+    }
+
+    fn play_again(&mut self, after: u64, reached: u64) {
+        self.controls
+            .retain(|entry, pending| entry.tick <= after || pending.is_none());
+        self.effects.play_again(after, reached);
+    }
+
+    fn confirm(&mut self, tick: u64) {
+        self.controls.retain(|entry, _| entry.tick > tick);
+    }
+
+    pub(crate) fn settle(&mut self, tick: u64, near: u64) {
+        self.confirm(tick);
+        self.effects.settle(tick, near);
+    }
+
+    fn reset(&mut self) {
+        self.controls.clear();
+        self.effects.forget();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ScreenEmissions {
-    shown: HashSet<Emission>,
+    pub(crate) ledger: FeedbackLedger,
     /// What this machine ran ahead, until its picture reaches it.
     ahead: VecDeque<(u64, EventBuffers)>,
     queue: VecDeque<(u64, EventBuffers)>,
     serial: u64,
     /// The screen of a guest, which hears of some events before the match has borne them out.
     pub(crate) early: bool,
-    /// What this screen heard of ticks that a world played ahead may still take back.
-    pub(crate) told: Told,
     /// The ticks played again so far, which are told once the world is back where it was.
     pub(crate) again: Vec<Happened>,
     /// How far the picture has come in a world played ahead.
@@ -89,13 +166,8 @@ impl ScreenEmissions {
             for moment in moments(batch.tick) {
                 let next = batch.events.select(|kind, index| {
                     moment_of(batch.tick, &batch.answers, kind, index) == moment
-                        && batch
-                            .ranges
-                            .iter()
-                            .find(|entry| {
-                                entry.kind == kind && (entry.start..entry.end).contains(&index)
-                            })
-                            .is_some_and(|entry| self.shown.insert(entry.key(batch.tick, index)))
+                        && control(&batch.ranges, batch.tick, kind, index)
+                            .is_some_and(|key| self.ledger.first(key, moment))
                 });
                 self.deliver(moment, next);
             }
@@ -117,7 +189,7 @@ impl ScreenEmissions {
 
     /// Every tick after this one is about to be played again, and what no picture has reached of them is told anew.
     pub(crate) fn play_again(&mut self, after: u64) {
-        self.told.play_again(after, self.reached);
+        self.ledger.play_again(after, self.reached);
         self.ahead
             .retain(|(moment, _)| *moment <= at_the_end(after));
     }
@@ -157,6 +229,9 @@ impl ScreenEmissions {
                 self.queue.pop_front();
             }
         }
+        if self.serial != before {
+            self.ledger.reached(moment);
+        }
         self.serial != before
     }
 
@@ -170,16 +245,13 @@ impl ScreenEmissions {
     /// Whether this machine has not run an event of a tick ahead, so that the match is first to tell
     /// of it.
     pub(crate) fn is_news(&self, tick: u64, ranges: &[Range], kind: TypeId, index: usize) -> bool {
-        !ranges.iter().any(|entry| {
-            entry.kind == kind
-                && (entry.start..entry.end).contains(&index)
-                && self.shown.contains(&entry.key(tick, index))
-        })
+        control(ranges, tick, kind, index)
+            .is_none_or(|key| !self.ledger.controls.contains_key(&key))
     }
 
     /// The match has told of this tick, so nothing before it is run ahead again.
     pub(crate) fn confirm(&mut self, tick: u64) {
-        self.shown.retain(|entry| entry.tick > tick);
+        self.ledger.confirm(tick);
     }
 
     pub(crate) fn append<E: crate::Event>(&self, after: &mut u64, output: &mut Vec<E>) {
@@ -190,12 +262,43 @@ impl ScreenEmissions {
     }
 
     pub(crate) fn reset(&mut self) {
-        self.shown.clear();
+        self.ledger.reset();
         self.ahead.clear();
         self.queue.clear();
-        self.told.forget();
         self.again.clear();
         self.certain.clear();
         // Keep the presentation cursor monotone across baseline repair.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Emission, FeedbackLedger, Player, TypeId};
+
+    #[test]
+    fn only_heard_feedback_survives_a_branch_change_until_confirmation() {
+        let first = Emission {
+            tick: 12,
+            player: Player::FIRST,
+            invocation: 3,
+            kind: TypeId::of::<u32>(),
+            ordinal: 0,
+        };
+        let second = Emission {
+            ordinal: 1,
+            ..first
+        };
+        let mut ledger = FeedbackLedger::default();
+        assert!(ledger.first(first, 24));
+        assert!(ledger.first(second, 25));
+        ledger.reached(24);
+        ledger.play_again(11, 24);
+        assert!(!ledger.first(first, 24));
+        assert!(ledger.first(second, 25));
+        ledger.settle(12, 2);
+        assert!(ledger.controls.is_empty());
+        assert!(ledger.first(first, 24));
+        ledger.reset();
+        assert!(ledger.first(first, 24));
     }
 }

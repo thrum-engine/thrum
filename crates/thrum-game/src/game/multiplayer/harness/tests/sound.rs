@@ -58,6 +58,16 @@ fn a_predicted_hit_sound_plays_once_through_confirmation() -> Result {
 }
 
 fn hit_sounds_once(cost: Seconds) -> Result {
+    hit_across_modes(cost, cost)
+}
+
+#[test]
+fn a_controller_hit_is_not_sounded_again_when_the_world_catches_up() -> Result {
+    hit_across_modes(seconds(0.005), Seconds::ZERO)
+}
+
+fn hit_across_modes(cost: Seconds, following: Seconds) -> Result {
+    use crate::game::multiplayer::ahead::Cost;
     let mut table = TestMatch::setup(|| fixture_game(game()))
         .tick_cost(cost)
         .start_match()?;
@@ -80,6 +90,13 @@ fn hit_sounds_once(cost: Seconds) -> Result {
         1,
         "the predicted hit sounds"
     );
+    table.peers[peer.0].replica.world_mut().guesses.cost = Cost::said(following);
+    table.pulse()?;
+    if cost != following {
+        let guest = &table.peers[peer.0].replica;
+        assert!(guest.played_ahead().is_some_and(|ahead| ahead.world));
+        assert!(guest.stepped() < authored);
+    }
     table.step_for(seconds(0.75))?;
     assert!(
         table.peers[peer.0].replica.stepped() >= authored,

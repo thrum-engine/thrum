@@ -319,7 +319,8 @@ impl MatchWorld {
             .presentation
             .screen
             .predicted_events
-            .told
+            .ledger
+            .effects
             .taken_back();
         net.whole = ahead.world;
         net.why = why;
@@ -532,6 +533,10 @@ impl TestGame {
             tick: committed.endpoint.tick(),
             confirmed,
             events: std::mem::take(&mut committed.fresh_emissions),
+            ranges: committed
+                .control_emissions
+                .as_mut()
+                .map_or_else(Vec::new, std::mem::take),
             answered: std::mem::take(&mut committed.answered),
             skip: committed.outgoing.clone(),
             cuts: std::mem::take(&mut committed.pose_cuts),
@@ -595,7 +600,10 @@ impl TestGame {
             // A picture shows a jump whenever it comes.
             let at = (tick, 0);
             if self.session.world.runtime.handle(entity.stable()).is_some()
-                && (heard.told).tell(at, TypeId::of::<Jump>(), low(names.of(entity)), near)
+                && heard
+                    .ledger
+                    .effects
+                    .tell(at, TypeId::of::<Jump>(), low(names.of(entity)), near)
             {
                 screen.pending_pose_cuts.insert(entity);
             }
@@ -606,12 +614,9 @@ impl TestGame {
                 let news = happened.events.select(|kind, index| {
                     happened.is_for(kind, index)
                         && moment_of(tick, &happened.answered, kind, index) == moment
-                        && (heard.told).tell(
-                            (tick, moment),
-                            kind,
-                            happened.events.mark(kind, index, &who),
-                            near,
-                        )
+                        && heard
+                            .ledger
+                            .announce(happened, (kind, index), moment, near, &who)
                 });
                 heard.deliver(moment, news);
             }
@@ -635,7 +640,7 @@ impl TestGame {
         self.presentation
             .screen
             .predicted_events
-            .told
+            .ledger
             .settle(tick, near);
         let lives = |entity: Entity| self.session.world.runtime.handle(entity.stable()).is_some();
         let births = &mut self.presentation.screen.prediction.whole.births;

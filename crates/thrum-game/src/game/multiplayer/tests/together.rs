@@ -313,3 +313,48 @@ fn what_a_guest_is_told_never_names_a_value_of_the_code() {
     let screen = &table.guests[guest];
     assert!(!screen.is_match() || screen.my_player().is_err());
 }
+
+#[test]
+fn the_host_trace_has_one_row_for_every_tick_in_a_catch_up() -> Result {
+    let game = fixture_game(two_seats()).start_live_match(false, true)?;
+    let identity = game.match_identity()?;
+    let mut running = RunningGame::listen(game, identity, "127.0.0.1:0".parse().unwrap(), false)?;
+    let temp = thrum_test_support::Scratch::new("match-trace");
+    let path = temp.join("trace.jsonl");
+    let file = std::fs::File::create(&path).unwrap();
+    running.advance_match(Duration::ZERO)?;
+    let start = running.committed_tick();
+    let RunningGame::Listen(host) = &mut running else {
+        panic!("a listen host")
+    };
+    host.trace = Some(file);
+    running.advance_match(Duration::from_millis(70))?;
+    let end = running.committed_tick();
+    assert!(end >= start + 3);
+    let read = std::fs::read_to_string(&path).unwrap();
+    let rows: Vec<serde_json::Value> = read
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let ticks: Vec<u64> = rows
+        .iter()
+        .map(|row| row["commit_tick"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ticks, (start + 1..=end).collect::<Vec<_>>());
+    assert_eq!(
+        rows.last().unwrap()["digest"],
+        format!("{:016x}", running.digest())
+    );
+    // A trace that fills up cannot make a committed tick fail, or stop the next.
+    let RunningGame::Listen(host) = &mut running else {
+        panic!("a listen host")
+    };
+    host.trace = Some(std::fs::File::open(&path).unwrap());
+    running.advance_match(Duration::from_millis(140))?;
+    assert!(running.committed_tick() >= end + 3);
+    let RunningGame::Listen(host) = &mut running else {
+        panic!("a listen host")
+    };
+    assert!(host.trace.is_none());
+    Ok(())
+}

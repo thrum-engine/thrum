@@ -51,8 +51,9 @@ impl ScreenState {
 impl Target {
     fn renumber(&mut self, renumbered: &Renumbered) {
         if let Self::Entity(entity) = self {
-            // One that did not come to be is followed until the game says otherwise, as one that is gone is.
-            *entity = renumbered.of(*entity).unwrap_or(*entity);
+            // An unmatched prediction releases the rig at the last point it
+            // showed. The same number may already belong to a different birth.
+            *self = renumbered.of(*entity).map_or(Self::Point, Self::Entity);
         }
     }
 }
@@ -66,5 +67,28 @@ impl Spot3d {
         let now = renumbered.of(*entity);
         *entity = now.unwrap_or(*entity);
         now.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Renumbered, Target};
+    use crate::Entity;
+
+    #[test]
+    fn both_cameras_release_a_prediction_when_its_slot_is_reused() {
+        let old = Entity(3);
+        let ours = Entity(4);
+        let next = Entity(5);
+        let replaced = Renumbered::new([(old, None), (ours, Some(next))].into(), &[old, next]);
+        let mut flat = crate::Camera2d::fit_height(10.).following(old);
+        let mut deep = crate::Camera3d::following(old);
+        for target in [&mut flat.target, &mut deep.target] {
+            target.renumber(&replaced);
+            assert!(matches!(target, Target::Point));
+            *target = Target::Entity(ours);
+            target.renumber(&replaced);
+            assert!(matches!(*target, Target::Entity(entity) if entity==next));
+        }
     }
 }

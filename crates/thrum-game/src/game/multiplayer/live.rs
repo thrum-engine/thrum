@@ -82,6 +82,8 @@ pub(in crate::game) struct Listen {
     windowed: bool,
     /// Under the launch contract: the rule-set identity the report gives with the ticket.
     report: Option<String>,
+    /// The host writes at the exact confirmation boundary, even during catch-up.
+    pub(super) trace: Option<std::fs::File>,
     /// Links handed to the session, until it lets each go.
     links: Vec<u64>,
     // Dropped last: a session that goes closes its links with the reason, which this carries.
@@ -219,6 +221,7 @@ impl RunningGame {
             ticket_announced: false,
             windowed,
             report: None,
+            trace: None,
             links: Vec::new(),
             carrier,
         })))
@@ -324,6 +327,15 @@ impl RunningGame {
         Ok(Some(
             u32::try_from(self.committed_tick().saturating_sub(before)).unwrap_or(u32::MAX),
         ))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn serving(&mut self) -> &mut Listen {
+        match self {
+            Self::Listen(host) => host,
+            #[cfg(thrum_play)]
+            _ => unreachable!("a windowless match hosts until it ends"),
+        }
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -577,6 +589,37 @@ impl Guest {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Listen {
+    /// A failed trace is an output warning. The match has already told peers
+    /// that this tick stands, and the next tick must still run.
+    fn write_trace(&mut self, row: &serde_json::Value) {
+        if let Some(file) = &mut self.trace
+            && let Err(error) = writeln!(file, "{row}")
+        {
+            self.trace = None;
+            let game = &mut self.session.world_mut().game;
+            game.session.saves.storage.notices.push(format!(
+                "The match trace stopped after a write error. {error}"
+            ));
+            game.report_notices();
+        }
+    }
+
+    /// Keep a mismatch in the trace before a repair hides it.
+    fn trace_divergences(&mut self) {
+        if self.trace.is_some() {
+            while let Some(divergence) = self.session.take_divergence() {
+                let parts = divergence.parts.iter().map(|part| format!("{part:032x}"));
+                let row = serde_json::json!({"divergence": {
+                    "slot": divergence.slot, "tick": divergence.tick,
+                    "expected": divergence.expected.map(|digest| format!("{digest:016x}")),
+                    "actual": divergence.actual.map(|digest| format!("{digest:016x}")),
+                    "parts": parts.collect::<Vec<_>>(),
+                }});
+                self.write_trace(&row);
+            }
+        }
+    }
+
     fn advance(&mut self, now: u64) -> Result {
         if !self.ticket_announced
             && let Some(ticket) = self.carrier.ticket()
@@ -639,6 +682,12 @@ impl Listen {
                 drive::stage(&mut self.session, target)?;
             }
             self.session.advance(now, target);
+            if self.trace.is_some()
+                && self.session.world().tick() == target
+                && let Some(row) = self.session.world().game.match_witness()
+            {
+                self.write_trace(&row);
+            }
             if let Some(error) = self.session.take_step_error() {
                 return Err(error);
             }
@@ -837,12 +886,11 @@ impl Game {
         let mut watch = contract::Watch::start(contract);
         let identity = game.match_identity()?;
         let mut running = RunningGame::listen(game, identity, address, false)?;
-        if watch.serves_a_contract()
-            && let RunningGame::Listen(host) = &mut running
-        {
+        let host = running.serving();
+        if watch.serves_a_contract() {
             host.report = Some(super::service::rule_set_hex(mode_identity(identity, false)));
         }
-        let mut trace = options
+        host.trace = options
             .trace
             .map(std::fs::File::create)
             .transpose()
@@ -850,43 +898,16 @@ impl Game {
         let started = std::time::Instant::now();
         let mut failed = None;
         loop {
-            let advanced = match running.advance_match(started.elapsed()) {
-                Ok(advanced) => advanced,
-                // The rules refused a tick: the match has ended, and its players hear that before the process goes.
+            match running.advance_match(started.elapsed()) {
+                Ok(_) => {}
+                // Keep serving long enough for every player to learn why the host stopped.
                 Err(error) if failed.is_none() && running.has_ended() => {
                     failed = Some(error);
-                    None
                 }
                 Err(error) => return Err(error),
-            };
-            if advanced.is_some_and(|count| count > 0)
-                && let Some(trace) = &mut trace
-                && let Some(row) = running.match_witness()
-            {
-                writeln!(trace, "{row}").map_err(drive::link_error)?;
             }
-            // A replica that found its world unequal to the host's: kept in the trace, as the
-            // repair that follows hides it from the digests.
-            if let Some(trace) = &mut trace
-                && let RunningGame::Listen(host) = &mut running
-            {
-                while let Some(divergence) = host.session.take_divergence() {
-                    let parts = divergence.parts.iter().map(|part| format!("{part:032x}"));
-                    let row = serde_json::json!({"divergence": {
-                        "slot": divergence.slot, "tick": divergence.tick,
-                        "expected": divergence.expected.map(|digest| format!("{digest:016x}")),
-                        "actual": divergence.actual.map(|digest| format!("{digest:016x}")),
-                        "parts": parts.collect::<Vec<_>>(),
-                    }});
-                    writeln!(trace, "{row}").map_err(drive::link_error)?;
-                }
-            }
-            #[cfg(thrum_play)]
-            let RunningGame::Listen(host) = &mut running else {
-                unreachable!("a windowless match hosts until it ends")
-            };
-            #[cfg(not(thrum_play))]
-            let RunningGame::Listen(host) = &mut running;
+            let host = running.serving();
+            host.trace_divergences();
             if watch.exit(host, started.elapsed()) {
                 return failed.map_or(Ok(()), Err);
             }
