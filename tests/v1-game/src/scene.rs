@@ -712,6 +712,7 @@ mod tests {
 
     #[test]
     fn reused_slot_retags_gpu_history_even_when_pose_is_unchanged() {
+        const LAST: u32 = (1 << 23) - 1;
         let mut scene = SyntheticScene::grid(1).expect("one GPU slot");
         let mut extractor = RenderExtractor::new(1, 1);
         let mut changed = Vec::new();
@@ -722,10 +723,10 @@ mod tests {
                 timeline: 0,
             },
             [0.0; 3],
-            |sink| assert!(sink.push(0, u64::from(u32::MAX), 7, [0.0; 3], 0)),
+            |sink| assert!(sink.push(0, u64::from(LAST), 7, [0.0; 3], 0)),
         );
         scene.apply_render_columns(extractor.frame(), &mut changed);
-        assert_eq!(scene.instances[0].generation(), u32::MAX);
+        assert_eq!(scene.instances[0].generation(), LAST);
         extractor.extract(
             SourceTick {
                 epoch: 1,
@@ -733,7 +734,7 @@ mod tests {
                 timeline: 0,
             },
             [0.0; 3],
-            |sink| assert!(sink.push(0, u64::from(u32::MAX) + 1, 8, [0.0; 3], 0)),
+            |sink| assert!(sink.push(0, u64::from(LAST) + 1, 8, [0.0; 3], 0)),
         );
         assert!(!extractor.frame().history_valid()[0]);
         scene.apply_render_columns(extractor.frame(), &mut changed);
@@ -746,7 +747,7 @@ mod tests {
                 timeline: 0,
             },
             [0.0; 3],
-            |sink| assert!(sink.push(0, u64::from(u32::MAX) + 2, 9, [0.0; 3], 0)),
+            |sink| assert!(sink.push(0, u64::from(LAST) + 2, 9, [0.0; 3], 0)),
         );
         scene.apply_render_columns(extractor.frame(), &mut changed);
         assert_eq!(changed, [0], "next wrapped generation must retag the slot");
