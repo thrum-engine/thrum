@@ -1621,13 +1621,16 @@ impl ScreenState {
                 continue;
             }
             #[cfg(feature = "dev")]
-            let observation = self.trace.as_ref().map(|trace| {
+            if let Some(trace) = &self.trace {
                 trace
                     .lock()
                     .expect("frame trace")
                     .push(serde_json::json!({"handler":callback.name}));
-                FrameEffects::before(self)
-            });
+            }
+            let draft = CallbackDraft::begin(self);
+            #[cfg(feature = "multiplayer")]
+            let lobby = self.session.begin_requests();
+            self.speaker.get_mut().begin_requests();
             let mut cursor = std::mem::take(self.cursor(callback.slot));
             let context = FrameContext {
                 #[cfg(feature = "dev")]
@@ -1680,14 +1683,12 @@ impl ScreenState {
             let call = || self.notes.time(Work::Frame, || callback.name.into(), call);
             let ran = crate::fault::run(at, call).flatten();
             self.cursors[callback.slot] = cursor;
-            #[cfg(feature = "sound")]
-            if let Some(sounded) = &mut self.sounded
-                && self.speaker.get_mut().plays() > plays
-            {
-                sounded.played(callback, &self.cursors[callback.slot], events, reached);
-            }
             let fault = self.interface.get_mut().fault.take();
             if let Err(error) = ran.and_then(|()| fault.map_or(Ok(()), Err)) {
+                draft.rollback(self);
+                #[cfg(feature = "multiplayer")]
+                self.session.reject_requests(lobby);
+                self.speaker.get_mut().reject_requests();
                 let error = error.failed(at);
                 #[cfg(feature = "dev")]
                 if let Some(left_out) = &mut self.left_out {
@@ -1699,9 +1700,15 @@ impl ScreenState {
                 }
                 return Err(error);
             }
+            #[cfg(feature = "sound")]
+            if let Some(sounded) = &mut self.sounded
+                && self.speaker.get_mut().plays() > plays
+            {
+                sounded.played(callback, &self.cursors[callback.slot], events, reached);
+            }
             #[cfg(feature = "dev")]
-            if let Some(before) = observation {
-                before.record(self);
+            if self.trace.is_some() {
+                draft.record(self);
             }
             let cursor = &mut self.cursors[callback.slot];
             cursor.last = Some(cursor.reaches(reached));
@@ -1711,29 +1718,60 @@ impl ScreenState {
     }
 }
 
-#[cfg(feature = "dev")]
-struct FrameEffects {
+/// A callback appends to this viewer’s submission. Save only the lengths of append-only
+/// queues and the previous values of requests it can replace. On refusal neither the
+/// next callback nor the session sees any part of the attempted request.
+struct CallbackDraft {
     commands: usize,
     replies: usize,
     saves: usize,
+    wishes: usize,
     pause: Option<bool>,
-    scene: bool,
-    context: InputContext,
+    scene: Option<crate::runtime::ValueRef>,
+    restore: Option<crate::save::params::RestoreRequest>,
+    options: Vec<crate::runtime::ValueRef>,
+    window: window::Window,
+    #[cfg(feature = "multiplayer")]
+    refused: usize,
+    context: Option<InputContext>,
 }
 
-#[cfg(feature = "dev")]
-impl FrameEffects {
-    fn before(screen: &ScreenState) -> Self {
+impl CallbackDraft {
+    fn begin(screen: &mut ScreenState) -> Self {
         Self {
-            commands: screen.outbox.borrow().len(),
-            replies: screen.replies.borrow().len(),
-            saves: screen.save_requests.borrow().len(),
+            commands: screen.outbox.get_mut().len(),
+            replies: screen.replies.get_mut().len(),
+            saves: screen.save_requests.get_mut().len(),
+            wishes: screen.seats.wishes.get_mut().len(),
             pause: screen.requested_pause.get(),
-            scene: screen.requested_scene.borrow().is_some(),
-            context: screen.value::<InputContext>().unwrap_or_default(),
+            scene: screen.requested_scene.get_mut().clone(),
+            restore: screen.requested_restore.get_mut().clone(),
+            options: screen.asked_options.get_mut().clone(),
+            window: *screen.window.get_mut(),
+            #[cfg(feature = "multiplayer")]
+            refused: screen.match_saves.refused.get_mut().len(),
+            context: screen.value::<InputContext>(),
         }
     }
 
+    fn rollback(self, screen: &mut ScreenState) {
+        screen.outbox.get_mut().truncate(self.commands);
+        screen.replies.get_mut().truncate(self.replies);
+        screen.save_requests.get_mut().truncate(self.saves);
+        screen.seats.wishes.get_mut().truncate(self.wishes);
+        screen.requested_pause.set(self.pause);
+        *screen.requested_scene.get_mut() = self.scene;
+        *screen.requested_restore.get_mut() = self.restore;
+        *screen.asked_options.get_mut() = self.options;
+        *screen.window.get_mut() = self.window;
+        #[cfg(feature = "multiplayer")]
+        screen.match_saves.refused.get_mut().truncate(self.refused);
+        if let Some(context) = self.context {
+            screen.set_value(context);
+        }
+    }
+
+    #[cfg(feature = "dev")]
     fn record(self, screen: &ScreenState) {
         use crate::Data;
         use serde_json::json;
@@ -1757,7 +1795,7 @@ impl FrameEffects {
         {
             rows.push(json!({"request":if value{"pause"}else{"resume"}}));
         }
-        if !self.scene
+        if self.scene.is_none()
             && let Some(scene) = screen.requested_scene.borrow().as_ref()
         {
             rows.push(
@@ -1765,9 +1803,9 @@ impl FrameEffects {
             );
         }
         if let Some(context) = screen.value::<InputContext>()
-            && context != self.context
+            && context != self.context.unwrap_or_default()
         {
-            rows.push(json!({"request":"context","before":self.context.0,"after":context.0}));
+            rows.push(json!({"request":"context","before":self.context.unwrap_or_default().0,"after":context.0}));
         }
     }
 }

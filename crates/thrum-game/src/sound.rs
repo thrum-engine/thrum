@@ -699,12 +699,7 @@ impl ShownSound<'_> {
     /// fn soft(sound: &mut thrum::ShownSound) { sound.volume(0.3); }
     /// ```
     pub fn volume(&mut self, volume: f32) -> &mut Self {
-        self.speaker
-            .borrow_mut()
-            .shown
-            .entry(self.entity)
-            .or_default()
-            .volume = Some(volume);
+        self.speaker.borrow_mut().override_for(self.entity).volume = Some(volume);
         self
     }
 
@@ -714,12 +709,7 @@ impl ShownSound<'_> {
     /// fn fast(sound: &mut thrum::ShownSound) { sound.pitch(1.5); }
     /// ```
     pub fn pitch(&mut self, pitch: f32) -> &mut Self {
-        self.speaker
-            .borrow_mut()
-            .shown
-            .entry(self.entity)
-            .or_default()
-            .pitch = Some(pitch);
+        self.speaker.borrow_mut().override_for(self.entity).pitch = Some(pitch);
         self
     }
 
@@ -730,12 +720,7 @@ impl ShownSound<'_> {
     /// fn door(sound: &mut thrum::ShownSound, open: bool) { sound.muffled(if open { 0.0 } else { 0.7 }); }
     /// ```
     pub fn muffled(&mut self, muffle: f32) -> &mut Self {
-        self.speaker
-            .borrow_mut()
-            .shown
-            .entry(self.entity)
-            .or_default()
-            .muffle = Some(share(muffle));
+        self.speaker.borrow_mut().override_for(self.entity).muffle = Some(share(muffle));
         self
     }
 
@@ -984,10 +969,20 @@ pub(crate) struct Said<'a> {
     pub(crate) tick: u64,
 }
 
+/// Only overrides and random choices actually touched by a callback need an undo entry.
+#[derive(Default)]
+struct SoundDraft {
+    start: usize,
+    seed: u64,
+    takes: Vec<(Location<'static>, Option<usize>)>,
+    shown: Vec<(Entity, Option<ShownSettings>)>,
+}
+
 /// One screen's sound: what frame functions said this picture and what was heard before.
 #[derive(Default)]
 pub(crate) struct Speaker {
     queued: Vec<Queued>,
+    draft: SoundDraft,
     shown: HashMap<Entity, ShownSettings>,
     said: Vec<(u64, PlayedSound, Line)>,
     /// The frame function that is running.
@@ -1026,6 +1021,39 @@ pub(crate) struct Speaker {
 }
 
 impl Speaker {
+    pub(crate) fn begin_requests(&mut self) {
+        self.draft.start = self.queued.len();
+        self.draft.seed = self.seed;
+        self.draft.takes.clear();
+        self.draft.shown.clear();
+    }
+
+    fn override_for(&mut self, entity: Entity) -> &mut ShownSettings {
+        self.draft
+            .shown
+            .push((entity, self.shown.get(&entity).copied()));
+        self.shown.entry(entity).or_default()
+    }
+
+    pub(crate) fn reject_requests(&mut self) {
+        self.queued.truncate(self.draft.start);
+        self.seed = self.draft.seed;
+        for (line, last) in self.draft.takes.drain(..).rev() {
+            if let Some(take) = last {
+                self.takes.insert(line, take);
+            } else {
+                self.takes.remove(&line);
+            }
+        }
+        for (entity, before) in self.draft.shown.drain(..).rev() {
+            if let Some(value) = before {
+                self.shown.insert(entity, value);
+            } else {
+                self.shown.remove(&entity);
+            }
+        }
+    }
+
     /// The entities whose sound a frame function changed in this picture.
     pub(crate) fn dressed(&self) -> impl Iterator<Item = Entity> + '_ {
         self.shown.keys().copied()
@@ -1078,7 +1106,8 @@ impl Speaker {
         if count > 1 && last.is_some_and(|last| take >= last) {
             take += 1;
         }
-        self.takes.insert(*line, take);
+        let previous = self.takes.insert(*line, take);
+        self.draft.takes.push((*line, previous));
         take
     }
 

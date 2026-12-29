@@ -71,7 +71,27 @@ pub(crate) struct ScreenSession {
     pub(in crate::game) home: Option<(u64, Vec<u8>)>,
 }
 
+pub(crate) struct PendingRequests {
+    intent: Option<Intent>,
+    dropped: Option<String>,
+    copy: Option<String>,
+}
+
 impl ScreenSession {
+    pub(crate) fn begin_requests(&mut self) -> PendingRequests {
+        PendingRequests {
+            intent: self.intent.get_mut().clone(),
+            dropped: self.dropped_ticket.get_mut().clone(),
+            copy: self.ticket_copy.get_mut().clone(),
+        }
+    }
+
+    pub(crate) fn reject_requests(&mut self, old: PendingRequests) {
+        *self.intent.get_mut() = old.intent;
+        *self.dropped_ticket.get_mut() = old.dropped;
+        *self.ticket_copy.get_mut() = old.copy;
+    }
+
     pub(super) fn close(&mut self, reason: super::closing::CloseReason) {
         self.state = SessionState::Closed {
             reason: reason.message().to_owned(),

@@ -342,3 +342,65 @@ fn a_reconnect_stay_cannot_occupy_a_public_slot() -> Result {
     assert!(Slot::new(STAY_SLOT.name()).check().is_err());
     Ok(())
 }
+
+#[cfg(all(feature = "dev", panic = "unwind"))]
+#[test]
+fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
+    #[derive(Scene, Default)]
+    struct Lobby;
+
+    let ask = |saves: Saves<'_>, mut outbox: Outbox<'_>, pause: Pause<'_>| {
+        saves.save::<Score>(Slot::new("other"));
+        let _ = outbox.send(Mark);
+        pause.off();
+    };
+
+    let fail = |saves: Saves<'_>,
+                mut request: Request<'_>,
+                mut outbox: Outbox<'_>,
+                pause: Pause<'_>,
+                mut audio: Audio<'_>| {
+        saves.save::<Score>(Slot::AUTO);
+        request.scene(Lobby).restoring::<Score>(Slot::new("late"));
+        let _ = outbox.send(Mark);
+        pause.on();
+        let _ = audio
+            .play_any(&[
+                SoundAsset::new("sounds/gone"),
+                SoundAsset::new("sounds/refused"),
+            ])
+            .pitch_between(0.9, 1.1);
+        assert!(std::hint::black_box(false), "discard only this handler");
+    };
+
+    for continued in [true, false] {
+        let mut game = Game::new("Guard")
+            .save(|| Score(9))
+            .scene(move |scene: &mut Scene<Lobby>| {
+                scene.accepts::<Lobby>();
+                scene.each_frame((ask, fail));
+            })
+            .test_setup()
+            .with_save(Slot::AUTO, Score(2))
+            .start()?;
+        game.presentation.screen.left_out = continued.then(Vec::new);
+        let frame = game.draw_sample(0.01, Some(1.0), None);
+        assert_eq!(frame.is_ok(), continued, "{frame:?}");
+        assert_eq!(game.slot::<Score>(Slot::AUTO), Loaded::Ready(Score(2)));
+        if continued {
+            assert_eq!(game.screen().sounds().len(), 0);
+            assert_eq!(
+                game.slot::<Score>(Slot::new("other")),
+                Loaded::Ready(Score(9))
+            );
+        } else {
+            assert_eq!(game.presentation.screen.save_requests.get_mut().len(), 1);
+            assert_eq!(game.presentation.screen.requested_pause.get(), Some(false));
+        }
+        let screen = &mut game.presentation.screen;
+        assert_eq!(screen.outbox.get_mut().len(), 1);
+        assert!(screen.requested_scene.get_mut().is_none());
+        assert!(screen.requested_restore.get_mut().is_none());
+    }
+    Ok(())
+}
