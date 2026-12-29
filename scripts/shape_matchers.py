@@ -488,7 +488,10 @@ def owner_rules(root, relative, code, comments):
     for hit in GLOBALS.finditer(code):
         if relative == "crates/thrum-game/src/library.rs" and hit["name"] == "REGISTRY":
             continue  # Declaration collection under the loader's library_set, before Game::compile.
-        yield "runtime-registry", hit.start()
+        # Test fixtures can live in an out-of-line child whose own file has
+        # no cfg. An unchanged parent determines whether it can ship.
+        if not below_test_module(root, relative):
+            yield "runtime-registry", hit.start()
     if "contains" in code:
         seen = set()
         for pattern in (CONTAINS_FN, PROGRAM_QUERY):

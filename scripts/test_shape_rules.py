@@ -628,6 +628,18 @@ test_role="fixtures"
         self.pair("live-authority", "fn show(g: &TestGame) {}", "fn show(g: &Snapshot) {}",
                   "crates/thrum-game/src/presentation/screen.rs")
 
+    def test_only_a_positive_test_ancestor_exempts_a_fixture_registry(self):
+        base = "crates/thrum-render/src/"
+        self.write(base + "lib.rs", "#[cfg(test)] mod permit;\nmod runtime;")
+        self.write(base + "runtime.rs", "#[cfg(all(test, unix))] mod mock;\n#[cfg(any(test, unix))] mod live;")
+        self.write(base + "runtime/mock.rs", "mod support;")
+        path = base + "runtime/live.rs"
+        for child in ("permit.rs", "runtime/mock/support.rs", "runtime/live.rs"):
+            self.write(base + child, "std::thread_local! { static FLAG: Cell<bool> = Cell::new(false); }")
+        self.assertEqual(self.sites("runtime-registry"), [(path, 1)])
+        self.assertEqual(shapes.inventory(self.root, [path])[1]["runtime-registry"], [(path, 1)])
+        self.assertFalse(shapes.inventory(self.root, [base + "runtime/mock/support.rs"])[1]["runtime-registry"])
+
     def test_runtime_registries_and_shader_sniffing(self):
         for snippet in ("thread_local! { static S: Cell<u32> = 0; }",
                         "static S: std::sync::OnceLock<Mutex<Map>> = OnceLock::new();",
