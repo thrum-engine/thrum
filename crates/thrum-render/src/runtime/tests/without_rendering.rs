@@ -156,7 +156,7 @@ async fn host(test_gpu: &thrum_test_support::Gpu, cap: u32) -> RenderWorld<World
             surface: Some(device::surface()),
         },
         World {
-            clock: ClockedWorld::new(
+            clock: ClockedWorld::with_work_clock(
                 Game::default(),
                 ClockConfig {
                     tick_hz: NonZeroU32::new(10).expect("tick rate"),

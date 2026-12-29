@@ -113,7 +113,7 @@ fn config(cap: u32) -> ClockConfig {
 }
 
 fn world(game: Game, cap: u32) -> ClockedWorld<Game> {
-    ClockedWorld::new(game, config(cap), Duration::ZERO, || Duration::ZERO).expect("clocked game")
+    ClockedWorld::new(game, config(cap), Duration::ZERO).expect("clocked game")
 }
 
 #[test]
@@ -457,10 +457,8 @@ fn first_overload_survives_native_adoption_and_clears_only_after_resume() {
     ));
     drop(lane);
 
-    let mut world = ClockedWorld::new(Game::default(), config(2), Duration::ZERO, || {
-        Duration::ZERO
-    })
-    .expect("second world");
+    let mut world =
+        ClockedWorld::new(Game::default(), config(2), Duration::ZERO).expect("second world");
     world.advance(Duration::from_secs(2)).expect("overload");
     world.pause();
     assert!(matches!(
@@ -515,11 +513,12 @@ fn task_lifecycle_is_idempotent_without_weakening_the_strict_clock_api() {
 fn the_host_work_clock_only_decides_when_to_yield() {
     use std::sync::atomic::{AtomicU64, Ordering};
     let now = AtomicU64::default();
-    let mut measured = ClockedWorld::new(Game::default(), config(4), Duration::ZERO, move || {
-        Duration::from_millis(now.fetch_add(3, Ordering::Relaxed))
-    })
-    .unwrap()
-    .with_tick_work_slice(Duration::from_millis(5));
+    let mut measured =
+        ClockedWorld::with_work_clock(Game::default(), config(4), Duration::ZERO, move || {
+            Duration::from_millis(now.fetch_add(3, Ordering::Relaxed))
+        })
+        .unwrap()
+        .with_tick_work_slice(Duration::from_millis(5));
     let due = Duration::from_millis(400);
     let first = measured.advance(due).unwrap();
     assert_eq!((first.completed_ticks, first.queued_ticks), (2, 2));

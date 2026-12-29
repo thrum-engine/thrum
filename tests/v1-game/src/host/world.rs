@@ -498,9 +498,12 @@ impl WorldDriver {
         let origin = std::time::Instant::now();
         #[cfg(target_arch = "wasm32")]
         let origin = web_time::Instant::now();
-        let world = ClockedWorld::new(game, ClockConfig::default(), Duration::ZERO, move || {
-            origin.elapsed()
-        })
+        let world = ClockedWorld::with_work_clock(
+            game,
+            ClockConfig::default(),
+            Duration::ZERO,
+            move || origin.elapsed(),
+        )
         .map_err(|error| error.to_string())?;
         // Give slow ticks one chance to finish, then preserve the rest of the display callback.
         #[cfg(any(target_arch = "wasm32", target_os = "ios"))]

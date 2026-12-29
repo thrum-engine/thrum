@@ -163,12 +163,25 @@ pub struct ClockedWorld<G: WorldGame> {
 }
 
 impl<G: WorldGame> ClockedWorld<G> {
+    /// Begin at the supplied origin without timing tick work. The tick cap
+    /// still applies. Use [`Self::with_work_clock`] to measure elapsed work
+    /// or to yield on a wall time budget between ticks.
+    /// # Errors
+    /// Refuses an invalid clock configuration before stepping the game.
+    pub fn new(
+        game: G,
+        config: ClockConfig,
+        origin: Duration,
+    ) -> Result<Self, ClockedWorldError<G::Error>> {
+        Self::with_work_clock(game, config, origin, || Duration::ZERO)
+    }
+
     /// Begin the game's fixed clock at the platform's monotonic origin.
     /// The caller's work clock measures completed ticks for reporting and yielding.
     /// Only `advance`'s argument admits game time.
     /// # Errors
     /// Refuses an invalid clock configuration without stepping the game.
-    pub fn new(
+    pub fn with_work_clock(
         game: G,
         config: ClockConfig,
         origin: Duration,

@@ -143,8 +143,7 @@ fn fixture(fail_tick: Option<u64>, publication_busy: bool, backlog: Backlog) -> 
         max_ticks_per_call: NonZeroU32::new(1).expect("cap"),
         max_queued_ticks: NonZeroU32::new(8).expect("queue"),
     };
-    let mut world =
-        ClockedWorld::new(game, config, Duration::ZERO, || Duration::ZERO).expect("clock");
+    let mut world = ClockedWorld::new(game, config, Duration::ZERO).expect("clock");
     let mut origin_offset = Duration::from_millis(350);
     if !matches!(backlog, Backlog::Active) {
         world.game_mut().gated_ticks = 0;

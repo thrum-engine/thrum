@@ -73,14 +73,9 @@ impl WorldGame for Counter {
 }
 
 fn world() -> ClockedWorld<Counter> {
-    ClockedWorld::new(
-        Counter::default(),
-        ClockConfig::default(),
-        Duration::ZERO,
-        || Duration::ZERO,
-    )
-    .expect("clocked world")
-    .with_tick_work_slice(Duration::ZERO)
+    ClockedWorld::new(Counter::default(), ClockConfig::default(), Duration::ZERO)
+        .expect("clocked world")
+        .with_tick_work_slice(Duration::ZERO)
 }
 
 #[test]

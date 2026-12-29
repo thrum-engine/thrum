@@ -47,20 +47,15 @@ impl WorldGame for Game {
 
 #[test]
 fn world_and_lane_sample_their_clock_without_advancing_it() {
-    let mut world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO, || {
-        Duration::ZERO
-    })
-    .expect("world");
+    let mut world =
+        ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO).expect("world");
     world.advance(Duration::from_millis(25)).expect("tick one");
     assert_eq!(world.game().0, 1);
     assert!((world.display_phase_at(Duration::from_millis(15)) - 1.4).abs() < 1e-6);
     assert_eq!(world.presentation_alpha_at(Duration::from_millis(15)), 1.0);
     assert_eq!(world.game().0, 1);
     let origin = Instant::now();
-    let world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO, || {
-        Duration::ZERO
-    })
-    .expect("world");
+    let world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO).expect("world");
     let (mut lane, _) = WorldLane::start_with_clock(world, (), move || origin.elapsed(), || {})
         .expect("resident lane");
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -90,10 +85,7 @@ fn world_and_lane_sample_their_clock_without_advancing_it() {
 #[test]
 fn delayed_observation_retains_a_causal_pair_and_later_poll_reports_all_progress() {
     let origin = Instant::now();
-    let world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO, || {
-        Duration::ZERO
-    })
-    .expect("world");
+    let world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO).expect("world");
     let (mut lane, controls) =
         WorldLane::start_with_clock(world, (), move || origin.elapsed(), || {})
             .expect("world lane");
@@ -140,10 +132,7 @@ fn delayed_observation_retains_a_causal_pair_and_later_poll_reports_all_progress
 #[test]
 fn every_delayed_poll_advances_to_at_least_the_previously_seen_pair() {
     let origin = Instant::now();
-    let world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO, || {
-        Duration::ZERO
-    })
-    .expect("world");
+    let world = ClockedWorld::new(Game(0), ClockConfig::default(), Duration::ZERO).expect("world");
     let (mut lane, controls) =
         WorldLane::start_with_clock(world, (), move || origin.elapsed(), || {})
             .expect("world lane");
