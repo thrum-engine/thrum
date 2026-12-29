@@ -356,3 +356,23 @@ fn one_schedule_starts_independent_runs_with_four_or_six_leases_even_after_resto
         }
     }
 }
+
+#[test]
+fn detached_pages_can_outlive_the_ring_without_taking_a_lease() {
+    let (mut runtime, mut game) = fixture();
+    let mut inspectors = Vec::new();
+    for _ in 0..24 {
+        assert!(runtime.can_publish_next());
+        runtime.step(&mut game, &mut ()).expect("tick");
+        let page = runtime.latest().unwrap();
+        let data = bytes(&page);
+        inspectors.push((page.detach_owned(), data));
+    }
+    for (page, data) in inspectors {
+        assert_eq!(bytes(&page), data);
+        let index = thrum_core::sim::PublicationIndex::new(std::sync::Arc::new(page));
+        index
+            .page()
+            .visit(|handle, id| assert_eq!(index.handle(id), Some(handle)));
+    }
+}

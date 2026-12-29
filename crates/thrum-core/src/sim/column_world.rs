@@ -416,13 +416,13 @@ impl Slot {
     }
 }
 
-struct IdIndex {
+pub(super) struct IdIndex {
     buckets: Vec<Option<(StableId, u32)>>,
     mask: usize,
 }
 
 impl IdIndex {
-    fn new(capacity: usize) -> Self {
+    pub(super) fn new(capacity: usize) -> Self {
         let count = capacity
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
@@ -442,7 +442,7 @@ impl IdIndex {
             .expect("masked hash fits usize")
     }
 
-    fn get(&self, id: StableId) -> Option<u32> {
+    pub(super) fn get(&self, id: StableId) -> Option<u32> {
         let mut bucket = self.home(id);
         loop {
             match self.buckets[bucket] {
@@ -457,7 +457,7 @@ impl IdIndex {
         self.buckets.fill(None);
     }
 
-    fn insert(&mut self, id: StableId, slot: u32) {
+    pub(super) fn insert(&mut self, id: StableId, slot: u32) {
         let mut bucket = self.home(id);
         while self.buckets[bucket].is_some() {
             bucket = (bucket + 1) & self.mask;
@@ -465,7 +465,7 @@ impl IdIndex {
         self.buckets[bucket] = Some((id, slot));
     }
 
-    fn remove(&mut self, id: StableId) {
+    pub(super) fn remove(&mut self, id: StableId) {
         let mut hole = self.home(id);
         while self.buckets[hole].is_some_and(|(key, _)| key != id) {
             hole = (hole + 1) & self.mask;

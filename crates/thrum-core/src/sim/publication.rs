@@ -13,6 +13,9 @@ use super::{
     live_words::LiveWords,
 };
 
+mod index;
+pub use index::PublicationIndex;
+
 pub(super) struct PublicationCopy<T> {
     pub(super) snapshot: fn(&T) -> T,
     pub(super) nested_bytes: fn(&T) -> usize,
@@ -85,6 +88,7 @@ const PAIR_CHANGED: u8 = 16;
 
 pub(super) trait ErasedPublicationColumn: Send + Sync {
     fn as_any(&self) -> &dyn Any;
+    fn detach(&self) -> Box<dyn ErasedPublicationColumn>;
     fn capture(
         &mut self,
         world: &ColumnWorld,
@@ -450,6 +454,9 @@ fn previous_in<'a, T>(
 }
 
 impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for PublicationColumn<T> {
+    fn detach(&self) -> Box<dyn ErasedPublicationColumn> {
+        self.detached_values()
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -908,6 +915,7 @@ fn dirty_slots<'a>(
     )
 }
 
+#[derive(Clone)]
 struct ChangedColumn {
     key: ComponentKey,
     slots: Vec<u32>,
@@ -916,6 +924,7 @@ struct ChangedColumn {
 
 /// Exact endpoint and temporal-pair changes against the last published page.
 /// A component that returned to its published value is absent from its list.
+#[derive(Clone)]
 pub struct PublicationChanges {
     columns: Vec<ChangedColumn>,
     structural: Vec<u32>,
@@ -960,6 +969,7 @@ impl PublicationChanges {
 /// Game types remain in registry-selected columns; page layout and lifecycle
 /// differences belong to the engine.
 pub struct PublicationPage {
+    lineage: std::sync::Arc<()>,
     columns: PublicationColumns,
     id: SnapshotId,
     timeline: u64,
@@ -1051,6 +1061,7 @@ impl PublicationPage {
         };
         let words = capacity.div_ceil(64);
         Self {
+            lineage: std::sync::Arc::new(()),
             columns,
             endpoint,
             pair,
@@ -1323,6 +1334,9 @@ impl PublicationPage {
         self.id.tick = tick;
         self.timeline = timeline;
         self.baseline = source.is_none();
+        if let Some(prior) = source {
+            self.lineage.clone_from(&prior.lineage);
+        }
         self.source_endpoint = source.map(|source| (source.id, source.timeline));
         self.patch_source = self
             .source_endpoint

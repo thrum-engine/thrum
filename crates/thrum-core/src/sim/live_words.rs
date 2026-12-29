@@ -2,6 +2,7 @@
 //! Removing the final bit of a word at the high end trims all trailing zeros.
 //! No generation, free-list order or change tick is inferred from this bound.
 
+#[derive(Clone)]
 pub(super) struct LiveWords {
     bits: Vec<u64>,
     live_high_word: usize,

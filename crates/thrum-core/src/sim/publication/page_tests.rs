@@ -190,7 +190,9 @@ fn generation_reuse_emits_ordered_lifecycle_even_when_component_values_match() {
     let (mut world, mut pages) = fixture(128);
     publish(&mut pages, &world, 0, 0, None, &[]);
     let retained = pages.latest().expect("retained old entity");
+    let mut index = super::PublicationIndex::new(std::sync::Arc::clone(&retained));
     let old = retained.handle(0).expect("old handle");
+    assert_eq!(index.handle(StableId(0)), Some(old));
     world.despawn(old).expect("retire generation");
     let new = world
         .spawn(StableId(99), |entity| {
@@ -212,6 +214,23 @@ fn generation_reuse_emits_ordered_lifecycle_even_when_component_values_match() {
     assert_eq!(page.previous_component::<u32>(new), None);
     assert!(!page.pair_valid(new.slot));
     assert_eq!(retained.component::<u32>(old), Some(&1));
+    assert_eq!(index.advance(std::sync::Arc::clone(&page)), 2);
+    assert_eq!(index.handle(StableId(0)), None);
+    assert_eq!(index.handle(StableId(99)), Some(new));
+    assert_eq!(index.advance(page), 0);
+
+    publish(&mut pages, &world, 2, 0, None, &[]);
+    assert_eq!(index.advance(pages.latest().unwrap()), 0);
+    // Missed an intervening publication. The two live addresses are rebuilt.
+    publish(&mut pages, &world, 3, 0, None, &[]);
+    publish(&mut pages, &world, 4, 0, None, &[]);
+    assert_eq!(index.advance(pages.latest().unwrap()), 2);
+    let (other, mut other_pages) = fixture(128);
+    publish(&mut other_pages, &other, 4, 0, None, &[]);
+    publish(&mut other_pages, &other, 5, 0, None, &[]);
+    assert_eq!(index.advance(other_pages.latest().unwrap()), 2);
+    assert_eq!(index.handle(StableId(0)), Some(old));
+    assert_eq!(index.handle(StableId(99)), None);
 }
 
 #[test]
