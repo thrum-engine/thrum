@@ -257,7 +257,7 @@ impl SyntheticView {
     pub(super) fn native_witness(&self) -> super::NativeWitness {
         self.native_witness
     }
-    /// Build a finite right-handed perspective view with WebGPU [0,1]
+    /// Build a finite right-handed perspective view with WebGPU `[0,1]`
     /// reverse depth. Near maps to one and far to zero.
     /// # Errors
     /// Refuses nonfinite/degenerate camera, FOV, aspect or depth interval.

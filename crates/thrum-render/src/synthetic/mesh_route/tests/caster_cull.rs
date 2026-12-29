@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use super::{Gpu, differing, gpu, place};
 use crate::abi::InstanceRecord;
+use crate::capabilities::culling::CullMode;
 use crate::synthetic::{
     FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight, SyntheticMeshChoice,
     SyntheticMeshes, SyntheticScene, SyntheticView, shadow,
 };
-use crate::visibility::CullMode;
 
 const CUBE: SyntheticMeshChoice = SyntheticMeshChoice::Cube;
 const PYRAMID: SyntheticMeshChoice = SyntheticMeshChoice::Mesh(0);

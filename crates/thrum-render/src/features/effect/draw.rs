@@ -1,6 +1,6 @@
 //! Preparation rules for raster passes in the simulate stage.
 
-use super::{EffectCadence, EffectGraph};
+use super::{access::EffectCadence, declaration::EffectGraph};
 use crate::{
     error::EffectGraphError,
     graph::{AccessKind, ResourceDescriptor, ResourceScope, TextureKind},
@@ -17,21 +17,14 @@ pub struct EffectDrawTarget {
 }
 
 impl EffectDrawTarget {
-    /// Prepare a single mip and layer of an effect-owned colour texture. Supply the same
-    /// flattened mip/layer index in the graph access and the same blend choice in the pipeline.
-    /// Views of the same declared resource must use the same backing texture.
-    ///
-    /// # Errors
-    /// Refuses an unsupported attachment format, blend mode or subresource, or a
-    /// memoryless texture whose contents cannot be stored by the executor.
-    pub fn new(
+    pub(crate) fn for_format(
         pass: &str,
         texture: &wgpu::Texture,
         mip: u32,
         layer: u32,
         clear: wgpu::Color,
         blend: bool,
-        surface: &crate::contribution::SceneSurface<'_>,
+        features: impl FnOnce(wgpu::TextureFormat) -> wgpu::TextureFormatFeatures,
     ) -> Result<Self, EffectGraphError> {
         if texture
             .usage()
@@ -43,7 +36,7 @@ impl EffectDrawTarget {
             ));
         }
         let format = texture.format();
-        check_draw_format(pass, format, surface.texture_format(format), blend)?;
+        check_draw_format(pass, format, features(format), blend)?;
         if texture.dimension() != wgpu::TextureDimension::D2
             || texture.sample_count() != 1
             || !texture

@@ -236,7 +236,8 @@ pub struct CreationReport {
     pub ready: bool,
     /// Frames submitted on this generation.
     pub frames: u64,
-    /// Pipeline creation events through [`site`], in first-seen order.
+    /// Pipeline creation events through [`DeviceContext::site`](crate::capabilities::DeviceContext::site),
+    /// in first-seen order.
     pub pipelines: Vec<PipelineRow>,
     /// Pipeline creations by the label on the pipeline descriptor.
     pub named_pipelines: std::collections::BTreeMap<String, u64>,

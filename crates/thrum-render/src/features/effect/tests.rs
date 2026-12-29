@@ -1,8 +1,9 @@
+use super::declaration::{EffectPass, TickPass};
 use super::*;
 
 #[test]
 fn scene_colour_can_feed_a_private_target_without_a_view_sized_allocation() {
-    use crate::contribution::AfterOpaquePass;
+    use super::after_opaque::AfterOpaquePass;
     let mut graph = EffectGraph::default();
     let pass = AfterOpaquePass {
         name: "small image".into(),

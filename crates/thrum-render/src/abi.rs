@@ -216,9 +216,9 @@ impl SurfaceWeatherClass {
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable, Copy)]
 pub struct MaterialRecord {
-    /// RGBA factors, finite in [0,1].
+    /// RGBA factors, finite in `[0,1]`.
     pub base_rgba: [f32; 4],
-    /// Nonnegative RGB radiance and alpha cutoff in [0,1].
+    /// Nonnegative RGB radiance and alpha cutoff in `[0,1]`.
     pub emissive_cutoff: [f32; 4],
     /// Occlusion strength, roughness, metallic and normal scale.
     pub surface: [f32; 4],
@@ -227,7 +227,7 @@ pub struct MaterialRecord {
     pub flags: [u32; 4],
     /// Base, normal, ORM and emissive layer, all validated against their class.
     pub texture_layers: [u32; 4],
-    /// Thin translucent transmission colour (RGB) and amount (W), finite in [0,1].
+    /// Thin translucent transmission colour (RGB) and amount (W), finite in `[0,1]`.
     pub transmission: [f32; 4],
 }
 impl Default for MaterialRecord {

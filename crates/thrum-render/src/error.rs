@@ -2,6 +2,7 @@
 
 use std::{error::Error, fmt};
 
+pub(crate) mod frame;
 pub(crate) mod graph;
 pub(crate) mod surface;
 pub(crate) mod timing;

@@ -282,8 +282,8 @@ and just a few cells further away. At each slice the CPU projects a box as wide 
 that slice, with room for camera jitter. A lamp in the player's hand keeps its original box because it may also
 shine from a second position. Each cell takes the intersection of its row and column in lamp order. Consecutive
 cells with the same set share the list.
-`local_radiance` in `synthetic.wgsl` shades them, and the traced
-and translucent variants edit its text. The 32 that matter most cast shadows from
+`local_radiance` in `synthetic.wgsl` shades them. The scene recipe selects `lamp_arrival` for the shadow method and
+`surface_brdf` for the material. The 32 that matter most cast shadows from
 [a small map each](../RAY-TRACING/DESIGN.md#lamps-a-small-map-each), which the standard look asks for. What a probe's ray
 meets is lit by sixteen lamps at most. Neither such a ray nor the screen bounce takes light from a lamp's own glowing body,
 because the lamp already gives it. A material that is one with its lamp says so (`MaterialRecord::LAMP`).
@@ -315,10 +315,10 @@ shown. [C08](../../design/CONTRACTS.md#c08-light-materials-and-transport--v3-wit
 
 ## Rules for a new lighting term
 
-- **Mind the shader's exact text.** Features are added by finding and replacing lines of the composed shader
-  (`synthetic/scene_source.rs`, `screen_reflection.rs`, `translucent.rs`), and each looks for what the one before it
-  wrote. Most panic at preparation when the line is missing. The traced Sun (`traced`) uses a plain replace for some of its
-  lines, which vanish with no error. Change a line and its searches together.
+- **Give each operation one provider.** Select its implementation in `synthetic/scene_source.rs` from the scene
+  recipe. The forward light step calls the same operation across variants. For example, `lamp_arrival` comes from
+  `synthetic/forward/mapped_lamps.wgsl` or `unmapped_lamps.wgsl` according to the shadow selection. Validate the
+  resulting programs with the feature both on and off, including views beside the main one.
 - **Take a slot in `light_group.rs`.** One table lists every binding of the light group with its owner.
 - **Count sampled textures.** WebGPU promises 16, and the standard look takes 15. Clouds and wet ground take one each and
   water's Sun path two, so a lake under clouds asks for too many. A page asks for as many as its browser offers

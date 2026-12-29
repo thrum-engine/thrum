@@ -68,30 +68,30 @@ impl crate::timing::ContributionOwners {
 }
 
 use std::any::Any;
-mod after_opaque;
 mod casters;
 mod features;
 pub use features::{FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport};
-mod graph;
 mod list;
-mod state;
 mod sun;
 mod views;
-pub use after_opaque::{AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass};
-pub use casters::{CasterChanges, CasterTargets};
-pub(crate) use graph::EffectResources;
-pub use graph::{
-    EffectAccess, EffectCadence, EffectDrawTarget, EffectGraph, EffectPass, SunPathResources,
-    TickPass, ViewVolumeResources,
+pub(crate) use crate::features::effect::EffectResources;
+pub use crate::features::effect::access::{EffectAccess, EffectCadence};
+pub use crate::features::effect::after_opaque::{
+    AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass,
 };
+pub use crate::features::effect::declaration::{
+    EffectGraph, EffectPass, SunPathResources, TickPass, ViewVolumeResources,
+};
+pub use crate::features::effect::draw::EffectDrawTarget;
+pub use casters::{CasterChanges, CasterTargets};
 pub use list::{FeaturePlace, FeatureTable, TableViews};
 
 // Import compatibility for the separately versioned V1 game. There is only one table and
 // one erased protocol. New platform code uses their declared names.
+pub use crate::features::effect::state::{EffectState, EffectStep, EffectTime, HistoryBinding};
 pub use crate::resources::quality::{
     QualityError, QualityInvalidation, QualityKnob, QualitySettings,
 };
-pub use state::{EffectState, EffectStep, EffectTime, HistoryBinding};
 pub use sun::{SunCasterVolume, SunLayer, SunLayerKey, SunLayers};
 pub(crate) use views::ViewRequestState;
 pub use views::{
@@ -439,6 +439,29 @@ pub struct SceneSurface<'a> {
     pub lamp_shadow: Option<SceneShadowSurface<'a>>,
     /// What draws things with a game's own surface shaders, where the scene may have some.
     pub surfaces: Option<&'a crate::synthetic::surfaces::SurfaceStage>,
+}
+
+impl EffectDrawTarget {
+    /// Prepare a single mip and layer of an effect-owned colour texture. Supply the same
+    /// flattened mip/layer index in the graph access and the same blend choice in the pipeline.
+    /// Views of the same declared resource must use the same backing texture.
+    ///
+    /// # Errors
+    /// Refuses an unsupported attachment format, blend mode or subresource, or a
+    /// memoryless texture whose contents cannot be stored by the executor.
+    pub fn new(
+        pass: &str,
+        texture: &wgpu::Texture,
+        mip: u32,
+        layer: u32,
+        clear: wgpu::Color,
+        blend: bool,
+        surface: &SceneSurface<'_>,
+    ) -> Result<Self, crate::error::EffectGraphError> {
+        Self::for_format(pass, texture, mip, layer, clear, blend, |format| {
+            surface.texture_format(format)
+        })
+    }
 }
 
 impl SceneSurface<'_> {

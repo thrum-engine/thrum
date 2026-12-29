@@ -2,6 +2,7 @@
 //! Render preparation consumes this record; pass recording never probes a device.
 
 mod context;
+pub(crate) mod culling;
 pub use crate::device::DeviceGeneration;
 pub use context::{
     DeviceContext, FIRST_DEVICE_GENERATION, RayProvider, RayStructureSelection, Reconstructor,

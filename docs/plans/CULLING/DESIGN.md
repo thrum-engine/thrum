@@ -19,7 +19,7 @@ inside `crates/thrum-render/src/` unless they start with `crates/` or `examples/
 - **Frustum** drops instances outside the camera's view.
 - **Occlusion** also drops those hidden behind others.
 
-`CullingSelection::resolve` (`synthetic/camera_culling.rs`) decides once, when the scene is prepared, from the device's
+`CullingSelection::resolve` (`capabilities/culling.rs`) decides once, when the scene is prepared, from the device's
 capability record. With no indirect execution, no compute or no record, it falls back to Direct and says why in a
 `CullingReason`. The mode is then fixed for that prepared scene.
 

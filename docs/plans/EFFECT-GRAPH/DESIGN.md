@@ -30,7 +30,7 @@ trait's other hooks upload data, record the passes, draw into the opaque pass an
 [second cameras](../SCENE-VIEWS/DESIGN.md) and offer quality controls. `SceneContributions` (`contribution/list.rs`)
 joins several members into one, in the order the game chose.
 
-**`EffectState` (`contribution/state.rs`) is an effect's clock and history book-keeping.**
+**`EffectState` (`features/effect/state.rs`) is an effect's clock and history book-keeping.**
 
 **`runtime/tick.rs` runs compute that belongs to the world tick**, in its own encoder, outside the frame graph.
 
@@ -118,7 +118,7 @@ wgpu encoders, uses no attachments and can't touch the surface.
 The effect answers `effect_runs` for each frame. The executor asks it for every simulate compute pass, whatever the
 cadence, and asks `after_opaque_runs` for every late compute and pre-tone pass. So answering false for an every-frame
 pass skips it with no error, and its readers get stale or undefined contents. Because a skip can't change load and store
-actions, a pass that may skip must write something retained. `EffectGraph::validate` (`contribution/graph.rs`) refuses
+actions, a pass that may skip must write something retained. `EffectGraph::validate` (`features/effect.rs`) refuses
 one that writes a transient or loads an attachment, and refuses a time-sliced write to a history pair. An after-opaque
 composite that writes neither depth nor storage may be skipped, since leaving it out leaves the scene as it was.
 

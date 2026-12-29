@@ -9,6 +9,7 @@
 use crate::abi::light::{DIRECTIONAL_BYTES, DirectionalLight};
 use crate::abi::{self, InstanceRecord, MaterialRecord, TextureClasses};
 use crate::atmosphere::{AtmospherePrepared, CloudPrepared, SunOpticalDepth};
+pub use crate::capabilities::culling::{CullMode, CullingReason, CullingSelection};
 use crate::capabilities::{DeviceContext, RayStructureSelection};
 pub use crate::capabilities::{
     HitRadianceSelection, LampShadowMethod, ShadowSelection, SunShadowMethod,
@@ -25,7 +26,7 @@ use crate::pass_key::PipelineRole;
 use crate::timing::GpuTimings;
 use crate::visibility::casters::{CasterCulling, CasterInputs};
 use crate::visibility::{VisibilityPrepared, VisibilityTarget};
-pub use camera_culling::{CountedFrame, CullMode, CullingCounts, CullingReason, CullingSelection};
+pub use camera_culling::{CountedFrame, CullingCounts};
 use glam::Vec3;
 pub(crate) use raytrace::RayMotion;
 pub use raytrace::{HitRadianceProducts, RayNormals, RayShape};

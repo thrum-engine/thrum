@@ -724,7 +724,7 @@ impl LiveShaders {
         })
     }
 
-    /// Count a frame that a host is about to record. [`RenderWorld`](crate::frame::RenderWorld) does.
+    /// Count a frame that a host is about to record. [`RenderWorld`](crate::runtime::RenderWorld) does.
     pub fn recording(&self) {
         self.0.frames.next();
         if self.0.installed.load(Ordering::Acquire) {
@@ -754,7 +754,7 @@ impl LiveShaders {
     }
 
     /// Between two frames, install what a reload prepared. True when the picture's shaders changed.
-    /// [`RenderWorld`](crate::frame::RenderWorld) does.
+    /// [`RenderWorld`](crate::runtime::RenderWorld) does.
     pub fn install(&self) -> bool {
         if !self.0.waiting.swap(false, Ordering::AcqRel) {
             return false;

@@ -1,7 +1,11 @@
-//! Public, generation-prepared effect declarations. Physical resources stay with the effect.
+//! Validate declarations and bind effect resources to the frame graph.
 
-use super::HistoryBinding;
-use super::{AfterOpaqueImages, AfterOpaqueKind};
+pub(crate) mod access;
+pub(crate) mod after_opaque;
+pub(crate) mod declaration;
+pub(crate) mod draw;
+pub(crate) mod state;
+
 use crate::error::EffectGraphError;
 use crate::graph::PassBody;
 use crate::graph::{
@@ -9,119 +13,13 @@ use crate::graph::{
     ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
+use access::{EffectAccess, EffectCadence};
+use after_opaque::{AfterOpaqueImages, AfterOpaqueKind};
+use declaration::EffectGraph;
+use state::HistoryBinding;
 use std::{collections::BTreeSet, ops::Range};
 
-mod draw;
-pub use draw::EffectDrawTarget;
 use draw::draw_error;
-
-/// Work frequency, independent of graph compilation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EffectCadence {
-    /// Execute on every frame.
-    EveryFrame,
-    /// Execute a whole-output update when requested by the effect.
-    Skippable,
-    /// Execute an in-place slice, or the whole resource on a full frame.
-    TimeSliced,
-}
-
-/// A local resource access. History bindings refer to a logical pair, not a global frame side.
-#[derive(Clone, Debug, PartialEq)]
-pub struct EffectAccess {
-    /// Index into this declaration's resources.
-    pub resource: usize,
-    /// Byte or mip/layer range, as in the frame graph.
-    pub range: Range<u64>,
-    /// Concrete GPU usage.
-    pub kind: AccessKind,
-    /// Explicit texture view, when different from the natural descriptor view.
-    pub view: Option<wgpu::TextureViewDimension>,
-    /// Required for a history resource; absent for other scopes.
-    pub history: Option<HistoryBinding>,
-}
-
-/// One named simulate pass; upload, shadow and opaque use the existing callbacks.
-#[derive(Clone, Debug, PartialEq)]
-pub struct EffectPass {
-    /// Diagnostic name, unique within this contribution.
-    pub name: String,
-    /// Runtime scheduling class.
-    pub cadence: EffectCadence,
-    /// Eligible for a future compute queue. This never changes scheduling today.
-    pub async_eligible: bool,
-    /// Real resource hazards, never placeholder token resources.
-    pub accesses: Vec<EffectAccess>,
-}
-
-impl EffectPass {
-    pub(crate) fn attachments(&self) -> impl Iterator<Item = &EffectAccess> {
-        self.accesses.iter().filter(|access| {
-            matches!(
-                access.kind,
-                AccessKind::AttachmentLoad
-                    | AccessKind::AttachmentClear
-                    | AccessKind::DepthAttachmentRead
-            )
-        })
-    }
-}
-
-/// One named compute pass that answers posts independently of the drawn view.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TickPass {
-    /// Diagnostic name, unique within this contribution.
-    pub name: String,
-    /// Reads from frame-owned resources. Query inputs and outputs are owned
-    /// separately by the contribution and do not appear in the frame graph.
-    pub reads: Vec<EffectAccess>,
-}
-
-/// Effect resource indices for the scene's GPU Sun-path target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SunPathResources {
-    /// Optical-depth texture sampled by opaque shading.
-    pub optical_depth: usize,
-    /// Mapping buffer read by opaque shading.
-    pub mapping: usize,
-}
-
-/// Effect resource indices for the medium target and optional ground band.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ViewVolumeResources {
-    /// The provider's medium coefficients sampled during integration.
-    pub coefficients: usize,
-    /// A ground band texture filled alongside those coefficients.
-    pub ground_band: Option<usize>,
-}
-
-/// Resources and simulate passes declared once during preparation.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct EffectGraph {
-    /// Physical descriptors and their retained ownership scopes.
-    pub resources: Vec<(ResourceDescriptor, ResourceScope)>,
-    /// Ordered simulate passes.
-    pub passes: Vec<EffectPass>,
-    /// Compute passes of `passes` that go on in the encoder of the one before, in rising order. To
-    /// open an encoder for the last levels of a mip chain costs more than the levels do. The time of
-    /// a chain is under the name of the first of it that runs.
-    pub chained: Vec<usize>,
-    /// Ordered compute passes executed outside the frame.
-    pub tick_passes: Vec<TickPass>,
-    /// Resources read by the fixed opaque draw callback. Late-only outputs stay out of forward.
-    pub opaque_reads: Vec<EffectAccess>,
-    /// The provider's Sun-path target, if an effect writes it. At most one pair
-    /// is allowed. Both resources must also have their full opaque read declared.
-    pub sun_paths: Vec<SunPathResources>,
-    /// Texture index for each registered sky-overlay producer. At most one is allowed.
-    pub sky_overlays: Vec<usize>,
-    /// The scene-owned medium coefficient array filled by an effect.
-    pub view_volume_media: Vec<ViewVolumeResources>,
-    /// A late pass uses the scene's point-Sun visibility operation.
-    pub late_sun_visibility: bool,
-    /// Render passes after the sky and stars, in contribution order.
-    pub after_opaque: Vec<super::AfterOpaquePass>,
-}
 
 pub(crate) struct EffectResources {
     pub(crate) opaque_reads: Vec<Access>,

@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use super::gpu;
+use crate::capabilities::culling::CullMode;
 use crate::error::{ArenaError, RenderError};
 use crate::synthetic::{
     FrameLighting, PreparedSynthetic, SyntheticLight, SyntheticMesh, SyntheticMeshChoice,
     SyntheticMeshes, SyntheticScene, SyntheticVertex,
 };
-use crate::visibility::CullMode;
 use SyntheticMeshChoice::{Cube, Mesh};
 
 fn triangle() -> SyntheticMesh {

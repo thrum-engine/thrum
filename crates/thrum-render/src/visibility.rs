@@ -13,6 +13,7 @@
 //! slots strictly behind depth drawn this frame, which win no pixel.
 
 use crate::binding;
+use crate::capabilities::culling::CullMode;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphError, PassScope, PipelineKey,
@@ -69,20 +70,6 @@ impl MeshRecord {
             bounds_max: pad(self.bounds_max),
         })
     }
-}
-
-/// How the camera's opaque instances are drawn.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CullMode {
-    /// Every active instance through today's direct draw with no visibility
-    /// fetch; the oracle and the unchanged baseline.
-    Direct,
-    /// GPU frustum compaction and an indexed indirect draw.
-    Frustum,
-    /// Occlusion: last frame's visible set draws depth only, and every slot
-    /// in view is then tested against that depth's pyramid. The colour pass
-    /// draws the survivors in slot order, so the image equals Direct's.
-    Occlusion,
 }
 
 /// Which slots one target's compaction lists; selects its parameter record.

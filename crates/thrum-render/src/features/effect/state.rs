@@ -176,7 +176,7 @@ impl EffectState {
     /// Committed time when its world and timeline match the post's endpoint.
     /// A held post can be older than the committed state on the same timeline.
     #[must_use]
-    pub fn committed_for(&self, post: crate::extract::SourceTick) -> Option<EffectTime> {
+    pub fn committed_for(&self, post: crate::resources::columns::SourceTick) -> Option<EffectTime> {
         self.committed
             .filter(|time| time.epoch == post.epoch && time.timeline == post.timeline)
     }

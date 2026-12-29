@@ -1,6 +1,6 @@
 //! Fixed eight-node Earth profile. The equal observer-mass bins integrate a
 //! 5778 K Planck source against the analytic CIE fit of Wyman et al. (2013),
-//! https://jcgt.org/published/0002/02/01/. Rayleigh uses lambda^-4. Ozone uses a
+//! <https://jcgt.org/published/0002/02/01/>. Rayleigh uses lambda^-4. Ozone uses a
 //! smooth band through the existing 440, 550 and 680 nm anchors.
 
 use std::fmt::Write;

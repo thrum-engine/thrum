@@ -10,6 +10,8 @@
 //! The synthetic lit output is diagnostic, not a complete clustered/CSM scene
 //! or a cooked-content readiness claim.
 
+// Rustdoc follows Send and Sync through the device and its pipeline layouts.
+#![cfg_attr(doc, recursion_limit = "256")]
 // What only 3D scenes reach is left out of a 2D game's export, and is no fault here.
 #![cfg_attr(
     thrum_flat,

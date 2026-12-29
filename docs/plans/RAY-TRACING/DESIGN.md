@@ -19,9 +19,10 @@ prepared, `capabilities.rs` gives one `RayStructureSelection` for all of them. A
 
 **One structure describes the scene** (`synthetic/raytrace.rs`). Each mesh has a mesh structure (wgpu's BLAS), built
 from the buffers it is drawn from when it arrives or is edited. One scene structure (the TLAS) places them.
-`synthetic/scene_source.rs` puts the ray code into the light step by editing its text, which
-[can fail silently](../LIGHTING/DESIGN.md#rules-for-a-new-lighting-term). A device without ray queries keeps two trees
-of its own instead, for the light at a hit alone.
+The scene recipe selects the [lighting operations](../LIGHTING/DESIGN.md#rules-for-a-new-lighting-term).
+`traced` in `synthetic/scene_source.rs` composes the Sun and lamp providers. The visibility passes and radiance at a
+hit share `synthetic/raytrace/program.rs`. A device without ray queries keeps two trees of its own for the light at a hit
+alone.
 
 **Five users read it.** All but the last answer in the light step, the forward pass that shades opaque surfaces.
 

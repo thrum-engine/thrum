@@ -5,7 +5,7 @@
 //! goes on from one shape to the next. `laid.wgsl` holds the patterns. Their grain comes from pictures that
 //! the device makes once, when the first such surface appears.
 //!
-//! [`compose`] is where the light step asks what a surface is. A shader that a game brings for its own
+//! The light step asks what lies on a surface before shading it. A shader that a game brings for its own
 //! surfaces ([`super::surfaces`]) asks the same, before the game's function has its say.
 use std::sync::{Arc, Mutex, PoisonError};
 

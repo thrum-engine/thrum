@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use super::{EXTENT, Gpu, differing, gpu, place};
+use crate::capabilities::culling::CullMode;
 use crate::synthetic::{
     FrameLighting, PreparedSynthetic, SyntheticLight, SyntheticMesh, SyntheticMeshChoice,
     SyntheticMeshes, SyntheticScene, SyntheticVertex, SyntheticView,
 };
-use crate::visibility::CullMode;
 
 /// A square pyramid three times taller than the unit cube: base half-width 1
 /// at y = -3, apex at y = 3. Its silhouette is not a box, and its bounds reach

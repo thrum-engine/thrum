@@ -310,7 +310,7 @@ fn frustum_buckets_match_bucket_direct_on_a_mixed_field() {
     };
     let (mut scene, meshes) = mixed_field(900);
     let mut direct = gpu.prepare(&scene, Some(meshes.clone()));
-    scene.camera_culling = crate::visibility::CullMode::Frustum;
+    scene.camera_culling = crate::capabilities::culling::CullMode::Frustum;
     let mut frustum = gpu.prepare(&scene, Some(meshes));
     for frame in 0..7_u32 {
         if frame > 0 {
@@ -414,7 +414,7 @@ fn frustum_buckets_follow_a_growing_member_list() {
         instance.set_generation(u32::from(slot % 3 == 0));
     }
     let mut direct = gpu.prepare(&scene, Some(meshes.clone()));
-    scene.camera_culling = crate::visibility::CullMode::Frustum;
+    scene.camera_culling = crate::capabilities::culling::CullMode::Frustum;
     let mut frustum = gpu.prepare(&scene, Some(meshes));
     let changed: Vec<u32> = (0..900).filter(|slot| slot % 3 != 0).collect();
     for &slot in &changed {

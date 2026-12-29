@@ -1,5 +1,6 @@
 //! Prepared inputs shared by late scene effects. No allocation occurs in a frame.
 
+use super::access::{EffectAccess, EffectCadence};
 use crate::binding;
 
 /// Work recorded after opaque, sky and stars.
@@ -9,7 +10,7 @@ pub enum AfterOpaqueKind {
     Render,
     /// A render pass with the forward light group at group 1, for what is lit as the scene is. With
     /// `depth` it draws over the finished picture, with the pass's own inputs at group 2 and the
-    /// functions of [`SceneSurface::late_light_source`](super::SceneSurface::late_light_source).
+    /// functions of [`SceneSurface::late_light_source`](crate::contribution::SceneSurface::late_light_source).
     /// With `write_depth` it draws opaque materials for a stage-boundary cost diagnostic.
     LitRender,
     /// Read requested scene inputs and write declared effect-local resources.
@@ -51,9 +52,9 @@ pub struct AfterOpaquePass {
     /// Render composition or compute into effect-owned outputs.
     pub kind: AfterOpaqueKind,
     /// Runtime scheduling class. A skipped render pass preserves its loaded attachments.
-    pub cadence: super::EffectCadence,
+    pub cadence: EffectCadence,
     /// Effect-local resource hazards, including history previous/next/result bindings.
-    pub accesses: Vec<super::EffectAccess>,
+    pub accesses: Vec<EffectAccess>,
     /// Sample the current frame's reverse-Z depth at binding 0 of the pass's inputs.
     pub depth: bool,
     /// Attach and store scene depth for a displaced surface. Cannot also sample it.
@@ -71,7 +72,7 @@ impl AfterOpaquePass {
         matches!(
             self.kind,
             AfterOpaqueKind::Render | AfterOpaqueKind::LitRender
-        ) && self.cadence == super::EffectCadence::Skippable
+        ) && self.cadence == EffectCadence::Skippable
             && !self.write_depth
             && self.accesses.iter().all(|access| {
                 !matches!(

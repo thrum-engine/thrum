@@ -82,7 +82,7 @@ One tick, in the order it happens:
   timeline, its previous page and `pair_valid`. Restoring or rewinding starts a new timeline, so the same tick number on
   two timelines is two different things: compare the epoch, the timeline and the tick (`SourceTick`). When a slot is
   reused, its despawn comes before its spawn.
-- **Presentation time is separate.** `EffectTime` (`thrum-render/src/contribution/state.rs`) gives every effect the same
+- **Presentation time is separate.** `EffectTime` (`thrum-render/src/features/effect/state.rs`) gives every effect the same
   clock:
   - `alpha`, 0 to 1, blends the two published ticks. `display_phase` may run past the newer tick by up to 50 ms, for
     looks only.
@@ -238,9 +238,10 @@ One tick, in the order it happens:
   shader and uses the scene's fragment entry, which ends in `opaque_radiance`, so a new light reaches models, terrain
   and plants together. The far field is asked for through `ambient_irradiance` and `indirect_radiance`. A probe volume
   replaces that answer; it does not add to it. The screen-space bounce adds only light from nearby surfaces.
-- **Shader variants are made by exact text replacement** (`synthetic/scene_source.rs`, `synthetic/translucent.rs`).
-  Changing a matched line or signature in the forward shader makes composition panic by name, so change the matching
-  string with it.
+- **The scene recipe selects the shader operations.** `features/programs.rs` assembles each program from a
+  `SceneVariant`. The forward pass (`synthetic/scene_source.rs`) takes one provider for each selected operation.
+  A contribution can supply `fetch_material` through `SceneShaderConfig::material_program`. Change an operation's
+  signature with its providers and validate every affected variant.
 - **Haze and cloud combine near over far:** transmittances multiply, and the far part's light is dimmed by the near part
   (`thrum-clouds/src/layer/transport.wgsl`). That holds only where the parts do not overlap. Where cloud and air share a
   stretch, one march works out both.

@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use super::{EXTENT, Gpu, OffscreenTarget, place};
 use crate::capabilities::DeviceContext;
+use crate::capabilities::culling::CullMode;
 use crate::synthetic::{
     FrameLighting, PreparedSynthetic, SyntheticLight, SyntheticMeshChoice, SyntheticMeshes,
     SyntheticScene, SyntheticView, shadow,
 };
-use crate::visibility::CullMode;
 
 fn scene() -> SyntheticScene {
     let mut scene = SyntheticScene::grid(3).expect("three slots");
