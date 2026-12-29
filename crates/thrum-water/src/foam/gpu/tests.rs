@@ -16,7 +16,7 @@ fn foam_settings_match_the_shader_layout() {
         std::mem::offset_of!(Settings, window),
         size_of::<Settings>() - 32
     );
-    let source = include_str!("../../field.wgsl").to_owned()
+    let source = crate::records::SURFACE_FIELD.to_owned()
         + crate::flow::UNIFORM_CARRIAGE
         + &Foam::source(true, true);
     records::named(

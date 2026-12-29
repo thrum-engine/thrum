@@ -47,13 +47,17 @@ impl DepthGrid {
 
 pub(crate) fn aerial_source(grid: DepthGrid) -> String {
     format!(
-        "{}{}{}{}{}{}",
-        wgsl!("records/observer.wgsl"),
-        wgsl!(@bytes "synthetic_aerial.wgsl"),
-        wgsl!(@bytes "atmosphere/volume_sample.wgsl"),
-        wgsl!(@bytes "atmosphere/aerial_beyond.wgsl"),
-        wgsl!(@bytes "atmosphere/volume_aerial_decode.wgsl"),
-        grid.source(NEAR_INTERVALS),
+        "{}{}",
+        concat!(
+            wgsl!("records/observer.wgsl"),
+            wgsl!(@bytes "synthetic_aerial.wgsl"),
+            wgsl!(@file "atmosphere/aerial_record.wgsl"),
+            wgsl!(@file "synthetic/forward/aerial_uv.wgsl"),
+            wgsl!(@bytes "atmosphere/volume_sample.wgsl"),
+            wgsl!(@bytes "atmosphere/aerial_beyond.wgsl"),
+            wgsl!(@bytes "atmosphere/volume_aerial_decode.wgsl")
+        ),
+        grid.source(NEAR_INTERVALS)
     )
 }
 

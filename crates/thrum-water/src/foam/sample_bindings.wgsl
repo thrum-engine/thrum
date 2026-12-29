@@ -37,8 +37,7 @@ struct FoamEndpoints {
     coarse_deficit: array<f32, FOAM_HANDOFF_CELLS>,
     spray: array<SprayParcel>,
 }
-@group(3) @binding(9) var<storage, read> foam_stocks: FoamEndpoints;
-@group(3) @binding(10) var<uniform> foam_settings: FoamSettings;
+@group(FOAM_GROUP) @binding(10) var<uniform> foam_settings: FoamSettings;
 
 const BOW_CODE = 512.0;
 const BOW_STATIONS = 16u;

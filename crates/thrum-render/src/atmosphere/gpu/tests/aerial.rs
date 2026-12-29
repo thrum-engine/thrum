@@ -418,6 +418,8 @@ const view_aux=ViewAux(vec4(32.0,32.0,1.0/32.0,1.0/32.0));
             crate::shaders::wgsl!("atmosphere/storage.wgsl"),
             "\n",
             crate::shaders::wgsl!(@bytes "synthetic_aerial.wgsl"),
+            crate::shaders::wgsl!(@file "atmosphere/aerial_record.wgsl"),
+            crate::shaders::wgsl!(@file "synthetic/forward/aerial_uv.wgsl"),
             crate::shaders::wgsl!(@bytes "synthetic_aerial_sample.wgsl"),
             // Everything here is nearer than the volume's end.
             "fn aerial_continued(edge: AerialSample, distance: f32, uv: vec2<f32>, source: i32) -> AerialSample { return edge; }\n",

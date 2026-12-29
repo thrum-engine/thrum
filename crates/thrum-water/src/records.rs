@@ -1,6 +1,11 @@
 use thrum_sea::Ambient;
 use thrum_sea_model::{Component, Spectrum};
 use thrum_water_model::Row;
+/// The sheet reads the field as group three. The foam sweep owns group zero.
+pub(super) const SURFACE_FIELD: &str =
+    concat!("const WATER_GROUP: u32 = 3u;\n", include_str!("field.wgsl"));
+pub(super) const SWEEP_FIELD: &str =
+    concat!("const WATER_GROUP: u32 = 0u;\n", include_str!("field.wgsl"));
 pub(super) mod recovery;
 pub(super) mod ripples;
 #[cfg(test)]

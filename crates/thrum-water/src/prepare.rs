@@ -18,7 +18,7 @@ use mirror_bindings::Bindings;
 
 use super::{
     Profile, RAIN_STREAKS_PASS, SURFACE_PASS,
-    caustics::{Caustics, shafts},
+    caustics::{Caustics, SurfaceWake, shafts},
     falls,
     foam::{self, Foam},
     interaction::{self, Interaction},
@@ -1722,6 +1722,11 @@ fn surface_pipelines(
                 (layout, entries, bindings),
                 index,
                 map.and_then(MapGpu::isolated_flow).is_some(),
+                if interaction.is_some() {
+                    SurfaceWake::Present
+                } else {
+                    SurfaceWake::Absent
+                },
                 (caustic_optics, projection),
             )
         })
@@ -2028,7 +2033,7 @@ fn shader_source(
                 include_str!("sampling.wgsl")
             )
         },
-        concat!(include_str!("field.wgsl"), include_str!("surface/footprint.wgsl")),
+        crate::records::SURFACE_FIELD.to_owned()+include_str!("surface/footprint.wgsl"),
         Interaction::surface_source(wake, track_history, has_rivers),
         crate::flow::carriage_source(flow).into_owned()
             + include_str!("surface/field_math.wgsl")

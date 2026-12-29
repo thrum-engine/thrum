@@ -63,7 +63,7 @@ fn lent_wave_records_match_the_seas_host_layouts() {
 fn gpu_parameter_size_and_member_offsets_match_the_actual_shader() {
     records::named(
         "water field parameters",
-        include_str!("../field.wgsl"),
+        crate::records::SURFACE_FIELD,
         &[
             crate::crest::tests::record_layout(),
             record!(

@@ -303,6 +303,15 @@ enum ForwardPass {
     Late,
 }
 impl ForwardPass {
+    // WebGPU cannot infer the agreement checked by the quad operations. Put the
+    // directive on the first line of exactly those two programs, before any declarations.
+    fn directive(self, browser: bool) -> &'static str {
+        match (self, browser) {
+            (Self::Primary | Self::Mirror, true) => "diagnostic(off, derivative_uniformity); ",
+            (Self::Late, _) | (_, false) => "",
+        }
+    }
+
     fn operations(self) -> &'static str {
         match self {
             Self::Primary => concat!(
@@ -338,14 +347,18 @@ fn compose_aerial(
         format!(
             "{}\n{}\n{}",
             wgsl!("atmosphere/geometry.wgsl"),
-            wgsl!("synthetic_sun.wgsl"),
+            concat!(
+                wgsl!("synthetic/forward/sun_binding.wgsl"),
+                wgsl!("synthetic_sun.wgsl")
+            ),
             overlay::forward_environment(lighting, false)
         )
     } else {
         String::new()
     };
     format!(
-        "{}{}\n{geometry}\n{}\n{}\n{}",
+        "{}{}{}\n{geometry}\n{}\n{}\n{}",
+        pass.directive(cfg!(target_arch = "wasm32")),
         concat!(
             wgsl!("atmosphere/storage.wgsl"),
             "\n",
@@ -759,6 +772,28 @@ mod tests {
     use super::{SunShadows, fixtures::compose};
     use crate::contribution::{HookPointError, material_hook_point};
 
+    #[test]
+    fn browser_quad_directives_follow_the_pass_even_when_a_comment_names_the_operation() {
+        use super::ForwardPass;
+        for pass in [ForwardPass::Primary, ForwardPass::Mirror, ForwardPass::Late] {
+            let code = format!(
+                "{}// fn quad_sum(\n{}",
+                pass.directive(true),
+                pass.operations()
+            );
+            assert_eq!(
+                code.starts_with("diagnostic(off, derivative_uniformity); "),
+                !matches!(pass, ForwardPass::Late)
+            );
+            assert_eq!(pass.directive(false), "");
+        }
+        let quad = format!(
+            "{}{}",
+            ForwardPass::Primary.directive(true),
+            crate::shaders::wgsl!("synthetic/forward/quad.wgsl")
+        );
+        wgpu::naga::front::wgsl::parse_str(&quad).expect("a directive the parser knows");
+    }
     #[test]
     fn a_late_draw_reads_the_light_of_every_scene() {
         use crate::shaders::{AtmosphereVariant, CloudVariant, light_variants};

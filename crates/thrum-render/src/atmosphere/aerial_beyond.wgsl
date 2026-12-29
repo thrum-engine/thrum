@@ -5,8 +5,8 @@
 // grows with distance, and at the horizon it is the sky's own.
 fn aerial_direction(uv: vec2<f32>) -> vec3<f32> {
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let far = aerial_frame.inverse_view_projection * vec4(ndc, 0.0, 1.0);
-    return normalize(far.xyz / far.w - aerial_frame.camera_altitude.xyz);
+    let far = aerial_observer().inverse_view_projection * vec4(ndc, 0.0, 1.0);
+    return normalize(far.xyz / far.w - aerial_observer().camera_altitude.xyz);
 }
 
 // The share of light that a straight way through level air lets by.
@@ -23,7 +23,7 @@ fn aerial_passes(from_height: f32, to_height: f32, way: f32) -> vec3<f32> {
 fn aerial_continued(edge: AerialSample, distance: f32, uv: vec2<f32>, beyond: i32) -> AerialSample {
     if distance <= 32000.0 { return edge; }
     let direction = aerial_direction(uv);
-    let height = aerial_frame.camera_altitude.w;
+    let height = aerial_observer().camera_altitude.w;
     let start = height + direction.y * 32000.0;
     let passes = aerial_passes(start, height + direction.y * distance, distance - 32000.0);
     // What the whole rest of the ray lets by: to the ground of a level world, or out of the air where the

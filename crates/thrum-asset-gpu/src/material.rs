@@ -1373,7 +1373,9 @@ impl<J> Default for Queue<J> {
 impl<J> Queue<J> {
     /// Make `job` the waiting one; returns the waiting job it replaces, which never compiles.
     fn push(&mut self, job: J) -> Option<J> {
-        self.waiting.replace(job)
+        let older = self.waiting.take();
+        self.waiting = Some(job);
+        older
     }
 
     /// The waiting restore, else the waiting request, to compile now, unless a compile is running.
@@ -1449,10 +1451,13 @@ impl State {
             self.report(MaterialOutcome::Retired {
                 serial: candidate.serial,
             });
-        } else if let Some(older) = self.candidate.replace(candidate) {
-            self.report(MaterialOutcome::Superseded {
-                serial: older.serial,
-            });
+        } else {
+            if let Some(older) = self.candidate.take() {
+                self.report(MaterialOutcome::Superseded {
+                    serial: older.serial,
+                });
+            }
+            self.candidate = Some(candidate);
         }
     }
 
@@ -1545,11 +1550,13 @@ impl State {
         let errors = candidate.errors();
         match candidate.pipeline.take() {
             Some(pipeline) if errors.is_empty() => {
-                if let Some(previous) = held.replace(candidate.eligible(pipeline, false)) {
+                let next = candidate.eligible(pipeline, false);
+                if let Some(previous) = held.take() {
                     self.report(MaterialOutcome::Superseded {
                         serial: previous.serial,
                     });
                 }
+                *held = Some(next);
             }
             _ => self.report(MaterialOutcome::Rejected {
                 serial: candidate.serial,

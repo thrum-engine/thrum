@@ -387,6 +387,7 @@ fn furnace(
         for products in [&products, &filtered::exposure_two(prepared, queue)] {
             let mut consumer = crate::atmosphere::EnvironmentProducts {
                 layout: products.layout.clone(),
+                program: products.program,
                 shader_source: products.shader_source.clone(),
                 groups: products.groups.clone(),
                 exposure: products.exposure.clone(),

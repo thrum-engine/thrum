@@ -35,19 +35,9 @@ impl CausticProjection {
     }
 }
 
-enum SurfaceWake {
+pub(super) enum SurfaceWake {
     Absent,
     Present,
-}
-
-impl SurfaceWake {
-    fn from_shader(source: &str) -> Self {
-        if source.contains("fn wake_at(world:") {
-            Self::Present
-        } else {
-            Self::Absent
-        }
-    }
 }
 
 enum Projection {
@@ -175,6 +165,7 @@ impl Caustics {
         ),
         first: usize,
         isolated_flow: bool,
+        wake: SurfaceWake,
         (optics, projection): (Option<super::Optics>, CausticProjection),
     ) -> Result<Self, String> {
         let device = surface.device;
@@ -260,7 +251,6 @@ impl Caustics {
                 resource: wgpu::BindingResource::Buffer(surface.mesh_view_uniform.clone()),
             }],
         });
-        let wake = SurfaceWake::from_shader(source);
         let source = format!(
             "{source}\nconst HALF_RESOLUTION_START = {HALF_RESOLUTION_START}u;\nconst QUARTER_RESOLUTION_START = {QUARTER_RESOLUTION_START}u;\n{}",
             concat!(

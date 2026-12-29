@@ -41,6 +41,9 @@ macro_rules! wgsl {
         $crate::shaders::wgsl!(@atmosphere_common $crate::shaders::wgsl!(@bytes "atmosphere/sky_azimuth.wgsl"))
     };
     (@atmosphere_common $azimuth:expr) => {
+        concat!("const ENVIRONMENT_GROUP: u32 = 0u;\n", $crate::shaders::wgsl!(@common_body $azimuth))
+    };
+    (@common_body $azimuth:expr) => {
         concat!(
             include_str!(concat!(env!("OUT_DIR"), "/atmosphere_luts.wgsl")),
             $crate::shaders::wgsl!(@file "records/observer.wgsl"),
@@ -422,6 +425,8 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!(@file "records/observer.wgsl"),
             "\n// thrum-wgsl-source: synthetic_aerial.wgsl\n",
             $crate::shaders::wgsl!(@bytes "synthetic_aerial.wgsl"),
+            $crate::shaders::wgsl!(@file "atmosphere/aerial_record.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/aerial_uv.wgsl"),
             $crate::shaders::wgsl!(@bytes "synthetic_aerial_sample.wgsl"),
             $crate::shaders::wgsl!(@bytes "atmosphere/aerial_beyond.wgsl"),
             $crate::shaders::wgsl!(@bytes $decode),
@@ -437,6 +442,12 @@ macro_rules! wgsl {
         )
     };
     ("visibility.wgsl") => {
+        concat!(
+            $crate::shaders::wgsl!(@visibility_body),
+            "\nfn secondary_in_view(bounds: Bounds) -> bool { return true; }\n",
+        )
+    };
+    (@visibility_body) => {
         concat!(
             include_str!(concat!(env!("OUT_DIR"), "/visibility.wgsl")),
             $crate::shaders::wgsl!(@file "records/view.wgsl"),
@@ -1124,9 +1135,7 @@ impl crate::runtime::DeviceSite {
         });
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let shader = self.create_metal_module(desc);
-        #[cfg(target_arch = "wasm32")]
-        let shader = wgpu::Device::create_shader_module(self, for_browser(desc));
-        #[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let shader = wgpu::Device::create_shader_module(self, desc);
         #[cfg(native_pinned_metal)]
         if let (Some(preparation), Some(source)) = (preparation, source) {
@@ -1178,19 +1187,6 @@ impl crate::runtime::DeviceSite {
     }
 }
 
-/// A browser refuses a slope that it cannot prove every pixel of a quad to ask for. The shaders whose quads
-/// share work (`forward/quad.wgsl`) say themselves which pixels come by, so there it need not.
-#[cfg(any(target_arch = "wasm32", test))]
-fn for_browser(mut desc: wgpu::ShaderModuleDescriptor<'_>) -> wgpu::ShaderModuleDescriptor<'_> {
-    if let wgpu::ShaderSource::Wgsl(source) = &mut desc.source
-        && source.contains("fn quad_sum(")
-    {
-        // On the first line, which keeps the numbers of the others.
-        *source = format!("diagnostic(off, derivative_uniformity); {source}").into();
-    }
-    desc
-}
-
 /// Create a native module from the stage record and Metal library from the local cook.
 ///
 /// # Safety
@@ -1222,10 +1218,7 @@ fn casters_source() -> String {
 }
 
 fn secondary_visibility_source() -> String {
-    let base = visibility_source().replace(
-        "let bounds = world_bounds(slot, mesh);\n    let center = bounds.center;",
-        "let bounds = world_bounds(slot, mesh);\n    if !secondary_in_view(bounds) { return false; }\n    let center = bounds.center;",
-    );
+    let base = concat!(wgsl!(@visibility_body), wgsl!("visibility/occlusion.wgsl"));
     format!(
         "{base}\n{}\n{}",
         crate::contribution::SecondaryView::record_wgsl(),
@@ -1529,24 +1522,6 @@ mod tests {
         AERIAL_WORKGROUP_EDGE, ATMOSPHERE_EXTENTS, HISTORY_WORKGROUP, LUT_WORKGROUP_EDGE,
         PYRAMID_WORKGROUP_EDGE, RECONSTRUCTION_WORKGROUP_EDGE,
     };
-
-    #[test]
-    fn a_browser_is_told_only_of_shaders_whose_quads_share_work() {
-        let told = |source: &'static str| {
-            let desc = super::for_browser(wgpu::ShaderModuleDescriptor {
-                label: None,
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            });
-            match desc.source {
-                wgpu::ShaderSource::Wgsl(source) => source.into_owned(),
-                _ => unreachable!("it stays text"),
-            }
-        };
-        assert_eq!(told("fn alone() {}"), "fn alone() {}");
-        let quad = told(super::wgsl!("synthetic/forward/quad.wgsl"));
-        assert!(quad.starts_with("diagnostic(off, derivative_uniformity); "));
-        wgpu::naga::front::wgsl::parse_str(&quad).expect("a directive that a parser knows");
-    }
 
     #[test]
     fn a_band_less_receiver_keeps_its_field_and_storage_charts() {

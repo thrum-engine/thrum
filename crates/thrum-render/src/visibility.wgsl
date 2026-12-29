@@ -111,6 +111,7 @@ fn in_view(slot: u32, mesh: MeshRecord) -> bool {
         return false;
     }
     let bounds = world_bounds(slot, mesh);
+    if !secondary_in_view(bounds) { return false; }
     let center = bounds.center;
     let extent = bounds.extent;
     let r0 = plane_row(0u);

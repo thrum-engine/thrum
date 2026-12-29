@@ -448,7 +448,7 @@ fn pipeline(
     });
     let source = format!(
         "{}\n{}\n{}",
-        environment.shader_source.replace("@group(0)", "@group(2)"),
+        environment.shader_source_in(2),
         SecondaryView::record_wgsl(),
         include_str!("pool.wgsl")
     );

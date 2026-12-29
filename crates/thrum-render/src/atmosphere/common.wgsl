@@ -5,7 +5,7 @@ const SKY_HALF_INTERVALS: f32 = f32(SKY_HALF_ROWS - 1u);
 const SKY_GROUND_EDGE: f32 = f32(SKY_HALF_ROWS) - 0.5;
 const SKY_UPPER_EDGE: f32 = f32(SKY_HALF_ROWS) + 0.5;
 // Fixed Earth profile, distances in metres, local +Y up at the camera.
-@group(0) @binding(0) var<uniform> atmosphere: Atmosphere;
+@group(ENVIRONMENT_GROUP) @binding(0) var<uniform> atmosphere: Atmosphere;
 // LUT RGB is encoded only at storage boundaries; transport stays per unit Sun.
 // For this unchanged M<0.05 closure, upward L<=3.582+0.05, so GroundE<=pi*3.632
 // and rho=0.1 gives terminal L<=0.1/pi+0.1*3.632. Thus encoded GroundE<11685

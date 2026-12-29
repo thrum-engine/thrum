@@ -44,7 +44,7 @@ pub enum AmbientOcclusionMethod {
     Traced,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Lighting {
     #[default]
     Clear,
@@ -52,7 +52,7 @@ pub(crate) enum Lighting {
     OverlayAndHaze,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum ChartBindings {
     Uniform,
     Storage,
@@ -97,7 +97,7 @@ pub(crate) enum MappedSunFilter {
     TerrainScalar,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum CloudVariant {
     Absent,
     Sampled,

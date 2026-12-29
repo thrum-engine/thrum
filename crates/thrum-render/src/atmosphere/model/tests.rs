@@ -86,6 +86,7 @@ fn shipping_atmosphere_shader_layouts_keep_mapping_and_view_aux_separate() {
             concat!(
                 crate::shaders::wgsl!("atmosphere/geometry.wgsl"),
                 "\n",
+                crate::shaders::wgsl!("synthetic/forward/sun_binding.wgsl"),
                 include_str!("../../synthetic_sun.wgsl"),
                 "\n",
                 crate::shaders::wgsl!("synthetic_environment.wgsl")
@@ -115,6 +116,7 @@ fn shipping_atmosphere_shader_layouts_keep_mapping_and_view_aux_separate() {
             concat!(
                 crate::shaders::wgsl!("atmosphere/geometry.wgsl"),
                 "\n",
+                crate::shaders::wgsl!("synthetic/forward/sun_binding.wgsl"),
                 include_str!("../../synthetic_sun.wgsl"),
                 "\n",
                 crate::shaders::wgsl!("synthetic_environment.wgsl")

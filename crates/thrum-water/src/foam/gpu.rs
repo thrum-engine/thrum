@@ -326,9 +326,17 @@ impl Foam {
         }
     }
 
+    const READ: &str = "const FOAM_GROUP: u32 = 3u;\n@group(FOAM_GROUP) @binding(9) var<storage, read> foam_stocks: FoamEndpoints;\n";
+    const WRITE: &str = "const FOAM_GROUP: u32 = 0u;\n@group(FOAM_GROUP) @binding(9) var<storage, read_write> foam_stocks: FoamEndpoints;\n";
+
     fn source(surf: bool, waves: bool) -> String {
+        Self::with_stocks(surf, waves, Self::READ)
+    }
+
+    fn with_stocks(surf: bool, waves: bool, stocks: &str) -> String {
         Self::sample_prefix(surf)
             + crate::column::source(waves)
+            + stocks
             + include_str!("sample_bindings.wgsl")
             + include_str!("sample_column.wgsl")
             + include_str!("sample.wgsl")
@@ -340,6 +348,7 @@ impl Foam {
 
     pub(crate) fn stock_source(&self) -> String {
         Self::sample_prefix(self.prepare_shore_births.is_some())
+            + Self::READ
             + include_str!("sample_bindings.wgsl")
             + include_str!("sample.wgsl")
     }
@@ -526,13 +535,8 @@ impl Foam {
             immediate_size: 0,
         });
         let shore = Self::shore_source(surf, shore_spray);
-        let mut source = (include_str!("../field.wgsl").to_owned()
-            + &Self::source(surf.is_some(), waves))
-            .replace("@group(3)", "@group(0)")
-            .replace(
-                "var<storage, read> foam_stocks",
-                "var<storage, read_write> foam_stocks",
-            )
+        let mut source = crate::records::SWEEP_FIELD.to_owned()
+            + &Self::with_stocks(surf.is_some(), waves, Self::WRITE)
             + &map.map_or_else(|| declarations_at(0), |map| map.sampling_source(0))
             + &crate::interaction::Interaction::sample_source(0, 7, 8, wake)
             + &crate::flow::carriage_source(flow.is_some())

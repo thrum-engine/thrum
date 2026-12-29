@@ -439,7 +439,7 @@
         "crates/thrum-render/src/atmosphere/ground_band.rs": 3,
         "crates/thrum-render/src/atmosphere/night.rs": 1,
         "crates/thrum-render/src/atmosphere/overlay.rs": 5,
-        "crates/thrum-render/src/atmosphere/products.rs": 6,
+        "crates/thrum-render/src/atmosphere/products.rs": 5,
         "crates/thrum-render/src/atmosphere/reflection.rs": 7,
         "crates/thrum-render/src/atmosphere/reflection/chain.rs": 7,
         "crates/thrum-render/src/atmosphere/stage.rs": 1,
@@ -888,18 +888,11 @@
     "shader-sniff": {
       "version": 1,
       "files": {
-        "crates/thrum-render/src/shaders.rs": 1,
-        "crates/thrum-water/src/caustics.rs": 1
       }
     },
     "shader-text-edit": {
       "version": 1,
       "files": {
-        "crates/thrum-asset-gpu/src/material.rs": 3,
-        "crates/thrum-render/src/atmosphere/products.rs": 2,
-        "crates/thrum-render/src/shaders.rs": 1,
-        "crates/thrum-water/src/foam/gpu.rs": 2,
-        "tests/mirror/src/pool.rs": 1
       }
     },
     "string-errors": {

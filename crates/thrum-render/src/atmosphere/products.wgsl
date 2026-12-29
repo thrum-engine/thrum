@@ -1,15 +1,15 @@
 // Read-only environment operations. Inputs and outputs use physical scene units.
-@group(0) @binding(1) var surface_transmittance: texture_2d<f32>;
-@group(0) @binding(2) var aerial_sampler: sampler;
-@group(0) @binding(3) var<uniform> environment_light: EnvironmentLight;
-@group(0) @binding(4) var environment_sky: texture_2d<f32>;
-@group(0) @binding(5) var aerial_scatter: texture_2d_array<f32>;
-@group(0) @binding(6) var aerial_transmittance: texture_2d_array<f32>;
-@group(0) @binding(7) var sky_reflection: texture_cube<f32>;
-@group(0) @binding(8) var sky_dfg: texture_2d<f32>;
-@group(0) @binding(9) var sky_reflection_sampler: sampler;
-@group(0) @binding(10) var<uniform> environment_exposure: vec4<f32>;
-@group(0) @binding(11) var<uniform> environment_directional: DirectionalLight;
+@group(ENVIRONMENT_GROUP) @binding(1) var surface_transmittance: texture_2d<f32>;
+@group(ENVIRONMENT_GROUP) @binding(2) var aerial_sampler: sampler;
+@group(ENVIRONMENT_GROUP) @binding(3) var<uniform> environment_light: EnvironmentLight;
+@group(ENVIRONMENT_GROUP) @binding(4) var environment_sky: texture_2d<f32>;
+@group(ENVIRONMENT_GROUP) @binding(5) var aerial_scatter: texture_2d_array<f32>;
+@group(ENVIRONMENT_GROUP) @binding(6) var aerial_transmittance: texture_2d_array<f32>;
+@group(ENVIRONMENT_GROUP) @binding(7) var sky_reflection: texture_cube<f32>;
+@group(ENVIRONMENT_GROUP) @binding(8) var sky_dfg: texture_2d<f32>;
+@group(ENVIRONMENT_GROUP) @binding(9) var sky_reflection_sampler: sampler;
+@group(ENVIRONMENT_GROUP) @binding(10) var<uniform> environment_exposure: vec4<f32>;
+@group(ENVIRONMENT_GROUP) @binding(11) var<uniform> environment_directional: DirectionalLight;
 
 fn environment_sun_direction() -> vec3<f32> {
     return environment_directional.direction_to_light.xyz;
@@ -49,3 +49,5 @@ fn environment_aerial_volume(world_point: vec3<f32>, uv: vec2<f32>) -> Environme
     let sample=aerial_sample(length(world_point-atmosphere.camera_altitude.xyz),clamp(uv,vec2(0.0),vec2(1.0)));
     return EnvironmentAerial(sample.transmission,aerial_radiance(sample.scatter.rgb)+vec3(sample.night));
 }
+
+fn aerial_observer() -> Atmosphere { return atmosphere; }
