@@ -234,7 +234,7 @@ records! {
         bounds_min: [f32; 4],
         bounds_max: [f32; 4],
     }
-    VisibilityParams { active_count: u32, groups: u32, mesh: u32, phase: u32 }
+    VisibilityParams { active_count: u32, groups: u32, mesh: u32, phase: u32, viewport: [u32; 4] }
     Segment { first_group: u32, groups: u32, mesh: u32, padding: u32 }
     Buckets {
         count: u32,

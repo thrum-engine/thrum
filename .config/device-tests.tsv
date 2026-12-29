@@ -558,6 +558,7 @@ thrum-render::it	visibility::occlusion_matches_direct_draw_through_cuts_recycled
 thrum-render::it	visibility::offscreen_sun_casters_still_shadow_visible_receivers	feature:thrum-render:creation-counters, workspace
 thrum-render::it	visibility::partial_visibility_matches_direct_draw	feature:thrum-render:creation-counters, workspace
 thrum-render::it	visibility::stale_bits_after_a_swap_or_a_reveal_keep_direct_images	feature:thrum-render:creation-counters, workspace
+thrum-render::it	visibility::the_depth_prepass_uses_the_forward_samples_after_a_scale_change	workspace, feature:thrum-render:creation-counters
 thrum-render::it	visibility_buckets::churn_reveal_resize_and_device_replacement_keep_bucket_direct	feature:thrum-render:creation-counters, workspace
 thrum-render::it	visibility_buckets::mesh_face_on_its_bounds_keeps_flush_ties_at_rounded_far_poses	feature:thrum-render:creation-counters, workspace
 thrum-render::it	visibility_buckets::mixed_field_host::mixed_field_host_device_publication_after_resize_keeps_occlusion_hidden	feature:thrum-render:creation-counters, workspace

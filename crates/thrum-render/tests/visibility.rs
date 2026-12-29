@@ -908,3 +908,93 @@ fn stale_bits_after_a_swap_or_a_reveal_keep_direct_images() {
         );
     });
 }
+
+/// The opening projects from 160.7 to 161.3. It contains a half-resolution
+/// sample at 161 but neither adjacent native sample. The far post must show
+/// through the slit even after the two opaque walls enter visibility history.
+#[test]
+fn the_depth_prepass_uses_the_forward_samples_after_a_scale_change() {
+    use thrum_render::synthetic::RenderScale;
+    let Some(gpu) = thrum_test_support::gpu(
+        "the_depth_prepass_uses_the_forward_samples_after_a_scale_change",
+        None,
+    ) else {
+        return;
+    };
+    let (adapter, device, queue) = device(&gpu);
+    let caps = DeviceCapabilities::capture(&adapter, &device, 43);
+    pollster::block_on(async {
+        let camera = view([0.0, 0.0, 3.0], [0.0; 3]).with_reconstruction(true);
+        let mut scene = SyntheticScene::grid(3).unwrap();
+        scene.view = camera;
+        scene.sun_shadows = false;
+        scene.camera_culling = CullMode::Direct;
+        let pixel = 0.5_f32.tan() / 90.0;
+        for (i, (x, z, width)) in [
+            (-2.0 + 0.7 * pixel * 2.0, 1.0, 2.0),
+            (2.0 + 1.3 * pixel * 2.0, 1.0, 2.0),
+            (3.0 * pixel, 0.0, pixel * 0.8),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = &mut scene.instances[i];
+            for (axis, half) in [width, if i == 2 { 0.12 } else { 3.0 }, 0.001]
+                .into_iter()
+                .enumerate()
+            {
+                for lane in 0..3 {
+                    let unit = if axis == lane { 1.0 } else { 0.0 };
+                    row.current[axis][lane] = unit * half;
+                    row.normal[axis][lane] = unit / half;
+                }
+            }
+            row.current[3] = [x, 0.0, z, 1.0];
+            row.previous = row.current;
+            row.set_generation(1);
+            row.set_material(u32::from(i == 2));
+        }
+        scene.materials[0].base_rgba = [0.1, 0.1, 0.1, 1.0];
+        scene.materials[1].emissive_cutoff = [0.0, 8.0, 0.0, 0.0];
+        let mut direct = Sequence::new(&caps, &device, &queue, &scene).await;
+        let mut other = scene.clone();
+        other.camera_culling = CullMode::Occlusion;
+        let mut occlusion = Sequence::new(&caps, &device, &queue, &other).await;
+        let mut through = 0;
+        for (index, scale) in [RenderScale::Native; 3]
+            .into_iter()
+            .chain([RenderScale::Half; 12])
+            .chain([RenderScale::Percent67; 4])
+            .enumerate()
+        {
+            scene.view = camera.with_render_scale(scale);
+            other.view = scene.view;
+            let a = direct
+                .frame(&caps, (&device, &queue), &scene, true)
+                .await
+                .unwrap();
+            let b = occlusion
+                .frame(&caps, (&device, &queue), &other, true)
+                .await
+                .unwrap();
+            let green = a
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[1].saturating_sub(p[0]) > 60)
+                .count();
+            if scale == RenderScale::Half {
+                through += green;
+            }
+            assert_eq!(
+                differing(&a, &b),
+                0,
+                "frame {index} at {scale:?}, visible pixels {green}"
+            );
+        }
+        assert!(
+            through > 10,
+            "post needs to be visible through the slit, saw {through} pixels"
+        );
+    });
+}

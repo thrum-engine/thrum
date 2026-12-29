@@ -120,6 +120,7 @@ pub(crate) struct VisibilityPrepared {
     /// record per bucket.
     members: Option<MemberCompaction>,
     capacity: u32,
+    viewport: [u32; 4],
     active: u32,
     key: PipelineKey,
 }
@@ -356,6 +357,7 @@ impl VisibilityPrepared {
             pyramid,
             capacity,
             active,
+            viewport: [1; 4],
             key,
         };
         prepared.write_params(queue);
@@ -445,10 +447,25 @@ impl VisibilityPrepared {
                 groups: self.groups(),
                 mesh: 0,
                 phase: u32::try_from(phase).expect("visibility phase fits u32"),
+                viewport: self.viewport,
             },
             padding: [[0; 4]; (PARAMS_STRIDE as usize - PARAMS_LEN) / 16],
         });
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&slots));
+    }
+
+    /// Both depth and colour rasterize the same top-left rectangle. The
+    /// pyramid covers the whole attachment, including its cleared border.
+    pub(crate) fn set_viewport(&mut self, queue: &wgpu::Queue, drawn: [u32; 2], output: [u32; 2]) {
+        let viewport = if drawn == output {
+            [1; 4]
+        } else {
+            [drawn[0], drawn[1], output[0], output[1]]
+        };
+        if self.pyramid.is_some() && self.viewport != viewport {
+            self.viewport = viewport;
+            self.write_params(queue);
+        }
     }
 
     /// Record a new active prefix. Writes only when it changes; queue order

@@ -459,6 +459,7 @@ impl PreparedSynthetic {
                 timings,
             )?
             .ok_or(RenderError::GraphPassMismatch)?;
+        target.set_drawn_viewport(&mut pass);
         self.bind_forward(
             &mut pass,
             target,

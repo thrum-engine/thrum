@@ -47,9 +47,11 @@ fn footprint_widening(ndc: vec2<f32>, w_low: f32, magnitude: vec4<f32>, size: ve
 
 // `magnitude` bounds the |clip x|, |clip y|, |clip z| and |clip w| terms of
 // every position either path forms for this box.
-fn occluded_by_pyramid(corners: array<vec4<f32>, 8>, magnitude: vec4<f32>) -> bool {
+fn occluded_by_pyramid(corners: array<vec4<f32>, 8>, magnitude: vec4<f32>, fraction: vec2<f32>) -> bool {
     let size = textureDimensions(pyramid, 0);
-    let extent = vec2<f32>(size);
+    // Only the active viewport maps to the frustum. Fractional last
+    // texels include the cleared border, which can only keep a box.
+    let extent = vec2<f32>(size) * fraction;
     let levels = textureNumLevels(pyramid);
     var nearest = -3.0e38;
     var w_min = 3.0e38;
@@ -69,7 +71,7 @@ fn occluded_by_pyramid(corners: array<vec4<f32>, 8>, magnitude: vec4<f32>) -> bo
         let ndc = corner.xy / corner.w;
         let uv = vec2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
         let widening = footprint_widening(ndc, corner_low, magnitude, extent);
-        let top = extent - 1.0;
+        let top = ceil(extent) - 1.0;
         low = min(low, vec2<u32>(clamp(floor((uv - widening) * extent), vec2(0.0), top)));
         high = max(high, vec2<u32>(clamp(floor((uv + widening) * extent), vec2(0.0), top)));
     }

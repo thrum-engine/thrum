@@ -24,6 +24,7 @@ struct VisibilityParams {
     groups: u32,
     mesh: u32,
     phase: u32,
+    viewport: vec4<u32>, // Drawn width/height and attachment width/height.
 }
 
 
@@ -142,7 +143,8 @@ fn hidden_by_depth(slot: u32, mesh: MeshRecord) -> bool {
         corners[index] = view.view_proj * vec4(bounds.center + sign * bounds.extent, 1.0);
         corners[index].z *= presented_nearer(slot);
     }
-    return occluded_by_pyramid(corners, magnitude);
+    let fraction = vec2<f32>(params.viewport.xy) / vec2<f32>(params.viewport.zw);
+    return occluded_by_pyramid(corners, magnitude, fraction);
 }
 
 fn drawn_last(index: u32) -> bool {

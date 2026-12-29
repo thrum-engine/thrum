@@ -322,7 +322,7 @@ fn gpu_occluded(
         @group(0) @binding(3) var<storage, read> magnitudes: array<vec4<f32>>;
         @compute @workgroup_size(64) fn probe(@builtin(global_invocation_id) id: vec3<u32>) {{
             if id.x >= arrayLength(&results) {{ return; }}
-            results[id.x] = u32(occluded_by_pyramid(boxes[id.x], magnitudes[id.x]));
+            results[id.x] = u32(occluded_by_pyramid(boxes[id.x], magnitudes[id.x], vec2(1.0)));
         }}
         {occlusion}"
     );

@@ -1631,6 +1631,9 @@ impl PreparedSynthetic {
         self.pending_view = Some(view);
         self.frame_revision = next_revision;
         target.frame_revision = self.frame_revision;
+        if let Some(visibility) = &mut self.visibility {
+            visibility.set_viewport(queue, drawn, output);
+        }
         target.drawn = drawn;
         Ok(())
     }
