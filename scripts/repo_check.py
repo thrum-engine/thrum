@@ -89,7 +89,7 @@ FEATURE_TREES = (
 )
 
 
-def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False):
+def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False, read=None):
     """Check isolated resolutions. A workspace build would silently join unrelated features."""
     errors = []
     for label, package, features, expected in profiles:
@@ -102,7 +102,7 @@ def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False):
             args += ["--no-default-features", "--target", target, "--edges", "normal"]
             if features:
                 args += ["--features", features]
-        result = subprocess.run(args, cwd=root, text=True, capture_output=True)
+        result = (read or subprocess.run)(args, cwd=root, text=True, capture_output=True)
         if result.returncode:
             errors.append(f"{label}: {' '.join(args)} failed: {result.stderr.strip()}")
             continue
@@ -1138,13 +1138,15 @@ def only(paths):
     if any(path.endswith(("Cargo.toml", "Cargo.lock", "architecture.toml")) for path in paths):
         problems, metadata, channel = check_crate_policy(ROOT)
         errors += problems
-        errors += check_feature_trees(ROOT, channel)
+        read = dev_features.tree_reader(ROOT, metadata, known, quick=True)
+        errors += check_feature_trees(ROOT, channel, read=read)
     else:
         metadata = None
     if any(path.endswith(dev_features.INPUTS) for path in files):
         if metadata is None:
             metadata, channel = workspace_metadata(ROOT)
-        errors += dev_features.check(ROOT, metadata, channel)
+            read = dev_features.tree_reader(ROOT, metadata, known, quick=True)
+        errors += dev_features.check(ROOT, metadata, channel, read=read)
     folders = {ROOT / path[:path.index("/tests/")] for path in paths if "/tests/" in path and path.endswith(".rs")}
     if folders:
         metadata, _ = workspace_metadata(ROOT)
@@ -1246,8 +1248,9 @@ def main():
         errors.append("the packaged portable profiles must match each other and the workspace profile")
     errors += check_shipping_runtime_closures(ROOT, channel)
     errors += check_sdk_headless_closure(ROOT, channel)
-    errors += check_feature_trees(ROOT, channel)
-    errors += dev_features.check(ROOT, metadata, channel)
+    read = dev_features.tree_reader(ROOT, metadata, shape_rules.files_in(ROOT), quick=False)
+    errors += check_feature_trees(ROOT, channel, read=read)
+    errors += dev_features.check(ROOT, metadata, channel, read=read)
     long_tests = (ROOT / LONG_TESTS).read_text(encoding="utf-8")
     # These three guards inspect the same test and library roots. Share
     # their Rust module walks for this invocation only.

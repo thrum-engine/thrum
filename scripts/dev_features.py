@@ -5,7 +5,12 @@ command of `./dev` selects `dev-features` too, so the set is the same whichever 
 while the package alone turns on what the whole workspace does. `scripts/repo_check.py` asks here.
 """
 
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
 import subprocess
+import tempfile
 
 from shape_matchers import LONG_TESTS, main_tier_lines
 
@@ -13,6 +18,56 @@ PACKAGE = "dev-features"
 MANIFEST = "tools/dev-features/Cargo.toml"
 # What decides the answer.
 INPUTS = ("Cargo.toml", "Cargo.lock", LONG_TESTS)
+
+
+def tree_reader(root, metadata, known, *, quick):
+    """Cache Cargo's answers for a changed-file run. Always recompute the comparisons.
+
+    Include manifest bytes (including workspace patches and vendor features), the lock,
+    target discovery, Cargo configuration and toolchain. The full gate always calls Cargo.
+    """
+    folder = root / "target"
+    if not folder.is_dir():
+        return subprocess.run
+    files = {root / name for name in known if name.endswith(("Cargo.toml", "Cargo.lock"))}
+    files.update(Path(package["manifest_path"]) for package in metadata["packages"])
+    files.add(root / "rust-toolchain.toml")
+    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    for directory in (home, *(base / ".cargo" for base in (root, *root.parents))):
+        files.update(directory / name for name in ("config", "config.toml"))
+    environment = {k: v for k, v in os.environ.items()
+                   if k.startswith(("CARGO_", "RUST", "HOST", "TARGET")) or k == "PATH"}
+    inputs = sha256(json.dumps([metadata, environment], sort_keys=True).encode())
+    for path in sorted(files):
+        if path.is_file():
+            inputs.update(os.fsencode(path))
+            inputs.update(b"\0")
+            inputs.update(sha256(path.read_bytes()).digest())
+    stamp = inputs.hexdigest()
+
+    def read(command, **options):
+        request = sha256(json.dumps(command).encode()).hexdigest()
+        path = folder / f"tree-{request}.json"
+        if quick and path.is_file():
+            try:
+                entry = json.loads(path.read_bytes())
+                if (isinstance(entry, dict) and entry.get("inputs") == stamp
+                        and isinstance(entry.get("stdout"), str)
+                        and entry.get("checksum") == sha256(entry["stdout"].encode()).hexdigest()):
+                    return subprocess.CompletedProcess(command, 0, entry["stdout"], "")
+            except (OSError, ValueError):
+                pass
+        result = subprocess.run(command, **options)
+        if not result.returncode:
+            # Both guards use sets. The same row can occur under hundreds of parents.
+            rows = "\n".join(sorted(set(result.stdout.splitlines())))
+            entry = {"inputs": stamp, "stdout": rows, "checksum": sha256(rows.encode()).hexdigest()}
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8") as file:
+                json.dump(entry, file)
+            Path(file.name).replace(path)
+        return result
+
+    return read
 
 
 def features_of(tree):
@@ -71,9 +126,9 @@ def disagreements(wanted, given, depended_on, packages, with_lines=None):
     return faults
 
 
-def crates_of(root, channel, *selection):
+def crates_of(root, channel, *selection, read=None):
     """Each crate that `selection` builds, with its sets of features."""
-    asked = subprocess.run(["rustup", "run", channel, "cargo", "tree", "--locked", "--offline", "--color=never",
+    asked = (read or subprocess.run)(["rustup", "run", channel, "cargo", "tree", "--locked", "--offline", "--color=never",
                             "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}\t{f}", *selection],
                            cwd=root, encoding="utf-8", capture_output=True)
     if asked.returncode:
@@ -81,7 +136,7 @@ def crates_of(root, channel, *selection):
     return {crate: sets for crate, sets in features_of(asked.stdout).items() if crate.split()[0] != PACKAGE}
 
 
-def check(root, metadata, channel):
+def check(root, metadata, channel, *, read=None):
     """The faults of the manifest, for the workspace's own features and for those of the feature lines."""
     packages = {package["name"] for package in metadata["packages"]}
     if PACKAGE not in packages:
@@ -92,12 +147,13 @@ def check(root, metadata, channel):
     others = ["--workspace", "--exclude", PACKAGE]
     lines = lines_features(root)
     try:
-        faults = disagreements(crates_of(root, channel, *others), crates_of(root, channel, "-p", PACKAGE),
+        faults = disagreements(crates_of(root, channel, *others, read=read),
+                               crates_of(root, channel, "-p", PACKAGE, read=read),
                                depended_on, packages)
         # The build with the lines has what the other has, so it would tell each of those faults again.
         if not faults:
-            faults = disagreements(crates_of(root, channel, *others, "--features", ",".join(lines)),
-                                   crates_of(root, channel, "-p", PACKAGE, "--features", f"{PACKAGE}/lines"),
+            faults = disagreements(crates_of(root, channel, *others, "--features", ",".join(lines), read=read),
+                                   crates_of(root, channel, "-p", PACKAGE, "--features", f"{PACKAGE}/lines", read=read),
                                    depended_on, packages, {feature.split("/")[0] for feature in lines})
     except ChildProcessError as failed:
         return [f"{MANIFEST}: cargo tree failed:\n{failed}"]

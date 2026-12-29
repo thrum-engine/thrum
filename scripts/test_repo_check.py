@@ -436,6 +436,40 @@ class RepositoryChecks(unittest.TestCase):
             del policy["packages"]["tools"]
             self.assertTrue(any("registry mismatch" in e for e in repo_check.check_packages(root, metadata, policy)))
 
+    def test_only_reuses_tree_data_when_every_input_matches_and_rechecks_policy(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("dev_features.subprocess.run") as cargo:
+            root = Path(tmp)
+            (root / "target").mkdir()
+            manifests = ["Cargo.toml", "Cargo.lock", "patched/Cargo.toml"]
+            (root / "patched").mkdir()
+            for name in manifests:
+                (root / name).write_text("first")
+            meta = {"packages": [{"manifest_path": str(root / "Cargo.toml")}]}
+
+            def check(expected, quick=True):
+                read = repo_check.dev_features.tree_reader(root, meta, manifests, quick=quick)
+                return repo_check.check_feature_trees(root, "stable", [("cli", "thrum-cli", None, expected)], read=read)
+
+            expected = {"thrum-cli"}
+            cargo.return_value = subprocess.CompletedProcess([], 0, "thrum-cli v1.0.0", "")
+            self.assertEqual(check(expected), [])
+            self.assertTrue(check(expected | {"thrum-link"}))
+            self.assertEqual(cargo.call_count, 1)
+            for name in manifests:
+                path = root / name
+                before = path.stat()
+                path.write_text("other")
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual(check(expected), [])
+            self.assertEqual(cargo.call_count, 4)
+            self.assertEqual(check(expected, quick=False), [])
+            self.assertEqual(cargo.call_count, 5)
+            next((root / "target").glob("tree-*.json")).write_text("partial")
+            cargo.return_value = subprocess.CompletedProcess([], 1, "", "broken")
+            self.assertIn("broken", str(check(expected)))
+            self.assertIn("broken", str(check(expected)))
+            self.assertEqual(cargo.call_count, 7)
+
     def test_exact_engine_trees_catch_transitive_features_and_device_packages(self):
         for profile in repo_check.FEATURE_TREES:
             name, package, features, expected = profile
