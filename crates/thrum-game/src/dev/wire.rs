@@ -231,8 +231,8 @@ pub(crate) enum Request {
     },
     Settings,
     SetSetting {
-        key: String,
-        value: Value,
+        #[serde(flatten)]
+        edit: thrum_link::EditRequest,
     },
     /// The sky, the camera and the look of the running 3D scene, as controls.
     SceneValues,
@@ -427,6 +427,7 @@ pub(crate) struct PictureAsk {
 
 /// The framed link, and what the game still owes its tools.
 pub(crate) struct Connection {
+    pub(crate) edits: super::edits::Edits,
     link: Link,
     /// Pictures that wait for the one before them.
     pub(crate) pictures: VecDeque<PictureAsk>,
@@ -558,8 +559,9 @@ impl Connection {
         Self::new(Link::in_page())
     }
 
-    fn new(link: Link) -> Self {
+    pub(crate) fn new(link: Link) -> Self {
         Self {
+            edits: super::edits::Edits::default(),
             link,
             pictures: VecDeque::new(),
             picture: None,

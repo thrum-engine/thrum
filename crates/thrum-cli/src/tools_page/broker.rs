@@ -403,6 +403,17 @@ impl Broker {
             self.reject(client, id, "not-attached", AWAY);
             return;
         }
+        if message["request"] == "set_setting"
+            && serde_json::from_value::<thrum_link::EditRequest>(message.clone()).is_err()
+        {
+            self.reject(
+                client,
+                id,
+                "invalid-arguments",
+                "expected a setting key, value and optional base revision",
+            );
+            return;
+        }
         let reading = What::of(&message).map(|what| {
             let (before, set) = self
                 .changes

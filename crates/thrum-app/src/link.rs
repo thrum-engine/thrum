@@ -166,6 +166,7 @@ fn no_clock() -> Refused {
 
 struct Session<G: LinkedScene> {
     name: String,
+    revisions: thrum_link::EditRevisions,
     link: Link,
     output: Offscreen<G>,
     /// The scene's own clock, which only a step or a resumed run moves.
@@ -190,6 +191,7 @@ impl<G: LinkedScene> Session<G> {
         let saves = Saves::new(parameters, output.reload_files());
         Self {
             name: name.to_owned(),
+            revisions: thrum_link::EditRevisions::default(),
             link,
             output,
             now: Duration::ZERO,
@@ -259,7 +261,7 @@ impl<G: LinkedScene> Session<G> {
         Ok(match request {
             Request::Status => Ok(self.with_refused(self.status())),
             Request::Settings => Ok(self.settings()),
-            Request::SetSetting { key, value } => self.set(&key, &value),
+            Request::SetSetting { edit } => self.set(&edit),
             Request::Pause => {
                 self.paused = true;
                 Ok(Value::Null)
@@ -364,18 +366,36 @@ impl<G: LinkedScene> Session<G> {
         })
     }
 
-    fn settings(&self) -> Value {
+    fn settings(&mut self) -> Value {
         let mut described: Value =
             serde_json::from_str(&self.output.controls().describe_json()).unwrap_or(Value::Null);
         for control in described["controls"].as_array_mut().into_iter().flatten() {
             let shown_only = matches!(control["kind"].as_str(), Some("readout" | "table"));
             control["editable"] = (!shown_only).into();
+            if let Some(key) = control["key"].as_str() {
+                let rev = self.revisions.observe(key, &control["value"], false);
+                control["rev"] = rev.into();
+            }
         }
         described
     }
 
-    fn set(&mut self, key: &str, value: &Value) -> Answer {
-        let value = match value {
+    fn set(&mut self, edit: &thrum_link::EditRequest) -> Answer {
+        let key = edit.id.as_str();
+        if let Some(base) = edit.base_rev
+            && let Some(control) = self.settings()["controls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["key"] == key)
+            && control["rev"] != base
+        {
+            return Err(Refused::new(
+                "changed-since",
+                "the setting changed. Read settings again",
+            ));
+        }
+        let value = match &edit.requested {
             Value::Bool(on) => thrum_controls::Value::Flag(*on),
             Value::String(text) => thrum_controls::Value::Text(text.clone()),
             Value::Number(number) => {
@@ -407,7 +427,23 @@ impl<G: LinkedScene> Session<G> {
         if changed {
             self.unsettle();
         }
-        Ok(json!({"changed": changed}))
+        let panel: Value = serde_json::from_str(&self.output.controls().describe_json())
+            .map_err(|why| Refused::new("refused", why.to_string()))?;
+        let accepted = panel["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"] == key)
+            .ok_or_else(|| Refused::new("refused", "no such setting"))?["value"]
+            .clone();
+        let new_rev = self.revisions.observe(key, &accepted, true);
+        let mut reply = json!(thrum_link::EditReceipt {
+            accepted,
+            new_rev,
+            applied_tick: self.tick()
+        });
+        reply["changed"] = changed.into();
+        Ok(reply)
     }
 
     /// Advance the clock by whole ticks, drawing each as a window would.

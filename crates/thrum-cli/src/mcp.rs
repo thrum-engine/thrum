@@ -663,16 +663,22 @@ impl<'a> Session<'a> {
                 return self.wire("set_scene_value", input);
             }
         }
-        let mut reply = self.wire("set_setting", input)?;
-        // One that waits for a recorded turn's next tick is not in the world to be read yet.
-        if reply.get("error").is_none() && reply["result"].is_null() {
+        if input.get("base_rev").is_none() {
             let settings = self.wire("settings", json!({}))?;
-            let mut rows = settings["result"]["controls"]
+            if let Some(control) = settings["result"]["controls"]
                 .as_array()
                 .into_iter()
-                .flatten();
-            let value = rows.find(|row| row["key"] == key).map(|row| &row["value"]);
-            reply["result"] = json!({"key": key, "value": value});
+                .flatten()
+                .find(|row| row["key"] == key)
+                && let Some(rev) = control["rev"].as_u64()
+            {
+                input["base_rev"] = rev.into();
+            }
+        }
+        let mut reply = self.wire("set_setting", input)?;
+        if let Some(accepted) = reply["result"].get("accepted").cloned() {
+            reply["result"]["key"] = key;
+            reply["result"]["value"] = accepted;
         }
         Ok(reply)
     }

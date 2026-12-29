@@ -539,6 +539,8 @@ fn delayed_windowless_shared_settings_reply_only_after_own_commit() {
                     let speed = table.peer(seat0).resource::<Feel>().unwrap().speed.float();
                     let tick = msg["tick"].as_u64().unwrap();
                     assert!(msg["error"].is_null(), "{msg}");
+                    assert_eq!(msg["result"]["applied_tick"], tick);
+                    assert_eq!(msg["result"]["accepted"], speed);
                     match msg["id"].as_u64() {
                         Some(10) => {
                             assert!(got_11.is_none(), "id 11 replied before id 10: {msg}");
@@ -644,6 +646,15 @@ fn host_setting_burst_respects_action_limit_and_guest_screen_panel_ignores_share
         let reply = recv(&mut host_dev);
         assert_eq!(reply["id"], expected_id, "unexpected reply order: {reply}");
         assert!(reply["error"].is_null(), "burst edit failed: {reply}");
+        if expected_id <= 10 {
+            assert_eq!(reply["result"]["new_rev"], expected_id);
+            assert_eq!(reply["result"]["applied_tick"], reply["tick"]);
+            let expected = 1.0 + (expected_id as f64) * 0.8;
+            assert!(
+                (reply["result"]["accepted"].as_f64().unwrap() - expected).abs() < 0.01,
+                "{reply}"
+            );
+        }
         let tick = reply["tick"].as_u64().unwrap();
         assert!(
             tick >= last_tick,

@@ -10,10 +10,13 @@ fn page_requests_match_the_dev_link_in_both_directions() {
     let source =
         fs::read_to_string(root.join("crates/thrum-game/src/dev/wire.rs")).expect("read dev wire");
     // Where the structs that a request flattens into itself are declared.
-    let seat = ["dev.rs", "dev/wire.rs", "game/dev/hands.rs"].map(|file| {
-        fs::read_to_string(root.join("crates/thrum-game/src").join(file))
-            .expect("read a declaration")
-    });
+    let seat = [
+        "thrum-game/src/dev.rs",
+        "thrum-game/src/dev/wire.rs",
+        "thrum-game/src/game/dev/hands.rs",
+        "thrum-link/src/lib.rs",
+    ]
+    .map(|file| fs::read_to_string(root.join("crates").join(file)).expect("read a declaration"));
     let chapter = fs::read_to_string(root.join("docs/DEV-LINK.md")).expect("read the link's page");
     let expected = decoder(&source, &seat);
     let documented = book(&chapter);
@@ -84,7 +87,7 @@ fn decoder(source: &str, declarations: &[String]) -> Requests {
         let syn::Type::Path(path) = &field.ty else {
             panic!("a flattened field is a struct")
         };
-        let name = path.path.get_ident().expect("a struct in reach");
+        let name = &path.path.segments.last().expect("a struct in reach").ident;
         let item = structs.iter().find(|item| item.ident == *name);
         let item = item.unwrap_or_else(|| panic!("{name} is declared"));
         let optional = says(&item.attrs, "default");
@@ -131,10 +134,33 @@ fn says(attrs: &[syn::Attribute], word: &str) -> bool {
 }
 
 fn field_name(field: &syn::Field) -> String {
-    let name = field.ident.as_ref().expect("named message field");
-    if says(&field.attrs, "default") {
-        format!("{name}?")
-    } else {
-        name.to_string()
+    let mut name = field
+        .ident
+        .as_ref()
+        .expect("named message field")
+        .to_string();
+    let mut optional = false;
+    for attr in field
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("serde"))
+    {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("default") {
+                optional = true;
+            }
+            if meta.input.peek(syn::Token![=]) {
+                let value = meta.value()?.parse::<syn::LitStr>()?.value();
+                if meta.path.is_ident("rename") {
+                    name = value;
+                }
+            }
+            Ok(())
+        })
+        .expect("serde field options");
     }
+    if optional {
+        name.push('?');
+    }
+    name
 }

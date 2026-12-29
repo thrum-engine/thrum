@@ -12,8 +12,8 @@ pub(super) enum Request {
     Status,
     Settings,
     SetSetting {
-        key: String,
-        value: Value,
+        #[serde(flatten)]
+        edit: thrum_link::EditRequest,
     },
     Pause,
     Resume,
@@ -138,8 +138,11 @@ mod tests {
         assert_eq!(
             read(json!({"request": "set_setting", "key": "sun.elevation", "value": 8})),
             Ok(Request::SetSetting {
-                key: "sun.elevation".into(),
-                value: json!(8),
+                edit: thrum_link::EditRequest {
+                    id: "sun.elevation".into(),
+                    requested: json!(8),
+                    base_rev: None
+                },
             })
         );
         assert_eq!(

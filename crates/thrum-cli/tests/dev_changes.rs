@@ -110,6 +110,9 @@ fn paused_edits_admit_before_marked_rules_without_advancing_game_time() {
     assert_eq!(after["seen_speed"], 1.0);
     let setting = game.request(json!({"request": "set_setting", "key": "feel.speed", "value": 6}));
     assert_eq!(setting["tick"], edit["tick"].as_u64().unwrap() + 1);
+    assert_eq!(setting["result"]["accepted"], 6.0);
+    assert_eq!(setting["result"]["applied_tick"], setting["tick"]);
+    assert_eq!(setting["result"]["new_rev"], 1);
     assert_eq!(state(&mut game)["seen_speed"], 6.0);
     assert_eq!(game.oracle("rewind")["game"], after);
     assert_eq!(game.oracle("replay")["game"]["seen_speed"], 6.0);
@@ -160,6 +163,8 @@ fn sampled_actions_match_a_device_and_local_controls_stay_on_the_screen() {
     let tick = game.request(json!({"request": "status"}))["tick"].take();
     let change = game.request(json!({"request": "set_setting", "key": "sun.angle", "value": 37.5}));
     assert_eq!(change["tick"], tick);
+    assert_eq!(change["result"]["accepted"], 37.5);
+    assert_eq!(change["result"]["applied_tick"], tick);
     assert_eq!(
         game.oracle("picture"),
         json!({"angle": 37.5, "panel": 37.5})

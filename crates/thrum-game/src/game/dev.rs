@@ -4,6 +4,7 @@ pub(crate) mod hands;
 #[cfg(thrum_play)]
 mod held_tests;
 pub(super) mod holds;
+mod live_settings;
 mod minds;
 mod moments;
 mod people;
@@ -260,10 +261,6 @@ impl TestGame {
     }
 
     /// Answer a request that was left for the host.
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
     pub(super) fn dev_answer(&mut self, id: u64, result: Result<Value>) {
         let tick = self.session.world.runtime.tick();
         if let Some(link) = &mut self.session.dev_link {
@@ -804,25 +801,32 @@ impl TestGame {
     }
 
     #[cfg(feature = "multiplayer")]
+    pub(super) fn fail_match_dev_replies(
+        &mut self,
+        settings: Vec<(u64, Result)>,
+        edits: Vec<(u64, Result)>,
+        error: &Error,
+    ) {
+        let refused =
+            |(id, _): (u64, Result)| (id, Err(Error::invalid("dev edit", error.to_string())));
+        self.send_match_dev_replies(
+            settings.into_iter().map(refused).collect(),
+            edits.into_iter().map(refused).collect(),
+        );
+    }
+
+    #[cfg(feature = "multiplayer")]
     pub(super) fn send_match_dev_replies(
         &mut self,
         setting_replies: Vec<(u64, Result)>,
         edit_replies: Vec<(u64, Result)>,
     ) {
-        let Some(link) = &mut self.session.dev_link else {
-            return;
-        };
-        if setting_replies.is_empty() && edit_replies.is_empty() {
-            return;
+        for (id, outcome) in setting_replies {
+            self.finish_setting(id, outcome);
         }
-        let tick = self.session.world.runtime.tick();
-        for (id, outcome) in setting_replies.into_iter().chain(edit_replies) {
-            match outcome {
-                Ok(()) => link.send(&json!({"id": id, "tick": tick, "result": Value::Null})),
-                Err(error) => link.send(&stopped::refusal(id, tick, &error)),
-            }
+        for (id, outcome) in edit_replies {
+            self.dev_answer(id, outcome.map(|()| Value::Null));
         }
-        link.flush();
     }
 
     #[cfg(feature = "multiplayer")]
@@ -849,6 +853,7 @@ impl TestGame {
         {
             let err = Error::invalid("dev match", "left the match before the change committed");
             for id in abandoned {
+                let _key = link.edits.take(id);
                 link.send(&stopped::refusal(id, tick, &err));
             }
             link.flush();
@@ -1079,7 +1084,7 @@ impl TestGame {
             }
             Request::World => self.dev_world().map(Reply::Now),
             Request::Catalog => self.dev_catalog().map(Reply::Now),
-            Request::Settings => self.dev_settings_value().map(Reply::Now),
+            Request::Settings => self.live_controls().map(Reply::Now),
             Request::WatchEntity {
                 entity,
                 components,
@@ -1114,20 +1119,7 @@ impl TestGame {
             }
             Request::Spawn { prefab } => self.dev_admit_request(id, DevEdit::Spawn { prefab }),
             Request::Despawn { entity } => self.dev_admit_request(id, DevEdit::Despawn { entity }),
-            Request::SetSetting { key, value } => {
-                #[cfg(feature = "multiplayer")]
-                let owner = self.panel_edit_for_dev(&key, &value, id)?;
-                #[cfg(not(feature = "multiplayer"))]
-                let owner = self.panel_edit(&key, &value)?;
-                if matches!(owner, Owner::Shared(_)) {
-                    #[cfg(feature = "multiplayer")]
-                    if !matches!(self.session.dev_access, Access::Solo) {
-                        return Ok(Reply::Defer);
-                    }
-                    return self.commit_change().map(Reply::Now);
-                }
-                Ok(Reply::Now(Value::Null))
-            }
+            Request::SetSetting { edit } => self.live_edit(id, edit),
             Request::SceneValues => self.dev_scene_values().map(Reply::Now),
             Request::SetSceneValue(set) => self.dev_set_scene_value(set).map(Reply::Now),
             Request::Made { entity } => self.dev_made(entity.as_deref()).map(Reply::Now),

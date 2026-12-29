@@ -560,21 +560,22 @@ fn world_tools() -> Vec<(&'static str, McpEntry)> {
         ),
         tool(
             "settings",
-            "List the settings with ranges and owners, a 3D scene's under `scene`, or set one. A value outside its range moves to its end.",
+            "List or set controls. The game clamps and rounds each value.",
             vec![
                 (
                     "operation",
-                    choice("Default list. set needs key and value.", &["list", "set"]),
+                    choice("Defaults to list.", &["list", "set"]),
                     false,
                 ),
-                (
-                    "key",
-                    text("A setting's key, such as `feel.run_speed`."),
-                    false,
-                ),
+                ("key", text("For example, `feel.run_speed`."), false),
                 (
                     "value",
-                    json!({"type": ["number", "boolean", "string"], "description": "The new value, in the units the list shows."}),
+                    json!({"type": ["number", "boolean", "string"], "description": "In the listed units."}),
+                    false,
+                ),
+                (
+                    "base_rev",
+                    whole("Refuse if this revision changed.", 0, None),
                     false,
                 ),
             ],

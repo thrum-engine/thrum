@@ -324,6 +324,7 @@ impl LinkedAction {
 }
 
 pub use thrum_link::costs;
+mod edits;
 pub(crate) mod late;
 #[cfg(thrum_play)]
 #[cfg_attr(

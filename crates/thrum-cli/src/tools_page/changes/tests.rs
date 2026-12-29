@@ -79,8 +79,23 @@ impl Table {
                 }
                 "set_setting" => {
                     let key = request["key"].as_str().unwrap().to_owned();
-                    self.values.insert(key, request["value"].clone());
-                    Value::Null
+                    let mut accepted = request["value"].clone();
+                    // The fake game supplies explicit observations, never a second slider implementation.
+                    if accepted == 40.0 {
+                        accepted = json!(14.0);
+                    }
+                    if accepted == 9.6 {
+                        accepted = json!(9.5);
+                    }
+                    if accepted == 0.15 {
+                        accepted = json!(0.2);
+                    }
+                    self.values.insert(key, accepted.clone());
+                    json!(thrum_link::EditReceipt {
+                        accepted,
+                        new_rev: self.serial,
+                        applied_tick: 17
+                    })
                 }
                 "set_component" => {
                     self.values
@@ -331,6 +346,7 @@ fn a_full_list_says_that_it_misses_the_next_change() {
         broker.changes.stand.push(super::Change {
             id: 0,
             what,
+            accepted_rev: None,
             steps: vec![super::Step {
                 rev: 0,
                 by: "mcp".into(),
@@ -360,4 +376,27 @@ fn a_full_list_says_that_it_misses_the_next_change() {
         list["unlisted"].as_str().unwrap().contains("misses 1"),
         "{list}"
     );
+}
+
+#[test]
+fn keep_uses_the_receipt_even_on_a_decimal_half_step() {
+    let mut table = Table::new();
+    fs::write(table.root.join("src/rules.rs"),
+    "#[derive(Settings)]\nstruct Dial {\n    #[slider(0.0..=1.0, default = 0.0, step = 0.1)] glow: f32,\n}\n").unwrap();
+    table.values.insert("dial.glow".into(), json!(0.0));
+    let answer = table.ask(
+        "page",
+        json!({"request":"set_setting","key":"dial.glow","value":0.15,"base_rev":0}),
+    );
+    assert_eq!(answer["result"]["accepted"], 0.2);
+    assert_eq!(answer["result"]["applied_tick"], 17);
+    let rows = table.list("mcp");
+    assert_eq!(rows[0]["to"], table.values["dial.glow"]);
+    assert_eq!(rows[0]["to"], 0.2);
+    let kept = table.ask(
+        "mcp",
+        json!({"request":"keep_change","change":rows[0]["change"]}),
+    );
+    assert_eq!(kept["result"]["to"], "0.2", "{kept}");
+    assert!(table.source().contains("default = 0.2"));
 }

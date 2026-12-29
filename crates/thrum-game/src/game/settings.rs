@@ -355,6 +355,20 @@ impl TestGame {
                         field,
                         value,
                     )?;
+                    // Several unconditional edits may share one match tick. Preserve each
+                    // accepted step here, before the next request can replace the display.
+                    let document: Json = serde_json::from_str(&panel.controls.describe_json())
+                        .map_err(|why| crate::Error::invalid(key, why.to_string()))?;
+                    let accepted = document["controls"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|row| row["key"] == key)
+                        .ok_or_else(|| crate::Error::invalid(key, "no such control"))?["value"]
+                        .clone();
+                    if let Some(link) = &mut self.session.dev_link {
+                        link.edits.wait(id, key.to_owned(), Some(accepted));
+                    }
                     self.session.pending_match_settings.push_back((next, id));
                     return Ok(owner);
                 }

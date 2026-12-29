@@ -592,6 +592,8 @@ impl super::TestGame {
                 if recorded.is_some() {
                     self.write_admission(None);
                 }
+                #[cfg(feature = "dev")]
+                self.fail_match_dev_replies(setting_replies, edit_replies, &error);
                 return Err(error);
             };
             self.session
@@ -606,6 +608,8 @@ impl super::TestGame {
                 if recorded.is_some() {
                     self.write_admission(None);
                 }
+                #[cfg(feature = "dev")]
+                self.fail_match_dev_replies(setting_replies, edit_replies, &error);
                 return Err(error);
             }
         }

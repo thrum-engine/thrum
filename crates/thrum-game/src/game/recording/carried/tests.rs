@@ -368,3 +368,50 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
     );
     Ok(())
 }
+
+#[test]
+fn the_game_receipts_a_deferred_setting_only_on_its_admitting_tick() -> Result {
+    use std::{
+        io::{BufRead as _, BufReader, Write as _},
+        net::TcpListener,
+        time::Duration,
+    };
+    let mut game = game().carry(turn())?;
+    let tick = game.committed_tick();
+    assert!(game.carry_waits());
+    let local = TcpListener::bind("127.0.0.1:0").unwrap();
+    game.__dev_connect(local.local_addr().unwrap())?;
+    let (mut client, _) = local.accept().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    writeln!(
+        client,
+        "{}",
+        json!({"request":"set_setting","id":43,"key":"feel.drift","value":7.0,"base_rev":0})
+    )
+    .unwrap();
+    writeln!(
+        client,
+        "{}",
+        json!({"request":"set_setting","id":44,"key":"feel.drift","value":6.0,"base_rev":0})
+    )
+    .unwrap();
+    assert!(game.__dev_pump());
+    let mut answers = BufReader::new(client)
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(&line.unwrap()).unwrap())
+        .filter(|row| row.get("id").is_some());
+    let stale = answers.next().expect("second edit");
+    assert_eq!(stale["id"], 44, "the first must wait for admission");
+    assert!(stale["error"].is_string());
+    assert_eq!(game.committed_tick(), tick);
+    game.dev_step(1)?;
+    let admitted = answers.next().expect("first edit");
+    assert_eq!(admitted["id"], 43);
+    assert_eq!(admitted["result"]["accepted"], 7.0);
+    assert_eq!(admitted["result"]["applied_tick"], tick + 1);
+    assert_eq!(admitted["result"]["new_rev"], 1);
+    assert_eq!(game.resource::<Feel>()?.drift, num(7.0));
+    Ok(())
+}

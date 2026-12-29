@@ -207,6 +207,8 @@ impl TestGame {
         if stepped.is_err() && recorded.is_some() {
             self.write_admission(None);
         }
+        #[cfg(feature = "dev")]
+        self.finish_carried_settings(stepped.as_ref().err());
         let endpoint = stepped?;
         debug_assert_eq!(self.session.outputs.pending(), 1);
         let mut committed = self.session.outputs.take();

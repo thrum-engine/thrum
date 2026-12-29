@@ -132,7 +132,13 @@ fn a_scene_answers_its_tools() {
             }));
             assert!(refused["error"].as_str().unwrap().contains("sun.elevation"));
             let set = json!({"request": "set_setting", "key": "sun.elevation", "value": 4});
-            assert_eq!(tools.ask(set)["result"]["changed"], true);
+            let receipt = tools.ask(set);
+            assert_eq!(receipt["result"]["changed"], true);
+            assert_eq!(receipt["result"]["new_rev"], 1);
+            assert_eq!(receipt["result"]["accepted"], 4.0);
+            let stale = tools
+                .ask(json!({"request":"set_setting","key":"sun.elevation","value":2,"base_rev":0}));
+            assert!(stale["error"].as_str().unwrap().contains("changed"));
             let settings = tools.ask(json!({"request": "settings"}));
             assert_eq!(settings["result"]["controls"][0]["value"], 4.0);
             assert_eq!(settings["result"]["controls"][0]["editable"], true);

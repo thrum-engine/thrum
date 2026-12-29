@@ -14,6 +14,52 @@ use std::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+/// A tool's edit to a control. The envelope's numeric id routes its reply.
+/// The wire keeps the original key/value spelling so an older client can still edit.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]
+pub struct EditRequest {
+    /// The stable setting key on the running game's panel.
+    #[serde(rename = "key")]
+    pub id: String,
+    /// The human-facing value, before the game rounds or clamps it.
+    #[serde(rename = "value")]
+    pub requested: Value,
+    /// The revision the editor saw. A legacy request has no precondition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<u64>,
+}
+
+/// The authoritative outcome. No successful receipt is sent while admission is pending.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]
+pub struct EditReceipt {
+    /// The same value as a read of the accepted control.
+    pub accepted: Value,
+    /// The revision for the next edit to this key.
+    pub new_rev: u64,
+    /// The game tick at which the accepted value became visible.
+    pub applied_tick: u64,
+}
+
+/// Versions belong to one attached game. They are never put on the simulation wire.
+#[derive(Default)]
+pub struct EditRevisions {
+    known: std::collections::BTreeMap<String, (Value, u64)>,
+}
+
+impl EditRevisions {
+    /// An independent value change also expires any outstanding compare-and-set.
+    pub fn observe(&mut self, key: &str, value: &Value, edited: bool) -> u64 {
+        let (last, rev) = self
+            .known
+            .entry(key.to_owned())
+            .or_insert_with(|| (value.clone(), 0));
+        if edited || last != value {
+            last.clone_from(value);
+            *rev += 1;
+        }
+        *rev
+    }
+}
 pub mod costs;
 #[cfg(feature = "picture")]
 pub mod picture;

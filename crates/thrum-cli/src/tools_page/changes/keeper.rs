@@ -567,6 +567,7 @@ fn a_newer_drag_from_the_same_page_cancels_the_prepared_keep() {
     let asked = Change {
         id: 1,
         what: What::Setting("feel.jump".into()),
+        accepted_rev: Some(1),
         steps: vec![step],
         held: json!({}),
         made: Value::Null,

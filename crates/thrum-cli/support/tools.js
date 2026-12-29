@@ -737,6 +737,7 @@ function setting(control) {
     let widget, editing = false, current = control;
     let writing = false, pending;
     const update = next => {
+        if (next.rev < current.rev) return;
         current = next;
         applyOwner(next);
         value.textContent = next.text ?? shown(next.value);
@@ -745,7 +746,12 @@ function setting(control) {
         else if (widget.value !== String(next.value)) widget.value = next.value;
     };
     const request = control.owner === "scene" ? "set_scene_value" : "set_setting";
-    const write = (value, done) => set(request, { key: control.key, value, scene: control.scene }, message => {
+    const write = (value, done) => set(request, {
+        key: control.key, value, scene: control.scene, base_rev: current.rev,
+    }, message => {
+        if (message?.result?.new_rev !== undefined) {
+            update({...current, value: message.result.accepted, text: undefined, rev: message.result.new_rev});
+        }
         if (message?.error) update(current);
         if (view === "settings") readSettings();
         done?.();

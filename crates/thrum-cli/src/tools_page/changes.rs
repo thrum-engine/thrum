@@ -211,6 +211,8 @@ pub(super) struct Change {
     id: u64,
     what: What,
     steps: Vec<Step>,
+    /// The game's revision after the edit, used when undoing the last step.
+    accepted_rev: Option<u64>,
     /// What held it before the first step, whole, and the line that made that.
     held: Value,
     made: Value,
@@ -401,6 +403,9 @@ impl Changes {
         let change = &self.stand[at];
         let from = change.last().from.clone();
         let mut request = change.what.set(&from);
+        if let Some(rev) = change.accepted_rev {
+            request["base_rev"] = rev.into();
+        }
         if change.steps.len() == 1 && matches!(change.what, What::Scene { .. }) {
             // The scene has it from the source again.
             request["hold"] = false.into();
@@ -445,12 +450,31 @@ impl Changes {
                     return None;
                 }
                 if answer.get("error").is_none() {
+                    // Only the game knows its display conversion and slider step.
+                    let mut revision = None;
+                    if let What::Setting(_) = taking.what {
+                        let Ok(receipt) =
+                            serde_json::from_value::<thrum_link::EditReceipt>(result.clone())
+                        else {
+                            answer["error"] =
+                                "The game did not confirm the value of the setting".into();
+                            answer["error_code"] = "missing-edit-receipt".into();
+                            return None;
+                        };
+                        taking.to = receipt.accepted;
+                        revision = Some(receipt.new_rev);
+                    }
                     // A scene says what it took of the value.
                     if let (What::Scene { .. }, Some(took)) = (&taking.what, result.get("value")) {
                         taking.to = took.clone();
                     }
                     let what = taking.what.clone();
                     let changed = self.changed(taking);
+                    if let Some(rev) = revision
+                        && let Some(entry) = self.stand.iter_mut().find(|row| row.what == what)
+                    {
+                        entry.accepted_rev = Some(rev);
+                    }
                     if self.unlisted.contains(&what) {
                         answer["unlisted"] = full().into();
                     }
@@ -478,7 +502,7 @@ impl Changes {
         let Taking {
             what,
             client,
-            mut to,
+            to,
             held,
             from,
             made,
@@ -487,10 +511,6 @@ impl Changes {
         } = taking;
         let id = self.token();
         let at = self.stand.iter().position(|change| change.what == what);
-        if let What::Setting(_) = what {
-            let control = at.map_or(&held, |at| &self.stand[at].held);
-            to = taken(control, to);
-        }
         let mut row = what.json();
         let Some(at) = at else {
             // What the value was is not known, so there is nothing to go back to.
@@ -504,6 +524,7 @@ impl Changes {
             self.stand.push(Change {
                 id,
                 what,
+                accepted_rev: None,
                 steps: vec![Step {
                     rev: id,
                     by: client.clone(),
@@ -639,18 +660,6 @@ fn full() -> String {
     format!(
         "The list holds {MOST} changes and is full. Undo or keep some to have the next ones in it"
     )
-}
-
-/// What a setting makes of a number that it is given: it stays in its range, and on its steps.
-fn taken(control: &Value, to: Value) -> Value {
-    let number = |name: &str| control[name].as_f64();
-    let (Some(min), Some(max), Some(given)) = (number("min"), number("max"), to.as_f64()) else {
-        return to;
-    };
-    let step = number("step").filter(|step| *step > 0.0);
-    let on = step.map_or(given, |step| min + ((given - min) / step).round() * step);
-    let on = on.clamp(min, max);
-    if same(&json!(on), &to) { to } else { json!(on) }
 }
 
 /// A fixed-point number and a slider's do not end alike.
