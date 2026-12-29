@@ -5,7 +5,7 @@ use std::{cell::Cell, time::Duration};
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::super::super::{Assets, Hosted, sprite_looks_tests::readback};
+use super::super::super::{Assets, LiveHost, sprite_looks_tests::readback};
 use crate::prelude::*;
 
 pub(super) mod carried;
@@ -96,7 +96,7 @@ pub(super) fn room_and_marks() -> Outcome {
     let instance = wgpu::Instance::new(descriptor);
     let device: OpenedDevice = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
     let mut host = Offscreen::new(
-        Hosted::new(
+        LiveHost::new(
             Game::new("Room").scene(room).test()?,
             Assets::default(),
             None,
@@ -185,7 +185,7 @@ fn wall(scene: &mut Scene) {
 }
 
 /// The brightness in red and in green of the middle of a picture, and of a place off to its side.
-fn read(host: &mut Offscreen<Hosted>, frame: &mut u32, drawn: Drawn) -> Outcome<[[f32; 2]; 2]> {
+fn read(host: &mut Offscreen<LiveHost>, frame: &mut u32, drawn: Drawn) -> Outcome<[[f32; 2]; 2]> {
     DRAWN.set(drawn);
     *frame += 1;
     assert!(host.step_at(Duration::from_millis(20) * *frame)?.submitted);
@@ -205,7 +205,7 @@ pub(super) fn wall_and_things() -> Outcome {
     let device: OpenedDevice = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
     let game = Game::new("Wall").look(Look::plain()).scene(wall);
     let mut host = Offscreen::new(
-        Hosted::new(game.test()?, Assets::default(), None)?.offscreen(),
+        LiveHost::new(game.test()?, Assets::default(), None)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,

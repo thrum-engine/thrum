@@ -1,6 +1,6 @@
 //! The keys that work the tools and never reach the game: one opens their page, and one keeps what
 //! was just played.
-use super::{DeviceEvent, Hosted, key, mouse_key};
+use super::{DeviceEvent, LiveHost, key, mouse_key};
 use crate::{Key, TestGame};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl Keys {
     }
 }
 
-impl Hosted {
+impl LiveHost {
     pub(in crate::game::play) fn is_tools_key(&self, code: thrum_app::KeyCode) -> bool {
         key(code).is_some_and(|key| self.tools_keys.0.iter().any(|(known, ..)| *known == key))
     }

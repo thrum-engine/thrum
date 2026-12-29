@@ -9,14 +9,14 @@ use thrum_render::products::CookedSource;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
-use super::{Game, hosted::Hosted};
+use super::{Game, hosted::LiveHost};
 use crate::{Error, Result};
 
 #[cfg(thrum_ui)]
 mod reader;
 
 /// A page's game on its way to its first picture.
-type Starting<'a> = Pin<Box<dyn Future<Output = std::result::Result<Box<Hosted>, JsValue>> + 'a>>;
+type Starting<'a> = Pin<Box<dyn Future<Output = std::result::Result<Box<LiveHost>, JsValue>> + 'a>>;
 
 #[cfg(feature = "dev")]
 pub(crate) fn dev_string(key: &str) -> Option<String> {
@@ -226,12 +226,12 @@ pub(super) fn launch(game: Game) -> Result {
                 use super::super::multiplayer::live::RunningGame;
                 let identity = game.match_identity().map_err(js)?;
                 let running = RunningGame::join(game, identity, &ticket).map_err(js)?;
-                Hosted::with_game(running, assets, source).map_err(js)?
+                LiveHost::with_game(running, assets, source).map_err(js)?
             } else {
-                Hosted::new(game, assets, source).map_err(js)?
+                LiveHost::new(game, assets, source).map_err(js)?
             };
             #[cfg(not(feature = "multiplayer"))]
-            let mut hosted = Hosted::new(game, assets, source).map_err(js)?;
+            let mut hosted = LiveHost::new(game, assets, source).map_err(js)?;
             #[cfg(feature = "dev")]
             hosted.tools_url(tools_url);
             hosted.use_pad(Box::new(WebPad::default()));
@@ -442,7 +442,7 @@ fn report_proof_assets(window: &web_sys::Window, head: thrum_asset::Head) {
     }
 }
 
-fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<Hosted>) {
+fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<LiveHost>) {
     let page = Rc::new(RefCell::new(page));
     #[cfg(thrum_ui)]
     reader::listen(canvas, &page);
@@ -648,7 +648,7 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
 }
 
 /// Whether a play that was sent is shown, and whether it has come to its end.
-fn publish_sent(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
+fn publish_sent(api: &Object, page: &Rc<RefCell<PageGame<LiveHost>>>) {
     let state = Rc::clone(page);
     let sent = Closure::<dyn FnMut() -> Option<String>>::new(move || {
         let page = state.borrow();
@@ -658,7 +658,7 @@ fn publish_sent(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
 }
 
 /// What the player's menu wants of the page, how the page stands, and the wheel over it.
-fn publish_window(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
+fn publish_window(api: &Object, page: &Rc<RefCell<PageGame<LiveHost>>>) {
     let state = Rc::clone(page);
     let wants = Closure::<dyn FnMut() -> Option<bool>>::new(move || {
         thrum_app::Game::window_ask(&state.borrow().game).full_screen
@@ -699,7 +699,7 @@ fn publish_window(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
 
 /// The controls of a page that the tools opened, for its maker.
 #[cfg(feature = "dev")]
-fn publish_controls(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
+fn publish_controls(api: &Object, page: &Rc<RefCell<PageGame<LiveHost>>>) {
     let state = Rc::clone(page);
     let controls =
         Closure::<dyn FnMut() -> String>::new(move || state.borrow_mut().controls_json());
@@ -725,7 +725,7 @@ fn publish_controls(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
     clippy::cast_precision_loss,
     reason = "proof counters are below the JS exact integer range"
 )]
-fn publish_capture(api: &Object, page: &Rc<RefCell<PageGame<Hosted>>>) {
+fn publish_capture(api: &Object, page: &Rc<RefCell<PageGame<LiveHost>>>) {
     let state = Rc::clone(page);
     let begin = Closure::<dyn FnMut() -> std::result::Result<(), JsValue>>::new(move || {
         state

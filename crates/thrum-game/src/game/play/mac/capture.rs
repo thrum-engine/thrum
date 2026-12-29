@@ -13,7 +13,7 @@ use thrum_render::capabilities::OpenedDevice;
 use crate::Key;
 
 use super::super::hosted::{DeviceEvent, ScreenEdits};
-use super::{Hosted, settle, wait_frames};
+use super::{LiveHost, settle, wait_frames};
 use plan::{CapturePlan, Cue};
 
 #[cfg(all(test, feature = "dev", feature = "sound"))]
@@ -231,7 +231,7 @@ const STANDS: Duration = Duration::from_secs(5);
 /// plan, or else with the recording, or after ten seconds.
 #[cfg(feature = "sound")]
 pub(super) fn hear(
-    hosted: Hosted,
+    hosted: LiveHost,
     file: &Path,
     plan: Option<&Path>,
     replays: bool,
@@ -282,7 +282,7 @@ pub(super) fn hear(
     Ok(unseen.world().write_heard(file)?)
 }
 
-pub(super) fn record(hosted: Hosted, film: Film<'_>) -> Result<(), Failure> {
+pub(super) fn record(hosted: LiveHost, film: Film<'_>) -> Result<(), Failure> {
     let Film {
         realtime, extent, ..
     } = film;
@@ -362,12 +362,12 @@ pub(super) fn record(hosted: Hosted, film: Film<'_>) -> Result<(), Failure> {
         shown = now;
         if discard {
             let host = offscreen.host_mut();
-            Hosted::apply(host, ScreenEdits::default())?;
+            LiveHost::apply(host, ScreenEdits::default())?;
             let report = host.advance(now)?.encode_scene()?.skip();
             if report.submitted || !report.dropped_view {
                 return Err("the scheduled picture did not drop".into());
             }
-            drop(Hosted::readback(host));
+            drop(LiveHost::readback(host));
             discarded.push(host.world().witness());
         } else {
             let report = offscreen.step_at(now)?;
@@ -450,7 +450,7 @@ impl<'a> Pictures<'a> {
         }
     }
 
-    fn drain(&mut self, offscreen: &mut Offscreen<Hosted>) -> Result<(), Failure> {
+    fn drain(&mut self, offscreen: &mut Offscreen<LiveHost>) -> Result<(), Failure> {
         while let Some(image) = offscreen.image()? {
             self.seen += 1;
             if !self.seen.is_multiple_of(self.every) && matches!(self.keep, Keep::Film(_)) {

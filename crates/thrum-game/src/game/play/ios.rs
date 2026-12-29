@@ -11,7 +11,7 @@ use thrum_app::{
 
 use super::{
     Game,
-    hosted::{DeviceEvent, Hosted, SharedInput, Source, World},
+    hosted::{DeviceEvent, LiveHost, SharedInput, Source, World},
 };
 use crate::{Error, Result};
 
@@ -90,7 +90,7 @@ impl IosLaunchOptions {
 }
 
 struct SdkMobile {
-    hosted: Mutex<Option<Hosted>>,
+    hosted: Mutex<Option<LiveHost>>,
     witness_path: Option<PathBuf>,
     script_path: Option<PathBuf>,
 }
@@ -107,7 +107,7 @@ impl MobileControls for SdkControls {
 
 struct SdkPresentation {
     #[cfg(feature = "dev")]
-    app: Hosted,
+    app: LiveHost,
     #[cfg(feature = "dev")]
     pictures: thrum_app::NextPicture,
     pending_capture: Option<PathBuf>,
@@ -158,7 +158,7 @@ impl MobileGame for SdkMobile {
         let input = SdkInput {
             events: hosted.input(),
             #[cfg(thrum_ui)]
-            reader: hosted.reader.clone(),
+            reader: hosted.reader(),
         };
         let host = Box::pin(hosted.prepare_ios(gpu)).await?;
         Ok(MobilePrepared {
@@ -195,7 +195,7 @@ impl MobileGame for SdkMobile {
         }
         // The shell advances the world when it presents; remember the latest
         // submission so readback commits only a picture this frame submitted.
-        <Hosted as thrum_app::Game>::apply(host, super::hosted::ScreenEdits::default())?;
+        <LiveHost as thrum_app::Game>::apply(host, super::hosted::ScreenEdits::default())?;
         #[cfg(feature = "dev")]
         if scene.pending_capture.is_none() {
             if let Some(wanted) = thrum_app::Game::frame_timing_demand(&scene.app) {
@@ -261,7 +261,7 @@ impl MobileGame for SdkMobile {
     }
 
     fn readback(host: &mut MobileHost<Self>) -> Option<Self::Readback> {
-        drop(<Hosted as thrum_app::Game>::readback(host));
+        drop(<LiveHost as thrum_app::Game>::readback(host));
         None
     }
 
@@ -476,7 +476,7 @@ pub(super) fn launch(mut game: Game) -> Result {
     }
     let cooked = assets.store.clone().map(Into::into);
 
-    let mut hosted = Hosted::new(game, assets, cooked)?;
+    let mut hosted = LiveHost::new(game, assets, cooked)?;
     if let Some(output) = options.entry_out {
         hosted.report_entries(super::scene_entry::Report::new(Box::new(move |record| {
             super::scene_entry::write(&output, record);

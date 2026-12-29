@@ -236,7 +236,7 @@ impl Shown {
         let steepness =
             thrum_sea_model::contraction_bound(&spectrum.long, 1.0).unwrap_or(f64::INFINITY);
         let mut profile = thrum_water::Profile {
-            // Hosted SDK water has no body-force queries (`query: None`), so all three wind
+            // LiveHost SDK water has no body-force queries (`query: None`), so all three wind
             // cascades are display-only and honor `water.visual_cascade_cadence` on Low/Medium.
             smallest_force_wavelength_m: Some(1_000.0),
             deep_scatter: [0.010, 0.038, 0.030],

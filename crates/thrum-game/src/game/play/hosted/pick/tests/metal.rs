@@ -10,7 +10,7 @@ use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
 use thrum_ui::{Contact, Event};
 
-use super::super::super::{Hosted, content, reload::install_program, sprite_looks_tests::cooked};
+use super::super::super::{LiveHost, content, reload::install_program, sprite_looks_tests::cooked};
 use crate::{TestGame, game::assets::Assets, prelude::*, test_id};
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -27,7 +27,7 @@ macro_rules! here {
 
 /// A game with a tool at its link, whose pictures are drawn off the screen.
 struct Shown {
-    host: Offscreen<Hosted>,
+    host: Offscreen<LiveHost>,
     tool: BufReader<TcpStream>,
     now: Duration,
     asked: u64,
@@ -54,7 +54,7 @@ impl Shown {
         tool.set_read_timeout(Some(Duration::from_millis(1)))?;
         let store = assets.store.clone().map(Into::into);
         let host = Offscreen::new(
-            Hosted::new(game, assets, store)?,
+            LiveHost::new(game, assets, store)?,
             &device.device,
             &device.capabilities,
             &device.queue,

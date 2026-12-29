@@ -19,7 +19,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::{Hosted, Stored};
+use super::{LiveHost, Stored};
 #[cfg(target_os = "macos")]
 use crate::Transform2d;
 
@@ -154,7 +154,7 @@ fn pictures(
     assets.verify(&game)?;
     let cooked = assets.store.clone().map(Into::into);
     let mut host = Offscreen::new(
-        Hosted::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?,
         &device.device,
         &device.capabilities,
         &device.queue,

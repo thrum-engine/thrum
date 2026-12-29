@@ -9,7 +9,7 @@ use thrum_render::runtime::{FrameError, FrameWorld as _};
 
 #[cfg(thrum_ui)]
 use super::interface;
-use super::{Hosted, SceneState, World, clock_of, rejected};
+use super::{LiveHost, SceneState, World, clock_of, rejected};
 
 /// A game that plays without being drawn.
 pub(in crate::game::play) struct Unseen {
@@ -19,7 +19,7 @@ pub(in crate::game::play) struct Unseen {
     extent: [u32; 2],
 }
 
-impl Hosted {
+impl LiveHost {
     /// Keep all that a player would have heard of this run, or of one sound in it, for whoever
     /// listens to it.
     pub(in crate::game::play) fn keep_heard(&mut self, only: Option<&str>) -> Result<(), String> {

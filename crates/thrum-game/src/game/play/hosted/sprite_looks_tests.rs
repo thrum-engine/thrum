@@ -18,7 +18,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::{Assets, Hosted, Stored};
+use super::{Assets, LiveHost, Stored};
 #[cfg(target_os = "macos")]
 use crate::Transform2d;
 
@@ -61,7 +61,7 @@ pub(super) fn cooked() -> Outcome<Assets> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn readback(host: &mut Offscreen<Hosted>) -> Outcome<SubmittedImage> {
+pub(super) fn readback(host: &mut Offscreen<LiveHost>) -> Outcome<SubmittedImage> {
     super::super::mac::wait_frames(host)?;
     let limit = std::time::Instant::now() + Duration::from_secs(8);
     while std::time::Instant::now() < limit {
@@ -332,7 +332,7 @@ fn read_still(picture: &Picture<'_>, log: &mut String) -> Outcome {
 #[cfg(target_os = "macos")]
 fn read_motion(
     picture: &Picture<'_>,
-    host: &Offscreen<Hosted>,
+    host: &Offscreen<LiveHost>,
     alpha: f32,
     log: &mut String,
 ) -> Outcome {
@@ -432,7 +432,7 @@ fn sprite_looks_on_metal() -> Outcome {
     } = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
     let mut log = format!("device={}\n", capabilities.adapter().name);
     let mut host = Offscreen::new(
-        Hosted::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?,
         &device,
         &capabilities,
         &queue,

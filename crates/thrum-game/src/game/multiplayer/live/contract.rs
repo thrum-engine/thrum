@@ -1,5 +1,5 @@
 //! The match service's launch contract for a windowless host
-//! (MATCH-HOSTING, "The launch contract"; GAME-SDK, "Hosted play and invite codes").
+//! (MATCH-HOSTING, "The launch contract"; GAME-SDK, "LiveHost play and invite codes").
 //!
 //! Started with the contract's three values, which `thrum serve` passes on from its environment
 //! and an exported host's launcher passes on from theirs as launch options, the host binds what it was

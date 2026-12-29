@@ -3,7 +3,7 @@ use std::time::Duration;
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::super::{Hosted, content, reload::install_program, sprite_looks_tests::readback};
+use super::super::{LiveHost, content, reload::install_program, sprite_looks_tests::readback};
 use crate::{Edges, SoilAsset, game::assets::Assets, prelude::*};
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -14,14 +14,14 @@ type Saved = (&'static str, fn() -> Game);
 const EXTENT: [u32; 2] = [192, 108];
 
 struct Stage {
-    host: Offscreen<Hosted>,
+    host: Offscreen<LiveHost>,
     pictures: u32,
 }
 
 impl Stage {
     fn new(opened: &OpenedDevice, game: Game) -> Outcome<Self> {
         let mut host = Offscreen::new(
-            Hosted::new(game.test()?, Assets::default(), None)?.offscreen(),
+            LiveHost::new(game.test()?, Assets::default(), None)?.offscreen(),
             &opened.device,
             &opened.capabilities,
             &opened.queue,
@@ -374,7 +374,7 @@ pub(super) fn split() -> Outcome {
         }
         assert_eq!(game.players().count(), 2);
         let mut host = Offscreen::new(
-            Hosted::new(game, Assets::default(), None)?.offscreen(),
+            LiveHost::new(game, Assets::default(), None)?.offscreen(),
             &opened.device,
             &opened.capabilities,
             &opened.queue,
@@ -408,7 +408,7 @@ pub(super) fn idle() -> Outcome {
         let mut game = game.test()?;
         game.pause();
         let mut off = Offscreen::new(
-            Hosted::new(game, Assets::default(), None)?.offscreen(),
+            LiveHost::new(game, Assets::default(), None)?.offscreen(),
             &opened.device,
             &opened.capabilities,
             &opened.queue,
@@ -460,7 +460,7 @@ pub(super) fn shader_slots() -> Outcome {
     let mut assets = Assets::default();
     assets.shaders.insert("tint".to_owned(), text.to_owned());
     let mut host = Offscreen::new(
-        Hosted::new(build("tint").test()?, assets, None)?.offscreen(),
+        LiveHost::new(build("tint").test()?, assets, None)?.offscreen(),
         &opened.device,
         &opened.capabilities,
         &opened.queue,

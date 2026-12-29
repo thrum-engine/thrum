@@ -14,7 +14,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::Hosted;
+use super::LiveHost;
 
 #[cfg(target_os = "macos")]
 #[expect(
@@ -118,7 +118,7 @@ fn render_scene(
     assets.verify(&game)?;
     let cooked = assets.store.clone().map(Into::into);
     let mut host = Offscreen::new(
-        Hosted::new(game, assets, cooked)?.offscreen(),
+        LiveHost::new(game, assets, cooked)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,
@@ -743,7 +743,7 @@ fn check_live_reload(device: &OpenedDevice, output: &std::path::Path, log: &mut 
         assets.verify(&game)?;
         let cooked = assets.store.clone().map(Into::into);
         let mut host = Offscreen::new(
-            Hosted::new(game, assets, cooked)?.offscreen(),
+            LiveHost::new(game, assets, cooked)?.offscreen(),
             &device.device,
             &device.capabilities,
             &device.queue,

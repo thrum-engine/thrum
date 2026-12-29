@@ -20,7 +20,7 @@ use thrum_render::{
     synthetic::{NativeOutcome, RenderScale},
 };
 
-use super::Hosted;
+use super::LiveHost;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -31,7 +31,7 @@ const TICKS: u64 = 240;
 
 /// Draw the picture at `index` half-ticks and hand over every frame that completes.
 fn picture(
-    offscreen: &mut Offscreen<Hosted>,
+    offscreen: &mut Offscreen<LiveHost>,
     index: u64,
     rate: u64,
     done: impl FnMut(&FrameSample),
@@ -41,7 +41,7 @@ fn picture(
 }
 
 fn picture_at(
-    offscreen: &mut Offscreen<Hosted>,
+    offscreen: &mut Offscreen<LiveHost>,
     now: Duration,
     mut done: impl FnMut(&FrameSample),
 ) -> Result<u64, Failure> {
@@ -67,7 +67,7 @@ fn picture_at(
 }
 
 #[cfg(feature = "creation-counters")]
-fn resources(offscreen: &Offscreen<Hosted>, device: &wgpu::Device) -> serde_json::Value {
+fn resources(offscreen: &Offscreen<LiveHost>, device: &wgpu::Device) -> serde_json::Value {
     use thrum_render::runtime::CreationPhase;
     let report = offscreen.host().creation_report();
     let play = report.phase(CreationPhase::Play);
@@ -97,11 +97,11 @@ fn resources(offscreen: &Offscreen<Hosted>, device: &wgpu::Device) -> serde_json
 }
 
 #[cfg(not(feature = "creation-counters"))]
-fn resources(_: &Offscreen<Hosted>, _: &wgpu::Device) -> serde_json::Value {
+fn resources(_: &Offscreen<LiveHost>, _: &wgpu::Device) -> serde_json::Value {
     serde_json::json!({"renderer": {"instrumentation": "NotCounted: build without creation-counters"}})
 }
 
-pub(super) fn record(hosted: Hosted, output: &Path, extent: [u32; 2]) -> Result<(), Failure> {
+pub(super) fn record(hosted: LiveHost, output: &Path, extent: [u32; 2]) -> Result<(), Failure> {
     let OpenedDevice {
         device,
         queue,
@@ -152,7 +152,7 @@ pub(super) fn record(hosted: Hosted, output: &Path, extent: [u32; 2]) -> Result<
 
 /// `--thrum-paired WALK`: draw the launched scene's pictures one at a time as `thrum-bench pairs`
 /// asks for them, in turns with another build of the game.
-pub(super) fn take_turns(hosted: Hosted) -> Result<(), Failure> {
+pub(super) fn take_turns(hosted: LiveHost) -> Result<(), Failure> {
     let answer = |reply: &serde_json::Value| {
         let mut out = std::io::stdout().lock();
         out.write_all(format!("paired-timing {reply}\n").as_bytes())?;
@@ -190,7 +190,7 @@ pub(super) fn take_turns(hosted: Hosted) -> Result<(), Failure> {
 struct Turns {
     // A fixed camera track starts on the same first tick as a captured game.
     replay: Option<(u64, u64)>,
-    offscreen: Offscreen<Hosted>,
+    offscreen: Offscreen<LiveHost>,
     rate: u64,
     output: [u32; 2],
     /// Pictures that `run` has drawn, whose times the next must follow.
@@ -223,7 +223,7 @@ pub(super) fn edited() -> Result<Option<String>, Failure> {
 }
 
 fn open_turns(
-    hosted: Hosted,
+    hosted: LiveHost,
     prepare: &serde_json::Value,
 ) -> Result<(Turns, serde_json::Value), Failure> {
     let output: [u32; 2] = serde_json::from_value(prepare["output"].clone())?;

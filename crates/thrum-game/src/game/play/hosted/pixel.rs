@@ -7,7 +7,7 @@ use thrum_app::offscreen::{
     pixel::{PixelError, settle_frames},
 };
 
-use super::{Hosted, RunningGame, SceneState};
+use super::{LiveHost, RunningGame, SceneState};
 use crate::dev::PixelAsk;
 
 /// How often a long answer says that it is still being worked on.
@@ -31,7 +31,7 @@ impl AskedPixel {
     /// Draw the answer with the game's time held at `now`, and send it.
     pub(crate) fn answer(
         self,
-        output: &mut Offscreen<Hosted>,
+        output: &mut Offscreen<LiveHost>,
         now: Duration,
     ) -> Result<(), OffscreenError> {
         let Self { game, ask } = self;

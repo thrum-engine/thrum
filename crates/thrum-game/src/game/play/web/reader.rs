@@ -8,7 +8,7 @@ use thrum_ui::{Ask, Event, Spoken, SpokenRole};
 use wasm_bindgen::{JsCast as _, closure::Closure, prelude::wasm_bindgen};
 use web_sys::HtmlCanvasElement;
 
-use super::{Hosted, PageGame, Rc, RefCell};
+use super::{LiveHost, PageGame, Rc, RefCell};
 use thrum_app::Game as _;
 
 #[wasm_bindgen(module = "/src/game/play/web/reader.js")]
@@ -18,7 +18,7 @@ extern "C" {
 }
 
 /// Lay the reader's elements over the canvas, and carry what is asked of them to the game.
-pub(super) fn listen(canvas: &HtmlCanvasElement, page: &Rc<RefCell<PageGame<Hosted>>>) {
+pub(super) fn listen(canvas: &HtmlCanvasElement, page: &Rc<RefCell<PageGame<LiveHost>>>) {
     page.borrow_mut().game.reader_listens(true);
     let page = Rc::clone(page);
     let send = Closure::<dyn FnMut(String, String, String, u32)>::new(
@@ -40,7 +40,7 @@ pub(super) fn listen(canvas: &HtmlCanvasElement, page: &Rc<RefCell<PageGame<Host
 
 /// Tell the page what the last picture says, if it says another thing than the one before. The page
 /// may answer at once, so its game is not held meanwhile.
-pub(super) fn tell(page: &Rc<RefCell<PageGame<Hosted>>>) {
+pub(super) fn tell(page: &Rc<RefCell<PageGame<LiveHost>>>) {
     let spoken = page.borrow_mut().game.spoken();
     if let Some(spoken) = spoken {
         say(&told(&spoken).to_string());

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use thrum_app::offscreen::{Offscreen, open_device};
 use thrum_render::capabilities::OpenedDevice;
 
-use super::Hosted;
+use super::LiveHost;
 
 /// Frames in which a still picture settles.
 const REFINED: u32 = 96;
@@ -13,7 +13,7 @@ const BETWEEN: Duration = Duration::from_millis(12);
 const RESTING: Duration = Duration::from_millis(250);
 
 pub(super) fn run(
-    game: Hosted,
+    game: LiveHost,
     extent: [u32; 2],
     density: Option<f64>,
 ) -> Result<(), Box<dyn std::error::Error>> {

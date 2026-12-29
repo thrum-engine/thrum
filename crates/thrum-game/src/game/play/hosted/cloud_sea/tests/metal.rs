@@ -4,7 +4,7 @@ use std::{cell::Cell, time::Duration};
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::super::super::{Assets, Hosted, sprite_looks_tests::readback};
+use super::super::super::{Assets, LiveHost, sprite_looks_tests::readback};
 use crate::prelude::*;
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -109,7 +109,7 @@ impl Shown {
     }
 }
 
-type Host = Offscreen<Hosted>;
+type Host = Offscreen<LiveHost>;
 
 /// A host with its pictures and its clock, which goes on by a fiftieth of a second a picture.
 struct Drawn {
@@ -125,7 +125,7 @@ impl Drawn {
         let device: OpenedDevice =
             pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
         let mut host = Offscreen::new(
-            Hosted::new(game.test()?, Assets::default(), None)?,
+            LiveHost::new(game.test()?, Assets::default(), None)?,
             &device.device,
             &device.capabilities,
             &device.queue,

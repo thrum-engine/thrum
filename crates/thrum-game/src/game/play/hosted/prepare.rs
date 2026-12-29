@@ -15,7 +15,7 @@ use super::interface;
 #[cfg(feature = "dev")]
 use super::overlay;
 use super::{
-    AssetReader, Gpu, Hosted, Prepared, Retained, SceneState, Source, World, clock_of, picture,
+    AssetReader, Gpu, LiveHost, Prepared, Retained, SceneState, Source, World, clock_of, picture,
     scene_lighting, shape_sprite_scene,
 };
 #[cfg(target_os = "macos")]
@@ -142,7 +142,7 @@ impl SceneRequirements {
     }
 }
 
-impl Hosted {
+impl LiveHost {
     fn world(
         &mut self,
         game: SceneState<super::RunningGame>,

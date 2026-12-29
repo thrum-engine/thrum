@@ -2,7 +2,7 @@
 //! between two pictures, on the device and surface that are open.
 
 use super::{
-    super::super::assets::Assets, Hosted, Source, World, clock_of, content, outdoors,
+    super::super::assets::Assets, LiveHost, Source, World, clock_of, content, outdoors,
     prepare::SceneRequirements, rejected, scene_lighting,
 };
 use crate::TestGame;
@@ -163,7 +163,8 @@ pub(super) fn install_checked(
     let cooked = new_assets.store.clone().map(Into::into);
     #[cfg(feature = "multiplayer")]
     let new_test_game = super::RunningGame::Solo(Box::new(new_test_game));
-    let mut candidate = Hosted::assembling(new_test_game, new_assets, cooked).map_err(rejected)?;
+    let mut candidate =
+        LiveHost::assembling(new_test_game, new_assets, cooked).map_err(rejected)?;
     candidate
         .dev_frames
         .clone_from(&host.world_mut().dev_frames);

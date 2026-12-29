@@ -10,7 +10,7 @@ use thrum_app::{
 };
 use thrum_render::capabilities::OpenedDevice;
 
-use super::{Game, hosted::Hosted};
+use super::{Game, hosted::LiveHost};
 
 mod capture;
 mod costs;
@@ -34,7 +34,7 @@ pub(super) fn measure(
 
     let invalid =
         |error: &dyn std::fmt::Display| Error::invalid("offscreen measurement", error.to_string());
-    let hosted = Hosted::new(game.test()?, super::super::assets::Assets::default(), None)?;
+    let hosted = LiveHost::new(game.test()?, super::super::assets::Assets::default(), None)?;
     let OpenedDevice {
         device,
         queue,
@@ -306,12 +306,12 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             TableMode::Listen(address) => RunningGame::listen(game, identity, address, true)?,
             TableMode::Join(ticket) => RunningGame::join(game, identity, &ticket)?,
         };
-        Hosted::with_game(running, assets, source)?
+        LiveHost::with_game(running, assets, source)?
     } else {
-        Hosted::new(game, assets, source)?
+        LiveHost::new(game, assets, source)?
     };
     #[cfg(not(feature = "multiplayer"))]
-    let mut hosted = Hosted::new(game, assets, source)?;
+    let mut hosted = LiveHost::new(game, assets, source)?;
     if let Some(output) = output {
         hosted.report_entries(super::scene_entry::Report::new(Box::new(move |record| {
             super::scene_entry::write(&output, record);
@@ -384,9 +384,9 @@ fn offscreen(
         not(feature = "sound"),
         expect(unused_mut, reason = "nothing is heard")
     )]
-    mut hosted: Hosted,
+    mut hosted: LiveHost,
     options: &mut LaunchOptions,
-) -> ControlFlow<std::result::Result<(), String>, Hosted> {
+) -> ControlFlow<std::result::Result<(), String>, LiveHost> {
     #[cfg(feature = "dev")]
     if options.dev_offscreen {
         return ControlFlow::Break(
@@ -809,7 +809,7 @@ const SETTLED: u64 = 32;
     )
 )]
 fn at_density(
-    offscreen: &mut Offscreen<Hosted>,
+    offscreen: &mut Offscreen<LiveHost>,
     extent: [u32; 2],
     density: Option<f64>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -825,7 +825,7 @@ fn at_density(
 }
 
 fn shot(
-    game: Hosted,
+    game: LiveHost,
     file: &Path,
     witness: Option<&Path>,
     extent: [u32; 2],
@@ -930,7 +930,7 @@ fn write_picture(file: &Path, png: &[u8]) -> std::result::Result<(), String> {
 
 /// Draw the same moment again until what it should show has loaded.
 pub(super) fn settle(
-    offscreen: &mut Offscreen<Hosted>,
+    offscreen: &mut Offscreen<LiveHost>,
     now: Duration,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     while offscreen.host().world().waits() {

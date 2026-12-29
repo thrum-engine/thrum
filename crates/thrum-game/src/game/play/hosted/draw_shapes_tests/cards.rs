@@ -8,7 +8,7 @@ use thrum_render::{
 };
 
 use super::{
-    super::{super::super::assets::Assets, Hosted, sprite_looks_tests::readback},
+    super::{super::super::assets::Assets, LiveHost, sprite_looks_tests::readback},
     Outcome,
 };
 use crate::prelude::*;
@@ -102,7 +102,7 @@ fn pictures(
     count: u32,
     mut look: impl FnMut(u32, &SubmittedImage),
 ) -> Outcome {
-    let hosted = Hosted::new(game.test()?, Assets::default(), None)?;
+    let hosted = LiveHost::new(game.test()?, Assets::default(), None)?;
     let device = if bounce == Bounce::Shader {
         pollster::block_on(DeviceRecipe::default().open(&metal_instance(), None))?
     } else {

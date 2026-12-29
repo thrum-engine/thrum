@@ -13,7 +13,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::Hosted;
+use super::LiveHost;
 
 #[cfg(target_os = "macos")]
 #[expect(
@@ -118,7 +118,7 @@ fn render_at<S: crate::SceneType>(
     assets.verify(&game)?;
     let cooked = assets.store.clone().map(Into::into);
     let mut host = Offscreen::new(
-        Hosted::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?,
         &device.device,
         &device.capabilities,
         &device.queue,

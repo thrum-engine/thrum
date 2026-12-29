@@ -5,7 +5,7 @@ use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
 use super::super::{
-    Assets, Hosted,
+    Assets, LiveHost,
     sprite_looks_tests::{cooked, readback},
 };
 use crate::{
@@ -166,15 +166,15 @@ fn play(
     device: &OpenedDevice,
     assets: Assets,
     scene: fn(&mut Scene),
-) -> Outcome<Offscreen<Hosted>> {
+) -> Outcome<Offscreen<LiveHost>> {
     let game = Game::new("Tank yard").tick_rate(10).scene(scene);
     host(device, game, assets)
 }
 
-fn host(device: &OpenedDevice, game: Game, assets: Assets) -> Outcome<Offscreen<Hosted>> {
+fn host(device: &OpenedDevice, game: Game, assets: Assets) -> Outcome<Offscreen<LiveHost>> {
     let cooked = assets.store.clone().map(Into::into);
     let mut host = Offscreen::new(
-        Hosted::new(game.test()?, assets, cooked)?.offscreen(),
+        LiveHost::new(game.test()?, assets, cooked)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,
@@ -184,7 +184,7 @@ fn host(device: &OpenedDevice, game: Game, assets: Assets) -> Outcome<Offscreen<
     Ok(host)
 }
 
-fn turret_at(host: &mut Offscreen<Hosted>, millis: u32) -> Outcome<(usize, [f32; 2])> {
+fn turret_at(host: &mut Offscreen<LiveHost>, millis: u32) -> Outcome<(usize, [f32; 2])> {
     let time = Duration::from_millis(millis.into());
     assert!(host.step_at(time)?.submitted);
     Ok(turret(&readback(host)?.rgba))

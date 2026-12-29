@@ -175,7 +175,10 @@ struct FocusOnOpen;
         reason = "the window's last readings are independent of one another"
     )
 )]
-pub(super) struct Hosted {
+/// One running platform shell. The app owns the device and calls back with
+/// its generation, while the assembly and input stay local to this host.
+/// No rule or published callback holds a window, command queue or device.
+pub(super) struct LiveHost {
     assembly: Option<prepare::SceneAssembly>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
     app: thrum_app::HostApp,
@@ -202,7 +205,7 @@ pub(super) struct Hosted {
     has_interface: bool,
     /// What the screen says in words, for the shell.
     #[cfg(thrum_ui)]
-    pub(super) reader: interface::reader::Reader,
+    reader: interface::reader::Reader,
     capture: bool,
     raw_pointer: bool,
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
@@ -263,7 +266,12 @@ pub(super) enum DeviceEvent {
     KeepMoment,
 }
 
-impl Hosted {
+impl LiveHost {
+    #[cfg(all(thrum_ui, target_os = "ios"))]
+    pub(super) fn reader(&self) -> interface::reader::Reader {
+        self.reader.clone()
+    }
+
     pub(super) fn input(&self) -> SharedInput {
         Arc::clone(&self.input)
     }
@@ -566,7 +574,7 @@ impl Edits for ScreenEdits {
     }
 }
 
-impl Game for Hosted {
+impl Game for LiveHost {
     fn host_app(&self) -> thrum_app::HostApp {
         self.app.clone()
     }

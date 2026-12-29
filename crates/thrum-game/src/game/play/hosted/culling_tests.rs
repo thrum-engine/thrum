@@ -14,7 +14,7 @@ use thrum_render::{
 
 #[cfg(target_os = "macos")]
 use super::{
-    super::super::assets::Assets, super::mac::wait_frames, Hosted, sprite_looks_tests::readback,
+    super::super::assets::Assets, super::mac::wait_frames, LiveHost, sprite_looks_tests::readback,
 };
 #[cfg(target_os = "macos")]
 use crate::{RulesModule, prelude::*};
@@ -54,7 +54,7 @@ fn rows(behind: i32) -> Game {
 #[cfg(target_os = "macos")]
 fn counts(device: &OpenedDevice, behind: i32) -> Outcome<[CullingCounts; 2]> {
     let mut host = Offscreen::new(
-        Hosted::new(rows(behind).test()?, Assets::default(), None)?.offscreen(),
+        LiveHost::new(rows(behind).test()?, Assets::default(), None)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,
@@ -221,7 +221,7 @@ mod rules {
 /// Things that move, jump, change, come and go, before a camera that turns and cuts, under a Sun
 /// that jumps and then goes on.
 #[cfg(target_os = "macos")]
-fn stunts() -> Outcome<Hosted> {
+fn stunts() -> Outcome<LiveHost> {
     use rules::Stunt;
     let module = RulesModule::declared(
         module_path!(),
@@ -270,7 +270,7 @@ fn stunts() -> Outcome<Hosted> {
                 },
             );
         });
-    Ok(Hosted::new(game.test()?, Assets::default(), None)?)
+    Ok(LiveHost::new(game.test()?, Assets::default(), None)?)
 }
 
 /// The same scene twice, picture by picture: with the Sun's maps kept, and with every map drawn

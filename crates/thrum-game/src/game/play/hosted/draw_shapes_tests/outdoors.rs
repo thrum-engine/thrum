@@ -5,7 +5,7 @@ use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::OpenedDevice;
 
 use super::{
-    super::{super::super::assets::Assets, Hosted, sprite_looks_tests::readback},
+    super::{super::super::assets::Assets, LiveHost, sprite_looks_tests::readback},
     Image, Outcome,
 };
 use crate::prelude::*;
@@ -18,7 +18,7 @@ const REACH: usize = 40;
 /// How many seconds the camera stays at each place.
 const STAY: f32 = 0.1;
 
-type Host = Offscreen<Hosted>;
+type Host = Offscreen<LiveHost>;
 
 /// A green plain seen from one place, and then from each of the others for `STAY` seconds.
 fn open(first: &Camera3d, then: Vec<Camera3d>, device: &OpenedDevice) -> Outcome<Host> {
@@ -48,7 +48,7 @@ fn hosted(game: Game, device: &OpenedDevice) -> Outcome<Host> {
 
 fn played(game: crate::TestGame, device: &OpenedDevice) -> Outcome<Host> {
     let mut host = Offscreen::new(
-        Hosted::new(game, Assets::default(), None)?.offscreen(),
+        LiveHost::new(game, Assets::default(), None)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,

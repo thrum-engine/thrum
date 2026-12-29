@@ -216,14 +216,14 @@ fn pictures(
     count: u64,
     mut see: impl FnMut(u64, &[[u8; 4]]),
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use super::super::{Hosted, sprite_looks_tests::readback};
+    use super::super::{LiveHost, sprite_looks_tests::readback};
 
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::METAL;
     let instance = wgpu::Instance::new(descriptor);
     let recipe = thrum_render::capabilities::DeviceRecipe::default();
     let device = pollster::block_on(recipe.open(&instance, None))?;
-    let hosted = Hosted::new(game.test()?, super::super::Assets::default(), None)?;
+    let hosted = LiveHost::new(game.test()?, super::super::Assets::default(), None)?;
     let (gpu, capabilities) = (&device.device, &device.capabilities);
     let mut host =
         thrum_app::offscreen::Offscreen::new(hosted, gpu, capabilities, &device.queue, extent)?;

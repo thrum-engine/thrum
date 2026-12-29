@@ -3,7 +3,7 @@ use std::{cell::Cell, time::Duration};
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::super::{Assets, Hosted, sprite_looks_tests::readback};
+use super::super::{Assets, LiveHost, sprite_looks_tests::readback};
 use crate::prelude::*;
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -40,7 +40,7 @@ fn wall(scene: &mut Scene) {
 }
 
 struct Stage {
-    host: Offscreen<Hosted>,
+    host: Offscreen<LiveHost>,
     pictures: u32,
 }
 
@@ -48,7 +48,7 @@ impl Stage {
     fn new(opened: &OpenedDevice, scene: impl Fn(&mut Scene) + 'static) -> Outcome<Self> {
         let game = Game::new("Wall").look(Look::plain()).scene(scene).test()?;
         let mut host = Offscreen::new(
-            Hosted::new(game, Assets::default(), None)?.offscreen(),
+            LiveHost::new(game, Assets::default(), None)?.offscreen(),
             &opened.device,
             &opened.capabilities,
             &opened.queue,

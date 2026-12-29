@@ -7,7 +7,7 @@ use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::OpenedDevice;
 
 use super::{
-    super::{super::super::assets::Assets, Hosted, sprite_looks_tests::readback},
+    super::{super::super::assets::Assets, LiveHost, sprite_looks_tests::readback},
     Image, Outcome,
 };
 use crate::{RulesModule, prelude::*};
@@ -68,7 +68,7 @@ mod rules {
     }
 }
 
-type Host = Offscreen<Hosted>;
+type Host = Offscreen<LiveHost>;
 
 fn open(game: Game, device: &OpenedDevice) -> Outcome<Host> {
     let module = RulesModule::declared(
@@ -79,7 +79,7 @@ fn open(game: Game, device: &OpenedDevice) -> Outcome<Host> {
         (None, None, "it", None),
     );
     let mut host = Offscreen::new(
-        Hosted::new(
+        LiveHost::new(
             game.add(module)
                 .component::<rules::Hub>()
                 .component::<rules::Lamp>()

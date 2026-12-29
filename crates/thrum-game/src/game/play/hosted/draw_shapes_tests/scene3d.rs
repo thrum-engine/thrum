@@ -19,7 +19,7 @@ use super::super::reload::install_program;
 use super::{
     super::{
         super::super::assets::Assets,
-        Hosted,
+        LiveHost,
         sprite_looks_tests::{cooked, readback},
     },
     Image, Outcome,
@@ -73,12 +73,12 @@ fn game(play: &Screenplay, capacity: u32) -> Game {
         })
 }
 
-type Host = Offscreen<Hosted>;
+type Host = Offscreen<LiveHost>;
 
 fn open(game: TestGame, assets: Assets, device: &OpenedDevice) -> Outcome<Host> {
     let store = assets.store.clone().map(Into::into);
     Ok(Offscreen::new(
-        Hosted::new(game, assets, store)?.offscreen(),
+        LiveHost::new(game, assets, store)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,

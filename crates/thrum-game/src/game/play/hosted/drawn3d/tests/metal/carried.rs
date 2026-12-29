@@ -52,7 +52,7 @@ fn picture(device: &OpenedDevice, set: Set) -> Outcome<Vec<u8>> {
     SET.set(Some(set));
     let game = Game::new("Carried").scene(scene).test()?;
     let mut host = Offscreen::new(
-        Hosted::new(game, Assets::default(), None)?.offscreen(),
+        LiveHost::new(game, Assets::default(), None)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,

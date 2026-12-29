@@ -1,6 +1,6 @@
 //! A recording is heard to its end, also one that a tool made of a game it held.
 
-use super::{Hosted, hear};
+use super::{LiveHost, hear};
 use crate::{Recording, RulesModule, game::assets::Assets, prelude::*};
 
 const HUM: SoundAsset = SoundAsset::new("sounds/hum");
@@ -31,7 +31,7 @@ fn game() -> Game {
 }
 
 /// The game that plays a recording, with its sounds.
-fn replayed(run: Recording) -> Result<Hosted> {
+fn replayed(run: Recording) -> Result<LiveHost> {
     let mut game = game().open_recording(run)?;
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sound");
     let sounds = ["hum", "tick"].map(|name| {
@@ -41,7 +41,7 @@ fn replayed(run: Recording) -> Result<Hosted> {
     game.__listen_to(sounds.into())?;
     // Its pictures are the host's.
     game.presentation.listening = false;
-    Hosted::new(game, Assets::default(), None)
+    LiveHost::new(game, Assets::default(), None)
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn a_recording_that_stands_still_is_an_error() -> Result {
     let mut paused = game().start_for_tool(None, None)?;
     paused.pause();
     paused.step()?;
-    let hosted = Hosted::new(paused, Assets::default(), None)?;
+    let hosted = LiveHost::new(paused, Assets::default(), None)?;
     let file = std::path::Path::new("never-written.wav");
     let refused = hear(hosted, file, None, true, [320, 180]).expect_err("it never ends");
     assert!(
