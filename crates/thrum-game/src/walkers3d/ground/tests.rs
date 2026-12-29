@@ -355,3 +355,75 @@ fn hearing_uses_the_rooms_at_each_end_only_while_these_doors_are_shut() {
     assert!(next.noises.iter().all(|cell| cell.get().is_none()));
     assert!(!next.listening(left)(2, right));
 }
+
+#[test]
+fn door_numbers_follow_entities_and_are_not_reused_in_the_same_transition() {
+    let game = game();
+    let level = game.level3d();
+    let mut work = GroundWork::default();
+    let boxes = |ids: &[u16], shift: i32| {
+        ids.iter()
+            .map(|&id| {
+                let x = i32::from(id) + shift;
+                (Entity(u128::from(id)), [vec3(x, 0, 0), vec3(x + 1, 2, 1)])
+            })
+            .collect::<Vec<_>>()
+    };
+    let numbers = |work: &GroundWork| work.door_numbers().collect::<Vec<_>>();
+    work.settle_doors(&level, &boxes(&[10, 20, 30], 0));
+    assert_eq!(numbers(&work), [1, 2, 3]);
+    work.settle_doors(&level, &boxes(&[5, 20, 40], 1));
+    assert_eq!(numbers(&work), [4, 2, 5]);
+    let cache = NavCache::default();
+    let saved = cache.finish(work);
+    let mut work = cache.take(&saved);
+    work.settle_doors(&level, &boxes(&[5, 20, 40], 1));
+    assert!(Arc::ptr_eq(&work.memory, &saved.memory));
+    // Numbers 1 and 3 first become available now. Moving doors keep theirs.
+    let next = boxes(&[1, 5, 20, 40, 50], 2);
+    work.settle_doors(&level, &next);
+    assert_eq!(numbers(&work), [1, 4, 2, 5, 3]);
+    let future = cache.finish(work);
+    let mut rewind = cache.take(&saved);
+    rewind.settle_doors(&level, &next);
+    assert_eq!(cache.finish(rewind), future);
+    let mut work = cache.take(&future);
+    work.settle_doors(&level, &[]);
+    assert_eq!(work.door_numbers().count(), 0);
+    work.settle_doors(&level, &next);
+    assert_eq!(numbers(&work), [1, 2, 3, 4, 5]);
+
+    // Compare the ordered merge to an independent first-free search as
+    // different doors arrive, move and disappear throughout a long row.
+    for turn in 0..32 {
+        let ids: Vec<_> = (1_u16..=128)
+            .filter(|&id| (i32::from(id) * 67 + turn * 31) % 97 < 53)
+            .collect();
+        let now = boxes(&ids, turn);
+        let old = &work.memory.doors;
+        let mut expected = Vec::new();
+        for &(entity, _) in &now {
+            let was = old.iter().find(|it| it.entity == entity);
+            let number = was.map_or_else(
+                || {
+                    (1..u16::MAX)
+                        .find(|n| {
+                            !expected.contains(n) && !old.iter().any(|door| door.number == *n)
+                        })
+                        .unwrap()
+                },
+                |door| door.number,
+            );
+            expected.push(number);
+        }
+        work.settle_doors(&level, &now);
+        assert_eq!(numbers(&work), expected);
+        assert!(
+            work.memory
+                .doors
+                .iter()
+                .map(|it| (it.entity, it.corners))
+                .eq(now)
+        );
+    }
+}

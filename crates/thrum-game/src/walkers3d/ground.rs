@@ -681,11 +681,9 @@ impl GroundWork {
         }
     }
 
-    /// The number a door's ground has, once the step has seen it.
-    pub(super) fn door(&self, entity: Entity) -> Option<u16> {
-        let doors = &self.memory.doors;
-        let index = doors.binary_search_by_key(&entity, |door| door.entity);
-        index.ok().map(|index| doors[index].number)
+    /// The doors keep the same entity order as the boxes given to settle_doors.
+    pub(super) fn door_numbers(&self) -> impl Iterator<Item = u16> + '_ {
+        self.memory.doors.iter().map(|door| door.number)
     }
 
     /// The ground with all its doors open and with those walled up that are shut, by which it is known
@@ -707,7 +705,14 @@ impl GroundWork {
     /// The numbers of these doors, in ascending order.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn numbers(&self, doors: &[Entity]) -> Barred {
-        let mut numbers: Barred = doors.iter().filter_map(|&door| self.door(door)).collect();
+        let known = &self.memory.doors;
+        let number = |entity: &Entity| {
+            let index = known
+                .binary_search_by_key(entity, |door| door.entity)
+                .ok()?;
+            Some(known[index].number)
+        };
+        let mut numbers: Barred = doors.iter().filter_map(number).collect();
         numbers.sort_unstable();
         numbers
     }
@@ -724,35 +729,40 @@ impl GroundWork {
             return;
         }
         let before = self.stands();
-        let old = std::mem::take(&mut self.edit().doors);
+        // New doors take the lowest free numbers. Even a door disappearing
+        // now keeps its number until the next transition. Only sort these
+        // numbers when somebody needs one, then walk both lists once.
+        let mut reserved = None;
+        let mut available = (1..u16::MAX).filter(|number| {
+            let taken = reserved.get_or_insert_with(|| {
+                let mut held: Vec<_> = known.iter().map(|door| door.number).collect();
+                held.sort_unstable();
+                held.into_iter().peekable()
+            });
+            while taken.next_if(|held| held < number).is_some() {}
+            taken.peek() != Some(number)
+        });
+        let mut old = known.iter().peekable();
+        let mut next = Vec::with_capacity(doors.len());
         let mut places = Vec::new();
-        let mut free: Vec<u16> = Vec::new();
         for &(entity, corners) in doors {
-            let was = old.iter().find(|door| door.entity == entity);
+            while let Some(gone) = old.next_if(|door| door.entity < entity) {
+                places.push(gone.corners.map(point));
+            }
+            let was = old.next_if(|door| door.entity == entity);
             if was.is_none_or(|was| was.corners != corners) {
                 places.push(corners.map(point));
                 places.extend(was.map(|was| was.corners.map(point)));
             }
-            // The lowest number that nobody has or had, so that the order they come in does not matter.
-            let number = was.map_or_else(
-                || {
-                    let taken = |number: &u16| {
-                        old.iter().any(|door| door.number == *number) || free.contains(number)
-                    };
-                    let number = (1..u16::MAX).find(|number| !taken(number)).unwrap_or(1);
-                    free.push(number);
-                    number
-                },
-                |was| was.number,
-            );
-            self.edit().doors.push(Doorway {
+            let number = was.map_or_else(|| available.next().unwrap_or(1), |door| door.number);
+            next.push(Doorway {
                 entity,
                 number,
                 corners,
             });
         }
-        let gone = old.iter().filter(|door| self.door(door.entity).is_none());
-        places.extend(gone.map(|door| door.corners.map(point)));
+        places.extend(old.map(|door| door.corners.map(point)));
+        self.edit().doors = next;
         let after = self.stands();
         self.note((level, &before), (level, &after), &places);
     }

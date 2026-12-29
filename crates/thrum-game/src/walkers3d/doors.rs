@@ -246,8 +246,8 @@ impl Gates {
             .map(|gate| (gate.entity, gate.corners()))
             .collect();
         ground.settle_doors(level, &boxes);
-        for gate in &mut gates {
-            gate.number = ground.door(gate.entity).unwrap_or(0);
+        for (gate, number) in gates.iter_mut().zip(ground.door_numbers()) {
+            gate.number = number;
         }
         Self(gates)
     }
