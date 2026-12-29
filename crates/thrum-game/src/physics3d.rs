@@ -18,8 +18,6 @@ mod cars;
 mod joints;
 mod ragdoll;
 
-use std::cell::RefCell;
-
 use thrum_core::{
     StableId,
     profile::{Number as N, StateDecode, StateEncode},
@@ -971,11 +969,6 @@ impl Contact3d {
     }
 }
 
-thread_local! {
-    /// Reusable work buffers for the step. They hold nothing a later tick depends on.
-    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
-}
-
 #[derive(Default)]
 struct Scratch {
     step: BodyStep,
@@ -1135,38 +1128,36 @@ pub fn step(
     tick: Tick,
 ) -> crate::Result {
     let settings = physics.settings(tick.dt().0);
-    SCRATCH.with(|scratch| {
-        let scratch = &mut *scratch.borrow_mut();
-        scratch.step.spread(joints.workers.0);
-        scratch.hang(&bodies, &family);
-        scratch
-            .ragdolls
-            .begin(&joints, &bodies, (&level, &family))?;
-        scratch.gather(&bodies, &settings)?;
-        let shapes = &scratch.shapes;
-        let scale = |rank: usize| shapes[rank].1.0;
-        let away = |entity| scratch.ragdolls.has(entity) && joints.bodied.get(entity).is_some();
-        scratch
-            .joints
-            .gather(&joints, &scratch.entries, scale, away)?;
-        let placed = &scratch.placed;
-        scratch
-            .cars
-            .gather(&joints.cars, &scratch.entries, placed, scale)?;
-        let (entries, held) = (&mut scratch.entries, &mut scratch.joints.entries);
-        scratch.ragdolls.give(entries, held, settings.tick)?;
-        scratch.run(&settings, &mut contacts, &level, tick)?;
-        scratch.write(&mut bodies, &family);
-        scratch.joints.write(&mut joints, scratch.step.breaks());
-        scratch.cars.write(&mut joints.cars);
-        let stepped = (&scratch.entries[..], &scratch.joints.entries[..]);
-        let ragdolls = &mut scratch.ragdolls;
-        ragdolls.write(&mut joints, &mut bodies, stepped, settings.tick);
-        for event in &scratch.events {
-            events.send(report(event));
-        }
-        Ok(())
-    })
+    let scratch = joints.work.borrow::<Scratch>();
+    scratch.step.spread(joints.workers.0);
+    scratch.hang(&bodies, &family);
+    scratch
+        .ragdolls
+        .begin(&joints, &bodies, (&level, &family))?;
+    scratch.gather(&bodies, &settings)?;
+    let shapes = &scratch.shapes;
+    let scale = |rank: usize| shapes[rank].1.0;
+    let away = |entity| scratch.ragdolls.has(entity) && joints.bodied.get(entity).is_some();
+    scratch
+        .joints
+        .gather(&joints, &scratch.entries, scale, away)?;
+    let placed = &scratch.placed;
+    scratch
+        .cars
+        .gather(&joints.cars, &scratch.entries, placed, scale)?;
+    let (entries, held) = (&mut scratch.entries, &mut scratch.joints.entries);
+    scratch.ragdolls.give(entries, held, settings.tick)?;
+    scratch.run(&settings, &mut contacts, &level, tick)?;
+    scratch.write(&mut bodies, &family);
+    scratch.joints.write(&mut joints, scratch.step.breaks());
+    scratch.cars.write(&mut joints.cars);
+    let stepped = (&scratch.entries[..], &scratch.joints.entries[..]);
+    let ragdolls = &mut scratch.ragdolls;
+    ragdolls.write(&mut joints, &mut bodies, stepped, settings.tick);
+    for event in &scratch.events {
+        events.send(report(event));
+    }
+    Ok(())
 }
 
 /// The step's own query, whose references each have a lifetime of their own.

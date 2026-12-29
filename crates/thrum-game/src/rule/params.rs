@@ -343,6 +343,38 @@ pub unsafe trait Param {
 )]
 pub trait ReadOnly: Param {}
 
+/// Reusable buffers of one built-in step, in this world's argument table.
+/// These are never a source of simulation state. A worker thread can run
+/// another world between ticks without inheriting or losing a loan.
+#[doc(hidden)]
+pub struct StepWork<'t>(Option<&'t mut Option<Box<dyn std::any::Any + Send>>>);
+
+impl<'t> StepWork<'t> {
+    pub(crate) fn borrow<T: Default + Send + 'static>(&mut self) -> &'t mut T {
+        self.0
+            .take()
+            .expect("one loan per step")
+            .get_or_insert_with(|| Box::<T>::default())
+            .downcast_mut()
+            .expect("one buffer type per rule argument")
+    }
+}
+
+// SAFETY: StepWork only moves the unique borrow of its own argument
+// state. It has no references to component columns or other parameters.
+#[expect(unsafe_code, reason = "trusted SDK parameter adapter")]
+unsafe impl Param for StepWork<'_> {
+    type State = Option<Box<dyn std::any::Any + Send>>;
+    type Item<'t> = StepWork<'t>;
+    fn describe(_: &str, _: &mut ParameterList) {}
+    fn read(_: &mut Self::State, _: &ReadContext<'_>) -> Result {
+        Ok(())
+    }
+    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
+        StepWork(Some(state))
+    }
+}
+
 // SAFETY: A shared control reference lends a copy in this parameter's scratch.
 #[expect(unsafe_code, reason = "trusted SDK control adapter")]
 unsafe impl<T: Data> Param for &T {

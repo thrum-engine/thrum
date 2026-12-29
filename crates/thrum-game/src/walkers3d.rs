@@ -599,6 +599,7 @@ pub fn step(
     tick: Tick,
 ) -> Result {
     let Footing {
+        mut work,
         ground,
         mut noises,
         mut doors,
@@ -617,6 +618,7 @@ pub fn step(
     down.sort_unstable();
     let gates = Gates::gather(&doors, &mut ground, &level);
     let world = walk::World {
+        work: &mut work,
         level: &level,
         family: &family,
         settings: *settings,
@@ -632,7 +634,7 @@ pub fn step(
         &others,
         &places,
         &mut ground,
-        &world,
+        world,
         players,
         &mut hands,
     )?;
@@ -691,6 +693,7 @@ type Watchers<'t, 'a, 'b, 'c> = Query<
 /// ```
 #[derive(Params)]
 pub struct Footing<'t> {
+    work: crate::__derive::StepWork<'t>,
     ground: Walkable3d<'t>,
     noises: crate::ResMut<'t, Noises3d>,
     doors: Doors<'t>,

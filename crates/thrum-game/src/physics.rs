@@ -14,7 +14,7 @@
 //! }
 //! let _ = Game::new("yard").scene(yard);
 //! ```
-use std::{any::TypeId, cell::RefCell, sync::Arc};
+use std::{any::TypeId, sync::Arc};
 
 use thrum_core::{
     StableId,
@@ -1094,11 +1094,6 @@ impl Contact2d {
     }
 }
 
-thread_local! {
-    /// Reusable work buffers for the step. They hold nothing a later tick depends on.
-    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
-}
-
 #[derive(Default)]
 struct Scratch {
     step: BodyStep,
@@ -1327,22 +1322,20 @@ pub fn step(
     physics: Res<'_, Physics2d>,
     mut contacts: ResMut<'_, PhysicsContacts>,
     mut events: Emit<'_, Contact2d>,
-    around: Around<'_>,
+    mut around: Around<'_>,
     tick: Tick,
 ) -> crate::Result {
-    SCRATCH.with(|scratch| {
-        let scratch = &mut *scratch.borrow_mut();
-        run(
-            scratch,
-            &mut bodies,
-            &physics,
-            &mut contacts,
-            &mut events,
-            &around.level,
-            &around.family,
-            tick,
-        )
-    })
+    let scratch = around.work.borrow::<Scratch>();
+    run(
+        scratch,
+        &mut bodies,
+        &physics,
+        &mut contacts,
+        &mut events,
+        &around.level,
+        &around.family,
+        tick,
+    )
 }
 
 fn run(
@@ -1637,6 +1630,7 @@ fn write_attached(
 #[doc(hidden)]
 #[derive(crate::Params)]
 pub struct Around<'w> {
+    work: crate::__derive::StepWork<'w>,
     level: Level2d<'w>,
     family: Family<'w>,
 }

@@ -1,9 +1,6 @@
 //! One tick of everybody who walks: what each wants, how the crowd lets him, and where that puts him.
 
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashSet},
-};
+use std::collections::BTreeMap;
 
 use thrum_core::profile::Number;
 use thrum_nav::{NavSolid, Spot};
@@ -52,15 +49,10 @@ const LOOKS: u64 = 60;
 /// The acceleration of whoever is in the air.
 const FALLS: Num = num(-9.81);
 
-thread_local! {
-    /// Reusable work buffers for the step. They hold nothing a later tick depends on.
-    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
-    /// Who has been said to find no way, and to where, so that it is said once.
-    static SAID: RefCell<HashSet<(Entity, [u32; 3])>> = RefCell::default();
-}
-
 #[derive(Default)]
 struct Scratch {
+    held: held::Said,
+    said: std::collections::BTreeSet<(Entity, [u32; 3])>,
     crowd: Crowd,
     walkers: Vec<Walker>,
     moved: Vec<Moved>,
@@ -161,6 +153,7 @@ fn unfit(entity: Entity, why: &str) -> Error {
 
 /// What a tick walks through, besides the ground it makes.
 pub(super) struct World<'a, 't> {
+    pub(super) work: &'a mut crate::__derive::StepWork<'t>,
     pub(super) level: &'a Level3d<'t>,
     pub(super) family: &'a Family<'t>,
     pub(super) settings: super::Walkers3d,
@@ -177,11 +170,12 @@ pub(super) fn step(
     others: &Others<'_, '_, '_, '_>,
     places: &Query<'_, &Transform3d, Without<Walker3d>>,
     ground: &mut GroundWork,
-    world: &World<'_, '_>,
+    world: World<'_, '_>,
     players: Players<'_>,
     hands: &mut Hands<'_, '_, '_>,
 ) -> Result {
-    let &World {
+    let World {
+        work,
         level,
         family,
         settings,
@@ -191,35 +185,34 @@ pub(super) fn step(
         down,
         gates,
     } = world;
-    SCRATCH.with_borrow_mut(|scratch| {
-        scratch.gather(ground, walkers, places, level)?;
-        scratch.head(walkers, tick);
-        let characters = players
-            .iter()
-            .filter_map(|player| players.character(player));
-        let characters: Vec<Entity> = characters.collect();
-        let others = || apart(others, places, family).filter(|(who, ..)| !gates.has(*who));
-        scratch.near_whom(walkers, others(), family);
-        ground.settle_boxes(level, tick, boxes(others(), &characters));
-        scratch.lay_ground(ground, walkers, level, workers, tick);
-        let dt = tick.dt();
-        let seen = characters
-            .iter()
-            .filter_map(|&character| Some((character, places.get(character).copied()?.position)));
-        let seen = ground.follow_players(seen, dt);
-        scratch.share(walkers, &seen, settings.full as usize, tick);
-        scratch.place(ground, walkers, level, down);
-        scratch.look_round(ground, walkers, level, random);
-        scratch.bar(walkers, gates, tick);
-        scratch.find_ways(ground, walkers, level, tick, gates);
-        scratch.meet_doors(walkers, gates, hands, tick);
-        let (who, obstacles) = obstacles(ground, others(), &seen);
-        scratch.steer(ground, walkers, &obstacles, gates, tick);
-        scratch.land(ground, gates, dt);
-        scratch.write(ground, walkers, level, dt);
-        scratch.say_held(walkers, &who, &obstacles, tick);
-        Ok(())
-    })
+    let scratch = work.borrow::<Scratch>();
+    scratch.gather(ground, walkers, places, level)?;
+    scratch.head(walkers, tick);
+    let characters = players
+        .iter()
+        .filter_map(|player| players.character(player));
+    let characters: Vec<Entity> = characters.collect();
+    let others = || apart(others, places, family).filter(|(who, ..)| !gates.has(*who));
+    scratch.near_whom(walkers, others(), family);
+    ground.settle_boxes(level, tick, boxes(others(), &characters));
+    scratch.lay_ground(ground, walkers, level, workers, tick);
+    let dt = tick.dt();
+    let seen = characters
+        .iter()
+        .filter_map(|&character| Some((character, places.get(character).copied()?.position)));
+    let seen = ground.follow_players(seen, dt);
+    scratch.share(walkers, &seen, settings.full as usize, tick);
+    scratch.place(ground, walkers, level, down);
+    scratch.look_round(ground, walkers, level, random);
+    scratch.bar(walkers, gates, tick);
+    scratch.find_ways(ground, walkers, level, tick, gates);
+    scratch.meet_doors(walkers, gates, hands, tick);
+    let (who, obstacles) = obstacles(ground, others(), &seen);
+    scratch.steer(ground, walkers, &obstacles, gates, tick);
+    scratch.land(ground, gates, dt);
+    scratch.write(ground, walkers, level, dt);
+    scratch.say_held(walkers, &who, &obstacles, tick);
+    Ok(())
 }
 
 /// The doors, and what is said of them.
@@ -648,7 +641,9 @@ impl Scratch {
                 // So far off that nothing is near it.
                 if walker.going != Going::NoWay {
                     walker.stay(Going::NoWay, from_point(spot.at));
-                    say_no_way(entity, goal, || no_way(ground, sort, goal, goal));
+                    say_no_way(&mut self.said, entity, goal, || {
+                        no_way(ground, sort, goal, goal)
+                    });
                 }
                 continue;
             };
@@ -658,7 +653,7 @@ impl Scratch {
                 walker.set_off();
                 walker.going = Going::NoWay;
                 let near = from_point(place.spot.at);
-                say_no_way(entity, goal, || {
+                say_no_way(&mut self.said, entity, goal, || {
                     let way = (!row.barred.is_empty())
                         .then(|| ground.way_if_open(sort, spot, goal))
                         .flatten();
@@ -940,7 +935,7 @@ impl Scratch {
 
     /// Say of whoever has been held up for some seconds by whom he is, or by which door.
     fn say_held(
-        &self,
+        &mut self,
         walkers: &Walkers<'_, '_, '_, '_, '_, '_>,
         who: &[Entity],
         obstacles: &[Obstacle],
@@ -948,7 +943,7 @@ impl Scratch {
     ) {
         for (index, (entity, walker, at, ..)) in walkers.iter().enumerate() {
             let stuck = walker.slow >= HELD && !walker.stands();
-            held::note(entity, stuck, tick, || {
+            held::note(&mut self.held, entity, stuck, tick, || {
                 let place = at.position;
                 let way = self.rows[index].wants.normalized_or_zero();
                 let ahead = |other: Vec3| {
@@ -1071,7 +1066,7 @@ impl Scratch {
                     let going = walker.going;
                     fall(ground, walker, at, collider, row, level, filter, dt);
                     if walker.going == Going::NoWay && going != Going::NoWay {
-                        say_no_way(entity, walker.goal, || {
+                        say_no_way(&mut self.said, entity, walker.goal, || {
                             "there is no ground that it can walk on near it".to_owned()
                         });
                     }
@@ -1384,9 +1379,14 @@ fn fall(
 }
 
 /// Say once why somebody finds no way.
-fn say_no_way(entity: Entity, goal: Vec3, why: impl FnOnce() -> String) {
+fn say_no_way(
+    said: &mut std::collections::BTreeSet<(Entity, [u32; 3])>,
+    entity: Entity,
+    goal: Vec3,
+    why: impl FnOnce() -> String,
+) {
     let key = [goal.x, goal.y, goal.z].map(|axis| axis.f32().to_bits());
-    if SAID.with_borrow_mut(|said| said.insert((entity, key))) {
+    if said.insert((entity, key)) {
         let [x, y, z] = goal.f32().map(|axis| (axis * 100.0).round() / 100.0);
         let why = why();
         crate::notice::say(&format!(

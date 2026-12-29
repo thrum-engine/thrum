@@ -503,7 +503,7 @@ pub mod __derive {
     };
     pub use crate::prefab::{Declaration, MultipleInputs, SpawnInput};
     pub use crate::rule::access::Column;
-    pub use crate::rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly};
+    pub use crate::rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly, StepWork};
     pub use crate::rule::query::Rows;
     pub use crate::rule::{
         Function, Group, Invocation, ReadFunction, Rule, RuleFunction, RuleOutput,
