@@ -250,3 +250,41 @@ fn one_who_glides_goes_on_as_he_did() {
     let rests = step(&mut crowd, &mut people, &[], Share::Rests);
     assert_eq!(rests[0].to, people[0].at);
 }
+
+#[test]
+fn bucket_reuse_keeps_cell_order_and_input_order_within_a_cell() {
+    let mut crowd = Crowd::default();
+    let mut out = Vec::new();
+    let dt = Number::ONE / Number::from_i32(60);
+    let at = [
+        v(0.1, 0.1),
+        v(0.2, 0.2),
+        v(-0.1, 0.2),
+        v(0.2, -0.1),
+        v(-0.1, -0.1),
+        v(0.14, 0.2),
+    ];
+    for count in [65, 6, 0, 17, 6] {
+        let mut people = at.map(|p| person(p, p)).to_vec();
+        people.resize(count, person(v(40.0, 40.0), v(40.0, 40.0)));
+        crowd.look(&people, &[], dt);
+        crowd.step(
+            &people,
+            &[],
+            [dt, Number::ZERO],
+            |i| {
+                if i == 0 {
+                    Share::Steers(1)
+                } else {
+                    Share::Rests
+                }
+            },
+            &mut out,
+        );
+        assert_eq!(out.len(), count);
+        if count > 0 {
+            let order = crowd.touching(0).map(|(who, _)| who).collect::<Vec<_>>();
+            assert_eq!(order, [4, 2, 3, 1, 5]);
+        }
+    }
+}

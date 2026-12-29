@@ -289,19 +289,20 @@ impl Crowd {
         self.begins.clear();
         self.begins.resize(room + 1, 0);
         for walker in walkers {
-            self.begins[bucket(cell(walker.at), room) + 1] += 1;
+            self.begins[bucket(cell(walker.at), room)] += 1;
         }
+        // Convert counts to exclusive ends. Filling backwards turns each
+        // bucket's end into its start and preserves walker order within it.
         for index in 0..room {
             self.begins[index + 1] += self.begins[index];
         }
-        let mut next: Vec<u32> = self.begins[..room].to_vec();
         self.order.clear();
         self.order.resize(walkers.len(), ([0; 2], 0));
-        for (index, walker) in walkers.iter().enumerate() {
+        for (index, walker) in walkers.iter().enumerate().rev() {
             let cell = cell(walker.at);
-            let slot = &mut next[bucket(cell, room)];
+            let slot = &mut self.begins[bucket(cell, room)];
+            *slot -= 1;
             self.order[*slot as usize] = (cell, u32::try_from(index).unwrap_or(u32::MAX));
-            *slot += 1;
         }
     }
 
