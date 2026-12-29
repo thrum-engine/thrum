@@ -29,13 +29,18 @@ pub(crate) trait Value: Any + Send + Sync {
     fn id(&self) -> TypeId;
     fn describe(&self) -> String;
     #[cfg(feature = "dev")]
-    fn read_fields(&self) -> crate::dev::FieldValue;
+    fn read_fields(&self) -> crate::ids::FieldValue;
     #[cfg(feature = "dev")]
-    fn shape(&self) -> crate::dev::FieldValue;
+    fn shape(&self) -> crate::ids::FieldValue;
     #[cfg(feature = "dev")]
-    fn read_field(&self, field: &[String]) -> Result<crate::dev::FieldValue>;
+    fn read_field(&self, field: &[String]) -> Result<crate::ids::FieldValue>;
     #[cfg(feature = "dev")]
-    fn edit_field(&mut self, field: &[String], value: &crate::dev::FieldValue) -> Result;
+    fn edit_field(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> Result;
     fn spatial(&self) -> bool;
     fn schema(&self) -> u128;
     /// The identity a recording gives the value, which outlives an edited comment.
@@ -71,20 +76,25 @@ impl<T: Data> Value for T {
         format!("{self:?}")
     }
     #[cfg(feature = "dev")]
-    fn read_fields(&self) -> crate::dev::FieldValue {
+    fn read_fields(&self) -> crate::ids::FieldValue {
         self.dev_read()
     }
     #[cfg(feature = "dev")]
-    fn shape(&self) -> crate::dev::FieldValue {
+    fn shape(&self) -> crate::ids::FieldValue {
         T::dev_shape()
     }
     #[cfg(feature = "dev")]
-    fn read_field(&self, field: &[String]) -> Result<crate::dev::FieldValue> {
+    fn read_field(&self, field: &[String]) -> Result<crate::ids::FieldValue> {
         self.dev_field(field)
     }
     #[cfg(feature = "dev")]
-    fn edit_field(&mut self, field: &[String], value: &crate::dev::FieldValue) -> Result {
-        self.dev_edit(field, value)
+    fn edit_field(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> Result {
+        self.dev_edit(field, value, content)
     }
     fn spatial(&self) -> bool {
         T::SPATIAL

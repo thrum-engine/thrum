@@ -546,7 +546,7 @@ impl Data for Car {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         let (car, asked) = (&self.given, &self.asked);
         let mut seen = serde_json::json!({
             "speed": self.speed().dev_read(),
@@ -573,7 +573,12 @@ impl Data for Car {
 
     /// Set one of the numbers that the game gave it, as `grip`.
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         let [name] = field else {
             return Err(crate::dev::field_missing(field));
         };
@@ -582,7 +587,7 @@ impl Data for Car {
             return Err(crate::dev::field_missing(field));
         };
         let mut car = self.given;
-        *setting(&mut car) = Num::dev_decode(value)?.0;
+        *setting(&mut car) = Num::dev_decode(value, content)?.0;
         car.check()
             .map_err(|why| crate::Error::invalid(Self::SCHEMA, why.to_string()))?;
         self.given = car;
@@ -610,13 +615,13 @@ const SETTINGS: [(&str, Setting); 7] = [
 ];
 
 #[cfg(feature = "dev")]
-fn wheels_seen(car: &thrum_dynamics3d::Car) -> crate::dev::FieldValue {
+fn wheels_seen(car: &thrum_dynamics3d::Car) -> crate::ids::FieldValue {
     let wheels = car.wheels().iter().zip(["fl", "fr", "bl", "br"]);
     let wheels = wheels.map(|(wheel, name)| {
         let on = match wheel.on {
             Some(ContactPartner::Body(id)) => crate::physics::Resting::id(super::whose(id)),
             Some(ContactPartner::LevelPiece(_)) => "level".into(),
-            None => crate::dev::FieldValue::Null,
+            None => crate::ids::FieldValue::Null,
         };
         serde_json::json!({
             "wheel": name,
@@ -630,7 +635,7 @@ fn wheels_seen(car: &thrum_dynamics3d::Car) -> crate::dev::FieldValue {
 
 /// The cars, for a person or an agent to read.
 #[cfg(feature = "dev")]
-pub(super) fn seen(entries: &[CarEntry]) -> crate::dev::FieldValue {
+pub(super) fn seen(entries: &[CarEntry]) -> crate::ids::FieldValue {
     /// The most cars that one read lists.
     const LISTED: usize = 16;
     let cars = entries.iter().take(LISTED).map(|CarEntry { id, car }| {

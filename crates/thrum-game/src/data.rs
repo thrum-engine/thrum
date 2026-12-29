@@ -122,29 +122,37 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
 
     #[cfg(feature = "dev")]
     #[doc(hidden)]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         serde_json::Value::String(format!("{self:?}"))
     }
 
     #[cfg(feature = "dev")]
     #[doc(hidden)]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
         crate::dev::select_field(self.dev_read(), field)
     }
 
     #[cfg(feature = "dev")]
     #[doc(hidden)]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         if !field.is_empty() {
             return Err(crate::dev::field_missing(field));
         }
-        *self = Self::dev_decode(value)?;
+        *self = Self::dev_decode(value, content)?;
         Ok(())
     }
 
     #[cfg(feature = "dev")]
     #[doc(hidden)]
-    fn dev_decode(_: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        _: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         Err(crate::Error::invalid(
             Self::SCHEMA,
             "cannot construct this field from a dev value",
@@ -154,7 +162,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// The shape of what `dev_read` returns: a type name, or an object of field shapes.
     #[cfg(feature = "dev")]
     #[doc(hidden)]
-    fn dev_shape() -> crate::dev::FieldValue {
+    fn dev_shape() -> crate::ids::FieldValue {
         crate::dev::short_type(crate::names::type_name::<Self>()).into()
     }
 
@@ -597,12 +605,12 @@ macro_rules! profile_data {
             }
 
             #[cfg(feature = "dev")]
-            fn dev_read(&self) -> crate::dev::FieldValue {
+            fn dev_read(&self) -> crate::ids::FieldValue {
                 serde_json::to_value(self).unwrap_or_else(|_| serde_json::Value::String(self.to_string()))
             }
 
             #[cfg(feature = "dev")]
-            fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+            fn dev_decode(value: &crate::ids::FieldValue, _: &crate::ids::prefab::PrefabNames) -> crate::Result<Self> {
                 crate::dev::scalar(&[], value).or_else(|error| {
                     value.as_str().and_then(|value| value.parse::<Self>().ok()).ok_or(error)
                 })
@@ -625,7 +633,10 @@ impl Data for () {
     }
     fn write(&self, _: &mut DataWriter<'_, '_>) {}
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         if value.is_null() || value.as_str() == Some("()") {
             Ok(())
         } else {
@@ -669,13 +680,13 @@ impl<T: Data> Data for Option<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         self.as_ref()
             .map_or(serde_json::Value::Null, Data::dev_read)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
         if let Some(value) = self {
             value.dev_field(field)
         } else if field.is_empty() {
@@ -686,33 +697,41 @@ impl<T: Data> Data for Option<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         if field.is_empty() {
             if value.is_null() {
                 *self = None;
                 return Ok(());
             }
             if self.is_none() {
-                *self = Self::dev_decode(value)?;
+                *self = Self::dev_decode(value, content)?;
                 return Ok(());
             }
         }
         self.as_mut()
             .ok_or_else(|| crate::dev::field_missing(field))?
-            .dev_edit(field, value)
+            .dev_edit(field, value, content)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         if value.is_null() {
             Ok(None)
         } else {
-            T::dev_decode(value).map(Some)
+            T::dev_decode(value, content).map(Some)
         }
     }
 
     #[cfg(feature = "dev")]
-    fn dev_shape() -> crate::dev::FieldValue {
+    fn dev_shape() -> crate::ids::FieldValue {
         match T::dev_shape() {
             serde_json::Value::String(name) => format!("Option<{name}>").into(),
             shape => serde_json::json!({"optional": shape}),
@@ -756,12 +775,12 @@ impl<T: Data, const N: usize> Data for [T; N] {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         serde_json::Value::Array(self.iter().map(Data::dev_read).collect())
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
         let Some((index, rest)) = field.split_first() else {
             return Ok(self.dev_read());
         };
@@ -774,9 +793,14 @@ impl<T: Data, const N: usize> Data for [T; N] {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         let Some((index, rest)) = field.split_first() else {
-            *self = Self::dev_decode(value)?;
+            *self = Self::dev_decode(value, content)?;
             return Ok(());
         };
         index
@@ -784,21 +808,24 @@ impl<T: Data, const N: usize> Data for [T; N] {
             .ok()
             .and_then(|index| self.get_mut(index))
             .ok_or_else(|| crate::dev::field_missing(field))?
-            .dev_edit(rest, value)
+            .dev_edit(rest, value, content)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         let values = crate::dev::array(value, N..=N)?;
         let mut items = [const { None }; N];
         for (item, value) in items.iter_mut().zip(values) {
-            *item = Some(T::dev_decode(value)?);
+            *item = Some(T::dev_decode(value, content)?);
         }
         Ok(items.map(|item| item.expect("one value per array item")))
     }
 
     #[cfg(feature = "dev")]
-    fn dev_shape() -> crate::dev::FieldValue {
+    fn dev_shape() -> crate::ids::FieldValue {
         crate::dev::sequence_shape(T::dev_shape(), "length", N)
     }
 
@@ -832,12 +859,12 @@ macro_rules! tuple_data {
             }
 
             #[cfg(feature = "dev")]
-            fn dev_read(&self) -> crate::dev::FieldValue {
+            fn dev_read(&self) -> crate::ids::FieldValue {
                 serde_json::Value::Array(vec![$(self.$index.dev_read()),+])
             }
 
             #[cfg(feature = "dev")]
-            fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+            fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
                 match field.split_first() {
                     None => Ok(self.dev_read()),
                     $(Some((index, rest)) if index == stringify!($index) => self.$index.dev_field(rest),)+
@@ -846,26 +873,26 @@ macro_rules! tuple_data {
             }
 
             #[cfg(feature = "dev")]
-            fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+            fn dev_edit(&mut self, field: &[String], value: &crate::ids::FieldValue, content: &crate::ids::prefab::PrefabNames) -> crate::Result {
                 match field.split_first() {
                     None => {
-                        *self = Self::dev_decode(value)?;
+                        *self = Self::dev_decode(value, content)?;
                         Ok(())
                     }
-                    $(Some((index, rest)) if index == stringify!($index) => self.$index.dev_edit(rest, value),)+
+                    $(Some((index, rest)) if index == stringify!($index) => self.$index.dev_edit(rest, value, content),)+
                     _ => Err(crate::dev::field_missing(field)),
                 }
             }
 
             #[cfg(feature = "dev")]
-            fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+            fn dev_decode(value: &crate::ids::FieldValue, content: &crate::ids::prefab::PrefabNames) -> crate::Result<Self> {
                 let count = [$(stringify!($index)),+].len();
                 let values = crate::dev::array(value, count..=count)?;
-                Ok(($($ty::dev_decode(&values[$index])?,)+))
+                Ok(($($ty::dev_decode(&values[$index], content)?,)+))
             }
 
             #[cfg(feature = "dev")]
-            fn dev_shape() -> crate::dev::FieldValue {
+            fn dev_shape() -> crate::ids::FieldValue {
                 serde_json::Value::Array(vec![$($ty::dev_shape()),+])
             }
 

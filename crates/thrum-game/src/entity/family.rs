@@ -92,13 +92,16 @@ impl Data for Part {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         self.id.dev_read()
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> Result<Self> {
-        let id = u128::dev_decode(value)?;
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> Result<Self> {
+        let id = u128::dev_decode(value, content)?;
         Ok(Self { id, label: None })
     }
 

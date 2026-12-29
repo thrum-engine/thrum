@@ -165,12 +165,15 @@ impl Data for Seconds {
     const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         serde_json::Value::from(self.0 as f64 / NANOS_PER_SECOND as f64)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         let seconds = crate::dev::scalar::<f64>(&[], value)?;
         if !seconds.is_finite()
             || !(0.0..=(u64::MAX as f64 / NANOS_PER_SECOND as f64)).contains(&seconds)

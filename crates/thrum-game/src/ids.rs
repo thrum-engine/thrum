@@ -6,6 +6,7 @@
 pub type FieldValue = serde_json::Value;
 
 pub(crate) mod model;
+pub(crate) mod prefab;
 #[cfg(not(thrum_flat))]
 pub(crate) mod scenery;
 

@@ -352,7 +352,7 @@
         "crates/thrum-game/src/level3d/survey.rs": 4,
         "crates/thrum-game/src/level3d/terrain.rs": 12,
         "crates/thrum-game/src/level3d/water.rs": 9,
-        "crates/thrum-game/src/library.rs": 2,
+        "crates/thrum-game/src/library.rs": 1,
         "crates/thrum-game/src/list.rs": 4,
         "crates/thrum-game/src/logging.rs": 2,
         "crates/thrum-game/src/notice.rs": 1,

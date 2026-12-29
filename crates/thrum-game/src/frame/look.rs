@@ -52,7 +52,10 @@ macro_rules! named {
             }
 
             #[cfg(feature = "dev")]
-            fn dev_decode(value: &crate::ids::FieldValue) -> crate::Result<Self> {
+            fn dev_decode(
+                value: &crate::ids::FieldValue,
+                _: &crate::ids::prefab::PrefabNames,
+            ) -> crate::Result<Self> {
                 let name = value
                     .as_str()
                     .filter(|name| !name.is_empty())
@@ -109,8 +112,11 @@ impl Data for crate::ids::model::Name {
         format!("0x{:032x}", self.id()).into()
     }
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::ids::FieldValue) -> crate::Result<Self> {
-        let name = SpriteAsset::dev_decode(value)?;
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
+        let name = SpriteAsset::dev_decode(value, content)?;
         Ok(Self::resolved(name.id, name.label, None))
     }
 }

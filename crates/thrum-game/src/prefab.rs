@@ -41,13 +41,13 @@ impl<N> Clone for Prefab<N> {
 impl<N> Copy for Prefab<N> {}
 impl<N> PartialEq for Prefab<N> {
     fn eq(&self, other: &Self) -> bool {
-        self.declaration.key == other.declaration.key
+        self.declaration.key() == other.declaration.key()
     }
 }
 impl<N> fmt::Debug for Prefab<N> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_tuple("Prefab")
-            .field(&self.declaration.name)
+            .field(&self.declaration.name())
             .finish()
     }
 }
@@ -62,17 +62,17 @@ impl<N: Data> Data for Prefab<N> {
         self == other
     }
     fn write(&self, writer: &mut DataWriter<'_, '_>) {
-        self.declaration.key.write(writer);
+        self.declaration.key().write(writer);
     }
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
-        self.declaration.name.into()
+    fn dev_read(&self) -> crate::ids::FieldValue {
+        self.declaration.name().into()
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> Result<Self> {
+    fn dev_decode(value: &crate::ids::FieldValue, content: &PrefabNames) -> Result<Self> {
         let name: String = crate::dev::scalar(&[], value)?;
-        PrefabNames::linked()
+        content
             .named(&name)
             .map_err(|why| Error::invalid(name, why))
     }
@@ -83,76 +83,38 @@ impl<N: Data> Data for Prefab<N> {
             .content()
             .and_then(|content| content.prefabs.lookup(key))
         {
-            if item.requirement == Self::__requirement() {
+            if item.requirement() == Self::__requirement() {
                 return Ok(Self::__declared(item));
             }
-            return Err(reader.mismatched_prefab(item.name, item.requirement_name));
+            return Err(reader.mismatched_prefab(item.name(), item.requirement_name()));
         }
         Err(reader.missing("prefab"))
     }
 }
 
-/// An immutable directory owned by one description. The two indexes share
-/// the same ordered declaration slice, including in portable readers.
-#[derive(Default)]
-pub(crate) struct PrefabNames {
-    declarations: Vec<&'static Declaration>,
-    by_key: HashMap<u128, usize>,
-}
+pub(crate) use crate::ids::prefab::{Declaration, PrefabNames};
 
 impl PrefabNames {
-    #[cfg(any(feature = "dev", not(thrum_flat)))]
+    #[cfg(not(thrum_flat))]
     pub(crate) fn linked() -> Self {
         Self::for_set(crate::library::current())
     }
     fn for_set(set: usize) -> Self {
-        let mut declarations = crate::library::prefabs(set);
-        declarations.sort_unstable_by_key(|item| (item.name, item.block, item.constant));
-        let by_key = declarations
-            .iter()
-            .enumerate()
-            .map(|(index, item)| (item.key, index))
-            .collect();
-        Self {
-            declarations,
-            by_key,
-        }
-    }
-    fn lookup(&self, key: u128) -> Option<&'static Declaration> {
-        self.by_key.get(&key).map(|&index| self.declarations[index])
+        Self::build(crate::library::prefabs(set))
     }
     fn named<N: Data>(&self, name: &str) -> std::result::Result<Prefab<N>, String> {
-        if let Ok(index) = self
-            .declarations
-            .binary_search_by_key(&name, |value| value.name)
+        if let Some(item) = self.find(name)
+            && item.requirement() == N::SCHEMA_ID
         {
-            let item = self.declarations[index];
-            if item.requirement == N::SCHEMA_ID {
-                return Ok(Prefab::__declared(item));
-            }
+            return Ok(Prefab::__declared(item));
         }
         let matching = self
-            .declarations
+            .declarations()
             .iter()
-            .filter(|item| item.requirement == N::SCHEMA_ID);
-        let nearest = crate::content::nearest(name, matching.map(|item| item.name));
+            .filter(|item| item.requirement() == N::SCHEMA_ID);
+        let nearest = crate::content::nearest(name, matching.map(|item| item.name()));
         Err(crate::content::missing("prefab", name, nearest))
     }
-}
-
-#[doc(hidden)]
-/// ```
-/// use thrum::{Prefab, __derive::Declaration};
-/// static BAT: Declaration = Declaration::new("bat", module_path!(), "BAT", Prefab::<()>::__requirement());
-/// assert_eq!(format!("{:?}", Prefab::<()>::__declared(&BAT)), "Prefab(\"bat\")");
-/// ```
-pub struct Declaration {
-    key: u128,
-    name: &'static str,
-    block: &'static str,
-    constant: &'static str,
-    requirement: u128,
-    requirement_name: &'static str,
 }
 
 impl Prefab {
@@ -170,46 +132,6 @@ impl Prefab {
 }
 
 impl Declaration {
-    /// Describe one declaration for startup validation.
-    #[doc(hidden)]
-    /// ```
-    /// use thrum::{Data, __derive::Declaration};
-    /// let _ = Declaration::new("bat", module_path!(), "BAT", <()>::SCHEMA_ID);
-    /// ```
-    pub const fn new(
-        name: &'static str,
-        block: &'static str,
-        constant: &'static str,
-        requirement: u128,
-    ) -> Self {
-        Self {
-            key: schema_id(name, &[]),
-            name,
-            block,
-            constant,
-            requirement,
-            requirement_name: "()",
-        }
-    }
-
-    /// The module and the line it stands on.
-    pub(crate) const fn place(&self) -> &'static str {
-        self.block
-    }
-
-    /// Attach the readable name of the required component type for diagnostics.
-    #[doc(hidden)]
-    /// ```
-    /// use thrum::{Data, __derive::Declaration};
-    /// let _ = Declaration::new("bat", module_path!(), "BAT", <()>::SCHEMA_ID)
-    ///     .with_requirement_name(<()>::SCHEMA);
-    /// ```
-    #[must_use]
-    pub const fn with_requirement_name(mut self, requirement_name: &'static str) -> Self {
-        self.requirement_name = requirement_name;
-        self
-    }
-
     /// Register the backing declaration from a program constructor.
     ///
     /// ```
@@ -322,10 +244,10 @@ impl<N> Prefab<N> {
     }
 
     pub(crate) const fn kept_name(self) -> &'static str {
-        self.declaration.name
+        self.declaration.name()
     }
     pub(crate) const fn kept_key(self) -> u128 {
-        self.declaration.key
+        self.declaration.key()
     }
 
     /// Use this prefab as a definition's base.
@@ -336,7 +258,7 @@ impl<N> Prefab<N> {
     /// ```
     pub fn variant(self) -> PrefabDef {
         PrefabDef {
-            base: Some(self.declaration.key),
+            base: Some(self.declaration.key()),
             ..PrefabDef::default()
         }
     }
@@ -794,7 +716,7 @@ pub(crate) struct SpawnSpec {
 
 impl SpawnSpec {
     pub(crate) const fn kept_key(&self) -> u128 {
-        self.declaration.key
+        self.declaration.key()
     }
 }
 
@@ -988,7 +910,7 @@ impl<N: Fields, I: Fields, A: SpawnEdits, P: 'static> SpawnValue for PrefabSpawn
         if N::TYPES.iter().any(|field| !inputs.includes_type(field.id)) {
             return Err(Error::refused(
                 "T0110",
-                self.spec.declaration.name,
+                self.spec.declaration.name(),
                 format!(
                     "missing required components {}",
                     crate::names::type_name::<N>()
@@ -1252,7 +1174,7 @@ impl Authored {
 
     pub(crate) fn new<N: Fields>(name: Prefab<N>, definition: PrefabDef) -> Self {
         Self {
-            key: name.declaration.key,
+            key: name.declaration.key(),
             definition,
             required: N::field_columns,
         }
@@ -1581,13 +1503,13 @@ impl Catalog {
         shaped: &dyn Fn(u128) -> bool,
     ) -> Result<Self> {
         let directory = PrefabNames::for_set(library_set);
-        let declarations = &directory.declarations;
+        let declarations = directory.declarations();
         let mut names = BTreeMap::new();
         for &declaration in declarations {
-            if names.insert(declaration.key, declaration).is_some() {
+            if names.insert(declaration.key(), declaration).is_some() {
                 return Err(Error::refused(
                     "T0211",
-                    declaration.name,
+                    declaration.name(),
                     "prefab name is declared twice",
                     "Give each prefab a unique name in the game.",
                 ));
@@ -1598,7 +1520,7 @@ impl Catalog {
             if definitions.contains_key(&entry.key) {
                 return Err(Error::refused(
                     "T0211",
-                    names.get(&entry.key).map_or("prefab", |d| d.name),
+                    names.get(&entry.key).map_or("prefab", |d| d.name()),
                     "two Game::prefab definitions",
                     "Define each prefab once with Game::prefab.",
                 ));
@@ -1607,12 +1529,14 @@ impl Catalog {
         }
 
         for declaration in names.values() {
-            if !definitions.contains_key(&declaration.key) {
+            if !definitions.contains_key(&declaration.key()) {
                 return Err(Error::refused(
                     "T0210",
                     format!(
                         "prefab {} ({}) in prefabs! block {}",
-                        declaration.name, declaration.constant, declaration.block
+                        declaration.name(),
+                        declaration.constant(),
+                        declaration.place()
                     ),
                     "declared without a definition",
                     "Define it with Game::prefab before starting the game.",
@@ -1632,7 +1556,7 @@ impl Catalog {
         Ok(Self::index(
             declarations
                 .iter()
-                .map(|item| Arc::clone(&resolver.resolved[&item.key]))
+                .map(|item| Arc::clone(&resolver.resolved[&item.key()]))
                 .collect(),
             directory,
         ))
@@ -1682,11 +1606,10 @@ impl Catalog {
     }
 
     pub(crate) fn spawn(&self, spec: &SpawnSpec) -> Result<Arc<Prepared>> {
-        let key = spec.declaration.key;
+        let key = spec.declaration.key();
         self.names
-            .by_key
-            .get(&key)
-            .map(|&index| Arc::clone(&self.roots[index]))
+            .index(key)
+            .map(|index| Arc::clone(&self.roots[index]))
             .ok_or_else(|| unknown(key))
     }
 
@@ -1712,7 +1635,7 @@ impl Resolver<'_> {
         if !self.visiting.insert(key) {
             return Err(Error::refused(
                 "T0212",
-                declaration.name,
+                declaration.name(),
                 "prefab base or child contains a cycle",
                 "Remove the circular prefab reference.",
             ));
@@ -1727,7 +1650,7 @@ impl Resolver<'_> {
             Prepared::default()
         };
         prepared.key = key;
-        prepared.name = declaration.name;
+        prepared.name = declaration.name();
         prepared.required.clear();
         (entry.required)(&mut |column| prepared.required.push(column));
         for change in &entry.definition.changes {
@@ -1742,7 +1665,7 @@ impl Resolver<'_> {
             {
                 return Err(Error::refused(
                     "T0213",
-                    declaration.name,
+                    declaration.name(),
                     format!("duplicate part {part:?}"),
                     "Give each part a unique name within the prefab.",
                 ));
@@ -1763,7 +1686,7 @@ impl Resolver<'_> {
     fn child(&mut self, child: &dyn SpawnValue) -> Result<Arc<Prepared>> {
         let mut value = Prepared::default();
         if let Some(spec) = child.prefab() {
-            value = self.resolve(spec.declaration.key)?.as_ref().clone();
+            value = self.resolve(spec.declaration.key())?.as_ref().clone();
             value.apply(child, spec)?;
             child.children(&mut |child| {
                 value.children.push(PreparedChild {

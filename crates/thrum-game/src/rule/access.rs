@@ -112,7 +112,7 @@ impl Column {
                 let mut next = world
                     .with(bindings.read::<T>(), handle, |stored| stored.0.clone())
                     .map_err(|error| Error::invalid(type_name::<T>(), error.to_string()))?;
-                next.dev_edit(field, value)?;
+                next.dev_edit(field, value, &content.prefabs)?;
                 crate::runtime::check_value(&next)?;
                 content.check_value(&next, || type_name::<T>().to_owned())?;
                 Ok(std::sync::Arc::new(crate::runtime::SetComponent(next)))

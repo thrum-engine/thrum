@@ -69,12 +69,15 @@ impl<T: Copy + Default + PartialEq + Send + Sync + 'static> Data for Aside<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
-        crate::dev::FieldValue::Null
+    fn dev_read(&self) -> crate::ids::FieldValue {
+        crate::ids::FieldValue::Null
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(_: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        _: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         Ok(Self::default())
     }
 }

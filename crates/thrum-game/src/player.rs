@@ -838,7 +838,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         let mut fields: serde_json::Map<_, _> = self
             .iter()
             .map(|(player, value)| (player.seat().to_string(), player_value(player, value)))
@@ -856,7 +856,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
         let Some((seat, rest)) = field.split_first() else {
             return Ok(self.dev_read());
         };
@@ -890,18 +890,23 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         if let [seat, name, path @ ..] = field
             && name == "value"
             && let Some(player) = self.dev_player(seat)
         {
-            return self[player].dev_edit(path, value);
+            return self[player].dev_edit(path, value, content);
         }
         Err(crate::dev::field_missing(field))
     }
 
     #[cfg(feature = "dev")]
-    fn dev_shape() -> crate::dev::FieldValue {
+    fn dev_shape() -> crate::ids::FieldValue {
         let row = || crate::dev::fields_value([("value", T::dev_shape())]);
         crate::dev::fields_value([("<seat>", row()), ("departed", serde_json::json!([row()]))])
     }
@@ -929,7 +934,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
 }
 
 #[cfg(feature = "dev")]
-fn player_value<T: Data>(player: Player, value: &T) -> crate::dev::FieldValue {
+fn player_value<T: Data>(player: Player, value: &T) -> crate::ids::FieldValue {
     crate::dev::fields_value([("player", player.dev_read()), ("value", value.dev_read())])
 }
 

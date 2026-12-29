@@ -58,7 +58,7 @@ impl Data for Rot3 {
 
     /// The turn, tip and lean in degrees, as a person or an agent reads an orientation.
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         let at = |point: Vec3| glam::Vec3::from_array(self.rotate(point).f32());
         let axes = glam::Mat3::from_cols(at(vec3(1, 0, 0)), at(vec3(0, 1, 0)), at(vec3(0, 0, 1)));
         let (turn, tip, lean) = axes.to_euler(glam::EulerRot::YXZ);
@@ -69,7 +69,10 @@ impl Data for Rot3 {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         let refused =
             || crate::Error::invalid("Rot3", "expected `turn`, `tip` and `lean` in degrees");
         let fields = value.as_object().ok_or_else(refused)?;
@@ -422,10 +425,24 @@ mod tests {
         let read = quarter.dev_read();
         assert_eq!(read["turn"], 90.0);
         assert_eq!(read["tip"].as_f64().map(f64::abs), Some(0.0));
-        assert_eq!(Rot3::dev_decode(&read).unwrap(), quarter);
+        assert_eq!(
+            Rot3::dev_decode(&read, &crate::ids::prefab::PrefabNames::default()).unwrap(),
+            quarter
+        );
         let tipped = serde_json::json!({"turn": 30.0, "tip": -20.0, "lean": 10.0});
-        assert_eq!(Rot3::dev_decode(&tipped).unwrap().dev_read(), tipped);
-        assert!(Rot3::dev_decode(&serde_json::json!({"spin": 1.0})).is_err());
+        assert_eq!(
+            Rot3::dev_decode(&tipped, &crate::ids::prefab::PrefabNames::default())
+                .unwrap()
+                .dev_read(),
+            tipped
+        );
+        assert!(
+            Rot3::dev_decode(
+                &serde_json::json!({"spin": 1.0}),
+                &crate::ids::prefab::PrefabNames::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]

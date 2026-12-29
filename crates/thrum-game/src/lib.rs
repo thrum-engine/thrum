@@ -502,6 +502,7 @@ pub mod __derive {
     pub use crate::game::{
         FirstScene, GamePart, Measured, Steering, link_cloths, link_figures, link_models,
     };
+    pub use crate::ids::prefab::{Declaration, PrefabNames};
     #[cfg(not(thrum_flat))]
     pub use crate::ids::scenery::ScenerySource;
     pub use crate::input::aim::AimLimits;
@@ -512,7 +513,7 @@ pub mod __derive {
         command::CommandRead,
         offer::{Deal, Deals, OfferScratch},
     };
-    pub use crate::prefab::{Declaration, MultipleInputs, SpawnInput};
+    pub use crate::prefab::{MultipleInputs, SpawnInput};
     pub use crate::rule::access::Column;
     pub use crate::rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly, StepWork};
     pub use crate::rule::query::Rows;

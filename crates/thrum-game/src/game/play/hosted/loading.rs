@@ -404,25 +404,24 @@ mod tests {
 
     /// A yard with a cart in it, then a wood that names its tree, and a cave last.
     fn game() -> Result<TestGame> {
-        static DECLARED: std::sync::Once = std::sync::Once::new();
-        DECLARED.call_once(|| {
+        crate::__library_load_scope(|| {
             BULLET.__register();
             BOULDER.__register();
-        });
-        let place = Transform3d::at(0, 0, 0);
-        let [bullet, boulder] = [&BULLET, &BOULDER].map(Prefab::<()>::__declared);
-        Game::new("Three places")
-            .prefab(bullet, (Model::new(SHOT), place))
-            .prefab(boulder, (Model::new(TREE), place))
-            .scene(move |scene: &mut Scene<Yard>| {
-                scene.camera(Camera3d::default());
-                scene.on_enter(move |mut entities: Entities<'_>| {
-                    entities.spawn((Model::new(CART), place));
-                });
-            })
-            .scene(|scene: &mut Scene<Wood>| scene.models([TREE]))
-            .scene(|scene: &mut Scene<Cave>| scene.models([BOSS]))
-            .test()
+            let place = Transform3d::at(0, 0, 0);
+            let [bullet, boulder] = [&BULLET, &BOULDER].map(Prefab::<()>::__declared);
+            Game::new("Three places")
+                .prefab(bullet, (Model::new(SHOT), place))
+                .prefab(boulder, (Model::new(TREE), place))
+                .scene(move |scene: &mut Scene<Yard>| {
+                    scene.camera(Camera3d::default());
+                    scene.on_enter(move |mut entities: Entities<'_>| {
+                        entities.spawn((Model::new(CART), place));
+                    });
+                })
+                .scene(|scene: &mut Scene<Wood>| scene.models([TREE]))
+                .scene(|scene: &mut Scene<Cave>| scene.models([BOSS]))
+                .test()
+        })
     }
 
     fn loading(game: &TestGame) -> Loading {

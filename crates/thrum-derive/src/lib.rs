@@ -655,7 +655,7 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
         let values = bindings(fields);
         let pattern = construct(path.clone(), fields, &keys, values.iter().map(|value| quote!(#value)));
         quote!(#pattern => match field.split_first() {
-            #(Some((key, rest)) if key == stringify!(#keys) => ::thrum::Data::dev_edit(#values, rest, value),)*
+            #(Some((key, rest)) if key == stringify!(#keys) => ::thrum::Data::dev_edit(#values, rest, value, content),)*
             _ => Err(::thrum::__derive::field_unknown(field, &[#(stringify!(#keys)),*])),
         })
     });
@@ -670,7 +670,7 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
         let value = construct(path.clone(), fields, &keys, keys.iter().map(|key| quote! {
             ::thrum::Data::dev_decode(fields.get(stringify!(#key)).ok_or_else(||
                 ::thrum::Error::invalid(stringify!(#key), "missing field in dev value")
-            )?)?
+            )?, content)?
         }));
         quote! {
             #variant {
@@ -715,7 +715,7 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
     let replace_variant = has_variants.then(|| {
         quote! {
             if fields.contains_key("$variant") {
-                *self = Self::dev_decode(value)?;
+                *self = Self::dev_decode(value, content)?;
                 return Ok(());
             }
         }
@@ -731,18 +731,18 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
                     match self { #(#pick_fields,)* }
                 }
 
-                fn dev_decode(value: &::thrum::__derive::FieldValue) -> ::thrum::Result<Self> {
+                fn dev_decode(value: &::thrum::__derive::FieldValue, content: &::thrum::__derive::PrefabNames) -> ::thrum::Result<Self> {
                     let fields = value.as_object()
                         .ok_or_else(|| ::thrum::Error::invalid(Self::SCHEMA, "expected an object in dev value"))?;
                     #decoded
                 }
 
-                fn dev_edit(&mut self, field: &[::std::string::String], value: &::thrum::__derive::FieldValue) -> ::thrum::Result {
+                fn dev_edit(&mut self, field: &[::std::string::String], value: &::thrum::__derive::FieldValue, content: &::thrum::__derive::PrefabNames) -> ::thrum::Result {
                     if field.is_empty() {
                         if let Some(fields) = value.as_object() {
                             #replace_variant
                             for (name, value) in fields {
-                                self.dev_edit(::core::slice::from_ref(name), value)?;
+                                self.dev_edit(::core::slice::from_ref(name), value, content)?;
                             }
                             return Ok(());
                         }
@@ -929,7 +929,7 @@ fn expand_data_with(
                 fn dev_read(&self) -> ::thrum::__derive::FieldValue {
                     self.word().into()
                 }
-                fn dev_decode(value: &::thrum::__derive::FieldValue) -> ::thrum::Result<Self> {
+                fn dev_decode(value: &::thrum::__derive::FieldValue, _: &::thrum::__derive::PrefabNames) -> ::thrum::Result<Self> {
                     Self::of_word(value)
                 }
             }

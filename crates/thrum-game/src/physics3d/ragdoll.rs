@@ -768,7 +768,7 @@ impl Data for Ragdoll {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         let phase = match self.phase {
             Phase::Up => "up",
             Phase::Down if self.is_still() => "still",
@@ -794,10 +794,15 @@ impl Data for Ragdoll {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         match field {
             [name] if name == "limp_after" => {
-                self.limp = Num::dev_decode(value)?.max(Num::ZERO);
+                self.limp = Num::dev_decode(value, content)?.max(Num::ZERO);
                 Ok(())
             }
             _ => Err(crate::dev::field_missing(field)),

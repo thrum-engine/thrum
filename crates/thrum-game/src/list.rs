@@ -313,12 +313,12 @@ impl<T: Data, const N: usize> Data for List<T, N> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         serde_json::Value::Array(self.iter().map(Data::dev_read).collect())
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
         let Some((index, rest)) = field.split_first() else {
             return Ok(self.dev_read());
         };
@@ -331,9 +331,14 @@ impl<T: Data, const N: usize> Data for List<T, N> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         let Some((index, rest)) = field.split_first() else {
-            *self = Self::dev_decode(value)?;
+            *self = Self::dev_decode(value, content)?;
             return Ok(());
         };
         index
@@ -342,20 +347,23 @@ impl<T: Data, const N: usize> Data for List<T, N> {
             .and_then(|index| self.items.get_mut(index))
             .and_then(Option::as_mut)
             .ok_or_else(|| crate::dev::field_missing(field))?
-            .dev_edit(rest, value)
+            .dev_edit(rest, value, content)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         let mut list = Self::new();
         for value in crate::dev::array(value, 0..=N)? {
-            list.push(T::dev_decode(value)?);
+            list.push(T::dev_decode(value, content)?);
         }
         Ok(list)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_shape() -> crate::dev::FieldValue {
+    fn dev_shape() -> crate::ids::FieldValue {
         crate::dev::sequence_shape(T::dev_shape(), "most", N)
     }
 

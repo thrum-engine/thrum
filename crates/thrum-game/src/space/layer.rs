@@ -53,7 +53,7 @@ impl Layer {
         format!("unnamed {:08x}", self.0 >> 96)
     }
 
-    pub(super) fn of_word(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    pub(super) fn of_word(value: &crate::ids::FieldValue) -> crate::Result<Self> {
         let name: String = crate::dev::scalar(&[], value)?;
         if name.starts_with("unnamed ") {
             let why = "expected the name of a layer, as `Layer::new` has it";
@@ -76,10 +76,23 @@ mod tests {
         assert_eq!(Layer::FORMER_SCHEMA, "thrum::space::Layer(u128)");
         let walls = Layer::new("the walls of this test");
         assert!(walls.word().starts_with("unnamed "), "{}", walls.word());
-        assert!(Layer::dev_decode(&walls.dev_read()).is_err());
+        assert!(
+            Layer::dev_decode(
+                &walls.dev_read(),
+                &crate::ids::prefab::PrefabNames::default()
+            )
+            .is_err()
+        );
         name_layers(&["the walls of this test"]);
         assert_eq!(walls.dev_read(), "the walls of this test");
-        assert_eq!(Layer::dev_decode(&walls.dev_read()).unwrap(), walls);
+        assert_eq!(
+            Layer::dev_decode(
+                &walls.dev_read(),
+                &crate::ids::prefab::PrefabNames::default()
+            )
+            .unwrap(),
+            walls
+        );
         assert_eq!(Layer::new("default").word(), "default");
     }
 }

@@ -130,8 +130,11 @@ impl<T: ContentType> Data for Id<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> Result<Self> {
-        let key = u128::dev_decode(value)?;
+    fn dev_decode(
+        value: &crate::dev::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> Result<Self> {
+        let key = u128::dev_decode(value, content)?;
         Ok(Self {
             key,
             hint: [0; 16],

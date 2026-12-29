@@ -1717,7 +1717,7 @@ impl TestGame {
             ));
         }
         let mut next = current.copy_box();
-        next.edit_field(field, value)?;
+        next.edit_field(field, value, &self.definition.program.content.prefabs)?;
         crate::runtime::check_value(next.as_ref())?;
         self.definition
             .program
@@ -2108,6 +2108,63 @@ mod paused_edit_tests {
     }
     #[derive(Scene)]
     struct Evening;
+
+    #[test]
+    fn a_live_prefab_edit_uses_the_compiled_catalog_after_loading() -> Result {
+        use crate::{__derive::Declaration, Prefab};
+        static COIN: Declaration = Declaration::new(
+            "blue_coin",
+            module_path!(),
+            "COIN",
+            Prefab::<()>::__requirement(),
+        );
+        static FOREIGN: Declaration = Declaration::new(
+            "other_coin",
+            module_path!(),
+            "FOREIGN",
+            Prefab::<()>::__requirement(),
+        );
+        #[derive(Resource)]
+        struct Reward {
+            item: Prefab,
+            pending: Option<[Prefab; 1]>,
+        }
+        let game = crate::__library_load_scope(|| {
+            COIN.__register();
+            let coin = Prefab::<()>::__declared(&COIN);
+            let game = Game::new("A reward")
+                .prefab(coin, ())
+                .resource(Reward {
+                    item: coin,
+                    pending: None,
+                })
+                .scene(|_: &mut Scene| {})
+                .test()?;
+            game.dev_resource_edit("Reward", &["item".into()], &serde_json::json!("blue_coin"))?;
+            Ok::<_, crate::Error>(game)
+        })?;
+        let edit =
+            || game.dev_resource_edit("Reward", &["item".into()], &serde_json::json!("blue_coin"));
+        edit()?;
+        crate::__library_load_scope(|| {
+            FOREIGN.__register();
+            edit()?;
+            game.dev_resource_edit(
+                "Reward",
+                &["pending".into()],
+                &serde_json::json!(["blue_coin"]),
+            )?;
+            assert!(
+                game.dev_resource_edit(
+                    "Reward",
+                    &["item".into()],
+                    &serde_json::json!("other_coin")
+                )
+                .is_err()
+            );
+            Ok(())
+        })
+    }
 
     #[test]
     fn manual_and_scene_edits_replace_the_held_page() -> Result {

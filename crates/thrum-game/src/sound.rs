@@ -154,12 +154,15 @@ impl Data for MusicAsset {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         format!("0x{:032x}", self.id).into()
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         let name = value
             .as_str()
             .ok_or_else(|| crate::Error::invalid(Self::SCHEMA, "expected a track name"))?;

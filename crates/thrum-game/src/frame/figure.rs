@@ -151,30 +151,38 @@ impl Data for Figure {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         Fields::from(*self).dev_read()
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::dev::FieldValue> {
+    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
         Fields::from(*self).dev_field(field)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_edit(&mut self, field: &[String], value: &crate::dev::FieldValue) -> crate::Result {
+    fn dev_edit(
+        &mut self,
+        field: &[String],
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result {
         let mut fields = Fields::from(*self);
-        fields.dev_edit(field, value)?;
+        fields.dev_edit(field, value, content)?;
         *self = fields.into();
         Ok(())
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
-        Fields::dev_decode(value).map(Self::from)
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
+        Fields::dev_decode(value, content).map(Self::from)
     }
 
     #[cfg(feature = "dev")]
-    fn dev_shape() -> crate::dev::FieldValue {
+    fn dev_shape() -> crate::ids::FieldValue {
         Fields::dev_shape()
     }
 }

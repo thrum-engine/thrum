@@ -455,12 +455,15 @@ impl Data for Num {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         serde_json::Value::from(self.float())
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        _: &crate::ids::prefab::PrefabNames,
+    ) -> crate::Result<Self> {
         let number = crate::dev::scalar::<f32>(&[], value)?;
         if !number.is_finite() {
             return Err(crate::Error::invalid("Num", "expected a finite number"));
