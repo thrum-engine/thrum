@@ -142,6 +142,10 @@ pub(crate) struct AtmospherePrepared {
 }
 
 impl AtmospherePrepared {
+    pub(crate) fn camera_frame(&self) -> AtmosphereFrame {
+        self.frame
+    }
+
     /// Count the sky's charts, the air in front of the camera and the sky's reflection.
     pub(crate) fn tally(&self, tally: &mut crate::memory::MemoryTally) {
         for texture in self.textures.iter().chain(&self.aerial_textures) {

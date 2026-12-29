@@ -41,6 +41,44 @@ impl TransformHistory {
         instance_layout: &wgpu::BindGroupLayout,
         count: u32,
     ) -> Self {
+        Self::with_serials(
+            device,
+            queue,
+            instances,
+            mesh_vertices,
+            instance_layout,
+            count,
+            None,
+        )
+    }
+
+    pub(super) fn for_camera(&self, prepared: &super::PreparedSynthetic) -> Self {
+        Self::with_serials(
+            prepared.capabilities.device(),
+            &prepared.queue,
+            prepared.instance_upload.buffer(),
+            &prepared
+                .mesh_arena
+                .buffers()
+                .expect("prepared mesh table")
+                .vertices,
+            &self.read_layout,
+            prepared.instance_count,
+            Some(self.serial_buffer.clone()),
+        )
+    }
+
+    // One submission consumes the scene's serial uniform before the next
+    // eye may write it. The two retained buffers themselves are per camera.
+    fn with_serials(
+        device: &crate::runtime::PipelineDevice,
+        queue: &wgpu::Queue,
+        instances: &wgpu::Buffer,
+        mesh_vertices: &wgpu::Buffer,
+        instance_layout: &wgpu::BindGroupLayout,
+        count: u32,
+        shared: Option<wgpu::Buffer>,
+    ) -> Self {
         let bytes = u64::from(count) * ENTRY_BYTES;
         let buffers = std::array::from_fn::<_, 2, _>(|_| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -50,11 +88,14 @@ impl TransformHistory {
                 mapped_at_creation: false,
             })
         });
-        let serial_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("synthetic submitted history serials"),
-            size: SERIAL_BYTES,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let first = shared.is_none();
+        let serial_buffer = shared.unwrap_or_else(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("synthetic submitted history serials"),
+                size: SERIAL_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         });
         let writer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("synthetic history publisher layout"),
@@ -129,7 +170,9 @@ impl TransformHistory {
             key: None,
             pending_key: None,
         };
-        history.write_serials(queue, false);
+        if first {
+            history.write_serials(queue, false);
+        }
         history
     }
 

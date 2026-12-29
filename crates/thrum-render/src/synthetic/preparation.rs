@@ -26,6 +26,65 @@ use crate::pass_key::PipelineRole;
 use crate::records::{CloudField, ClusterHead, LocalSource};
 use std::sync::Arc;
 
+/// Each eye has its own view-dependent atmosphere charts and sky bindings.
+/// The lighting buffer, cloud field and the pipelines belong to the scene.
+pub(super) fn camera_atmosphere(
+    capabilities: &DeviceContext,
+    queue: &wgpu::Queue,
+    scene: &SyntheticScene,
+    lighting: FrameLighting,
+    environment_light: &wgpu::Buffer,
+    directional: &wgpu::Buffer,
+    exposure_samples: &[wgpu::Buffer; 2],
+    cloud: Option<&CloudPrepared>,
+) -> Result<Option<AtmospherePrepared>, RenderError> {
+    let device = capabilities.device();
+    let generation = capabilities.generation();
+    let shadow_enabled = scene.sun_shadows;
+    let prepared_draws = crate::command_recording::prepares_draws(
+        capabilities.recipe().map_err(RenderError::Recipe)?,
+    );
+    let mut atmosphere = match lighting {
+        FrameLighting::Atmosphere(frame) if scene.sky_overlay => Some(AtmospherePrepared::prepare(
+            device,
+            queue,
+            generation,
+            frame,
+            &scene.view,
+            environment_light,
+            exposure_samples,
+            scene.sky_overlay.then_some((directional, cloud)),
+        )),
+        FrameLighting::Atmosphere(frame) => Some(AtmospherePrepared::new(
+            device,
+            queue,
+            generation,
+            frame,
+            &scene.view,
+            environment_light,
+            exposure_samples,
+        )),
+        _ => None,
+    };
+    if scene.sky_overlay && atmosphere.is_none() {
+        return Err(RenderError::GraphPassMismatch);
+    }
+    if let Some(air) = &mut atmosphere {
+        air.prepare_view_volume(
+            device,
+            queue,
+            &scene.view,
+            shadow_enabled,
+            scene.sun_optical_depth.as_ref().zip(cloud),
+            environment_light,
+        );
+        if prepared_draws {
+            air.prepare_draws(device);
+        }
+    }
+    Ok(atmosphere)
+}
+
 impl PreparedSynthetic {
     pub(super) async fn prepare_with_meshes(
         capabilities: &DeviceContext,
@@ -483,46 +542,16 @@ impl PreparedSynthetic {
             mapped_at_creation: false,
         });
         let exposure_samples = ExposureResolve::allocate_samples(device);
-        let mut atmosphere = match lighting {
-            FrameLighting::Atmosphere(frame) if scene.sky_overlay => {
-                Some(AtmospherePrepared::prepare(
-                    device,
-                    queue,
-                    generation,
-                    frame,
-                    &scene.view,
-                    &environment_light,
-                    &exposure_samples,
-                    scene.sky_overlay.then_some((&directional, cloud.as_ref())),
-                ))
-            }
-            FrameLighting::Atmosphere(frame) => Some(AtmospherePrepared::new(
-                device,
-                queue,
-                generation,
-                frame,
-                &scene.view,
-                &environment_light,
-                &exposure_samples,
-            )),
-            _ => None,
-        };
-        if scene.sky_overlay && atmosphere.is_none() {
-            return Err(RenderError::GraphPassMismatch);
-        }
-        if let Some(air) = &mut atmosphere {
-            air.prepare_view_volume(
-                device,
-                queue,
-                &scene.view,
-                shadow_enabled,
-                scene.sun_optical_depth.as_ref().zip(cloud.as_ref()),
-                &environment_light,
-            );
-            if prepared_draws {
-                air.prepare_draws(device);
-            }
-        }
+        let atmosphere = camera_atmosphere(
+            capabilities,
+            queue,
+            scene,
+            lighting,
+            &environment_light,
+            &directional,
+            &exposure_samples,
+            cloud.as_ref(),
+        )?;
         let local_lights = storage_buffer(
             device,
             queue,
@@ -1228,6 +1257,7 @@ impl PreparedSynthetic {
             capabilities: capabilities.clone(),
             culling_selection,
             classes,
+            world_owner: Arc::new(()),
             owner: Arc::new(()),
             view_id: crate::history::RenderViewId::PRIMARY,
             key: PipelineRole::Opaque.pipeline_key(generation, SYNTHETIC_REVISION),

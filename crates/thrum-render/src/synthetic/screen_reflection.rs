@@ -515,6 +515,15 @@ pub(super) struct ScreenReflection {
 }
 
 impl ScreenReflection {
+    pub(in crate::synthetic) fn for_camera(&self) -> Self {
+        Self {
+            pipelines: self.pipelines.clone(),
+            settings: self.settings.clone(),
+            submitted: None,
+            pending: None,
+        }
+    }
+
     pub(super) fn new(pipelines: Pipelines) -> Self {
         let settings = QualitySettings::new(vec![QualityKnob {
             name: "reflection loads".into(),

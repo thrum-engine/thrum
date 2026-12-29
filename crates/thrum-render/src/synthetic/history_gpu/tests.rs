@@ -347,3 +347,77 @@ fn two_dressed_partitions_keep_casters_picks_and_motion_separate() {
         }
     });
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn player_cameras_share_scene_buffers_and_retain_separate_samples() {
+    pollster::block_on(async {
+        let Some(crate::test_device::Opened { device, queue, .. }) = crate::test_device::open(
+            "player_cameras_share_scene_buffers_and_retain_separate_samples",
+            None,
+            crate::capabilities::DeviceProfile::Portable,
+            &tests::support::NO_FEATURES,
+        ) else {
+            return;
+        };
+        let mut scene = SyntheticScene::grid(1).expect("one shared mesh");
+        let mut prepared = PreparedSynthetic::prepare(&device, &queue, 41, &scene)
+            .await
+            .unwrap();
+        let mesh = prepared.instance_upload.buffer().clone();
+        let mut first = OffscreenTarget::new(&device, &prepared, 64, 64).unwrap();
+        let second_id = crate::history::RenderViewId::player(1).unwrap();
+        let mut other = prepared.prepare_view(second_id, &scene).unwrap();
+        let eye = prepared.exposure.eye.clone();
+        let samples = prepared.exposure.samples.clone();
+        let moved = submitted_motion_x(&device, &queue, &mut prepared, &mut first, &scene, &[], 32);
+        assert!(moved > 65000.0);
+        let primary_key = prepared.history.key().unwrap();
+        prepared.exchange_view(&mut other).unwrap();
+        assert_eq!(other.id(), crate::history::RenderViewId::PRIMARY);
+        assert_eq!(&mesh, prepared.instance_upload.buffer());
+        assert_ne!(eye, prepared.exposure.eye);
+        assert_ne!(samples, prepared.exposure.samples);
+        assert!(matches!(
+            prepared.check_owner(&first),
+            Err(RenderError::StaleTarget)
+        ));
+        let mut second = OffscreenTarget::new(&device, &prepared, 64, 64).unwrap();
+        scene.view = SyntheticView::default().with_exposure(0.25).unwrap();
+        scene.instances[0].current[3][0] = 0.1;
+        let moved = submitted_motion_x(
+            &device,
+            &queue,
+            &mut prepared,
+            &mut second,
+            &scene,
+            &[0],
+            35,
+        );
+        assert!(moved > 65000.0);
+        assert_ne!(prepared.history.key().unwrap().view, primary_key.view);
+        prepared.exchange_view(&mut other).unwrap();
+        assert_eq!(other.id(), second_id);
+        assert_eq!(prepared.exposure.eye, eye);
+        assert_eq!(prepared.exposure.samples, samples);
+        scene.view = SyntheticView::default();
+        scene.instances[0].current[3][0] = 0.2;
+        let moved =
+            submitted_motion_x(&device, &queue, &mut prepared, &mut first, &scene, &[0], 38);
+        assert!(
+            (moved + 6.4).abs() < 0.5,
+            "first eye uses its own transform: {moved}"
+        );
+        prepared.exchange_view(&mut other).unwrap();
+        let moved =
+            submitted_motion_x(&device, &queue, &mut prepared, &mut second, &scene, &[], 38);
+        assert!(
+            (moved + 3.2).abs() < 0.5,
+            "second eye uses its own transform: {moved}"
+        );
+        let mut stranger = PreparedSynthetic::prepare(&device, &queue, 41, &scene)
+            .await
+            .unwrap();
+        assert!(stranger.exchange_view(&mut other).is_err());
+    });
+}

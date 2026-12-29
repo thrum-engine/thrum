@@ -175,6 +175,16 @@ impl Pipelines {
 }
 
 impl ScreenOcclusion {
+    pub(in crate::synthetic) fn for_camera(&self) -> Self {
+        Self {
+            pipelines: self.pipelines.clone(),
+            settings: self.settings.clone(),
+            submitted: None,
+            pending: None,
+            radius: self.radius,
+        }
+    }
+
     pub(super) fn new(device: &PipelineDevice, radius: f32, outputs: Outputs) -> Self {
         let uniform = binding::uniform(0, COMPUTE, FRAME_BYTES);
         let mut entries = [

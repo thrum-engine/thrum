@@ -334,6 +334,17 @@ pub(crate) fn shader_source() -> String {
 }
 
 impl SoftSun {
+    pub(in crate::synthetic) fn for_camera(&self) -> Self {
+        Self {
+            pipelines: self.pipelines.clone(),
+            settings: self.settings.clone(),
+            submitted: None,
+            pending: None,
+            phase: 0,
+            directions: VecDeque::new(),
+        }
+    }
+
     const MAX_SETTLE: u32 = 31;
     pub(in crate::synthetic) const PENUMBRA: &str = "Sun penumbra";
     const SETTLE: &str = "Sun penumbra settle length";

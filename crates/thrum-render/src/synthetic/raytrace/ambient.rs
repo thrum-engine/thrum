@@ -255,6 +255,17 @@ impl Pipelines {
 }
 
 impl Ambient {
+    pub(in crate::synthetic) fn for_camera(&self) -> Self {
+        Self {
+            pipelines: self.pipelines.clone(),
+            settings: self.settings.clone(),
+            submitted: None,
+            pending: None,
+            radius: self.radius,
+            phase: 0,
+        }
+    }
+
     const EXTENT: &str = "Ambient occlusion extent";
     const SETTLE: &str = "Ambient occlusion settle length";
 

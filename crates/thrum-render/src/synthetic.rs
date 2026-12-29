@@ -125,6 +125,7 @@ mod temporal;
 pub mod translucent;
 mod upload;
 mod view;
+pub mod view_storage;
 pub(crate) use crate::apple_tile::NativeFrame;
 pub use crate::apple_tile::metalfx::MetalFxProbe;
 use crate::apple_tile::{NativeBinding, NativeGraph, NativeProvider};
@@ -576,6 +577,7 @@ pub struct InstanceUploadReport {
 /// Fully prepared opaque/static forward and SDR display roles. Both pipelines
 /// finish creation before this object is returned; encode never builds them.
 pub struct PreparedSynthetic {
+    world_owner: Arc<()>,
     view_id: crate::history::RenderViewId,
     pub(crate) native: Option<Arc<dyn NativeProvider>>,
     culling_selection: CullingSelection,
@@ -1519,7 +1521,7 @@ impl PreparedSynthetic {
             )?;
         }
         self.history.synchronize_key(crate::history::HistoryKey {
-            view: 1,
+            view: self.view_id.history_key(),
             provider: 0,
             extent: view.output_extent(target.extent()),
             device_generation: self.key.device_generation,

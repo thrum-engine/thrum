@@ -196,6 +196,33 @@ pub(crate) struct OcclusionTarget {
 }
 
 impl VisibilityPrepared {
+    fn view_buffers(device: &wgpu::Device, capacity: u32) -> (wgpu::Buffer, [wgpu::Buffer; 2]) {
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("visibility parameters"),
+            size: u64::from(PARAMS_STRIDE * PHASES),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let history = std::array::from_fn(|_| {
+            storage(
+                device,
+                "visibility last-visible history",
+                bits_bytes(capacity),
+            )
+        });
+        (params, history)
+    }
+
+    /// Keep the mesh table and pipelines. A camera never inherits visibility.
+    pub(crate) fn for_camera(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let (params, history) = Self::view_buffers(device, self.capacity);
+        let mut next = self.clone();
+        next.params = params;
+        next.history = history;
+        next.write_params(queue);
+        next
+    }
+
     pub(crate) fn update_meshes(&self, queue: &wgpu::Queue, meshes: &[MeshRecord]) {
         let bytes: Vec<u8> = meshes.iter().flat_map(|mesh| mesh.pack()).collect();
         queue.write_buffer(&self.meshes, 0, &bytes);
@@ -310,19 +337,7 @@ impl VisibilityPrepared {
         let mesh_bytes: Vec<u8> = meshes.iter().flat_map(|mesh| mesh.pack()).collect();
         let meshes = storage(device, "visibility mesh table", mesh_bytes.len() as u64);
         queue.write_buffer(&meshes, 0, &mesh_bytes);
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("visibility parameters"),
-            size: u64::from(PARAMS_STRIDE * PHASES),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let history = std::array::from_fn(|_| {
-            storage(
-                device,
-                "visibility last-visible history",
-                bits_bytes(capacity),
-            )
-        });
+        let (params, history) = Self::view_buffers(device, capacity);
         let idle_pyramid = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("visibility idle pyramid"),

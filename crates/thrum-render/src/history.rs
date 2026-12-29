@@ -28,6 +28,11 @@ impl RenderViewId {
         Self(4 + (self.0 & 7) * (1_u64 << 32) + u64::from(slot))
     }
 
+    /// The primary camera historically occupies key one.
+    pub(crate) const fn history_key(self) -> u64 {
+        self.0.wrapping_add(1)
+    }
+
     /// One low bit per player. World cameras and inspectors see canonical appearances.
     #[must_use]
     pub const fn audience(self) -> u8 {
