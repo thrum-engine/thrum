@@ -1294,6 +1294,17 @@ impl<G: TickGame> GameRuntime<G> {
         })
     }
 
+    /// Resolve declared column access without lending the game to an installer.
+    #[must_use]
+    pub fn permits(&self, system: SystemId) -> SystemPermits<'_> {
+        SystemPermits {
+            system,
+            schedule: &self.schedule,
+            world: &self.world,
+            nonce: self.nonce,
+        }
+    }
+
     /// Grant a typed sparse read only when declared in the compiled schedule.
     ///
     /// # Errors
@@ -1303,22 +1314,7 @@ impl<G: TickGame> GameRuntime<G> {
         &self,
         system: SystemId,
     ) -> Result<ReadPermit<T>, RuntimeError> {
-        if !self
-            .schedule
-            .permits(system, ComponentKey::of::<T>(), AccessMode::Read)
-        {
-            return Err(RuntimeError::UndeclaredAccess);
-        }
-        let component = self
-            .world
-            .component_index(ComponentKey::of::<T>())
-            .ok_or(RuntimeError::UndeclaredAccess)?;
-        Ok(ReadPermit {
-            marker: PhantomData,
-            nonce: self.nonce,
-            system,
-            component,
-        })
+        self.permits(system).read_permit()
     }
 
     /// Grant a typed sparse edit only when it appears in the compiled schedule.
@@ -1330,22 +1326,7 @@ impl<G: TickGame> GameRuntime<G> {
         &self,
         system: SystemId,
     ) -> Result<WritePermit<T>, RuntimeError> {
-        if !self
-            .schedule
-            .permits(system, ComponentKey::of::<T>(), AccessMode::Write)
-        {
-            return Err(RuntimeError::UndeclaredAccess);
-        }
-        let component = self
-            .world
-            .component_index(ComponentKey::of::<T>())
-            .ok_or(RuntimeError::UndeclaredAccess)?;
-        Ok(WritePermit {
-            marker: PhantomData,
-            nonce: self.nonce,
-            system,
-            component,
-        })
+        self.permits(system).write_permit()
     }
 
     /// Grant structural edits only to a system with an explicit external write.
@@ -2436,6 +2417,56 @@ impl WorldRead<'_> {
     ) -> Result<R, RegisteredWorldError> {
         self.check(permit)?;
         self.world.with_index(permit.component, handle, read)
+    }
+}
+
+/// Checked access for one system. Installers of typed component columns need
+/// the schedule and column keys, without access to the game's tick authority.
+#[derive(Clone, Copy)]
+pub struct SystemPermits<'a> {
+    system: SystemId,
+    schedule: &'a Schedule,
+    world: &'a ColumnWorld,
+    nonce: u64,
+}
+
+impl SystemPermits<'_> {
+    fn index<T: Send + Sync + 'static>(&self, mode: AccessMode) -> Result<usize, RuntimeError> {
+        let key = ComponentKey::of::<T>();
+        if !self.schedule.permits(self.system, key, mode) {
+            return Err(RuntimeError::UndeclaredAccess);
+        }
+        self.world
+            .component_index(key)
+            .ok_or(RuntimeError::UndeclaredAccess)
+    }
+
+    /// Grant a typed sparse read only when declared in the compiled schedule.
+    ///
+    /// # Errors
+    ///
+    /// The system did not declare access to this registered component.
+    pub fn read_permit<T: Send + Sync + 'static>(&self) -> Result<ReadPermit<T>, RuntimeError> {
+        Ok(ReadPermit {
+            marker: PhantomData,
+            nonce: self.nonce,
+            system: self.system,
+            component: self.index::<T>(AccessMode::Read)?,
+        })
+    }
+
+    /// Grant a typed sparse edit only when it appears in the compiled schedule.
+    ///
+    /// # Errors
+    ///
+    /// The system did not declare a write to this registered component.
+    pub fn write_permit<T: Send + Sync + 'static>(&self) -> Result<WritePermit<T>, RuntimeError> {
+        Ok(WritePermit {
+            marker: PhantomData,
+            nonce: self.nonce,
+            system: self.system,
+            component: self.index::<T>(AccessMode::Write)?,
+        })
     }
 }
 

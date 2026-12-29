@@ -54,18 +54,80 @@ impl<'a, C> EditWriter<'a, C> {
     }
 }
 
+/// A typed column write with no borrow of the world or of a game's
+/// candidate storage. Only the system with the write permit can prepare it.
+#[must_use]
+pub struct ComponentWrite {
+    handle: Handle,
+    component: usize,
+    nonce: u64,
+    system: SystemId,
+    kind: ComponentEditKind,
+    apply: ApplyValue,
+    present: Presence,
+    valid_value: fn(&dyn Any) -> bool,
+}
+
+impl ComponentWrite {
+    fn new<T: Send + Sync + 'static>(
+        permit: &WritePermit<T>,
+        handle: Handle,
+        kind: ComponentEditKind,
+        apply: ApplyValue,
+    ) -> Self {
+        Self {
+            handle,
+            component: permit.component,
+            nonce: permit.nonce,
+            system: permit.system,
+            kind,
+            apply,
+            present: present::<T>,
+            valid_value: is_type::<T>,
+        }
+    }
+
+    /// Require the component to exist at preflight.
+    pub fn replace<T: Clone + Send + Sync + 'static>(
+        permit: &WritePermit<T>,
+        handle: Handle,
+    ) -> Self {
+        Self::new(permit, handle, ComponentEditKind::Replace, replace::<T>)
+    }
+
+    /// Require the component to be absent at preflight.
+    pub fn insert<T: Clone + Send + Sync + 'static>(
+        permit: &WritePermit<T>,
+        handle: Handle,
+    ) -> Self {
+        Self::new(permit, handle, ComponentEditKind::Insert, insert::<T>)
+    }
+
+    /// Remove an existing component. This operation never reads a value.
+    pub fn remove<T: Send + Sync + 'static>(permit: &WritePermit<T>, handle: Handle) -> Self {
+        Self::new(permit, handle, ComponentEditKind::Remove, remove::<T>)
+    }
+
+    /// Supply the location in the caller's candidate store. The runtime
+    /// validates the permit, handle, presence and payload before applying it.
+    #[must_use]
+    pub fn stage<C>(self, index: usize, value: ValueAt<C>) -> Edit<C> {
+        let value = (self.kind != ComponentEditKind::Remove).then_some(value);
+        Edit {
+            inner: EditKind::Component {
+                write: self,
+                index,
+                value,
+            },
+        }
+    }
+}
+
 enum EditKind<C> {
     Component {
-        handle: Handle,
-        component: usize,
-        nonce: u64,
-        system: SystemId,
-        kind: ComponentEditKind,
+        write: ComponentWrite,
         index: usize,
         value: Option<ValueAt<C>>,
-        apply: ApplyValue,
-        present: Presence,
-        valid_value: fn(&dyn Any) -> bool,
     },
     BatchReplace {
         component: usize,
@@ -275,7 +337,10 @@ fn batch_count<T: 'static>(values: &dyn Any) -> usize {
 impl<C> Edit<C> {
     pub(super) fn system(&self) -> SystemId {
         match self.inner {
-            EditKind::Component { system, .. }
+            EditKind::Component {
+                write: ComponentWrite { system, .. },
+                ..
+            }
             | EditKind::BatchReplace { system, .. }
             | EditKind::Despawn { system, .. }
             | EditKind::Spawn { system, .. } => system,
@@ -288,20 +353,7 @@ impl<C> Edit<C> {
         index: usize,
         value: ValueAt<C>,
     ) -> Self {
-        Self {
-            inner: EditKind::Component {
-                handle,
-                component: permit.component,
-                nonce: permit.nonce,
-                system: permit.system,
-                kind: ComponentEditKind::Replace,
-                index,
-                value: Some(value),
-                apply: replace::<T>,
-                present: present::<T>,
-                valid_value: is_type::<T>,
-            },
-        }
+        ComponentWrite::replace(permit, handle).stage(index, value)
     }
 
     /// Stage a homogeneous replacement batch in caller-owned reusable storage.
@@ -330,36 +382,16 @@ impl<C> Edit<C> {
         index: usize,
         value: ValueAt<C>,
     ) -> Self {
-        Self {
-            inner: EditKind::Component {
-                handle,
-                component: permit.component,
-                nonce: permit.nonce,
-                system: permit.system,
-                kind: ComponentEditKind::Insert,
-                index,
-                value: Some(value),
-                apply: insert::<T>,
-                present: present::<T>,
-                valid_value: is_type::<T>,
-            },
-        }
+        ComponentWrite::insert(permit, handle).stage(index, value)
     }
 
     /// Stage removal of one present registered component.
     pub fn remove<T: Send + Sync + 'static>(permit: &WritePermit<T>, handle: Handle) -> Self {
         Self {
             inner: EditKind::Component {
-                handle,
-                component: permit.component,
-                nonce: permit.nonce,
-                system: permit.system,
-                kind: ComponentEditKind::Remove,
+                write: ComponentWrite::remove(permit, handle),
                 index: 0,
                 value: None,
-                apply: remove::<T>,
-                present: present::<T>,
-                valid_value: is_type::<T>,
             },
         }
     }
@@ -486,16 +518,19 @@ impl EditScratch {
         for edit in edits {
             match &edit.inner {
                 EditKind::Component {
-                    handle,
-                    component,
-                    nonce: token,
-                    kind,
+                    write,
                     index,
                     value,
-                    present,
-                    valid_value,
-                    ..
                 } => {
+                    let ComponentWrite {
+                        handle,
+                        component,
+                        nonce: token,
+                        kind,
+                        present,
+                        valid_value,
+                        ..
+                    } = write;
                     if *token != nonce {
                         return Err(EditError::WrongRuntime);
                     }
@@ -633,7 +668,10 @@ impl EditScratch {
             let mut despawns = 0;
             for edit in edits {
                 match &edit.inner {
-                    EditKind::Component { component, .. } => self.undo_counts[*component] += 1,
+                    EditKind::Component {
+                        write: ComponentWrite { component, .. },
+                        ..
+                    } => self.undo_counts[*component] += 1,
                     EditKind::BatchReplace {
                         component,
                         values,
@@ -667,13 +705,16 @@ impl EditScratch {
         for edit in edits {
             match &edit.inner {
                 EditKind::Component {
-                    handle,
+                    write,
                     index,
                     value,
-                    apply,
-                    component,
-                    ..
                 } => {
+                    let ComponentWrite {
+                        handle,
+                        apply,
+                        component,
+                        ..
+                    } = write;
                     let empty: &dyn Any = &();
                     let value = value.map_or(empty, |get| get(candidate, *index));
                     apply(world, *component, *handle, value, undo.as_deref_mut());

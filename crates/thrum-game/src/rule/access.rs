@@ -4,8 +4,8 @@ use std::{
 };
 
 use thrum_core::sim::{
-    Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId, GameRuntime,
-    ReadPermit, RuleColumn, RuleRows, RuleStorage, SystemId, TickGame, WorldTxn, WritePermit,
+    Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId, ReadPermit,
+    RuleColumn, RuleRows, RuleStorage, SystemPermits, WorldTxn, WritePermit,
 };
 
 use crate::{
@@ -63,7 +63,7 @@ pub struct Column {
     pub(crate) edit: PrepareComponentEdit,
     register: fn(&mut ComponentRegistry, ComponentSchemaId) -> Result,
     pub(crate) publish: fn(&mut ComponentRegistry, bool) -> Result,
-    bind: fn(&GameRuntime<crate::runtime::Authority>, SystemId, AccessMode) -> Binding,
+    bind: fn(SystemPermits<'_>, AccessMode) -> Binding,
 }
 
 impl Column {
@@ -153,7 +153,7 @@ impl Column {
                     .select_publication::<Stored<T>>(temporal)
                     .map_err(|error| Error::invalid(type_name::<T>(), error.to_string()))
             },
-            bind: bind::<T, crate::runtime::Authority>,
+            bind: bind::<T>,
         }
     }
 
@@ -180,7 +180,7 @@ pub(crate) struct Binding {
     loan: fn(&mut WorldTxn<'_>, &ErasedPermit) -> RuleStorage,
 }
 
-fn bind<T: Data, G: TickGame>(runtime: &GameRuntime<G>, id: SystemId, mode: AccessMode) -> Binding {
+fn bind<T: Data>(runtime: SystemPermits<'_>, mode: AccessMode) -> Binding {
     Binding {
         loan: |world, permit| {
             world
@@ -191,13 +191,9 @@ fn bind<T: Data, G: TickGame>(runtime: &GameRuntime<G>, id: SystemId, mode: Acce
                 )
                 .expect("declared component loan")
         },
-        read: Box::new(runtime.read_permit::<Stored<T>>(id).expect("declared read")),
+        read: Box::new(runtime.read_permit::<Stored<T>>().expect("declared read")),
         write: (mode == AccessMode::Write).then(|| -> ErasedPermit {
-            Box::new(
-                runtime
-                    .write_permit::<Stored<T>>(id)
-                    .expect("declared write"),
-            )
+            Box::new(runtime.write_permit::<Stored<T>>().expect("declared write"))
         }),
     }
 }
@@ -206,15 +202,11 @@ fn bind<T: Data, G: TickGame>(runtime: &GameRuntime<G>, id: SystemId, mode: Acce
 pub(crate) struct Bindings(HashMap<TypeId, Binding>);
 
 impl Bindings {
-    pub(crate) fn new(
-        runtime: &GameRuntime<crate::runtime::Authority>,
-        id: SystemId,
-        columns: &[(Column, AccessMode)],
-    ) -> Self {
+    pub(crate) fn new(runtime: SystemPermits<'_>, columns: &[(Column, AccessMode)]) -> Self {
         Self(
             columns
                 .iter()
-                .map(|&(column, mode)| (column.type_id, (column.bind)(runtime, id, mode)))
+                .map(|&(column, mode)| (column.type_id, (column.bind)(runtime, mode)))
                 .collect(),
         )
     }

@@ -13,8 +13,8 @@ use crate::{Data, Entity, physics::Change as BodyChange, save::kept::component};
 use thrum_core::{
     Handle,
     sim::{
-        Edit, EditWriter, EntityWriter, RegisteredWorldError, RuleBarrier, StructuralPermit,
-        WorldRead,
+        ComponentWrite, Edit, EditWriter, EntityWriter, RegisteredWorldError, RuleBarrier,
+        StructuralPermit, WorldRead,
     },
 };
 
@@ -923,12 +923,14 @@ impl Changes {
             }
             if let Some(handle) = world.handle(entity.stable()) {
                 let index = candidate.changes.len();
-                let edit = change.edit(world, handle, bindings, index);
+                let edit = change.edit(world, handle, bindings);
                 if let Some(edit) = edit {
                     candidate.changed_entities.push(entity);
                     candidate.changes.push(change);
                     candidate.staged_world_edits = true;
-                    edits.push(edit);
+                    edits.push(
+                        edit.stage(index, |candidate: &Candidate, i| candidate.changes[i].any()),
+                    );
                     continue;
                 }
             }
@@ -960,8 +962,7 @@ pub(crate) trait QueuedComponent: Send + Sync {
         world: &WorldRead<'_>,
         handle: Handle,
         bindings: &Bindings,
-        index: usize,
-    ) -> Option<Edit<Candidate>>;
+    ) -> Option<ComponentWrite>;
     /// Give an entity that is being born the new value, if there is one.
     fn fill(&self, writer: &mut EntityWriter<'_>) -> Written;
 }
@@ -991,11 +992,7 @@ impl<T: Data> QueuedComponent for ComponentChange<T> {
         world: &WorldRead<'_>,
         handle: Handle,
         bindings: &Bindings,
-        index: usize,
-    ) -> Option<Edit<Candidate>> {
-        fn value(candidate: &Candidate, index: usize) -> &dyn Any {
-            candidate.changes[index].any()
-        }
+    ) -> Option<ComponentWrite> {
         let permit = bindings.write::<T>();
         let present = world.has_component(handle, self.column().key);
         match (&self.0, present) {
@@ -1003,10 +1000,10 @@ impl<T: Data> QueuedComponent for ComponentChange<T> {
                 let unchanged = world
                     .with(bindings.read::<T>(), handle, |current| current == next)
                     .expect("registered component on a live entity");
-                (!unchanged).then(|| Edit::replace(permit, handle, index, value))
+                (!unchanged).then(|| ComponentWrite::replace(permit, handle))
             }
-            (Some(_), false) => Some(Edit::insert(permit, handle, index, value)),
-            (None, true) => Some(Edit::remove(permit, handle)),
+            (Some(_), false) => Some(ComponentWrite::insert(permit, handle)),
+            (None, true) => Some(ComponentWrite::remove(permit, handle)),
             (None, false) => None,
         }
     }

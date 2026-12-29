@@ -850,7 +850,7 @@ impl Program {
                 .map(|(index, slot)| {
                     let id = SystemId(index);
                     BoundSlot {
-                        bindings: Bindings::new(runtime, id, &slot.columns),
+                        bindings: Bindings::new(runtime.permits(id), &slot.columns),
                         permit: runtime.structural_permit(id, STRUCTURE).ok(),
                     }
                 })
