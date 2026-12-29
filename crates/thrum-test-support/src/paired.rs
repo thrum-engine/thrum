@@ -253,18 +253,56 @@ pub fn scale(percent: u32) -> Result<RenderScale, StageError> {
         .ok_or(StageError::Scale(percent))
 }
 
-/// Apply the edits of a timed variant to the shaders made from here on: the text of the file that
-/// `scripts/paired_timing.py` writes.
-///
-/// # Errors
-/// A build that applies none, or a file that does not hold pairs.
-pub fn try_shader_edits(edits: &str) -> Result<(), StageError> {
+/// A single timed variant. Its edits and counts belong to the stage using it.
+#[derive(Default)]
+pub struct ShaderEdits {
     #[cfg(all(
         feature = "live-shaders",
         any(target_os = "macos", target_os = "linux", target_os = "windows")
     ))]
-    return thrum_render::live_shaders::try_edits(edits)
-        .map_err(|error| StageError::Edits(error.to_string()));
+    session: thrum_render::live_shaders::LiveShaders,
+}
+
+impl ShaderEdits {
+    /// Apply this variant before making the stage's first shader.
+    pub fn bind(&self, stage: &mut Stage) {
+        #[cfg(all(
+            feature = "live-shaders",
+            any(target_os = "macos", target_os = "linux", target_os = "windows")
+        ))]
+        {
+            stage.opened.capabilities = stage
+                .opened
+                .capabilities
+                .clone()
+                .with_live_shaders(&self.session);
+        }
+        #[cfg(not(all(
+            feature = "live-shaders",
+            any(target_os = "macos", target_os = "linux", target_os = "windows")
+        )))]
+        let _ = (self, stage);
+    }
+}
+
+/// Read the edits of a timed variant from the text of the file that
+/// `scripts/paired_timing.py` writes.
+///
+/// # Errors
+/// A build that applies none, or a file that does not hold pairs.
+pub fn try_shader_edits(edits: &str) -> Result<ShaderEdits, StageError> {
+    #[cfg(all(
+        feature = "live-shaders",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    {
+        let trial = ShaderEdits::default();
+        trial
+            .session
+            .try_edits(edits)
+            .map_err(|error| StageError::Edits(error.to_string()))?;
+        Ok(trial)
+    }
     #[cfg(not(all(
         feature = "live-shaders",
         any(target_os = "macos", target_os = "linux", target_os = "windows")
@@ -292,13 +330,15 @@ pub fn try_shader_edits(edits: &str) -> Result<(), StageError> {
         reason = "a build that applies edits can refuse them"
     )
 )]
-pub fn shader_edits() -> Result<Option<String>, StageError> {
+pub fn shader_edits(trial: &ShaderEdits) -> Result<Option<String>, StageError> {
     #[cfg(all(
         feature = "live-shaders",
         any(target_os = "macos", target_os = "linux", target_os = "windows")
     ))]
     {
-        let shaders = thrum_render::live_shaders::edited()
+        let shaders = trial
+            .session
+            .edited()
             .map_err(|error| StageError::Edits(error.to_string()))?;
         if let Some(unused) = shaders.iter().position(|&shaders| shaders == 0) {
             return Err(StageError::Edits(format!(
@@ -313,7 +353,10 @@ pub fn shader_edits() -> Result<Option<String>, StageError> {
         feature = "live-shaders",
         any(target_os = "macos", target_os = "linux", target_os = "windows")
     )))]
-    Ok(None)
+    {
+        let _ = trial;
+        Ok(None)
+    }
 }
 
 /// Host time in the middle of a tick of the engine's 60 Hz clock.

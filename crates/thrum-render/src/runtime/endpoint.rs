@@ -20,8 +20,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.require_ready()?;
         #[cfg(live_shaders)]
         {
-            self.request_history_reset(crate::live_shaders::install());
-            crate::live_shaders::recording();
+            self.request_history_reset(self.device_capabilities().site().shaders().install());
+            self.device_capabilities().site().shaders().recording();
         }
         if self.native_provider_report().is_some() {
             return Err(FrameError::InvalidState(

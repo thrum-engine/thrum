@@ -97,30 +97,51 @@ fn all_production_buffer_structs_match_rust_records() {
 
 #[test]
 fn production_shader_creation_goes_through_the_catalog() {
-    fn check_directory(dir: &Path) {
+    fn check_directory(root: &Path, dir: &Path) {
         for entry in fs::read_dir(dir).expect("renderer source directory") {
             let path = entry.expect("renderer source entry").path();
             if path.is_dir() && path.file_name().is_some_and(|name| name != "tests") {
-                check_directory(&path);
+                check_directory(root, &path);
             }
             let Some(stem) = path.file_stem().and_then(|name| name.to_str()) else {
                 continue;
             };
             if path.extension().is_some_and(|ext| ext == "rs")
-                && stem != "shaders"
                 && stem != "tests"
                 && !stem.ends_with("_tests")
             {
                 let source = fs::read_to_string(&path).expect("renderer source");
+                // Only the catalog calls the public wrapper. Its backend creates the checked
+                // module, or installs the corresponding precompiled Metal library.
+                let allowed: &[&str] = match path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .as_str()
+                {
+                    "shaders.rs" => &["self.create_shader_module(desc)"],
+                    "device/pipeline.rs" => &["pub fn create_shader_module("],
+                    "device/compile.rs" => &[
+                        "wgpu::Device::create_shader_module(self, desc)",
+                        "self.create_shader_module_trusted(desc, checks)",
+                    ],
+                    "capabilities/metallib.rs" => {
+                        &["device.create_shader_module_passthrough(desc)"]
+                    }
+                    _ => &[],
+                };
+                let checked = allowed.iter().fold(source, |s, call| s.replace(call, ""));
                 assert!(
-                    !source.contains("create_shader_module"),
+                    !checked.contains("create_shader_module"),
                     "{} bypasses the reflected shader catalog",
                     path.display()
                 );
             }
         }
     }
-    check_directory(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    check_directory(&root, &root);
 }
 
 #[test]

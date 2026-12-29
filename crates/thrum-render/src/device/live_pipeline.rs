@@ -8,23 +8,34 @@ use std::{
     },
 };
 
-/// Frames recorded by every host in the process, counted from one.
-static FRAME: AtomicU64 = AtomicU64::new(1);
 /// Frames a pipeline may go unused and still count as running every frame. A reload can fall
 /// inside a frame, before the pass is recorded.
-pub(crate) const IDLE_FRAMES: u64 = 2;
+pub(super) const IDLE_FRAMES: u64 = 2;
 
-pub(crate) fn next_frame() {
-    FRAME.fetch_add(1, Ordering::Relaxed);
+/// A version records use against its own host's frame counter, without retaining its recipes.
+#[derive(Clone, Debug)]
+pub(super) struct Frames(Arc<AtomicU64>);
+
+impl Default for Frames {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU64::new(1)))
+    }
 }
 
-pub(crate) fn this_frame() -> u64 {
-    FRAME.load(Ordering::Relaxed)
+impl Frames {
+    pub(super) fn next(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn now(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// When a pipeline was last used, kept after the pipeline itself has gone.
 #[derive(Debug, Default)]
-pub(crate) struct Usage {
+pub(super) struct Usage {
+    frames: Frames,
     last: AtomicU64,
     before: AtomicU64,
     /// A draw that holds this version was recorded to be run every frame.
@@ -33,7 +44,7 @@ pub(crate) struct Usage {
 
 impl Usage {
     fn mark(&self) {
-        let frame = FRAME.load(Ordering::Relaxed);
+        let frame = self.frames.now();
         let last = self.last.load(Ordering::Relaxed);
         if last != frame {
             self.before.store(last, Ordering::Relaxed);
@@ -54,7 +65,7 @@ impl Usage {
         let last = self.last.load(Ordering::Relaxed);
         let before = self.before.load(Ordering::Relaxed);
         let every = if before == 0 { 0 } else { last - before };
-        self.ever() && FRAME.load(Ordering::Relaxed) - last > IDLE_FRAMES.max(2 * every)
+        self.ever() && self.frames.now() - last > IDLE_FRAMES.max(2 * every)
     }
 
     /// Whether it had [finished](Self::finished) by the end of `frame`.
@@ -87,10 +98,15 @@ impl<T> Version<T> {
 }
 
 impl<T> Live<T> {
-    pub(crate) fn new(pipeline: T) -> Self {
+    pub(super) fn new(pipeline: T, frames: &Frames) -> Self {
         Self(Arc::new(Versions {
             first: Version::new(pipeline),
-            usage: Arc::default(),
+            usage: Arc::new(Usage {
+                frames: frames.clone(),
+                last: AtomicU64::new(0),
+                before: AtomicU64::new(0),
+                recorded: AtomicBool::new(false),
+            }),
         }))
     }
 
@@ -104,7 +120,7 @@ impl<T> Live<T> {
         self.0.usage.recorded.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn usage(&self) -> Arc<Usage> {
+    pub(super) fn usage(&self) -> Arc<Usage> {
         Arc::clone(&self.0.usage)
     }
 }
@@ -160,8 +176,24 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
+    fn only_a_pipeline_owners_frames_count_towards_idleness() {
+        let own = super::Frames::default();
+        let other = super::Frames::default();
+        let handle = Live::new(1_u32, &own);
+        assert_eq!(*handle, 1);
+        for _ in 0..10 {
+            other.next();
+        }
+        assert!(!handle.usage().finished());
+        for _ in 0..10 {
+            own.next();
+        }
+        assert!(handle.usage().finished());
+    }
+
+    #[test]
     fn clones_and_earlier_borrows_survive_a_replacement() {
-        let owner = Live::new("first".to_owned());
+        let owner = Live::new("first".to_owned(), &super::Frames::default());
         let clone = owner.clone();
         let borrowed: &String = &owner;
         let versions = owner.downgrade().upgrade().expect("a live pipeline");
@@ -174,14 +206,14 @@ mod tests {
 
     #[test]
     fn a_pass_that_runs_every_few_frames_has_not_finished() {
+        let now = 1001;
         let usage = |before: u64, last: u64| {
             let usage = Usage::default();
+            usage.frames.0.store(now, Ordering::Relaxed);
             usage.before.store(before, Ordering::Relaxed);
             usage.last.store(last, Ordering::Relaxed);
             usage
         };
-        // Other tests may start frames too, so look back from the count as it is now.
-        let now = super::FRAME.fetch_add(1000, Ordering::Relaxed) + 1000;
         assert!(!Usage::default().finished(), "it never ran");
         assert!(!usage(now - 1, now).finished(), "it runs every frame");
         assert!(!usage(now - 600, now - 300).finished(), "it runs every 300");
@@ -190,7 +222,7 @@ mod tests {
             "it ran at the start"
         );
         assert!(usage(0, now - 500).finished(), "it ran once");
-        let bundled = Live::new("draw".to_owned());
+        let bundled = Live::new("draw".to_owned(), &super::Frames::default());
         assert!(!bundled.usage().finished());
         bundled.recorded_in_a_bundle();
         assert!(bundled.usage().finished(), "the bundle keeps its version");

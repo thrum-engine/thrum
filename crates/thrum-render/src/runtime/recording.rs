@@ -20,7 +20,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         mut prepared: PreparedSample,
     ) -> Result<RecordedScene, FrameError> {
         #[cfg(live_shaders)]
-        crate::live_shaders::recording();
+        self.device_capabilities().site().shaders().recording();
         let observed = command_recording::observed();
         let preparation = Clock::start(observed);
         if self.active.id == RenderViewId::PRIMARY {

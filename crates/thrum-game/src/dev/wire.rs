@@ -491,7 +491,8 @@ pub(crate) struct Connection {
     pub(crate) pending_shader: Option<(u64, BTreeMap<String, String>)>,
     /// The request that waits for the engine's shaders, and where a helper thread reports them.
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
-    pub(crate) pending_engine_shaders: Option<(u64, std::sync::mpsc::Receiver<EngineShaders>)>,
+    pub(crate) pending_engine_shaders:
+        Option<(u64, Option<std::sync::mpsc::Receiver<EngineShaders>>)>,
     pub(crate) adapter: Option<Value>,
     /// What each part of a 3D game's look became on this device.
     pub(crate) look: Option<Value>,

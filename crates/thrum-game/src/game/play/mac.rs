@@ -323,7 +323,15 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
         &options.pad,
         !options.is_offscreen(),
     )));
-    let mut hosted = match ended(offscreen(hosted, &mut options)) {
+    #[cfg(feature = "dev")]
+    if options.shader_edits.is_some() {
+        hosted.shader_trial = Some(options.shaders.clone());
+    }
+    let mut hosted = match ended(
+        offscreen(hosted, &mut options),
+        #[cfg(feature = "dev")]
+        &options.shaders,
+    ) {
         ControlFlow::Break(ran) => return ran.map_err(|error| Error::invalid(name, error)),
         ControlFlow::Continue(hosted) => hosted,
     };
@@ -369,11 +377,17 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
 /// A run without a window that drew with shader edits did so with all of them.
 fn ended<T>(
     ran: ControlFlow<std::result::Result<(), String>, T>,
+    #[cfg(feature = "dev")] shaders: &thrum_render::live_shaders::LiveShaders,
 ) -> ControlFlow<std::result::Result<(), String>, T> {
     match ran {
-        ControlFlow::Break(Ok(())) => {
-            ControlFlow::Break(costs::edited().map(drop).map_err(|error| error.to_string()))
-        }
+        ControlFlow::Break(Ok(())) => ControlFlow::Break(
+            costs::edited(
+                #[cfg(feature = "dev")]
+                shaders,
+            )
+            .map(drop)
+            .map_err(|error| error.to_string()),
+        ),
         ran => ran,
     }
 }
@@ -496,6 +510,8 @@ enum Costs {
 
 #[derive(Default)]
 struct LaunchOptions {
+    #[cfg(feature = "dev")]
+    shaders: thrum_render::live_shaders::LiveShaders,
     crew_side: Option<crate::game::crew::Side>,
     #[cfg(feature = "dev")]
     comparison: dev_session::Comparison,
@@ -576,7 +592,9 @@ impl LaunchOptions {
         std::fs::read_to_string(file)
             .map_err(|why| why.to_string())
             .and_then(|edits| {
-                thrum_render::live_shaders::try_edits(&edits).map_err(|why| why.to_string())
+                self.shaders
+                    .try_edits(&edits)
+                    .map_err(|why| why.to_string())
             })
             .map_err(|why| Error::invalid("shader edits", why))
     }
@@ -887,7 +905,10 @@ fn shot(
             if image.sample.tick != report.tick {
                 return Err("the captured image came from another submission".into());
             }
-            costs::edited()?;
+            costs::edited(
+                #[cfg(feature = "dev")]
+                offscreen.host().device_capabilities().site().shaders(),
+            )?;
             let mut png = std::io::Cursor::new(Vec::new());
             image::write_buffer_with_format(
                 &mut png,

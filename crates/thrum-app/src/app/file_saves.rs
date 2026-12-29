@@ -24,25 +24,30 @@ impl<G: WindowGame + 'static> App<G> {
                     .map(|path| (path, Kinds::GAME)),
             );
         #[cfg(live_shaders)]
-        let files = files.chain(crate::engine_shaders::files(&self.game.reload_files()));
+        let files = files.chain(crate::engine_shaders::files(
+            &self.shaders,
+            &self.game.reload_files(),
+        ));
         let files = files.collect();
         let wake = wake.clone();
         #[cfg(live_shaders)]
         let name = self.config.name;
-        FileWatch::start(
-            files,
-            file_watch::TICK,
-            Box::new(move |kinds| {
-                #[cfg(live_shaders)]
-                if kinds.shaders() {
-                    crate::engine_shaders::reload(name);
-                }
-                #[cfg(not(live_shaders))]
-                let _ = kinds;
-                let _ = wake.send_event(UserEvent::FilesSaved);
-            }),
-        )
-        .unwrap_or_else(|error| {
+        #[cfg(live_shaders)]
+        let shaders = self.shaders.clone();
+        let notify = Box::new(move |kinds: Kinds| {
+            #[cfg(live_shaders)]
+            if kinds.shaders() {
+                crate::engine_shaders::reload(&shaders, name);
+            }
+            #[cfg(not(live_shaders))]
+            let _ = kinds;
+            let _ = wake.send_event(UserEvent::FilesSaved);
+        });
+        #[cfg(live_shaders)]
+        let watch = FileWatch::start_with_shaders(&self.shaders, files, file_watch::TICK, notify);
+        #[cfg(not(live_shaders))]
+        let watch = FileWatch::start(files, file_watch::TICK, notify);
+        watch.unwrap_or_else(|error| {
             eprintln!(
                 "{}: cannot watch files ({error}); press L to reload them",
                 self.config.name

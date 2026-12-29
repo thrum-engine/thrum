@@ -7,7 +7,8 @@ use thrum_bench::paired::{
     exchange::{Prepare, Prepared, Program, serve},
 };
 use thrum_test_support::paired::{
-    ADDS_WORK, AddedWork, Stage, mid_tick, run_ticks, scale, shader_edits, try_shader_edits,
+    ADDS_WORK, AddedWork, ShaderEdits, Stage, mid_tick, run_ticks, scale, shader_edits,
+    try_shader_edits,
 };
 use v1_game::paired_timing::{self, Walk};
 
@@ -15,7 +16,10 @@ use v1_game::paired_timing::{self, Walk};
 const SETTLING_FRAMES: u64 = 12;
 
 #[derive(Default)]
-struct Game(Option<(Stage, paired_timing::Prepared)>);
+struct Game {
+    trial: ShaderEdits,
+    prepared: Option<(Stage, paired_timing::Prepared)>,
+}
 
 impl Program for Game {
     type Error = String;
@@ -23,9 +27,10 @@ impl Program for Game {
     fn prepare(&mut self, request: &Prepare) -> Result<Prepared, String> {
         let walk = Walk::named(&request.walk)
             .ok_or_else(|| format!("v1-game has no walk named {}", request.walk))?;
-        let stage =
+        let mut stage =
             pollster::block_on(Stage::open(request.output, wgpu::TextureFormat::Bgra8Unorm))
                 .map_err(|error| error.to_string())?;
+        self.trial.bind(&mut stage);
         let opened = &stage.opened;
         let mut walk = pollster::block_on(paired_timing::prepare(
             walk,
@@ -37,9 +42,10 @@ impl Program for Game {
         ))
         // An edited shader that does not compile says more than the pipeline that wanted it.
         .map_err(|error| {
-            shader_edits().map_or_else(|refused| refused.to_string(), |_| error.to_string())
+            shader_edits(&self.trial)
+                .map_or_else(|refused| refused.to_string(), |_| error.to_string())
         })?;
-        let edited = shader_edits().map_err(|error| error.to_string())?;
+        let edited = shader_edits(&self.trial).map_err(|error| error.to_string())?;
         walk.host
             .set_render_scale(scale(request.scale_percent).map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?;
@@ -69,12 +75,12 @@ impl Program for Game {
             settings.insert("shaders each edit changed".to_owned(), shaders);
         }
         let frames = walk.frames;
-        self.0 = Some((stage, walk));
+        self.prepared = Some((stage, walk));
         Ok(Prepared { frames, settings })
     }
 
     fn draw(&mut self, frame: u32) -> Result<Frame, String> {
-        let (stage, walk) = self.0.as_mut().ok_or("draw before prepare")?;
+        let (stage, walk) = self.prepared.as_mut().ok_or("draw before prepare")?;
         let tick = walk.tick(frame);
         walk.place(tick).map_err(|error| error.to_string())?;
         let next = walk.host.world().tick() + 1;
@@ -108,12 +114,10 @@ fn added_work() -> Option<Box<dyn thrum_render::contribution::FeatureEntry>> {
 
 /// Runs the exchange. The one argument, if any, names a file of shader edits.
 pub(crate) fn run() -> std::io::Result<()> {
+    let mut program = Game::default();
     if let Some(edits) = std::env::args_os().nth(1) {
-        try_shader_edits(&std::fs::read_to_string(edits)?).map_err(std::io::Error::other)?;
+        program.trial =
+            try_shader_edits(&std::fs::read_to_string(edits)?).map_err(std::io::Error::other)?;
     }
-    serve(
-        &mut Game::default(),
-        std::io::stdin().lock(),
-        std::io::stdout(),
-    )
+    serve(&mut program, std::io::stdin().lock(), std::io::stdout())
 }

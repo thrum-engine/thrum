@@ -202,6 +202,34 @@ impl FileWatch {
         tick: Duration,
         wake: Box<dyn Fn(Kinds) + Send>,
     ) -> std::io::Result<Option<Self>> {
+        Self::begin(
+            files,
+            tick,
+            wake,
+            #[cfg(live_shaders)]
+            None,
+        )
+    }
+
+    /// As [`Self::start`], but take shader baselines from this host's startup reads.
+    /// # Errors
+    /// The thread could not be spawned.
+    #[cfg(live_shaders)]
+    pub fn start_with_shaders(
+        shaders: &live_shaders::LiveShaders,
+        files: Vec<(PathBuf, Kinds)>,
+        tick: Duration,
+        wake: Box<dyn Fn(Kinds) + Send>,
+    ) -> std::io::Result<Option<Self>> {
+        Self::begin(files, tick, wake, Some(shaders))
+    }
+
+    fn begin(
+        files: Vec<(PathBuf, Kinds)>,
+        tick: Duration,
+        wake: Box<dyn Fn(Kinds) + Send>,
+        #[cfg(live_shaders)] shaders: Option<&live_shaders::LiveShaders>,
+    ) -> std::io::Result<Option<Self>> {
         if files.is_empty() {
             return Ok(None);
         }
@@ -213,7 +241,7 @@ impl FileWatch {
                 // seconds before it watches them.
                 #[cfg(live_shaders)]
                 if kind.shaders()
-                    && let Some(read) = live_shaders::last_read(&path)
+                    && let Some(read) = shaders.and_then(|session| session.last_read(&path))
                 {
                     return Watched::new(path, kind, now).since(read);
                 }

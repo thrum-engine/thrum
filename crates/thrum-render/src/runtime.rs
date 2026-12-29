@@ -71,7 +71,6 @@ pub use governor::GovernorFrame;
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
 mod native_provider;
-mod pipeline;
 mod preparation;
 mod presentation;
 mod recording;
@@ -89,21 +88,21 @@ mod tokens;
 #[cfg(not(target_arch = "wasm32"))]
 mod visual;
 mod world;
+pub use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
 #[cfg(not(feature = "creation-counters"))]
 use creation::CreationPhase;
+pub use creation::CreationRegion;
 #[cfg(feature = "creation-counters")]
 pub use creation::{
     CreationCounts, CreationPhase, CreationReport, CreationRow, CreationViolation, Instrumentation,
     NativeCreationRow, NativeSites, PipelineKind, PipelineRow,
 };
-pub use creation::{CreationRegion, PipelineDevice};
 pub use device::{DevicePrepareInputs, PreparedDevice};
 pub use extent::FrameExtent;
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent::{ExtentPrepareInputs, PreparedExtent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent_transition::{ExtentRequest, ExtentTransition};
-pub use pipeline::{ComputePipeline, RenderPipeline};
 pub use recording::PICTURE_ENCODERS;
 pub use submission::SubmissionLease;
 pub use submitted_capture::{CaptureLimits, SubmittedExposure, SubmittedImage};
@@ -2079,7 +2078,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.observation = now;
         let wall_start = Instant::now();
         #[cfg(live_shaders)]
-        self.request_history_reset(crate::live_shaders::install());
+        self.request_history_reset(self.device_capabilities().site().shaders().install());
         self.governor_boundary(now);
         let traced = self.trace_started();
         self.poll_gpu()?;

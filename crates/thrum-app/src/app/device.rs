@@ -19,6 +19,8 @@ pub(super) struct WindowDevice {
     pub(super) instance: wgpu::Instance,
     pub(super) surface: Arc<wgpu::Surface<'static>>,
     pub(super) app: crate::HostApp,
+    #[cfg(live_shaders)]
+    pub(super) shaders: thrum_render::live_shaders::LiveShaders,
     pub(super) device_fault: Option<WindowDeviceFault>,
     #[cfg(native_pinned_metal)]
     pub(super) metal_preparation: Option<thrum_render::capabilities::metallib::Preparation>,
@@ -110,6 +112,10 @@ impl WindowDevice {
             capabilities = capabilities.without_apple_tile_facts();
         }
         capabilities = self.app.resolve(capabilities);
+        #[cfg(live_shaders)]
+        {
+            capabilities = capabilities.with_live_shaders(&self.shaders);
+        }
         #[cfg(native_pinned_metal)]
         capabilities.set_metal_preparation(self.metal_preparation.clone());
         let config = sdr_surface_config(&self.surface, &adapter, output.extent())

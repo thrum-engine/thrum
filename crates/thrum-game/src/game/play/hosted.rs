@@ -182,6 +182,8 @@ struct FocusOnOpen;
 /// its generation, while the assembly and input stay local to this host.
 /// No rule or published callback holds a window, command queue or device.
 pub(super) struct LiveHost {
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    pub(super) shader_trial: Option<thrum_render::live_shaders::LiveShaders>,
     assembly: Option<prepare::SceneAssembly>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
     app: thrum_app::HostApp,
@@ -373,6 +375,8 @@ impl LiveHost {
             thrum_render::look::Look::reference()
         };
         Ok(Self {
+            #[cfg(all(feature = "dev", target_os = "macos"))]
+            shader_trial: None,
             app: thrum_app::HostApp {
                 scene: if game.is_3d() {
                     thrum_render::runtime::SceneKind::ThreeD
@@ -578,6 +582,11 @@ impl Edits for ScreenEdits {
 }
 
 impl Game for LiveHost {
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    fn shader_session(&self) -> Option<&thrum_render::live_shaders::LiveShaders> {
+        self.shader_trial.as_ref()
+    }
+
     fn host_app(&self) -> thrum_app::HostApp {
         self.app.clone()
     }

@@ -53,11 +53,13 @@ fn live(
         .filter(|seconds: &f64| seconds.is_finite() && *seconds > 0.0 && *seconds <= 3600.0)
         .ok_or_else(|| format!("{LIVE_VARIABLE} must be a number of seconds up to 3600"))?;
     #[cfg(all(feature = "live-shaders", target_os = "macos"))]
-    thrum_app::engine_shaders::read();
+    let shaders = thrum_app::engine_shaders::read();
     let mut game = game().map_err(|error| error.to_string())?;
     let settle = capture::settle_frames(&mut game)?;
     let (device, queue, capabilities) = pollster::block_on(capture::headless_device_for(&game))
         .map_err(|error| error.to_string())?;
+    #[cfg(all(feature = "live-shaders", target_os = "macos"))]
+    let capabilities = capabilities.with_live_shaders(&shaders);
     let extent = config.window_size;
     let params = game.files.params.clone();
     let still = capture::Still::new(&device, extent, settle);
@@ -84,8 +86,20 @@ fn live(
             .map(|path| (path, Kinds::GAME)),
     );
     #[cfg(all(feature = "live-shaders", target_os = "macos"))]
-    let files = files.chain(thrum_app::engine_shaders::files(&live.game.reload_files()));
-    let watch = FileWatch::start(files.collect(), file_watch::TICK, Box::new(|_| {}))
+    let files = files.chain(thrum_app::engine_shaders::files(
+        &shaders,
+        &live.game.reload_files(),
+    ));
+    #[cfg(all(feature = "live-shaders", target_os = "macos"))]
+    let watch = FileWatch::start_with_shaders(
+        &shaders,
+        files.collect(),
+        file_watch::TICK,
+        Box::new(|_| {}),
+    );
+    #[cfg(not(all(feature = "live-shaders", target_os = "macos")))]
+    let watch = FileWatch::start(files.collect(), file_watch::TICK, Box::new(|_| {}));
+    let watch = watch
         .map_err(|error| format!("cannot watch files: {error}"))?
         .ok_or("nothing to watch: set THRUM_PARAMS or THRUM_MATERIAL")?;
     // The window applies the file and reloads the game once it is up; so does this.
@@ -162,7 +176,10 @@ impl Live {
         let _ = write!(
             self.outcome,
             "; engine: {}",
-            thrum_app::engine_shaders::reload(self.name)
+            thrum_app::engine_shaders::reload(
+                host.device_capabilities().site().shaders(),
+                self.name
+            )
         );
         let remade = thrum_app::engine_shaders::remake(
             host,

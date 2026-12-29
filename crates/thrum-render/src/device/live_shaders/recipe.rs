@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use super::Module;
-use crate::runtime::PipelineDevice;
+use super::watched::Module;
+use crate::device::creation::Compiler;
 
 /// The shader of one stage: one that follows saves, or one the program made another way.
 pub(super) enum Shader {
@@ -205,21 +205,27 @@ impl Recipe {
             })
     }
 
-    /// Create the pipeline with the newest version of each of its shaders.
-    pub(super) fn make(&self, site: &PipelineDevice) -> Made {
+    /// Create the pipeline against the caller’s accepted or proposed module versions.
+    pub(super) fn make(
+        &self,
+        site: &Compiler,
+        version: &impl Fn(&Arc<Module>) -> wgpu::ShaderModule,
+    ) -> Made {
         let label = Some(self.label.as_str());
         let (layout, cache) = (self.layout.as_ref(), self.cache.as_ref());
         match &self.kind {
-            Kind::Compute(stage) => stage.with(|(module, entry_point, compilation_options)| {
-                Made::Compute(site.create_compute(&wgpu::ComputePipelineDescriptor {
-                    label,
-                    layout,
-                    module,
-                    entry_point,
-                    compilation_options,
-                    cache,
-                }))
-            }),
+            Kind::Compute(stage) => {
+                stage.with(version, |(module, entry_point, compilation_options)| {
+                    Made::Compute(site.create_compute(&wgpu::ComputePipelineDescriptor {
+                        label,
+                        layout,
+                        module,
+                        entry_point,
+                        compilation_options,
+                        cache,
+                    }))
+                })
+            }
             Kind::Render(vertex, buffers, raster) => {
                 let buffers: Vec<_> = buffers
                     .iter()
@@ -231,8 +237,8 @@ impl Recipe {
                         })
                     })
                     .collect();
-                vertex.with(|(module, entry_point, compilation_options)| {
-                    raster.with(|fragment| {
+                vertex.with(version, |(module, entry_point, compilation_options)| {
+                    raster.with(version, |fragment| {
                         Made::Render(site.create_render(&wgpu::RenderPipelineDescriptor {
                             label,
                             layout,
@@ -254,8 +260,8 @@ impl Recipe {
             }
             Kind::Mesh(task, mesh, raster) => {
                 let make = |task: Option<wgpu::TaskState<'_>>| {
-                    mesh.with(|(module, entry_point, compilation_options)| {
-                        raster.with(|fragment| {
+                    mesh.with(version, |(module, entry_point, compilation_options)| {
+                        raster.with(version, |fragment| {
                             Made::Render(site.create_mesh(&wgpu::MeshPipelineDescriptor {
                                 label,
                                 layout,
@@ -277,13 +283,15 @@ impl Recipe {
                 };
                 match task {
                     None => make(None),
-                    Some(task) => task.with(|(module, entry_point, compilation_options)| {
-                        make(Some(wgpu::TaskState {
-                            module,
-                            entry_point,
-                            compilation_options,
-                        }))
-                    }),
+                    Some(task) => {
+                        task.with(version, |(module, entry_point, compilation_options)| {
+                            make(Some(wgpu::TaskState {
+                                module,
+                                entry_point,
+                                compilation_options,
+                            }))
+                        })
+                    }
                 }
             }
         }
@@ -294,6 +302,7 @@ impl Stage {
     /// Lend the stage as the parts of a wgpu descriptor.
     fn with<R>(
         &self,
+        version: &impl Fn(&Arc<Module>) -> wgpu::ShaderModule,
         make: impl FnOnce(
             (
                 &wgpu::ShaderModule,
@@ -313,24 +322,30 @@ impl Stage {
         };
         let entry = self.entry.as_deref();
         match &self.shader {
-            Shader::Live(module) => make((&module.newest(), entry, options)),
+            Shader::Live(module) => make((&version(module), entry, options)),
             Shader::Fixed(module) => make((module, entry, options)),
         }
     }
 }
 
 impl Raster {
-    fn with<R>(&self, make: impl FnOnce(Option<wgpu::FragmentState<'_>>) -> R) -> R {
+    fn with<R>(
+        &self,
+        version: &impl Fn(&Arc<Module>) -> wgpu::ShaderModule,
+        make: impl FnOnce(Option<wgpu::FragmentState<'_>>) -> R,
+    ) -> R {
         match &self.fragment {
             None => make(None),
-            Some((stage, targets)) => stage.with(|(module, entry_point, compilation_options)| {
-                make(Some(wgpu::FragmentState {
-                    module,
-                    entry_point,
-                    compilation_options,
-                    targets,
-                }))
-            }),
+            Some((stage, targets)) => {
+                stage.with(version, |(module, entry_point, compilation_options)| {
+                    make(Some(wgpu::FragmentState {
+                        module,
+                        entry_point,
+                        compilation_options,
+                        targets,
+                    }))
+                })
+            }
         }
     }
 }

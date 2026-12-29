@@ -11,7 +11,9 @@ use objc2_foundation::NSProcessInfo;
 use objc2_metal::MTLDevice as _;
 use wgpu::hal::metal::{ArchiveOutcome, with_archive_policy, with_archive_repair};
 
-use super::report;
+pub(super) fn report(args: std::fmt::Arguments<'_>) {
+    writeln!(io::stderr().lock(), "{args}").ok();
+}
 
 const MAGIC: &[u8] = b"THRUM METAL ARCHIVE 1";
 

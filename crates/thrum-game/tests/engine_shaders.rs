@@ -4,10 +4,7 @@
 use std::path::Path;
 
 use thrum_render::{
-    live_shaders::{
-        ReloadError, install, last_read, recording, reload, report, retire, take_remake,
-        watch_checkout,
-    },
+    live_shaders::ReloadError,
     runtime::{ComputePipeline, PipelineDevice},
 };
 
@@ -93,12 +90,13 @@ fn a_save_is_installed_at_a_frame_and_a_refused_one_keeps_the_last_good_shader()
     let own = checkout.join("examples/scene/material.wgsl");
     std::fs::create_dir_all(own.parent().expect("folder")).expect("folder");
     std::fs::write(&own, "").expect("hook");
-    assert_eq!(
-        watch_checkout(checkout.as_ref(), &[own]),
-        [file.clone(), other]
-    );
     let (device, queue) = thrum_test_support::device_without_gpu();
     let site = PipelineDevice::untracked(device);
+    let shaders = site.shaders().clone();
+    assert_eq!(
+        shaders.watch_checkout(checkout.as_ref(), &[own]),
+        [file.clone(), other]
+    );
     let layout = wgpu::Device::create_bind_group_layout(
         &site,
         &wgpu::BindGroupLayoutDescriptor {
@@ -123,31 +121,31 @@ fn a_save_is_installed_at_a_frame_and_a_refused_one_keeps_the_last_good_shader()
     let every_frame = program.pipeline("every frame");
     let built = program.draw(&every_frame);
     let _other = program.pipeline_with("other", &format!("{OTHER}{OTHER_MAIN}"), true);
-    assert!(reload().is_none(), "nothing was saved");
+    assert!(shaders.reload().is_none(), "nothing was saved");
 
     // A watch that starts now compares the file with this, so it delivers the save.
     save(&file, &VALUE.replace("1u", "2u"));
-    assert_eq!(last_read(&file).as_deref(), Some(VALUE));
-    let reloaded = reload().expect("a save").expect("a good save");
+    assert_eq!(shaders.last_read(&file).as_deref(), Some(VALUE));
+    let reloaded = shaders.reload().expect("a save").expect("a good save");
     assert_eq!((reloaded.shaders, reloaded.pipelines), (1, 1));
     assert_eq!(reloaded.files, ["crates/sea/src/value.wgsl"]);
-    assert!(reloaded.remake.is_empty() && !take_remake());
+    assert!(reloaded.remake.is_empty() && !shaders.take_remake());
     assert_eq!(
         program.draw(&every_frame),
         built,
         "the frame has not started"
     );
-    assert!(install());
+    assert!(shaders.install());
     let good = program.draw(&every_frame);
     assert_ne!(good, built);
-    assert!(!install());
+    assert!(!shaders.install());
 
     // The compiler's complaint is led back to the file, whose line 3 is line 3 of no other text.
     save(
         &file,
         "// Two.\nfn value() -> u32 {\n    return missing;\n}\n",
     );
-    let error = reload().expect("a save").expect_err("a bad save");
+    let error = shaders.reload().expect("a save").expect_err("a bad save");
     assert_eq!(
         error.place().map(|(file, line, _)| (file, line)),
         Some(("crates/sea/src/value.wgsl", 3)),
@@ -155,10 +153,13 @@ fn a_save_is_installed_at_a_frame_and_a_refused_one_keeps_the_last_good_shader()
     );
     assert!(matches!(error, ReloadError::Shader { .. }), "{error}");
     assert_eq!(
-        reload().expect("still wrong").expect_err("still wrong"),
+        shaders
+            .reload()
+            .expect("still wrong")
+            .expect_err("still wrong"),
         error
     );
-    assert!(!install());
+    assert!(!shaders.install());
     assert_eq!(program.draw(&every_frame), good);
     // A shader made meanwhile takes the last good text, or this would panic.
     let later = program.pipeline("later");
@@ -167,57 +168,66 @@ fn a_save_is_installed_at_a_frame_and_a_refused_one_keeps_the_last_good_shader()
     // Bindings that the program does not offer are refused by the pipeline.
     let bound = "@group(1) @binding(0) var<uniform> more: vec4<u32>;\n";
     save(&file, &format!("{bound}{}", VALUE.replace("1u", "more.x")));
-    let error = reload().expect("a save").expect_err("an unknown binding");
+    let error = shaders
+        .reload()
+        .expect("a save")
+        .expect_err("an unknown binding");
     assert!(matches!(error, ReloadError::Pipeline { .. }), "{error}");
     assert_eq!(program.draw(&every_frame), good);
 
     save(&file, &VALUE.replace("1u", "3u"));
-    reload().expect("a save").expect("a good save");
-    assert!(reload().is_none(), "the error is cleared");
-    let told = report().expect("not yet told").expect("a good save");
+    shaders.reload().expect("a save").expect("a good save");
+    assert!(shaders.reload().is_none(), "the error is cleared");
+    let told = shaders
+        .report()
+        .expect("not yet told")
+        .expect("a good save");
     assert_eq!(told.pipelines, 2);
-    assert!(report().is_none(), "it was told");
-    assert!(install());
-    recording();
+    assert!(shaders.report().is_none(), "it was told");
+    assert!(shaders.install());
+    shaders.recording();
     assert_ne!(program.draw(&every_frame), good);
     assert_ne!(program.draw(&later), later_built);
 
     // One of them stops, as a pass does whose table was made for good.
     for _ in 0..20 {
-        recording();
+        shaders.recording();
         program.draw(&every_frame);
     }
-    assert!(!take_remake(), "both have run with their new shaders");
+    assert!(
+        !shaders.take_remake(),
+        "both have run with their new shaders"
+    );
     // The other takes its layout from its shader, so its bind groups fit no new version.
     let own_layout = program.pipeline_with("own layout", &format!("{VALUE}{MAIN}"), false);
     save(&file, VALUE);
-    let reloaded = reload().expect("a save").expect("a good save");
+    let reloaded = shaders.reload().expect("a save").expect("a good save");
     assert_eq!(reloaded.remake, ["later", "own layout"]);
-    assert!(take_remake() && !take_remake());
-    assert!(!install(), "the replacement device takes the save");
+    assert!(shaders.take_remake() && !shaders.take_remake());
+    assert!(!shaders.install(), "the replacement device takes the save");
     drop(own_layout);
     // The replacement device leaves nothing to reload on the old one.
-    retire(&program.site);
-    assert!(!install());
+    shaders.retire(&program.site);
+    assert!(!shaders.install());
     save(&file, &VALUE.replace("1u", "4u"));
-    let reloaded = reload().expect("a save").expect("a good save");
+    let reloaded = shaders.reload().expect("a save").expect("a good save");
     assert_eq!((reloaded.shaders, reloaded.pipelines), (0, 0));
 
     // A save so soon after a table was made that nothing shows yet that it is made only once.
     let table = program.pipeline("table");
     program.draw(&table);
     save(&file, VALUE);
-    let reloaded = reload().expect("a save").expect("a good save");
-    assert!(reloaded.remake.is_empty() && install() && !take_remake());
+    let reloaded = shaders.reload().expect("a save").expect("a good save");
+    assert!(reloaded.remake.is_empty() && shaders.install() && !shaders.take_remake());
     for _ in 0..5 {
-        recording();
+        shaders.recording();
     }
-    assert!(take_remake() && !take_remake());
+    assert!(shaders.take_remake() && !shaders.take_remake());
 
     std::fs::remove_file(&file).expect("delete");
-    let error = reload().expect("a loss").expect_err("no file");
+    let error = shaders.reload().expect("a loss").expect_err("no file");
     assert!(matches!(error, ReloadError::Unreadable { .. }), "{error}");
     std::fs::write(&file, VALUE).expect("shader");
-    let reloaded = reload().expect("a save").expect("the same text");
-    assert!(reloaded.unchanged && reload().is_none());
+    let reloaded = shaders.reload().expect("a save").expect("the same text");
+    assert!(reloaded.unchanged && shaders.reload().is_none());
 }

@@ -894,16 +894,14 @@ impl TestGame {
         }
     }
 
-    /// Compile the saved shaders of the engine on another thread, so the game keeps running.
+    /// Ask the render owner to compile its saved engine shaders while the game keeps running.
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn dev_reload_engine_shaders(&mut self, id: u64) -> Result<Reply> {
         if self.session.hosted
             && let Some(link) = &mut self.session.dev_link
             && link.pending_engine_shaders.is_none()
         {
-            let (done, outcome) = std::sync::mpsc::channel();
-            std::thread::spawn(move || drop(done.send(thrum_render::live_shaders::report())));
-            link.pending_engine_shaders = Some((id, outcome));
+            link.pending_engine_shaders = Some((id, None));
             Ok(Reply::Defer)
         } else {
             Err(Error::invalid(
@@ -920,7 +918,7 @@ impl TestGame {
         let Some(link) = &mut self.session.dev_link else {
             return;
         };
-        let Some((id, outcome)) = &link.pending_engine_shaders else {
+        let Some((id, Some(outcome))) = &link.pending_engine_shaders else {
             return;
         };
         let outcome = match outcome.try_recv() {

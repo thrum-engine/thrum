@@ -167,8 +167,15 @@ impl<G: LinkedScene> Session<G> {
     /// them has already compiled.
     fn take_shaders(&mut self) -> Result<(), LinkError> {
         let tick = self.tick();
+        let shaders = self
+            .output
+            .host()
+            .device_capabilities()
+            .site()
+            .shaders()
+            .clone();
         let told = std::thread::scope(|scope| {
-            let compiled = scope.spawn(live_shaders::report);
+            let compiled = scope.spawn(|| shaders.report());
             while !compiled.is_finished() {
                 say(&mut self.link, &mut self.answering, tick, Some("shaders"));
                 std::thread::sleep(Duration::from_millis(1));

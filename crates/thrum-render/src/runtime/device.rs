@@ -399,7 +399,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .saturating_add(u64::try_from(discarded).unwrap_or(u64::MAX));
         self.completed.clear();
         #[cfg(live_shaders)]
-        crate::live_shaders::retire(&self.device);
+        self.device_capabilities()
+            .site()
+            .shaders()
+            .retire(&self.device);
         self.device = wgpu::Device::clone(candidate.capabilities.device());
         self.queue = candidate.queue.clone();
         self.active.interface = candidate.interface.take();

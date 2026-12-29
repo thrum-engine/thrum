@@ -2,11 +2,8 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
-    fmt, fs,
-    io::{self, Write as _},
+    fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
 use wgpu::naga::ShaderStage;
@@ -17,11 +14,11 @@ use wgpu_hal::metal::{
     StageTranslation, capture_stage_translations, encode_stage_records, split_stage_records,
 };
 
-use crate::device::PipelineInput;
+use crate::device::{InputKeys, PipelineInput};
 
 mod archive;
-use archive::Archive;
 pub use archive::ArchiveRequest;
+use archive::{Archive, report};
 
 const TRANSLATOR: &str = "wgpu 30.0.1; Naga 30.0.1";
 const KEY_FORMAT: &str = "thrum Metal stage 2";
@@ -155,48 +152,6 @@ fn language_version(device: &wgpu::Device) -> Option<usize> {
     Some(unsafe { device.as_hal::<wgpu::hal::api::Metal>() }?.shader_language_version())
 }
 
-type Keys = Mutex<HashMap<usize, blake3::Hash>>;
-
-#[derive(Debug, Default)]
-pub(crate) struct InputKeys(Arc<Keys>);
-
-#[derive(Debug)]
-pub(crate) struct KeyedInput<T> {
-    pub(crate) handle: T,
-    keys: Weak<Keys>,
-}
-
-impl InputKeys {
-    fn lock(&self) -> MutexGuard<'_, HashMap<usize, blake3::Hash>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn track<T>(&self, handle: T, key: blake3::Hash) -> Arc<KeyedInput<T>> {
-        let input = Arc::new(KeyedInput {
-            handle,
-            keys: Arc::downgrade(&self.0),
-        });
-        self.lock().insert(address(&input.handle), key);
-        input
-    }
-}
-
-impl<T> Drop for KeyedInput<T> {
-    fn drop(&mut self) {
-        if let Some(keys) = self.keys.upgrade() {
-            keys.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&address(&self.handle));
-        }
-    }
-}
-
-// Descriptors borrow the handle inside its stable Arc allocation. Its address
-// identifies that exact borrow, including across devices and wgpu instances.
-fn address<T>(handle: &T) -> usize {
-    std::ptr::from_ref(handle).addr()
-}
-
 #[derive(Debug)]
 pub(crate) struct PipelinePreparation {
     config: Preparation,
@@ -247,12 +202,12 @@ impl PipelinePreparation {
         layout: wgpu::PipelineLayout,
         desc: &wgpu::PipelineLayoutDescriptor<'_>,
     ) -> PipelineInput<wgpu::PipelineLayout> {
-        let inputs = self.inputs.lock();
+        let inputs = self.inputs.read();
         let mut key = blake3::Hasher::new();
         key.update(&desc.immediate_size.to_le_bytes());
         for group in desc.bind_group_layouts {
             if let Some(group) = group {
-                let Some(bindings) = inputs.get(&address(*group)) else {
+                let Some(bindings) = inputs.get(*group) else {
                     return PipelineInput::raw(layout);
                 };
                 key.update(&[1]);
@@ -270,11 +225,11 @@ impl PipelinePreparation {
         layout: Option<&wgpu::PipelineLayout>,
         stages: &[Option<Stage<'_>>; N],
     ) -> [Option<Key>; N] {
-        let inputs = self.inputs.lock();
-        let layout_key = layout.and_then(|layout| inputs.get(&address(layout)));
+        let inputs = self.inputs.read();
+        let layout_key = layout.and_then(|layout| inputs.get(layout));
         stages.each_ref().map(|stage| {
             let stage = stage.as_ref()?;
-            let shader = inputs.get(&address(stage.module))?;
+            let shader = inputs.get(stage.module)?;
             let constants: Vec<_> = stage
                 .compilation
                 .constants
@@ -605,7 +560,7 @@ fn load(
         // SAFETY: Registry admission enables passthrough. The trusted local cook binds
         // the native bytecode to this shader, pipeline layout and translation settings.
         unsafe {
-            crate::shaders::compile_metal_library(
+            compile_metal_library(
                 device,
                 wgpu::ShaderModuleDescriptorPassthrough {
                     label,
@@ -641,10 +596,6 @@ fn check_creation<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> (T, b
     (value, internal.is_none() && validation.is_none())
 }
 
-fn report(args: fmt::Arguments<'_>) {
-    writeln!(io::stderr().lock(), "{args}").ok();
-}
-
 fn export(output: &Path, key: &Key, stage: &StageTranslation) -> io::Result<()> {
     let path = output.join(&key.library);
     fs::create_dir_all(&path)?;
@@ -663,4 +614,22 @@ fn export(output: &Path, key: &Key, stage: &StageTranslation) -> io::Result<()> 
         path.join("stage.record"),
         encode_stage_records(std::slice::from_ref(&stage.record), &[]),
     )
+}
+
+/// Create a native module from the stage record and Metal library from the local cook.
+///
+/// # Safety
+/// The recipe must admit passthrough, and the caller must verify the library belongs to the
+/// same shader and pipeline layout as the checked WGSL catalog entry.
+#[cfg(native_pinned_metal)]
+#[expect(
+    unsafe_code,
+    reason = "wgpu requires the caller to establish native shader provenance"
+)]
+unsafe fn compile_metal_library(
+    device: &wgpu::Device,
+    desc: wgpu::ShaderModuleDescriptorPassthrough<'_>,
+) -> wgpu::ShaderModule {
+    // SAFETY: The caller provides the registry admission and exact build-time stage identity.
+    unsafe { device.create_shader_module_passthrough(desc) }
 }

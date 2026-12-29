@@ -125,6 +125,8 @@ enum UserEvent {
 use occlusion::WindowVisibility;
 
 struct App<G: Game> {
+    #[cfg(live_shaders)]
+    shaders: thrum_render::live_shaders::LiveShaders,
     placement: background::Placement,
     frame_visibility: frame_class::Visibility,
     extent_capture: Option<WindowExtentCapture>,
@@ -418,6 +420,7 @@ impl<G: WindowGame + 'static> App<G> {
         wake: EventLoopProxy<UserEvent>,
         target_frames: Option<usize>,
         game: G,
+        #[cfg(live_shaders)] shaders: thrum_render::live_shaders::LiveShaders,
     ) -> Self {
         let run_deadline = target_frames.map(|frames| {
             Duration::from_secs(30).max(
@@ -430,6 +433,8 @@ impl<G: WindowGame + 'static> App<G> {
         let retain_limit = target_frames.is_none().then_some(RETAINED_PROFILES);
         let reserved = target_frames.unwrap_or(RETAINED_PROFILES / 8);
         Self {
+            #[cfg(live_shaders)]
+            shaders: game.shader_session().cloned().unwrap_or(shaders),
             placement: background::Placement::default(),
             frame_visibility: frame_class::Visibility::default(),
             extent_capture: None,
@@ -995,6 +1000,8 @@ impl<G: WindowGame + 'static> App<G> {
             instance,
             surface,
             app: self.game.host_app(),
+            #[cfg(live_shaders)]
+            shaders: self.shaders.clone(),
             device_fault: self.game.window_device_fault(),
             #[cfg(native_pinned_metal)]
             metal_preparation: self.config.metal_preparation.clone(),
@@ -2414,7 +2421,7 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
 ) {
     crate::arguments::admit(&config, &[]);
     #[cfg(live_shaders)]
-    crate::engine_shaders::read();
+    let shaders = crate::engine_shaders::read();
     // This is the native shell process boundary. Read settings once before
     // starting AppKit, rather than reading the environment in the event/render paths.
     let mut leased = false;
@@ -2482,7 +2489,14 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
         }
     };
     let mut app = match game() {
-        Ok(game) => App::new(config, event_loop.create_proxy(), target_frames, game),
+        Ok(game) => App::new(
+            config,
+            event_loop.create_proxy(),
+            target_frames,
+            game,
+            #[cfg(live_shaders)]
+            shaders,
+        ),
         Err(error) => {
             eprintln!("{}: {error}", config.name);
             std::process::exit(2);

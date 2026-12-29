@@ -1093,6 +1093,15 @@ impl DeviceContext {
         &self.site
     }
 
+    /// Keep a development host's source files across device replacement. Bind the new
+    /// generation before making any shader on it.
+    #[cfg(live_shaders)]
+    #[must_use]
+    pub fn with_live_shaders(mut self, shaders: &crate::device::live_shaders::LiveShaders) -> Self {
+        self.site.follow_shaders(shaders);
+        self
+    }
+
     pub(crate) fn device(&self) -> &PipelineDevice {
         &self.site
     }

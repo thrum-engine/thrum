@@ -1,11 +1,11 @@
 //! The engine's own shader files, followed by the window and the offscreen hosts of a build with
 //! the `live-shaders` feature. [`thrum_render::live_shaders`] does the work.
 
-use std::{path::PathBuf, sync::LazyLock};
+use std::path::PathBuf;
 
 use thrum_render::{
     capabilities::{DeviceProfile, OpenedDevice},
-    live_shaders,
+    live_shaders::LiveShaders,
     present::SurfaceProfile,
     runtime::{FrameError, FrameWorld, RenderWorld, SceneSource},
 };
@@ -15,19 +15,22 @@ use crate::{
     offscreen::thread_policy::{INTERACTIVE, class, set_class},
 };
 
-/// The instance of every replacement device, whose own devices never compare equal.
-static INSTANCE: LazyLock<wgpu::Instance> =
-    LazyLock::new(thrum_render::capabilities::metal_instance);
-
 /// Read the shader files as the program starts, before anything slow: a save from here on is shown.
-pub fn read() {
-    drop(files(&[]));
+#[must_use]
+pub fn read() -> LiveShaders {
+    let shaders = LiveShaders::default();
+    drop(files(&shaders, &[]));
+    shaders
 }
 
 /// The files to watch, without the game's `own`, which it reloads itself.
-pub fn files(own: &[PathBuf]) -> impl Iterator<Item = (PathBuf, Kinds)> + use<> {
-    live_shaders::before_compiling(hurry);
-    live_shaders::watch(own)
+pub fn files(
+    shaders: &LiveShaders,
+    own: &[PathBuf],
+) -> impl Iterator<Item = (PathBuf, Kinds)> + use<> {
+    shaders.before_compiling(hurry);
+    shaders
+        .watch(own)
         .into_iter()
         .map(|path| (path, Kinds::SHADERS))
 }
@@ -47,12 +50,14 @@ fn hurry() {
     clippy::print_stderr,
     reason = "the person editing files is told that saves will not reload"
 )]
-pub(crate) fn follow(own: &[PathBuf]) -> Option<FileWatch> {
-    let wake = Box::new(|_| drop(reload("engine shaders")));
-    FileWatch::start(files(own).collect(), TICK, wake).unwrap_or_else(|error| {
-        eprintln!("cannot watch the engine's shaders: {error}");
-        None
-    })
+pub(crate) fn follow(shaders: &LiveShaders, own: &[PathBuf]) -> Option<FileWatch> {
+    let watched = shaders.clone();
+    let wake = Box::new(move |_| drop(reload(&watched, "engine shaders")));
+    FileWatch::start_with_shaders(shaders, files(shaders, own).collect(), TICK, wake)
+        .unwrap_or_else(|error| {
+            eprintln!("cannot watch the engine's shaders: {error}");
+            None
+        })
 }
 
 /// Bring the running shaders up to a save and say what became of it. The next frame shows it.
@@ -61,8 +66,8 @@ pub(crate) fn follow(own: &[PathBuf]) -> Option<FileWatch> {
     clippy::print_stderr,
     reason = "a saved shader's outcome is reported to the person editing the file"
 )]
-pub fn reload(name: &str) -> String {
-    let said = match live_shaders::reload() {
+pub fn reload(shaders: &LiveShaders, name: &str) -> String {
+    let said = match shaders.reload() {
         None => return String::new(),
         Some(Ok(reloaded)) => reloaded.to_string(),
         Some(Err(error)) => format!("{error}; the picture keeps the last good shaders"),
@@ -81,17 +86,18 @@ pub fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
     declare: impl FnOnce() -> crate::HostApp,
     surface: Option<SurfaceProfile>,
 ) -> Result<Option<OpenedDevice>, FrameError> {
-    if !live_shaders::take_remake() {
+    let current = host.device_capabilities();
+    if !current.site().shaders().take_remake() {
         return Ok(None);
     }
-    let current = host.device_capabilities();
+    let instance = thrum_render::capabilities::metal_instance();
     let generation = current.generation() + 1;
     let preferred = current.recipe().ok();
     let app = declare();
     let open = || {
         pollster::block_on(
             app.recipe(DeviceProfile::Native, generation, None, false)
-                .open(&INSTANCE, None),
+                .open(&instance, None),
         )
         .map_err(|error| {
             FrameError::DeviceLost(format!("no device for the saved shaders: {error}"))
@@ -107,6 +113,9 @@ pub fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
     if let Some(recipe) = preferred {
         opened.capabilities = opened.capabilities.with_preferred_recipe(recipe);
     }
+    opened.capabilities = opened
+        .capabilities
+        .with_live_shaders(current.site().shaders());
     let inputs = host.device_prepare_inputs()?;
     let mut prepared =
         pollster::block_on(inputs.prepare(&opened.capabilities, &opened.queue, surface))?;

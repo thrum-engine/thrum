@@ -2,9 +2,12 @@
 
 use std::ops::Deref;
 
-use super::PipelineDevice;
 #[cfg(native_pinned_metal)]
-use crate::capabilities::metallib::{InputKeys, KeyedInput};
+mod keys;
+#[cfg(native_pinned_metal)]
+pub(crate) use keys::InputKeys;
+#[cfg(native_pinned_metal)]
+use keys::KeyedInput;
 #[cfg(native_pinned_metal)]
 use std::sync::Arc;
 
@@ -55,34 +58,5 @@ impl<T> Deref for PipelineInput<T> {
             #[cfg(native_pinned_metal)]
             Input::Keyed(input) => &input.handle,
         }
-    }
-}
-
-impl PipelineDevice {
-    /// Create a bind group layout for use in a pipeline layout.
-    pub fn create_bind_group_layout(
-        &self,
-        desc: &wgpu::BindGroupLayoutDescriptor<'_>,
-    ) -> PipelineInput<wgpu::BindGroupLayout> {
-        let layout = wgpu::Device::create_bind_group_layout(self, desc);
-        #[cfg(native_pinned_metal)]
-        if let Some(preparation) = self.metal_preparation() {
-            return preparation.bindings(layout, desc.entries);
-        }
-        PipelineInput::raw(layout)
-    }
-
-    /// Create a pipeline layout. Each explicit group must carry its descriptor
-    /// metadata for the layout to have a Metal stage key.
-    pub fn create_pipeline_layout(
-        &self,
-        desc: &wgpu::PipelineLayoutDescriptor<'_>,
-    ) -> PipelineInput<wgpu::PipelineLayout> {
-        let layout = wgpu::Device::create_pipeline_layout(self, desc);
-        #[cfg(native_pinned_metal)]
-        if let Some(preparation) = self.metal_preparation() {
-            return preparation.layout(layout, desc);
-        }
-        PipelineInput::raw(layout)
     }
 }

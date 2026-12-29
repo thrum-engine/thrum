@@ -13,7 +13,7 @@ use thrum_render::{
 };
 use thrum_scene_kit::sky::{FixtureScene, SkyScene, StillWorld};
 use thrum_test_support::paired::{
-    ADDS_WORK, AddedWork, Stage, scale, shader_edits, try_shader_edits,
+    ADDS_WORK, AddedWork, ShaderEdits, Stage, scale, shader_edits, try_shader_edits,
 };
 use water_scene::shore::valley::{Arm, Reach};
 
@@ -64,7 +64,10 @@ impl Walk {
 }
 
 #[derive(Default)]
-struct River(Option<Walk>);
+struct River {
+    trial: ShaderEdits,
+    prepared: Option<Walk>,
+}
 
 impl Program for River {
     type Error = String;
@@ -76,12 +79,13 @@ impl Program for River {
                 request.walk
             ));
         }
-        let stage = pollster::block_on(Stage::open(request.output, OUTPUT_FORMAT))
+        let mut stage = pollster::block_on(Stage::open(request.output, OUTPUT_FORMAT))
             .map_err(|error| error.to_string())?;
         let replay = Arm::default()
             .build(Reach::Bend)
             .map_err(|error| error.to_string())?;
         let mut game = added_work(replay.scene.game.with_recipe_temporal_sampling());
+        self.trial.bind(&mut stage);
         let opened = &stage.opened;
         let mut host = pollster::block_on(game.prepare(
             Gpu {
@@ -94,7 +98,8 @@ impl Program for River {
         ))
         // An edited shader that does not compile says more than the pipeline that wanted it.
         .map_err(|error| {
-            shader_edits().map_or_else(|refused| refused.to_string(), |_| error.to_string())
+            shader_edits(&self.trial)
+                .map_or_else(|refused| refused.to_string(), |_| error.to_string())
         })?
         .host;
         host.set_render_scale(scale(request.scale_percent).map_err(|error| error.to_string())?)
@@ -115,7 +120,7 @@ impl Program for River {
                 .into_iter()
                 .map(|knob| (knob.name, knob.value.to_string())),
         );
-        if let Some(shaders) = shader_edits().map_err(|error| error.to_string())? {
+        if let Some(shaders) = shader_edits(&self.trial).map_err(|error| error.to_string())? {
             settings.insert("shaders each edit changed".to_owned(), shaders);
         }
         let mut walk = Walk {
@@ -127,7 +132,7 @@ impl Program for River {
         for now in 0..SETTLING_FRAMES {
             walk.draw(0, now)?;
         }
-        self.0 = Some(walk);
+        self.prepared = Some(walk);
         Ok(Prepared {
             frames: FRAMES,
             settings,
@@ -135,7 +140,7 @@ impl Program for River {
     }
 
     fn draw(&mut self, frame: u32) -> Result<Frame, String> {
-        let walk = self.0.as_mut().ok_or("draw before prepare")?;
+        let walk = self.prepared.as_mut().ok_or("draw before prepare")?;
         let drawn = walk.draw(frame, SETTLING_FRAMES + frame)?;
         let source = thrum_render::extract::SourceTick {
             tick: drawn.sample.tick,
@@ -188,15 +193,13 @@ pub(crate) fn run() -> std::io::Result<()> {
         let line = serde_json::to_string(&times)?;
         return std::io::stdout().write_all(format!("{line}\n").as_bytes());
     }
+    let mut program = River::default();
     if let Some(edits) = std::env::args_os().nth(2) {
-        try_shader_edits(&std::fs::read_to_string(edits)?).map_err(std::io::Error::other)?;
+        program.trial =
+            try_shader_edits(&std::fs::read_to_string(edits)?).map_err(std::io::Error::other)?;
     }
     let quality = water_scene::settings::quality_from_variables(|_| argument.clone())
         .map_err(std::io::Error::other)?;
     water_scene::quality::set_launch(quality);
-    serve(
-        &mut River::default(),
-        std::io::stdin().lock(),
-        std::io::stdout(),
-    )
+    serve(&mut program, std::io::stdin().lock(), std::io::stdout())
 }

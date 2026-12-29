@@ -228,6 +228,10 @@ impl<G: Game> Offscreen<G> {
         capabilities: &DeviceContext,
         queue: &wgpu::Queue,
     ) -> Result<(), FrameError> {
+        #[cfg(live_shaders)]
+        let capabilities = &capabilities
+            .clone()
+            .with_live_shaders(self.device.shaders());
         let mut candidate = self
             .host
             .device_prepare_inputs()?
@@ -294,7 +298,14 @@ impl<G: Game> Offscreen<G> {
             return Err(OffscreenError::EmptyExtent);
         }
         #[cfg(live_shaders)]
-        let engine_shaders = crate::engine_shaders::follow(&game.reload_files());
+        let trial = game
+            .shader_session()
+            .map(|session| capabilities.clone().with_live_shaders(session));
+        #[cfg(live_shaders)]
+        let capabilities = trial.as_ref().unwrap_or(capabilities);
+        #[cfg(live_shaders)]
+        let engine_shaders =
+            crate::engine_shaders::follow(capabilities.site().shaders(), &game.reload_files());
         let prepared = pollster::block_on(game.prepare(
             Gpu {
                 device,

@@ -17,7 +17,7 @@ const NOWHERE: Span = Span::UNDEFINED;
 
 /// Replace every mask that a fragment entry writes by a read of its barycentric coordinates, and say
 /// whether there was one.
-pub(super) fn without_masks(module: &mut Module) -> bool {
+pub(crate) fn without_masks(module: &mut Module) -> bool {
     let mut entries = std::mem::take(&mut module.entry_points);
     let mut changed = false;
     for entry in &mut entries {

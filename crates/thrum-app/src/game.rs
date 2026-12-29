@@ -190,6 +190,12 @@ pub trait Game {
     /// One declaration for the first device, retries and recovery.
     fn host_app(&self) -> crate::HostApp;
 
+    /// A development host can provide the session that read its trial edits at launch.
+    #[cfg(live_shaders)]
+    fn shader_session(&self) -> Option<&thrum_render::live_shaders::LiveShaders> {
+        None
+    }
+
     /// Explicit diagnostic fault injected into the Mac window's device open path.
     #[cfg(target_os = "macos")]
     fn window_device_fault(&self) -> Option<WindowDeviceFault> {

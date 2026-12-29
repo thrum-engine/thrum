@@ -23,7 +23,7 @@ bytes.
 **`thrum-asset-gpu` puts them on the GPU.** `CookedAssets` is one scene contribution. It loads, uploads, switches and
 draws the placed models. It lends textures to other passes and hands new geometry to entities.
 
-**`thrum-render` reloads its own shaders** (`thrum-render/src/live_shaders.rs`). This is a separate loop with no store
+**`thrum-render` reloads its own shaders** (`thrum-render/src/device/live_shaders.rs`). This is a separate loop with no store
 and no cooking.
 
 A **store** is a folder. `cas/` holds products, each named by the BLAKE3 hash of its bytes. A **manifest** is itself a
@@ -188,13 +188,18 @@ neither loopback nor listed with `--allow-origin`. The client checks length and 
 ## Saved engine shaders
 
 A Mac program built with `live-shaders` and run from its checkout follows the engine's `.wgsl` files under `crates/` and
-`examples/`. `./dev scene` and a game's `dev` feature select it. In an ordinary build the module is not there and a
-pipeline is wgpu's own type.
+`examples/` and the fixtures under `tests/`. `./dev scene` and a game's `dev` feature select it. In an ordinary build
+the module is absent and a pipeline is wgpu's own type.
+
+Each device starts with a separate `LiveShaders` session. Its files, trial edits, frame count and waiting pipelines
+belong to that host. A replacement takes the session before preparing its first shader. Recipes keep the compiler
+and ledger alive without keeping the session itself alive.
 
 The engine joins each shader from many files, so a saved file is not a shader. `joined_text.rs` finds the changed lines
 inside every text that was joined from that file: one that holds at least half of the lines no other shader file has.
-Those texts compile on up to six threads beside the frames. The next frame installs every new pipeline together and
-restarts the picture's history. A refused shader installs nothing, and its error names the file and line that was saved.
+Those texts compile on up to six threads beside the frames. The host checks the new modules and every pipeline that
+uses them before publishing any version. The next frame installs the pipelines together and restarts the picture's
+history. A refusal drops the candidate and names the file and line that was saved.
 
 A save counts from launch. The program reads the files before it prepares the scene, and the watch compares with what was
 read. A save made after the build ended but before that is named on the terminal, because only a new build can show it.

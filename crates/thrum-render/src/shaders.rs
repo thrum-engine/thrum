@@ -3,14 +3,14 @@ use std::borrow::Cow;
 
 use crate::{
     capabilities::{LampShadowMethod, RayProvider, SunShadowMethod},
-    runtime::PipelineInput,
+    device::PipelineInput,
     synthetic::scene_source::SunShadows,
 };
 
 #[cfg(any(test, target_os = "macos", target_os = "ios"))]
 pub(crate) mod counted_loops;
 #[cfg(any(test, target_os = "macos", target_os = "ios"))]
-mod covered_edges;
+pub(crate) mod covered_edges;
 
 pub(crate) const CLUSTER_PROBE_WORKGROUP: u32 = 64;
 
@@ -985,7 +985,7 @@ impl ShaderDevice for wgpu::Device {
     }
 }
 
-impl ShaderDevice for crate::runtime::PipelineDevice {
+impl ShaderDevice for crate::device::PipelineDevice {
     fn create_wgsl_module(
         &self,
         desc: wgpu::ShaderModuleDescriptor<'_>,
@@ -1100,102 +1100,6 @@ pub(crate) fn compile_ray_batch(
 ) -> PipelineInput<wgpu::ShaderModule> {
     let source = ray_batch_source(provider, environment_source, hit_radiance_source);
     compile(device, "ray batch compute", source.into())
-}
-
-impl crate::runtime::PipelineDevice {
-    /// Create a shader module and remember its WGSL identity during Metal preparation.
-    pub fn create_shader_module(
-        &self,
-        desc: wgpu::ShaderModuleDescriptor<'_>,
-    ) -> PipelineInput<wgpu::ShaderModule> {
-        #[cfg(live_shaders)]
-        return crate::live_shaders::module(self, desc);
-        #[cfg(not(live_shaders))]
-        self.create_module(desc)
-    }
-
-    /// Create a shader module from exactly the given text.
-    pub(crate) fn create_module(
-        &self,
-        desc: wgpu::ShaderModuleDescriptor<'_>,
-    ) -> PipelineInput<wgpu::ShaderModule> {
-        #[cfg(native_pinned_metal)]
-        let preparation = self.metal_preparation();
-        #[cfg(native_pinned_metal)]
-        let source = preparation.and_then(|_| match &desc.source {
-            wgpu::ShaderSource::Wgsl(source) => Some(blake3::hash(source.as_bytes())),
-            _ => None,
-        });
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let shader = self.create_metal_module(desc);
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let shader = wgpu::Device::create_shader_module(self, desc);
-        #[cfg(native_pinned_metal)]
-        if let (Some(preparation), Some(source)) = (preparation, source) {
-            return preparation.shader(shader, source);
-        }
-        PipelineInput::raw(shader)
-    }
-
-    /// Create a shader module from the text as it is written, whose lines a refusal can name.
-    #[cfg(live_shaders)]
-    pub(crate) fn written_module(
-        &self,
-        desc: wgpu::ShaderModuleDescriptor<'_>,
-    ) -> wgpu::ShaderModule {
-        wgpu::Device::create_shader_module(self, desc)
-    }
-
-    /// Leave out what a shader does not need on Metal: the sample mask that keeps the edges of an
-    /// opaque entry's triangles, which hides nothing behind it, and a count in loops that end anyway.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    #[expect(
-        unsafe_code,
-        reason = "wgpu takes a shader without its loop counts only on the caller's word"
-    )]
-    fn create_metal_module(&self, desc: wgpu::ShaderModuleDescriptor<'_>) -> wgpu::ShaderModule {
-        let wgpu::ShaderSource::Wgsl(source) = &desc.source else {
-            return wgpu::Device::create_shader_module(self, desc);
-        };
-        // What doesn't parse is refused below, in its own words.
-        let Ok(mut module) = wgpu::naga::front::wgsl::parse_str(source) else {
-            return wgpu::Device::create_shader_module(self, desc);
-        };
-        let mut checks = wgpu::ShaderRuntimeChecks::checked();
-        checks.force_loop_bounding = counted_loops::keep_counts(&module);
-        let barycentrics = self
-            .features()
-            .contains(wgpu::Features::SHADER_BARYCENTRICS);
-        let desc = if barycentrics && covered_edges::without_masks(&mut module) {
-            wgpu::ShaderModuleDescriptor {
-                label: desc.label,
-                source: wgpu::ShaderSource::Naga(Cow::Owned(module)),
-            }
-        } else {
-            desc
-        };
-        // SAFETY: Every check stays but the one that ends endless loops, and each loop here counts to a
-        // bound or follows a ray query to its end.
-        unsafe { self.create_shader_module_trusted(desc, checks) }
-    }
-}
-
-/// Create a native module from the stage record and Metal library from the local cook.
-///
-/// # Safety
-/// The recipe must admit passthrough, and the caller must verify the library belongs to the
-/// same shader and pipeline layout as the checked WGSL catalog entry.
-#[cfg(native_pinned_metal)]
-#[expect(
-    unsafe_code,
-    reason = "wgpu requires the caller to establish native shader provenance"
-)]
-pub(crate) unsafe fn compile_metal_library(
-    device: &wgpu::Device,
-    desc: wgpu::ShaderModuleDescriptorPassthrough<'_>,
-) -> wgpu::ShaderModule {
-    // SAFETY: The caller provides the registry admission and exact build-time stage identity.
-    unsafe { device.create_shader_module_passthrough(desc) }
 }
 
 fn visibility_source() -> &'static str {

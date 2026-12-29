@@ -19,8 +19,25 @@ pub(crate) mod queries;
 ))]
 pub(crate) mod timestamp;
 pub use pool::{DeviceGeneration, DevicePool, PoolLease, ProductSerial};
+mod compile;
+mod pipeline;
 mod preparation_inputs;
-pub use creation::PipelineDevice;
+pub use pipeline::{ComputePipeline, PipelineDevice, RenderPipeline};
+#[cfg(native_pinned_metal)]
+pub(crate) use preparation_inputs::InputKeys;
+#[cfg(any(live_shaders, test))]
+#[cfg_attr(
+    not(live_shaders),
+    expect(
+        dead_code,
+        unreachable_pub,
+        reason = "only a build that reloads shaders installs and exports new versions"
+    )
+)]
+mod live_pipeline;
+#[cfg(live_shaders)]
+pub mod live_shaders;
+
 pub use preparation_inputs::PipelineInput;
 
 /// The adapter facts admitted by this request. A restricted copy can narrow them without

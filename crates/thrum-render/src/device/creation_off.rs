@@ -1,18 +1,16 @@
 //! Default build: the proof counters' call sites compile to direct wgpu calls.
 //! Enable the `creation-counters` feature for the diagnostic in `creation.rs`.
 
-/// The pipeline creation authority of one device generation. In default
-/// builds [`render`](Self::render) and [`compute`](Self::compute) call
-/// wgpu directly unless the Mac launch selects offline Metal stages.
+/// The native compiler and counters, retained when a live recipe needs to build again.
 #[derive(Clone, Debug)]
-pub struct PipelineDevice(
+pub(super) struct Compiler(
     wgpu::Device,
     super::observer::Observer,
     #[cfg(native_pinned_metal)]
     Option<std::sync::Arc<crate::capabilities::metallib::PipelinePreparation>>,
 );
 
-impl PipelineDevice {
+impl Compiler {
     pub(crate) fn observer(&self) -> &super::observer::Observer {
         &self.1
     }
@@ -30,7 +28,7 @@ impl PipelineDevice {
     /// A site for a raw device. Identical to a minted one in default builds.
     #[inline]
     #[must_use]
-    pub fn untracked(device: wgpu::Device) -> Self {
+    pub(super) fn untracked(device: wgpu::Device) -> Self {
         Self(
             device,
             super::observer::Observer::default(),
@@ -114,7 +112,7 @@ impl PipelineDevice {
         clippy::unused_self,
         reason = "mirrors the tracked site's transition call"
     )]
-    pub fn transition(&self, _label: &'static str) -> CreationRegion {
+    pub(super) fn transition(&self, _label: &'static str) -> CreationRegion {
         CreationRegion
     }
 
@@ -128,7 +126,7 @@ impl PipelineDevice {
     }
 }
 
-impl std::ops::Deref for PipelineDevice {
+impl std::ops::Deref for Compiler {
     type Target = wgpu::Device;
 
     #[inline]

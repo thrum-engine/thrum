@@ -132,7 +132,7 @@ pub(super) fn record(hosted: LiveHost, output: &Path, extent: [u32; 2]) -> Resul
         }
     }
     let record = serde_json::json!({
-        "shaders_edited": edited()?,
+        "shaders_edited": edited(#[cfg(feature = "dev")] offscreen.host().device_capabilities().site().shaders())?,
         "target": "mac-metal",
         "adapter": format!("{:?}", capabilities.adapter()),
         "extent": extent,
@@ -205,10 +205,12 @@ struct Turns {
     not(feature = "dev"),
     expect(clippy::unnecessary_wraps, reason = "a finished game edits no shader")
 )]
-pub(super) fn edited() -> Result<Option<String>, Failure> {
+pub(super) fn edited(
+    #[cfg(feature = "dev")] shaders: &thrum_render::live_shaders::LiveShaders,
+) -> Result<Option<String>, Failure> {
     #[cfg(feature = "dev")]
     {
-        let shaders = thrum_render::live_shaders::edited().map_err(|error| error.to_string())?;
+        let shaders = shaders.edited().map_err(|error| error.to_string())?;
         if let Some(unused) = shaders.iter().position(|&shaders| shaders == 0) {
             let edit = unused + 1;
             return Err(
@@ -268,7 +270,10 @@ fn open_turns(
     )]
     let mut settings = serde_json::json!({"recipe": format!("{:?}", capabilities.recipe())});
     #[cfg(feature = "dev")]
-    if let Some(shaders) = edited()? {
+    if let Some(shaders) = edited(
+        #[cfg(feature = "dev")]
+        offscreen.host().device_capabilities().site().shaders(),
+    )? {
         settings["shaders each edit changed"] = shaders.into();
     }
     Ok((
@@ -400,9 +405,10 @@ mod tests {
     /// Every run without a window ends here, whatever it was asked to make.
     #[test]
     fn an_edit_that_no_shader_holds_is_refused_by_every_run() {
-        let ends = || super::super::ended(ControlFlow::<_, ()>::Break(Ok(())));
+        let shaders = thrum_render::live_shaders::LiveShaders::default();
+        let ends = || super::super::ended(ControlFlow::<_, ()>::Break(Ok(())), &shaders);
         assert!(matches!(ends(), ControlFlow::Break(Ok(()))));
-        thrum_render::live_shaders::try_edits("no shader says this\0nor this").unwrap();
+        shaders.try_edits("no shader says this\0nor this").unwrap();
         let ControlFlow::Break(Err(refused)) = ends() else {
             panic!("it was accepted");
         };
@@ -410,7 +416,7 @@ mod tests {
             refused,
             "edit 1 finds its text in none of the scene's shaders"
         );
-        thrum_render::live_shaders::try_edits("").unwrap();
+        shaders.try_edits("").unwrap();
     }
 
     #[test]

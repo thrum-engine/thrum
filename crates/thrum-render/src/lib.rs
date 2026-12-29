@@ -39,18 +39,8 @@ pub mod hook;
 #[cfg(any(live_shaders, test))]
 mod joined_text;
 mod light_group;
-#[cfg(any(live_shaders, test))]
-#[cfg_attr(
-    not(live_shaders),
-    expect(
-        dead_code,
-        unreachable_pub,
-        reason = "only a build that reloads shaders installs and exports new versions"
-    )
-)]
-mod live_pipeline;
 #[cfg(live_shaders)]
-pub mod live_shaders;
+pub use device::live_shaders;
 pub mod look;
 pub mod memory;
 pub mod monitor;

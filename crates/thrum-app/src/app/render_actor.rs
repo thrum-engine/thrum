@@ -357,7 +357,7 @@ impl<G: Game> Actor<G> {
         reply.outcome = match job {
             // The ordinary recovery then makes everything again from the saved shaders.
             #[cfg(live_shaders)]
-            RenderJob::Frame(_) if thrum_render::live_shaders::take_remake() => {
+            RenderJob::Frame(_) if self.gpu.capabilities.site().shaders().take_remake() => {
                 self.gpu.device.destroy();
                 RenderOutcome::DeviceLost
             }
