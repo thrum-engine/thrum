@@ -34,6 +34,7 @@ thrum-asset-gpu::it	cooked_view_gpu::model_instances::a_cloak_is_drawn_where_its
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::a_large_skin_far_from_its_rest_is_whole_in_the_first_picture_of_it	workspace
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::a_list_shows_each_copy_as_it_is_and_draws_a_thousand_at_once	workspace
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::a_moving_copy_stops_a_lamps_light	workspace
+thrum-asset-gpu::it	cooked_view_gpu::model_instances::replacing_a_device_retires_borrowed_models_with_their_resident_set	workspace
 thrum-asset-gpu::it	cooked_view_gpu::model_materials::a_model_draws_the_materials_in_its_own_file	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	drawn_publication::remote_feed_reports_the_head_its_drawn_set_was_fetched_with	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	drawn_publication::stores_report_their_own_roots_and_a_reload_switches_on_submit	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace

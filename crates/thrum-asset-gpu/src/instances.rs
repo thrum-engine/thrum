@@ -152,12 +152,29 @@ pub(crate) struct Shared {
     stats: Mutex<InstanceStats>,
     /// The models to hold, by index, in order.
     kept: Mutex<Arc<[usize]>>,
-    /// The models a submitted frame holds, or `None` before the first.
-    resident: Mutex<Option<Arc<[usize]>>>,
+    /// Residency and the loans that refer to it become visible and retire under the same lock.
+    publication: Mutex<Option<Publication>>,
     /// The models whose last preparation failed.
     refused: Mutex<Option<Arc<[usize]>>>,
-    /// What each model in the resident set was cooked with, for whoever poses its copies.
-    lent: Mutex<Vec<Lent>>,
+}
+
+struct Publication {
+    device: thrum_render::capabilities::DeviceGeneration,
+    models: Arc<[usize]>,
+    loans: Arc<[Lent]>,
+}
+
+impl Shared {
+    fn publish(&self, next: Publication) {
+        let retired = self.publication().replace(next);
+        drop(retired);
+    }
+
+    fn publication(&self) -> std::sync::MutexGuard<'_, Option<Publication>> {
+        self.publication
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A model without its skeleton as the device holds it, and the materials of its parts.
@@ -216,9 +233,8 @@ impl ModelInstances {
                 list: Mutex::default(),
                 stats: Mutex::default(),
                 kept: Mutex::new(all),
-                resident: Mutex::default(),
+                publication: Mutex::default(),
                 refused: Mutex::default(),
-                lent: Mutex::default(),
             }),
             open: draw::open,
         }
@@ -254,8 +270,10 @@ impl ModelInstances {
     /// publication is drawn on this device.
     #[must_use]
     pub fn resident(&self) -> Option<Arc<[usize]>> {
-        let resident = self.shared.resident.lock();
-        resident.unwrap_or_else(PoisonError::into_inner).clone()
+        self.shared
+            .publication()
+            .as_ref()
+            .map(|set| Arc::clone(&set.models))
     }
 
     /// Whether the store refused the models that are wanted now. [`crate::CookedStats::errors`]
@@ -277,12 +295,9 @@ impl ModelInstances {
             .unwrap_or_else(PoisonError::into_inner) = models;
     }
 
-    pub(crate) fn landed(&self, models: Option<Arc<[usize]>>) {
-        *self
-            .shared
-            .resident
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = models;
+    pub(crate) fn retire(&self) {
+        let retired = self.shared.publication().take();
+        drop(retired);
     }
 
     /// Show exactly these copies from the next frame on. The list that was shown is returned
@@ -327,8 +342,14 @@ impl ModelInstances {
     }
 
     /// `model` as it stands at rest, once it is resident. One saved again is another.
-    pub(crate) fn still(&self, model: usize) -> Option<Still> {
-        self.lent(model)?.still
+    pub(crate) fn still(
+        &self,
+        device: &thrum_render::capabilities::DeviceGeneration,
+        model: usize,
+    ) -> Option<Still> {
+        let publication = self.shared.publication();
+        let set = publication.as_ref().filter(|set| set.device == *device)?;
+        set.loans.get(model)?.still.clone()
     }
 
     /// Whether these are clones of one list.
@@ -345,9 +366,12 @@ impl ModelInstances {
     }
 
     fn lent(&self, model: usize) -> Option<Lent> {
-        let lent = self.shared.lent.lock();
-        let lent = lent.unwrap_or_else(PoisonError::into_inner);
-        lent.get(model).cloned()
+        self.shared
+            .publication()
+            .as_ref()?
+            .loans
+            .get(model)
+            .cloned()
     }
 
     /// What the last submitted frame drew.
@@ -430,6 +454,8 @@ pub const COPIES: &str = "model copies";
 
 /// A list bound to the models of one resident set.
 pub(crate) trait BoundInstances: wgpu::WasmNotSend {
+    /// A bind is tentative until a frame using the set has been submitted.
+    fn publish(&self, models: Arc<[usize]>, device: &thrum_render::capabilities::DeviceGeneration);
     /// Take the list as it stands and stage what this frame reads of it.
     fn upload(
         &self,

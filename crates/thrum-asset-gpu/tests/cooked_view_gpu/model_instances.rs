@@ -554,3 +554,46 @@ fn a_cloak_is_drawn_where_its_points_are() {
     // Without a frame for every point it is drawn at rest.
     assert_eq!(seen(1.5, points - 1), ["cloak", "none"]);
 }
+
+#[test]
+fn replacing_a_device_retires_borrowed_models_with_their_resident_set() {
+    let Some(Opened {
+        gpu,
+        device,
+        queue,
+        capabilities,
+    }) = device("retire borrowed models")
+    else {
+        return;
+    };
+    let scratch = Scratch::new("retire-borrowed-models");
+    let store = cooked(&scratch, |source| {
+        gate().write_glb(&source.join("gate.glb")).expect("gate");
+    });
+    let models = ModelInstances::new(vec![InstancedModel {
+        name: "gate".into(),
+        clips: vec!["Open".into(), "Away".into()],
+        walks: false,
+        cloths: Vec::new(),
+    }]);
+    let mut config = CookedConfig::new(store.root().to_path_buf(), Vec::new());
+    config.instances = Some(models.clone());
+    let mut scene = Models::open(&queue, &capabilities, [EXPOSURE, SUN_LUX], config);
+    let (_replacement, queue, caps) = gpu
+        .fresh_adapter()
+        .device_with_hardware(
+            thrum_test_support::Profile::Portable,
+            &thrum_test_support::Restriction::default(),
+            2,
+            &[],
+        )
+        .expect("replacement device");
+    scene.replace_device(&device, &queue, &caps, |ready| {
+        assert_eq!(models.resident().is_some(), ready);
+        assert_eq!(
+            models.clips(0).len(),
+            if ready { 2 } else { 0 },
+            "the clips and file-tree meshes belong to the same publication"
+        );
+    });
+}

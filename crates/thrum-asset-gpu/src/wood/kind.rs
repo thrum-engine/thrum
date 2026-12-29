@@ -33,6 +33,7 @@ pub struct PlantShape {
 
 /// What makes and binds plants, for as long as the device lasts.
 pub(super) struct Kit {
+    pub(super) key: thrum_render::capabilities::DeviceGeneration,
     pub(super) device: DeviceSite,
     pub(super) queue: wgpu::Queue,
     material: PipelineInput<wgpu::BindGroupLayout>,
@@ -47,7 +48,11 @@ pub(super) struct Kit {
 }
 
 impl Kit {
-    pub(super) fn new(device: &DeviceSite, queue: &wgpu::Queue) -> Self {
+    pub(super) fn new(
+        device: &DeviceSite,
+        queue: &wgpu::Queue,
+        key: thrum_render::capabilities::DeviceGeneration,
+    ) -> Self {
         let material = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wood material"),
             entries: &thrum_render::binding::scene_material_entries(),
@@ -65,6 +70,7 @@ impl Kit {
             })
         };
         Self {
+            key,
             sheet: Sheet::new(device, queue),
             relief: programs::relief_layout(device),
             bakers: Bakers::new(device, &material),

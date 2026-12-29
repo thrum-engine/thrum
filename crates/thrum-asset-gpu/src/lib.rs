@@ -615,10 +615,9 @@ impl CookedConfig {
         }
     }
 
-    /// Tell the game's list which models the drawn set holds, or that no set is drawn.
-    fn landed(&self, drawn: Option<&load::Demand>) {
+    fn retire_models(&self) {
         if let Some(list) = &self.instances {
-            list.landed(drawn.map(|demand| Arc::clone(&demand.models)));
+            list.retire();
         }
     }
 
@@ -904,6 +903,7 @@ fn publish_ground(stats: &Mutex<CookedStats>, accepted: Option<Arc<ground::Groun
 
 /// Loader thread and channels for one device generation.
 struct Live {
+    device_key: thrum_render::capabilities::DeviceGeneration,
     #[cfg(feature = "draw-probe")]
     sun_caster_draws: std::cell::RefCell<Vec<usize>>,
     generation: u64,
@@ -1084,6 +1084,25 @@ impl Drop for Live {
 }
 
 impl Live {
+    /// Publish loans only for the set that crossed the submission boundary. Spare and
+    /// abandoned bindings must leave the visible model list alone.
+    fn install_set(
+        &mut self,
+        config: &CookedConfig,
+        set: Arc<load::ResidentSet>,
+        bound: Option<Solid<draw::Bound>>,
+    ) {
+        if let Some(rows) = &config.rows
+            && let Ok(mut shown) = rows.shown.lock()
+        {
+            shown.clone_from(&set.rows);
+        }
+        if let Some(copies) = bound.as_ref().and_then(|bound| bound.instances.as_ref()) {
+            copies.publish(Arc::clone(&set.demand.models), &self.device_key);
+        }
+        self.current = Some((set, bound));
+    }
+
     fn draw_pipelines(&self) -> &draw::Pipelines {
         self.pipelines.as_ref().expect("bound 3D draw pipelines")
     }
@@ -1187,6 +1206,7 @@ pub mod draw_probe;
 mod sampled_bytes;
 
 struct PreparedCooked {
+    device_key: thrum_render::capabilities::DeviceGeneration,
     target: material::Target,
     pipelines: Solid<draw::Pipelines>,
     readback: Option<Readback>,
@@ -1535,7 +1555,13 @@ impl CookedAssets {
         }
     }
 
-    fn start(&self, loader: load::Loader, generation: u64, draw: Option<PreparedCooked>) -> Live {
+    fn start(
+        &self,
+        loader: load::Loader,
+        generation: u64,
+        device_key: thrum_render::capabilities::DeviceGeneration,
+        draw: Option<PreparedCooked>,
+    ) -> Live {
         if let Ok(mut stats) = self.stats.lock() {
             stats.profile_choice = Some(loader.choice.clone());
         }
@@ -1608,6 +1634,7 @@ impl CookedAssets {
             }
         };
         Live {
+            device_key,
             #[cfg(feature = "draw-probe")]
             sun_caster_draws: std::cell::RefCell::default(),
             generation,
@@ -1670,7 +1697,8 @@ impl CookedAssets {
         let stages = pipelines.uses_mesh_stages();
         let rays = RayDemand::of(surface);
         let reuse = self.live.as_ref().filter(|live| {
-            live.generation == surface.generation
+            live.device_key == *surface.device_key
+                && live.generation == surface.generation
                 && live
                     .pipelines
                     .as_ref()
@@ -1695,6 +1723,7 @@ impl CookedAssets {
         let reuse_live = reuse.is_some() && !retiring_rays;
         let loader = (!reuse_live).then(|| self.prepare_loader(surface, &pipelines));
         PreparedCooked {
+            device_key: surface.device_key.clone(),
             target,
             pipelines: Solid::new(pipelines),
             readback,
@@ -1828,7 +1857,7 @@ impl CookedAssets {
             } else {
                 // An incompatible device or draw stream needs new residency.
                 self.lease.clear();
-                self.config.landed(None);
+                self.config.retire_models();
                 if let Some(rows) = &self.config.rows {
                     rows.updates.invalidate_device();
                 }
@@ -1855,6 +1884,7 @@ impl CookedAssets {
             self.live = Some(self.start(
                 prepared.loader.take().expect("staged cooked loader"),
                 generation,
+                prepared.device_key.clone(),
                 Some(prepared),
             ));
         }
@@ -2371,18 +2401,16 @@ impl FeatureEntry for CookedAssets {
             return Err(thrum_render::runtime::FrameError::Scene(reason));
         }
         let generation = surface.capabilities.generation();
-        if self
-            .live
-            .as_ref()
-            .is_some_and(|live| live.generation == generation)
-        {
+        if self.live.as_ref().is_some_and(|live| {
+            live.device_key == *surface.capabilities.key() && live.generation == generation
+        }) {
             return Ok(());
         }
         let device = surface.capabilities.site();
         let loader = self.texture_loader(device, generation);
         self.lease.clear();
         self.live = None;
-        self.config.landed(None);
+        self.config.retire_models();
         if let Ok(mut stats) = self.stats.lock() {
             (stats.drawn, stats.drawn_manifest_hash) = (None, None);
             stats.drawn_placements.clear();
@@ -2391,7 +2419,7 @@ impl FeatureEntry for CookedAssets {
             stats.drawn_device_generation = None;
             stats.draw_path = None;
         }
-        self.live = Some(self.start(loader, generation, None));
+        self.live = Some(self.start(loader, generation, surface.capabilities.key().clone(), None));
         Ok(())
     }
 
@@ -2846,16 +2874,10 @@ impl FeatureEntry for CookedAssets {
                     row_base_colours: set.row_base_colour_report(),
                 });
             }
-            if let Some(rows) = &self.config.rows
-                && let Ok(mut shown) = rows.shown.lock()
-            {
-                shown.clone_from(&set.rows);
-            }
             if !set.row_base_colours.is_empty() || !set.skins.is_empty() {
                 self.drawn_restore = Some((set.head, set.remote_generation.clone()));
             }
-            self.config.landed(Some(&set.demand));
-            live.current = Some((set, pending.bound));
+            live.install_set(&self.config, set, pending.bound);
         }
         // Whatever this frame drew is now in the scene's previous frame, unless the frame was a
         // capture, which leaves view history where it was.

@@ -332,12 +332,8 @@ impl Stage for Arc<Opened> {
                 clips: resident.product.clips().to_vec(),
             }
         });
-        *list
-            .shared
-            .lent
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = lent.collect();
         Box::new(Bound {
+            loans: lent.collect(),
             opened: Arc::clone(self),
             shared: Arc::clone(&list.shared),
             state: RefCell::new(State::new(self, shapes)),
@@ -571,6 +567,7 @@ struct State {
 }
 
 struct Bound {
+    loans: Arc<[Lent]>,
     opened: Arc<Opened>,
     shared: Arc<Shared>,
     state: RefCell<State>,
@@ -1206,6 +1203,14 @@ impl Bound {
 }
 
 impl BoundInstances for Bound {
+    fn publish(&self, models: Arc<[usize]>, device: &thrum_render::capabilities::DeviceGeneration) {
+        self.shared.publish(super::Publication {
+            device: device.clone(),
+            models,
+            loans: Arc::clone(&self.loans),
+        });
+    }
+
     fn upload(&self, draw: &Pipelines, frame: &ContributionFrame, views: &[SecondaryViewFrame]) {
         let list = Arc::clone(
             &self

@@ -271,6 +271,31 @@ impl Models {
         Self { host, shot, stats }
     }
 
+    /// Observe the borrowed models before installation, after retirement and after the
+    /// replacement's first successful submission.
+    pub(super) fn replace_device(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        caps: &DeviceCapabilities,
+        inspect: impl Fn(bool),
+    ) {
+        let inputs = self
+            .host
+            .device_prepare_inputs()
+            .expect("replacement inputs");
+        let mut candidate =
+            pollster::block_on(inputs.prepare(caps, queue, None)).expect("replacement");
+        inspect(true);
+        device.destroy();
+        self.host
+            .publish_device(&mut candidate)
+            .expect("install replacement");
+        inspect(false);
+        await_drawn(&mut self.host, &self.stats, Drawn::Any).expect("resident on replacement");
+        inspect(true);
+    }
+
     /// The picture from `distance` in front of the point `at`, behind it when negative.
     pub(super) fn picture(&mut self, at: [f32; 3], distance: f32) -> Picture {
         self.pictures(at, distance, 3)

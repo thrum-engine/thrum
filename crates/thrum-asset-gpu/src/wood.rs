@@ -568,8 +568,11 @@ impl Wood {
     }
 
     fn fresh(&self, surface: &SceneSurface<'_>) -> Option<Kit> {
-        let same = |(generation, _): &(u64, Kit)| *generation == surface.generation;
-        (!self.kit.as_ref().is_some_and(same)).then(|| Kit::new(surface.device, surface.queue))
+        let same = |(generation, kit): &(u64, Kit)| {
+            *generation == surface.generation && kit.key == *surface.device_key
+        };
+        (!self.kit.as_ref().is_some_and(same))
+            .then(|| Kit::new(surface.device, surface.queue, surface.device_key.clone()))
     }
 
     /// Take up what is asked for. A planting whose file is not here yet waits for it.
@@ -578,7 +581,7 @@ impl Wood {
         let mut last = std::mem::take(&mut self.live);
         for planting in plantings {
             let of_file = match &planting.form {
-                PlantForm::File { models, model, .. } => match models.still(*model) {
+                PlantForm::File { models, model, .. } => match models.still(&kit.key, *model) {
                     Some(still) => Some(still),
                     None => continue,
                 },

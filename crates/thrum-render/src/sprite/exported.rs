@@ -7,7 +7,7 @@ use thrum_asset::{ProductKind, Products, Profile, SheetProduct};
 
 use super::cooked::{SpriteSheetPage, SpriteSheetPublication, SpriteSheetSource};
 use crate::{
-    capabilities::{DeviceCapabilities, DeviceKey},
+    capabilities::{DeviceCapabilities, DeviceGeneration},
     error::RenderError,
     products::{check_texture, wgpu_format},
 };
@@ -16,7 +16,7 @@ use crate::{
 pub(super) struct ExportedSheets {
     generation: u64,
     pages: Vec<(String, Arc<SheetProduct>)>,
-    current: Mutex<Option<(DeviceKey, Arc<SpriteSheetPublication>)>>,
+    current: Mutex<Option<(DeviceGeneration, Arc<SpriteSheetPublication>)>>,
 }
 
 impl SpriteSheetSource for ExportedSheets {

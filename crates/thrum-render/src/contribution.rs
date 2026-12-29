@@ -383,6 +383,8 @@ pub struct SceneSurface<'a> {
     pub(crate) exposure: &'a [wgpu::Buffer; 2],
     /// The device every scene resource belongs to.
     pub device: &'a crate::runtime::DeviceSite,
+    /// Compare before reusing any GPU loan. The numeric generation alone is local to one host.
+    pub device_key: &'a crate::capabilities::DeviceGeneration,
     /// That device's queue. Contributions may create resources; they never submit.
     pub queue: &'a wgpu::Queue,
     /// Device generation; resources from another generation must not be used.
