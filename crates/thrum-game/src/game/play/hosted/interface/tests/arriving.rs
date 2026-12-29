@@ -175,3 +175,44 @@ fn a_button_that_fades_away_hands_the_focus_to_the_next() {
     shown.pad(PadIntent::Activate);
     assert_eq!(pressed(&shown.game), [1, 1, 0]);
 }
+
+#[test]
+fn a_displaced_button_has_the_same_focus_in_a_window_and_a_test_of_that_width() {
+    fn menu(mut ui: Ui<'_>, mut pressed: Screen<'_, Pressed>) {
+        ui.page("Hollow", |ui| {
+            ui.row(|ui| buttons(ui, &mut pressed, &[(0, "Further")]))
+                .offset([525.0, 0.0]);
+            buttons(ui, &mut pressed, &[(1, "Here")]);
+        });
+    }
+    let mut choices = Vec::new();
+    for width in [640_u32, 1920] {
+        let mut shown = Shown::of(game(menu), [width, 720], 1.0);
+        shown.pad(PadIntent::Activate);
+        choices.push(pressed(&shown.game));
+        let mut alone = game(menu).test().unwrap();
+        alone
+            .screen()
+            .window(f32::from(u16::try_from(width).unwrap()), 720.0);
+        // Shown::of submits two pictures so a displaced control has settled focus.
+        alone.screen().picture(true).unwrap();
+        alone.screen().picture(true).unwrap();
+        let discarded = if width == 640 { 1920.0 } else { 640.0 };
+        alone.screen().window(discarded, 720.0);
+        alone.screen().picture(false).unwrap();
+        assert_eq!(
+            alone
+                .presentation
+                .screen
+                .interface
+                .borrow()
+                .submitted_viewport,
+            Some([f32::from(u16::try_from(width).unwrap()), 720.0])
+        );
+        alone.screen().key(Key::Enter, true);
+        alone.screen().key(Key::Enter, false);
+        alone.screen().picture(true).unwrap();
+        assert_eq!(pressed(&alone), pressed(&shown.game), "width {width}");
+    }
+    assert_eq!(choices, [[0, 1, 0], [1, 0, 0]]);
+}

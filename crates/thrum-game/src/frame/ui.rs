@@ -460,6 +460,9 @@ pub(crate) struct TestActivation {
 pub(crate) struct Interface {
     pub(crate) draft: Vec<Group>,
     pub(crate) submitted: Vec<Group>,
+    /// Keyboard navigation belongs to the last picture the player saw.
+    pub(crate) draft_viewport: Option<[f32; 2]>,
+    pub(crate) submitted_viewport: Option<[f32; 2]>,
     pub(crate) draft_pause: bool,
     pub(crate) owns_pause: bool,
     /// The modal hold this screen last asked for, and the committed tick it asked at.
@@ -534,6 +537,7 @@ impl Interface {
 
     pub(crate) fn submit(&mut self) {
         std::mem::swap(&mut self.submitted, &mut self.draft);
+        self.submitted_viewport = self.draft_viewport;
         self.waiting.shown = true;
         self.settle_focus();
     }

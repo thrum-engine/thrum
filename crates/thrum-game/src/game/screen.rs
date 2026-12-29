@@ -326,7 +326,7 @@ impl TestGame {
         Some(own.and_then(|(_, ways)| ways[way]).unwrap_or(from))
     }
 
-    /// Where the keys go from each control that a window of the usual size would have in sight.
+    /// Where the keys go from each control visible in the submitted picture.
     #[cfg(all(
         thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
@@ -334,12 +334,18 @@ impl TestGame {
     fn ways(&self) -> Option<Vec<(u64, [Option<u64>; 4])>> {
         use super::play::hosted::interface::Display;
         let interface = self.presentation.screen.interface.borrow();
-        Display::ways(
-            &self.definition.theme,
-            ([1280, 720], 1.0),
-            &interface.submitted,
-        )
-        .ok()
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "layout accepts whole pixels, limited to a drawable viewport"
+        )]
+        let extent = interface
+            .submitted_viewport
+            .filter(|size| size.iter().all(|n| n.is_finite() && *n > 0.0))
+            .map_or([1280, 720], |size| {
+                size.map(|n| n.round().clamp(1.0, 16384.0) as u32)
+            });
+        Display::ways(&self.definition.theme, (extent, 1.0), &interface.submitted).ok()
     }
 
     /// Take a reading of this screen's pad, and work a modal with its new presses.
@@ -828,6 +834,7 @@ impl TestGame {
         screen.prediction.draw(dt);
         screen.looks.get_mut().fit(&world);
         let effective_viewport = viewport.or(screen.test_window);
+        screen.interface.get_mut().draft_viewport = effective_viewport;
         if entering {
             self.definition.views[state.scene].start(screen, effective_viewport);
             #[cfg(feature = "dev")]
