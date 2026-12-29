@@ -316,10 +316,50 @@ fn together(flat: bool) -> Game {
         })
 }
 
+// Two viewers at the exact same camera. One sees a dressed red body
+// brought into view, and the other sees the blue wall behind that body.
+fn first_person() -> Game {
+    Game::new("In the same place")
+        .look(Look::plain())
+        .local_players(LocalPlayers::up_to(2))
+        .scene(|scene: &mut Scene| {
+            scene.players().spawn(|| (Transform3d::ORIGIN,));
+            scene.split(Split::per_player());
+            scene.camera(Camera3d::looking_at([0.0, 0.0, 7.0], [0.0, 0.0, 0.0]).fov(50.0));
+            scene.on_enter(|mut level: LevelMut3d<'_>, mut entities: Entities<'_>| {
+                level.add(
+                    Model::cuboid(5, 5, 1).material(Color::BLUE),
+                    vec3(0, 0, -2),
+                    Layer::new("wall"),
+                );
+                entities.spawn((
+                    Transform3d::ORIGIN,
+                    Model::capsule(1, 3).material(Color::RED),
+                ));
+            });
+            scene.each_frame(
+                |me: Me, bodies: Query<'_, Entity, With<Model>>, mut shown: Shown<'_, Model>| {
+                    for body in &bodies {
+                        let mut look = shown.of(body);
+                        if me.player() == Player::FIRST {
+                            look.offset([0.25, 0.0, 0.0]);
+                        } else {
+                            look.hide_from_own_eyes();
+                        }
+                    }
+                },
+            );
+        })
+}
+
 pub(super) fn split() -> Outcome {
     let opened = device()?;
-    for flat in [true, false] {
-        let mut game = together(flat).test()?;
+    for (scene, setup) in [
+        ("sprites", together(true)),
+        ("cameras", together(false)),
+        ("dressed", first_person()),
+    ] {
+        let mut game = setup.test()?;
         for down in [true, false] {
             game.screen().key(Key::D, down);
             game.step()?;
@@ -345,7 +385,7 @@ pub(super) fn split() -> Outcome {
         let [left, right] = [48, 144].map(|x| pixels[54 * 192 + x]);
         assert!(
             left[0] > left[2] && right[2] > right[0],
-            "flat {flat} left {left:?} right {right:?}"
+            "scene {scene} left {left:?} right {right:?}"
         );
     }
     Ok(())

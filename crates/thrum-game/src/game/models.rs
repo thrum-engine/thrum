@@ -1,7 +1,11 @@
 //! What one picture shows of each entity's model, for the host's rows and for a test's readings.
 use crate::{
     Entity, Model, Pose3d, Spot3d, Transform3d,
-    frame::{held::Shrink, model::PlayedPose, standing::Showing},
+    frame::{
+        held::Shrink,
+        model::{ModelDressing, PlayedPose},
+        standing::Showing,
+    },
 };
 use thrum_core::Handle;
 
@@ -13,6 +17,7 @@ pub(super) struct ShownAs {
     /// The scale on each of the model's own axes, the entity's own scale included.
     pub(super) scale: [f32; 3],
     pub(super) hidden: bool,
+    pub(super) own_eyes: bool,
     /// How a model in the player's hand is drawn from that pose.
     pub(super) held: Option<Shrink>,
     /// The clips an asset's model shows, or `None` at rest.
@@ -35,6 +40,10 @@ impl super::PublishedView<'_> {
             pose: stood.pose,
             scale: stood.scale,
             hidden: stood.hidden,
+            own_eyes: showing
+                .looks
+                .and_then(|looks| looks.models.get(entity))
+                .is_none_or(ModelDressing::own_eyes),
             held: showing.shrink(stood.held),
         })
     }
@@ -94,7 +103,7 @@ impl super::TestScreen<'_> {
         let mut look = looks.models.look(entity, model.material, at, played);
         if let Some(shown) = self.0.published_view().shown_model(showing, entity) {
             look.scale = shown.scale;
-            look.hidden = shown.hidden;
+            look.hidden = shown.hidden || !shown.own_eyes;
         }
         Some(look)
     }
@@ -119,7 +128,7 @@ impl super::TestScreen<'_> {
         let alpha = self.0.presentation.viewers[0].drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
         let shown = self.0.published_view().shown_model(showing, entity)?;
-        (!shown.hidden).then_some(shown.pose)
+        (!shown.hidden && shown.own_eyes).then_some(shown.pose)
     }
 
     /// Read where the last picture had a spot, or `None` for one on an entity that never stood in

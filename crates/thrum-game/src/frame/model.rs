@@ -546,6 +546,7 @@ pub(crate) struct ModelDressing {
     shade: Option<Shade>,
     flash: Option<Flash>,
     hidden: bool,
+    own_eyes: bool,
     playing: Option<Screened>,
     /// Where the player holds it in this picture.
     pub(super) hold: Option<Hold>,
@@ -573,6 +574,7 @@ impl Default for ModelDressing {
             shade: None,
             flash: None,
             hidden: false,
+            own_eyes: true,
             playing: None,
             hold: None,
             kicked: None,
@@ -624,6 +626,10 @@ impl ModelDressing {
 
     pub(crate) const fn hides(&self) -> bool {
         self.hidden
+    }
+
+    pub(crate) const fn own_eyes(&self) -> bool {
+        self.own_eyes
     }
 
     /// Whether a frame function plays a clip on it in this picture.
@@ -1078,6 +1084,17 @@ impl ShownModel<'_> {
         });
     }
 
+    /// Hide a body from this player's camera for this picture. The body
+    /// still casts a shadow and appears to the other players and mirrors.
+    /// Use this in a first-person camera's frame function.
+    ///
+    /// ```
+    /// fn first_person(body: &mut thrum::ShownModel) { body.hide_from_own_eyes(); }
+    /// ```
+    pub fn hide_from_own_eyes(&mut self) {
+        self.dress(|dressing| dressing.own_eyes = false);
+    }
+
     /// Leave the model out of this picture, with its shadow.
     ///
     /// ```
@@ -1151,7 +1168,7 @@ impl ModelDressings {
         ModelLook {
             material: dressing.material(material),
             scale: dressing.scale.map(|axis| axis * at.scale.float()),
-            hidden: dressing.hidden,
+            hidden: dressing.hidden || !dressing.own_eyes(),
             clip: pose.map(|pose| (pose.to.0, pose.to.1)),
         }
     }

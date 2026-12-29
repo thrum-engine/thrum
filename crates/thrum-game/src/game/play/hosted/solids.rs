@@ -16,7 +16,7 @@ use thrum_app::device_picture;
 use thrum_asset_gpu::{CookedAssets, CookedSource};
 use thrum_core::sim::PublicationPage;
 use thrum_render::{
-    abi::{InstanceRecord, MaterialRecord},
+    abi::{InstanceRecord, LogicalPartId, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, HARVARD_1908},
     capabilities::DeviceContext,
     contribution::FeatureEntry,
@@ -89,6 +89,9 @@ static STARS: LazyLock<Vec<[f32; 4]>> = LazyLock::new(|| {
 
 pub(super) struct Solids {
     capacity: u32,
+    /// Three addressable pieces for the eye currently being submitted.
+    /// Equal addresses on different screens have distinct view histories.
+    override_base: Option<u32>,
     asked: crate::Look,
     /// Places for the lights that frame functions draw, which take none from the scene's lamps.
     drawn_lamps: usize,
@@ -518,7 +521,13 @@ impl Solids {
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn holds_levels_of(&self, game: &TestGame) -> bool {
         let retained = self.retained.borrow();
-        retained.level.places() == LevelModels::places_in(game)
+        self.override_base.is_some()
+            == game
+                .definition
+                .views
+                .iter()
+                .any(|view| view.split.per_player)
+            && retained.level.places() == LevelModels::places_in(game)
             && retained.wheels.room() == Wheels::cars_in(game, self.capacity)
     }
 
@@ -627,8 +636,15 @@ impl Solids {
                 }
             });
         }
+        let split = game
+            .definition
+            .views
+            .iter()
+            .any(|view| view.split.per_player);
+        let override_base = split.then(|| 1 + capacity * POOLS + level.rows() + wheels.rows());
         Self {
             capacity,
+            override_base,
             asked: game.presentation.look,
             drawn_lamps: if game.definition.art.drawn.is_some() {
                 crate::frame::draw3d::MOST_LIGHTS
@@ -690,8 +706,11 @@ impl Solids {
             .or_else(|| self.clouds_below.take_notice())
     }
 
+    fn part(&self, pool: u32, slot: u32) -> LogicalPartId {
+        LogicalPartId::new(1 + pool * self.capacity + slot)
+    }
     fn slot(&self, pool: u32, slot: u32) -> u32 {
-        1 + pool * self.capacity + slot
+        self.part(pool, slot).slot()
     }
 
     /// The renderer's generation of an entity's model.
@@ -710,6 +729,12 @@ impl Solids {
         let Some(place) = row.checked_sub(1) else {
             return Some(Owner::Ground);
         };
+        if let Some(base) = self.override_base
+            && row >= base
+        {
+            let slot = (row - base) / PARTS;
+            return (slot < self.capacity).then_some(Owner::Slot(slot));
+        }
         if place < self.capacity * POOLS {
             return Some(Owner::Slot(place % self.capacity));
         }
@@ -720,7 +745,13 @@ impl Solids {
 
     /// The rows that show the model of the entity in a world slot.
     pub(super) fn rows_of(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
-        (0..POOLS).map(move |pool| self.slot(pool, slot))
+        let dressed = self.override_base.into_iter().flat_map(move |base| {
+            let first = base + slot * PARTS;
+            first..first + PARTS
+        });
+        (0..POOLS)
+            .map(move |pool| self.slot(pool, slot))
+            .chain(dressed)
     }
 
     /// The rows of what stands still: the level ground, and the level's pieces.
@@ -742,6 +773,13 @@ impl Solids {
         let entities = self.capacity * POOLS + 1;
         let rows = entities + retained.level.rows() + retained.wheels.rows();
         let mut scene = SyntheticScene::grid(1)?;
+        scene.override_base = self.override_base;
+        let rows = if self.override_base.is_some() {
+            rows.checked_add(self.capacity.saturating_mul(PARTS))
+                .ok_or(thrum_render::error::RenderError::InstanceTableCapacity)?
+        } else {
+            rows
+        };
         let lamps = self.asked.lamps as usize + self.drawn_lamps;
         scene.local_lights = vec![SyntheticPointLight::DARK; lamps];
         scene.star_catalogue = Some(&STARS);
@@ -904,16 +942,29 @@ impl Solids {
                 made.map_or(row, |mesh| row.with_mesh(mesh))
             };
             if !shown.hidden {
-                for part in parts(&model, shown.pose, shown.scale) {
+                for (i, part) in (0..PARTS).zip(parts(&model, shown.pose, shown.scale)) {
                     drawn[part.pool as usize] = true;
-                    rows.place(held.map_or_else(
+                    let canonical = self.part(part.pool, slot);
+                    let eye = 1_u8 << game.presentation.eye().viewer;
+                    if !shown.own_eyes {
+                        rows.dress(canonical, !eye, &[]);
+                        continue;
+                    }
+                    let mut placed = held.map_or_else(
                         || row(part.pool, part.position, part.basis),
                         |held| {
                             row(part.pool, held.point(part.position), held.basis(part.basis))
                                 .with_normals(part.basis)
                                 .without_shadow()
                         },
-                    ));
+                    );
+                    if let Some(base) = self.override_base {
+                        placed.slot = base + slot * PARTS + i;
+                        placed.mesh = Some(made.unwrap_or_else(|| mesh_of(part.pool)));
+                        rows.dress(canonical, u8::MAX, &[(eye, placed)]);
+                    } else {
+                        rows.place(placed);
+                    }
                 }
             }
             // The tick's own pieces that this picture does not show.
@@ -932,7 +983,8 @@ impl Solids {
         }
         for entity in &looks.lamps.carried {
             if let Some(handle) = game.presentation.published.slots.handle(entity.stable()) {
-                (0..POOLS).for_each(|pool| rows.of_carrier(self.slot(pool, handle.slot)));
+                self.rows_of(handle.slot)
+                    .for_each(|part| rows.of_carrier(part));
             }
         }
         let shelf = retained.level.shelf();
@@ -1072,7 +1124,8 @@ impl Solids {
 /// one of these or to a figure's body, and whatever swings on a turning parent.
 fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<Entity> {
     let dressed = looks.models.iter();
-    let dressed = dressed.filter(|(_, dressing)| dressing.moves() || dressing.hides());
+    let dressed = dressed
+        .filter(|(_, dressing)| dressing.moves() || dressing.hides() || !dressing.own_eyes());
     let mut moved: Vec<Entity> = dressed
         .map(|(entity, _)| entity)
         .chain(looks.eased.keys().copied())

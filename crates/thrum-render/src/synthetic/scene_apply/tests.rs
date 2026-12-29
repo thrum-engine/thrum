@@ -368,3 +368,46 @@ fn a_row_squeezed_towards_the_eye_keeps_its_normals_and_casts_nothing_until_it_g
     scene.apply_picture_rows(extractor.frame(), &mut changed, |_| {});
     assert_eq!(scene.instances[3], ticked);
 }
+
+#[test]
+fn eight_dressed_eyes_keep_one_caster_and_restore_the_tick_without_reextracting() {
+    let mut scene = scene();
+    scene.override_base = Some(16);
+    let mut extractor = RenderExtractor::new(40, 40);
+    let mut changed = Vec::new();
+    extractor.extract(tick(1), [0.0; 3], |sink| {
+        sink.push_row(RenderRow::new(3, 9, 3, [4.0, 0.0, 0.0], 0));
+    });
+    scene.apply_render_columns(extractor.frame(), &mut changed);
+    let ordinary = scene.instances[3];
+    let part = ordinary.part();
+    let dress = |slot| RenderRow::new(slot, 9, 3, [f64::from(slot), 0.0, 0.0], 1);
+    let versions = [(7, dress(20)), (248, dress(21))];
+    changed.clear();
+    let refused = scene.apply_picture_rows(extractor.frame(), &mut changed, |rows| {
+        assert!(!rows.dress(part, 255, &[(1, dress(20)), (1, dress(21))]));
+        assert!(!rows.dress(part, 255, &[(1, dress(2))]));
+        assert!(rows.dress(part, 255, &versions));
+    });
+    assert_eq!((refused, changed.as_slice()), (2, [3, 20, 21].as_slice()));
+    let caster = scene.instances[3];
+    assert!(caster.canonical() && caster.casts_shadow());
+    assert_eq!(
+        (caster.part(), caster.audience(), caster.material()),
+        (part, 0, 1)
+    );
+    assert_eq!(caster.current, scene.instances[20].current);
+    for (eyes, version) in versions {
+        let row = scene.instances[version.slot as usize];
+        assert!(!row.canonical());
+        assert_eq!((row.audience(), row.logical_slot()), (eyes, version.slot));
+    }
+    changed.clear();
+    scene.apply_picture_rows(extractor.frame(), &mut changed, |rows| {
+        assert!(rows.dress(part, 254, &[]));
+    });
+    assert_eq!(scene.instances[3].audience(), 254);
+    assert!(!scene.instances[20].is_active() && !scene.instances[21].is_active());
+    scene.apply_picture_rows(extractor.frame(), &mut changed, |_| {});
+    assert_eq!(scene.instances[3], ordinary);
+}

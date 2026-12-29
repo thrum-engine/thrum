@@ -505,6 +505,7 @@ fn plant(mut level: LevelMut3d<'_>) {
     level.load(&Terrain::flat(64), LAID);
     level.plant(Plants::of(Model::cone(2, 6)).apart(12));
 }
+const FILE_PLANTED: u32 = here!() + 3;
 fn plant_a_file(mut level: LevelMut3d<'_>) {
     level.load(&Terrain::flat(64), LAID);
     level.plant(Plants::of(Model::new(POST_FILE).height(6)).apart(12));
@@ -526,7 +527,7 @@ pub(super) fn wood() -> Outcome {
         seen_from_above(scene);
         scene.on_enter(plant_a_file);
     });
-    names_a_tree(files, "asset", "looks/post", PLANTED + 5)
+    names_a_tree(files, "asset", "looks/post", FILE_PLANTED)
 }
 
 fn names_a_tree(game: Game, of: &str, name: &str, line: u32) -> Outcome {

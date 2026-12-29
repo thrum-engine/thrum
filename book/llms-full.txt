@@ -39808,6 +39808,20 @@ fn greet(clerks: Query<Entity, With<Clerk>>, mut shown: Shown<Model>) {
 }
 ```
 
+### `ShownModel::hide_from_own_eyes`
+
+```rust
+pub fn hide_from_own_eyes(&mut self)
+```
+
+Hide a body from this player's camera for this picture. The body
+still casts a shadow and appears to the other players and mirrors.
+Use this in a first-person camera's frame function.
+
+```rust
+fn first_person(body: &mut thrum::ShownModel) { body.hide_from_own_eyes(); }
+```
+
 ### `ShownModel::hide`
 
 ```rust

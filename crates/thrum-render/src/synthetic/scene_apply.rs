@@ -1,6 +1,6 @@
 //! Map extracted physical world slots into the synthetic GPU instance table.
 
-use crate::abi::{Basis, InstanceRecord};
+use crate::abi::{Basis, InstanceRecord, LogicalPartId};
 use crate::extract::{RenderColumns, RenderRow};
 
 use super::SyntheticScene;
@@ -41,6 +41,21 @@ enum Written {
 }
 
 impl Pose {
+    fn pictured(row: RenderRow, origin: [f64; 3]) -> Option<Self> {
+        let position = row.relative_to(origin)?;
+        Some(Self {
+            generation: row.generation,
+            material: row.material,
+            mesh: row.mesh,
+            position,
+            previous: position,
+            basis: row.basis,
+            previous_basis: None,
+            normals: row.normals,
+            casts_shadow: row.casts_shadow,
+        })
+    }
+
     fn of(frame: &RenderColumns, row: usize, slot: usize) -> Option<Self> {
         let valid = frame.history_valid()[row];
         let position = frame.current()[row];
@@ -218,9 +233,15 @@ impl SyntheticScene {
             }
             return;
         };
+        // The last presentation may have hidden the canonical row from
+        // some players. A fresh extraction has no camera policy.
+        let revealed = instance.is_active() && instance.audience() != u8::MAX;
+        if revealed {
+            instance.set_audience(u8::MAX, true);
+        }
         match pose.write(instance, admission) {
-            Written::Unchanged => {}
-            Written::Changed => changed_slots.push(slot_id(slot)),
+            Written::Unchanged if !revealed => {}
+            Written::Unchanged | Written::Changed => changed_slots.push(slot_id(slot)),
             Written::Refused => {
                 report.dropped_invalid += 1;
                 if instance.is_active() {
@@ -253,6 +274,9 @@ impl SyntheticScene {
         pictured.clear();
         self.carried.clear();
         let mut rows = PictureRows {
+            override_base: self
+                .override_base
+                .unwrap_or_else(|| slot_id(self.instances.len())),
             admission,
             instances: &mut self.instances,
             origin: frame.origin(),
@@ -282,6 +306,7 @@ impl SyntheticScene {
 /// left alone goes back to its extracted row, or is hidden when it has none.
 /// [Hide](Self::hide) a row to leave a ticked one out of this picture.
 pub struct PictureRows<'a> {
+    override_base: u32,
     admission: Admission,
     instances: &'a mut [InstanceRecord],
     origin: [f64; 3],
@@ -306,24 +331,16 @@ impl PictureRows<'_> {
     /// }
     /// ```
     pub fn place(&mut self, row: RenderRow) -> bool {
-        let slot = row.slot as usize;
-        let placed = row
-            .relative_to(self.origin)
-            .zip(self.instances.get_mut(slot))
-            .is_some_and(|(position, instance)| {
-                let pose = Pose {
-                    generation: row.generation,
-                    material: row.material,
-                    mesh: row.mesh,
-                    position,
-                    previous: position,
-                    basis: row.basis,
-                    previous_basis: None,
-                    normals: row.normals,
-                    casts_shadow: row.casts_shadow,
-                };
-                !matches!(pose.write(instance, self.admission), Written::Refused)
-            });
+        let placed = if row.slot < self.override_base
+            && let Some(instance) = self.instances.get_mut(row.slot as usize)
+            && let Some(pose) = Pose::pictured(row, self.origin)
+            && !matches!(pose.write(instance, self.admission), Written::Refused)
+        {
+            instance.set_audience(u8::MAX, true);
+            true
+        } else {
+            false
+        };
         if placed {
             self.changed_slots.push(row.slot);
             self.pictured.push(row.slot);
@@ -331,6 +348,84 @@ impl PictureRows<'_> {
             self.dropped += 1;
         }
         placed
+    }
+
+    /// Dress one logical part for a group of eyes. The ordinary row
+    /// stays in the shadow and ray partition. A zero audience hides a
+    /// part from cameras without erasing its shadow. Each override names
+    /// different eyes and its own address after the override boundary.
+    /// A refusal leaves the whole part unchanged.
+    pub fn dress(
+        &mut self,
+        part: LogicalPartId,
+        audience: u8,
+        overrides: &[(u8, RenderRow)],
+    ) -> bool {
+        // Hide and one-eye dressing dominate local play. Reserve scratch
+        // for eight independent poses only on the multi-override path.
+        let result = if overrides.len() <= 1 {
+            self.try_dress::<1>(part.slot(), audience, overrides)
+        } else {
+            self.try_dress::<8>(part.slot(), audience, overrides)
+        };
+        if result.is_none() {
+            self.dropped += 1;
+            return false;
+        }
+        true
+    }
+
+    fn try_dress<const N: usize>(
+        &mut self,
+        slot: u32,
+        mut mask: u8,
+        overrides: &[(u8, RenderRow)],
+    ) -> Option<()> {
+        if slot >= self.override_base || overrides.len() > N {
+            return None;
+        }
+        let mut canonical = *self.instances.get(slot as usize)?;
+        if !canonical.is_active() {
+            return None;
+        }
+        let mut staged = [None; N];
+        for (i, &(eyes, row)) in overrides.iter().enumerate() {
+            if eyes == 0
+                || mask & eyes != eyes
+                || row.slot < self.override_base
+                || overrides[..i]
+                    .iter()
+                    .any(|(_, other)| other.slot == row.slot)
+            {
+                return None;
+            }
+            mask &= !eyes;
+            let pose = Pose::pictured(row, self.origin)?;
+            let mut instance = *self.instances.get(row.slot as usize)?;
+            if matches!(pose.write(&mut instance, self.admission), Written::Refused)
+                || !instance.is_active()
+            {
+                return None;
+            }
+            instance.set_audience(eyes, false);
+            staged[i] = Some(instance);
+        }
+        if mask == 0
+            && let Some(first) = staged[0]
+        {
+            let casts = canonical.casts_shadow();
+            canonical = first;
+            canonical.set_logical_slot(slot);
+            canonical.set_casts_shadow(casts);
+        }
+        canonical.set_audience(mask, true);
+        for instance in std::iter::once(canonical).chain(staged.into_iter().flatten()) {
+            let slot = instance.logical_slot();
+            self.instances[slot as usize] = instance;
+            self.changed_slots.push(slot);
+            self.pictured.push(slot);
+        }
+        Some(())
     }
 
     /// Say that what one slot draws in this picture is somebody who carries a lamp, or is worn or held by
