@@ -1,6 +1,9 @@
 //! Late effects share one refraction source and independently request scene depth.
 use super::{RenderError, SceneContext, SyntheticTargetInputs, TargetResources};
-use crate::contribution::AfterOpaqueImages;
+use crate::features::effect::EffectResources;
+use crate::features::effect::access::EffectCadence;
+use crate::features::effect::after_opaque::{AfterOpaqueImages, AfterOpaqueKind};
+use crate::features::effect::declaration::EffectGraph;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, GraphDepthAttachment,
@@ -88,7 +91,7 @@ impl SyntheticTargetInputs {
         keys: &mut BTreeSet<PipelineKey>,
         targets: [&ResourceId; 4],
         extent: [u32; 2],
-        resources: &crate::contribution::EffectResources,
+        resources: &EffectResources,
         uniforms: &[Access],
         (forward, colour): (usize, usize),
     ) -> Result<LateGraph, RenderError> {
@@ -111,13 +114,13 @@ impl SyntheticTargetInputs {
     reason = "shared by SyntheticTargetInputs and device-free scene graph tests"
 )]
 pub(super) fn append_after_opaque_passes(
-    effect_graph: &crate::contribution::EffectGraph,
+    effect_graph: &EffectGraph,
     base_key: PipelineKey,
     graph: &mut FrameGraph,
     keys: &mut BTreeSet<PipelineKey>,
     targets: [&ResourceId; 4],
     extent: [u32; 2],
-    resources: &crate::contribution::EffectResources,
+    resources: &EffectResources,
     uniforms: &[Access],
     (forward, colour): (usize, usize),
 ) -> Result<LateGraph, RenderError> {
@@ -162,7 +165,7 @@ pub(super) fn append_after_opaque_passes(
     };
     let mut images: Vec<Vec<ResourceId>> = Vec::new();
     for (index, declaration) in effect_graph.after_opaque.iter().enumerate() {
-        if declaration.kind == crate::contribution::AfterOpaqueKind::PreTone {
+        if declaration.kind == AfterOpaqueKind::PreTone {
             images.push(Vec::new());
             continue;
         }
@@ -172,8 +175,7 @@ pub(super) fn append_after_opaque_passes(
         accesses.extend(resources.accesses(&declaration.accesses));
         if matches!(
             declaration.kind,
-            crate::contribution::AfterOpaqueKind::Render
-                | crate::contribution::AfterOpaqueKind::LitRender
+            AfterOpaqueKind::Render | AfterOpaqueKind::LitRender
         ) {
             accesses.extend(
                 [scene, motion, reactive]
@@ -223,8 +225,7 @@ pub(super) fn append_after_opaque_passes(
         graph.dependency(last, pass)?;
         if matches!(
             declaration.kind,
-            crate::contribution::AfterOpaqueKind::Render
-                | crate::contribution::AfterOpaqueKind::LitRender
+            AfterOpaqueKind::Render | AfterOpaqueKind::LitRender
         ) {
             for target in [scene, motion, reactive] {
                 graph.select_producer(previous_render, pass, target)?;
@@ -243,8 +244,7 @@ pub(super) fn append_after_opaque_passes(
         last = pass;
         if matches!(
             declaration.kind,
-            crate::contribution::AfterOpaqueKind::Render
-                | crate::contribution::AfterOpaqueKind::LitRender
+            AfterOpaqueKind::Render | AfterOpaqueKind::LitRender
         ) {
             previous_render = pass;
         }
@@ -266,12 +266,12 @@ impl SyntheticTargetInputs {
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
         colour: &ResourceId,
-        resources: &crate::contribution::EffectResources,
+        resources: &EffectResources,
         uniforms: &[Access],
         (mut producer, mut predecessor): (usize, usize),
     ) -> Result<usize, RenderError> {
         for (index, declaration) in self.effect_graph.after_opaque.iter().enumerate() {
-            if declaration.kind != crate::contribution::AfterOpaqueKind::PreTone {
+            if declaration.kind != AfterOpaqueKind::PreTone {
                 continue;
             }
             let key = self.late_key(index);
@@ -388,7 +388,7 @@ impl SyntheticTargetInputs {
                     .after_opaque
                     .iter()
                     .enumerate()
-                    .filter(|(_, pass)| pass.kind == crate::contribution::AfterOpaqueKind::Compute)
+                    .filter(|(_, pass)| pass.kind == AfterOpaqueKind::Compute)
                     .map(|(index, pass)| format!("effect after {index}: {}", pass.name)),
             )
             .map(Arc::from)
@@ -462,14 +462,13 @@ impl SceneContext<'_> {
         index: usize,
         compiled: &CompiledPass,
     ) -> Result<(), RenderError> {
-        use crate::contribution::AfterOpaqueKind;
         let declaration = &self.prepared.effect_graph.after_opaque[index];
         let pre_tone = match declaration.kind {
             AfterOpaqueKind::Compute => return self.after_opaque_compute(index, compiled),
             AfterOpaqueKind::Render | AfterOpaqueKind::LitRender => false,
             AfterOpaqueKind::PreTone => true,
         };
-        if (pre_tone || declaration.cadence == crate::contribution::EffectCadence::Skippable)
+        if (pre_tone || declaration.cadence == EffectCadence::Skippable)
             && !self
                 .contribution
                 .as_deref()

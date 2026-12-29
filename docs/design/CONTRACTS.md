@@ -166,7 +166,7 @@ One tick, in the order it happens:
 ## C06 GPU execution and lifetime — V1
 
 - **The renderer owns the frame's submission,** and records every pass into one graph. A contribution never owns the
-  device, the queue, the lighting mode or the frame clock (`thrum-render/src/contribution.rs`). Preparation and tick
+  device, the queue, the lighting mode or the frame clock (`thrum-render/src/features/entry.rs`). Preparation and tick
   work are separate submissions, and tick passes do not depend on a view.
 - **A pass declares what it touches** (`graph.rs`): the resource, the range and the kind of access. The graph derives
   the order and refuses an uninitialised read, a conflicting use or a pipeline that is not ready. Temporary resources

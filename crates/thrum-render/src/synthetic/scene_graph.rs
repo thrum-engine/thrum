@@ -8,6 +8,8 @@ use super::{
     history_gpu, shadow,
 };
 use crate::capabilities::LampShadowMethod;
+use crate::features::effect::after_opaque::AfterOpaqueKind;
+use crate::features::effect::declaration::EffectGraph;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledGraph, FrameGraph, GraphError, PassKind, PassScope, PipelineKey,
@@ -2127,10 +2129,10 @@ impl super::SyntheticTargetInputs {
                     .ok_or(RenderError::GraphPassMismatch)?
                     .kind
                 {
-                    crate::contribution::AfterOpaqueKind::Render
-                    | crate::contribution::AfterOpaqueKind::LitRender
-                    | crate::contribution::AfterOpaqueKind::PreTone => PassKind::Render,
-                    crate::contribution::AfterOpaqueKind::Compute => PassKind::Compute,
+                    AfterOpaqueKind::Render
+                    | AfterOpaqueKind::LitRender
+                    | AfterOpaqueKind::PreTone => PassKind::Render,
+                    AfterOpaqueKind::Compute => PassKind::Compute,
                 };
                 B::new(id, kind, move |frame, pass| frame.after_opaque(index, pass))
             }
@@ -2236,7 +2238,7 @@ impl super::SyntheticTargetInputs {
     reason = "shared by SyntheticTargetInputs and CPU scene-graph observation guards"
 )]
 pub(super) fn forward_attachments_for(
-    effect_graph: &crate::contribution::EffectGraph,
+    effect_graph: &EffectGraph,
     sampled_depth_base: bool,
     temporal_inputs: bool,
     native: bool,

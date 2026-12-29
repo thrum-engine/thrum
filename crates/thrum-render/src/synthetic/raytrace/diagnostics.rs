@@ -1,4 +1,6 @@
 use super::{PreparedSynthetic, RenderError};
+use crate::features::shadow::SecondaryShadowCascade;
+use crate::features::shadow::bounds::ShadowBounds;
 
 /// One recorded instance from the list encoded by wgpu.
 #[derive(Debug)]
@@ -24,8 +26,8 @@ impl PreparedSynthetic {
     #[must_use]
     pub fn ray_inspection_shadow_volumes(
         &self,
-        bounds: Option<crate::contribution::ShadowBounds>,
-    ) -> Vec<crate::contribution::SecondaryShadowCascade> {
+        bounds: Option<ShadowBounds>,
+    ) -> Vec<SecondaryShadowCascade> {
         self.shadow
             .as_ref()
             .map_or_else(Vec::new, |shadow| shadow.inspection_volumes(bounds))

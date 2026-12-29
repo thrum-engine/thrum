@@ -5,6 +5,7 @@
 //! edge the same way on every device. It is held in a storage buffer rather than an image because
 //! the forward pass of a portable device has no image to spare.
 
+use crate::features::entry::FeatureEntry;
 use std::sync::{Mutex, PoisonError};
 
 use bytemuck::Zeroable;
@@ -15,7 +16,6 @@ use super::super::{InstanceRecord, RenderError, mesh_arena::MeshRow};
 use super::faces::{self, Faces};
 use super::{FACES_OWNER, GROUP, MAPS, SIDE};
 use crate::binding;
-use crate::contribution::FeatureEntry;
 use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,

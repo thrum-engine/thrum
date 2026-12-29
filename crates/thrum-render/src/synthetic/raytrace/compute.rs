@@ -10,15 +10,15 @@
 //! asks now. A reflection that leaves the screen, a Sun with no maps or a tool that asks what is in
 //! the way could ask the same trees.
 
+use crate::features::entry::FeatureEntry;
+use crate::features::rays::{ContributedShape, RAY_MASK_OPAQUE, RayInstances, RayReceiver};
 use std::sync::{Mutex, PoisonError};
 
 use glam::{Affine3A, Mat4, Vec3};
 
-use super::hit_radiance::{HitRadianceState, write_config};
+use super::radiance::{HitRadianceState, write_config};
+use super::structure::TRIANGLE_BYTES;
 use super::{RayMotion, transform};
-use crate::contribution::{
-    ContributedShape, FeatureEntry, RAY_MASK_OPAQUE, RayInstances, RayReceiver,
-};
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassBody, PassKind, PassScope, ResourceDescriptor,
     ResourceId, ResourceScope,
@@ -35,9 +35,6 @@ mod tree;
 
 pub use shape::RayShape;
 use things::{Changes, Look, Things};
-
-/// Bytes of one triangle: a corner and the two sides from it.
-pub(super) const TRIANGLE_BYTES: usize = 48;
 
 /// The scene's trees and what the device holds of them.
 pub(in crate::synthetic) struct SceneTree {

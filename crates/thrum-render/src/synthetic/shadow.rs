@@ -7,6 +7,11 @@
 //! the camera and the Sun move within a step, and [`kept`] draws again only the part
 //! of it where a caster moved.
 
+use crate::features::entry::FeatureEntry;
+use crate::features::shadow::bounds::ShadowBounds;
+use crate::features::shadow::changes::CasterChanges;
+use crate::features::shadow::sun::SunCasterVolume;
+use crate::features::shadow::{SceneShadowSurface, SecondaryShadowCascade};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::binding;
@@ -16,10 +21,6 @@ use wgpu::util::DeviceExt;
 use super::rain::Standing;
 use super::view::SyntheticView;
 use super::{InstanceRecord, RenderError};
-use crate::contribution::{
-    CasterChanges, FeatureEntry, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
-    SunCasterVolume,
-};
 use crate::graph::{CompiledPass, GraphDepthAttachment, ResourceId};
 use crate::records::{ShadowCascades, ShadowView};
 use crate::shader_constants::{

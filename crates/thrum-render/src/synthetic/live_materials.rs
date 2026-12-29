@@ -5,6 +5,7 @@
 //! the values ray hits shade with come from the same copy.
 
 use crate::abi::{MATERIAL_BYTES, MaterialRecord, TextureClasses};
+use crate::features::rays::DEFAULT_REFLECTION_COLOUR;
 
 use super::{PreparedSynthetic, RenderError, storage_buffer};
 use crate::resources::materials::{MaterialChanges, MaterialRows};
@@ -81,13 +82,12 @@ impl LiveMaterials {
 
     /// Linear colour a ray hit reflects with, before any image's mean.
     pub(super) fn base_color(&self, material: u32) -> [f32; 3] {
-        self.uploaded.get(material as usize).map_or(
-            crate::contribution::DEFAULT_REFLECTION_COLOUR,
-            |material| {
+        self.uploaded
+            .get(material as usize)
+            .map_or(DEFAULT_REFLECTION_COLOUR, |material| {
                 let [red, green, blue, _] = material.base_rgba;
                 [red, green, blue]
-            },
-        )
+            })
     }
 
     /// Radiance a ray hit gives off by itself, and whether that is a lamp's light.

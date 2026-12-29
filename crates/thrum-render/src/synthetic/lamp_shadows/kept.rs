@@ -2,10 +2,10 @@
 //! Use the ray structure’s actual previous and next placements, including presentation interpolation.
 //! Each map remembers changes within its own reach, even while it waits for its turn.
 
+use crate::features::shadow::bounds::ShadowBounds;
 use glam::Vec3;
 
 use super::{LampCarriers, LampMapRefresh, MAPS, map_of};
-use crate::contribution::ShadowBounds;
 
 type Lamp = [[f32; 4]; 5];
 type Cones = [[f32; 4]; 4];

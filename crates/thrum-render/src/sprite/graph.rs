@@ -1,5 +1,11 @@
 //! The 2D scene half, composed with the shared graph and surface consumer.
 
+use crate::features::effect::declaration::EffectGraph;
+use crate::features::effect::state::EffectTime;
+use crate::features::entry::FeatureEntry;
+use crate::features::frame::{ContributionFrame, ContributionPasses};
+use crate::features::shadow::LampsReached;
+use crate::features::shadow::layers::SunLayers;
 use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
@@ -10,7 +16,6 @@ use super::{
 };
 use crate::{
     capabilities::DeviceContext,
-    contribution::{ContributionFrame, ContributionPasses, EffectGraph, EffectTime, FeatureEntry},
     graph::{
         Access, AccessKind, CompiledGraph, CompiledPass, FrameGraph, GraphColorAttachment,
         GraphTextures, PassBody, PassKind, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
@@ -410,8 +415,8 @@ impl SpriteTarget {
             environment: None,
             view_uniform_offset: 0,
             sun_casters: None,
-            lamps: crate::contribution::LampsReached::default(),
-            sun_layers: crate::contribution::SunLayers::default(),
+            lamps: LampsReached::default(),
+            sun_layers: SunLayers::default(),
             history_reset: false,
         })
     }

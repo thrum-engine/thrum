@@ -12,8 +12,8 @@ and WGSL share are in `shader_constants.rs`, and `build.rs` passes them to the s
 ## The shape
 
 **The input.** `AtmosphereFrame` (`atmosphere/frame.rs`) is one checked sample: Sun direction, raw illuminance and colour,
-camera altitude from 0 to 100 km, simulation time, and an optional `Aerosol`. No clock lives here. `SkyGame` in
-`crates/thrum-app/src/sky.rs` builds the sample for an SDK game. The proving-ground valley builds its own in
+camera altitude from 0 to 100 km, simulation time, and an optional `Aerosol`. No clock lives here. The SDK builds the sample
+in `crates/thrum-game/src/game/play/hosted/solids.rs`. The proving-ground valley builds its own in
 `tests/v1-game/src/host/scene_source.rs`.
 
 **The products.** `AtmospherePrepared` (`atmosphere/gpu.rs`) owns these and records them into the scene's frame graph:
@@ -95,8 +95,8 @@ against 57 to 72% in ordinary air. `Aerosol::CLEAR`, `ORDINARY` and `HAZY` are 1
 The three are clean continental haze: they scatter 0.97 of the light they intercept, with a mean cosine of 0.65. With the
 profile's 0.91 and 0.8, which `Aerosol::default()` and `Aerosol::new` keep, a 60 km horizon away from the Sun went dull
 and purple instead of pale.
-A game can also give an amount and an exponent from 0 to 2 with `Aerosol::new` and `SkyGame::with_endpoint_aerosol`; a
-higher exponent reddens a low Sun through haze. A scene prepared without an aerosol refuses one later
+`Aerosol::new` takes an amount and an exponent from 0 to 2. A higher exponent reddens a low Sun through haze.
+Attach it with `AtmosphereFrame::with_aerosol`. A scene prepared without an aerosol refuses one later
 (`AtmospherePrepared::accepts`).
 
 **`Aerosol::default()` keeps its numbers.** It means the built-in profile, `EARTH` in `atmosphere/spectrum.rs`, whose
@@ -146,7 +146,7 @@ its clouds asks `environment_clear_sky_light`, which is the true one.
 
 ### Night
 
-Night light is off until a scene asks for it (`SkyGame::with_nightglow`). It is a clear, moonless rural sky: airglow
+Night light is off until a scene asks for it (`AtmosphereFrame::with_nightglow`). It is a clear, moonless rural sky: airglow
 plus unresolved starlight, scattered once. Shaders read it from `atmosphere/night/earth.rg16f`, which
 `scripts/generate_earth_night.c` made offline, and haze reweights it (`night_aerosol.wgsl`). Night luminance is absolute
 and travels in the alpha channel, beside sunlight stored per unit Sun. The profile covers 0 to 15 km of altitude; above
@@ -157,7 +157,7 @@ the air once and hidden by opaque depth. Bright daylight skips them (`synthetic/
 
 ### Exposure
 
-A `SkyGame` view meters the light on a level surface, sky plus Sun, not the picture. The meter also picks the storage
+The SDK meters the sky and Sun on a level surface. The meter also picks the storage
 scale for the half-float scene. A valid reading may go down to 1/32768, because the old floor of 1/1024 clipped the low
 Sun to a flat disc. Fixed exposure and failed readings keep 1/1024 (`synthetic/view/exposure.rs`, `synthetic/exposure.wgsl`).
 
@@ -211,8 +211,9 @@ Every reader of the lent aerial product gets fog with no change of its own.
 Rejected: a separate height fog, because it cannot make shafts, and fog marched per pixel
 after the opaque pass, because water could not read it at its own depth.
 
-A game gets the volume from `SkyGame::with_shadowed_sky_overlay` (air and cloud shafts, no fog) or
-`with_sky_overlay(Some(aerosol))` (a fog provider too). `with_sky_overlay(None)` keeps the clear product.
+`AtmosphereFrame::with_view_volume` enables air and cloud shafts. A fog provider declares its grid with
+`with_view_volume_medium` or `with_logarithmic_view_volume_medium`. Each subsequent sample keeps the same grid.
+A reset changes the source epoch so the volume can discard obsolete samples.
 
 - **A provider's fog ends at 500 m.** Only the 40 near intervals read its coefficients (`volume_medium.wgsl`). Fog and
   cloud beyond that are [CLOUDS](../CLOUDS/DESIGN.md)' own trace.
@@ -299,7 +300,7 @@ rules:
    higher up is held at the near end, where it still casts, and a blocker that far away is measured in a coarser map
    anyway. A device that cannot hold a caster there (`DEPTH_CLIP_CONTROL`) uses 32 bits and spans every caster.
 
-What a contribution draws is its own to report. `SceneContribution::caster_changes` says which of its casters came, went or
+What a contribution draws is its own to report. `FeatureShadows::caster_changes` says which of its casters came, went or
 moved, and by how much. One that doesn't say has every map drawn whole in every picture. Plants in wind report how far
 their leaves can have moved, a skinned figure the farthest any of its limbs or cloths did, and layered ground the patches
 that slide at the end of a ring. A plant that changes its level of detail is taken up within half a second. A capture is

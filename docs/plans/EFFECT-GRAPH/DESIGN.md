@@ -24,11 +24,11 @@ in `pass_key.rs` (name, timing bucket, pipeline role), a declaration in `compile
 `recorder`. If ordinary scenes get the pass, `crates/thrum-render/tests/graph_kinds_support/support/scene-baseline.txt`
 moves too: it records their passes, order and lifetimes.
 
-**`SceneContribution` (`contribution.rs`) is the seam.** A module implements it. `effect_graph` returns an
-`EffectGraph` with resources, simulate passes, tick passes, after-opaque passes and what the opaque draw reads. The
-trait's other hooks upload data, record the passes, draw into the opaque pass and the Sun passes, serve
-[second cameras](../SCENE-VIEWS/DESIGN.md) and offer quality controls. `SceneContributions` (`contribution/list.rs`)
-joins several members into one, in the order the game chose.
+**A module implements `FeatureEntry` and the traits it requires** (`features/entry.rs`). Import them from
+`thrum_render::contribution`. `FeatureEffects::effect_graph` returns an `EffectGraph` with resources, simulate passes,
+tick passes, after-opaque passes and what the opaque draw reads. Other hooks upload data, record the passes, draw
+into the opaque pass and the Sun passes, serve [second cameras](../SCENE-VIEWS/DESIGN.md) and offer quality controls.
+`FeatureTable` (`contribution/list.rs`) joins members in the order the game chose.
 
 **`EffectState` (`features/effect/state.rs`) is an effect's clock and history book-keeping.**
 
@@ -57,7 +57,7 @@ delays the rest (`ExecutableGraph::execute_after_acquire`).
 
 ### A tick
 
-`FrameHost::advance` (`runtime.rs`) polls the GPU, lets the governor stage its choices, advances the world and then asks
+`RenderWorld::advance` (`runtime.rs`) polls the GPU, lets the governor stage its choices, advances the world and then asks
 the contributions for tick work. Only after that is a view recorded, and staged quality values commit as it is.
 
 ### Who owns each kind of state

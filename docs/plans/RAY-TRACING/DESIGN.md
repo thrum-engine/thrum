@@ -89,14 +89,14 @@ more without rays, so a scene that could draw never fails for a ray effect (`run
 and the next with maps. One that returns `true` from `supports_candidate_preparation` builds from a shared borrow in
 `prepare_candidate`, so it is ready with the candidate and nothing changes on screen if either fails. The default is
 `false`: such a contribution is rebuilt in place once the traced scene is installed, and if that fails the scene is
-prepared again without rays and keeps the contribution's name and its error (`FrameHost::resolved_look`). A wrapper around
+prepared again without rays and keeps the contribution's name and its error (`RenderWorld::resolved_look`). A wrapper around
 a contribution must forward every hook, the defaulted ones too.
 
 ### What goes into the structure
 
 - **Contributions offer everything that casts, off camera or not.** Culling to the view would let a shadow vanish when
   its caster leaves the screen. The offer carries an instance mask: casts a shadow, occludes ambient light, seen by hit
-  rays (`contribution.rs`).
+  rays (`features/rays.rs`).
 - **A camera move alone keeps the submitted scene structure.** The recorder checks the mesh handle, slot, mask and
   every bit of the presented transform in order. It also checks the count and pending mesh builds. The lamp maps use
   the old and new placements from this comparison. They need no copy of the transforms. A discarded change is built
@@ -329,8 +329,8 @@ penumbra is the cost. The runs are in `tests/fixtures/ray-tracing/opt-in-record.
 - **Mirrors and other secondary views use shadow maps** whatever the main view uses (`synthetic/secondary.rs`).
 - **Coverage is ignored.** Every structure is opaque, so a cooked mesh with cut-out leaves casts the shadow of its
   cards.
-- **No `SkyGame` or SDK game can ask for a traced Sun.** It is not in `Look`, and only a host that fills
-  `SyntheticScene` itself can set it. In this repository that is `v1-game`.
+- **A traced Sun requires a host that fills `SyntheticScene` directly.** The proving-ground valley sets
+  `sun_shadow_method` there. The SDK's `Look` has no such setting.
 - **Only the probes ask the shader's trees.** Without ray queries the Sun has maps, lamps have drawn ones and contact
   shade comes from the screen.
 - **Preparation waits on the CPU** for the mesh structures to build.

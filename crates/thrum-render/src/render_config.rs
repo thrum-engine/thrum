@@ -15,6 +15,9 @@ pub const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(crate) const PRE_EXPOSURE: f32 = 1.0 / 1024.0;
 pub(crate) const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+pub(crate) const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub(crate) const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
 /// A global field owns every sample, while a receiver atlas can decline a point.
 #[derive(Clone, Copy)]
 pub(crate) enum FieldProgram {

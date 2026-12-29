@@ -6,7 +6,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use super::hit_radiance::HitRadianceProducts;
+use super::radiance::HitRadianceProducts;
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
 use crate::device::PipelineDevice;

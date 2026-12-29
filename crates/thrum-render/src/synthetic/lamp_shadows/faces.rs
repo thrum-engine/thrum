@@ -3,13 +3,13 @@
 //! A device that traces no rays draws everything that shades a lamp there. One that does draws what
 //! its rays cannot meet, which is little, and only round the lamps that reach any of it.
 
+use crate::features::entry::FeatureEntry;
+use crate::features::shadow::bounds::ShadowBounds;
+use crate::features::shadow::{LampFace, SceneShadowSurface, SecondaryShadowCascade};
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3, Vec4};
 
 use super::MAPS;
-use crate::contribution::{
-    FeatureEntry, LampFace, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
-};
 use crate::device::{PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,

@@ -6,6 +6,7 @@
 //! display reads where they are seen. The view is not shaken, so that an outline stands still. A picture that
 //! marks nothing pays one comparison, and a scene that never does prepares none of this.
 
+use crate::features::entry::FeatureEntry;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use wgpu::util::DeviceExt;
@@ -492,7 +493,7 @@ impl PreparedSynthetic {
     /// shows nothing now.
     fn marked_box(
         &self,
-        contribution: Option<&dyn crate::contribution::FeatureEntry>,
+        contribution: Option<&dyn FeatureEntry>,
         thing: &Thing,
         drawn: [u32; 2],
     ) -> Option<[f32; 4]> {

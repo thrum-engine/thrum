@@ -5,8 +5,10 @@ use crate::contribution::{
     EffectAccess, EffectCadence, EffectGraph, EffectPass, FeatureEntry, FeatureTable,
     SceneDrawStage, SceneSurface,
 };
+use crate::features::observation::{ForwardIdentityPrimitiveKey, select_forward_observation};
 use crate::graph::{Access, AccessKind, CompiledGraph, FrameGraph, PassBody, PassScope};
 use crate::pass_key::{PassKey, PipelineRole};
+use crate::render_config::SCENE_FORMAT;
 use crate::runtime::FrameError;
 use crate::synthetic::{CaptureSource, after_opaque, scene_graph};
 use std::collections::BTreeSet;
@@ -944,115 +946,6 @@ fn dummy_contribution_frame() -> ContributionFrame {
         generation: 1,
         history_reset: true,
     }
-}
-
-#[test]
-fn forward_observation_selection_limits_usages_and_refusals() {
-    assert_eq!(IDENTITY_COLOR_TARGETS, 4);
-    assert_eq!(IDENTITY_COLOR_BYTES_PER_SAMPLE, 20);
-    assert_eq!(color_bytes_per_sample(&IDENTITY_COLOR_FORMATS), 20);
-
-    let full_usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-    let exact_limits = wgpu::Limits {
-        max_color_attachments: 4,
-        max_color_attachment_bytes_per_sample: 20,
-        ..wgpu::Limits::default()
-    };
-
-    // Fits at exactly 4 colour targets and 20 bytes per sample.
-    let admitted = select_forward_observation(
-        ForwardObservationRequest::DEPTH_AND_IDENTITY,
-        &exact_limits,
-        full_usages,
-        full_usages,
-        true,
-        true,
-    );
-    assert!(admitted.depth && admitted.depth_refusal.is_none());
-    assert!(admitted.identity && admitted.identity_refusal.is_none());
-
-    // One fewer target declines identity with a reason, leaving depth valid.
-    let three_targets = wgpu::Limits {
-        max_color_attachments: 3,
-        ..exact_limits.clone()
-    };
-    let refused_targets = select_forward_observation(
-        ForwardObservationRequest::DEPTH_AND_IDENTITY,
-        &three_targets,
-        full_usages,
-        full_usages,
-        true,
-        true,
-    );
-    assert!(refused_targets.depth && refused_targets.depth_refusal.is_none());
-    assert!(!refused_targets.identity);
-    assert_eq!(
-        refused_targets.identity_refusal,
-        Some(ForwardObservationRefusal::ColorAttachmentLimit {
-            limit: 3,
-            required: 4
-        })
-    );
-
-    // One fewer byte declines identity with a reason, leaving depth valid.
-    let nineteen_bytes = wgpu::Limits {
-        max_color_attachment_bytes_per_sample: 19,
-        ..exact_limits.clone()
-    };
-    let refused_bytes = select_forward_observation(
-        ForwardObservationRequest::DEPTH_AND_IDENTITY,
-        &nineteen_bytes,
-        full_usages,
-        full_usages,
-        true,
-        true,
-    );
-    assert!(refused_bytes.depth && refused_bytes.depth_refusal.is_none());
-    assert!(!refused_bytes.identity);
-    assert_eq!(
-        refused_bytes.identity_refusal,
-        Some(ForwardObservationRefusal::ColorAttachmentBytesPerSample {
-            limit: 19,
-            required: 20
-        })
-    );
-
-    // Unsupported identity usage declines identity with a reason, leaving depth valid.
-    for bad_usage in [
-        wgpu::TextureUsages::RENDER_ATTACHMENT,
-        wgpu::TextureUsages::COPY_SRC,
-        wgpu::TextureUsages::TEXTURE_BINDING,
-    ] {
-        let refused_usage = select_forward_observation(
-            ForwardObservationRequest::DEPTH_AND_IDENTITY,
-            &exact_limits,
-            full_usages,
-            bad_usage,
-            true,
-            true,
-        );
-        assert!(refused_usage.depth && refused_usage.depth_refusal.is_none());
-        assert!(!refused_usage.identity);
-        assert_eq!(
-            refused_usage.identity_refusal,
-            Some(ForwardObservationRefusal::UnsupportedIdentityFormatUsage)
-        );
-    }
-
-    // Pipeline layout limit declines identity, leaving depth valid.
-    let refused_layout = select_forward_observation(
-        ForwardObservationRequest::DEPTH_AND_IDENTITY,
-        &exact_limits,
-        full_usages,
-        full_usages,
-        false,
-        true,
-    );
-    assert!(refused_layout.depth && refused_layout.depth_refusal.is_none());
-    assert_eq!(
-        refused_layout.identity_refusal,
-        Some(ForwardObservationRefusal::PipelineLayoutLimit)
-    );
 }
 
 #[test]

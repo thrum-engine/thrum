@@ -1,6 +1,13 @@
 //! The scene contribution's place in the prepared scene: its graph passes, the surface it draws
 //! into and the camera facts it is given.
 
+use crate::features::effect::EffectResources;
+use crate::features::effect::access::EffectCadence;
+use crate::features::effect::declaration::EffectGraph;
+use crate::features::effect::state::EffectTime;
+use crate::features::entry::FeatureEntry;
+use crate::features::shadow::sun::SunCasterVolume;
+use crate::features::surface::AmbientReceiverSurface;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole};
 use std::collections::BTreeSet;
@@ -23,10 +30,10 @@ pub(crate) const CONTRIBUTION_COMPUTE: &str = PassKey::ContributionCompute.const
 pub(super) const CONTRIBUTION_TOKEN_BYTES: u64 = 4;
 
 impl PreparedSynthetic {
-    pub(crate) fn set_effect_graph(&mut self, graph: crate::contribution::EffectGraph) {
+    pub(crate) fn set_effect_graph(&mut self, graph: EffectGraph) {
         self.effect_graph = graph;
     }
-    pub(crate) fn effect_graph(&self) -> &crate::contribution::EffectGraph {
+    pub(crate) fn effect_graph(&self) -> &EffectGraph {
         &self.effect_graph
     }
     pub(crate) fn set_contribution_owners(&mut self, owners: crate::timing::ContributionOwners) {
@@ -48,7 +55,7 @@ impl PreparedSynthetic {
             },
         );
     }
-    pub(crate) fn set_effect_time(&mut self, time: crate::contribution::EffectTime) {
+    pub(crate) fn set_effect_time(&mut self, time: EffectTime) {
         self.effect_time = time;
     }
 
@@ -86,7 +93,7 @@ impl super::SyntheticTargetInputs {
         prepared_keys: &mut BTreeSet<PipelineKey>,
         mesh: &[Access; 2],
         overlay_inputs: &[Access],
-    ) -> Result<(crate::contribution::EffectResources, RayInputs), RenderError> {
+    ) -> Result<(EffectResources, RayInputs), RenderError> {
         let passes = self.contribution_passes;
         let token = |graph: &mut FrameGraph, usage| {
             graph.resource(
@@ -244,12 +251,10 @@ impl PreparedSynthetic {
             fragment_entry: self.surface.fragment_entry,
             color_formats: [SCENE_FORMAT, MOTION_FORMAT, super::REACTIVE_FORMAT],
             forward_identity: None,
-            ambient_receiver: self.ambient.as_ref().map(|_| {
-                crate::contribution::AmbientReceiverSurface {
-                    fragment_entry: super::raytrace::ambient::RECEIVER_ENTRY,
-                    color_format: super::raytrace::ambient::RECEIVER_FORMAT,
-                    depth_format: DEPTH_FORMAT,
-                }
+            ambient_receiver: self.ambient.as_ref().map(|_| AmbientReceiverSurface {
+                fragment_entry: super::raytrace::ambient::RECEIVER_ENTRY,
+                color_format: super::raytrace::ambient::RECEIVER_FORMAT,
+                depth_format: DEPTH_FORMAT,
             }),
             depth_format: DEPTH_FORMAT,
             shadow: self
@@ -292,7 +297,7 @@ impl PreparedSynthetic {
         &'a self,
         queue: &'a wgpu::Queue,
         request: super::ForwardObservationRequest,
-        contribution: &dyn crate::contribution::FeatureEntry,
+        contribution: &dyn FeatureEntry,
     ) -> (SceneSurface<'a>, super::ForwardObservationSelection) {
         let selection =
             self.forward_observation_selection(request, contribution.supports_forward_identity());
@@ -323,7 +328,7 @@ impl PreparedSynthetic {
     }
 
     /// What can shade something the view of the next encode sees.
-    pub(super) fn sun_receivers(&self) -> Option<crate::contribution::SunCasterVolume> {
+    pub(super) fn sun_receivers(&self) -> Option<SunCasterVolume> {
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
         let view = glam::Mat4::from_cols_array_2d(&view.view_proj_columns());
         Some(self.shadow.as_ref()?.receiver_casters(view))
@@ -383,7 +388,7 @@ impl super::SceneContext<'_> {
                     graph.resources[attachment.resource].1,
                     ResourceScope::Persistent { .. }
                 ))
-                || (declaration.cadence == crate::contribution::EffectCadence::Skippable
+                || (declaration.cadence == EffectCadence::Skippable
                     && !contribution.effect_runs(index, &self.contribution_frame))
             {
                 return Ok(());

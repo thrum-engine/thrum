@@ -4,7 +4,6 @@
 use crate::binding;
 use std::sync::{Arc, Mutex};
 
-use super::PreparedSynthetic;
 use crate::device::PipelineDevice;
 
 /// Opt-in observer for mesh structure builds recorded on one device.
@@ -51,24 +50,6 @@ impl RayBuildSample {
         encoder.resolve_query_set(&self.queries, 0..4, &resolve, 0);
         encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, Some(32));
         readback
-    }
-}
-
-impl PreparedSynthetic {
-    pub(crate) fn observe_ray_mesh_builds(&mut self) -> Option<RayBuildProbe> {
-        let structure = self.ray_structure.as_mut()?;
-        let device = self.capabilities.site();
-        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-            return None;
-        }
-        let probe = structure
-            .probe
-            .get_or_insert_with(|| RayBuildProbe::new(device));
-        Some(probe.clone())
-    }
-
-    pub(in crate::synthetic) fn ray_build_probe(&self) -> Option<RayBuildProbe> {
-        self.ray_structure.as_ref()?.probe.clone()
     }
 }
 
@@ -152,7 +133,7 @@ impl RayBuildProbe {
                 .sum(),
             wgpu::BlasGeometries::AabbGeometries(_) => 0,
         };
-        let mut tlas = super::create_tlas(&self.0.device, 1);
+        let mut tlas = super::structure::create_tlas(&self.0.device, 1);
         tlas[0] = Some(wgpu::TlasInstance::new(
             build.blas,
             [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],

@@ -9,12 +9,13 @@
 //! What a pass drew is known only once its commands are submitted. A recording that never was
 //! leaves the maps it meant to draw unknown, and the next one draws them whole.
 
+use crate::features::shadow::bounds::ShadowBounds;
+use crate::features::shadow::changes::CasterChanges;
 use glam::{Mat4, Vec3, Vec4};
 
 use super::super::InstanceRecord;
 use super::super::rain::Standing;
 use super::{CasterBox, HEIGHT_LAYER, MAPS};
-use crate::contribution::{CasterChanges, ShadowBounds};
 
 /// Every cascade, the height map, the near view under water and what stands in the rain.
 pub(in crate::synthetic) const SHEETS: usize = MAPS + 2;

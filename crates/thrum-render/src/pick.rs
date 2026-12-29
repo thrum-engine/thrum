@@ -9,9 +9,8 @@
 //! last one that passed the depth test is the one that shows. Things that can be seen through are
 //! drawn alone, so that what each covers and adds is known.
 
+use crate::features::shadow::bounds::ShadowBounds;
 use std::sync::Arc;
-
-use crate::contribution::ShadowBounds;
 
 /// The most things in front of one another that a pick draws alone, the nearest first.
 pub const MOST_LAYERS: usize = 64;

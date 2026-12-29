@@ -25,7 +25,7 @@ The main types:
   pick MetalFX on the Apple tile recipe and TAAU elsewhere. `Governed` also starts the governor, with either.
 - `Reconstruction` is the prepared result: `Off`, `Taau`, `MetalFx`, or `Reference`, a 32-sample average used by tests.
 - `RenderScale` is one of five steps: 100, 85, 75, 67 or 50 % (`render/render_config/scale.rs`). The governor stops at 67 %.
-- `FrameHost` (`render/runtime.rs`) owns the frame slots, histories and governor.
+- `RenderWorld` (`render/runtime.rs`) owns the governor. Each `RenderView` keeps its own slots and history.
 - `ExtentTransition` (`render/runtime/extent_transition.rs`) builds the next generation of targets away from the frame loop.
 - The render actor (`app/app/render_actor.rs`) is the Mac thread that runs the world, encodes, acquires and presents.
 
@@ -63,12 +63,12 @@ picture ghosts, shimmers or smears.
 - Depth is reversed-Z: 1 at the near plane, 0 at infinity.
 - Motion is `Rg16Float`: the previous pixel position minus the current one, in drawn pixels, computed from **unjittered**
   positions. A surface with no past, such as one just spawned, writes `(65504, 65504)`. The rule is stated in
-  `render/contribution.rs`.
+  `render/features/entry.rs`.
 - The sky writes motion too, from the camera, and from the Sun's own path on the disc (`render/atmosphere/sky.wgsl`).
 - Reactive coverage is `R8Unorm`: how far to distrust history here. Transparent and changing things need it.
 - Textures are read through `textureSampleBias` with the view's bias, `log2(drawn / output) − 1`. Without it a reduced
   scale looks blurred, because mips are chosen for the smaller picture.
-- An encoded frame can still be dropped. Commit histories and uploads only in `SceneContribution::submitted`.
+- An encoded frame can still be dropped. Commit histories and uploads only in `FeatureEntry::submitted`.
 
 The raster position is jittered over 32 Halton (2, 3) samples (`render/synthetic/view.rs`). Anything that rasterises must
 use the jittered matrix, and anything that computes motion the other one.

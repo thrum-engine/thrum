@@ -22,6 +22,8 @@ use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
 use crate::atmosphere::{AtmospherePrepared, CloudPrepared, ground_band};
 use crate::binding;
 use crate::capabilities::{GlobalIlluminationFallback, LampShadowMethod, RayProvider};
+use crate::features::effect::declaration::EffectGraph;
+use crate::features::effect::state::EffectTime;
 use crate::pass_key::PipelineRole;
 use crate::records::{CloudField, ClusterHead, LocalSource};
 use std::sync::Arc;
@@ -1411,8 +1413,8 @@ impl PreparedSynthetic {
             },
             contribution_passes: ContributionPasses::default(),
             contribution_owners: crate::timing::ContributionOwners::default(),
-            effect_graph: crate::contribution::EffectGraph::default(),
-            effect_time: crate::contribution::EffectTime {
+            effect_graph: EffectGraph::default(),
+            effect_time: EffectTime {
                 epoch: 0,
                 timeline: 0,
                 tick: 0,

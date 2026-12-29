@@ -2,6 +2,7 @@
 //! the submitted transform cursor also selects its read and publication sides.
 use super::{OffscreenTarget, PreparedSynthetic, RenderError, SceneContext, SyntheticView};
 use crate::binding;
+use crate::features::effect::after_opaque::AfterOpaqueKind;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
@@ -352,7 +353,7 @@ impl super::SyntheticTargetInputs {
             .effect_graph
             .after_opaque
             .iter()
-            .any(|pass| pass.kind == crate::contribution::AfterOpaqueKind::PreTone)
+            .any(|pass| pass.kind == AfterOpaqueKind::PreTone)
             && let ResourceDescriptor::Texture { usage, .. } = &mut output_descriptor
         {
             *usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;

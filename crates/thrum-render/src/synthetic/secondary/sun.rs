@@ -4,6 +4,7 @@ use super::{
     Access, AccessKind, BTreeSet, CompiledPass, FrameGraph, PassScope, PipelineKey, RenderError,
     ResourceDescriptor, ResourceId, ResourceScope, SceneContext,
 };
+use crate::features::entry::FeatureShadows;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
 use crate::synthetic::{history_gpu, shadow};
@@ -243,7 +244,7 @@ impl SceneContext<'_> {
             (request.cascades, request.shadow_reach),
             self.contribution
                 .as_deref()
-                .and_then(crate::contribution::FeatureShadows::shadow_bounds),
+                .and_then(FeatureShadows::shadow_bounds),
         )?;
         sun.culling
             .as_ref()
@@ -290,7 +291,7 @@ impl SceneContext<'_> {
             (request.cascades, request.shadow_reach),
             self.contribution
                 .as_deref()
-                .and_then(crate::contribution::FeatureShadows::shadow_bounds),
+                .and_then(FeatureShadows::shadow_bounds),
         )?;
         let (matrix, patch) = drawings[layer];
         let arena = prepared

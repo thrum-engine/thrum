@@ -1,5 +1,10 @@
 //! A pick in a 3D picture.
 
+use crate::features::effect::access::EffectCadence;
+use crate::features::effect::after_opaque::AfterOpaqueKind;
+use crate::features::entry::FeatureEntry;
+use crate::features::frame::ContributionFrame;
+use crate::features::shadow::bounds::ShadowBounds;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -7,14 +12,11 @@ use super::{
     LensPicture, MOTION_FORMAT, OffscreenTarget, PreparedSynthetic, REACTIVE_FORMAT, RasterCamera,
     RenderError, SCENE_FORMAT, camera_culling, caster_box, forward::CameraDraw,
 };
-use crate::{
-    contribution::{AfterOpaqueKind, ContributionFrame, EffectCadence, FeatureEntry},
-    pick::{
-        MOST_LAYERS, PickPass, PickView, QUERIES, Thing, across, box_corners, ndc,
-        probe::{Probes, attachment},
-        screen_box,
-        taken::{Place, Solids},
-    },
+use crate::pick::{
+    MOST_LAYERS, PickPass, PickView, QUERIES, Thing, across, box_corners, ndc,
+    probe::{Probes, attachment},
+    screen_box,
+    taken::{Place, Solids},
 };
 
 /// What a pick needs of the frame that was just submitted.
@@ -315,7 +317,7 @@ impl PreparedSynthetic {
     }
 
     /// The box in the world that one row of the scene's table fills, all tick.
-    pub(super) fn row_box(&self, slot: u32) -> Option<crate::contribution::ShadowBounds> {
+    pub(super) fn row_box(&self, slot: u32) -> Option<ShadowBounds> {
         let (rows, places) = self.instance_upload.placed_rows();
         let row = rows.get(*places.get(slot as usize)? as usize)?;
         let bounds = caster_box(self.caster_boxes.as_deref(), slot as usize).filled(row)?;

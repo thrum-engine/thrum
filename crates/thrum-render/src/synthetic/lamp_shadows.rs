@@ -7,15 +7,14 @@
 //! for the most part, is drawn on to the [`faces`] of a cube round the lamps that reach it, and the
 //! nearer of the two is kept. A device that traces no rays draws everything there ([`drawn`]).
 
+use crate::features::shadow::{LampsReached, SceneShadowSurface};
+use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
 use bytemuck::Zeroable;
 use glam::Vec3;
 
 use super::{RenderError, SyntheticPointLight};
 use crate::binding;
 use crate::capabilities::LampShadowMethod;
-use crate::contribution::{
-    LampsReached, QualityInvalidation, QualityKnob, QualitySettings, SceneShadowSurface,
-};
 use crate::device::{PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphDepthAttachment, PassBody, PassScope,

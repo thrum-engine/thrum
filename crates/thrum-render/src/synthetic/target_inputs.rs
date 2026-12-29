@@ -1,6 +1,7 @@
 //! Retained inputs for allocating another target ring on the same device.
 
 use crate::capabilities::LampShadowMethod;
+use crate::features::effect::declaration::EffectGraph;
 
 use super::{
     AirShadowPrepared, Arc, AtmospherePrepared, BucketRoute, CasterCulling, CloudPrepared,
@@ -75,7 +76,7 @@ pub(crate) struct SyntheticTargetInputs {
     pub(super) air_shadow: Option<AirShadowPrepared>,
     pub(super) atmosphere: Option<AtmospherePrepared>,
     pub(super) contribution_passes: ContributionPasses,
-    pub(crate) effect_graph: crate::contribution::EffectGraph,
+    pub(crate) effect_graph: EffectGraph,
     pub(super) visibility: Option<VisibilityPrepared>,
     pub(super) stars: Option<StarPrepared>,
     pub(super) secondary: Vec<secondary::SecondaryPrepared>,

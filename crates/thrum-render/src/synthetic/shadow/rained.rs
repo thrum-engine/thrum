@@ -6,7 +6,7 @@ use super::{
     SHADOW_REFRACTED_SIZE, SIZE, SecondaryShadowCascade, ShadowBounds, ShadowPrepared, ShadowView,
     depth_axis, kept, light_rotation,
 };
-use crate::contribution::SunLayerKey;
+use crate::features::shadow::sun::SunLayerKey;
 use crate::synthetic::rain::{Rain, Standing};
 
 const _: () = assert!(SHADOW_REFRACTED_SIZE + SHADOW_RAIN_SIZE <= SIZE);

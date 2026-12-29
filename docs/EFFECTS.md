@@ -1,8 +1,9 @@
 # Write a scene effect
 
 An effect is an engine module that adds GPU work to a frame: a field the water reads, a volume, a mirror, a pool of
-caustics. It implements `SceneContribution` (`crates/thrum-render/src/contribution.rs`). The frame host owns the device,
-the encoder and the submission, and calls the effect at the right moments. This page is the order to work in and the
+caustics. It implements `FeatureEntry` and the traits it requires (`crates/thrum-render/src/features/entry.rs`).
+Import them from `thrum_render::contribution`. The renderer owns the device, encoder and submission and calls each
+effect at the right moments. This page gives the order to work in and the
 arithmetic you will need. [The design](plans/EFFECT-GRAPH/DESIGN.md) says why frames are built this way and lists the
 rules, and the module's rustdoc documents every hook. A game made with the public SDK uses [the SDK's
 effects and shaders](../book/effects.md) instead.
@@ -33,8 +34,8 @@ does step 7: copy that from `tests/lighting/src/mover.rs`.
    `status` says which one and why; `name` is what it is called there. Both hooks exist only off the web, so mark them
    `#[cfg(not(target_arch = "wasm32"))]`.
 
-Attach it with `FrameHost::set_scene_contribution`, or `SkyGame::with_contribution`. Several effects go into one
-`SceneContributions`, in drawing order. A wrapper of your own must forward every hook, because a hook left at its default
+Attach it with `RenderWorld::set_scene_contribution`. For several effects, put them in a `FeatureTable` in drawing
+order and attach the table. A wrapper of your own must forward every hook, because a hook left at its default
 does nothing and says nothing.
 
 ## Draw after the opaque scene
@@ -88,8 +89,8 @@ in `EffectGraph::tick_passes`.
 
 1. Allocate its inputs, outputs and readbacks in `rebuild`. Read only persistent resources or the `Previous` side of a
    history, written by a frame that was submitted.
-2. Queue each question with the world's `SourceTick`. On the sky kit, `SkyGame::with_fixed_update_endpoint` runs at each
-   committed tick.
+2. Queue each question with the world's `SourceTick`. The host can call `RenderWorld::ask_tick_stage` before waiting for
+   a view to draw.
 3. Answer `tick_has_work`, stage inputs in `encode_tick_upload`, record in `encode_tick` and copy results out in
    `encode_tick_readback`. Check `EffectState::committed_for` first: if it returns nothing, no drawn frame of this world
    exists yet, so mark the answer as having no value or let the question lapse.
@@ -99,7 +100,7 @@ in `EffectGraph::tick_passes`.
 ## Give it quality controls
 
 Hold them in `QualitySettings`: a name, an inclusive range, and what a change invalidates. A change is staged, and takes
-effect at the next frame boundary. `FrameHost::quality_knobs` lists them, with the member's name in front when the effect
+effect at the next frame boundary. `RenderWorld::quality_knobs` lists them, with the member's name in front when the effect
 is in a list. `SceneGpuTimings::execution(pass)` tells `Timed(0)` from `NotRun`, so a skipped pass can't pass for a cheap
 one.
 

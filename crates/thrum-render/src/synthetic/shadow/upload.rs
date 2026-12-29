@@ -5,7 +5,8 @@ use super::{
     SHADOW_REFRACTED_SIZE, SIZE, SecondaryShadowCascade, ShadowPrepared, SyntheticView, Vec3,
     drawing_layers, layer_sample, outline_count,
 };
-use crate::contribution::{SunLayerKey, SunLayers};
+use crate::features::shadow::layers::SunLayers;
+use crate::features::shadow::sun::SunLayerKey;
 use crate::shader_constants::{SUN_CASCADE_COUNT, SUN_OUTLINE_SAMPLES};
 
 const MAIN_LAYERS: usize = (SUN_CASCADE_COUNT * SUN_OUTLINE_SAMPLES + 3) as usize;

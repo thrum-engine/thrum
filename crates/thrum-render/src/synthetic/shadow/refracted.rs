@@ -6,7 +6,7 @@ use super::{
     SHADOW_HEIGHT_SIZE, SHADOW_REFRACTED_SIZE, SIZE, SecondaryShadowCascade, ShadowCascades,
     ShadowPrepared, ShadowView, Vec3, kept,
 };
-use crate::contribution::SunLayerKey;
+use crate::features::shadow::sun::SunLayerKey;
 
 const _: () = assert!(SHADOW_HEIGHT_SIZE + SHADOW_REFRACTED_SIZE <= SIZE);
 const RADIUS: f32 = 12.0;

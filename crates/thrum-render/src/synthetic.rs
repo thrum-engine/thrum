@@ -14,9 +14,12 @@ use crate::capabilities::{DeviceContext, RayStructureSelection};
 pub use crate::capabilities::{
     HitRadianceSelection, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
-use crate::contribution::{
-    ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface, SurfaceParts,
-};
+use crate::features::effect::declaration::EffectGraph;
+use crate::features::effect::state::EffectTime;
+use crate::features::entry::FeatureEntry;
+use crate::features::frame::{ContributionFrame, ContributionPasses};
+use crate::features::surface::{SceneSurface, SurfaceParts};
+use crate::features::views::SecondaryView;
 use crate::graph::{
     CompiledPass, GraphColorAttachment, GraphDepthAttachment, GraphTextures, PipelineKey,
     ResourceId,
@@ -54,10 +57,8 @@ pub use depth_plane::{DepthPlane, SurfacePoint};
 mod forward;
 mod forward_observation;
 mod memory;
-use forward_observation::{
-    ActiveForwardObservation, ForwardObservationMode, ForwardObservationTarget, ObservationVariant,
-};
-pub use forward_observation::{
+use crate::features::observation::ForwardObservationMode;
+pub use crate::features::observation::{
     ForwardIdentityDemand, ForwardIdentityGrant, ForwardIdentityPrimitiveKey,
     ForwardIdentitySurface, ForwardObservationDestination, ForwardObservationFrame,
     ForwardObservationPlaneLayout, ForwardObservationRefusal, ForwardObservationRequest,
@@ -65,6 +66,7 @@ pub use forward_observation::{
     IDENTITY_COLOR_FORMATS, IDENTITY_COLOR_TARGETS, IDENTITY_FORMAT, select_forward_observation,
     select_forward_observation_for_capabilities,
 };
+use forward_observation::{ActiveForwardObservation, ForwardObservationTarget, ObservationVariant};
 pub(crate) mod frame_stats;
 mod history_gpu;
 pub mod laid;
@@ -160,12 +162,11 @@ pub(crate) use view::ViewDiscontinuity;
 use view::{AUX_BYTES, Projection};
 
 use crate::error::RenderError;
-use crate::render_config::SCENE_FORMAT;
 pub use crate::render_config::{DEPTH_FORMAT, OUTPUT_FORMAT, SYNTHETIC_REVISION};
+use crate::render_config::{MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT};
 
 const VIEW_BYTES: usize = view::VIEW_BYTES;
 const VIEW_SLOTS: u32 = 2;
-const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 const CUBE_INDICES: [u16; 36] = [
     0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7, 8, 9, 10, 10, 9, 11, 12, 13, 14, 14, 13, 15, 16, 17, 18,
     18, 17, 19, 20, 21, 22, 22, 21, 23,
@@ -720,13 +721,13 @@ pub struct PreparedSynthetic {
     surface: SurfaceParts,
     contribution_passes: ContributionPasses,
     contribution_owners: crate::timing::ContributionOwners,
-    effect_graph: crate::contribution::EffectGraph,
-    effect_time: crate::contribution::EffectTime,
+    effect_graph: EffectGraph,
+    effect_time: EffectTime,
     /// Camera culling pipelines; `None` is the Direct oracle with no extra resources.
     visibility: Option<VisibilityPrepared>,
     stars: Option<StarPrepared>,
     secondary: Vec<secondary::SecondaryPrepared>,
-    secondary_handles: Vec<crate::contribution::SecondaryView>,
+    secondary_handles: Vec<SecondaryView>,
     secondary_sources: Vec<SyntheticPointLight>,
     /// The lamps of the last picture, and the part of this one that is reached by those which have jumped since,
     /// as a lamp does when it is switched on.
@@ -2252,8 +2253,6 @@ fn storage_buffer(
     queue.write_buffer(&buffer, 0, data);
     buffer
 }
-
-const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 const fn draw_witness_usage() -> wgpu::BufferUsages {
     if cfg!(feature = "creation-counters") {

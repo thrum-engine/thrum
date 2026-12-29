@@ -1,5 +1,9 @@
 //! Scene-wide acceleration structures for explicitly requested ray queries.
 
+use crate::features::entry::FeatureEntry;
+use crate::features::rays::{
+    ContributedHit, RAY_MASK_OPAQUE, RayInstances, RayReceiver, StructureInstances,
+};
 use crate::graph::PassBody;
 use crate::pass_key::PassKey;
 use std::sync::Mutex;
@@ -7,9 +11,6 @@ use std::sync::Mutex;
 use super::mesh_arena::{ArenaBuffers, MeshArena, MeshId, MeshRow, VERTEX_BYTES};
 use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::LiveRows};
 use crate::capabilities::{DeviceContext, LampShadowMethod};
-use crate::contribution::{
-    ContributedHit, FeatureEntry, RAY_MASK_OPAQUE, RayInstances, RayReceiver, StructureInstances,
-};
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassKind, PassScope, ResourceDescriptor,
     ResourceId, ResourceScope,
@@ -23,16 +24,20 @@ pub(super) mod hit_radiance;
 mod motion;
 pub(super) mod normals;
 mod placements;
+mod structure;
+use structure::create_tlas;
 pub(crate) mod program;
+pub(super) mod radiance;
 pub(super) mod soft;
 mod view;
 pub(super) use batch::{RayBatch, RayBatchConfig, RayBatchRequest, RayBatchResult};
 pub use compute::RayShape;
 pub(super) use compute::SceneTree;
-pub use hit_radiance::HitRadianceProducts;
-pub(super) use hit_radiance::{HitRadianceState, TracedReflectionView};
+pub(super) use hit_radiance::TracedReflectionView;
 pub(crate) use motion::RayMotion;
 pub use normals::RayNormals;
+pub use radiance::HitRadianceProducts;
+pub(super) use radiance::HitRadianceState;
 pub(super) use view::TracedView;
 const SHADOW_AND_AMBIENT: u8 = 0b11;
 /// Ray instance mask bits 3 to 7, set by the engine alone: the motion classes.
@@ -538,15 +543,6 @@ impl SceneStructure {
     }
 }
 
-fn create_tlas(device: &wgpu::Device, capacity: u32) -> wgpu::Tlas {
-    device.create_tlas(&wgpu::CreateTlasDescriptor {
-        label: Some("scene ray structure"),
-        max_instances: capacity,
-        flags: wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD,
-        update_mode: wgpu::AccelerationStructureUpdateMode::Build,
-    })
-}
-
 /// Presented transforms from the previous record, by slot. A frame that
 /// spans several ticks moves a caster several ticks' steps, and the soft
 /// history it reprojects is one presented frame old, so the classes take the
@@ -939,6 +935,25 @@ pub use diagnostics::RayStructureInstance;
 mod build_probe;
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 pub use build_probe::{RayBuildProbe, RayBuildSample};
+
+#[cfg(all(feature = "creation-counters", target_os = "macos"))]
+impl PreparedSynthetic {
+    pub(crate) fn observe_ray_mesh_builds(&mut self) -> Option<RayBuildProbe> {
+        let structure = self.ray_structure.as_mut()?;
+        let device = self.capabilities.site();
+        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        let probe = structure
+            .probe
+            .get_or_insert_with(|| RayBuildProbe::new(device));
+        Some(probe.clone())
+    }
+
+    pub(in crate::synthetic) fn ray_build_probe(&self) -> Option<RayBuildProbe> {
+        self.ray_structure.as_ref()?.probe.clone()
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -5,12 +5,14 @@ use super::{
     DEPTH_FORMAT, PreparedSynthetic, RenderError, SCENE_FORMAT, SceneContext, SyntheticView,
 };
 use crate::binding;
+use crate::features::shadow::layers::SunLayers;
+use crate::features::shadow::sun::SunCasterVolume;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
 use crate::{
     features::views::{
-        SecondaryView, SecondaryViewError, SecondaryViewRecord, SecondaryViewRequest,
-        SecondaryViewSlot, ViewAir,
+        SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
+        SecondaryViewRecord, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, GraphDepthAttachment,
@@ -695,7 +697,7 @@ impl SecondaryPrepared {
             ],
             clip_plane: request
                 .clip
-                .map_or([0.0; 4], crate::contribution::ViewClipPlane::equation),
+                .map_or([0.0; 4], crate::features::views::ViewClipPlane::equation),
             options: [
                 f32::from(request.clip.is_some()),
                 f32::from(request.air == ViewAir::Plane),
@@ -739,8 +741,8 @@ impl SecondaryPrepared {
         &'a self,
         index: usize,
         prepared: &'a PreparedSynthetic,
-    ) -> crate::contribution::SecondarySceneSurface<'a> {
-        crate::contribution::SecondarySceneSurface {
+    ) -> SecondarySceneSurface<'a> {
+        SecondarySceneSurface {
             index,
             shader_config: self.shader_config,
             shader_source: &self.source,
@@ -773,10 +775,7 @@ impl SecondaryPrepared {
     }
 }
 
-type UploadViews = (
-    [crate::contribution::SecondaryViewFrame; SecondaryViewSlot::MAX_COUNT],
-    usize,
-);
+type UploadViews = ([SecondaryViewFrame; SecondaryViewSlot::MAX_COUNT], usize);
 
 impl PreparedSynthetic {
     pub(super) fn upload_secondary_views(&self) -> Result<UploadViews, RenderError> {
@@ -811,18 +810,14 @@ pub(super) fn upload_views(
     mut upload: impl FnMut(
         usize,
         &SecondaryViewRequest,
-    ) -> (
-        SecondaryViewRecord,
-        Option<crate::contribution::SunCasterVolume>,
-    ),
+    ) -> (SecondaryViewRecord, Option<SunCasterVolume>),
 ) -> Result<UploadViews, RenderError> {
-    let mut frames =
-        [crate::contribution::SecondaryViewFrame::default(); SecondaryViewSlot::MAX_COUNT];
+    let mut frames = [SecondaryViewFrame::default(); SecondaryViewSlot::MAX_COUNT];
     let mut count = 0;
     for (index, request) in requests.enumerate() {
         let Some(request) = request else { continue };
         let (record, sun_casters) = upload(index, &request);
-        frames[count] = crate::contribution::SecondaryViewFrame {
+        frames[count] = SecondaryViewFrame {
             index,
             record,
             sun_casters,
@@ -832,7 +827,7 @@ pub(super) fn upload_views(
                 Some(inputs) => inputs
                     .for_secondary(&request.camera, (request.cascades, request.shadow_reach))
                     .local_layers(index)?,
-                None => crate::contribution::SunLayers::default(),
+                None => SunLayers::default(),
             },
         };
         count += 1;
@@ -953,14 +948,14 @@ impl SceneContext<'_> {
                 (request.cascades, request.shadow_reach),
                 self.contribution
                     .as_deref()
-                    .and_then(crate::contribution::FeatureShadows::shadow_bounds),
+                    .and_then(crate::features::entry::FeatureShadows::shadow_bounds),
             )?;
         }
         let ids = &self.graph_ids.secondary[index];
         let secondary_contrib = self
             .contribution
             .as_deref()
-            .is_some_and(crate::contribution::FeatureCameras::secondary_views_enabled);
+            .is_some_and(crate::features::entry::FeatureCameras::secondary_views_enabled);
         let owners = self.timings.as_ref().map(|_| {
             prepared.contribution_owners().resolve_fused(
                 crate::timing::FusedPassRole::SecondaryOpaque,
