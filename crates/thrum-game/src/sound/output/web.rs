@@ -188,31 +188,31 @@ impl Backend for WebMixer {
         drop(self.call("setEmitterLimit", &[&limit.into()]));
     }
 
-    fn listener(&mut self, ear: Ear) {
-        let options = Object::new();
-        set(&options, "position", &point(ear.at));
-        set(&options, "right", &point(ear.right));
-        set(&options, "near", &ear.near.into());
-        set(&options, "air", &ear.air.into());
-        drop(self.call("setListener", &[&options.into()]));
-    }
-
-    fn echo(&mut self, echo: Option<Echo>) {
-        let said = echo.map_or(JsValue::NULL, |echo| {
+    fn listeners(&mut self, listeners: &[(Ear, Option<Echo>)]) {
+        let rows = Array::new();
+        for &(ear, room) in listeners {
             let options = Object::new();
-            for (key, value) in [
-                ("size", echo.size),
-                ("answers", echo.answers),
-                ("wash", echo.wash),
-                ("tail", echo.tail),
-                ("treble", echo.treble),
-                ("ragged", echo.ragged),
-            ] {
-                set(&options, key, &value.into());
+            set(&options, "position", &point(ear.at));
+            set(&options, "right", &point(ear.right));
+            set(&options, "near", &ear.near.into());
+            set(&options, "air", &ear.air.into());
+            if let Some(echo) = room {
+                let place = Object::new();
+                for (key, value) in [
+                    ("size", echo.size),
+                    ("answers", echo.answers),
+                    ("wash", echo.wash),
+                    ("tail", echo.tail),
+                    ("treble", echo.treble),
+                    ("ragged", echo.ragged),
+                ] {
+                    set(&place, key, &value.into());
+                }
+                set(&options, "echo", &place.into());
             }
-            options.into()
-        });
-        drop(self.call("setEcho", &[&said]));
+            rows.push(&options);
+        }
+        drop(self.call("setListeners", &[&rows.into()]));
     }
 
     fn music(&mut self, track: Option<usize>, gains: &[f32], fade: f32) -> Result<(), String> {

@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 use super::EntityVoice;
 #[cfg(not(thrum_flat))]
 use super::{SoundAsset, acoustics::Place};
-use crate::Entity;
 #[cfg(not(thrum_flat))]
 use crate::{Weather, num, vec3};
 
@@ -26,7 +25,7 @@ pub(super) mod drops;
 /// const TIN: SoundAsset = SoundAsset::new("sounds/rain_on_tin");
 /// fn barn(scene: &mut Scene) { scene.acoustics(Acoustics::room().rain_on(RainOn::Roof, TIN)); }
 /// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum RainOn {
     /// Earth, grass and stone, and whatever else lies lower than the listener's head.
     ///
@@ -70,17 +69,6 @@ impl RainOn {
             Self::Water => "rain on water",
         }
     }
-
-    /// The loop's key among those of entities, which no entity has.
-    const fn key(self) -> Entity {
-        Entity(u128::MAX - self as u128)
-    }
-
-    /// Whether a loop is one of these, and no entity's.
-    #[cfg(feature = "sound")]
-    pub(super) fn is_key(entity: Entity) -> bool {
-        Self::ALL.iter().any(|on| on.key() == entity)
-    }
 }
 
 /// The rings of places round the ear: how many are on each, and how far off, in metres.
@@ -123,7 +111,7 @@ pub(super) struct Rain {
     /// Where the ear was when the places were last asked, if it rained.
     ear: Option<[f32; 3]>,
     beds: [Bed; RainOn::ALL.len()],
-    voices: BTreeMap<Entity, EntityVoice>,
+    voices: BTreeMap<RainOn, EntityVoice>,
     #[cfg(feature = "sound")]
     pub(super) drops: drops::Drops,
 }
@@ -239,7 +227,7 @@ impl Rain {
                 muffle: bed.muffle.clamp(0.0, 1.0),
                 held,
             };
-            self.voices.insert(on.key(), voice);
+            self.voices.insert(on, voice);
         }
     }
 
@@ -270,9 +258,9 @@ impl Rain {
         beds
     }
 
-    /// The loops of the rain in this picture, by keys that no entity has.
+    /// The ambient beds of this listener, by the surface being struck.
     #[cfg(feature = "sound")]
-    pub(super) const fn voices(&self) -> &BTreeMap<Entity, EntityVoice> {
+    pub(super) const fn voices(&self) -> &BTreeMap<RainOn, EntityVoice> {
         &self.voices
     }
 }

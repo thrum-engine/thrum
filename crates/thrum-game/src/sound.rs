@@ -442,14 +442,17 @@ impl Audio<'_> {
     #[track_caller]
     pub fn play(&mut self, sound: SoundAsset) -> PlaySound<'_> {
         let mut speaker = self.speaker.borrow_mut();
-        let index = speaker.queued.len();
+        let index = speaker.pending.len();
         let line = Line {
             function: speaker.speaking,
             at: Location::caller(),
             #[cfg(feature = "sound")]
             by: None,
         };
-        speaker.queued.push(Queued {
+        speaker.pending.push(PendingPlay {
+            takes: smallvec::SmallVec::new(),
+            range: None,
+            source: None,
             sound: PlayedSound {
                 sound,
                 at: None,
@@ -485,11 +488,11 @@ impl Audio<'_> {
     #[track_caller]
     pub fn play_any(&mut self, takes: &[SoundAsset]) -> PlaySound<'_> {
         assert!(!takes.is_empty(), "play_any was given no sounds");
-        let take = self
-            .speaker
-            .borrow_mut()
-            .next_take(Location::caller(), takes.len());
-        self.play(takes[take])
+        let request = self.play(takes[0]);
+        request.speaker.borrow_mut().pending[request.index]
+            .takes
+            .extend_from_slice(takes);
+        request
     }
 }
 
@@ -509,7 +512,7 @@ pub struct PlaySound<'a> {
 )]
 impl PlaySound<'_> {
     fn edit(self, change: impl FnOnce(&mut PlayedSound)) -> Self {
-        change(&mut self.speaker.borrow_mut().queued[self.index].sound);
+        change(&mut self.speaker.borrow_mut().pending[self.index].sound);
         self
     }
 
@@ -530,7 +533,7 @@ impl PlaySound<'_> {
             Spot::Deep(at) => (None, Some(at), None),
             Spot::On(spot) => (None, None, Some(spot)),
         };
-        self.speaker.borrow_mut().queued[self.index].spot = spot;
+        self.speaker.borrow_mut().pending[self.index].spot = spot;
         self.edit(|play| (play.at, play.at3d) = (at, at3d))
     }
 
@@ -545,7 +548,7 @@ impl PlaySound<'_> {
     /// }
     /// ```
     pub fn muffled(self, muffle: f32) -> Self {
-        self.speaker.borrow_mut().queued[self.index].muffled = true;
+        self.speaker.borrow_mut().pending[self.index].muffled = true;
         self.edit(|play| play.muffle = share(muffle))
     }
 
@@ -560,7 +563,7 @@ impl PlaySound<'_> {
     /// }
     /// ```
     pub fn travels(self) -> Self {
-        self.speaker.borrow_mut().queued[self.index].travels = true;
+        self.speaker.borrow_mut().pending[self.index].travels = true;
         self
     }
 
@@ -591,6 +594,7 @@ impl PlaySound<'_> {
     /// fn low(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).pitch(0.8); }
     /// ```
     pub fn pitch(self, pitch: f32) -> Self {
+        self.speaker.borrow_mut().pending[self.index].range = None;
         self.edit(|play| play.pitch = pitch)
     }
 
@@ -600,12 +604,8 @@ impl PlaySound<'_> {
     /// fn varied(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).pitch_between(0.9, 1.1); }
     /// ```
     pub fn pitch_between(self, low: f32, high: f32) -> Self {
-        let pitch = {
-            let mut speaker = self.speaker.borrow_mut();
-            let fraction = speaker.next_fraction();
-            low + (high - low) * fraction
-        };
-        self.edit(|play| play.pitch = pitch)
+        self.speaker.borrow_mut().pending[self.index].range = Some([low, high]);
+        self
     }
 
     /// At most `voices` of this sound sound at once: a play asked for while they do is dropped,
@@ -615,7 +615,7 @@ impl PlaySound<'_> {
     /// fn hit(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).limit(4); }
     /// ```
     pub fn limit(self, voices: u16) {
-        self.speaker.borrow_mut().queued[self.index].sound.limit = Some(voices);
+        self.speaker.borrow_mut().pending[self.index].sound.limit = Some(voices);
     }
 }
 
@@ -801,9 +801,11 @@ impl PlayedSound {
     }
 }
 
-/// A play as a frame function said it.
-#[derive(Clone, Copy)]
-struct Queued {
+/// Until all local screens have spoken, no random take or pitch has been drawn.
+struct PendingPlay {
+    takes: smallvec::SmallVec<[SoundAsset; 3]>,
+    range: Option<[f32; 2]>,
+    source: Option<Entity>,
     sound: PlayedSound,
     /// Where it is to sound, until the picture that says it knows the place.
     spot: Option<Spot3d>,
@@ -811,6 +813,143 @@ struct Queued {
     muffled: bool,
     travels: bool,
     line: Line,
+}
+
+#[derive(Clone, Copy)]
+struct Queued {
+    sound: PlayedSound,
+    muffled: bool,
+    travels: bool,
+    line: Line,
+}
+
+#[derive(Hash, Eq, PartialEq)]
+enum Origin {
+    Entity(Entity),
+    Cell([u32; 3]),
+}
+
+impl PendingPlay {
+    fn origin(&self) -> Option<Origin> {
+        if let Some(entity) = self.source {
+            return Some(Origin::Entity(entity));
+        }
+        // One centimetre per cell. Collapse both signs of rounded zero.
+        let cell = |n: f32| ((n * 100.0).round() + 0.0).to_bits();
+        self.sound.place().map(|at| Origin::Cell(at.map(cell)))
+    }
+
+    fn commit(self) -> Queued {
+        let Self {
+            sound,
+            muffled,
+            travels,
+            line,
+            source: _,
+            spot: _,
+            range: _,
+            takes: _,
+        } = self;
+        Queued {
+            sound,
+            muffled,
+            travels,
+            line,
+        }
+    }
+}
+
+#[derive(Hash, Eq, PartialEq)]
+struct WorldPlay {
+    function: &'static str,
+    site: Location<'static>,
+    sounds: smallvec::SmallVec<[u128; 3]>,
+    origin: Origin,
+}
+
+/// A single stream of choices and a single occurrence counter for a whole
+/// picture. The primary speaker keeps it across handoffs to another device.
+#[derive(Default)]
+pub(crate) struct AudioDirector {
+    counts: HashMap<WorldPlay, [usize; 4]>,
+    takes: HashMap<Location<'static>, usize>,
+    seed: u64,
+}
+
+impl AudioDirector {
+    fn accepts(&mut self, play: &PendingPlay, seat: usize) -> bool {
+        let Some(origin) = play.origin() else {
+            return true;
+        };
+        let sounds = if play.takes.is_empty() {
+            smallvec::smallvec![play.sound.sound.id]
+        } else {
+            play.takes.iter().map(|s| s.id).collect()
+        };
+        let key = WorldPlay {
+            function: play.line.function,
+            site: *play.line.at,
+            sounds,
+            origin,
+        };
+        let row = self.counts.entry(key).or_default();
+        row[seat] += 1;
+        row[..seat].iter().all(|&past| past < row[seat])
+    }
+
+    fn gather(
+        &mut self,
+        seat: usize,
+        many: bool,
+        pending: &mut Vec<PendingPlay>,
+        out: &mut Vec<Queued>,
+    ) {
+        for mut play in pending.drain(..) {
+            if many && !self.accepts(&play, seat) {
+                continue;
+            }
+            if !play.takes.is_empty() {
+                let take = self.next_take(play.line.at, play.takes.len());
+                play.sound.sound = play.takes[take];
+            }
+            if let Some([low, high]) = play.range {
+                play.sound.pitch = low + (high - low) * self.next_fraction();
+            }
+            out.push(play.commit());
+        }
+    }
+
+    fn next_fraction(&mut self) -> f32 {
+        // A screen's own variation: SplitMix64, never the world's random.
+        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "24 random bits are an exact f32 fraction"
+        )]
+        let fraction = (z >> 40) as f32 / (1_u64 << 24) as f32;
+        fraction
+    }
+    /// One of `count` takes for a line of code, and not the one it gave last.
+    fn next_take(&mut self, line: &'static Location<'static>, count: usize) -> usize {
+        let last = self.takes.get(line).copied().filter(|&last| last < count);
+        let choices = count - usize::from(last.is_some() && count > 1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            clippy::cast_sign_loss,
+            reason = "a fraction of a short list"
+        )]
+        let mut take = ((self.next_fraction() * choices as f32) as usize).min(choices - 1);
+        if count > 1 && last.is_some_and(|last| take >= last) {
+            take += 1;
+        }
+        self.takes.insert(*line, take);
+        take
+    }
 }
 
 /// What said a play.
@@ -943,7 +1082,7 @@ pub(crate) struct EntityVoice {
 /// What a picture's sounds are heard with.
 #[derive(Clone, Copy)]
 pub(crate) struct Surroundings<'a> {
-    pub(crate) place: Place<'a>,
+    pub(crate) places: &'a [Place<'a>],
     #[cfg_attr(
         all(thrum_play, not(feature = "sound")),
         expect(dead_code, reason = "only a sound output sets its volumes")
@@ -956,31 +1095,48 @@ pub(crate) struct Surroundings<'a> {
     pub(crate) hosted: bool,
 }
 
+impl<'a> Surroundings<'a> {
+    fn nearest(self, at: [f32; 3]) -> Place<'a> {
+        *self
+            .places
+            .iter()
+            .min_by(|a, b| a.ear.distance(at).total_cmp(&b.ear.distance(at)))
+            .expect("primary listener")
+    }
+}
+
+#[cfg(feature = "sound")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LoopSource {
+    Entity(Entity),
+    Ambient { listener: usize, bed: RainOn },
+}
+
 /// What one picture says should be heard.
 #[cfg(feature = "sound")]
 pub(crate) struct Said<'a> {
     pub(crate) plays: &'a [(u64, PlayedSound, Line)],
-    pub(crate) entities: &'a BTreeMap<Entity, EntityVoice>,
+    pub(crate) entities: &'a BTreeMap<LoopSource, EntityVoice>,
     pub(crate) music: (MusicAsset, [f32; 4], f32),
-    pub(crate) ear: Ear,
-    pub(crate) echo: Option<acoustics::Echo>,
+    pub(crate) listeners: &'a [(Ear, Option<acoustics::Echo>)],
     pub(crate) volumes: [f32; 3],
     pub(crate) seconds: f64,
     pub(crate) tick: u64,
 }
 
-/// Only overrides and random choices actually touched by a callback need an undo entry.
+/// Overrides touched by a callback need an undo entry. A failed
+/// callback simply removes its uncommitted plays from the queue.
 #[derive(Default)]
 struct SoundDraft {
     start: usize,
-    seed: u64,
-    takes: Vec<(Location<'static>, Option<usize>)>,
     shown: Vec<(Entity, Option<ShownSettings>)>,
 }
 
 /// One screen's sound: what frame functions said this picture and what was heard before.
 #[derive(Default)]
 pub(crate) struct Speaker {
+    pending: Vec<PendingPlay>,
+    director: Option<Box<AudioDirector>>,
     queued: Vec<Queued>,
     draft: SoundDraft,
     shown: HashMap<Entity, ShownSettings>,
@@ -998,16 +1154,16 @@ pub(crate) struct Speaker {
     notices: Vec<String>,
     /// Sounds on their way, with the screen's second they arrive in.
     travelling: Vec<(f64, Queued)>,
-    takes: HashMap<Location<'static>, usize>,
     walls: acoustics::Walls,
     rain: rain::Rain,
+    #[cfg(not(thrum_flat))]
+    other_rain: Vec<rain::Rain>,
     entities: BTreeMap<Entity, EntityVoice>,
     /// The entities' places are in a 3D scene.
     deep: bool,
     /// The picture is of a tick that a tool stepped in a game it holds, whose sounds go on for it.
     pub(crate) stepped: bool,
     music: Option<PlayingMusic>,
-    seed: u64,
     next_event: u64,
     #[cfg(feature = "sound")]
     pub(crate) output: Option<output::Output>,
@@ -1022,9 +1178,7 @@ pub(crate) struct Speaker {
 
 impl Speaker {
     pub(crate) fn begin_requests(&mut self) {
-        self.draft.start = self.queued.len();
-        self.draft.seed = self.seed;
-        self.draft.takes.clear();
+        self.draft.start = self.pending.len();
         self.draft.shown.clear();
     }
 
@@ -1036,15 +1190,7 @@ impl Speaker {
     }
 
     pub(crate) fn reject_requests(&mut self) {
-        self.queued.truncate(self.draft.start);
-        self.seed = self.draft.seed;
-        for (line, last) in self.draft.takes.drain(..).rev() {
-            if let Some(take) = last {
-                self.takes.insert(line, take);
-            } else {
-                self.takes.remove(&line);
-            }
-        }
+        self.pending.truncate(self.draft.start);
         for (entity, before) in self.draft.shown.drain(..).rev() {
             if let Some(value) = before {
                 self.shown.insert(entity, value);
@@ -1057,21 +1203,6 @@ impl Speaker {
     /// The entities whose sound a frame function changed in this picture.
     pub(crate) fn dressed(&self) -> impl Iterator<Item = Entity> + '_ {
         self.shown.keys().copied()
-    }
-
-    fn next_fraction(&mut self) -> f32 {
-        // A screen's own variation: SplitMix64, never the world's random.
-        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.seed;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "24 random bits are an exact f32 fraction"
-        )]
-        let fraction = (z >> 40) as f32 / (1_u64 << 24) as f32;
-        fraction
     }
 
     #[cfg(feature = "multiplayer")]
@@ -1088,33 +1219,15 @@ impl Speaker {
 
     /// Start a picture: what was shown for the last one is forgotten.
     pub(crate) fn begin(&mut self) {
+        self.pending.clear();
         self.queued.clear();
         self.shown.clear();
-    }
-
-    /// One of `count` takes for a line of code, and not the one it gave last.
-    fn next_take(&mut self, line: &'static Location<'static>, count: usize) -> usize {
-        let last = self.takes.get(line).copied().filter(|&last| last < count);
-        let choices = count - usize::from(last.is_some() && count > 1);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_precision_loss,
-            clippy::cast_sign_loss,
-            reason = "a fraction of a short list"
-        )]
-        let mut take = ((self.next_fraction() * choices as f32) as usize).min(choices - 1);
-        if count > 1 && last.is_some_and(|last| take >= last) {
-            take += 1;
-        }
-        let previous = self.takes.insert(*line, take);
-        self.draft.takes.push((*line, previous));
-        take
     }
 
     /// How many sounds the frame functions of this picture have played so far.
     #[cfg(feature = "sound")]
     pub(crate) const fn plays(&self) -> usize {
-        self.queued.len()
+        self.pending.len()
     }
 
     /// Whether what a player would have heard is kept, for somebody to listen to.
@@ -1150,8 +1263,12 @@ impl Speaker {
         self.unanswered = std::mem::take(&mut from.unanswered);
         self.tally = std::mem::take(&mut from.tally);
         self.next_event = from.next_event;
-        self.seed = from.seed;
+        self.director = from.director.take();
         self.rain = std::mem::take(&mut from.rain);
+        #[cfg(not(thrum_flat))]
+        {
+            self.other_rain = std::mem::take(&mut from.other_rain);
+        }
     }
 
     /// Hear the rest of the run through another mix, which knows no sound yet.
@@ -1299,20 +1416,44 @@ impl Speaker {
     /// Find the places of the sounds that this picture says on a [`Spot3d`]. `find` gives one and
     /// whether the player holds it: no wall is nearer than the hand.
     pub(crate) fn find_spots(&mut self, find: &dyn Fn(Spot3d) -> Option<([f32; 3], bool)>) {
-        let mut queued = std::mem::take(&mut self.queued);
+        let mut queued = std::mem::take(&mut self.pending);
         queued.retain_mut(|play| {
             let Some(spot) = play.spot.take() else {
                 return true;
             };
             let Some(([x, y, z], held)) = find(spot) else {
-                self.missed(play, Unheard::Nowhere);
+                self.missed(
+                    &Queued {
+                        sound: play.sound,
+                        muffled: play.muffled,
+                        travels: play.travels,
+                        line: play.line,
+                    },
+                    Unheard::Nowhere,
+                );
                 return false;
             };
+            if let crate::frame::spot::Spot::On(entity, _) = spot.0 {
+                play.source = Some(entity);
+            }
             play.sound.at3d = Some(crate::vec3(x, y, z));
             play.muffled |= held;
             true
         });
-        self.queued = queued;
+        self.pending = queued;
+    }
+
+    pub(crate) fn direct<'a>(&mut self, others: impl ExactSizeIterator<Item = &'a mut Self>) {
+        let many = others.len() != 0;
+        if !many && self.pending.is_empty() {
+            return;
+        }
+        let director = self.director.get_or_insert_default();
+        director.counts.clear();
+        director.gather(0, many, &mut self.pending, &mut self.queued);
+        for (index, other) in others.enumerate() {
+            director.gather(index + 1, many, &mut other.pending, &mut self.queued);
+        }
     }
 
     /// End a picture: gather what frame functions said and hand it to the output. `place` says where
@@ -1326,21 +1467,30 @@ impl Speaker {
         around: Surroundings<'_>,
     ) {
         self.settle();
-        self.deep = around.place.level.is_some();
+        self.deep = around.places[0].level.is_some();
         self.walls.begin();
         self.gather_entities(world, page, place);
         #[cfg(not(thrum_flat))]
         let shown = &self.shown;
         #[cfg(not(thrum_flat))]
         self.walls
-            .loops(around.place, around.dt, &mut self.entities, |entity| {
+            .loops(around.places, around.dt, &mut self.entities, |entity| {
                 shown.get(&entity).is_some_and(|over| over.muffle.is_some())
             });
         let weather = world.resource::<crate::Weather>();
         #[cfg(not(thrum_flat))]
         let held = crate::runtime::PublishedContext::paused(world) && !self.stepped;
         #[cfg(not(thrum_flat))]
-        self.rain.hear(around.place, weather, held, around.dt);
+        {
+            self.other_rain
+                .resize_with(around.places.len() - 1, rain::Rain::default);
+            for (rain, &place) in std::iter::once(&mut self.rain)
+                .chain(&mut self.other_rain)
+                .zip(around.places)
+            {
+                rain.hear(place, weather, held, around.dt);
+            }
+        }
         let mut said = std::mem::take(&mut self.said);
         said.clear();
         #[cfg(feature = "sound")]
@@ -1367,25 +1517,39 @@ impl Speaker {
             {
                 output.give(vec![product]);
             }
-            let mut loops = self.entities.clone();
-            loops.extend(
-                self.rain
-                    .voices()
-                    .iter()
-                    .filter(|(_, voice)| output.has(voice.sound)),
-            );
+            let mut loops: BTreeMap<_, _> = self
+                .entities
+                .iter()
+                .map(|(&id, &voice)| (LoopSource::Entity(id), voice))
+                .collect();
+            let rains = std::iter::once(&self.rain);
+            #[cfg(not(thrum_flat))]
+            let rains = rains.chain(&self.other_rain);
+            for (listener, rain) in rains.enumerate() {
+                for (&bed, &voice) in rain.voices() {
+                    if output.has(voice.sound) {
+                        loops.insert(LoopSource::Ambient { listener, bed }, voice);
+                    }
+                }
+            }
+            let listeners: smallvec::SmallVec<[_; 4]> = around
+                .places
+                .iter()
+                .map(|place| {
+                    #[cfg(not(thrum_flat))]
+                    let echo = place
+                        .level
+                        .and_then(|(_, acoustics)| acoustics.gives_back());
+                    #[cfg(thrum_flat)]
+                    let echo = None;
+                    (place.ear, echo)
+                })
+                .collect();
             output.picture(&Said {
                 plays: &said,
                 entities: &loops,
                 music: (music.track, gains, music.fade),
-                ear: around.place.ear,
-                #[cfg(not(thrum_flat))]
-                echo: around
-                    .place
-                    .level
-                    .and_then(|(_, acoustics)| acoustics.gives_back()),
-                #[cfg(thrum_flat)]
-                echo: None,
+                listeners: &listeners,
                 volumes: around.volumes,
                 seconds: around.seconds,
                 tick: page.id().tick,
@@ -1511,11 +1675,11 @@ impl Speaker {
         starting.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut starting: Vec<_> = starting.into_iter().map(|(_, play)| play).collect();
         for play in std::mem::take(&mut self.queued) {
-            if play.sound.at.is_some() && around.place.level.is_some() {
+            if play.sound.at.is_some() && around.places[0].level.is_some() {
                 self.say(play.sound.sound, |tally, name| tally.flat(name));
             }
             let place = play.sound.place().filter(|_| play.travels);
-            let away = place.map_or(0.0, |place| around.place.ear.distance(place));
+            let away = place.map_or(0.0, |place| around.nearest(place).ear.distance(place));
             // Past twice its radius only a listener half as fast as sound could meet it, so it is
             // judged now and keeps no place.
             let waits = away > 0.0 && away < 2.0 * f64::from(play.sound.radius);
@@ -1534,7 +1698,7 @@ impl Speaker {
             // The mix judges a play against this same listener, but only when it next pulls. A
             // place that is no number is within reach of nothing.
             let radius = f64::from(play.radius);
-            if !place.is_none_or(|place| around.place.ear.distance(place) < radius) {
+            if !place.is_none_or(|place| around.nearest(place).ear.distance(place) < radius) {
                 self.missed(&queued, Unheard::OutOfRange);
                 continue;
             }
@@ -1552,7 +1716,9 @@ impl Speaker {
                 && !queued.muffled
             {
                 PlayedSound {
-                    muffle: self.walls.play(around.place, place),
+                    muffle: self
+                        .walls
+                        .play(around.nearest(place), place, around.places.len()),
                     ..play
                 }
             } else {

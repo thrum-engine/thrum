@@ -387,8 +387,8 @@ impl Walls {
 
     /// The muffle of a sound that starts now. Past the picture's lines a sound starts clear.
     #[cfg(not(thrum_flat))]
-    pub(super) fn play(&mut self, around: Place<'_>, place: [f32; 3]) -> f32 {
-        if around.level.is_none() || self.plays == LINES {
+    pub(super) fn play(&mut self, around: Place<'_>, place: [f32; 3], listeners: usize) -> f32 {
+        if around.level.is_none() || self.plays >= LINES * listeners {
             return 0.0;
         }
         self.plays += 1;
@@ -400,12 +400,12 @@ impl Walls {
     #[cfg(not(thrum_flat))]
     pub(super) fn loops(
         &mut self,
-        around: Place<'_>,
+        listeners: &[Place<'_>],
         dt: f32,
         loops: &mut BTreeMap<Entity, EntityVoice>,
         said: impl Fn(Entity) -> bool,
     ) {
-        if around.level.is_none() {
+        if listeners[0].level.is_none() {
             self.loops.clear();
             return;
         }
@@ -413,20 +413,23 @@ impl Walls {
         for (&entity, voice) in &*loops {
             if let Some((place, radius)) = voice.place
                 && !said(entity)
+                && let Some(around) = listeners
+                    .iter()
+                    .min_by(|a, b| a.ear.distance(place).total_cmp(&b.ear.distance(place)))
                 && around.ear.distance(place) < f64::from(radius)
             {
                 let judged = self.loops.get(&entity).map_or(0, |wall| wall.judged);
-                due.push((judged, entity, place));
+                due.push((judged, entity, place, around));
             }
         }
         // A loop out of range is judged afresh when it comes back.
         let in_range = |entity| {
-            due.binary_search_by_key(&entity, |&(_, near, _)| near)
+            due.binary_search_by_key(&entity, |&(_, near, _, _)| near)
                 .is_ok()
         };
         self.loops.retain(|&entity, _| in_range(entity));
-        due.sort_unstable_by_key(|&(judged, entity, _)| (judged, entity));
-        for (_, entity, place) in due.into_iter().take(LINES) {
+        due.sort_unstable_by_key(|&(judged, entity, _, _)| (judged, entity));
+        for (_, entity, place, around) in due.into_iter().take(LINES * listeners.len()) {
             let takes = around.muffles(place);
             let wall = self.loops.entry(entity).or_insert(Wall {
                 takes,

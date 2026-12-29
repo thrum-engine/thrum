@@ -946,3 +946,69 @@ fn the_pad_works_only_its_picture_and_a_new_occupant_starts_fresh() -> Result {
     assert_eq!((next[0].0, next[0].1), (third, last + 1));
     Ok(())
 }
+
+#[test]
+fn one_world_play_per_occurrence_but_a_click_for_each_seat() -> Result {
+    const CLICK: SoundAsset = SoundAsset::new("sounds/card");
+    const TAKES: [SoundAsset; 3] = [
+        SoundAsset::new("sounds/hit1"),
+        SoundAsset::new("sounds/hit2"),
+        SoundAsset::new("sounds/hit3"),
+    ];
+    const OTHER: SoundAsset = SoundAsset::new("sounds/other");
+    let picture = |two: bool| -> Result<Vec<thrum::PlayedSound>> {
+        let mut game = Game::new("Sound")
+            .local_players(LocalPlayers::up_to(2))
+            .scene(move |scene: &mut Scene| {
+                scene.players().spawn(runner).control(run);
+                scene.split(Split::per_player());
+                scene.camera(Camera2d::fit(20.0, 12.0));
+                scene.each_frame(
+                    move |me: Me,
+                          mut audio: Audio<'_>,
+                          jumped: Events<'_, Jumped>,
+                          mut camera: Screen<'_, Camera2d>| {
+                        let first = me.player() == Player::FIRST;
+                        *camera = Camera2d::fit(20.0, 12.0)
+                            .centered_on(vec2(if first { 0 } else { 100 }, 0));
+                        if jumped.read().next().is_none() {
+                            return;
+                        }
+                        audio.play(CLICK);
+                        for _ in 0..if two && first { 1 } else { 2 } {
+                            audio
+                                .play_any(&TAKES)
+                                .pitch_between(0.7, 1.3)
+                                .at(vec2(0, 0));
+                        }
+                        audio.play(OTHER).at(vec2(100, 0)).radius(5.0);
+                    },
+                );
+            })
+            .test()?;
+        game.screen().key(Key::D, true);
+        tick(&mut game)?;
+        if two {
+            join(&mut game)?;
+        }
+        tick(&mut game)?;
+        drop(game.screen().sounds());
+        game.screen().key(Key::Space, true);
+        tick(&mut game)?;
+        Ok(game.screen().sounds())
+    };
+    let solo = picture(false)?;
+    let both = picture(true)?;
+    let chosen = |plays: &[thrum::PlayedSound]| {
+        plays
+            .iter()
+            .filter(|s| TAKES.contains(&s.sound))
+            .map(|play| (play.sound, play.pitch.to_bits()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chosen(&solo).len(), 2);
+    assert_eq!(chosen(&both), chosen(&solo));
+    assert_eq!(both.iter().filter(|s| s.sound == CLICK).count(), 2);
+    assert_eq!(both.iter().filter(|s| s.sound == OTHER).count(), 1);
+    Ok(())
+}

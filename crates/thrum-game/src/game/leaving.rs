@@ -19,6 +19,7 @@ impl Presentation {
         let published = &self.published.current;
         let page = &published.page;
         let state = &published.context;
+        let mut sounded = false;
         for screen in &mut self.viewers {
             if screen.shown_scene != Some(state.stage.scene_entry) {
                 continue;
@@ -83,15 +84,11 @@ impl Presentation {
             if let Err(fault) = told {
                 screen.diagnostics.push(fault.to_string());
             }
-            finish_sound(
-                screen,
-                state,
-                index,
-                page,
-                Some(events),
-                [alpha, 0.0],
-                hosted,
-            );
+            sounded = true;
+        }
+        if sounded {
+            let alpha = state.way_through(1.0);
+            finish_sound(self, [alpha, 0.0], hosted);
         }
     }
 }

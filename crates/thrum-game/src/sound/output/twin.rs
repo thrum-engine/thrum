@@ -109,14 +109,9 @@ impl Backend for Twin {
         self.beside.loop_limit(limit);
     }
 
-    fn listener(&mut self, ear: Ear) {
-        self.device.listener(ear);
-        self.beside.listener(ear);
-    }
-
-    fn echo(&mut self, echo: Option<Echo>) {
-        self.device.echo(echo);
-        self.beside.echo(echo);
+    fn listeners(&mut self, listeners: &[(Ear, Option<Echo>)]) {
+        self.device.listeners(listeners);
+        self.beside.listeners(listeners);
     }
 
     fn music(&mut self, track: Option<usize>, gains: &[f32], fade: f32) -> Result<(), String> {

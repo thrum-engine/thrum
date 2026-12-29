@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use thrum_hearing::{Fact, Kind, Report};
 
+use super::LoopSource;
 use super::{Ear, EntityVoice, Line, PlayedSound, Said, Unheard, acoustics::Echo, layers_agree};
-use crate::{Entity, data::schema_id};
+use crate::data::schema_id;
 use kept::Kept;
 
 /// The most loops that sound together in a scene without depth, and in a 3D one, where a level
@@ -181,9 +182,7 @@ pub(crate) trait Backend: Shared {
     fn hold_emitter(&mut self, emitter: usize, held: bool);
     fn end_emitter(&mut self, emitter: usize);
     fn loop_limit(&mut self, limit: usize);
-    fn listener(&mut self, ear: Ear);
-    /// What the place gives back of the placed sounds in it.
-    fn echo(&mut self, echo: Option<Echo>);
+    fn listeners(&mut self, listeners: &[(Ear, Option<Echo>)]);
     fn music(&mut self, track: Option<usize>, gains: &[f32], fade: f32) -> Result<(), String>;
     fn volumes(&mut self, volumes: [f32; 3]);
     fn update(&mut self);
@@ -235,10 +234,9 @@ pub(crate) struct Output {
     sounds: HashMap<u128, usize>,
     tracks: HashMap<u128, Track>,
     names: HashMap<u128, String>,
-    emitters: BTreeMap<Entity, (Option<usize>, EntityVoice)>,
+    emitters: BTreeMap<LoopSource, (Option<usize>, EntityVoice)>,
     said_music: Option<(u128, Vec<f32>)>,
-    ear: Option<Ear>,
-    echo: Option<Echo>,
+    listeners: smallvec::SmallVec<[(Ear, Option<Echo>); 4]>,
     volumes: Option<[f32; 3]>,
     waiting: Vec<Product>,
     /// Tracks saved with other layers than the running game was built with, for the rebuilt one.
@@ -384,8 +382,7 @@ impl Output {
             names: HashMap::new(),
             emitters: BTreeMap::new(),
             said_music: None,
-            ear: None,
-            echo: None,
+            listeners: smallvec::SmallVec::new(),
             volumes: None,
             waiting: Vec::new(),
             refused: HashMap::new(),
@@ -553,13 +550,16 @@ impl Output {
             self.backend.volumes(said.volumes);
         }
         // A camera that is nowhere leaves the listener where it was.
-        if said.ear.is_finite() && self.ear.is_none_or(|before| !before.same_bits(said.ear)) {
-            self.backend.listener(said.ear);
-            self.ear = Some(said.ear);
-        }
-        if self.echo != said.echo {
-            self.echo = said.echo;
-            self.backend.echo(said.echo);
+        let changed = self.listeners.len() != said.listeners.len()
+            || self
+                .listeners
+                .iter()
+                .zip(said.listeners)
+                .any(|(&(a, room), &(b, other))| !a.same_bits(b) || room != other);
+        if changed && said.listeners.iter().all(|(ear, _)| ear.is_finite()) {
+            self.backend.listeners(said.listeners);
+            self.listeners.clear();
+            self.listeners.extend_from_slice(said.listeners);
         }
         self.volumes = Some(said.volumes);
         self.tick = said.tick;
@@ -593,16 +593,23 @@ impl Output {
         }
     }
 
+    fn nearest(&self, at: [f32; 3]) -> Option<Ear> {
+        self.listeners
+            .iter()
+            .map(|(ear, _)| *ear)
+            .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+    }
+
     /// What there is to know of a play.
     fn played(&self, play: &PlayedSound, line: &Line) -> Fact {
         let name = self.name(play.sound.id).map(str::to_owned);
         Fact {
             line: Some(line.to_string()),
             on: line.by.map(|entity| entity.0.to_string()),
-            at: play
-                .place()
-                .zip(self.ear)
-                .map(|(at, ear)| kept::place(ear, at, play.radius)),
+            at: play.place().and_then(|at| {
+                self.nearest(at)
+                    .map(|ear| kept::place(ear, at, play.radius))
+            }),
             tick: Some(self.tick),
             volume: play.volume,
             muffle: play.muffle,
@@ -674,10 +681,9 @@ impl Output {
             let fact = Fact {
                 held: voice.held,
                 on: whose(*entity),
-                at: voice
-                    .place
-                    .zip(self.ear)
-                    .map(|((at, radius), ear)| kept::place(ear, at, radius)),
+                at: voice.place.and_then(|(at, radius)| {
+                    self.nearest(at).map(|ear| kept::place(ear, at, radius))
+                }),
                 volume: voice.volume,
                 muffle: voice.muffle,
                 ..kept::fact(
@@ -832,18 +838,21 @@ impl Output {
         &mut self,
         renumbered: &crate::game::multiplayer::prediction::births::Renumbered,
     ) {
-        for (entity, (emitter, _)) in &self.emitters {
-            if renumbered.of(*entity).is_none()
-                && let Some(emitter) = *emitter
-            {
+        for (source, voice) in std::mem::take(&mut self.emitters) {
+            let key = match source {
+                LoopSource::Entity(entity) => renumbered.of(entity).map(LoopSource::Entity),
+                ambient @ LoopSource::Ambient { .. } => Some(ambient),
+            };
+            if let Some(key) = key {
+                self.emitters.insert(key, voice);
+            } else if let Some(emitter) = voice.0 {
                 self.backend.end_emitter(emitter);
             }
         }
-        renumbered.keys(&mut self.emitters);
     }
 
-    fn entities(&mut self, entities: &BTreeMap<Entity, EntityVoice>) {
-        let gone: Vec<Entity> = self
+    fn entities(&mut self, entities: &BTreeMap<LoopSource, EntityVoice>) {
+        let gone: Vec<LoopSource> = self
             .emitters
             .keys()
             .filter(|entity| !entities.contains_key(entity))
@@ -954,8 +963,11 @@ impl Output {
 }
 
 /// The entity a loop is on, if it is not the rain's.
-fn whose(entity: Entity) -> Option<String> {
-    (!super::RainOn::is_key(entity)).then(|| entity.0.to_string())
+fn whose(source: LoopSource) -> Option<String> {
+    match source {
+        LoopSource::Entity(entity) => Some(entity.0.to_string()),
+        LoopSource::Ambient { .. } => None,
+    }
 }
 
 /// Who hears the mix of a game on this machine.
@@ -1251,24 +1263,29 @@ mod mixer {
             self.handle.set_emitter_limit(limit);
         }
 
-        fn listener(&mut self, ear: Ear) {
-            self.handle.set_listener(Listener {
-                position: ear.at,
-                right: ear.right,
-                near: ear.near,
-                air: ear.air,
-            });
-        }
-
-        fn echo(&mut self, echo: Option<super::Echo>) {
-            self.handle.set_echo(echo.map(|echo| thrum_audio::Echo {
-                size: echo.size,
-                answers: echo.answers,
-                wash: echo.wash,
-                tail: echo.tail,
-                treble: echo.treble,
-                ragged: echo.ragged,
-            }));
+        fn listeners(&mut self, listeners: &[(Ear, Option<super::Echo>)]) {
+            let rows: smallvec::SmallVec<[_; 4]> = listeners
+                .iter()
+                .map(|&(ear, room)| {
+                    let listener = Listener {
+                        position: ear.at,
+                        right: ear.right,
+                        near: ear.near,
+                        air: ear.air,
+                    };
+                    let room = room.map(|echo| thrum_audio::Echo {
+                        size: echo.size,
+                        answers: echo.answers,
+                        wash: echo.wash,
+                        tail: echo.tail,
+                        treble: echo.treble,
+                        ragged: echo.ragged,
+                    });
+                    (listener, room)
+                })
+                .collect();
+            let accepted = self.handle.set_listeners(&rows);
+            debug_assert!(accepted);
         }
 
         fn music(&mut self, track: Option<usize>, gains: &[f32], fade: f32) -> Result<(), String> {
@@ -1532,15 +1549,29 @@ mod tests {
             held: false,
         };
         let [own, stray, others] = [3, 4, 5].map(Entity);
-        output.entities(&[(own, voice), (stray, voice)].into());
-        let playing = |output: &super::Output, entity| output.emitters.get(&entity)?.0;
+        output.entities(
+            &[
+                (super::LoopSource::Entity(own), voice),
+                (super::LoopSource::Entity(stray), voice),
+            ]
+            .into(),
+        );
+        let playing = |output: &super::Output, entity| {
+            output.emitters.get(&super::LoopSource::Entity(entity))?.0
+        };
         let hum = playing(&output, own);
         assert!(hum.is_some());
         let now = [(own, Some(others)), (stray, None)].into();
         output.renumber(&Renumbered::new(now, &[own, others]));
         assert_eq!(playing(&output, others), hum);
         assert_eq!(output.emitters.len(), 1);
-        output.entities(&[(own, voice), (others, voice)].into());
+        output.entities(
+            &[
+                (super::LoopSource::Entity(own), voice),
+                (super::LoopSource::Entity(others), voice),
+            ]
+            .into(),
+        );
         assert_eq!(playing(&output, others), hum);
         assert_ne!(playing(&output, own), hum);
     }

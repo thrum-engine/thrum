@@ -1145,16 +1145,9 @@ impl super::FrameDriver<'_> {
     fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
         report_sprite_limit(&mut self.presentation.viewers[self.viewer], self.hosted);
         self.presentation.viewers[self.viewer].drawn_alpha = Some(alpha);
-        let state = &self.presentation.published.current.context;
-        finish_sound(
-            &mut self.presentation.viewers[self.viewer],
-            state,
-            &self.presentation.published.slots,
-            page,
-            self.presentation.frames_events.as_ref(),
-            [alpha, dt],
-            self.hosted,
-        );
+        if self.viewer + 1 == self.presentation.viewers.len() {
+            finish_sound(self.presentation, [alpha, dt], self.hosted);
+        }
         self.gather_lights(page, alpha);
         #[cfg(not(thrum_flat))]
         self.gather_lamps(page, alpha);
@@ -2745,27 +2738,77 @@ fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::D
 
 /// Give the speaker what this picture's world and frame functions sound like.
 pub(super) fn finish_sound(
-    screen: &mut crate::frame::ViewerScreen,
-    state: &crate::runtime::PublishedContext,
-    index: &thrum_core::sim::PublicationIndex,
-    page: &thrum_core::sim::PublicationPage,
-    events: Option<&EventRing>,
+    presentation: &mut super::Presentation,
     [alpha, dt]: [f32; 2],
     hosted: bool,
 ) {
     use crate::sound::{Ear, Place, Surroundings};
+    let world = &presentation.published.current;
+    let page = &*world.page;
+    let state = &*world.context;
+    let index = &presentation.published.slots;
+    let events = presentation.frames_events.as_ref();
+    let screens = &mut presentation.viewers;
+    let deep = screens[0].heard3d.is_some();
+    #[cfg(not(thrum_flat))]
+    let doors = if deep { shut_doors(page) } else { Vec::new() };
+    #[cfg(not(thrum_flat))]
+    let rooms: smallvec::SmallVec<[_; 4]> = screens
+        .iter()
+        .map(|screen| {
+            screen.with_value::<crate::Acoustics, _>(|acoustics| {
+                acoustics.cloned().unwrap_or_default()
+            })
+        })
+        .collect();
+    let mut places = smallvec::SmallVec::<[Place<'_>; 4]>::new();
+    for screen in screens.iter() {
+        let looks = screen.looks.borrow();
+        let showing = screen.standing(state, index).showing(alpha, Some(&looks));
+        let mut speaker = screen.speaker.borrow_mut();
+        if deep {
+            // What the player holds is nearer than any wall.
+            let held: Vec<_> = looks.models.held().collect();
+            let carried = showing.standing.carried_by(held.iter().copied());
+            speaker.in_hand(held.into_iter().chain(carried));
+        }
+        speaker.find_spots(&|spot| {
+            let spotted = showing.spot(spot, events)?;
+            Some((spotted.at, spotted.held.is_some()))
+        });
+        let place = match screen.heard3d {
+            #[cfg(not(thrum_flat))]
+            Some(view) => Place {
+                #[cfg(not(thrum_flat))]
+                doors: &doors,
+                ear: Ear::deep(view),
+                level: Some((
+                    state.environment.level3d.view(None, crate::Num::ZERO),
+                    &rooms[places.len()],
+                )),
+            },
+            _ => Place {
+                #[cfg(not(thrum_flat))]
+                doors: &doors,
+                ear: Ear::flat(screen.value::<crate::Camera2d>().unwrap_or_default()),
+                level: None,
+            },
+        };
+        places.push(place);
+    }
+    let (screen, others) = screens.split_first_mut().expect("primary screen");
+    screen
+        .speaker
+        .get_mut()
+        .direct(others.iter_mut().map(|view| view.speaker.get_mut()));
     let volumes = screen.with_value::<crate::Mix, _>(|mix| {
         let mix = mix.cloned().unwrap_or_default();
         [mix.master, mix.music, mix.effects]
     });
     let music = screen.with_value::<crate::Music, _>(|music| music.cloned().unwrap_or_default());
-    #[cfg(not(thrum_flat))]
-    let acoustics = screen
-        .with_value::<crate::Acoustics, _>(|acoustics| acoustics.cloned().unwrap_or_default());
     let looks = screen.looks.borrow();
     let standing = screen.standing(state, index);
     let showing = standing.showing(alpha, Some(&looks));
-    let deep = screen.heard3d.is_some();
     // Where this picture shows each entity, and through that what it is heard from.
     let stands = |handle, entity| {
         if deep {
@@ -2778,44 +2821,14 @@ pub(super) fn finish_sound(
             .position;
         Some([x, y, 0.0])
     };
-    #[cfg(not(thrum_flat))]
-    let doors = if deep { shut_doors(page) } else { Vec::new() };
-    let place = match screen.heard3d {
-        #[cfg(not(thrum_flat))]
-        Some(view) => Place {
-            #[cfg(not(thrum_flat))]
-            doors: &doors,
-            ear: Ear::deep(view),
-            level: Some((
-                state.environment.level3d.view(None, crate::Num::ZERO),
-                &acoustics,
-            )),
-        },
-        _ => Place {
-            #[cfg(not(thrum_flat))]
-            doors: &doors,
-            ear: Ear::flat(screen.value::<crate::Camera2d>().unwrap_or_default()),
-            level: None,
-        },
-    };
     let around = Surroundings {
-        place,
+        places: &places,
         volumes,
         seconds: screen.seconds_f64,
         dt,
         hosted,
     };
     let mut speaker = screen.speaker.borrow_mut();
-    if deep {
-        // What the player holds is nearer than any wall.
-        let held: Vec<_> = looks.models.held().collect();
-        let carried = showing.standing.carried_by(held.iter().copied());
-        speaker.in_hand(held.into_iter().chain(carried));
-    }
-    speaker.find_spots(&|spot| {
-        let spotted = showing.spot(spot, events)?;
-        Some((spotted.at, spotted.held.is_some()))
-    });
     speaker.finish(state, page, &stands, &music, around);
     for line in speaker.take_notices() {
         if hosted {
