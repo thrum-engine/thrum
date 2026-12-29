@@ -1,4 +1,9 @@
+#[cfg(test)]
+mod tests;
+mod touched;
+
 use std::{any::TypeId, collections::HashMap, marker::PhantomData, slice, sync::Arc};
+use touched::{Journal, Touched};
 
 use smallvec::SmallVec;
 use thrum_core::{
@@ -65,6 +70,7 @@ pub struct WithDisabled;
 /// ```
 pub struct Query<'a, D: QueryData, F: Filter = ()> {
     rows: &'a mut [Row<D::Owned>],
+    touched: &'a mut Touched,
     child_rows: &'a HashMap<Entity, usize>,
     tree: Arc<Tree>,
     columns: D::Columns,
@@ -93,6 +99,9 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
     /// }
     /// ```
     pub fn iter_mut(&mut self) -> IterMut<'_, D> {
+        if D::WRITES {
+            self.touched.all();
+        }
         IterMut {
             rows: self.rows.iter_mut(),
             columns: &self.columns,
@@ -117,11 +126,16 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
     pub fn under(&mut self, parent: Entity) -> impl Iterator<Item = D::Item<'_>> + '_ {
         let rows = self.rows.as_mut_ptr();
         let child_rows = self.child_rows;
+        let touched = &mut *self.touched;
         let columns = &self.columns;
         #[cfg(feature = "dev")]
         let mut hand = fault::hand();
         self.tree.children(parent).iter().filter_map(move |&child| {
-            let row = rows.wrapping_add(*child_rows.get(&child)?);
+            let index = *child_rows.get(&child)?;
+            if D::WRITES {
+                touched.record(index);
+            }
+            let row = rows.wrapping_add(index);
             #[cfg(feature = "dev")]
             hand.hold(Some(child));
             // SAFETY: The index was built from these rows. The parent's child
@@ -168,6 +182,9 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn get_mut(&mut self, entity: impl Into<Option<Entity>>) -> Option<D::Item<'_>> {
         let index = self.index(entity.into()?)?;
+        if D::WRITES {
+            self.touched.record(index);
+        }
         let row = &mut self.rows[index];
         Some(D::item(
             &self.columns,
@@ -187,8 +204,13 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
     /// ```
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn pair_mut(&mut self, a: Entity, b: Entity) -> Option<(D::Item<'_>, D::Item<'_>)> {
-        let [a, b] = [self.index(a)?, self.index(b)?];
-        let [a, b] = self.rows.get_disjoint_mut([a, b]).ok()?;
+        let indices = [self.index(a)?, self.index(b)?];
+        let [a, b] = self.rows.get_disjoint_mut(indices).ok()?;
+        if D::WRITES {
+            for index in indices {
+                self.touched.record(index);
+            }
+        }
         Some((
             D::item(&self.columns, a.entity, a.physical, &mut a.data),
             D::item(&self.columns, b.entity, b.physical, &mut b.data),
@@ -218,6 +240,9 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
     /// fn heal(mut query: Query<&mut Health>) { query.par_each(|health| health.0 += 1); }
     /// ```
     pub fn par_each(&mut self, run: impl Fn(D::Item<'_>) + Send + Sync) {
+        if D::WRITES {
+            self.touched.all();
+        }
         let columns = &self.columns;
         #[cfg(feature = "dev")]
         let run = {
@@ -447,11 +472,12 @@ pub trait Filter: sealed::Filter {}
 
 mod sealed {
     use super::{
-        Bindings, Context, Entity, Members, Projection, QueryData, ReadContext, Result, Row,
-        WorldRead,
+        Bindings, Context, Entity, Journal, Members, Projection, QueryData, ReadContext, Result,
+        Row, WorldRead,
     };
 
     pub(crate) trait Data: Sized {
+        const WRITES: bool = false;
         type Owned: Default + Send + 'static;
         type Presence<'a>;
         type Columns: Sync;
@@ -480,7 +506,7 @@ mod sealed {
         where
             Self: QueryData;
         fn journal<R>(
-            _: &mut [Row<R>],
+            _: &mut Journal<'_, Row<R>>,
             _: impl Fn(&mut R) -> &mut Self::Owned,
             _: &mut Context<'_, '_>,
         ) -> Result {
@@ -755,7 +781,7 @@ fn write_component<'a, T: WritableComponent>(
     reason = "apply values to the current rows of the ended projection"
 )]
 fn journal_component<T: Mutable, R>(
-    rows: &mut [Row<R>],
+    rows: &mut Journal<'_, Row<R>>,
     project: impl Fn(&mut R) -> &mut Option<T::Edit>,
     context: &mut Context<'_, '_>,
 ) -> Result {
@@ -816,6 +842,7 @@ macro_rules! component_data {
             type For<'a> = $for;
         }
         impl<T: $component> sealed::Data for $($projection)* {
+            const WRITES: bool = $write;
             type Owned = $owned;
             type Presence<'a> = ColumnRead<'a, Stored<T>>;
             type Columns = $columns;
@@ -855,14 +882,14 @@ component_data!([Option<&T>]; Component; false; false; (); Option<&'a T>; Option
 component_data!([&mut T]; Mutable; true; true; Option<T::Edit>; &'a T; &'a mut T::Edit; &'a mut T;
     WriteColumn<T>; write_column::<T>;
     read_writable_required, as_ref; |column, row, prior, entity| lend(column, row, prior, entity).expect("matched component");
-    fn journal<R>(rows: &mut [Row<R>], project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
+    fn journal<R>(rows: &mut Journal<'_, Row<R>>, project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
         journal_component::<T, R>(rows, project, context)
     }
 );
 component_data!([Option<&mut T>]; Mutable; true; false; Option<T::Edit>; Option<&'a T>; Option<&'a mut T::Edit>; Option<&'a mut T>;
     WriteColumn<T>; write_column::<T>;
     read_writable, as_ref; lend;
-    fn journal<R>(rows: &mut [Row<R>], project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
+    fn journal<R>(rows: &mut Journal<'_, Row<R>>, project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
         journal_component::<T, R>(rows, project, context)
     }
 );
@@ -949,6 +976,7 @@ macro_rules! tuples {
             type For<'a> = ($($ty::For<'a>,)+);
         }
         impl<$($ty: QueryData),+> sealed::Data for ($($ty,)+) {
+            const WRITES: bool = false $(|| $ty::WRITES)+;
             type Owned = ($($ty::Owned,)+);
             type Presence<'a> = ($($ty::Presence<'a>,)+);
             type Columns = ($($ty::Columns,)+);
@@ -969,7 +997,7 @@ macro_rules! tuples {
             fn item<'a>(columns: &Self::Columns, entity: Entity, physical: usize, data: &'a mut Self::Owned) -> <Self as QueryData>::Item<'a> {
                 ($($ty::item(&columns.$index, entity, physical, &mut data.$index),)+)
             }
-            fn journal<R>(rows: &mut [Row<R>], project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
+            fn journal<R>(rows: &mut Journal<'_, Row<R>>, project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
                 let result = Ok(());
                 $(let result = result.and($ty::journal(rows, |data| &mut project(data).$index, context));)+
                 result
@@ -1029,6 +1057,7 @@ pub(crate) struct Row<T> {
 #[doc(hidden)]
 pub struct Rows<T> {
     list: Vec<Row<T>>,
+    touched: Touched,
     /// Of rows with children, by entity.
     by_entity: HashMap<Entity, usize>,
     /// What the rows were matched in. None while a rule may have left something in them.
@@ -1040,6 +1069,7 @@ impl<T> Default for Rows<T> {
     fn default() -> Self {
         Self {
             list: Vec::new(),
+            touched: Touched::default(),
             by_entity: HashMap::new(),
             matched: None,
             lent: None,
@@ -1050,6 +1080,8 @@ impl<T> Default for Rows<T> {
 impl<T> Rows<T> {
     /// The rows are lent. They are only good for another call if this one ends well.
     fn lend(&mut self) {
+        // A refused call may have left pending edits and marks behind.
+        self.touched.clear();
         self.lent = self.matched.take();
     }
 
@@ -1285,6 +1317,7 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Query<'_, D, F> {
         state.lend();
         Query {
             rows: &mut state.list,
+            touched: &mut state.touched,
             child_rows: &state.by_entity,
             tree: Arc::clone(&context.candidate.state.hierarchy.tree),
             columns: <D::For<'t> as sealed::Data>::bind(context),
@@ -1300,7 +1333,8 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Query<'_, D, F> {
         }
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        D::journal(&mut state.list, |data| data, context)?;
+        let mut rows = state.touched.journal(&mut state.list);
+        D::journal(&mut rows, |data| data, context)?;
         state.returned();
         Ok(())
     }
@@ -1357,6 +1391,7 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Single<'_, D, F> {
     }
     fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
         state.lend();
+        state.touched.all();
         let row = &mut state.list[0];
         let columns = <D::For<'t> as sealed::Data>::bind(context);
         Single {
@@ -1370,7 +1405,8 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Single<'_, D, F> {
         }
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        D::journal(&mut state.list, |data| data, context)?;
+        let mut rows = state.touched.journal(&mut state.list);
+        D::journal(&mut rows, |data| data, context)?;
         state.returned();
         Ok(())
     }
@@ -1394,6 +1430,7 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Option<Single<'_, 
     }
     fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
         state.lend();
+        state.touched.all();
         let columns = <D::For<'t> as sealed::Data>::bind(context);
         state.list.first_mut().map(|row| Single {
             item: <D::For<'t> as sealed::Data>::item(
@@ -1406,7 +1443,8 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Option<Single<'_, 
         })
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        D::journal(&mut state.list, |data| data, context)?;
+        let mut rows = state.touched.journal(&mut state.list);
+        D::journal(&mut rows, |data| data, context)?;
         state.returned();
         Ok(())
     }
@@ -1611,6 +1649,7 @@ where
         let columns = frame_rows::<D::For<'a>, F>(rows, context);
         Ok(Query {
             rows: &mut rows.list,
+            touched: &mut rows.touched,
             child_rows: &rows.by_entity,
             tree: Arc::clone(&context.world.hierarchy.tree),
             columns,
