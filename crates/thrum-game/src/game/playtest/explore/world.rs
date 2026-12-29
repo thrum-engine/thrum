@@ -66,24 +66,26 @@ impl TestGame {
         self.session.saves.restore = None;
         self.session.record.recording = None;
         self.session.record.recorded_file = None;
-        self.presentation.screen.submission.outbox.get_mut().clear();
-        self.presentation.screen.reset_pose_cuts();
-        self.presentation.screen.drop_kicks();
+        self.presentation.viewers[0]
+            .submission
+            .outbox
+            .get_mut()
+            .clear();
+        self.presentation.viewers[0].reset_pose_cuts();
+        self.presentation.viewers[0].drop_kicks();
         self.session.inbox.clear();
         if let Some(events) = &mut self.presentation.frames_events {
             *events = crate::frame::events::EventRing::default();
             let none = events.counts_through(None);
             for callback in self.definition.frames.iter().flatten() {
-                callback.rewind(&mut self.presentation.screen, world.tick(), &none, true);
+                callback.rewind(&mut self.presentation.viewers[0], world.tick(), &none, true);
             }
         }
         self.session.inputs.roster.clear();
         self.session.inputs.pause.clear();
         self.session.inputs.scene = None;
         self.session.inputs.settings.clear();
-        *self
-            .presentation
-            .screen
+        *self.presentation.viewers[0]
             .submission
             .requested_scene
             .get_mut() = None;

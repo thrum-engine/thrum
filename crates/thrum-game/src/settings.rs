@@ -8,7 +8,7 @@ use thrum_controls::{ControlError, Controls, Kind, Spec, Value};
 
 use crate::{
     Error, Num, Resource, Result,
-    frame::ScreenState,
+    frame::ViewerScreen,
     names::type_name,
     runtime::{Resources, ValueRef},
     save::file::KeptFile,
@@ -703,7 +703,7 @@ pub(crate) struct Local {
     pub(crate) kind: TypeId,
     pub(crate) name: &'static str,
     group: fn() -> String,
-    initialize: fn(&mut ScreenState),
+    initialize: fn(&mut ViewerScreen),
     snapshot: fn(&dyn Any) -> Box<dyn Any + Send>,
     unchanged: fn(&dyn Any, &dyn Any) -> bool,
     declare: fn(&dyn Any, &str, &mut Panel) -> Result,
@@ -780,7 +780,7 @@ impl Local {
 
     pub(crate) fn restore(
         self,
-        screen: &mut ScreenState,
+        screen: &mut ViewerScreen,
         field: &str,
         panel: &Panel,
         key: &str,
@@ -793,7 +793,7 @@ impl Local {
         }
     }
 
-    pub(crate) fn install(self, screen: &mut ScreenState) {
+    pub(crate) fn install(self, screen: &mut ViewerScreen) {
         (self.initialize)(screen);
     }
 
@@ -802,11 +802,16 @@ impl Local {
         (self.edit)(value, field, to)
     }
 
-    pub(crate) fn declare(self, screen: &ScreenState, panel: &mut Panel) -> Result {
+    pub(crate) fn declare(self, screen: &ViewerScreen, panel: &mut Panel) -> Result {
         (self.declare)(screen.setting(self.kind).as_ref(), &(self.group)(), panel)
     }
 
-    pub(crate) fn edit(self, screen: &mut ScreenState, field: &str, value: SettingValue) -> Result {
+    pub(crate) fn edit(
+        self,
+        screen: &mut ViewerScreen,
+        field: &str,
+        value: SettingValue,
+    ) -> Result {
         (self.edit)(screen.setting_mut(self.kind), field, value)
     }
 }
@@ -953,7 +958,7 @@ pub(crate) struct Chosen<'a> {
     pub(crate) local: Vec<Local>,
     /// None while the world is another player's.
     pub(crate) shared: Vec<Shared>,
-    pub(crate) screen: &'a ScreenState,
+    pub(crate) screen: &'a ViewerScreen,
     pub(crate) world: &'a Resources,
     pub(crate) queued: &'a [ValueRef],
 }

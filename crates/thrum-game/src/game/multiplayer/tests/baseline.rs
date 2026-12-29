@@ -173,10 +173,7 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
         .world
         .runtime
         .set_crew_policy(thrum_core::sim::CrewPolicy::Serial);
-    peer.game
-        .presentation
-        .screen
-        .set_value("replica-only screen state");
+    peer.game.presentation.viewers[0].set_value("replica-only screen state");
     let before = peer.digest();
     assert!(peer.restore(tick - 1, &bytes).is_err());
     assert!(peer.restore(tick, &bytes[..bytes.len() - 1]).is_err());
@@ -193,7 +190,7 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
 
     assert_eq!(peer.tick(), tick);
     assert_eq!(
-        peer.game.presentation.screen.value::<&str>(),
+        peer.game.presentation.viewers[0].value::<&str>(),
         Some("replica-only screen state")
     );
     assert_eq!(peer.game.resource::<Age>().unwrap(), Age(11));

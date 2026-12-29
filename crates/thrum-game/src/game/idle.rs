@@ -446,7 +446,7 @@ impl TestGame {
             if self.session.hosted {
                 crate::notice::say(&line);
             }
-            self.presentation.screen.diagnostics.push(line);
+            self.presentation.viewers[0].diagnostics.push(line);
         }
     }
 
@@ -462,8 +462,8 @@ impl TestGame {
             self.session.hosted,
         );
         let world = self.session.world.runtime.read();
-        let looks = self.presentation.screen.looks.borrow();
-        let speaker = self.presentation.screen.speaker.borrow();
+        let looks = self.presentation.viewers[0].looks.borrow();
+        let speaker = self.presentation.viewers[0].speaker.borrow();
         let idle = &mut self.presentation.idle;
         let mut tell = |what: &'static str,
                         kind: &str,
@@ -526,7 +526,7 @@ impl TestGame {
             let frames = self.definition.frames.iter().flatten();
             frames.flat_map(|frame| &frame.needs)
         };
-        for &(map, name) in &self.presentation.screen.interface.borrow().prompted {
+        for &(map, name) in &self.presentation.viewers[0].interface.borrow().prompted {
             let read = program
                 .input
                 .read_by_rules()
@@ -541,7 +541,7 @@ impl TestGame {
                 }));
             }
         }
-        let Some(context) = self.presentation.screen.value::<InputContext>() else {
+        let Some(context) = self.presentation.viewers[0].value::<InputContext>() else {
             return lines;
         };
         if self.presentation.idle.context == Some(context) {
@@ -576,7 +576,12 @@ impl TestGame {
         let mut lines = Vec::new();
         let scene = self.session.world.authority.state.stage.scene;
         let program = &self.definition.program;
-        for command in self.presentation.screen.submission.outbox.borrow().iter() {
+        for command in self.presentation.viewers[0]
+            .submission
+            .outbox
+            .borrow()
+            .iter()
+        {
             if !program.reads_command(scene, command.kind()) {
                 lines.extend(self.presentation.idle.once(command.name(), scene, || {
                     let name = short(command.name());

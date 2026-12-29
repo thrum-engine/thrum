@@ -65,8 +65,8 @@ impl Screen {
         };
         let state = &game.session.world.authority.state;
         let mut items = json!({"camera":{"centre":camera.centre,"pixels_per_unit":density,"exact":exact},
-            "scene":state.stage.scene,"phase":state.stage.phase,"focus":self.display.focus_node(),"context":game.presentation.screen.input.context.0});
-        let interface = game.presentation.screen.interface.borrow();
+            "scene":state.stage.scene,"phase":state.stage.phase,"focus":self.display.focus_node(),"context":game.presentation.viewers[0].input.context.0});
+        let interface = game.presentation.viewers[0].interface.borrow();
         let mut layout = self.display.trace_witness();
         // Internal action IDs include Rust's host-sized hashing. Identify
         // controls in a report by their submitted router nodes on both targets.
@@ -109,19 +109,19 @@ impl Screen {
                 })
                 .collect::<Vec<_>>()
         );
-        if let Some(view) = game.presentation.screen.view3d {
+        if let Some(view) = game.presentation.viewers[0].view3d {
             items["camera"] = super::solids::camera(view);
             self.drawn_models(game, view, &mut items);
         } else {
             self.drawn_world(game, &projection, &mut items);
         }
-        for voice in game.presentation.screen.speaker.borrow().sounding() {
+        for voice in game.presentation.viewers[0].speaker.borrow().sounding() {
             let mut item = json!({"sound":format!("{:?}",voice.sound),"volume":voice.volume,
                 "pitch":voice.pitch,"held":voice.held,"at":voice.at.dev_read()});
             sounds_in_depth(&mut item, voice.at3d, voice.muffle);
             items[format!("sound/{:032x}", voice.entity.0)] = item;
         }
-        let speaker = game.presentation.screen.speaker.borrow();
+        let speaker = game.presentation.viewers[0].speaker.borrow();
         let played = speaker.played().map(|s| {
             let mut item = json!({"sound":format!("{:?}",s.sound),"volume":s.volume,"pitch":s.pitch,
                 "radius":s.radius,"limit":s.limit,"at":s.at.dev_read()});
@@ -131,7 +131,7 @@ impl Screen {
         items["sounds"] = played.collect();
         drop(speaker);
         items["rumble"] = json!(
-            crate::frame::pad::take_rumble(&game.presentation.screen.input.remap)
+            crate::frame::pad::take_rumble(&game.presentation.viewers[0].input.remap)
                 .iter()
                 .map(|p| json!({"strength":p.strength,"seconds":p.seconds}))
                 .collect::<Vec<_>>()
@@ -144,7 +144,7 @@ impl Screen {
         let world = game.session.world.runtime.read();
         let mut entities = Vec::new();
         crate::runtime::collect_entities(&world, &mut entities);
-        let looks = game.presentation.screen.looks.borrow();
+        let looks = game.presentation.viewers[0].looks.borrow();
         let showing = game.committed().showing(1.0, Some(&looks));
         let elapsed = crate::Seconds::from_ticks(
             state.tick_number(game.committed_tick()),
@@ -188,7 +188,7 @@ impl Screen {
                     .map(|p| {
                         (
                             p.clip,
-                            (game.presentation.screen.seconds - p.since).max(0.0),
+                            (game.presentation.viewers[0].seconds - p.since).max(0.0),
                         )
                     })
                     .or_else(|| sprite.clip.map(|clip| (clip, elapsed)));
@@ -206,7 +206,7 @@ impl Screen {
                 });
                 items[format!("sprite/{id}")] = json!({"entity":id,"prefab":prefab,"position":pose.position,"turn":pose.turn,"scale":pose.scale,
                     "asset":format!("{:?}",sprite.asset),"frame":frame.map(|f|&f.name),"bounds":bounds.map(|b|b.1),"world_bounds":bounds.map(|b|b.0), "flip":flip,
-                    "flash":dressing.and_then(|d| d.flash).is_some_and(|flash|flash.plays(game.presentation.screen.seconds)), "layer":sprite.layer,
+                    "flash":dressing.and_then(|d| d.flash).is_some_and(|flash|flash.plays(game.presentation.viewers[0].seconds)), "layer":sprite.layer,
                     "tint":dressing.and_then(|d|d.tint).unwrap_or(sprite.tint).dev_read()});
             }
         }

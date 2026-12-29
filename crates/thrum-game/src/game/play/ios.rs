@@ -410,13 +410,11 @@ pub(super) fn launch(mut game: Game) -> Result {
     if let Some(folder) = choices {
         game.use_choices_in(&folder)?;
     }
-    game.presentation.screen.input.show_touch();
+    game.presentation.viewers[0].input.show_touch();
     // The lobby joins by what the app was opened with, as it does a pasted invite.
     #[cfg(feature = "multiplayer")]
     if let Some(join) = options.join.clone() {
-        *game
-            .presentation
-            .screen
+        *game.presentation.viewers[0]
             .submission
             .lobby
             .dropped_ticket

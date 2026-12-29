@@ -327,8 +327,7 @@ fn invite_links_keep_the_page_path_and_without_a_page_the_button_copies_the_code
         };
         game.screen().click(label).unwrap();
         assert_eq!(
-            game.presentation
-                .screen
+            game.presentation.viewers[0]
                 .submission
                 .lobby
                 .ticket_copy

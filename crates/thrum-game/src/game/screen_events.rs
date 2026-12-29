@@ -38,17 +38,17 @@ impl TestGame {
     pub(super) fn queues_before_frame(&mut self) -> Option<Queues> {
         self.session.record.recording.as_ref()?;
         Some(Queues {
-            empty: self
-                .presentation
-                .screen
+            empty: self.presentation.viewers[0]
                 .submission
                 .outbox
                 .get_mut()
                 .is_empty(),
-            replies: self.presentation.screen.submission.replies.get_mut().len(),
-            scene_pending: self
-                .presentation
-                .screen
+            replies: self.presentation.viewers[0]
+                .submission
+                .replies
+                .get_mut()
+                .len(),
+            scene_pending: self.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut()
@@ -58,8 +58,7 @@ impl TestGame {
 
     pub(super) fn observe_frame_outputs(&mut self, before: &Queues, pause: Option<bool>) {
         let command = if before.empty {
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .submission
                 .outbox
                 .get_mut()
@@ -69,14 +68,17 @@ impl TestGame {
             None
         };
         let scene = !before.scene_pending
-            && self
-                .presentation
-                .screen
+            && self.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut()
                 .is_some();
-        let replies = before.replies..self.presentation.screen.submission.replies.get_mut().len();
+        let replies = before.replies
+            ..self.presentation.viewers[0]
+                .submission
+                .replies
+                .get_mut()
+                .len();
         if command.is_some() || scene || !replies.is_empty() || pause.is_some() {
             self.observe_input(|| ScreenEvent::Queued {
                 command,
@@ -95,13 +97,13 @@ impl TestGame {
     /// Keep an event of the device of one person at this machine.
     pub(super) fn observe_input_at(&mut self, place: usize, event: impl FnOnce() -> ScreenEvent) {
         if self.session.record.recording.is_some() {
-            let time = f64::from(self.presentation.screen.seconds);
+            let time = f64::from(self.presentation.viewers[0].seconds);
             #[cfg(all(
                 thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             let time = if self.session.hosted {
-                self.presentation.screen.observed.as_secs_f64()
+                self.presentation.viewers[0].observed.as_secs_f64()
             } else {
                 time
             };
@@ -143,7 +145,7 @@ impl TestGame {
     }
 
     pub(super) fn observe_pad(&mut self, place: usize, reading: PadReading) {
-        if self.presentation.screen.input.at(place).pad.raw != reading {
+        if self.presentation.viewers[0].input.at(place).pad.raw != reading {
             self.observe_input_at(place, || ScreenEvent::Pad {
                 connected: reading.connected,
                 buttons: reading.buttons,

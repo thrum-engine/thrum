@@ -257,8 +257,7 @@ impl TestGame {
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn copy_bodies(&self) -> Bodies {
         Bodies(
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .figures
                 .host
                 .as_ref()
@@ -270,7 +269,7 @@ impl TestGame {
     /// on in the same stride and what it wears in the same folds.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn take_bodies(&mut self, bodies: &Bodies) {
-        self.presentation.screen.figures.host = bodies.0.as_ref().map(|host| host.copy());
+        self.presentation.viewers[0].figures.host = bodies.0.as_ref().map(|host| host.copy());
         self.sample_figures();
     }
 
@@ -306,10 +305,15 @@ impl TestGame {
     pub(super) fn sample_figures(&mut self) {
         if self.session.world.runtime.has_current_publication() {
             self.observe_publication();
-        } else if self.presentation.screen.figures.host.is_none() || !self.publish_screen_page() {
+        } else if self.presentation.viewers[0].figures.host.is_none() || !self.publish_screen_page()
+        {
             return;
         }
-        self.driver().sample_figures();
+        let mut driver = self.driver();
+        for viewer in 0..driver.presentation.viewers.len() {
+            driver.viewer = viewer;
+            driver.sample_figures();
+        }
     }
 }
 
@@ -344,7 +348,7 @@ impl super::Authority {
 impl super::FrameDriver<'_> {
     /// Note what every figure did at the tick just committed.
     pub(super) fn sample_figures(&mut self) {
-        self.presentation.screen.figures.sampled =
+        self.presentation.viewers[self.viewer].figures.sampled =
             Some(self.presentation.published.current.page.id().tick);
         let mut found = self.all_with::<crate::Figure>();
         found.sort_unstable_by_key(|row| row.1);
@@ -391,10 +395,14 @@ impl super::FrameDriver<'_> {
             let Some(model) = self.placed().read::<Model>(*handle) else {
                 continue;
             };
-            faults.extend(self.presentation.screen.figures.fault(&model));
+            faults.extend(self.presentation.viewers[self.viewer].figures.fault(&model));
             let named = figure.does().named();
             if !named.is_empty() {
-                faults.extend(self.presentation.screen.figures.stray(&model, &named));
+                faults.extend(
+                    self.presentation.viewers[self.viewer]
+                        .figures
+                        .stray(&model, &named),
+                );
             }
         }
         for body in &self.presentation.published.current.context.bodies {
@@ -405,10 +413,14 @@ impl super::FrameDriver<'_> {
                 label: body.label,
             };
             if found.binary_search_by_key(&entity, |row| row.1).is_err() {
-                faults.extend(self.presentation.screen.figures.nobody(limbs));
+                faults.extend(self.presentation.viewers[self.viewer].figures.nobody(limbs));
             } else if let Some(model) = self.placed().read::<Model>(handle) {
                 let named = [("LIMBS of a Ragdoll", limbs)];
-                faults.extend(self.presentation.screen.figures.stray(&model, &named));
+                faults.extend(
+                    self.presentation.viewers[self.viewer]
+                        .figures
+                        .stray(&model, &named),
+                );
             }
         }
         for (_, entity, socket) in sockets {
@@ -417,7 +429,11 @@ impl super::FrameDriver<'_> {
             let handle = figure.and_then(|figure| standing.handle(figure));
             if let Some(model) = handle.and_then(|handle| standing.read::<Model>(handle)) {
                 let named = [("socket", socket.name)];
-                faults.extend(self.presentation.screen.figures.stray(&model, &named));
+                faults.extend(
+                    self.presentation.viewers[self.viewer]
+                        .figures
+                        .stray(&model, &named),
+                );
             }
         }
         for fault in faults {
@@ -425,7 +441,9 @@ impl super::FrameDriver<'_> {
             if self.hosted {
                 crate::notice::say(&line);
             }
-            self.presentation.screen.diagnostics.push(line);
+            self.presentation.viewers[self.viewer]
+                .diagnostics
+                .push(line);
         }
     }
 }
@@ -447,9 +465,7 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn figure(&self, entity: Entity) -> Option<FigureLook> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .figures
             .host
             .as_ref()?
@@ -474,9 +490,7 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn cloth(&mut self, entity: Entity, part: crate::ClothPart) -> Option<ClothLook> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .figures
             .host
             .as_mut()?
@@ -489,8 +503,8 @@ mod registration {
     use crate::{__derive::link_figures, __library_load_scope, Game, Scene, TestGame};
 
     fn shows_figures(game: &mut TestGame) -> bool {
-        game.presentation.screen.figures.ensure_host();
-        game.presentation.screen.figures.host.is_some()
+        game.presentation.viewers[0].figures.ensure_host();
+        game.presentation.viewers[0].figures.host.is_some()
     }
 
     #[test]

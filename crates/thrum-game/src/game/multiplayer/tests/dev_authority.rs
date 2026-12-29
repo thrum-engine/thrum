@@ -264,10 +264,7 @@ fn local_setting_changes_peer_screen_and_persists_without_stepping_or_recording(
     // Changes the peer's screen in its next picture.
     table.peer(guest).screen().picture(true).unwrap();
     assert_eq!(
-        table
-            .peer(guest)
-            .presentation
-            .screen
+        table.peer(guest).presentation.viewers[0]
             .setting_clone::<ShownTint>()
             .unwrap_or_default()
             .0,

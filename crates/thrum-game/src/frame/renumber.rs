@@ -5,13 +5,13 @@
 //! belongs to the thing and not to its number. A part of the screen that keeps something of an entity from one picture
 //! to the next is named here, or keeps it by [`called`](super::standing::Standing::called).
 use super::{
-    ScreenState,
+    ViewerScreen,
     camera::Target,
     spot::{Spot, Spot3d},
 };
 use crate::game::multiplayer::prediction::births::Renumbered;
 
-impl ScreenState {
+impl ViewerScreen {
     pub(crate) fn renumber(&mut self, renumbered: &Renumbered) {
         self.prediction.whole.renumber(renumbered);
         let cuts = &mut self.pending_pose_cuts;

@@ -119,7 +119,7 @@ impl Source {
     fn names(&self, game: &TestGame) -> Option<Names> {
         let page = game.session.world.runtime.latest()?;
         let state = &game.session.world.authority.state;
-        let looks = game.presentation.screen.looks.borrow();
+        let looks = game.presentation.viewers[0].looks.borrow();
         let on = |spot: crate::Spot3d| match spot.0 {
             crate::frame::spot::Spot::On(entity, _) => Some(entity),
             crate::frame::spot::Spot::At(_) => None,
@@ -200,7 +200,7 @@ impl Source {
         let Some(interface) = &self.interface else {
             return Vec::new();
         };
-        let said = game.presentation.screen.interface.borrow();
+        let said = game.presentation.viewers[0].interface.borrow();
         // A replay that stands still shows what its own display laid out.
         match game.trace_display().filter(|_| game.frozen_trace()) {
             Some(display) => display.painted(&said.submitted),

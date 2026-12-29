@@ -147,7 +147,7 @@ mod reconnecting {
 
         table.host.stop();
         table.pulses(60);
-        let screen = &table.guest.session().world().game.presentation.screen;
+        let screen = &table.guest.session().world().game.presentation.viewers[0];
         assert!(screen.submission.outbox_closed);
         assert!(screen.submission.outbox.borrow().is_empty());
         let game = &mut table.guest.session_mut().world_mut().game;
@@ -155,8 +155,7 @@ mod reconnecting {
         assert!(game.screen().has_text("The host ended the match."));
         assert!(game.screen().has_text("Command closed"));
         assert!(
-            game.presentation
-                .screen
+            game.presentation.viewers[0]
                 .submission
                 .outbox
                 .borrow()
@@ -265,7 +264,11 @@ mod reconnecting {
         let mut game = RunningGame::Guest(Box::new(guest));
         let earned = kept(&game).1;
         assert!(earned > 5, "{earned}");
-        *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Leave);
+        *game.presentation.viewers[0]
+            .submission
+            .lobby
+            .intent
+            .get_mut() = Some(Intent::Leave);
         game.advance_match(Duration::from_micros(now)).unwrap();
         assert!(!game.is_match());
         assert_eq!(kept(&game), (0, earned));
@@ -336,7 +339,11 @@ mod hosting {
             .test()
             .unwrap();
         let mut game = RunningGame::Solo(Box::new(game));
-        *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Host);
+        *game.presentation.viewers[0]
+            .submission
+            .lobby
+            .intent
+            .get_mut() = Some(Intent::Host);
         assert_eq!(game.advance_match(Duration::ZERO).unwrap(), None);
         let why = reason(&game).unwrap();
         assert!(why.contains("grace"), "{why}");
@@ -358,7 +365,11 @@ mod hosting {
             let mut game = game.test().unwrap();
             game.step().unwrap();
             let mut game = RunningGame::Solo(Box::new(game));
-            *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Host);
+            *game.presentation.viewers[0]
+                .submission
+                .lobby
+                .intent
+                .get_mut() = Some(Intent::Host);
             let mut now = Duration::ZERO;
             for _ in 0..40 {
                 game.advance_match(now).unwrap();
@@ -367,7 +378,11 @@ mod hosting {
             assert!(game.is_match());
             let earned = game.saved::<Records>().unwrap().0;
             assert!(earned > 5, "{earned}");
-            *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Leave);
+            *game.presentation.viewers[0]
+                .submission
+                .lobby
+                .intent
+                .get_mut() = Some(Intent::Leave);
             game.advance_match(now).unwrap();
             assert!(!game.is_match());
             assert_eq!(game.saved::<Records>().unwrap().0, earned);

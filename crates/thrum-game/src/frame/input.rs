@@ -686,7 +686,7 @@ impl ScreenInput {
         raw
     }
 
-    pub(crate) fn context(&mut self, context: InputContext) {
+    pub(crate) fn context_here(&mut self, context: InputContext) {
         if self.context != context {
             self.epoch = self.epoch.wrapping_add(1);
             // A menu that Escape opened gives the pointer back to the view when it closes.
@@ -699,6 +699,9 @@ impl ScreenInput {
             }
             self.touch.context_changed();
         }
+    }
+    pub(crate) fn context(&mut self, context: InputContext) {
+        self.context_here(context);
         for friend in &mut self.friends {
             friend.input.context(context);
         }
@@ -716,8 +719,11 @@ impl ScreenInput {
         !self.paused
     }
 
-    pub(crate) fn paused(&mut self, paused: bool) {
+    pub(crate) fn paused_here(&mut self, paused: bool) {
         self.paused = paused;
+    }
+    pub(crate) fn paused(&mut self, paused: bool) {
+        self.paused_here(paused);
         for friend in &mut self.friends {
             friend.input.paused(paused);
         }

@@ -202,7 +202,7 @@ fn show_rain(
     view: &thrum_render::synthetic::SyntheticView,
 ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
     let air = super::lands::air(game, source, alpha);
-    let looks = game.presentation.screen.looks.borrow();
+    let looks = game.presentation.viewers[0].looks.borrow();
     let input = rain::Input {
         weather: game.session.world.authority.state.weather(),
         has_land: game

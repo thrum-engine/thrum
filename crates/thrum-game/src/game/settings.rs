@@ -31,7 +31,7 @@ impl TestGame {
 
     pub(super) fn initialize_settings(&mut self) -> Result {
         for setting in &self.presentation.local_settings {
-            setting.install(&mut self.presentation.screen);
+            setting.install(&mut self.presentation.viewers[0]);
         }
         self.settings_panel(true).map(drop)
     }
@@ -55,7 +55,7 @@ impl TestGame {
     fn fill_settings_panel(&self, panel: &mut Panel, shared: bool) -> Result {
         for setting in &self.presentation.local_settings {
             panel.register(Owner::Local(*setting), |panel| {
-                setting.declare(&self.presentation.screen, panel)
+                setting.declare(&self.presentation.viewers[0], panel)
             })?;
         }
         if shared {
@@ -126,7 +126,7 @@ impl TestGame {
             return Err(crate::Error::invalid(key, "no local setting at that key"));
         };
         setting.edit(
-            &mut self.presentation.screen,
+            &mut self.presentation.viewers[0],
             field,
             SettingValue::Number(value),
         )?;
@@ -201,7 +201,7 @@ impl TestGame {
             shared: shared
                 .filter(|setting| own_world && Owner::Shared(*setting).is_option())
                 .collect(),
-            screen: &self.presentation.screen,
+            screen: &self.presentation.viewers[0],
             world: &self.session.world.authority.state.resources,
             queued: &self.session.inputs.settings,
         }
@@ -228,7 +228,7 @@ impl TestGame {
                     let (_, field) = settings::split(&key)?;
                     let restored = match owner {
                         Owner::Local(setting) => setting.restore(
-                            &mut self.presentation.screen,
+                            &mut self.presentation.viewers[0],
                             field,
                             &panel,
                             &key,
@@ -331,7 +331,7 @@ impl TestGame {
                         "a windowless host has no local screen",
                     ));
                 }
-                setting.edit(&mut self.presentation.screen, field, value)?;
+                setting.edit(&mut self.presentation.viewers[0], field, value)?;
                 self.persist_settings()?;
             }
             Owner::Shared(setting) => {
@@ -385,7 +385,7 @@ impl TestGame {
             )),
             Some(super::multiplayer::MatchScreen::Seated(seat)) => {
                 let windowless = matches!(
-                    self.presentation.screen.submission.match_saves.role,
+                    self.presentation.viewers[0].submission.match_saves.role,
                     crate::save::params::ScreenSaveRole::WindowlessMatch
                 );
                 if windowless {

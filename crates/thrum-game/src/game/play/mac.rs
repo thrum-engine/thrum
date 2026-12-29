@@ -277,7 +277,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             && !game.is_carrying()
             && !game.is_stopped()
         {
-            game.presentation.screen.tool_hold = Some(false);
+            game.presentation.viewers[0].tool_hold = Some(false);
             game.pause();
             game.step()?;
         }

@@ -168,7 +168,11 @@ impl Table {
     }
 
     fn leaves(game: &mut RunningGame) {
-        *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Leave);
+        *game.presentation.viewers[0]
+            .submission
+            .lobby
+            .intent
+            .get_mut() = Some(Intent::Leave);
     }
 }
 
@@ -379,9 +383,7 @@ fn an_old_refused_guest_cannot_replace_the_new_lookup_status() {
     let full = table.join();
     assert!(table.told(full).contains("full"));
     let _pending = pending_lookup(&mut table.guests[full]);
-    *table.guests[full]
-        .presentation
-        .screen
+    *table.guests[full].presentation.viewers[0]
         .submission
         .lobby
         .intent

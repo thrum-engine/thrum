@@ -127,7 +127,7 @@ fn a_picture_is_written_from_far_to_near_with_nothing_from_behind_the_eye() {
     let (records, _drawer) = drawn3d::pair(64, DECALS);
     let writer = Writer::new(records, None, 64);
     let catalog = Assets::read("[]", None).expect("no assets");
-    writer.write(&game.presentation.screen, &catalog);
+    writer.write(&game.presentation.viewers[0], &catalog);
     writer.records.inspect(|quads, batches| {
         let far: Vec<_> = quads.iter().map(|quad| -quad.a[2]).collect();
         assert_eq!(far, [6.0, 4.0, 3.0, 2.0]);
@@ -185,13 +185,11 @@ fn a_tall_picture_is_drawn_while_any_of_it_shows() -> crate::Result<()> {
     game.draw_sample(0.02, None, Some([320.0, 180.0]))?;
     let mut shows = |kept: &Kept| -> crate::Result<[usize; 2]> {
         let shapes = Arc::new(kept.shapes(&catalog));
-        game.presentation
-            .screen
-            .with_value::<UsesDraw3d, _>(|uses| {
-                uses.expect("Draw3d").shapes.replace(Arc::clone(&shapes));
-            });
+        game.presentation.viewers[0].with_value::<UsesDraw3d, _>(|uses| {
+            uses.expect("Draw3d").shapes.replace(Arc::clone(&shapes));
+        });
         game.draw_sample(0.02, None, Some([320.0, 180.0]))?;
-        let looks = game.presentation.screen.looks.borrow();
+        let looks = game.presentation.viewers[0].looks.borrow();
         let decals = looks.drawn3d.as_ref().expect("drawings").shown_decals.len();
         Ok([
             decals,

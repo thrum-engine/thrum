@@ -236,9 +236,9 @@ impl Trodden {
             return Vec::new();
         };
         let now = seconds(game, source, alpha);
-        let looks = game.presentation.screen.looks.borrow();
+        let looks = game.presentation.viewers[0].looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
-        let eye = game.presentation.screen.view3d.map(|view| view.eye);
+        let eye = game.presentation.viewers[0].view3d.map(|view| view.eye);
         let land = game
             .session
             .world

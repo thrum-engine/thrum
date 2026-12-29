@@ -126,14 +126,14 @@ pub use frame::{
     Accessibility, Binding, Bindings, ButtonView, ChoiceView, Device, Frame, Holding, InputContext,
     LocalPlayer, LocalSeats, Me, Modal, MyInput, Options, OptionsPart, Pad, PadId, Pause,
     PauseMenu, Pointer, PointerCapture, Pose2d, Pose3d, PromptView, Request, Rumble, RumblePulse,
-    Screen, SliderView, TextSize, TextView, ToggleView, Ui,
+    Screen, SliderView, Split, TextSize, TextView, ToggleView, Ui,
 };
 pub use frame::{
     Align, Anchor, BarView, BoxView, FieldView, ImageView, Map, MapPlace, MapView, MarkView,
     OverView, Panel, ShownText, Size, Skin, SlotView, Style, Theme, Words,
 };
 pub use game::{
-    BotTurn, Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule, Split,
+    BotTurn, Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule,
     StepReport, TestGame, TestPad, TestPlayer, TestScreen, TestSetup,
 };
 #[cfg(feature = "multiplayer")]

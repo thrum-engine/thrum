@@ -135,10 +135,7 @@ fn repairs_do_not_give_a_guest_the_hosts_saves_or_let_its_screen_restore() {
         };
         assert!(reason.contains("only the host's screen"), "{reason}");
         assert!(
-            guest
-                .game
-                .presentation
-                .screen
+            guest.game.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut()

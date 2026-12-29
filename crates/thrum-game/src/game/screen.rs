@@ -44,6 +44,7 @@ pub(super) struct SceneView {
     pub(super) lighting: Option<crate::Lighting2d>,
     /// Somebody plays here. Any pad works a scene that is all menus.
     pub(super) players: bool,
+    pub(super) split: crate::Split,
     pub(super) max_particles: usize,
     pub(super) has_max_particles: bool,
     pub(super) label: &'static str,
@@ -80,7 +81,7 @@ impl SceneView {
     }
 
     /// Give the screen what this scene starts with.
-    fn start(&self, screen: &mut crate::frame::ScreenState, viewport: Option<[f32; 2]>) {
+    fn start(&self, screen: &mut crate::frame::ViewerScreen, viewport: Option<[f32; 2]>) {
         let mut camera = self.camera;
         if let Some(viewport) = viewport {
             camera.observe_viewport(viewport);
@@ -148,11 +149,9 @@ impl TestGame {
     pub(super) fn seen_solid(&self) -> Option<crate::dev::costs::Seen> {
         let state = &self.session.world.authority.state;
         self.definition.views[state.stage.scene].camera3d?;
-        let view = self
-            .presentation
-            .screen
-            .view3d
-            .filter(|_| self.presentation.shown_scene == Some(state.stage.scene_entry))?;
+        let view = self.presentation.viewers[0].view3d.filter(|_| {
+            self.presentation.viewers[0].shown_scene == Some(state.stage.scene_entry)
+        })?;
         Some(crate::dev::costs::Seen::Solid {
             eye: view.eye,
             forward: view.forward(),
@@ -164,28 +163,26 @@ impl TestGame {
     pub(super) fn sync_input_state(&mut self) {
         self.presentation.test_picture_discarded = false;
         let state = &self.session.world.authority.state;
-        self.presentation.screen.input.paused(state.paused());
+        self.presentation.viewers[0].input.paused(state.paused());
         let entry = state.stage.scene_entry;
         if self.session.input_scene != Some(entry) {
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut()
                 .take();
-            *self.presentation.screen.interface.get_mut() = Interface::default();
+            *self.presentation.viewers[0].interface.get_mut() = Interface::default();
             let view = &self.definition.views[state.stage.scene];
             let context = view.context;
-            self.presentation.screen.set_value(context);
-            self.presentation.screen.input.context(context);
+            self.presentation.viewers[0].set_value(context);
+            self.presentation.viewers[0].input.context(context);
             // A recording has every look its player had.
             let camera = view.camera3d.filter(|_| !self.is_playing_back());
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .input
                 .begin_scene(camera.and_then(crate::Camera3d::begins));
             self.session.input_scene = Some(entry);
-            self.presentation.screen.seats.seating.enter_scene();
+            self.presentation.viewers[0].seats.seating.enter_scene();
         }
         self.sync_touch_bindings();
     }
@@ -200,7 +197,7 @@ impl TestGame {
             .iter()
             .flatten()
             .flat_map(|frame| &frame.actions);
-        let input = &mut self.presentation.screen.input;
+        let input = &mut self.presentation.viewers[0].input;
         input.maps.clear();
         for map in shared.chain(local.copied()) {
             if !input.maps.iter().any(|known| known.name == map.name) {
@@ -214,7 +211,9 @@ impl TestGame {
     /// The platform took the pointer for this screen, or gave it back.
     pub(super) fn pointer_captured(&mut self, captured: bool) {
         let wanted = self.wants_pointer();
-        self.presentation.screen.input.captured(captured, wanted);
+        self.presentation.viewers[0]
+            .input
+            .captured(captured, wanted);
     }
 
     /// Say what of the picture this game gives its player to change.
@@ -224,7 +223,7 @@ impl TestGame {
             std::any::TypeId::of::<crate::Camera3d>(),
         ];
         let mut frames = self.definition.frames.iter().flatten();
-        let window = self.presentation.screen.window.get_mut();
+        let window = self.presentation.viewers[0].window.get_mut();
         window.shakes = frames.any(|frame| cameras.iter().any(|kind| frame.takes_screen(*kind)));
         window.lit = self
             .definition
@@ -235,12 +234,12 @@ impl TestGame {
 
     /// Whether an aim holds the pointer, and so reads the mouse's raw movement.
     pub(super) fn wants_raw_pointer(&self) -> bool {
-        self.wants_pointer() && self.presentation.screen.input.aim_holds_mouse()
+        self.wants_pointer() && self.presentation.viewers[0].input.aim_holds_mouse()
     }
 
     pub(super) fn sync_touch_bindings(&mut self) {
         let scene = self.session.world.authority.state.stage.scene;
-        self.presentation.screen.sync_touch_bindings(
+        self.presentation.viewers[0].sync_touch_bindings(
             &self.definition.frames[scene],
             self.session
                 .world
@@ -282,15 +281,17 @@ impl TestGame {
     }
 
     pub(super) fn capture_request(&self) -> Option<PointerCapture> {
-        self.presentation.screen.input.request(self.wants_pointer())
+        self.presentation.viewers[0]
+            .input
+            .request(self.wants_pointer())
     }
 
     pub(super) fn wants_pointer(&self) -> bool {
         let scene = self.session.world.authority.state.stage.scene;
-        if self.presentation.screen.interface.borrow().modal() {
+        if self.presentation.viewers[0].interface.borrow().modal() {
             return false;
         }
-        self.presentation.screen.wants_capture(
+        self.presentation.viewers[0].wants_capture(
             &self.definition.frames[scene],
             self.session
                 .world
@@ -308,33 +309,41 @@ impl TestGame {
         };
         self.observe_input_at(place, || Raw::Key(format!("{key:?}"), pressed));
         if down {
-            self.menu_key(key);
+            self.menu_key(place, key);
         }
     }
 
     /// Work a modal with a key. In boxes the focus goes where a window's would, by where things stand.
-    fn menu_key(&mut self, key: Key) {
+    pub(super) fn menu_key(&mut self, place: usize, key: Key) {
+        let viewer = if place < self.presentation.viewers.len() {
+            place
+        } else {
+            0
+        };
         #[cfg(all(
             thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
-        if let Some(to) = self.way(key) {
-            self.presentation.screen.interface.get_mut().focus = Some(to);
+        if let Some(to) = self.way(viewer, key) {
+            self.presentation.viewers[viewer].interface.get_mut().focus = Some(to);
             return;
         }
-        self.presentation.screen.interface.get_mut().key(key);
+        self.presentation.viewers[viewer]
+            .interface
+            .get_mut()
+            .key(key);
     }
 
     #[cfg(all(
         thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    fn way(&mut self, key: Key) -> Option<u64> {
+    fn way(&mut self, viewer: usize, key: Key) -> Option<u64> {
         let way = [Key::Left, Key::Right, Key::Up, Key::Down];
         let way = way.iter().position(|way| *way == key)?;
-        let interface = self.presentation.screen.interface.get_mut();
+        let interface = self.presentation.viewers[viewer].interface.get_mut();
         let from = interface.focus.filter(|_| interface.goes_by_place(key))?;
-        let ways = self.ways()?;
+        let ways = self.ways(viewer)?;
         let own = ways.iter().find(|(id, _)| *id == from);
         Some(own.and_then(|(_, ways)| ways[way]).unwrap_or(from))
     }
@@ -344,29 +353,19 @@ impl TestGame {
         thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    fn ways(&self) -> Option<Vec<(u64, [Option<u64>; 4])>> {
+    fn ways(&self, viewer: usize) -> Option<Vec<(u64, [Option<u64>; 4])>> {
         use super::play::hosted::interface::Display;
-        let interface = self.presentation.screen.interface.borrow();
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "layout accepts whole pixels, limited to a drawable viewport"
-        )]
-        let extent = interface
-            .submitted_viewport
-            .filter(|size| size.iter().all(|n| n.is_finite() && *n > 0.0))
-            .map_or([1280, 720], |size| {
-                size.map(|n| n.round().clamp(1.0, 16384.0) as u32)
-            });
+        let interface = self.presentation.viewers[viewer].interface.borrow();
+        let extent = crate::frame::ViewRect::pixels(interface.submitted_viewport);
         Display::ways(&self.definition.theme, (extent, 1.0), &interface.submitted).ok()
     }
 
     /// Take a reading of this screen's pad, and work a modal with its new presses.
     pub(crate) fn screen_pad(&mut self, reading: crate::__derive::PadReading) {
         self.observe_pad(0, reading);
-        for (intent, down) in self.presentation.screen.input.pad(reading) {
+        for (intent, down) in self.presentation.viewers[0].input.pad(reading) {
             if down {
-                self.menu_key(intent.key());
+                self.menu_key(0, intent.key());
             }
         }
     }
@@ -376,14 +375,14 @@ impl TestGame {
     /// effects nor shader clocks.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
-        let held = self.presentation.screen.tool_hold.is_some()
+        let held = self.presentation.viewers[0].tool_hold.is_some()
             && self.session.world.authority.state.paused();
         let Some(link) = &mut self.session.dev_link else {
             return display;
         };
         link.viewport = Some(viewport);
         let ticked = std::mem::take(&mut link.pending_screen_dt);
-        self.presentation.screen.speaker.get_mut().stepped = ticked > 0.0;
+        self.presentation.viewers[0].speaker.get_mut().stepped = ticked > 0.0;
         if ticked > 0.0 || link.has_no_display() || held {
             ticked
         } else {
@@ -406,7 +405,7 @@ impl TestGame {
             .or(link.viewport);
         #[cfg(not(target_os = "macos"))]
         let viewport = link.viewport;
-        self.presentation.screen.speaker.get_mut().stepped = dt > 0.0;
+        self.presentation.viewers[0].speaker.get_mut().stepped = dt > 0.0;
         if dt > 0.0 {
             if !self.publish_screen_page() {
                 return Err(crate::Error::invalid(
@@ -465,7 +464,7 @@ impl TestGame {
         }
         let link = self.session.dev_link.as_mut().expect("attached tool");
         if fresh || link.unseen_ticks >= MOST_UNSEEN {
-            self.presentation.screen.view3d_cuts += 1;
+            self.presentation.viewers[0].view3d_cuts += 1;
             link.settling = if builds_up { BUILT_UP } else { 0 };
         }
         link.unseen_ticks = 0;
@@ -474,11 +473,9 @@ impl TestGame {
 
     pub(super) fn submit_screen_picture(&mut self) {
         self.commit_camera();
-        self.presentation
-            .screen
-            .looks
-            .get_mut()
-            .submitted(self.presentation.screen.seconds);
+        for screen in &mut self.presentation.viewers {
+            screen.looks.get_mut().submitted(screen.seconds);
+        }
         self.observe_input(|| Raw::Submit);
         self.apply_screen_interface();
     }
@@ -492,35 +489,71 @@ impl TestGame {
     }
 
     fn apply_screen_interface(&mut self) {
-        self.presentation.screen.interface.get_mut().submit();
+        for viewer in 0..self.presentation.viewers.len() {
+            self.submit_interface(viewer);
+        }
+    }
+
+    fn submit_interface(&mut self, viewer: usize) {
+        self.presentation.viewers[viewer]
+            .interface
+            .get_mut()
+            .submit();
         // A window's own layout says what of a menu stands beyond the picture. Without one, this does.
         #[cfg(all(
             thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
         if !self.session.hosted
-            && self.presentation.screen.interface.get_mut().strays()
-            && let Some(ways) = self.ways()
+            && self.presentation.viewers[viewer]
+                .interface
+                .get_mut()
+                .strays()
+            && let Some(ways) = self.ways(viewer)
         {
-            let interface = self.presentation.screen.interface.get_mut();
+            let interface = self.presentation.viewers[viewer].interface.get_mut();
             interface.laid_out(|id| ways.iter().any(|(own, _)| *own == id));
         }
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[viewer];
         let interface = screen.interface.get_mut();
         let wish = interface.draft_pause;
         let changed = wish != interface.owns_pause;
         if changed {
             interface.owns_pause = wish;
-            screen.input.paused(wish);
         }
         let context = if interface.modal() {
             crate::InputContext::MODAL
         } else {
             screen.value::<crate::InputContext>().unwrap_or_default()
         };
-        screen.input.context(context);
+        let player = screen.player.unwrap_or(crate::Player::FIRST);
+        let hands = &mut self.presentation.viewers[0].input;
+        let input = if viewer == 0 {
+            hands
+        } else {
+            let Some(seat) = hands.friends.iter_mut().find(|f| f.player == player) else {
+                return;
+            };
+            &mut seat.input
+        };
+        if changed {
+            input.paused_here(wish);
+        }
+        input.context_here(context);
+        if viewer != 0 {
+            self.ask_hold(viewer, wish, changed);
+            return;
+        }
+        if self.presentation.viewers.len() == 1 {
+            let input = &mut self.presentation.viewers[0].input;
+            if changed {
+                input.paused(wish);
+            }
+            input.context(context);
+        }
+
         self.sync_touch_bindings();
-        if self.ask_hold(wish, changed) {
+        if self.ask_hold(viewer, wish, changed) {
             self.observe_input(|| Raw::Queued {
                 command: None,
                 replies: 0..0,
@@ -560,9 +593,13 @@ impl TestGame {
     /// from what the picture shows: at once on a change, and again every
     /// `HOLD_ASK_TICKS` committed ticks, so a request lost to a reset or a
     /// reconnect, or a hold ended by a scene change, is made good.
-    fn ask_hold(&mut self, wish: bool, changed: bool) -> bool {
+    fn ask_hold(&mut self, viewer: usize, wish: bool, changed: bool) -> bool {
         const HOLD_ASK_TICKS: u64 = 20;
-        let Some(player) = self.hold_player() else {
+        let Some(player) = (if viewer == 0 {
+            self.hold_player()
+        } else {
+            self.presentation.viewers[viewer].player
+        }) else {
             return false;
         };
         let held = self.session.world.authority.state.holds_pause(player);
@@ -573,8 +610,8 @@ impl TestGame {
             .inputs
             .pause
             .iter()
-            .any(|request| request.ask == ask);
-        let interface = self.presentation.screen.interface.get_mut();
+            .any(|request| request.player == player && request.ask == ask);
+        let interface = self.presentation.viewers[viewer].interface.get_mut();
         if wish == held {
             interface.asked_hold = None;
             return false;
@@ -587,7 +624,7 @@ impl TestGame {
             return false;
         }
         interface.asked_hold = Some((wish, tick));
-        self.request_pause(ask);
+        self.request_pause_for(player, ask);
         true
     }
 
@@ -607,7 +644,7 @@ impl TestGame {
     )]
     fn record_pending_command_waits(&mut self) {
         let state = &self.session.world.authority.state;
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[0];
         if !state.paused() {
             screen.warned_commands.clear();
             return;
@@ -642,9 +679,9 @@ impl TestGame {
     fn tell_of_hit_stop(&mut self) {
         let pause = self.session.world.authority.state.pause.as_ref();
         if self.session.match_screen.is_none()
-            || self.presentation.screen.prediction.whole.on()
+            || self.presentation.viewers[0].prediction.whole.on()
             || !pause.is_some_and(|pause| pause.still > 0 || pause.stood)
-            || !self.presentation.screen.told.insert("hit stop")
+            || !self.presentation.viewers[0].told.insert("hit stop")
         {
             return;
         }
@@ -652,8 +689,7 @@ impl TestGame {
         if self.session.hosted {
             crate::notice::say(message);
         }
-        self.presentation
-            .screen
+        self.presentation.viewers[0]
             .diagnostics
             .push(message.to_owned());
     }
@@ -676,7 +712,7 @@ impl TestGame {
             if self.session.hosted {
                 eprintln!("{message}");
             }
-            self.presentation.screen.diagnostics.push(message);
+            self.presentation.viewers[0].diagnostics.push(message);
         }
     }
 
@@ -689,23 +725,18 @@ impl TestGame {
         )
     ))]
     pub(super) fn screen_waits(&self) -> bool {
-        self.presentation
-            .screen
+        self.presentation.viewers[0]
             .submission
             .requested_scene
             .borrow()
             .is_some()
             || self.session.saves.restore.is_some()
-            || !self
-                .presentation
-                .screen
+            || !self.presentation.viewers[0]
                 .submission
                 .outbox
                 .borrow()
                 .is_empty()
-            || !self
-                .presentation
-                .screen
+            || !self.presentation.viewers[0]
                 .submission
                 .replies
                 .borrow()
@@ -755,27 +786,33 @@ impl TestGame {
 
     /// Pass on what the frame functions asked of the pause switch, unless a tool has the switch.
     fn ask_for_pause(&mut self) -> Option<bool> {
-        let pause = self.presentation.screen.submission.requested_pause.take()?;
-        if let Some(own) = &mut self.presentation.screen.tool_hold {
+        let pause = self.presentation.viewers[0]
+            .submission
+            .requested_pause
+            .take()?;
+        if let Some(own) = &mut self.presentation.viewers[0].tool_hold {
             *own = pause;
             return None;
         }
-        self.presentation.screen.input.paused(pause);
+        self.presentation.viewers[0].input.paused(pause);
         self.request_pause(crate::runtime::PauseAsk::Switch(pause));
         Some(pause)
     }
 
     /// Write what the frame functions saved, and what the player chose.
     fn keep_what_was_asked(&mut self) -> Result {
-        let saves = std::mem::take(self.presentation.screen.submission.save_requests.get_mut());
+        let saves = std::mem::take(
+            self.presentation.viewers[0]
+                .submission
+                .save_requests
+                .get_mut(),
+        );
         // The public save controls are available only to the initial local player.
         if !saves.is_empty() && self.input_roster().get(crate::Player::FIRST).is_some() {
             self.save_committed_requests(&saves);
         }
         #[cfg(feature = "multiplayer")]
-        for (slot, reason) in self
-            .presentation
-            .screen
+        for (slot, reason) in self.presentation.viewers[0]
             .submission
             .match_saves
             .refused
@@ -798,9 +835,11 @@ impl TestGame {
     }
 
     fn move_camera_on(&mut self, dt: f32) {
-        if let Some(mut camera) = self.presentation.screen.value::<crate::Camera2d>() {
-            camera.advance(dt);
-            self.presentation.screen.set_value(camera);
+        for screen in &mut self.presentation.viewers {
+            if let Some(mut camera) = screen.value::<crate::Camera2d>() {
+                camera.advance(dt);
+                screen.set_value(camera);
+            }
         }
     }
 
@@ -809,15 +848,14 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         self.tell_of_hit_stop();
         self.prepare_save_picture();
-        self.presentation.screen.input.turn_sticks(dt);
+        self.presentation.viewers[0].input.turn_sticks(dt);
         #[cfg(feature = "dev")]
-        self.presentation.screen.input.reads.clear();
-        self.presentation.screen.seats.seating.pass(dt);
+        self.presentation.viewers[0].input.reads.clear();
+        self.presentation.viewers[0].seats.seating.pass(dt);
         #[cfg(feature = "multiplayer")]
         {
             self.prepare_lobby_picture();
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .session
                 .observe(&self.session.connection);
         }
@@ -840,21 +878,14 @@ impl TestGame {
         let queues = self.queues_before_frame();
         self.prepare_picture_input(dt);
         self.seal_picture();
-        #[cfg(not(thrum_flat))]
-        self.project_looks();
-        let world_is_theirs = self.changes_the_world();
-        self.presentation
-            .screen
-            .submission
-            .asked_options
-            .get_mut()
-            .clone_from(&self.session.inputs.settings);
-        let alpha = self
-            .driver()
-            .render(dt, sample_alpha, viewport, world_is_theirs)?;
+        let alpha = self.draw_viewers(dt, sample_alpha, viewport)?;
         // What the menu changed about the world goes to its next tick.
-        self.session.inputs.settings =
-            std::mem::take(self.presentation.screen.submission.asked_options.get_mut());
+        self.session.inputs.settings = std::mem::take(
+            self.presentation.viewers[0]
+                .submission
+                .asked_options
+                .get_mut(),
+        );
         self.tell_idle();
         let requested = self.accept_submission(dt)?;
         if let Some(queues) = queues {
@@ -864,6 +895,7 @@ impl TestGame {
     }
     pub(super) fn driver(&mut self) -> super::FrameDriver<'_> {
         super::FrameDriver {
+            viewer: 0,
             definition: &self.definition,
             presentation: &mut self.presentation,
             hosted: self.session.hosted,
@@ -876,7 +908,7 @@ impl super::FrameDriver<'_> {
     /// device and the controls that came with this picture.
     pub(super) fn camera_turn(&self, camera: Option<&crate::Camera3d>) -> Option<[f32; 2]> {
         let look = camera?.look?;
-        let input = &self.presentation.screen.input;
+        let input = &self.presentation.viewers[self.viewer].input;
         if !look.is_read(input) {
             return None;
         }
@@ -902,7 +934,7 @@ impl super::FrameDriver<'_> {
 impl super::FrameDriver<'_> {
     #[cfg(not(thrum_flat))]
     pub(super) fn placed(&self) -> Standing<'_> {
-        self.presentation.screen.standing(
+        self.presentation.viewers[self.viewer].standing(
             &self.presentation.published.current.context,
             &self.presentation.published.slots,
         )
@@ -938,15 +970,15 @@ impl super::FrameDriver<'_> {
         let confirmed = published.confirmed_context.as_deref();
         let page = published.page;
         let entry = state.stage.scene_entry;
-        let entering = self.presentation.shown_scene != Some(entry);
+        let entering = self.presentation.viewers[self.viewer].shown_scene != Some(entry);
         #[cfg(not(thrum_flat))]
         let turn = if entering {
             self.camera_turn(self.definition.views[state.stage.scene].camera3d.as_ref())
         } else {
-            self.camera_turn(self.presentation.screen.value().as_ref())
+            self.camera_turn(self.presentation.viewers[self.viewer].value().as_ref())
         };
         let world = &self.presentation.published.slots;
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[self.viewer];
         #[cfg(feature = "multiplayer")]
         screen.prediction.draw(dt);
         screen.looks.get_mut().fit(world);
@@ -961,7 +993,7 @@ impl super::FrameDriver<'_> {
                 screen,
                 &mut self.presentation.look,
             );
-            self.presentation.shown_scene = Some(entry);
+            screen.shown_scene = Some(entry);
         } else if let Some(viewport) = effective_viewport
             && let Some(mut camera) = screen.value::<crate::Camera2d>()
             && camera.observe_viewport(viewport)
@@ -1072,7 +1104,7 @@ impl super::FrameDriver<'_> {
         // in the picture that made the call.
         super::camera::finish_after_frame(
             settled,
-            &mut self.presentation.screen,
+            &mut self.presentation.viewers[self.viewer],
             state,
             world,
             alpha,
@@ -1086,8 +1118,13 @@ impl super::FrameDriver<'_> {
         #[cfg(not(thrum_flat))]
         if let Some(mut picture) = picture3d {
             // A frame function can name another look.
-            picture.turn = self.camera_turn(self.presentation.screen.value().as_ref());
-            super::camera3d::finish_after_frame(settled3d, &mut self.presentation.screen, picture);
+            picture.turn =
+                self.camera_turn(self.presentation.viewers[self.viewer].value().as_ref());
+            super::camera3d::finish_after_frame(
+                settled3d,
+                &mut self.presentation.viewers[self.viewer],
+                picture,
+            );
         }
         // Before anything that is drawn in a hand or beside one.
         #[cfg(not(thrum_flat))]
@@ -1096,7 +1133,7 @@ impl super::FrameDriver<'_> {
         #[cfg(not(thrum_flat))]
         self.settle_drawn3d([alpha, dt], effective_viewport, max_particles);
         settle_drawing(
-            &mut self.presentation.screen,
+            &mut self.presentation.viewers[self.viewer],
             effective_viewport,
             (!space).then_some(max_particles),
             &self.presentation.effects,
@@ -1106,11 +1143,11 @@ impl super::FrameDriver<'_> {
         Ok(alpha)
     }
     fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
-        report_sprite_limit(&mut self.presentation.screen, self.hosted);
-        self.presentation.screen.drawn_alpha = Some(alpha);
+        report_sprite_limit(&mut self.presentation.viewers[self.viewer], self.hosted);
+        self.presentation.viewers[self.viewer].drawn_alpha = Some(alpha);
         let state = &self.presentation.published.current.context;
         finish_sound(
-            &mut self.presentation.screen,
+            &mut self.presentation.viewers[self.viewer],
             state,
             &self.presentation.published.slots,
             page,
@@ -1222,7 +1259,7 @@ impl TestScreen<'_> {
     pub fn pad_connected(&mut self, connected: bool) {
         let reading = crate::__derive::PadReading {
             connected,
-            ..self.0.presentation.screen.input.pad.raw
+            ..self.0.presentation.viewers[0].input.pad.raw
         };
         self.0.screen_pad(if connected {
             reading
@@ -1234,7 +1271,7 @@ impl TestScreen<'_> {
     fn connected_pad(&self) -> crate::__derive::PadReading {
         crate::__derive::PadReading {
             connected: true,
-            ..self.0.presentation.screen.input.pad.raw
+            ..self.0.presentation.viewers[0].input.pad.raw
         }
     }
 
@@ -1246,7 +1283,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().rumbles().is_empty());
     /// ```
     pub fn rumbles(&mut self) -> Vec<crate::RumblePulse> {
-        crate::frame::pad::take_rumble(&self.0.presentation.screen.input.remap)
+        crate::frame::pad::take_rumble(&self.0.presentation.viewers[0].input.remap)
     }
 
     /// The prompts in the current picture, each with the device whose glyph it shows.
@@ -1261,9 +1298,7 @@ impl TestScreen<'_> {
         if self.observe_interface().is_err() {
             return Vec::new();
         }
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .interface
             .borrow()
             .submitted
@@ -1285,7 +1320,7 @@ impl TestScreen<'_> {
     /// game.screen().touch_screen();
     /// ```
     pub fn touch_screen(&mut self) {
-        self.0.presentation.screen.input.show_touch();
+        self.0.presentation.viewers[0].input.show_touch();
     }
 
     /// Set the virtual touch viewport size and safe-area insets `[left, top, right, bottom]` in points.
@@ -1298,9 +1333,7 @@ impl TestScreen<'_> {
     pub fn touch_viewport(&mut self, size: [f32; 2], insets: [f32; 4]) {
         self.0.sync_touch_bindings();
         self.0.observe_input(|| Raw::Viewport(size, insets));
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .input
             .touch
             .set_viewport(size, insets);
@@ -1317,7 +1350,7 @@ impl TestScreen<'_> {
         self.0.sync_touch_bindings();
         self.0
             .observe_input(|| Raw::Down(Contact::Touch(id), [x, y].map(f64::from)));
-        self.0.presentation.screen.input.touch_down(id, [x, y]);
+        self.0.presentation.viewers[0].input.touch_down(id, [x, y]);
     }
 
     /// Move an active touch contact to `(x, y)` in screen points.
@@ -1331,7 +1364,7 @@ impl TestScreen<'_> {
     pub fn touch_move(&mut self, id: u64, x: f32, y: f32) {
         self.0
             .observe_input(|| Raw::Move(Contact::Touch(id), [x, y].map(f64::from)));
-        self.0.presentation.screen.input.touch_move(id, [x, y]);
+        self.0.presentation.viewers[0].input.touch_move(id, [x, y]);
     }
 
     /// End an active touch contact at `(x, y)` in screen points.
@@ -1345,7 +1378,7 @@ impl TestScreen<'_> {
     pub fn touch_up(&mut self, id: u64, x: f32, y: f32) {
         self.0
             .observe_input(|| Raw::Up(Contact::Touch(id), Some([x, y].map(f64::from))));
-        self.0.presentation.screen.input.touch_up(id);
+        self.0.presentation.viewers[0].input.touch_up(id);
     }
 
     /// Cancel an active touch contact.
@@ -1358,7 +1391,7 @@ impl TestScreen<'_> {
     /// ```
     pub fn touch_cancel(&mut self, id: u64) {
         self.0.observe_input(|| Raw::Cancel(Contact::Touch(id)));
-        self.0.presentation.screen.input.touch_cancel(id);
+        self.0.presentation.viewers[0].input.touch_cancel(id);
     }
 
     /// Read the active virtual stick's center in screen points, or `None` when hidden.
@@ -1369,9 +1402,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().touch_stick_position(), None);
     /// ```
     pub fn touch_stick_position(&self) -> Option<[f32; 2]> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .input
             .touch
             .stick
@@ -1386,7 +1417,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().touch_stick_radius() > 0.0);
     /// ```
     pub fn touch_stick_radius(&self) -> f32 {
-        self.0.presentation.screen.input.touch.stick_radius()
+        self.0.presentation.viewers[0].input.touch.stick_radius()
     }
 
     /// Read the center of a drawn touch button in screen points.
@@ -1398,7 +1429,10 @@ impl TestScreen<'_> {
     /// ```
     pub fn touch_button_center(&mut self, label: &str) -> Option<[f32; 2]> {
         self.0.sync_touch_bindings();
-        self.0.presentation.screen.input.touch.button_center(label)
+        self.0.presentation.viewers[0]
+            .input
+            .touch
+            .button_center(label)
     }
 
     /// Sample relative pointer motion.
@@ -1410,8 +1444,8 @@ impl TestScreen<'_> {
     /// ```
     pub fn move_pointer(&mut self, dx: f32, dy: f32) {
         self.0.observe_input(|| Raw::Motion([dx, dy]));
-        self.0.presentation.screen.input.pointer([dx, dy], 0.0);
-        self.0.presentation.screen.input.movement([dx, dy]);
+        self.0.presentation.viewers[0].input.pointer([dx, dy], 0.0);
+        self.0.presentation.viewers[0].input.movement([dx, dy]);
     }
 
     /// Read where a heading or aim looks on this screen now, ahead of the tick that will admit it.
@@ -1446,7 +1480,7 @@ impl TestScreen<'_> {
     pub fn wheel(&mut self, notches: f32) {
         let up = f64::from(notches) * crate::frame::zoom::NOTCH;
         self.0.observe_input(|| Raw::Scroll([0.0; 2], [0.0, up]));
-        self.0.presentation.screen.input.wheel(up);
+        self.0.presentation.viewers[0].input.wheel(up);
     }
 
     /// Move two fingers on this screen's trackpad apart to so many times as far, or together below 1. For the
@@ -1463,7 +1497,7 @@ impl TestScreen<'_> {
     pub fn pinch(&mut self, times: f32) {
         self.0
             .observe_input(|| Raw::Pinch([0.0; 2], f64::from(times)));
-        self.0.presentation.screen.input.pinch(f64::from(times));
+        self.0.presentation.viewers[0].input.pinch(f64::from(times));
     }
 
     /// Read how far in this screen's player has gone, ahead of the tick that will admit it.
@@ -1482,9 +1516,7 @@ impl TestScreen<'_> {
         crate::frame::pad::field_of(action)
             .and_then(|field| {
                 let map = crate::names::type_name::<A>();
-                self.0
-                    .presentation
-                    .screen
+                self.0.presentation.viewers[0]
                     .input
                     .zooms
                     .value(map, field.name)
@@ -1539,7 +1571,10 @@ impl TestScreen<'_> {
     /// assert!(game.screen().sounds().is_empty());
     /// ```
     pub fn sounds(&mut self) -> Vec<crate::PlayedSound> {
-        self.0.presentation.screen.speaker.get_mut().take_played()
+        self.0.presentation.viewers[0]
+            .speaker
+            .get_mut()
+            .take_played()
     }
 
     /// Read the sounds this screen's pictures played that were not heard since the last read, and
@@ -1559,7 +1594,10 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().unheard()[0].why, Unheard::OutOfRange);
     /// ```
     pub fn unheard(&mut self) -> Vec<crate::UnheardSound> {
-        self.0.presentation.screen.speaker.get_mut().take_unheard()
+        self.0.presentation.viewers[0]
+            .speaker
+            .get_mut()
+            .take_unheard()
     }
 
     /// Read each entity's sound as this screen heard it in its last picture.
@@ -1570,7 +1608,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().sounding().is_empty());
     /// ```
     pub fn sounding(&mut self) -> Vec<crate::SoundingEntity> {
-        self.0.presentation.screen.speaker.get_mut().sounding()
+        self.0.presentation.viewers[0].speaker.get_mut().sounding()
     }
 
     /// Read the music this screen said in its last picture, with each layer's volume.
@@ -1581,7 +1619,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().music().track, MusicAsset::SILENCE);
     /// ```
     pub fn music(&mut self) -> crate::PlayingMusic {
-        self.0.presentation.screen.speaker.get_mut().music()
+        self.0.presentation.viewers[0].speaker.get_mut().music()
     }
 
     /// Give this screen a mix with no device, holding these cooked products by catalog name.
@@ -1598,7 +1636,7 @@ impl TestScreen<'_> {
         use crate::sound::output::{Given, Mixer, Output};
         let mixer = Mixer::buffer().expect("a mix with default limits");
         let deep = self.0.is_3d();
-        self.0.presentation.screen.speaker.get_mut().output = Some(Output::new(
+        self.0.presentation.viewers[0].speaker.get_mut().output = Some(Output::new(
             Box::new(mixer),
             Box::new(Given::named(products)),
             &[],
@@ -1618,7 +1656,7 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     #[cfg(feature = "sound")]
     pub fn __save_products(&mut self, products: Vec<(String, Vec<u8>)>) {
-        if let Some(output) = &mut self.0.presentation.screen.speaker.get_mut().output {
+        if let Some(output) = &mut self.0.presentation.viewers[0].speaker.get_mut().output {
             output.give(crate::sound::output::Given::named(products).0);
         }
     }
@@ -1634,13 +1672,13 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     #[cfg(feature = "sound")]
     pub fn __listen(&mut self, frames: usize) -> crate::sound::output::Heard {
-        let Some(output) = &mut self.0.presentation.screen.speaker.get_mut().output else {
+        let Some(output) = &mut self.0.presentation.viewers[0].speaker.get_mut().output else {
             return crate::sound::output::Heard::default();
         };
         let samples = output.pull(frames).unwrap_or_default();
         let mut heard = output.heard();
         heard.samples = samples;
-        self.0.presentation.screen.speaker.get_mut().settle();
+        self.0.presentation.viewers[0].speaker.get_mut().settle();
         heard
     }
 
@@ -1652,9 +1690,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().bursts().is_empty());
     /// ```
     pub fn bursts(&self) -> Vec<crate::Vec2> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .bursts
@@ -1683,9 +1719,7 @@ impl TestScreen<'_> {
     pub fn sprite_look(&self, entity: crate::Entity) -> Option<crate::SpriteLook> {
         let sprite = self.0.get::<crate::Sprite>(entity).ok()?;
         Some(
-            self.0
-                .presentation
-                .screen
+            self.0.presentation.viewers[0]
                 .looks
                 .borrow()
                 .sprite_look(entity, &sprite),
@@ -1712,9 +1746,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().sprite_pose(hero).unwrap().position, [2.0, 3.0]);
     /// ```
     pub fn sprite_pose(&self, entity: crate::Entity) -> Option<crate::Pose2d> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .entity_poses
@@ -1731,9 +1763,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().drawn_sprites().is_empty());
     /// ```
     pub fn drawn_sprites(&self) -> Vec<crate::DrawnSprite> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .sprites
@@ -1757,9 +1787,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().drawn_shapes().len(), 1);
     /// ```
     pub fn drawn_shapes(&self) -> Vec<crate::DrawnShape> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .shapes
@@ -1777,9 +1805,7 @@ impl TestScreen<'_> {
     /// assert!(game.screen().particles().is_empty());
     /// ```
     pub fn particles(&self) -> Vec<crate::DrawnParticle> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .particles
@@ -1801,7 +1827,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().particles3d()[0].at, [0.0, 1.0, 0.0]);
     /// ```
     pub fn particles3d(&self) -> Vec<crate::DrawnParticle3d> {
-        let looks = self.0.presentation.screen.looks.borrow();
+        let looks = self.0.presentation.viewers[0].looks.borrow();
         let settled = looks.particles.iter().flat_map(|all| &all.settled3d);
         settled.map(|settled| settled.drawn.clone()).collect()
     }
@@ -1819,7 +1845,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().bursts3d()[0].effect, DUST);
     /// ```
     pub fn bursts3d(&self) -> Vec<crate::DrawnBurst3d> {
-        let looks = self.0.presentation.screen.looks.borrow();
+        let looks = self.0.presentation.viewers[0].looks.borrow();
         let groups = looks.particles.iter().flat_map(|all| &all.groups);
         groups
             .filter(|group| group.burst)
@@ -1842,7 +1868,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().lines3d()[0].points, [[0.0; 3], [0.0, 2.0, 0.0]]);
     /// ```
     pub fn lines3d(&self) -> Vec<crate::DrawnLine3d> {
-        let looks = self.0.presentation.screen.looks.borrow();
+        let looks = self.0.presentation.viewers[0].looks.borrow();
         let drawn = looks.drawn3d.iter();
         drawn
             .flat_map(|drawn| drawn.ribbons.iter().map(|line| line.read(&drawn.joints)))
@@ -1862,7 +1888,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().decals()[0].normal, [0.0, 1.0, 0.0]);
     /// ```
     pub fn decals(&self) -> Vec<crate::DrawnDecal> {
-        let looks = self.0.presentation.screen.looks.borrow();
+        let looks = self.0.presentation.viewers[0].looks.borrow();
         let shown = looks.drawn3d.iter().flat_map(|drawn| &drawn.shown_decals);
         shown.map(|decal| decal.drawn).collect()
     }
@@ -1876,9 +1902,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().skipped_particles(), 0);
     /// ```
     pub fn skipped_particles(&self) -> u64 {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .particles
@@ -1896,9 +1920,7 @@ impl TestScreen<'_> {
     /// ```
     #[doc(hidden)]
     pub fn __has_particle_storage(&self) -> bool {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .particles
@@ -1915,9 +1937,7 @@ impl TestScreen<'_> {
     /// ```
     #[doc(hidden)]
     pub fn __particles_cpu_ns(&self) -> u64 {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .particles
@@ -1938,7 +1958,7 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().ambient(), Some(Color::NIGHT));
     /// ```
     pub fn ambient(&self) -> Option<crate::Color> {
-        self.0.presentation.screen.looks.borrow().lights.ambient
+        self.0.presentation.viewers[0].looks.borrow().lights.ambient
     }
 
     /// Read the value the last picture gives a field of its sprite shader's `Inputs`: the
@@ -1957,12 +1977,9 @@ impl TestScreen<'_> {
     /// assert_eq!(game.screen().shader_input(LEVEL), 0.5);
     /// ```
     pub fn shader_input<T: crate::ShaderValue>(&self, input: crate::ShaderInput<T>) -> T {
-        self.0
-            .presentation
-            .screen
-            .with_value::<crate::ShaderInputs, _>(|inputs| {
-                inputs.map_or_else(|| T::from_components([0.0; 4]), |inputs| inputs.get(input))
-            })
+        self.0.presentation.viewers[0].with_value::<crate::ShaderInputs, _>(|inputs| {
+            inputs.map_or_else(|| T::from_components([0.0; 4]), |inputs| inputs.get(input))
+        })
     }
 
     /// Read the last picture's two clocks as its sprite shader reads them: `thrum.time`, this
@@ -1979,7 +1996,7 @@ impl TestScreen<'_> {
     /// assert!(time >= 0.0 && scene_time >= 0.0);
     /// ```
     pub fn shader_clocks(&self) -> [f32; 2] {
-        self.0.presentation.screen.shader_clocks
+        self.0.presentation.viewers[0].shader_clocks
     }
 
     /// Read every light the last picture shows, where it shows it: each entity's
@@ -2004,9 +2021,7 @@ impl TestScreen<'_> {
     /// assert_eq!((lights[0].entity, lights[0].at), (Some(lamp), [2.0, 1.0]));
     /// ```
     pub fn lights(&self) -> Vec<crate::LightLook> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .lights
@@ -2033,9 +2048,7 @@ impl TestScreen<'_> {
     /// assert_eq!((lamps[0].entity, lamps[0].at), (Some(lamp), [2.0, 4.0, 0.0]));
     /// ```
     pub fn lights3d(&self) -> Vec<crate::LightLook3d> {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .looks
             .borrow()
             .lamps
@@ -2052,13 +2065,13 @@ impl TestScreen<'_> {
     /// ```
     #[doc(hidden)]
     pub fn __sprite_dressing(&self, entity: crate::Entity) -> (Option<crate::Color>, Option<f32>) {
-        let looks = self.0.presentation.screen.looks.borrow();
+        let looks = self.0.presentation.viewers[0].looks.borrow();
         let dressing = looks.dressing.get(&entity);
         (
             dressing.and_then(|value| value.tint),
             dressing
                 .and_then(|value| value.playing)
-                .map(|playing| self.0.presentation.screen.seconds - playing.since),
+                .map(|playing| self.0.presentation.viewers[0].seconds - playing.since),
         )
     }
 
@@ -2180,7 +2193,7 @@ impl TestScreen<'_> {
     /// ```
     pub fn shown(&mut self, label: &str) -> Option<String> {
         self.observe_interface().ok()?;
-        let interface = self.0.presentation.screen.interface.borrow();
+        let interface = self.0.presentation.viewers[0].interface.borrow();
         let mut controls = interface.controls();
         controls
             .find(|control| control.label == label)?
@@ -2195,7 +2208,7 @@ impl TestScreen<'_> {
     fn work(&mut self, target: TestTarget, value: Option<&str>) -> Result {
         self.observe_interface()?;
         let game = &mut *self.0;
-        let interface = game.presentation.screen.interface.get_mut();
+        let interface = game.presentation.viewers[0].interface.get_mut();
         let (id, edit) = target.resolve(interface, value)?;
         // The layout id is a hash of numbers that a page has smaller, so it cannot travel
         // between a native recording and a browser replay.
@@ -2204,7 +2217,10 @@ impl TestScreen<'_> {
             (TestTarget::Label(text), None) => Raw::ClickLabel(text.clone()),
             (TestTarget::Key(text, _), _) => Raw::ChooseKey(text.clone()),
         });
-        game.presentation.screen.interface.get_mut().test_activation = Some(TestActivation {
+        game.presentation.viewers[0]
+            .interface
+            .get_mut()
+            .test_activation = Some(TestActivation {
             target,
             id,
             edit,
@@ -2212,7 +2228,7 @@ impl TestScreen<'_> {
         });
 
         let drawn = game.draw(0.0);
-        let interface = game.presentation.screen.interface.get_mut();
+        let interface = game.presentation.viewers[0].interface.get_mut();
         let action = interface.test_activation.take().expect("named action");
         if !action.consumed {
             drawn?;
@@ -2229,7 +2245,9 @@ impl TestScreen<'_> {
                 game.submit_screen_picture();
                 game.presentation.test_picture_discarded = false;
             }
-            Err(error) => game.presentation.screen.diagnostics.push(error.to_string()),
+            Err(error) => game.presentation.viewers[0]
+                .diagnostics
+                .push(error.to_string()),
         }
         Ok(())
     }
@@ -2244,9 +2262,7 @@ impl TestScreen<'_> {
         if self.observe_interface().is_err() {
             return false;
         }
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .interface
             .borrow()
             .submitted
@@ -2293,7 +2309,7 @@ impl TestScreen<'_> {
         }
         self.observe_interface()?;
         self.0.sync_touch_bindings();
-        let interface = self.0.presentation.screen.interface.borrow();
+        let interface = self.0.presentation.viewers[0].interface.borrow();
         let groups = &interface.submitted;
         let modal = interface.modal();
         #[expect(
@@ -2302,9 +2318,14 @@ impl TestScreen<'_> {
         )]
         let points = size.map(|side| (f64::from(side) / f64::from(whole_density(density))) as f32);
         let touch = (!modal)
-            .then(|| self.0.presentation.screen.input.touch.buttons_on(points))
+            .then(|| {
+                self.0.presentation.viewers[0]
+                    .input
+                    .touch
+                    .buttons_on(points)
+            })
             .flatten();
-        let larger = self.0.presentation.screen.comfort().text_size.times();
+        let larger = self.0.presentation.viewers[0].comfort().text_size.times();
         let theme = self
             .0
             .definition
@@ -2327,7 +2348,7 @@ impl TestScreen<'_> {
             return Vec::new();
         }
         let theme = &self.0.definition.theme;
-        let interface = self.0.presentation.screen.interface.borrow();
+        let interface = self.0.presentation.viewers[0].interface.borrow();
         let groups = interface.submitted.iter();
         let painted = groups
             .clone()
@@ -2374,7 +2395,7 @@ impl TestScreen<'_> {
         if self.observe_interface().is_err() {
             return Vec::new();
         }
-        let interface = self.0.presentation.screen.interface.borrow();
+        let interface = self.0.presentation.viewers[0].interface.borrow();
         interface
             .submitted
             .iter()
@@ -2395,7 +2416,7 @@ impl TestScreen<'_> {
     /// fn waiting(screen: &thrum::TestScreen) -> bool { !screen.diagnostics().is_empty() }
     /// ```
     pub fn diagnostics(&self) -> &[String] {
-        &self.0.presentation.screen.diagnostics
+        &self.0.presentation.viewers[0].diagnostics
     }
 
     /// Select the player whose offer and other local data the test picture reads.
@@ -2406,7 +2427,7 @@ impl TestScreen<'_> {
     /// ```
     #[doc(hidden)]
     pub fn __view_as(&mut self, player: crate::Player) {
-        self.0.presentation.screen.player = Some(player);
+        self.0.presentation.viewers[0].player = Some(player);
         self.0.presentation.test_picture_discarded = false;
     }
 
@@ -2416,7 +2437,7 @@ impl TestScreen<'_> {
     /// fn choose(screen: &mut thrum::TestScreen, id: thrum::OfferId) { screen.reply(id, 1_u32); }
     /// ```
     pub fn reply<T: crate::Data>(&mut self, id: crate::OfferId, choice: T) {
-        let screen = &mut self.0.presentation.screen;
+        let screen = &mut self.0.presentation.viewers[0];
         let player = screen.player.unwrap_or(crate::Player::FIRST);
         self.reply_for(player, id, choice);
     }
@@ -2434,9 +2455,7 @@ impl TestScreen<'_> {
         id: crate::OfferId,
         choice: T,
     ) {
-        self.0
-            .presentation
-            .screen
+        self.0.presentation.viewers[0]
             .submission
             .replies
             .get_mut()
@@ -2451,7 +2470,7 @@ impl TestScreen<'_> {
     /// game.screen().window(1080.0, 1920.0);
     /// ```
     pub fn window(&mut self, width: f32, height: f32) {
-        self.0.presentation.screen.test_window = Some([width, height]);
+        self.0.presentation.viewers[0].test_window = Some([width, height]);
     }
 
     /// The running screen's current 2D camera.
@@ -2460,7 +2479,7 @@ impl TestScreen<'_> {
     /// fn camera(screen: &thrum::TestScreen) -> thrum::Camera2d { screen.camera2d() }
     /// ```
     pub fn camera2d(&self) -> crate::Camera2d {
-        self.0.presentation.screen.value().unwrap_or(
+        self.0.presentation.viewers[0].value().unwrap_or(
             self.0.definition.views[self.0.session.world.authority.state.stage.scene].camera,
         )
     }
@@ -2476,7 +2495,7 @@ impl super::FrameDriver<'_> {
     fn gather_lights(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         let state = &self.presentation.published.current.context;
         let view = &self.definition.views[state.stage.scene];
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[self.viewer];
         let ambient = screen
             .value::<crate::Lighting2d>()
             .unwrap_or_default()
@@ -2521,7 +2540,7 @@ impl super::FrameDriver<'_> {
         most_particles: usize,
     ) {
         use crate::frame::{draw3d, particle::Particles};
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[self.viewer];
         let looks = screen.looks.get_mut();
         let Some(mut drawn) = looks.drawn3d.take() else {
             return;
@@ -2588,7 +2607,7 @@ impl super::FrameDriver<'_> {
         if self.definition.views[state.stage.scene].camera3d.is_none() {
             return;
         }
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[self.viewer];
         let mut lamps = std::mem::take(&mut screen.looks.get_mut().lamps);
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, &self.presentation.published.slots);
@@ -2643,7 +2662,7 @@ impl super::FrameDriver<'_> {
     fn gather_sprite_poses(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         use crate::{Shape2d, Sprite, Transform2d};
         let state = &self.presentation.published.current.context;
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[self.viewer];
         let mut poses = std::mem::take(&mut screen.looks.get_mut().entity_poses);
         poses.clear();
         let looks = screen.looks.borrow();
@@ -2671,9 +2690,7 @@ impl TestGame {
     ) -> Standing<'a> {
         let published = &self.presentation.published;
         debug_assert!(std::ptr::eq(published.slots.page(), page));
-        self.presentation
-            .screen
-            .standing(&published.current.context, &published.slots)
+        self.presentation.viewers[0].standing(&published.current.context, &published.slots)
     }
 
     /// The committed tool view is allowed to be ahead of the displayed page.
@@ -2685,7 +2702,7 @@ impl TestGame {
             world.runtime.read(),
             world.runtime.tick(),
         );
-        self.presentation.screen.places_from(
+        self.presentation.viewers[0].places_from(
             crate::frame::standing::Placement {
                 hierarchy: &state.hierarchy,
                 environment: &state.environment,
@@ -2697,7 +2714,7 @@ impl TestGame {
 }
 /// Settle the shapes a picture's frame functions drew, and a 2D picture's particles.
 fn settle_drawing(
-    screen: &mut crate::frame::ScreenState,
+    screen: &mut crate::frame::ViewerScreen,
     viewport: Option<[f32; 2]>,
     max_particles: Option<usize>,
     effects: &std::collections::BTreeMap<u128, crate::frame::particle::EffectSpec>,
@@ -2728,7 +2745,7 @@ fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::D
 
 /// Give the speaker what this picture's world and frame functions sound like.
 pub(super) fn finish_sound(
-    screen: &mut crate::frame::ScreenState,
+    screen: &mut crate::frame::ViewerScreen,
     state: &crate::runtime::PublishedContext,
     index: &thrum_core::sim::PublicationIndex,
     page: &thrum_core::sim::PublicationPage,
@@ -2812,7 +2829,7 @@ pub(super) fn finish_sound(
     clippy::print_stderr,
     reason = "publish the game-maker diagnostic in the hosted game"
 )]
-fn report_sprite_limit(screen: &mut crate::frame::ScreenState, hosted: bool) {
+fn report_sprite_limit(screen: &mut crate::frame::ViewerScreen, hosted: bool) {
     let looks = screen.looks.get_mut();
     let limit = looks.sprite_limit;
     let unfit = looks.particles.as_mut();

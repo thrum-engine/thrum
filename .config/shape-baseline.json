@@ -378,7 +378,7 @@
         "crates/thrum-game/src/save/file.rs": 4,
         "crates/thrum-game/src/save/kept.rs": 9,
         "crates/thrum-game/src/save/params.rs": 6,
-        "crates/thrum-game/src/scene.rs": 44,
+        "crates/thrum-game/src/scene.rs": 43,
         "crates/thrum-game/src/scene/check.rs": 7,
         "crates/thrum-game/src/scene/hit_stop.rs": 4,
         "crates/thrum-game/src/scene/phase.rs": 7,

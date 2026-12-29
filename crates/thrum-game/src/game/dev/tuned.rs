@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::TestGame;
 use crate::{
-    Camera3d, Error, Look, Result, Sky, dev::SceneValue, frame::ScreenState, made::Made,
+    Camera3d, Error, Look, Result, Sky, dev::SceneValue, frame::ViewerScreen, made::Made,
     runtime::collect_entities, scene::Program, settings::Panel,
 };
 
@@ -162,7 +162,7 @@ impl Tuned {
         &mut self,
         program: &Program,
         scene: usize,
-        screen: &mut ScreenState,
+        screen: &mut ViewerScreen,
         look: &mut Look,
     ) {
         let scene = program.scene_label(scene);
@@ -210,7 +210,7 @@ impl Dial {
         own.map_or([low, high], |own| [low.min(own), high.max(own)])
     }
 
-    fn read(&self, screen: &ScreenState, look: &Look) -> Option<f32> {
+    fn read(&self, screen: &ViewerScreen, look: &Look) -> Option<f32> {
         match self.of {
             Of::Sky(at) => screen.value::<Sky>().map(|mut sky| *at(&mut sky)),
             Of::Camera(at) => {
@@ -221,7 +221,7 @@ impl Dial {
         }
     }
 
-    fn turn(&self, screen: &mut ScreenState, look: &mut Look, value: f32) {
+    fn turn(&self, screen: &mut ViewerScreen, look: &mut Look, value: f32) {
         match self.of {
             Of::Sky(at) => {
                 if let Some(mut sky) = screen.value::<Sky>() {
@@ -250,7 +250,8 @@ impl TestGame {
         let mut panel = Panel::default();
         let mut names = Vec::new();
         for dial in &DIALS {
-            let Some(value) = dial.read(&self.presentation.screen, &self.presentation.look) else {
+            let Some(value) = dial.read(&self.presentation.viewers[0], &self.presentation.look)
+            else {
                 continue;
             };
             let turned = self.presentation.tuned.of(dial, self.dev_scene_name());
@@ -303,7 +304,7 @@ impl TestGame {
             self.is_3d()
                 && (!runs
                     || dial
-                        .read(&self.presentation.screen, &self.presentation.look)
+                        .read(&self.presentation.viewers[0], &self.presentation.look)
                         .is_some())
         };
         let dial = dial.filter(has);
@@ -316,7 +317,7 @@ impl TestGame {
         }
         let own = match self.presentation.tuned.of(dial, &scene) {
             Some(turned) => turned.own,
-            None if runs => dial.read(&self.presentation.screen, &self.presentation.look),
+            None if runs => dial.read(&self.presentation.viewers[0], &self.presentation.look),
             None => None,
         };
         let [low, high] = dial.reach(own);
@@ -333,7 +334,7 @@ impl TestGame {
         }
         if runs || matches!(dial.of, Of::Exposure) {
             dial.turn(
-                &mut self.presentation.screen,
+                &mut self.presentation.viewers[0],
                 &mut self.presentation.look,
                 value,
             );

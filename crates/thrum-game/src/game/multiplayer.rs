@@ -302,9 +302,7 @@ impl super::TestGame {
     pub fn my_player(&self) -> Result<crate::Player> {
         let seat = match self.session.match_screen {
             None => {
-                return Ok(self
-                    .presentation
-                    .screen
+                return Ok(self.presentation.viewers[0]
                     .player
                     .unwrap_or(crate::Player::FIRST));
             }

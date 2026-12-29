@@ -24,7 +24,7 @@ pub(super) fn ready(
 ) -> crate::Result<()> {
     assets.verify(game)?;
     // First, so that the recording that begins here knows of it.
-    game.presentation.screen.tool_hold = prior.presentation.screen.tool_hold;
+    game.presentation.viewers[0].tool_hold = prior.presentation.viewers[0].tool_hold;
     game.retain_inputs()?;
     // A structural fallback starts a new scene. Preserve the agent's pause
     // using the same recorded pause commit as an initial MCP start.
@@ -60,8 +60,8 @@ fn keep_sound(
     let deep = next.is_3d();
     #[cfg(not(target_arch = "wasm32"))]
     let rains = next.definition.weather;
-    let speaker = next.presentation.screen.speaker.get_mut();
-    speaker.carry_on(current.presentation.screen.speaker.get_mut());
+    let speaker = next.presentation.viewers[0].speaker.get_mut();
+    speaker.carry_on(current.presentation.viewers[0].speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
     if speaker.output.is_none() {
         crate::sound::output::attach(
@@ -104,18 +104,18 @@ pub(super) fn replace(
     if let Some(link) = &mut next.session.dev_link {
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
-    next.presentation.screen.tool_hold = current.presentation.screen.tool_hold;
-    next.presentation.screen.view3d_cuts += current.presentation.screen.view3d_cuts;
+    next.presentation.viewers[0].tool_hold = current.presentation.viewers[0].tool_hold;
+    next.presentation.viewers[0].view3d_cuts += current.presentation.viewers[0].view3d_cuts;
     // A world that begins again looks where its scene says, if it says so.
-    if next.committed_tick() != 0 || !next.presentation.screen.input.aimed {
-        next.presentation
-            .screen
+    if next.committed_tick() != 0 || !next.presentation.viewers[0].input.aimed {
+        next.presentation.viewers[0]
             .input
-            .carry_looks(&current.presentation.screen.input);
+            .carry_looks(&current.presentation.viewers[0].input);
     }
     next.carry_seats(current);
-    next.presentation.screen.input.touch.visible |= current.presentation.screen.input.touch.visible;
-    next.presentation.screen.input.device = current.presentation.screen.input.device;
+    next.presentation.viewers[0].input.touch.visible |=
+        current.presentation.viewers[0].input.touch.visible;
+    next.presentation.viewers[0].input.device = current.presentation.viewers[0].input.device;
     next.session
         .saves
         .storage

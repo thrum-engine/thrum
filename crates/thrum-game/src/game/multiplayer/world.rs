@@ -151,14 +151,17 @@ impl MatchWorld {
                 progress: "Contacting the host",
             },
         };
-        world.game.presentation.screen.submission.match_saves.role = role.screen_saves();
+        world.game.presentation.viewers[0]
+            .submission
+            .match_saves
+            .role = role.screen_saves();
         if !role.is_authority() {
             world.game.session.world.candidate.newborns =
                 Some(super::prediction::births::Newborns::default());
         }
         if world.controller_rules.is_some() {
             world.game.session.world.candidate.control_emissions = Some(Vec::new());
-            world.game.presentation.screen.predicted_events.early = true;
+            world.game.presentation.viewers[0].predicted_events.early = true;
         }
         #[cfg(feature = "dev")]
         {
@@ -248,7 +251,7 @@ impl MatchWorld {
             self.local_stay = player;
             self.profile_send = None;
             // A world played ahead has things in it that may not come to be. Its next confirmed tick is soon.
-            if !self.game.presentation.screen.prediction.whole.on() {
+            if !self.game.presentation.viewers[0].prediction.whole.on() {
                 self.confirm_owned_saves();
             }
         }
@@ -278,38 +281,43 @@ impl TestGame {
             let baseline = events.counts_through(None);
             for callback in self.definition.frames.iter().flatten() {
                 callback.rewind(
-                    &mut self.presentation.screen,
+                    &mut self.presentation.viewers[0],
                     baseline_tick,
                     &baseline,
                     true,
                 );
             }
         }
-        self.presentation.shown_scene = None;
+        self.presentation.viewers[0].shown_scene = None;
         self.session.input_scene = None;
         self.session.inputs = TickInputs::default();
         self.session.saves.restore = None;
         self.session.pending_commands.clear();
-        self.presentation.screen.submission.outbox.get_mut().clear();
-        self.presentation
-            .screen
+        self.presentation.viewers[0]
+            .submission
+            .outbox
+            .get_mut()
+            .clear();
+        self.presentation.viewers[0]
             .submission
             .replies
             .get_mut()
             .clear();
-        self.presentation.screen.submission.requested_pause.take();
+        self.presentation.viewers[0]
+            .submission
+            .requested_pause
+            .take();
         // A hold asked for and lost with the inputs is asked for again at once.
-        self.presentation.screen.interface.get_mut().asked_hold = None;
-        self.presentation
-            .screen
+        self.presentation.viewers[0].interface.get_mut().asked_hold = None;
+        self.presentation.viewers[0]
             .submission
             .requested_scene
             .get_mut()
             .take();
-        self.presentation.screen.last_page = None;
-        self.presentation.screen.reset_pose_cuts();
-        self.presentation.screen.prediction = super::prediction::Presentation::default();
-        self.presentation.screen.predicted_events.reset();
+        self.presentation.viewers[0].last_page = None;
+        self.presentation.viewers[0].reset_pose_cuts();
+        self.presentation.viewers[0].prediction = super::prediction::Presentation::default();
+        self.presentation.viewers[0].predicted_events.reset();
         self.presentation.passed = None;
         self.session
             .sampler

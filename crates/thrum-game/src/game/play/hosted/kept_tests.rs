@@ -56,7 +56,11 @@ fn running(game: TestGame) -> RunningGame {
 }
 
 fn closes(game: &mut TestGame, key: Key) -> bool {
-    let closed = |game: &TestGame| game.presentation.screen.value::<u32>().unwrap_or_default();
+    let closed = |game: &TestGame| {
+        game.presentation.viewers[0]
+            .value::<u32>()
+            .unwrap_or_default()
+    };
     let before = closed(game);
     game.screen().key(key, true);
     game.screen().key(key, false);
@@ -100,7 +104,7 @@ fn a_saved_change_keeps_what_the_player_keeps() {
             .edit_setting("view.shake", false)
             .expect("a setting");
         let close = crate::frame::pad::field_key(crate::names::type_name::<Menu>(), "close");
-        let remap = first.presentation.screen.input.remap.get_mut();
+        let remap = first.presentation.viewers[0].input.remap.get_mut();
         remap.bindings.push((close, vec!["Key::Q".to_owned()]));
         remap.changed = true;
         let mut game = running(first);
@@ -219,8 +223,7 @@ fn whoever_touches_a_device_first_after_a_saved_change_has_their_own() {
 #[test]
 fn somebody_who_plays_on_alone_is_the_same_player_after_a_saved_change() {
     let (mut game, pad, second) = two_in_a_yard();
-    game.presentation
-        .screen
+    game.presentation.viewers[0]
         .seats
         .wishes
         .get_mut()

@@ -30,7 +30,7 @@ impl TestGame {
             .read()
             .and_then(|bytes| bytes.as_deref().map(Remap::decode).transpose());
         match held {
-            Ok(Some(remap)) => *self.presentation.screen.input.remap.get_mut() = remap,
+            Ok(Some(remap)) => *self.presentation.viewers[0].input.remap.get_mut() = remap,
             Ok(None) => {}
             Err(error) => {
                 let kept = file.keep_aside();
@@ -51,8 +51,8 @@ impl TestGame {
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn carry_choices(&mut self, from: &mut Self) {
-        self.presentation.screen.input.remap =
-            std::mem::take(&mut from.presentation.screen.input.remap);
+        self.presentation.viewers[0].input.remap =
+            std::mem::take(&mut from.presentation.viewers[0].input.remap);
         self.session.bindings_store = std::mem::take(&mut from.session.bindings_store);
         if let Err(error) = self.carry_settings(from) {
             self.session
@@ -65,11 +65,12 @@ impl TestGame {
 
     /// Write the bindings when a frame function changed them.
     pub(super) fn persist_bindings(&mut self) {
-        let remap = self.presentation.screen.input.remap.get_mut();
+        let input = &mut self.presentation.viewers[0].input;
+        let remap = input.remap.get_mut();
         if std::mem::take(&mut remap.changed) {
             self.session.bindings_store.write(remap.encode());
             // The controls are this machine's, so everybody at it has them.
-            for friend in &mut self.presentation.screen.input.friends {
+            for friend in &mut input.friends {
                 let own = friend.input.remap.get_mut();
                 let pulses = std::mem::take(&mut own.rumble);
                 *own = remap.shared();

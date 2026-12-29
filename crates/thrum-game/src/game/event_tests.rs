@@ -280,8 +280,7 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             assert_eq!(game.screen().sounds().len(), 1, "{alphas:?}");
             // Where the game goes is no longer the old scene's to say.
             assert!(
-                game.presentation
-                    .screen
+                game.presentation.viewers[0]
                     .submission
                     .requested_scene
                     .get_mut()
@@ -320,18 +319,20 @@ fn a_scene_left_between_ticks_tells_its_last_tick() -> Result {
 fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
     let log = Log::default();
     let mut game = forge(&log).test()?;
-    let mut others = (1..4)
-        .map(|_| Ok(forge(&log).test()?.presentation.screen))
-        .collect::<Result<Vec<_>>>()?;
+    for slot in 1..4 {
+        let mut screen = crate::frame::ViewerScreen::default();
+        screen.viewer = slot;
+        game.presentation.viewers.push(screen);
+    }
     game.press(Forge::DROP);
     for _ in 0..3 {
         game.step()?;
+        assert!(game.publish_screen_page());
+        let mut driver = game.driver();
         for alpha in [0.0, 0.5, 1.0] {
-            game.draw_sample(1.0 / 240.0, Some(alpha), None)?;
-            for other in &mut others {
-                std::mem::swap(&mut game.presentation.screen, other);
-                game.draw_sample(1.0 / 240.0, Some(alpha), None)?;
-                std::mem::swap(&mut game.presentation.screen, other);
+            for viewer in 0..4 {
+                driver.viewer = viewer;
+                driver.render(1.0 / 240.0, Some(alpha), None, viewer == 0)?;
             }
         }
     }
@@ -479,10 +480,12 @@ fn the_match_callback_belongs_to_the_primary_view_only() -> Result {
         })
         .test()?;
     game.screen().picture(true)?;
-    let mut other = std::mem::take(&mut game.presentation.screen);
-    game.presentation.screen.viewer = 1;
-    game.screen().picture(true)?;
-    std::mem::swap(&mut game.presentation.screen, &mut other);
+    let mut screen = crate::frame::ViewerScreen::default();
+    screen.viewer = 1;
+    game.presentation.viewers.push(screen);
+    let mut driver = game.driver();
+    driver.viewer = 1;
+    driver.render(0.0, Some(1.0), None, false)?;
     assert_eq!(&*log.lock().unwrap(), &[SessionState::Alone]);
     Ok(())
 }
@@ -500,6 +503,7 @@ fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Resu
     } = game;
     drop(session);
     let mut driver = super::FrameDriver {
+        viewer: 0,
         definition: &definition,
         presentation: &mut presentation,
         hosted: false,
@@ -512,4 +516,26 @@ fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Resu
     assert_eq!(frames.iter().map(|frame| frame.pressed).sum::<usize>(), 1);
     assert!(frames.iter().all(|frame| frame.height.is_finite()));
     Ok(())
+}
+
+#[test]
+fn odd_drawable_sizes_are_owned_once_in_every_layout() {
+    for size in [[31, 17], [17, 31], [32, 18]] {
+        for count in 1..=4 {
+            let [w, h] = size;
+            let mut used = std::collections::BTreeSet::new();
+            for viewer in 0..count {
+                let area = crate::frame::ViewRect::for_player(size, count, viewer);
+                let [left, top] = area.origin;
+                let [wide, high] = area.extent;
+                assert!(wide > 0 && high > 0);
+                for y in top..top + high {
+                    for x in left..left + wide {
+                        assert!(x < w && y < h && used.insert([x, y]));
+                    }
+                }
+            }
+            assert_eq!(used.len(), (w * h) as usize);
+        }
+    }
 }

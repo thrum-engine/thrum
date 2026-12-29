@@ -82,10 +82,9 @@ impl TestGame {
         let mixer = Mixer::unheard().map_err(|why| Error::invalid("listen", why))?;
         let deep = self.is_3d();
         let mut output = Output::new(Box::new(mixer), products, sounds, tracks, deep);
-        output.begins(self.presentation.screen.seconds_f64);
+        output.begins(self.presentation.viewers[0].seconds_f64);
         output.keep_all();
-        self.presentation
-            .screen
+        self.presentation.viewers[0]
             .speaker
             .get_mut()
             .hear_through(output);
@@ -116,8 +115,8 @@ impl TestGame {
             // Only a tool steps a game that a tool holds.
             #[cfg(all(feature = "dev", thrum_play))]
             {
-                self.presentation.screen.speaker.get_mut().stepped =
-                    self.presentation.screen.tool_hold.is_some();
+                self.presentation.viewers[0].speaker.get_mut().stepped =
+                    self.presentation.viewers[0].tool_hold.is_some();
             }
             self.draw(tick.float())?;
             self.submit_screen_picture();
@@ -127,12 +126,10 @@ impl TestGame {
 
     /// What a player would have heard in the last seconds, if it is kept.
     pub(super) fn hear_last(&self, seconds: f64) -> Option<Heard> {
-        let mut speaker = self.presentation.screen.speaker.borrow_mut();
+        let mut speaker = self.presentation.viewers[0].speaker.borrow_mut();
         let (frames, mut report) = speaker.listen(seconds)?;
         drop(speaker);
-        if let Some(sounded) = self
-            .presentation
-            .screen
+        if let Some(sounded) = self.presentation.viewers[0]
             .sounded
             .as_ref()
             .filter(|_| report.alone.is_none())
@@ -188,7 +185,11 @@ impl TestGame {
     /// Hear one sound by itself from now on, or all of them again.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn hear_only(&mut self, sound: Option<&str>) -> Result {
-        let output = self.presentation.screen.speaker.get_mut().output.as_mut();
+        let output = self.presentation.viewers[0]
+            .speaker
+            .get_mut()
+            .output
+            .as_mut();
         let heard = output.map_or(Ok(()), |output| output.only(sound));
         heard.map_err(|why| Error::invalid("listen", why))
     }

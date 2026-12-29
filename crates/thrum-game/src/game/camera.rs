@@ -10,7 +10,7 @@
 use crate::{
     Camera2d, Entity, Player, Rect, Transform2d,
     frame::{
-        ScreenState,
+        ViewerScreen,
         camera::{Followed, RigSnapshot, Target},
     },
     player::PLACES,
@@ -28,7 +28,7 @@ pub(super) struct PictureSettle {
 }
 
 /// The characters of everybody who plays at this machine, the first player's first.
-pub(super) fn ours(screen: &ScreenState, state: &PublishedContext) -> SmallVec<[Entity; PLACES]> {
+pub(super) fn ours(screen: &ViewerScreen, state: &PublishedContext) -> SmallVec<[Entity; PLACES]> {
     let first = screen.player.unwrap_or(Player::FIRST);
     let friends = screen.input.friends.iter().map(|friend| friend.player);
     std::iter::once(first)
@@ -41,7 +41,7 @@ pub(super) fn ours(screen: &ScreenState, state: &PublishedContext) -> SmallVec<[
 /// player's character.
 fn target_of(
     camera: &Camera2d,
-    screen: &ScreenState,
+    screen: &ViewerScreen,
     state: &PublishedContext,
 ) -> (SmallVec<[Entity; PLACES]>, bool) {
     match camera.target {
@@ -59,7 +59,7 @@ fn target_of(
 
 fn sample_followed(
     camera: &Camera2d,
-    screen: &mut ScreenState,
+    screen: &mut ViewerScreen,
     state: &PublishedContext,
     index: &PublicationIndex,
     alpha: f32,
@@ -123,7 +123,7 @@ fn sample_followed(
     reason = "settle inputs come from the published world page and screen clock"
 )]
 pub(super) fn settle_before_frame(
-    screen: &mut ScreenState,
+    screen: &mut ViewerScreen,
     state: &PublishedContext,
     index: &PublicationIndex,
     alpha: f32,
@@ -159,7 +159,7 @@ pub(super) fn settle_before_frame(
 )]
 pub(super) fn finish_after_frame(
     before: Option<PictureSettle>,
-    screen: &mut ScreenState,
+    screen: &mut ViewerScreen,
     state: &PublishedContext,
     index: &PublicationIndex,
     alpha: f32,
@@ -198,8 +198,9 @@ impl super::TestGame {
     /// A picture was submitted: its cuts are shown and its followed character
     /// is the one a later replacement is measured from.
     pub(super) fn commit_camera(&mut self) {
-        self.presentation.screen.pending_pose_cuts.clear();
-        self.presentation.screen.submitted_camera_character =
-            self.presentation.screen.drawn_camera_character;
+        for screen in &mut self.presentation.viewers {
+            screen.pending_pose_cuts.clear();
+            screen.submitted_camera_character = screen.drawn_camera_character;
+        }
     }
 }

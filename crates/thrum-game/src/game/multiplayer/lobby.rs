@@ -463,10 +463,10 @@ impl TestGame {
     #[cfg(thrum_play)]
     pub(in crate::game) fn return_to_solo_lobby(&mut self) {
         self.session.match_screen = None;
-        self.presentation.screen.player = self.players().iter().next();
-        self.presentation.screen.submission.match_saves =
+        self.presentation.viewers[0].player = self.players().iter().next();
+        self.presentation.viewers[0].submission.match_saves =
             crate::save::params::ScreenSaveAccess::default();
-        self.presentation.screen.set_value(Panel::default());
+        self.presentation.viewers[0].set_value(Panel::default());
         #[cfg(feature = "dev")]
         {
             self.session.dev_access = crate::game::dev::Access::Solo;
@@ -508,9 +508,7 @@ impl TestGame {
         if !self.in_scene::<Lobby>() {
             return;
         }
-        let mut panel = self
-            .presentation
-            .screen
+        let mut panel = self.presentation.viewers[0]
             .setting_clone::<Panel>()
             .unwrap_or_default();
         panel.solo_start = if self.session.match_screen.is_none() {
@@ -562,12 +560,12 @@ impl TestGame {
         } else {
             Entry::Fresh
         };
-        self.presentation.screen.set_value(panel);
+        self.presentation.viewers[0].set_value(panel);
     }
 
     pub(super) fn lobby_orders(&mut self, orders: &mut Vec<crate::input::frame::session::Sample>) {
         use crate::input::frame::session::Sample;
-        let Some(mut panel) = self.presentation.screen.setting_clone::<Panel>() else {
+        let Some(mut panel) = self.presentation.viewers[0].setting_clone::<Panel>() else {
             return;
         };
         if let Some(ready) = panel.ready_requested.take() {
@@ -584,18 +582,16 @@ impl TestGame {
             Some(Entry::Unavailable) | None => {}
         }
         if !orders.is_empty() {
-            self.presentation.screen.set_value(panel);
+            self.presentation.viewers[0].set_value(panel);
         }
     }
 
     pub(in crate::game) fn admit_solo_lobby_setup(&mut self) {
-        let Some(mut panel) = self.presentation.screen.setting_clone::<Panel>() else {
+        let Some(mut panel) = self.presentation.viewers[0].setting_clone::<Panel>() else {
             return;
         };
         if panel.solo_start.is_some()
-            && self
-                .presentation
-                .screen
+            && self.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut()
@@ -603,7 +599,7 @@ impl TestGame {
             && let Some(setup) = panel.setup_requested.take()
         {
             self.session.inputs.settings.push(setup);
-            self.presentation.screen.set_value(panel);
+            self.presentation.viewers[0].set_value(panel);
         }
     }
 
@@ -645,7 +641,7 @@ impl TestGame {
     }
 
     pub(super) fn lobby_refused(&mut self, reason: Refusal) {
-        self.presentation.screen.set_value(Panel {
+        self.presentation.viewers[0].set_value(Panel {
             refused: Some(reason),
             ..Panel::default()
         });
@@ -657,10 +653,10 @@ impl TestGame {
 
     /// A new link asks the host again, so an earlier refusal no longer stands.
     pub(super) fn lobby_asks_again(&mut self) {
-        if let Some(mut panel) = self.presentation.screen.setting_clone::<Panel>()
+        if let Some(mut panel) = self.presentation.viewers[0].setting_clone::<Panel>()
             && panel.refused.take().is_some()
         {
-            self.presentation.screen.set_value(panel);
+            self.presentation.viewers[0].set_value(panel);
         }
     }
 
@@ -669,7 +665,7 @@ impl TestGame {
             return false;
         }
         if matches!(
-            self.presentation.screen.submission.match_saves.role,
+            self.presentation.viewers[0].submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         ) {
             self.players()
@@ -734,13 +730,11 @@ impl TestGame {
                 "the lobby setup exceeds one ordered action",
             ));
         }
-        let mut panel = self
-            .presentation
-            .screen
+        let mut panel = self.presentation.viewers[0]
             .setting_clone::<Panel>()
             .unwrap_or_default();
         panel.setup_requested = Some(Arc::new(setup));
-        self.presentation.screen.set_value(panel);
+        self.presentation.viewers[0].set_value(panel);
         Ok(())
     }
 

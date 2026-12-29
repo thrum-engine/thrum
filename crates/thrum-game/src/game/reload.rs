@@ -584,7 +584,7 @@ impl TestGame {
             tuned: self.presentation.tuned.clone(),
             #[cfg(feature = "dev")]
             saved_later: self.session.saves.storage.saved_later(),
-            seconds: self.presentation.screen.seconds_f64,
+            seconds: self.presentation.viewers[0].seconds_f64,
         })
     }
 
@@ -941,7 +941,7 @@ impl Game {
                 .derived
                 .navigation
                 .take_over(ground);
-            game.presentation.screen.set_clock(seconds);
+            game.presentation.viewers[0].set_clock(seconds);
             #[cfg(feature = "dev")]
             {
                 game.session.held_before = held;

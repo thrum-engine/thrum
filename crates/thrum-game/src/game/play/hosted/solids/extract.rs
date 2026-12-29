@@ -34,7 +34,7 @@ impl Solids {
         retained
             .level
             .shelf()
-            .follow(&game.presentation.screen.notes);
+            .follow(&game.presentation.viewers[0].notes);
         retained.level.shelf().begin(state.stage.scene_entry);
         let relaid = retained.level.follow(
             &state.environment.level3d,
@@ -45,7 +45,7 @@ impl Solids {
         );
         if let Some(lands) = &mut retained.lands {
             lands.follow(&state.environment.level3d);
-            lands.ask_who_stands(game.presentation.screen.view3d.map(|view| view.eye));
+            lands.ask_who_stands(game.presentation.viewers[0].view3d.map(|view| view.eye));
         }
         let endpoint = page.source_endpoint().map(|(id, timeline)| SourceTick {
             epoch: id.epoch.0,
@@ -70,7 +70,7 @@ impl Solids {
             && !new_tree
             && !relaid
             && retained.lands.is_none()
-            && game.presentation.screen.pending_pose_cuts.is_empty()
+            && game.presentation.viewers[0].pending_pose_cuts.is_empty()
             && state.hierarchy.cuts.identities().is_empty();
         drop(held);
 
@@ -78,7 +78,7 @@ impl Solids {
             solids: self,
             game,
             standing,
-            jumped: &game.presentation.screen.pending_pose_cuts,
+            jumped: &game.presentation.viewers[0].pending_pose_cuts,
             new_tick: previous != Some(source),
         };
         let report = into.extract_adaptive(
@@ -222,10 +222,11 @@ impl Models<'_> {
             let at = ends.now.position.f32();
             let reach =
                 (model.size.length() / 2 + model.off_centre().length()) * ends.now.scale.abs();
-            let near =
-                retained.made[slot]
-                    .1
-                    .seen(self.game.presentation.screen.view3d, at, reach.float());
+            let near = retained.made[slot].1.seen(
+                self.game.presentation.viewers[0].view3d,
+                at,
+                reach.float(),
+            );
             let mesh = retained.level.shelf().mesh(made, near, For::Tick);
             retained.made[slot] = (mesh, near);
         }

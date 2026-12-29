@@ -10,7 +10,7 @@ use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     Scene, SceneType, Seconds, Spawn,
     frame::{
-        FrameTable, ScreenState,
+        FrameTable, ViewerScreen,
         events::{EventRing, Keep},
     },
     names::type_name,
@@ -101,6 +101,7 @@ pub(crate) mod reload;
 #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 pub use play::{__dev_deliver_game, __dev_run_mac_host};
 mod observation;
+mod presentation;
 pub(crate) mod restart;
 #[cfg(test)]
 mod rope_tests;
@@ -114,7 +115,7 @@ mod work;
 pub use input::{Steering, TestPlayer};
 pub use rules_module::RulesModule;
 pub use screen::TestScreen;
-pub use seating::{LocalPlayers, Split, TestPad};
+pub use seating::{LocalPlayers, TestPad};
 
 macro_rules! example {
     ($description:literal; $fence:literal; $($code:expr),+ $(,)?) => {
@@ -1099,6 +1100,7 @@ impl PublishedPair {
 /// All the dependencies available while a picture is being made.
 /// The session admits the completed submission once the driver is gone.
 struct FrameDriver<'a> {
+    viewer: usize,
     definition: &'a GameDefinition,
     presentation: &'a mut Presentation,
     hosted: bool,
@@ -1121,10 +1123,9 @@ struct Presentation {
     effects: Arc<std::collections::BTreeMap<u128, crate::frame::particle::EffectSpec>>,
     /// What the maker was told that nothing shows.
     idle: idle::Idle,
-    shown_scene: Option<u64>,
     test_picture_discarded: bool,
     frames_events: Option<EventRing>,
-    screen: ScreenState,
+    viewers: Vec<ViewerScreen>,
     local_settings: Vec<crate::settings::Local>,
     /// Where everything stood a tick before the one a world played ahead is on its way back to.
     #[cfg(feature = "multiplayer")]
@@ -1156,7 +1157,7 @@ impl TestGame {
             .any(|local| local.kind == particles_setting.kind)
         {
             self.presentation.local_settings.push(particles_setting);
-            particles_setting.install(&mut self.presentation.screen);
+            particles_setting.install(&mut self.presentation.viewers[0]);
         }
     }
 
@@ -1282,6 +1283,10 @@ impl TestGame {
     /// Queue a local pause request. Alone it is that of the player whose window this is; in a match
     /// the host admits it for the seat it came from.
     pub(crate) fn request_pause(&mut self, ask: crate::runtime::PauseAsk) {
+        self.request_pause_for(self.first_here(), ask);
+    }
+
+    fn request_pause_for(&mut self, player: crate::Player, ask: crate::runtime::PauseAsk) {
         // Keep one overflow request so admission can report the refusal once.
         if self.session.inputs.pause.len() > TickInputs::MAX_PAUSES {
             return;
@@ -1289,10 +1294,7 @@ impl TestGame {
         self.session
             .inputs
             .pause
-            .push(crate::runtime::PauseRequest {
-                player: self.first_here(),
-                ask,
-            });
+            .push(crate::runtime::PauseRequest { player, ask });
     }
 
     #[doc = harness_example!("Advance the game by one tick.", "game.step().unwrap();", "assert_eq!(game.events::<Point>(), [Point]);")]
@@ -1487,7 +1489,7 @@ impl TestGame {
     // sample the screen, read the local save slot, or re-admit commands.
     fn step_admitted(&mut self, input: &TickInputs) -> Result {
         #[cfg(feature = "multiplayer")]
-        let publish = !self.presentation.screen.prediction.whole.on();
+        let publish = !self.presentation.viewers[0].prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
         #[cfg(feature = "multiplayer")]
@@ -1516,7 +1518,7 @@ impl TestGame {
     fn collect_step_events(&mut self, committed: &mut CommittedTickRecord) {
         self.record_offer_notices();
         #[cfg(feature = "multiplayer")]
-        let ahead = self.presentation.screen.prediction.whole.on();
+        let ahead = self.presentation.viewers[0].prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let ahead = false;
         if ahead {
@@ -1563,18 +1565,20 @@ impl TestGame {
         let tick = sent.endpoint.tick();
         if sent.entering {
             #[cfg(feature = "multiplayer")]
-            self.presentation.screen.predicted_events.reset();
+            self.presentation.viewers[0].predicted_events.reset();
             let before = events.counts_through(tick.checked_sub(1));
             for callback in &self.definition.frames[self.session.world.authority.state.stage.scene]
             {
-                callback.enter_scene(&mut self.presentation.screen, tick, &before);
+                for screen in &mut self.presentation.viewers {
+                    callback.enter_scene(screen, tick, &before);
+                }
             }
         }
         let skip = sent.unseen_from();
         let capacity = self.definition.program.rate() as usize;
         #[cfg(feature = "multiplayer")]
         if let Some(ranges) = &sent.control_emissions {
-            let ahead = &self.presentation.screen.predicted_events;
+            let ahead = &self.presentation.viewers[0].predicted_events;
             let news =
                 |kind, index| index >= skip(kind) && ahead.is_news(tick, ranges, kind, index);
             events.push(
@@ -1585,7 +1589,7 @@ impl TestGame {
                 &sent.departed,
                 Keep::News(&news),
             );
-            let screen = &mut self.presentation.screen.predicted_events;
+            let screen = &mut self.presentation.viewers[0].predicted_events;
             screen.confirm(tick);
             if screen.early {
                 screen.certain(&sent.fresh_emissions, skip);
@@ -1682,7 +1686,7 @@ impl TestGame {
         self.session.pending_commands.clear();
         self.session.inputs = TickInputs::default();
         self.session.record.screen_events.clear();
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[0];
         screen.submission.outbox.get_mut().clear();
         screen.submission.replies.get_mut().clear();
         screen.submission.asked_options.get_mut().clear();
@@ -1692,9 +1696,12 @@ impl TestGame {
             .storage
             .rewind(&self.session.world.authority.state, tick)?;
         self.session.saves.restore = None;
-        self.presentation.screen.reset_pose_cuts();
-        self.presentation.screen.speaker.get_mut().drop_travelling();
-        self.presentation.screen.drop_kicks();
+        self.presentation.viewers[0].reset_pose_cuts();
+        self.presentation.viewers[0]
+            .speaker
+            .get_mut()
+            .drop_travelling();
+        self.presentation.viewers[0].drop_kicks();
         self.publish_screen_page();
         self.record_pose_cuts();
         self.session.inbox.clear();
@@ -1703,12 +1710,12 @@ impl TestGame {
             let lost_counts = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
             for callback in self.definition.frames.iter().flatten() {
-                callback.rewind(&mut self.presentation.screen, tick, &restored, lost_counts);
+                for screen in &mut self.presentation.viewers {
+                    callback.rewind(screen, tick, &restored, lost_counts);
+                }
             }
         }
-        *self
-            .presentation
-            .screen
+        *self.presentation.viewers[0]
             .submission
             .requested_scene
             .get_mut() = None;
@@ -2085,14 +2092,11 @@ impl TestGame {
             self.session.world.candidate.transition,
             Some(Transition::Scene(..))
         ) {
-            *self
-                .presentation
-                .screen
+            *self.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut() = None;
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .submission
                 .requested_pause
                 .set(None);
@@ -2229,8 +2233,11 @@ mod tests;
 
 impl Presentation {
     fn accept_pose_cuts(&mut self, cuts: &[Entity]) {
-        if !cuts.is_empty() {
-            let pending = &mut self.screen.pending_pose_cuts;
+        if cuts.is_empty() {
+            return;
+        }
+        for screen in &mut self.viewers {
+            let pending = &mut screen.pending_pose_cuts;
             // If no picture runs for a long time, retired entities must not
             // accumulate in the screen's pending set.
             pending.retain(|entity| self.published.slots.handle(entity.stable()).is_some());

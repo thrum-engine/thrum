@@ -75,12 +75,12 @@ impl World {
         game.session.world.authority.time_rules();
         let program = &game.definition.program;
         let late = &mut link.late;
-        late.follow(&game.presentation.screen.notes);
+        late.follow(&game.presentation.viewers[0].notes);
         game.session
             .world
             .candidate
             .notes
-            .clone_from(&game.presentation.screen.notes);
+            .clone_from(&game.presentation.viewers[0].notes);
         if let Some(frames) = &self.dev_frames {
             let mut done = frames.done.lock().expect("done pictures");
             for (submission, stages) in done.stages.drain(..) {
@@ -122,7 +122,7 @@ impl Source {
         if let Some(late) = late(&mut game) {
             late.arrive();
         }
-        game.presentation.screen.notes.clone()
+        game.presentation.viewers[0].notes.clone()
     }
 
     pub(super) fn late_drew(&self, start: Instant) {

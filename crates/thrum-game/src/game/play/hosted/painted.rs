@@ -19,13 +19,12 @@ impl Source {
             game.observe_layout(layout);
         }
         let (viewport_pts, insets_pts) = interface.touch_metrics(extent);
-        game.presentation
-            .screen
+        game.presentation.viewers[0]
             .input
             .touch
             .set_viewport(viewport_pts, insets_pts);
         game.sync_touch_bindings();
-        let draft = game.presentation.screen.interface.borrow();
+        let draft = game.presentation.viewers[0].interface.borrow();
         #[cfg(not(thrum_flat))]
         let cover = self.assets.loading.as_ref();
         #[cfg(not(thrum_flat))]
@@ -38,12 +37,12 @@ impl Source {
         let groups = &draft.draft[..];
         let modal = groups.iter().any(|group| group.place.exclusive());
         let touch = (!modal)
-            .then(|| game.presentation.screen.input.touch.overlay())
+            .then(|| game.presentation.viewers[0].input.touch.overlay())
             .flatten();
         interface.enlarge(&game);
         interface.renew(&self.assets);
         let groups =
-            if interface.awaits_art(&self.assets, groups, game.presentation.screen.observed) {
+            if interface.awaits_art(&self.assets, groups, game.presentation.viewers[0].observed) {
                 &[]
             } else {
                 groups

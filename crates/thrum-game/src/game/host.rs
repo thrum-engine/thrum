@@ -17,7 +17,7 @@ use super::{Multiplayer, multiplayer, session};
 use crate::{
     Error, Result,
     frame::{
-        FrameTable, ScreenState,
+        FrameTable, ViewerScreen,
         events::{EventRing, Keep},
     },
     player::TickInputs,
@@ -255,6 +255,7 @@ impl Game {
                 context: scene.context.unwrap_or_default(),
                 lighting: scene.lighting,
                 players: scene.players,
+                split: scene.split.unwrap_or_else(crate::Split::shared),
                 max_particles: scene
                     .max_particles
                     .unwrap_or(crate::frame::particle::DEFAULT_MAX_PARTICLES),
@@ -313,7 +314,9 @@ impl Game {
         // The SDK registers the mix for every game with sound, and particle amount for games with effects.
         let mut local_settings = local_settings;
         let mix = crate::settings::Local::of::<crate::Mix>(For::Player);
-        if frames.iter().any(|frames| ScreenState::makes_sound(frames))
+        if frames
+            .iter()
+            .any(|frames| ViewerScreen::makes_sound(frames))
             && !local_settings.iter().any(|local| local.kind == mix.kind)
         {
             local_settings.push(mix);
@@ -375,7 +378,7 @@ impl Game {
         if local_players.most > 1 && visible {
             for frames in &mut frames {
                 let card = crate::frame::seats::card;
-                frames.push(crate::__derive::FrameFunction::<_>::compile(card));
+                frames.push(crate::__derive::FrameFunction::<_>::compile(card).primary());
             }
         }
         if visible {
@@ -436,7 +439,7 @@ impl Game {
             ))]
             drawn: frames
                 .iter()
-                .find_map(|callbacks| ScreenState::draws3d(callbacks))
+                .find_map(|callbacks| ViewerScreen::draws3d(callbacks))
                 .map(|declaration| declaration.host),
             #[cfg(all(
                 thrum_play,
@@ -914,21 +917,19 @@ impl GameDefinition {
                 look: self.look,
                 effects: Arc::clone(&self.effects),
                 idle: idle::Idle::default(),
-                shown_scene: None,
                 test_picture_discarded: false,
                 frames_events: events,
-                screen: ScreenState::default(),
+                viewers: vec![ViewerScreen::default()],
                 local_settings: self.local_settings.clone(),
                 #[cfg(feature = "multiplayer")]
                 passed: None,
             },
         };
         #[cfg(not(thrum_flat))]
-        game.presentation
-            .screen
+        game.presentation.viewers[0]
             .figures
             .know(&self.assets, &self.art);
-        game.presentation.screen.seats.seating = seating::Seating::new(self.players);
+        game.presentation.viewers[0].seats.seating = seating::Seating::new(self.players);
         #[cfg(feature = "multiplayer")]
         {
             game.session.connection.enabled = game.definition.multiplayer.is_some();
@@ -942,7 +943,7 @@ impl GameDefinition {
         }
         if installed_image {
             for setting in &game.presentation.local_settings {
-                setting.install(&mut game.presentation.screen);
+                setting.install(&mut game.presentation.viewers[0]);
             }
             if matches!(entry, restart::Entry::Reload(_)) {
                 let clamps = game.clamp_settings_after_reload()?;

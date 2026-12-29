@@ -18,7 +18,7 @@ use thrum_render::{
 
 use super::super::super::assets::{Assets, Frame};
 use crate::frame::{
-    ScreenState,
+    ViewerScreen,
     camera3d::View,
     draw3d::{Drawings, Joint, ShownDecal, UsesDraw3d},
     light3d::LightLook3d,
@@ -52,7 +52,7 @@ pub(super) type Made = (Box<dyn Write>, Box<dyn SceneContribution>);
 /// Writes one picture's records.
 pub(in crate::game::play) trait Write: wgpu::WasmNotSend {
     /// Take this picture's drawings.
-    fn write(&self, screen: &ScreenState, catalog: &Assets);
+    fn write(&self, screen: &ViewerScreen, catalog: &Assets);
     /// The part of the asked particles that new bursts and streams throw on this device.
     fn thrown(&self) -> f32;
 }
@@ -173,7 +173,7 @@ impl Write for Writer {
         self.records.thrown()
     }
 
-    fn write(&self, screen: &ScreenState, catalog: &Assets) {
+    fn write(&self, screen: &ViewerScreen, catalog: &Assets) {
         let kept = &mut *self.kept.borrow_mut();
         kept.renew(self.lease.as_ref(), catalog);
         screen.with_value::<UsesDraw3d, _>(|uses| {

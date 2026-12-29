@@ -816,3 +816,133 @@ fn a_shared_3d_picture_stands_back_from_people_who_part() -> Result {
     assert_eq!(eye(&mut game), [0.0, 8.0, 6.0]);
     Ok(())
 }
+
+#[test]
+fn four_local_players_read_one_tick_from_their_own_picture_and_cursor() -> Result {
+    use std::sync::{Arc, Mutex};
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&samples);
+    let mut game = Game::new("Relay")
+        .local_players(LocalPlayers::up_to(4))
+        .scene(move |scene: &mut Scene| {
+            scene.players().spawn(runner).control(run);
+            scene.split(Split::per_player());
+            let record = Arc::clone(&record);
+            scene.each_frame(
+                move |me: Me, mut count: Screen<'_, u32>, jumped: Events<'_, Jumped>| {
+                    *count += 1;
+                    record
+                        .lock()
+                        .unwrap()
+                        .push((me.player(), *count, jumped.read().count()));
+                },
+            );
+        })
+        .test()?;
+    game.screen().key(Key::D, true);
+    tick(&mut game)?;
+    game.screen().key(Key::D, false);
+    tick(&mut game)?;
+    let mut players = vec![Player::FIRST];
+    for _ in 1..4 {
+        let (_, player) = join(&mut game)?;
+        players.push(player);
+    }
+    tick(&mut game)?;
+    samples.lock().unwrap().clear();
+    game.screen().key(Key::Space, true);
+    game.step()?;
+    game.screen().picture(false)?;
+    game.screen().picture(true)?;
+    let log = samples.lock().unwrap();
+    assert_eq!(log.len(), 8);
+    for (view, player) in players.iter().enumerate() {
+        let one = log[view];
+        let two = log[4 + view];
+        assert_eq!((one.0, two.0), (*player, *player));
+        assert_eq!(one.1 + 1, two.1);
+        assert_eq!((one.2, two.2), (1, 0));
+    }
+    assert!(
+        log[0].1 > log[3].1,
+        "the final viewer has its own new screen values"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_pad_works_only_its_picture_and_a_new_occupant_starts_fresh() -> Result {
+    use std::sync::{Arc, Mutex};
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&samples);
+    let mut game = Game::new("Relay")
+        .local_players(LocalPlayers::up_to(3))
+        .scene(move |scene: &mut Scene| {
+            scene.players().spawn(runner).control(run);
+            scene.split(Split::per_player());
+            let record = Arc::clone(&record);
+            scene.each_frame(
+                move |me: Me, mut count: Screen<'_, u32>, input: MyInput<'_, Menu>| {
+                    *count += 1;
+                    record
+                        .lock()
+                        .unwrap()
+                        .push((me.player(), *count, input.pause.pressed));
+                },
+            );
+        })
+        .test()?;
+    game.screen().key(Key::D, true);
+    tick(&mut game)?;
+    let (pad, second) = join(&mut game)?;
+    let (_, third) = join(&mut game)?;
+    tick(&mut game)?;
+    samples.lock().unwrap().clear();
+    game.pad(pad).press(Pad::START);
+    tick(&mut game)?;
+    let before = std::mem::take(&mut *samples.lock().unwrap());
+    assert_eq!(before.len(), 3);
+    assert_eq!(
+        before
+            .iter()
+            .filter(|row| row.2)
+            .map(|row| row.0)
+            .collect::<Vec<_>>(),
+        [second]
+    );
+    game.leave(second);
+    tick(&mut game)?;
+    let after = std::mem::take(&mut *samples.lock().unwrap());
+    assert_eq!(
+        after.iter().map(|row| row.0).collect::<Vec<_>>(),
+        [Player::FIRST, third]
+    );
+    assert_eq!(after[1].1, before[2].1 + 1);
+    join(&mut game)?;
+    let fresh = game
+        .players()
+        .iter()
+        .find(|&player| player != Player::FIRST && player != third)
+        .unwrap();
+    assert_ne!(fresh, second);
+    assert_eq!(fresh.index(), second.index());
+    tick(&mut game)?;
+    assert_eq!(
+        samples
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|row| row.0 == fresh)
+            .unwrap()
+            .1,
+        1
+    );
+    let counts = std::mem::take(&mut *samples.lock().unwrap());
+    let last = counts.iter().rev().find(|row| row.0 == third).unwrap().1;
+    game.leave(Player::FIRST);
+    tick(&mut game)?;
+    let next = samples.lock().unwrap();
+    assert_eq!(next.len(), 2);
+    assert_eq!((next[0].0, next[0].1), (third, last + 1));
+    Ok(())
+}

@@ -1294,7 +1294,7 @@ impl TestGame {
     pub(super) fn report_notices(&mut self) {
         #[cfg(feature = "multiplayer")]
         let serves = matches!(
-            self.presentation.screen.submission.match_saves.role,
+            self.presentation.viewers[0].submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         );
         #[cfg(not(feature = "multiplayer"))]
@@ -1303,7 +1303,7 @@ impl TestGame {
             if self.session.hosted || serves || cfg!(not(thrum_play)) {
                 crate::notice::say(&notice);
             }
-            self.presentation.screen.diagnostics.push(notice);
+            self.presentation.viewers[0].diagnostics.push(notice);
         }
     }
 
@@ -1537,9 +1537,7 @@ impl TestGame {
         use crate::input::frame::session::Sample;
 
         self.retire_requests(&self.input_roster());
-        if let Some(intent) = self
-            .presentation
-            .screen
+        if let Some(intent) = self.presentation.viewers[0]
             .submission
             .requested_scene
             .get_mut()
@@ -1550,9 +1548,7 @@ impl TestGame {
         let budget = (thrum_transport::DATAGRAM_LIMIT - 96)
             .saturating_sub(actions.iter().map(Sample::wire_bytes).sum::<usize>());
         let Some(restore) = self.session.saves.restore.as_mut() else {
-            if let Some(intent) = self
-                .presentation
-                .screen
+            if let Some(intent) = self.presentation.viewers[0]
                 .submission
                 .requested_scene
                 .get_mut()
@@ -1567,8 +1563,7 @@ impl TestGame {
                     && action.wire_bytes() <= budget
                 {
                     actions.push(action);
-                    self.presentation
-                        .screen
+                    self.presentation.viewers[0]
                         .submission
                         .requested_scene
                         .get_mut()
@@ -1683,9 +1678,7 @@ impl TestGame {
 
     pub(super) fn admit_save_input(&mut self) {
         self.session.inputs.scene = None;
-        if let Some(intent) = self
-            .presentation
-            .screen
+        if let Some(intent) = self.presentation.viewers[0]
             .submission
             .requested_scene
             .get_mut()

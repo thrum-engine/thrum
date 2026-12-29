@@ -1115,9 +1115,13 @@ impl<E: Event> FrameArgument for Events<'_, E> {
 }
 
 impl FrameCallback {
+    pub(crate) fn primary(mut self) -> Self {
+        self.viewers = ViewerScope::Primary;
+        self
+    }
     pub(crate) fn enter_scene(
         &self,
-        screen: &mut ScreenState,
+        screen: &mut ViewerScreen,
         tick: u64,
         before: &std::sync::Arc<EventCounts>,
     ) {
@@ -1133,7 +1137,12 @@ impl FrameCallback {
     }
 
     /// Whether it reads events and has yet to be told of one as far as this moment.
-    pub(crate) fn waits_for(&self, screen: &ScreenState, events: &EventRing, through: u64) -> bool {
+    pub(crate) fn waits_for(
+        &self,
+        screen: &ViewerScreen,
+        events: &EventRing,
+        through: u64,
+    ) -> bool {
         self.reads_events
             && events.tells_between(screen.cursors.get(self.slot).and_then(|c| c.last), through)
     }
@@ -1151,7 +1160,7 @@ impl FrameCallback {
 
     pub(crate) fn rewind(
         &self,
-        screen: &mut ScreenState,
+        screen: &mut ViewerScreen,
         tick: u64,
         restored: &std::sync::Arc<EventCounts>,
         lost_counts: bool,
@@ -1174,7 +1183,7 @@ impl EventCursor {
     }
 }
 
-impl ScreenState {
+impl ViewerScreen {
     fn cursor(&mut self, slot: usize) -> &mut EventCursor {
         if self.cursors.len() <= slot {
             self.cursors.resize_with(slot + 1, EventCursor::default);
@@ -1282,8 +1291,113 @@ pub(crate) struct FrameSubmission {
     pub(crate) save_requests: RefCell<Vec<crate::save::params::SaveRequest>>,
 }
 
+/// How people at one machine share a scene's picture, for [`Scene::split`](crate::Scene::split).
+///
+/// ```
+/// use thrum::prelude::*;
+/// fn arena(scene: &mut Scene) { scene.split(Split::shared()); }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct Split {
+    pub(crate) per_player: bool,
+}
+
+impl Split {
+    /// One picture for everyone, from one camera. Frame functions run once, for the first player.
+    /// Give the scene a camera that keeps everybody in view, or one that stands still.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn arena(scene: &mut Scene) {
+    ///     scene.camera(Camera2d::fit(24.0, 14.0).keeping_us_in_view(40.0));
+    ///     scene.split(Split::shared());
+    /// }
+    /// ```
+    pub const fn shared() -> Self {
+        Self { per_player: false }
+    }
+
+    /// Give each local player a camera, controls and screen values. Every
+    /// picture runs the frame functions once for each player, in seat order.
+    /// The first player handles match and save requests.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn race(scene: &mut Scene) {
+    ///     scene.split(Split::per_player());
+    /// }
+    /// ```
+    pub const fn per_player() -> Self {
+        Self { per_player: true }
+    }
+}
+
+/// A rectangle in drawable pixels, shared by camera, UI and compositor.
+/// Split at whole pixels so adjoining views leave no gaps on odd sizes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ViewRect {
+    pub(crate) origin: [u32; 2],
+    pub(crate) extent: [u32; 2],
+}
+impl ViewRect {
+    pub(crate) fn for_player(full: [u32; 2], count: usize, index: usize) -> Self {
+        debug_assert!((1..=4).contains(&count) && index < count);
+        let [w, h] = full;
+        let [x, y] = [w / 2, h / 2];
+        let (origin, extent) = match count {
+            1 => ([0, 0], full),
+            2 if w >= h => {
+                if index == 0 {
+                    ([0, 0], [x, h])
+                } else {
+                    ([x, 0], [w - x, h])
+                }
+            }
+            2 => {
+                if index == 0 {
+                    ([0, 0], [w, y])
+                } else {
+                    ([0, y], [w, h - y])
+                }
+            }
+            3 if index == 2 => ([0, y], [w, h - y]),
+            _ => {
+                let (left, width) = if index.is_multiple_of(2) {
+                    (0, x)
+                } else {
+                    (x, w - x)
+                };
+                let (top, height) = if index < 2 { (0, y) } else { (y, h - y) };
+                ([left, top], [width, height])
+            }
+        };
+        Self { origin, extent }
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "drawable dimensions fit in 24 bits"
+    )]
+    pub(crate) fn size(self) -> [f32; 2] {
+        self.extent.map(|n| n.max(1) as f32)
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "only bounded positive pixel counts reach the cast"
+    )]
+    pub(crate) fn pixels(view: Option<[f32; 2]>) -> [u32; 2] {
+        view.filter(|size| size.iter().all(|n| n.is_finite() && *n > 0.0))
+            .map_or([1280, 720], |size| {
+                size.map(|n| n.round().clamp(1.0, 16384.0) as u32)
+            })
+    }
+}
 #[derive(Default)]
-pub(crate) struct ScreenState {
+pub(crate) struct ViewerScreen {
+    pub(crate) rectangle: ViewRect,
+    pub(crate) shown_scene: Option<u64>,
     pub(crate) viewer: usize,
     pub(crate) submission: FrameSubmission,
     cursors: Vec<EventCursor>,
@@ -1370,7 +1484,7 @@ pub(crate) struct ScreenState {
     pub(crate) test_window: Option<[f32; 2]>,
 }
 
-impl ScreenState {
+impl ViewerScreen {
     /// Show the next picture at this many seconds of the screen's clock.
     pub(crate) fn set_clock(&mut self, seconds: f64) {
         self.seconds_f64 = seconds;
@@ -1764,7 +1878,7 @@ struct CallbackDraft {
 }
 
 impl CallbackDraft {
-    fn begin(screen: &mut ScreenState) -> Self {
+    fn begin(screen: &mut ViewerScreen) -> Self {
         Self {
             commands: screen.submission.outbox.get_mut().len(),
             replies: screen.submission.replies.get_mut().len(),
@@ -1780,7 +1894,7 @@ impl CallbackDraft {
         }
     }
 
-    fn rollback(self, screen: &mut ScreenState) {
+    fn rollback(self, screen: &mut ViewerScreen) {
         screen.submission.outbox.get_mut().truncate(self.commands);
         screen.submission.replies.get_mut().truncate(self.replies);
         screen
@@ -1806,7 +1920,7 @@ impl CallbackDraft {
     }
 
     #[cfg(feature = "dev")]
-    fn record(self, screen: &ScreenState) {
+    fn record(self, screen: &ViewerScreen) {
         use crate::Data;
         use serde_json::json;
         let mut rows = screen

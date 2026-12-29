@@ -19,78 +19,79 @@ impl Presentation {
         let published = &self.published.current;
         let page = &published.page;
         let state = &published.context;
-        if self.shown_scene != Some(state.stage.scene_entry) {
-            return;
+        for screen in &mut self.viewers {
+            if screen.shown_scene != Some(state.stage.scene_entry) {
+                continue;
+            }
+            let tick = page.id().tick;
+            let through = at_the_end(tick);
+            #[cfg(feature = "multiplayer")]
+            let ahead = {
+                let told = &mut screen.predicted_events;
+                told.reach(through) || told.has_certain()
+            };
+            #[cfg(not(feature = "multiplayer"))]
+            let ahead = false;
+            let callbacks = &definition.frames[state.stage.scene];
+            let waiting: Vec<_> = callbacks
+                .iter()
+                .filter(|callback| {
+                    callback.reads_events && ahead || callback.waits_for(screen, events, through)
+                })
+                .collect();
+            if waiting.is_empty() {
+                continue;
+            }
+            let index = &self.published.slots;
+            let rate = definition.program.rate();
+            let tick = state.shown_tick(tick, rate);
+            let alpha = state.way_through(1.0);
+            let picture = Picture {
+                world: state,
+                confirmed: None,
+                names: definition.program.names(),
+                events,
+                reached: through,
+                frame: Frame::sample(tick, alpha, false, screen.seconds, 0.0),
+                index,
+                page,
+                alpha,
+                saves: (
+                    &self.saves,
+                    &definition.program.content,
+                    &definition.program.prefabs,
+                ),
+                offered: Offered {
+                    local: &self.local_settings,
+                    shared: &definition.shared_settings,
+                    world_is_theirs: false,
+                },
+            };
+            // Where the game goes from here, and whether it waits, is no longer this scene's to ask.
+            let pause = screen.submission.requested_pause.take();
+            let scene = screen.submission.requested_scene.get_mut().take();
+            // What the player pressed since is for the new scene's first picture.
+            let pressed = screen.input.put_presses_by();
+            let interface = screen.interface.get_mut();
+            interface.activation = None;
+            interface.edits.clear();
+            let has_menu = callbacks.iter().any(FrameCallback::is_menu);
+            let told = screen.call(waiting.into_iter(), has_menu, picture);
+            screen.input.give_presses_back(pressed);
+            screen.submission.requested_pause.set(pause);
+            screen.submission.requested_scene.replace(scene);
+            if let Err(fault) = told {
+                screen.diagnostics.push(fault.to_string());
+            }
+            finish_sound(
+                screen,
+                state,
+                index,
+                page,
+                Some(events),
+                [alpha, 0.0],
+                hosted,
+            );
         }
-        let tick = page.id().tick;
-        let through = at_the_end(tick);
-        #[cfg(feature = "multiplayer")]
-        let ahead = {
-            let told = &mut self.screen.predicted_events;
-            told.reach(through) || told.has_certain()
-        };
-        #[cfg(not(feature = "multiplayer"))]
-        let ahead = false;
-        let callbacks = &definition.frames[state.stage.scene];
-        let waiting: Vec<_> = callbacks
-            .iter()
-            .filter(|callback| {
-                callback.reads_events && ahead || callback.waits_for(&self.screen, events, through)
-            })
-            .collect();
-        if waiting.is_empty() {
-            return;
-        }
-        let index = &self.published.slots;
-        let rate = definition.program.rate();
-        let tick = state.shown_tick(tick, rate);
-        let alpha = state.way_through(1.0);
-        let picture = Picture {
-            world: state,
-            confirmed: None,
-            names: definition.program.names(),
-            events,
-            reached: through,
-            frame: Frame::sample(tick, alpha, false, self.screen.seconds, 0.0),
-            index,
-            page,
-            alpha,
-            saves: (
-                &self.saves,
-                &definition.program.content,
-                &definition.program.prefabs,
-            ),
-            offered: Offered {
-                local: &self.local_settings,
-                shared: &definition.shared_settings,
-                world_is_theirs: false,
-            },
-        };
-        let screen = &mut self.screen;
-        // Where the game goes from here, and whether it waits, is no longer this scene's to ask.
-        let pause = screen.submission.requested_pause.take();
-        let scene = screen.submission.requested_scene.get_mut().take();
-        // What the player pressed since is for the new scene's first picture.
-        let pressed = screen.input.put_presses_by();
-        let interface = screen.interface.get_mut();
-        interface.activation = None;
-        interface.edits.clear();
-        let has_menu = callbacks.iter().any(FrameCallback::is_menu);
-        let told = screen.call(waiting.into_iter(), has_menu, picture);
-        screen.input.give_presses_back(pressed);
-        screen.submission.requested_pause.set(pause);
-        screen.submission.requested_scene.replace(scene);
-        if let Err(fault) = told {
-            screen.diagnostics.push(fault.to_string());
-        }
-        finish_sound(
-            screen,
-            state,
-            index,
-            page,
-            Some(events),
-            [alpha, 0.0],
-            hosted,
-        );
     }
 }

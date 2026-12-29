@@ -69,12 +69,7 @@ fn move_sprite(mut actors: Query<'_, (&Sprite, &mut Transform2d)>) {
 
 #[cfg(target_os = "macos")]
 fn observed(host: &Offscreen<Hosted>) -> Witness {
-    host.host()
-        .source()
-        .game
-        .borrow_mut()
-        .presentation
-        .screen
+    host.host().source().game.borrow_mut().presentation.viewers[0]
         .value::<Witness>()
         .expect("proof frame function ran")
 }
@@ -143,9 +138,7 @@ fn verify_picture(
     assert!(from[0] < to[0]);
     let tick = page.id().tick;
     assert_eq!(image.sample.tick, tick);
-    let witness = game
-        .presentation
-        .screen
+    let witness = game.presentation.viewers[0]
         .value::<Witness>()
         .expect("proof frame function ran");
     let state = &game.session.world.authority.state;
@@ -359,7 +352,10 @@ fn prove_replacement_camera(
         if (2..=7).contains(&tick) {
             let game = host.host().source().game.borrow_mut();
             let actor = game.players().character(Player::FIRST);
-            let centre = game.presentation.screen.value::<Camera2d>().unwrap().centre;
+            let centre = game.presentation.viewers[0]
+                .value::<Camera2d>()
+                .unwrap()
+                .centre;
             match tick {
                 2 | 3 => assert_eq!((actor, centre), (Some(original), [2.5, 0.0])),
                 4 | 5 => assert_eq!((actor, centre), (None, [2.5, 0.0])),

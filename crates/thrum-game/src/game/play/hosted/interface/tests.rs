@@ -698,12 +698,12 @@ mod touch {
             });
             let (viewport, insets) = display.touch_metrics(extent);
             game.screen().touch_viewport(viewport, insets);
-            game.presentation.screen.input.touch.visible = true;
+            game.presentation.viewers[0].input.touch.visible = true;
             let paint = |display: &mut Display, game: &TestGame| {
-                let overlay = game.presentation.screen.input.touch.overlay();
+                let overlay = game.presentation.viewers[0].input.touch.overlay();
                 display.paint(extent, &[], overlay.as_ref(), |_| {});
                 display.submitted(
-                    &mut game.presentation.screen.interface.borrow_mut(),
+                    &mut game.presentation.viewers[0].interface.borrow_mut(),
                     Duration::ZERO,
                 );
             };
@@ -730,9 +730,7 @@ mod touch {
             let pushed = [thumb[0] + 20.0 * density, thumb[1]];
             let push = Event::Move(Contact::Touch(2), pushed);
             display.route(push, Duration::ZERO, &mut game);
-            let touch = game
-                .presentation
-                .screen
+            let touch = game.presentation.viewers[0]
                 .input
                 .touch
                 .overlay()

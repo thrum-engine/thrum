@@ -160,7 +160,9 @@ impl TestGame {
         let Some(link) = &mut self.session.dev_link else {
             return false;
         };
-        self.presentation.screen.left_out.get_or_insert_default();
+        self.presentation.viewers[0]
+            .left_out
+            .get_or_insert_default();
         for Envelope { id, request } in link.receive() {
             if let Request::Picture {
                 step,
@@ -219,7 +221,7 @@ impl TestGame {
         link.flush();
         if link.closed() {
             let link = self.session.dev_link.take().expect("attached tool");
-            self.presentation.screen.tool_hold = None;
+            self.presentation.viewers[0].tool_hold = None;
             self.hold_carried(false);
             for hold in link.actions {
                 if hold.epoch.is_some()
@@ -584,8 +586,8 @@ impl TestGame {
             }
             return Ok(());
         };
-        let first = self.presentation.screen.seats.seating.people()[0].player;
-        let screen = &self.presentation.screen.input;
+        let first = self.presentation.viewers[0].seats.seating.people()[0].player;
+        let screen = &self.presentation.viewers[0].input;
         let roster = &self.session.world.authority.state.players.roster;
         link.actions.retain_mut(|hold| {
             if roster.get(hold.player).is_none() {
@@ -768,7 +770,7 @@ impl TestGame {
             .iter()
             .filter(|hold| {
                 hold.player == player
-                    && (hold.eligible(&self.presentation.screen.input)
+                    && (hold.eligible(&self.presentation.viewers[0].input)
                         || hold.action.edit.holds_still())
             })
             .find(|hold| hold.action.map == map && hold.action.field == field)
@@ -782,7 +784,7 @@ impl TestGame {
     pub(super) fn count_dev_action_tick(&mut self) {
         if let Some(link) = &mut self.session.dev_link {
             for action in &mut link.actions {
-                if action.eligible(&self.presentation.screen.input)
+                if action.eligible(&self.presentation.viewers[0].input)
                     && let Some(left) = &mut action.action.ticks
                 {
                     *left = left.saturating_sub(1);
@@ -1209,9 +1211,9 @@ impl TestGame {
             .inputs
             .pause
             .retain(|request| request.ask != crate::runtime::PauseAsk::Switch(false));
-        if self.presentation.screen.tool_hold.is_none() {
+        if self.presentation.viewers[0].tool_hold.is_none() {
             let switch = self.session.world.authority.state.pause.as_ref();
-            self.presentation.screen.tool_hold =
+            self.presentation.viewers[0].tool_hold =
                 Some(switch.is_some_and(|pause| pause.by.is_some()));
         }
         self.keep_tool_hold()
@@ -1237,7 +1239,7 @@ impl TestGame {
             return Ok(());
         }
         // A game that paused itself under the tool's hold stays as a player would find it.
-        if self.presentation.screen.tool_hold.take() != Some(true)
+        if self.presentation.viewers[0].tool_hold.take() != Some(true)
             && self.session.world.authority.state.paused()
         {
             self.unpause();
@@ -1298,7 +1300,7 @@ impl TestGame {
 
     /// Whether sound is playing, what is, and every play that was not heard with its reason.
     fn sound_status(&self) -> Value {
-        let mut speaker = self.presentation.screen.speaker.borrow_mut();
+        let mut speaker = self.presentation.viewers[0].speaker.borrow_mut();
         speaker.settle();
         let music = speaker.music().track;
         let unheard: Vec<_> = speaker
@@ -1406,7 +1408,7 @@ impl TestGame {
             .as_ref()
             .and_then(|link| link.look.as_ref())
         {
-            let looks = self.presentation.screen.looks.borrow();
+            let looks = self.presentation.viewers[0].looks.borrow();
             let lamps = &looks.lamps;
             status["look"] = json!({
                 "parts": parts,
@@ -1784,7 +1786,7 @@ impl TestGame {
                 "too many events before the next sample",
             ));
         }
-        let epoch = self.presentation.screen.input.binding_epoch(context);
+        let epoch = self.presentation.viewers[0].input.binding_epoch(context);
         pending.push(LinkedAction {
             action,
             player,

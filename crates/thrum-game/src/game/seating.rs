@@ -75,32 +75,6 @@ impl LocalPlayers {
     }
 }
 
-/// How people at one machine share a scene's picture, for [`Scene::split`](crate::Scene::split).
-///
-/// ```
-/// use thrum::prelude::*;
-/// fn arena(scene: &mut Scene) { scene.split(Split::shared()); }
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[must_use]
-pub struct Split(());
-
-impl Split {
-    /// One picture for everyone, from one camera. Frame functions run once, for the first player.
-    /// Give the scene a camera that keeps everybody in view, or one that stands still.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn arena(scene: &mut Scene) {
-    ///     scene.camera(Camera2d::fit(24.0, 14.0).keeping_us_in_view(40.0));
-    ///     scene.split(Split::shared());
-    /// }
-    /// ```
-    pub const fn shared() -> Self {
-        Self(())
-    }
-}
-
 /// Whether a key is on the right half of the keyboard: right of T, G and B, with the arrows and Enter.
 pub(crate) const fn on_the_right(key: Key) -> bool {
     matches!(

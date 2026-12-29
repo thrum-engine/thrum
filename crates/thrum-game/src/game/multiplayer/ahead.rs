@@ -181,10 +181,7 @@ impl MatchWorld {
         let started = Instant::now();
         let stepped = step(self);
         let took = started.elapsed();
-        let there = self
-            .game
-            .presentation
-            .screen
+        let there = self.game.presentation.viewers[0]
             .prediction
             .whole
             .waits_for()
@@ -208,8 +205,8 @@ impl MatchWorld {
                 "the next tick waits for a host confirmation",
             ));
         }
-        if !self.game.presentation.screen.prediction.whole.on() {
-            let screen = &mut self.game.presentation.screen;
+        if !self.game.presentation.viewers[0].prediction.whole.on() {
+            let screen = &mut self.game.presentation.viewers[0];
             let rate = self.game.definition.program.rate();
             let tick = self.game.session.world.runtime.tick();
             screen.prediction.play_whole(tick, rate);
@@ -268,9 +265,7 @@ impl MatchWorld {
             self.guesses.retain(tick, digest);
         }
         self.game.settle_told(tick);
-        self.game
-            .presentation
-            .screen
+        self.game.presentation.viewers[0]
             .predicted_events
             .certain(&events, |_| 0);
         if !self.game.session.hosted {
@@ -288,13 +283,13 @@ impl MatchWorld {
     pub(super) fn show_ahead(&mut self, position: Option<f64>) {
         let game = &mut self.game;
         game.tell_again();
-        let whole = &mut game.presentation.screen.prediction.whole;
+        let whole = &mut game.presentation.viewers[0].prediction.whole;
         if whole.on() {
             let last = game.session.world.runtime.tick().saturating_sub(1) as f64;
             whole.sample(position.map_or(1.0, |at| (at - last).clamp(0.0, 1.0) as f32));
             let behind = 1.0 - f64::from(whole.alpha());
             let shown = reached(game.session.world.runtime.tick(), behind);
-            game.presentation.screen.predicted_events.reach(shown);
+            game.presentation.viewers[0].predicted_events.reach(shown);
             game.publish_screen_page();
         }
     }
@@ -314,10 +309,7 @@ impl MatchWorld {
             crate::notice::say(&why);
         }
         let net = &mut self.game.session.match_network;
-        net.taken_back = self
-            .game
-            .presentation
-            .screen
+        net.taken_back = self.game.presentation.viewers[0]
             .predicted_events
             .ledger
             .effects
@@ -328,9 +320,9 @@ impl MatchWorld {
 
     /// The world is the match's again and no more.
     pub(super) fn stop_playing_ahead(&mut self) {
-        if self.game.presentation.screen.prediction.whole.on() {
+        if self.game.presentation.viewers[0].prediction.whole.on() {
             self.game.tell_again();
-            let screen = &mut self.game.presentation.screen;
+            let screen = &mut self.game.presentation.viewers[0];
             screen.prediction.whole.stop();
             screen.predicted_events.early = self.controller_rules.is_some();
             self.game.hear_from_here();
@@ -366,7 +358,7 @@ impl TestGame {
                     1,
                 )
                 .map_err(crate::game::history_error)?;
-            self.presentation.screen.prediction.whole.undid();
+            self.presentation.viewers[0].prediction.whole.undid();
             return Err(Error::invalid("guess", "another scene waits for the host"));
         }
         self.session.world.candidate.offer_notices.clear();
@@ -398,10 +390,12 @@ impl TestGame {
             three: paired(&last.1, &now.1),
         };
         let after = self.session.world.runtime.tick();
-        let whole = &mut self.presentation.screen.prediction.whole;
+        let whole = &mut self.presentation.viewers[0].prediction.whole;
         whole.go_back([after, tick], scene_entry, stood, steps);
         self.presentation.passed = (ticks == 1).then_some(last);
-        self.presentation.screen.predicted_events.play_again(after);
+        self.presentation.viewers[0]
+            .predicted_events
+            .play_again(after);
         Ok(())
     }
 
@@ -471,7 +465,7 @@ impl TestGame {
                     deep.or_else(flat).map(glam::Vec3::from_array)
                 })
             });
-        let whole = &mut self.presentation.screen.prediction.whole;
+        let whole = &mut self.presentation.viewers[0].prediction.whole;
         whole.births.note(tick, born.unwrap_or_default());
         whole.jumps(committed.pose_cuts.iter().copied());
         // The world is on its way back to where the screen last had it.
@@ -494,8 +488,7 @@ impl TestGame {
             // Which of the things made by now are ones that the screen knows is seen once all of them are made.
             let events = happened.events.select(|_, _| true);
             committed.fresh_emissions = std::mem::replace(&mut happened.events, events);
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .predicted_events
                 .again
                 .push(happened);
@@ -510,17 +503,16 @@ impl TestGame {
                 three: paired(&last.1, &now.1),
             };
             let entry = self.session.world.authority.state.stage.scene_entry;
-            self.presentation
-                .screen
+            self.presentation.viewers[0]
                 .prediction
                 .whole
                 .arrive(entry, &now);
         }
         #[cfg(not(thrum_flat))]
-        if self.presentation.screen.prediction.whole.reaches(tick) {
+        if self.presentation.viewers[0].prediction.whole.reaches(tick) {
             self.sample_figures();
         }
-        for before in std::mem::take(&mut self.presentation.screen.predicted_events.again) {
+        for before in std::mem::take(&mut self.presentation.viewers[0].predicted_events.again) {
             self.tell(&before);
         }
         self.tell(&happened);
@@ -545,7 +537,7 @@ impl TestGame {
 
     /// Tell the ticks that were played again so far, though the world is not back where it was.
     fn tell_again(&mut self) {
-        let again = std::mem::take(&mut self.presentation.screen.predicted_events.again);
+        let again = std::mem::take(&mut self.presentation.viewers[0].predicted_events.again);
         if !again.is_empty() {
             self.recognize(true);
         }
@@ -560,33 +552,35 @@ impl TestGame {
         #[cfg(thrum_flat)]
         let _ = again;
         let near = told::near(self.definition.program.rate());
-        let renumbered = self
-            .presentation
-            .screen
+        let renumbered = self.presentation.viewers[0]
             .prediction
             .whole
             .births
             .recognize(near);
         if !renumbered.is_empty() {
-            self.presentation.screen.renumber(&renumbered);
+            self.presentation.viewers[0].renumber(&renumbered);
         }
         #[cfg(not(thrum_flat))]
         if again {
             let rows = |entity: Entity| self.session.world.runtime.handle(entity.stable());
-            self.presentation.screen.figures.find(&rows);
+            self.presentation.viewers[0].figures.find(&rows);
         }
     }
 
     fn enter_scene_ahead(&mut self, tick: u64) {
         self.presentation
             .finish_scene(&self.definition, self.session.hosted);
-        self.presentation.screen.predicted_events.reset();
-        self.presentation.screen.prediction.whole.births.forget();
+        self.presentation.viewers[0].predicted_events.reset();
+        self.presentation.viewers[0]
+            .prediction
+            .whole
+            .births
+            .forget();
         if let Some(events) = &mut self.presentation.frames_events {
             let before = events.counts_through(tick.checked_sub(1));
             for callback in &self.definition.frames[self.session.world.authority.state.stage.scene]
             {
-                callback.enter_scene(&mut self.presentation.screen, tick, &before);
+                callback.enter_scene(&mut self.presentation.viewers[0], tick, &before);
             }
         }
     }
@@ -595,7 +589,7 @@ impl TestGame {
     fn tell(&mut self, happened: &Happened) {
         let tick = happened.tick;
         let near = told::near(self.definition.program.rate());
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.presentation.viewers[0];
         let names = &screen.prediction.whole.births.names;
         let heard = &mut screen.predicted_events;
         for &entity in &happened.cuts {
@@ -631,21 +625,19 @@ impl TestGame {
     /// Show a tick of the match itself, and pass what it bears out to what waited for that.
     pub(in crate::game) fn show_confirmed_tick(&mut self, committed: &mut CommittedTickRecord) {
         self.show_tick(true, committed);
-        self.presentation
-            .screen
+        self.presentation.viewers[0]
             .predicted_events
             .certain(&committed.fresh_emissions, committed.unseen_from());
     }
 
     fn settle_told(&mut self, tick: u64) {
         let near = told::near(self.definition.program.rate());
-        self.presentation
-            .screen
+        self.presentation.viewers[0]
             .predicted_events
             .ledger
             .settle(tick, near);
         let lives = |entity: Entity| self.session.world.runtime.handle(entity.stable()).is_some();
-        let births = &mut self.presentation.screen.prediction.whole.births;
+        let births = &mut self.presentation.viewers[0].prediction.whole.births;
         births.settle(tick, near, lives);
     }
 
@@ -656,7 +648,7 @@ impl TestGame {
             let lost = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
             for callback in self.definition.frames.iter().flatten() {
-                callback.rewind(&mut self.presentation.screen, tick, &restored, lost);
+                callback.rewind(&mut self.presentation.viewers[0], tick, &restored, lost);
             }
         }
     }

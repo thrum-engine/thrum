@@ -6,7 +6,7 @@
 use crate::{
     Camera3d, Collider3d, Entity, Transform3d,
     frame::{
-        ScreenState,
+        ViewerScreen,
         camera::Target,
         camera3d::{Followed, Room},
         held::Hand,
@@ -46,7 +46,7 @@ pub(super) struct Settled {
 
 impl Picture<'_> {
     /// The middle of several people, and how far they stand from it.
-    fn between(self, people: &[Entity], screen: &ScreenState) -> Option<Followed> {
+    fn between(self, people: &[Entity], screen: &ViewerScreen) -> Option<Followed> {
         let standing = screen.standing(self.state, self.index);
         let stood = standing.showing(self.alpha, None);
         let mut ends: Option<[[f32; 3]; 2]> = None;
@@ -78,7 +78,7 @@ impl Picture<'_> {
         })
     }
 
-    fn followed(self, camera: &Camera3d, screen: &mut ScreenState) -> Option<Followed> {
+    fn followed(self, camera: &Camera3d, screen: &mut ViewerScreen) -> Option<Followed> {
         let player = screen.player.unwrap_or(crate::Player::FIRST);
         let (entity, mine) = match camera.target {
             Target::Point => return None,
@@ -124,7 +124,7 @@ impl Picture<'_> {
         })
     }
 
-    fn settle(self, camera: &mut Camera3d, screen: &mut ScreenState, dt: f32) -> bool {
+    fn settle(self, camera: &mut Camera3d, screen: &mut ViewerScreen, dt: f32) -> bool {
         camera.turn_to(self.turn);
         let followed = self.followed(camera, screen);
         let room = Room {
@@ -137,7 +137,7 @@ impl Picture<'_> {
 
 /// Settle the screen's unshaken 3D view before the frame functions run.
 pub(super) fn settle_before_frame(
-    screen: &mut ScreenState,
+    screen: &mut ViewerScreen,
     picture: Picture<'_>,
 ) -> Option<Settled> {
     let mut camera = screen.value::<Camera3d>()?;
@@ -159,7 +159,7 @@ pub(super) fn settle_before_frame(
 /// give the picture its view and put what the player holds in front of it.
 pub(super) fn finish_after_frame(
     settled: Option<Settled>,
-    screen: &mut ScreenState,
+    screen: &mut ViewerScreen,
     picture: Picture<'_>,
 ) {
     let (Some(settled), Some(mut camera)) = (settled, screen.value::<Camera3d>()) else {

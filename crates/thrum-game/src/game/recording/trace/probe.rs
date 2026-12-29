@@ -127,9 +127,7 @@ pub(super) fn replace_outputs(
     input: &mut super::TickInputs,
     events: &[super::Observation],
 ) -> Result<usize> {
-    let mut queued = game
-        .presentation
-        .screen
+    let mut queued = game.presentation.viewers[0]
         .submission
         .outbox
         .get_mut()
@@ -184,5 +182,9 @@ pub(super) fn replace_outputs(
     {
         input.commands.pop();
     }
-    Ok(game.presentation.screen.submission.replies.get_mut().len())
+    Ok(game.presentation.viewers[0]
+        .submission
+        .replies
+        .get_mut()
+        .len())
 }
