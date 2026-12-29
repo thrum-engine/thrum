@@ -166,6 +166,7 @@ impl Column {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "multiplayer"))]
     pub(crate) fn stable_schema(self) -> ComponentSchemaId {
         (self.schema)(crate::ids::Epoch::Canonical)
     }

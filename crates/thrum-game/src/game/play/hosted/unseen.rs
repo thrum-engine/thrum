@@ -23,8 +23,11 @@ impl Hosted {
     /// Keep all that a player would have heard of this run, or of one sound in it, for whoever
     /// listens to it.
     pub(in crate::game::play) fn keep_heard(&mut self, only: Option<&str>) -> Result<(), String> {
-        if let Some(game) = &mut self.game
-            && let Some(output) = &mut game.presentation.viewers[0].speaker.get_mut().output
+        if let Some(assembly) = &mut self.assembly
+            && let Some(output) = &mut assembly.game.presentation.viewers[0]
+                .speaker
+                .get_mut()
+                .output
         {
             output.keep_all();
             output.only(only)?;
@@ -35,8 +38,9 @@ impl Hosted {
     /// Play this game without drawing it, for pictures of this size.
     pub(in crate::game::play) fn unseen(mut self, extent: [u32; 2]) -> Result<Unseen, GameError> {
         let game = self
-            .game
+            .assembly
             .take()
+            .map(|assembly| assembly.game)
             .ok_or_else(|| rejected("game was already prepared"))?;
         let clock = clock_of(&game)?;
         #[cfg(thrum_ui)]

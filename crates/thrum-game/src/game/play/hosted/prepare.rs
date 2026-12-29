@@ -14,12 +14,12 @@ use thrum_render::runtime::{RenderWorld, SceneSource, SpriteSceneRequests};
 use super::interface;
 #[cfg(feature = "dev")]
 use super::overlay;
-#[cfg(target_os = "macos")]
-use super::watched;
 use super::{
     AssetReader, Gpu, Hosted, Prepared, Retained, SceneState, Source, World, clock_of, picture,
-    rejected, scene_lighting, shape_sprite_scene,
+    scene_lighting, shape_sprite_scene,
 };
+#[cfg(target_os = "macos")]
+use super::{rejected, watched};
 
 #[cfg(feature = "dev")]
 fn adapter_told(capabilities: &thrum_render::capabilities::DeviceContext) -> serde_json::Value {
@@ -40,6 +40,107 @@ fn adapter_told(capabilities: &thrum_render::capabilities::DeviceContext) -> ser
 
 #[cfg(not(thrum_flat))]
 use super::{Solid, lands, outdoors, solids};
+
+/// All the inputs that first launch and a replacement must validate before
+/// the first GPU allocation. The shell consumes an assembly exactly once.
+pub(super) struct SceneAssembly {
+    pub(super) game: super::RunningGame,
+    pub(super) assets: super::Assets,
+    pub(super) cooked: Option<super::CookedSource>,
+    pub(super) requirements: SceneRequirements,
+    #[cfg(not(thrum_flat))]
+    pub(super) opening: bool,
+    #[cfg(all(thrum_ui, feature = "dev", target_os = "macos"))]
+    pub(super) output: Option<thrum_app::OutputMetrics>,
+}
+
+pub(super) struct SceneRequirements {
+    pub(super) capacity: u32,
+    sprite_capacity: u32,
+    tile_capacity: u32,
+    frame_capacity: u32,
+    world_capacity: u32,
+    #[cfg(thrum_ui)]
+    pub(super) interface: bool,
+}
+
+impl SceneRequirements {
+    pub(super) fn of(game: &super::TestGame, assets: &super::Assets) -> crate::Result<Self> {
+        let full = || crate::Error::invalid("scene capacity", "too many world sprite slots");
+        let capacity =
+            u32::try_from(game.session.world.runtime.read().capacity()).map_err(|_| full())?;
+        // A shape and a cooked sprite can occupy the same entity.
+        let sprite_capacity = if assets.frames.is_empty() {
+            0
+        } else {
+            capacity
+        };
+        let frame_capacity = capacity
+            .checked_add(2048)
+            .and_then(|n| n.checked_add(game.max_particle_capacity()))
+            .ok_or_else(full)?;
+        let tile_capacity = if assets.tiles.values().any(|tiles| !tiles.is_empty()) {
+            frame_capacity
+        } else {
+            0
+        };
+        let world_capacity = capacity
+            .checked_add(sprite_capacity)
+            .and_then(|n| n.checked_add(tile_capacity))
+            .ok_or_else(full)?;
+        Ok(Self {
+            capacity,
+            sprite_capacity,
+            tile_capacity,
+            frame_capacity,
+            world_capacity,
+            #[cfg(thrum_ui)]
+            interface: assets.has_pictures()
+                || game
+                    .definition
+                    .frames
+                    .iter()
+                    .flatten()
+                    .any(|frame| frame.uses_ui)
+                || game.has_touch_bindings(),
+        })
+    }
+
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    pub(super) fn budget(
+        &self,
+        game: &super::TestGame,
+        extent: [u32; 2],
+    ) -> thrum_render::runtime::staging::SceneBudget {
+        // Count full-size attachments before dynamic resolution. The two
+        // flights share an eye's scratch sequentially across panes. Leave
+        // room for the resolve, display and temporal histories as well.
+        let pixels = u64::from(extent[0]) * u64::from(extent[1]);
+        let eyes = u64::try_from(game.presentation.screen_count(&game.definition))
+            .unwrap_or(4)
+            .max(1);
+        let rows = u64::from(self.frame_capacity) + u64::from(self.world_capacity);
+        let deep = game.is_3d();
+        let targets = pixels.saturating_mul(if deep { 112 } else { 24 });
+        let mut estimated = targets.saturating_add(rows * 128);
+        if deep {
+            // Fixed shadow and probe working sets, plus per-eye exposure
+            // and culling. Existing device leases retain immutable products.
+            let instances =
+                u64::from(self.capacity) * size_of::<thrum_render::abi::InstanceRecord>() as u64;
+            estimated =
+                estimated.saturating_add((48 + 4 * eyes) * 1024 * 1024 + instances * (2 + eyes));
+            if game.definition.weather {
+                estimated = estimated
+                    .saturating_add(pixels.saturating_mul(8).saturating_add(32 * 1024 * 1024));
+            }
+        }
+        thrum_render::runtime::staging::SceneBudget {
+            estimated,
+            allowance: None,
+        }
+    }
+}
 
 impl Hosted {
     fn world(
@@ -94,12 +195,28 @@ impl Hosted {
         gpu: Gpu<'_>,
         map_source: impl FnOnce(Source) -> V,
     ) -> Result<Prepared<World, V>, GameError> {
-        let game = self
-            .game
+        let SceneAssembly {
+            game,
+            assets,
+            cooked,
+            requirements,
+            #[cfg(not(thrum_flat))]
+            opening,
+            #[cfg(all(thrum_ui, feature = "dev", target_os = "macos"))]
+            output,
+        } = self
+            .assembly
             .take()
             .ok_or_else(|| GameError::Rejected("game was already prepared".into()))?;
-        let capacity =
-            u32::try_from(game.session.world.runtime.read().capacity()).unwrap_or(u32::MAX);
+        let SceneRequirements {
+            capacity,
+            sprite_capacity,
+            tile_capacity,
+            frame_capacity,
+            world_capacity,
+            #[cfg(thrum_ui)]
+                interface: _,
+        } = requirements;
         let game = SceneState::new(game);
         #[cfg(feature = "dev")]
         if let Some(link) = &mut game.borrow_mut().session.dev_link {
@@ -116,7 +233,16 @@ impl Hosted {
         };
         #[cfg(thrum_ui)]
         let interface = (self.has_interface || bare)
-            .then(|| interface::Display::new(&game.borrow_mut().definition.theme))
+            .then(|| {
+                let game = game.borrow_mut();
+                let theme = &game.definition.theme;
+                #[cfg(all(feature = "dev", target_os = "macos"))]
+                if !opening {
+                    return interface::Display::for_reload(Some(theme), output)
+                        .map(|display| display.expect("theme present"));
+                }
+                interface::Display::new(theme)
+            })
             .transpose()?
             .map(|display| SceneState::new(display.read_by(&self.reader)));
         let mut world = self.world(
@@ -127,37 +253,14 @@ impl Hosted {
         if let Some(entry) = &mut world.scene_entry {
             entry.publish(&game.borrow_mut());
         }
-        // A game can put a shape and a cooked sprite on the same entity.
-        // Keep their renderer slots distinct without growing shape-only hosts.
-        let sprite_capacity = if self.assets.frames.is_empty() {
-            0
-        } else {
-            capacity
-        };
-        let frame_capacity = capacity
-            .saturating_add(2048)
-            .saturating_add(game.borrow_mut().max_particle_capacity());
-        let tile_capacity = if self.assets.tiles.values().any(|tiles| !tiles.is_empty()) {
-            frame_capacity
-        } else {
-            0
-        };
         let mut scene = shape_sprite_scene(frame_capacity);
         scene.set_lighting(scene_lighting(&game.borrow_mut().definition.views));
-        self.assets.keep_shaders(&game.borrow_mut());
-        scene.world_capacity = capacity
-            .checked_add(sprite_capacity)
-            .and_then(|total| total.checked_add(tile_capacity))
-            .ok_or_else(|| rejected("too many world sprite slots"))?;
+        scene.world_capacity = world_capacity;
         #[cfg(not(thrum_flat))]
-        let cooked = self.cooked.clone();
+        let source_store = cooked.clone();
         #[cfg(not(thrum_flat))]
-        let (assets, contribution) = AssetReader::prepare(
-            std::mem::take(&mut self.assets),
-            self.cooked.take(),
-            &mut scene,
-            (&game.borrow_mut(), true),
-        )?;
+        let (assets, contribution) =
+            AssetReader::prepare(assets, cooked, &mut scene, (&game.borrow_mut(), opening))?;
         #[cfg(not(thrum_flat))]
         let products = contribution.as_ref();
         #[cfg(not(thrum_flat))]
@@ -185,17 +288,13 @@ impl Hosted {
                     game.render_setup(),
                     capacity,
                     gpu.capabilities,
-                    cooked,
+                    source_store,
                     products,
                 ))
             })
         };
         #[cfg(thrum_flat)]
-        let assets = AssetReader::exported(
-            std::mem::take(&mut self.assets),
-            self.cooked.take(),
-            &mut scene,
-        )?;
+        let assets = AssetReader::exported(assets, cooked, &mut scene)?;
         let source = Source {
             game,
             #[cfg(not(thrum_flat))]
@@ -228,6 +327,8 @@ impl Hosted {
             reader: self.reader.clone(),
             #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
             interface_output: None,
+            #[cfg(all(feature = "dev", target_os = "macos"))]
+            draw_policy: (self.offscreen, self.still),
             assets,
             retained: RefCell::new(Retained::new(capacity, sprite_capacity, tile_capacity)),
             reload_generation: 0,

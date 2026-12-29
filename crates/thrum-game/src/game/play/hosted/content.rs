@@ -82,12 +82,29 @@ pub(super) fn replace(
     mut next: TestGame,
     assets: &crate::game::assets::Assets,
 ) {
+    handoff(current, &mut next, assets);
+    #[cfg(feature = "multiplayer")]
+    {
+        *current = RunningGame::Solo(Box::new(next));
+    }
+    #[cfg(not(feature = "multiplayer"))]
+    {
+        *current = next;
+    }
+}
+
+/// Called only after the replacement has passed the last fallible check.
+pub(super) fn handoff(
+    current: &mut RunningGame,
+    next: &mut TestGame,
+    assets: &crate::game::assets::Assets,
+) {
     let _ended = current.finish_recording_at_reload();
     #[cfg(all(
         feature = "sound",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    keep_sound(current, &mut next, assets);
+    keep_sound(current, next, assets);
     #[cfg(not(all(
         feature = "sound",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
@@ -121,14 +138,6 @@ pub(super) fn replace(
         .storage
         .carry_on(&mut current.session.saves.storage);
     next.carry_choices(current);
-    #[cfg(feature = "multiplayer")]
-    {
-        *current = RunningGame::Solo(Box::new(next));
-    }
-    #[cfg(not(feature = "multiplayer"))]
-    {
-        *current = next;
-    }
 }
 
 pub(super) fn reply(source: &Source, id: u64, result: crate::Result<Value>) {

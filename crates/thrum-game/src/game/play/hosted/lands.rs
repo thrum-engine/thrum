@@ -88,13 +88,6 @@ impl Lands {
         Some(lands)
     }
 
-    /// Read the pictures of soils from here, which a reload may bring.
-    #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn read(&mut self, cooked: Option<CookedSource>, level: &Held) {
-        self.cooked = Cooked::new(cooked);
-        self.follow(level);
-    }
-
     /// Whether a game shows any ground that this draws.
     pub(super) fn needed(game: crate::game::PublishedView<'_>) -> bool {
         let mut grounds = game

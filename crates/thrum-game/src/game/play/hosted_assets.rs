@@ -18,6 +18,11 @@ pub(super) fn rejected(error: impl std::fmt::Display) -> thrum_app::GameError {
 
 pub(super) struct AssetReader {
     pub(super) catalog: Assets,
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    pub(super) report: Option<(
+        std::sync::Arc<std::sync::Mutex<thrum_asset_gpu::CookedStats>>,
+        thrum_asset_gpu::ProductLease,
+    )>,
     /// What the pictures wait for, in a game with a cooked store.
     #[cfg(not(thrum_flat))]
     pub(super) loading: Option<SceneState<Loading>>,
@@ -105,6 +110,10 @@ impl AssetReader {
         );
         Ok((
             Self {
+                #[cfg(all(feature = "dev", target_os = "macos"))]
+                report: assets
+                    .as_ref()
+                    .map(|assets| (assets.stats(), assets.lease())),
                 catalog,
                 loading,
                 props,

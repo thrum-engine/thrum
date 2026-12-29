@@ -57,3 +57,10 @@ fn a_paused_view_sleeps_until_screen_time_input_or_pipelines_need_a_picture_on_m
 fn a_shader_save_cannot_claim_an_unused_slot_before_a_code_save_on_metal() -> metal::Outcome {
     metal::shader_slots()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_candidate_keeps_the_session_recording_and_pixels_then_retries_on_metal()
+-> metal::Outcome {
+    metal::rejected_assembly()
+}

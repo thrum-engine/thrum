@@ -404,18 +404,16 @@ fn the_ticks_go_on_after_a_saved_change_however_long_the_game_ran() {
         }
         unseen.tick() - before
     };
+    let renew = |world: &mut super::World| {
+        let clock = super::clock_of(&world.game.borrow_mut()).expect("the next program's clock");
+        world.install_clock(clock);
+    };
     assert_eq!(play(&mut unseen, 0..200), 199);
-    unseen
-        .world
-        .renew_clock()
-        .expect("the next program's clock");
+    renew(&mut unseen.world);
     assert_eq!(play(&mut unseen, 200..300), 99);
     // The pause is taken by one more tick.
     unseen.world.game.borrow_mut().pause();
     assert_eq!(play(&mut unseen, 300..302), 1);
-    unseen
-        .world
-        .renew_clock()
-        .expect("the next program's clock");
+    renew(&mut unseen.world);
     assert_eq!(play(&mut unseen, 302..400), 0);
 }

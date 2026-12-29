@@ -176,7 +176,7 @@ struct FocusOnOpen;
     )
 )]
 pub(super) struct Hosted {
-    game: Option<RunningGame>,
+    assembly: Option<prepare::SceneAssembly>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
     app: thrum_app::HostApp,
     /// Draw at the picture's own size whatever it costs, where nobody plays to feel the rate.
@@ -185,8 +185,6 @@ pub(super) struct Hosted {
     /// Draw all of a picture before it is taken, with nothing that would come a moment later.
     #[cfg(target_os = "macos")]
     still: bool,
-    assets: Assets,
-    cooked: Option<CookedSource>,
     input: SharedInput,
     controls: Controls,
     settings_revision: u64,
@@ -298,13 +296,6 @@ impl Hosted {
         self.offscreen()
     }
 
-    #[cfg_attr(
-        not(feature = "dev"),
-        expect(
-            clippy::unnecessary_wraps,
-            reason = "only the maker's controls can be refused"
-        )
-    )]
     pub(super) fn with_game(
         mut game: RunningGame,
         assets: Assets,
@@ -346,6 +337,17 @@ impl Hosted {
             cooked.as_ref(),
             hears,
         );
+        Self::assembling(game, assets, cooked)
+    }
+
+    fn assembling(
+        game: RunningGame,
+        mut assets: Assets,
+        cooked: Option<CookedSource>,
+    ) -> crate::Result<Self> {
+        assets.verify_shaders(&game)?;
+        assets.keep_shaders(&game);
+        let requirements = prepare::SceneRequirements::of(&game, &assets)?;
         #[cfg(feature = "dev")]
         let (controls, settings_count) = Self::makers_controls(&game)?;
         // A finished game has none of it, and its player has the menu.
@@ -375,14 +377,7 @@ impl Hosted {
             #[cfg(target_os = "macos")]
             still: false,
             #[cfg(thrum_ui)]
-            has_interface: assets.has_pictures()
-                || game
-                    .definition
-                    .frames
-                    .iter()
-                    .flatten()
-                    .any(|frame| frame.uses_ui)
-                || game.has_touch_bindings(),
+            has_interface: requirements.interface,
             #[cfg(thrum_ui)]
             reader: interface::reader::Reader::default(),
             #[cfg(feature = "dev")]
@@ -393,9 +388,16 @@ impl Hosted {
             tools_url: None,
             #[cfg(feature = "dev")]
             dev_frames: game.session.dev_link.is_some().then(Arc::default),
-            game: Some(game),
-            assets,
-            cooked,
+            assembly: Some(prepare::SceneAssembly {
+                game,
+                assets,
+                cooked,
+                requirements,
+                #[cfg(not(thrum_flat))]
+                opening: true,
+                #[cfg(all(thrum_ui, feature = "dev", target_os = "macos"))]
+                output: None,
+            }),
             input: Arc::default(),
             settings_revision: controls.revision(),
             controls,
@@ -475,9 +477,10 @@ impl Hosted {
 
     #[cfg(target_os = "macos")]
     pub(super) fn rate(&self) -> u32 {
-        self.game
+        self.assembly
             .as_ref()
             .expect("unprepared game")
+            .game
             .definition
             .program
             .rate()
@@ -910,10 +913,8 @@ impl Game for Hosted {
                 moments::apply(host);
                 shaders::apply(host);
                 #[cfg(target_os = "macos")]
-                return reload::apply_pending(host);
-                #[cfg(not(target_os = "macos"))]
-                Ok::<(), GameError>(())
-            })?;
+                reload::apply_pending(host);
+            });
         }
         #[cfg(feature = "dev")]
         picture::report_look(host);
@@ -1177,7 +1178,7 @@ fn opens(loading: Option<&SceneState<loading::Loading>>, game: &TestGame) -> boo
 }
 
 /// The clock a game starts with, which stands still when the game does.
-fn clock_of(game: &RunningGame) -> Result<TickClock, GameError> {
+fn clock_of(game: &TestGame) -> Result<TickClock, GameError> {
     let settings = ClockConfig {
         tick_hz: NonZeroU32::new(game.definition.program.rate()).expect("validated tick rate"),
         max_queued_ticks: NonZeroU32::new(32).expect("nonzero queue"),
@@ -1241,12 +1242,11 @@ impl World {
     /// Give the program that took this one's place a clock. It begins with the next picture, since one
     /// that began with the run would owe every tick from there, and stand still for good.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    fn renew_clock(&mut self) -> Result<(), GameError> {
-        self.clock = clock_of(&self.game.borrow_mut())?;
+    fn install_clock(&mut self, clock: TickClock) {
+        self.clock = clock;
         self.clock.pause();
         self.held = true;
         self.overload = None;
-        Ok(())
     }
 
     /// The committed world's digest, as a test game's `digest` reads it.
@@ -2027,6 +2027,8 @@ pub(super) struct Source {
     // including the interval between removing and reintroducing a UI.
     #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
     interface_output: Option<thrum_app::OutputMetrics>,
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    draw_policy: (bool, bool),
     #[cfg(thrum_ui)]
     interface: Option<SceneState<interface::Display>>,
     #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]

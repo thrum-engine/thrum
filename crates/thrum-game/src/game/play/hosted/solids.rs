@@ -507,21 +507,6 @@ impl Solids {
             .go_on(&mut self.retained.borrow_mut().pictures);
     }
 
-    /// Read a reload's soils and pictures from where its assets are now.
-    #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn read_assets(
-        &self,
-        game: crate::game::PublishedView<'_>,
-        cooked: Option<CookedSource>,
-        lease: Option<thrum_asset_gpu::ProductLease>,
-    ) {
-        let mut retained = self.retained.borrow_mut();
-        retained.pictures.read(cooked.clone(), lease);
-        if let Some(lands) = &mut retained.lands {
-            lands.read(cooked, &game.state().environment.level3d);
-        }
-    }
-
     /// Whether these rows hold everything another build of the game can put in a level, and its
     /// cars.
     #[cfg(all(feature = "dev", target_os = "macos"))]

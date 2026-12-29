@@ -300,15 +300,6 @@ impl Shown {
         self.new = true;
     }
 
-    /// Read from where a reload's assets are.
-    #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn read(&mut self, cooked: Option<CookedSource>, lease: Option<ProductLease>) {
-        self.soils = Cooked::new(cooked);
-        self.lease = lease;
-        self.offered = None;
-        self.new = true;
-    }
-
     fn find(&mut self, laid: &Laid) -> Option<Found> {
         let id = laid.picture();
         if let Some(place) = self.places.iter().find(|place| place.id == id) {

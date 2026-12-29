@@ -241,6 +241,14 @@ pub(super) fn look() -> Outcome {
 }
 
 /// A square under a dark sky with one light, in 2D.
+fn fill_square(mut entities: Entities<'_>) {
+    let square = Shape2d::rect(4, 4).color(Color::rgb(0.6, 0.1, 0.05));
+    entities.spawn((Transform2d::at(0, 0), square));
+    entities.spawn((
+        Transform2d::at(1, 1),
+        Light2d::point(Color::rgb(1.0, 0.7, 0.4), 4),
+    ));
+}
 fn square(lighting: Option<Lighting2d>) -> Game {
     Game::new("Square").scene(move |scene: &mut Scene| {
         scene.background(Color::rgb(0.4, 0.4, 0.4));
@@ -248,14 +256,7 @@ fn square(lighting: Option<Lighting2d>) -> Game {
         if let Some(lighting) = lighting {
             scene.lighting(lighting);
         }
-        scene.on_enter(|mut entities: Entities<'_>| {
-            let square = Shape2d::rect(4, 4).color(Color::rgb(0.6, 0.1, 0.05));
-            entities.spawn((Transform2d::at(0, 0), square));
-            entities.spawn((
-                Transform2d::at(1, 1),
-                Light2d::point(Color::rgb(1.0, 0.7, 0.4), 4),
-            ));
-        });
+        scene.on_enter(fill_square);
     })
 }
 
@@ -492,5 +493,76 @@ pub(super) fn shader_slots() -> Outcome {
     install_program(host.host_mut(), game, next, true)?;
     assert_eq!(host.host().source().assets.shader_names, ["spare", "tint"]);
     assert!(host.step_at(Duration::from_millis(16))?.submitted);
+    Ok(())
+}
+
+pub(super) fn rejected_assembly() -> Outcome {
+    fn program(dark: bool) -> Game {
+        square(dark.then(|| Lighting2d::ambient(Color::NIGHT))).add(crate::RulesModule::declared(
+            module_path!(),
+            "crate::game::play::hosted::light_saves_tests::metal",
+            Some("reload-scene"),
+            None,
+            (None, None, "thrum", None),
+        ))
+    }
+    let opened = device()?;
+    let mut stage = Stage::new(&opened, program(false))?;
+    let old_picture = stage.picture(2)?;
+    let host = stage.host.host_mut();
+    let (definition, digest, mut next) = {
+        let mut current = host.source().game.borrow_mut();
+        current.start_recording()?;
+        let mut link = crate::dev::Connection::new(thrum_link::Link::default());
+        link.pending_go = Some((23, 700));
+        current.session.dev_link = Some(Box::new(link));
+        let handoff = current.take_code_handoff()?;
+        let (next, _) = content::start(&current, program(true), handoff)?;
+        (
+            std::sync::Arc::clone(&current.definition),
+            current.digest(),
+            next,
+        )
+    };
+    next.session.hosted = true;
+    let refused =
+        super::super::reload::install_checked(host, next, Assets::default(), false, |candidate| {
+            assert!(!std::sync::Arc::ptr_eq(
+                &candidate.source().game.borrow_mut().definition,
+                &definition
+            ));
+            Err(super::super::rejected(
+                "a pipeline was rejected after preparing the candidate",
+            ))
+        });
+    assert!(
+        refused
+            .expect_err("fault-injected pipeline")
+            .to_string()
+            .contains("a pipeline was rejected")
+    );
+    assert_eq!(host.source().reload_generation, 0);
+    {
+        let mut current = host.source().game.borrow_mut();
+        assert_eq!(current.digest(), digest);
+        assert!(std::sync::Arc::ptr_eq(&definition, &current.definition));
+        assert_eq!(
+            current
+                .session
+                .dev_link
+                .as_mut()
+                .expect("old connection")
+                .pending_go
+                .take(),
+            Some((23, 700))
+        );
+        assert!(current.finish_recording().is_some());
+    }
+    let unchanged = stage.picture(1)?;
+    assert_eq!(old_picture, unchanged);
+    stage.save(program(true))?;
+    assert_eq!(stage.host.host().source().reload_generation, 1);
+    let new_picture = stage.picture(2)?;
+    assert!(apart(&unchanged, &new_picture) > 0.1);
     Ok(())
 }
