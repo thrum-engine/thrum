@@ -101,6 +101,19 @@ mod geometry {
             self.high - self.low
         }
 
+        /// The two corners of the model's box in file coordinates, in metres. After tipping
+        /// a model onto its right side, the largest X coordinate is its distance below the origin.
+        ///
+        /// ```
+        /// use thrum::prelude::*;
+        /// const LOG: ModelAsset = ModelAsset::new("log", [-2.0, -0.5, -0.5], [2.0, 0.5, 0.5]);
+        /// let (low, high) = LOG.bounds();
+        /// assert_eq!(high - low, LOG.size());
+        /// ```
+        pub const fn bounds(self) -> (Vec3, Vec3) {
+            (self.low, self.high)
+        }
+
         /// The middle of the box.
         pub(crate) fn middle(self) -> Vec3 {
             (self.low + self.high) / 2

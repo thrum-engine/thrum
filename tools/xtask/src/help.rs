@@ -145,7 +145,7 @@ scene <folder>         Open the scene's window (macOS)
 scene <folder> --web   Serve it to Chrome
 
 Such as ./dev scene examples/starter. Edits to the scene's assets/ are cooked while it is open.
-THRUM_SCENE_ASSETS cooks another source folder.",
+SDK games use thrum run. Test fixtures can name another source with THRUM_SCENE_ASSETS.",
     },
     Entry {
         usage: "starter",

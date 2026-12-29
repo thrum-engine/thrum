@@ -4175,8 +4175,7 @@ dependencies = [
 name = "thrum-lighthouse"
 version = "0.1.0"
 dependencies = [
- "thrum-app",
- "thrum-scene-kit",
+ "thrum-game",
 ]
 
 [[package]]
@@ -4408,16 +4407,14 @@ dependencies = [
 name = "thrum-starter"
 version = "0.1.0"
 dependencies = [
- "thrum-app",
- "thrum-scene-kit",
+ "thrum-game",
 ]
 
 [[package]]
 name = "thrum-stones"
 version = "0.1.0"
 dependencies = [
- "thrum-app",
- "thrum-scene-kit",
+ "thrum-game",
 ]
 
 [[package]]

@@ -77,11 +77,11 @@ function png(rgba, width, height) {
 const source = path.join(output,'assets');
 await fs.cp('examples/starter/assets',source,{ recursive:true });
 const serveLog = await fs.open(path.join(output,'command.log'),'w');
-const command = spawn('./dev',['starter','--web'],{
+const command = spawn('./dev',['scene','tests/scene-kit','--web'],{
   env:{ ...process.env,THRUM_SCENE_ASSETS:source,THRUM_SCENE_OUTPUT:output,THRUM_SCENE_WEB_CAPTURE:'1' },stdio:['ignore',serveLog.fd,serveLog.fd],detached:true
 });
 let chrome, cdp, sid, failure;
-const results = { mode,command:'./dev starter --web',output };
+const results = { mode,command:'./dev scene tests/scene-kit --web',output };
 try {
   const url = await until(async()=> /SCENE_URL=(\S+)/.exec(await fs.readFile(path.join(output,'command.log'),'utf8'))?.[1], 'documented command URL',600000);
   results.url=url;
@@ -89,7 +89,7 @@ try {
     revision:execFileSync('git',['rev-parse','HEAD'],{ encoding:'utf8' }).trim(),files:{}
   };
   for(const file of ['web/scene_bg.wasm','web/page.js','web/host-page.js','web/thrum-controls.js','store/HEAD']) results.build.files[file]=hash(await fs.readFile(path.join(output,file)));
-  results.gameSource=hash(await fs.readFile('examples/starter/src/main.rs'));
+  results.gameSource=hash(await fs.readFile('tests/scene-kit/src/main.rs'));
   results.captureScope='Fixed still-scene checkpoints from the renderer submitted-output tap; DOM screenshots separately. Hardware WebGPU function only.';
   const profile=path.join(output,'chrome-profile');
   await fs.mkdir(profile);

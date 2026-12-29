@@ -81,7 +81,19 @@ case "${1:-}" in
   *) scene_folder= ;;
 esac
 if [ -n "$scene_folder" ]; then
-  "${THRUM_PYTHON:-python3}" scripts/scene_package.py --lock "$scene_folder" >/dev/null || exit 1
+  runner="$("${THRUM_PYTHON:-python3}" scripts/scene_package.py --runner "$scene_folder")" || exit 1
+  if [[ "$runner" == sdk ]]; then
+    # Cargo starts the workspace's SDK tool in the game folder, just like cargo play.
+    if [[ "$1" == starter ]]; then shift; else shift 2; fi
+    if [[ -n "${THRUM_CAPTURE_PNG:-}" ]]; then
+      capture="$THRUM_CAPTURE_PNG"
+      if [[ "$capture" != /* ]]; then capture="$PWD/$capture"; fi
+      set -- play --shot "$capture" --size 1600x900 "$@"
+    else
+      set -- play "$@"
+    fi
+    cd -- "$scene_folder"
+  fi
 fi
 if [[ "${1:-}" == play ]]; then
   exec rustup run "$thrum_channel" cargo run --locked --offline --quiet --package xtask -- "$@"

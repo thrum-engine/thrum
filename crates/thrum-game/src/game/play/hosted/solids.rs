@@ -1072,6 +1072,10 @@ impl Solids {
         let exposure = game.presentation.look.exposure + brighter + lens.stops() - shade;
         let mut seen = device_picture::meter_daylight(&seen, exposure, DARKEST_EV)?
             .with_lens(lens.picture(view.bend, game.presentation.eye().seconds_f64))?;
+        if lens.exposure_zones {
+            seen =
+                seen.with_display_overlay(thrum_render::synthetic::DisplayOverlay::ExposureZones);
+        }
         // By day the sky outshines every star, and a view with none does not draw their pass.
         if sky.toward_sun()[1] < 0.0 {
             seen = seen

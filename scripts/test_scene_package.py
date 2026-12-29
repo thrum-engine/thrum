@@ -33,6 +33,13 @@ class SceneResolution(unittest.TestCase):
         ids = [p["id"] for p in packages] if members is None else members
         return {"packages": list(packages), "workspace_members": ids}
 
+    def test_sdk_games_and_the_offscreen_fixture_use_distinct_runners(self):
+        for name, kind, expected in (("thrum-game", None, "sdk"), ("thrum-engine", None, "sdk"),
+                                     ("thrum-game", "dev", "fixture"), ("thrum-scene-kit", None, "fixture")):
+            scene = package(self.root, name + expected, "sunset", ["sunset"])
+            scene["dependencies"] = [{"name": name, "kind": kind, "rename": "thrum"}]
+            self.assertEqual(scene_package.runner("sunset", self.metadata(scene)), expected)
+
     def test_a_member_resolves_to_its_own_binary_name(self):
         scene = package(self.root, "examples/sunset", "thrum-sunset", ["sunset-window"])
         self.assertEqual(resolve(self.root, "examples/sunset/", self.metadata(scene)),

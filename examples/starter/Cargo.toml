@@ -5,17 +5,29 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Starter scene: a small place under a physically based sky, drawn with the standard look"
+description = "A small sunlit courtyard made with the Thrum SDK"
+autotests = false
 
-[lints]
-workspace = true
+[lib]
+test = false
+doctest = false
+
+[features]
+default = ["play"]
+play = ["thrum/play"]
 
 [dependencies]
-thrum-scene-kit = { path = "../../tests/scene-kit" }
-thrum-app = { path = "../../crates/thrum-app" }
+thrum = { package = "thrum-game", path = "../../crates/thrum-game", default-features = false }
 
-# The binary holds no test, so the test runner neither builds nor starts it as one.
 [[bin]]
 name = "thrum-starter"
 path = "src/main.rs"
+required-features = ["play"]
 test = false
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[lints]
+workspace = true

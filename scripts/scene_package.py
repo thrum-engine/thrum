@@ -1,10 +1,11 @@
 """Resolve a scene folder to its workspace package and window binary from Cargo's metadata.
 
-Usage: scene_package.py [--lock] <folder>
+Usage: scene_package.py [--lock|--runner] <folder>
 
 Prints `<package>\t<binary>`. With `--lock`, a folder that resolves is then added to Cargo.lock
 offline if the lockfile does not cover it yet; nothing is written for a folder that does not
-resolve. `./dev scene` and `./dev starter` call this before building.
+resolve. `--runner` also takes that step, printing the name of the runner instead.
+`./dev scene` and `./dev starter` call this before building.
 """
 
 import json
@@ -98,15 +99,26 @@ def lockfile_current(root):
     return result.returncode == 0
 
 
+def runner(package, metadata):
+    """Select the game's SDK from the resolved direct dependencies, even when renamed."""
+    entry = next(item for item in metadata["packages"] if item["name"] == package)
+    if any(edge.get("kind") is None and edge["name"] in ("thrum-game", "thrum-engine")
+           for edge in entry.get("dependencies", [])):
+        return "sdk"
+    return "fixture"
+
+
 def main(argv, root=None):
-    lock = argv[:1] == ["--lock"]
+    select = argv[:1] == ["--runner"]
+    lock = select or argv[:1] == ["--lock"]
     args = argv[1:] if lock else argv
     if len(args) != 1:
-        print("usage: scene_package.py [--lock] <folder>", file=sys.stderr)
+        print("usage: scene_package.py [--lock|--runner] <folder>", file=sys.stderr)
         return 2
     root = Path.cwd() if root is None else root
     try:
-        package, binary = resolve(root, args[0], workspace_metadata(root))
+        metadata = workspace_metadata(root)
+        package, binary = resolve(root, args[0], metadata)
     except SceneError as error:
         print(error, file=sys.stderr)
         return 1
@@ -120,7 +132,7 @@ def main(argv, root=None):
                   "not downloaded, run `cargo fetch --locked` once with a network connection, then rerun.",
                   file=sys.stderr)
             return 1
-    print(f"{package}\t{binary}")
+    print(runner(package, metadata) if select else f"{package}\t{binary}")
     return 0
 
 

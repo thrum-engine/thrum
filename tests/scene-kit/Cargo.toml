@@ -46,3 +46,8 @@ winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] 
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[bin]]
+name = "starter-fixture"
+path = "src/main.rs"
+test = false

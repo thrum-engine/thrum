@@ -616,15 +616,11 @@ dev_only_workspace_dependencies = ["thrum-test-support"]
 
 [packages.thrum-starter]
 manifest = "examples/starter/Cargo.toml"
-# G6 starter: the sky kit in thrum-app (which re-exports its controls and cooked-mesh types);
-# no engine game types. `./dev starter` cooks and watches its assets with thrum-cook as a
-# separate process, so it never depends on the authoring cooker.
-allowed_workspace_dependencies = ["thrum-app", "thrum-scene-kit"]
+allowed_workspace_dependencies = ["thrum-game"]
 
 [packages.thrum-lighthouse]
 manifest = "examples/lighthouse/Cargo.toml"
-# G6 creator trial: the third fresh-agent scene (a lighthouse), kept compiling against the kit.
-allowed_workspace_dependencies = ["thrum-app", "thrum-scene-kit"]
+allowed_workspace_dependencies = ["thrum-game"]
 
 [packages.cooked-cliff]
 manifest = "tests/cooked-cliff/Cargo.toml"
@@ -664,8 +660,7 @@ allowed_workspace_dependencies = ["thrum-app", "thrum-asset", "thrum-scene-kit"]
 
 [packages.thrum-stones]
 manifest = "examples/stones/Cargo.toml"
-# G6 creator trial: the first fresh-agent scene (a stone circle at dawn), ported to the kit.
-allowed_workspace_dependencies = ["thrum-app", "thrum-scene-kit"]
+allowed_workspace_dependencies = ["thrum-game"]
 
 [packages.v1-game-ios]
 manifest = "tests/v1-game-ios/Cargo.toml"

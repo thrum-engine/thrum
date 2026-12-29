@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Witness saved parameter, material and asset edits reaching the real starter without a key press.
+"""Witness saved parameter, material and asset edits reaching the fixed starter fixture without a key press.
 
-Runs `./dev starter` in live capture mode (THRUM_CAPTURE_PNG with THRUM_CAPTURE_LIVE) on
+Runs `./dev scene tests/scene-kit` in live capture mode (THRUM_CAPTURE_PNG with THRUM_CAPTURE_LIVE) on
 temporary copies of the starter's parameter file, material and assets, saves a scripted series of
 valid and invalid edits, and checks each save's report line and whether its PNG changed. An asset
 rename the cooker accepts but the starter's placements cannot draw must be reported while the
@@ -29,10 +29,11 @@ from pathlib import Path
 import device_lock
 
 REPO = Path(__file__).resolve().parent.parent
-STARTER = REPO / "examples" / "starter"
+STARTER = REPO / "tests" / "scene-kit"
+ASSETS = REPO / "examples" / "starter" / "assets"
 LIVE_SECONDS = 90
-# What `./dev starter` builds before it runs, so that run finds it built.
-BUILD = ["build", "--locked", "--offline", "--release", "--package", "thrum-starter", "--bin", "thrum-starter",
+# What `./dev scene tests/scene-kit` builds before it runs, so that run finds it built.
+BUILD = ["build", "--locked", "--offline", "--release", "--package", "thrum-scene-kit", "--bin", "starter-fixture",
          "--package", "thrum-cook", "--bins", "--features", "thrum-scene-kit/dev-link"]
 LINE_WAIT = 30.0
 QUIET_WAIT = 1.5
@@ -94,7 +95,7 @@ class Scene:
         )
         self.log = open(out / "starter.log", "w")
         self.process = subprocess.Popen(
-            ["./dev", "starter"], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=self.log, text=True
+            ["./dev", "scene", "tests/scene-kit"], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=self.log, text=True
         )
         self.lines = []
         self.ready = threading.Condition()
@@ -189,7 +190,7 @@ def main():
     params.write_text((STARTER / "starter.params.json").read_text())
     material.write_text((STARTER / "material.wgsl").read_text())
     assets = out / "assets"
-    shutil.copytree(STARTER / "assets", assets)
+    shutil.copytree(ASSETS, assets)
     rock, renamed = assets / "meshes" / "rock.gltf", assets / "meshes" / "boulder.gltf"
     scene = Scene(out, params, material, assets)
     start = scene.next_line(0, 600)
@@ -272,7 +273,7 @@ def main():
     diagnostics = diagnostic_checks(scene.capture_log.read_text(), (out / "starter.log").read_text())
     failures.extend(f"{name}: missing object, cause or next step" for name, ok in diagnostics.items() if not ok)
     target = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target"))
-    binary = (target / "release/thrum-starter").resolve()
+    binary = (target / "release/starter-fixture").resolve()
     missing_store = missing_store_checks(out, binary)
     diagnostics["missing asset store"] = all(result["ok"] for result in missing_store)
     failures.extend(f"missing store {result['case']}: missing refusal or unexpected frame"

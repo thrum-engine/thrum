@@ -1,16 +1,11 @@
 # Stone circle at dawn
 
-Seven cooked standing stones and a fallen stone on lit ground under the physically based sky, with sliders for the
-Sun and a camera orbiting the circle. It is the first fresh-agent G6 creator trial, ported to the sky kit's placement
-builder, ground and `./dev scene`: 58 lines of game code ([src/main.rs](src/main.rs), counting non-blank,
-non-comment lines), down from 114.
+Seven rocks stand on end around a fallen eighth. The camera starts in the west, facing the rising Sun.
+Run `./dev scene examples/stones` from the checkout. Use F1 to change the Sun or orbit the scene.
+For a windowless capture follow the [starter](../starter/README.md#run-it) with `./dev scene examples/stones`.
 
-```sh
-./dev scene examples/stones
-```
+[The entry rule](src/rules.rs) uses `Angle` and `Num` to place the rocks on a six-metre radius.
+[The camera](src/lib.rs) uses `f32` to orbit the centre on each frame. Its [test](tests/it.rs) turns the
+camera and checks that the world digest stays the same.
 
-It was made by following the [starter](../starter/README.md)'s "Make your own scene" steps, and runs, reloads and
-captures exactly as the starter does. [stones.params.json](stones.params.json) puts the Sun 3° above the eastern
-horizon with the camera in the west, facing the sunrise.
-
-The assets are byte-for-byte copies of the starter's; their provenance is in the starter's README.
+The rock and texture are copies of the [starter assets](../starter/README.md#asset-provenance).

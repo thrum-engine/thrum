@@ -1,4 +1,4 @@
-//! A still scene under a physically based sky: the kit behind the starter.
+//! A still scene for the legacy scene reload and platform tests.
 //!
 //! [`FixtureScene`] is a complete [`Game`]: the world is still by default (a game may select
 //! [`FixtureScene::with_tick_duration`]), and the renderer draws Earth's

@@ -5,17 +5,29 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Stone circle at dawn: cooked standing stones on lit ground under the physically based sky"
+description = "A circle of standing stones at dawn made with the Thrum SDK"
+autotests = false
 
-[lints]
-workspace = true
+[lib]
+test = false
+doctest = false
 
-[target.'cfg(target_os = "macos")'.dependencies]
-thrum-scene-kit = { path = "../../tests/scene-kit" }
-thrum-app = { path = "../../crates/thrum-app" }
+[features]
+default = ["play"]
+play = ["thrum/play"]
 
-# The binary holds no test, so the test runner neither builds nor starts it as one.
+[dependencies]
+thrum = { package = "thrum-game", path = "../../crates/thrum-game", default-features = false }
+
 [[bin]]
 name = "thrum-stones"
 path = "src/main.rs"
+required-features = ["play"]
 test = false
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[lints]
+workspace = true

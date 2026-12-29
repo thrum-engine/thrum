@@ -196,7 +196,12 @@ const WEB_LINT: &[WebLint] = &[
         default_features: true,
     },
     WebLint {
-        packages: &["thrum-starter", "thrum-app"],
+        packages: &[
+            "thrum-starter",
+            "thrum-stones",
+            "thrum-lighthouse",
+            "thrum-scene-kit",
+        ],
         targets: "--all-targets",
         features: None,
         default_features: true,
@@ -510,7 +515,6 @@ fn dispatch() -> Result<u8, Box<dyn Error>> {
     let valid_args = match args.as_slice() {
         [] | [_] => true,
         [command, _] if command == "help" => true,
-        [command, flag] if command == "starter" && flag == "--web" => true,
         [command, _] if command == "scene" => true,
         [command, _, flag] if command == "scene" && flag == "--web" => true,
         [command, flag] if command == "selection" && flag == "--paths" => true,
@@ -544,13 +548,9 @@ fn dispatch() -> Result<u8, Box<dyn Error>> {
         }
         "quick" => return quick::run(&root, args.get(2).map(String::as_str)),
         "fmt" => cargo(&["fmt", "--all"])?,
-        "starter" if args.get(1).map(String::as_str) == Some("--web") => {
-            python(&["scripts/scene_web.py", "examples/starter"])?;
-        }
         "scene" if args.get(2).map(String::as_str) == Some("--web") => {
             python(&["scripts/scene_web.py", &args[1]])?;
         }
-        "starter" => scene(&root, "examples/starter")?,
         "scene" => match args.get(1) {
             Some(folder) => scene(&root, folder)?,
             None => {

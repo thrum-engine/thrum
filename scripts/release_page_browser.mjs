@@ -25,10 +25,14 @@ export async function until(ask, label, limit = 60000) {
 
 /** The scenes the proofs open. Each has a description beside its poster and film. */
 export const SCENES = {
-  starter: { folder: 'examples/starter', description: 'tests/fixtures/platform-runtime-web/starter/release.json' },
+  starter: { folder: 'tests/scene-kit', assets: 'examples/starter/assets', description: 'tests/fixtures/platform-runtime-web/starter/release.json' },
   water: { folder: 'tests/water', description: 'tests/fixtures/platform-runtime-web/water/release.json' },
   ring: { folder: 'tests/release-page', description: 'tests/release-page/release/release.json' },
 };
+
+function sceneAssets(name) {
+  return path.resolve(SCENES[name].assets ?? path.join(SCENES[name].folder, 'assets'));
+}
 
 const COOK = path.resolve(process.env.CARGO_TARGET_DIR ?? 'target', 'release/thrum-cook');
 
@@ -38,7 +42,7 @@ export async function buildScene(name, output) {
   await fs.mkdir(output, { recursive: true });
   const file = await fs.open(log, 'w');
   const command = spawn('./dev', ['scene', SCENES[name].folder, '--web'], {
-    env: { ...process.env, THRUM_SCENE_OUTPUT: output }, stdio: ['ignore', file.fd, file.fd], detached: true,
+    env: { ...process.env, THRUM_SCENE_OUTPUT: output, THRUM_SCENE_ASSETS: sceneAssets(name) }, stdio: ['ignore', file.fd, file.fd], detached: true,
   });
   const ended = new Promise(resolve => command.on('exit', resolve));
   try {
@@ -72,7 +76,7 @@ export async function sizeList(folder) {
 /** Cook a scene's assets again with its plain white texture tinted, into a copy of its store. */
 export async function recook(name, built, work) {
   const [assets, store] = ['assets', 'store'].map(each => path.join(work, each));
-  await fs.cp(path.join(SCENES[name].folder, 'assets'), assets, { recursive: true });
+  await fs.cp(sceneAssets(name), assets, { recursive: true });
   await fs.cp(path.join(built, 'store'), store, { recursive: true });
   await fs.writeFile(path.join(assets, 'textures/white.png'), tintedPng());
   await exec(COOK, ['cook', assets, store]);

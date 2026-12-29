@@ -86,6 +86,12 @@ pub struct Lens {
     /// fn blink(mut lens: Screen<Lens>) { lens.exposure = -4.0; }
     /// ```
     pub exposure: f32,
+    /// Mark exposure zones with false colour to inspect very bright and dark parts of the scene.
+    ///
+    /// ```
+    /// fn inspect(mut lens: thrum::Screen<thrum::Lens>) { lens.exposure_zones = true; }
+    /// ```
+    pub exposure_zones: bool,
     flashes: [Option<Flash>; MOST],
     /// What the flashes added to the last picture, in stops.
     dazzle: f32,
@@ -118,6 +124,7 @@ impl Lens {
             fringe: 0.0,
             bend: 0.0,
             exposure: 0.0,
+            exposure_zones: false,
             flashes: [None; MOST],
             dazzle: 0.0,
         }
