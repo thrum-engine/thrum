@@ -798,7 +798,7 @@ impl Data for Ragdoll {
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         match field {
             [name] if name == "limp_after" => {

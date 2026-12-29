@@ -152,12 +152,21 @@ impl Data for Figure {
 
     #[cfg(feature = "dev")]
     fn dev_read(&self) -> crate::ids::FieldValue {
-        Fields::from(*self).dev_read()
+        self.dev_read_in(&crate::ids::layer::LayerNames::default())
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
-        Fields::from(*self).dev_field(field)
+    fn dev_read_in(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue {
+        Fields::from(*self).dev_read_in(layers)
+    }
+
+    #[cfg(feature = "dev")]
+    fn dev_field(
+        &self,
+        field: &[String],
+        layers: &crate::ids::layer::LayerNames,
+    ) -> crate::Result<crate::ids::FieldValue> {
+        Fields::from(*self).dev_field(field, layers)
     }
 
     #[cfg(feature = "dev")]
@@ -165,7 +174,7 @@ impl Data for Figure {
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         let mut fields = Fields::from(*self);
         fields.dev_edit(field, value, content)?;
@@ -176,7 +185,7 @@ impl Data for Figure {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         Fields::dev_decode(value, content).map(Self::from)
     }

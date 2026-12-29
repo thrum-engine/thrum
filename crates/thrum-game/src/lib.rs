@@ -503,6 +503,8 @@ pub mod __derive {
     pub use crate::game::{
         FirstScene, GamePart, Measured, Steering, link_cloths, link_figures, link_models,
     };
+    #[cfg(feature = "dev")]
+    pub use crate::ids::layer::{EditNames, LayerNames};
     pub use crate::ids::prefab::{Declaration, PrefabNames};
     #[cfg(not(thrum_flat))]
     pub use crate::ids::scenery::ScenerySource;
@@ -530,6 +532,5 @@ pub mod __derive {
     pub use crate::settings::{
         Panel, ReadoutField, SettingFields, SettingValue, SliderField, StoredReadout,
     };
-    pub use crate::space::name_layers;
     pub use thrum_derive::{layer_names, rules_dependency, rules_sources};
 }

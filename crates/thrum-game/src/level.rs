@@ -96,13 +96,13 @@ impl Recipe {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn trace_pieces(&self) -> serde_json::Value {
+    pub(crate) fn trace_pieces(&self, layers: &crate::ids::layer::LayerNames) -> serde_json::Value {
         self.pieces
             .iter()
             .map(|p| {
                 (
                     p.id.0.to_string(),
-                    serde_json::json!({"solid":p.solid.dev_read(),"sheet":p.sheet.as_deref(),"feel":p.feel.dev_read()}),
+                    serde_json::json!({"solid":p.solid.dev_read_in(layers),"sheet":p.sheet.as_deref(),"feel":p.feel.dev_read()}),
                 )
             })
             .collect()

@@ -71,7 +71,7 @@ impl Data for Rot3 {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        _: &crate::ids::prefab::PrefabNames,
+        _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let refused =
             || crate::Error::invalid("Rot3", "expected `turn`, `tip` and `lean` in degrees");
@@ -426,20 +426,27 @@ mod tests {
         assert_eq!(read["turn"], 90.0);
         assert_eq!(read["tip"].as_f64().map(f64::abs), Some(0.0));
         assert_eq!(
-            Rot3::dev_decode(&read, &crate::ids::prefab::PrefabNames::default()).unwrap(),
+            Rot3::dev_decode(
+                &read,
+                &mut crate::ids::layer::EditNames::new(&crate::ids::prefab::PrefabNames::default())
+            )
+            .unwrap(),
             quarter
         );
         let tipped = serde_json::json!({"turn": 30.0, "tip": -20.0, "lean": 10.0});
         assert_eq!(
-            Rot3::dev_decode(&tipped, &crate::ids::prefab::PrefabNames::default())
-                .unwrap()
-                .dev_read(),
+            Rot3::dev_decode(
+                &tipped,
+                &mut crate::ids::layer::EditNames::new(&crate::ids::prefab::PrefabNames::default())
+            )
+            .unwrap()
+            .dev_read(),
             tipped
         );
         assert!(
             Rot3::dev_decode(
                 &serde_json::json!({"spin": 1.0}),
-                &crate::ids::prefab::PrefabNames::default()
+                &mut crate::ids::layer::EditNames::new(&crate::ids::prefab::PrefabNames::default())
             )
             .is_err()
         );

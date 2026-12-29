@@ -839,16 +839,26 @@ impl<T: Data + Default> Data for PerPlayer<T> {
 
     #[cfg(feature = "dev")]
     fn dev_read(&self) -> crate::ids::FieldValue {
+        self.dev_read_in(&crate::ids::layer::LayerNames::default())
+    }
+
+    #[cfg(feature = "dev")]
+    fn dev_read_in(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue {
         let mut fields: serde_json::Map<_, _> = self
             .iter()
-            .map(|(player, value)| (player.seat().to_string(), player_value(player, value)))
+            .map(|(player, value)| {
+                (
+                    player.seat().to_string(),
+                    player_value(player, value, layers),
+                )
+            })
             .collect();
         fields.insert(
             "departed".to_owned(),
             serde_json::Value::Array(
                 self.departed
                     .iter()
-                    .map(|(player, value)| player_value(*player, value))
+                    .map(|(player, value)| player_value(*player, value, layers))
                     .collect(),
             ),
         );
@@ -856,16 +866,20 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
+    fn dev_field(
+        &self,
+        field: &[String],
+        layers: &crate::ids::layer::LayerNames,
+    ) -> crate::Result<crate::ids::FieldValue> {
         let Some((seat, rest)) = field.split_first() else {
-            return Ok(self.dev_read());
+            return Ok(self.dev_read_in(layers));
         };
         let (player, value, rest) = if seat == "departed" {
             let Some((index, path)) = rest.split_first() else {
                 return Ok(serde_json::Value::Array(
                     self.departed
                         .iter()
-                        .map(|(player, value)| player_value(*player, value))
+                        .map(|(player, value)| player_value(*player, value, layers))
                         .collect(),
                 ));
             };
@@ -882,9 +896,9 @@ impl<T: Data + Default> Data for PerPlayer<T> {
             (player, &self[player], rest)
         };
         match rest.split_first() {
-            None => Ok(player_value(player, value)),
-            Some((name, path)) if name == "value" => value.dev_field(path),
-            Some((name, path)) if name == "player" => player.dev_field(path),
+            None => Ok(player_value(player, value, layers)),
+            Some((name, path)) if name == "value" => value.dev_field(path, layers),
+            Some((name, path)) if name == "player" => player.dev_field(path, layers),
             _ => Err(crate::dev::field_missing(field)),
         }
     }
@@ -894,7 +908,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         if let [seat, name, path @ ..] = field
             && name == "value"
@@ -934,8 +948,15 @@ impl<T: Data + Default> Data for PerPlayer<T> {
 }
 
 #[cfg(feature = "dev")]
-fn player_value<T: Data>(player: Player, value: &T) -> crate::ids::FieldValue {
-    crate::dev::fields_value([("player", player.dev_read()), ("value", value.dev_read())])
+fn player_value<T: Data>(
+    player: Player,
+    value: &T,
+    layers: &crate::ids::layer::LayerNames,
+) -> crate::ids::FieldValue {
+    crate::dev::fields_value([
+        ("player", player.dev_read_in(layers)),
+        ("value", value.dev_read_in(layers)),
+    ])
 }
 
 impl<T: Data> PerPlayer<T> {

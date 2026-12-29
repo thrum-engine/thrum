@@ -161,7 +161,7 @@ impl Data for MusicAsset {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        _: &crate::ids::prefab::PrefabNames,
+        _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let name = value
             .as_str()

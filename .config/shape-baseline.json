@@ -162,7 +162,7 @@
       "version": 1,
       "files": {
         "crates/thrum-game/src/content.rs": 9,
-        "crates/thrum-game/src/content/fields.rs": 14,
+        "crates/thrum-game/src/content/fields.rs": 13,
         "crates/thrum-game/src/content/input.rs": 3,
         "crates/thrum-game/src/data.rs": 7,
         "crates/thrum-game/src/dev.rs": 6,
@@ -400,8 +400,7 @@
         "crates/thrum-game/src/sound/place.rs": 5,
         "crates/thrum-game/src/sound/rain.rs": 7,
         "crates/thrum-game/src/sound/unheard.rs": 1,
-        "crates/thrum-game/src/space.rs": 15,
-        "crates/thrum-game/src/space/layer.rs": 3,
+        "crates/thrum-game/src/space.rs": 14,
         "crates/thrum-game/src/space/movement.rs": 7,
         "crates/thrum-game/src/space/path.rs": 6,
         "crates/thrum-game/src/space/query.rs": 8,

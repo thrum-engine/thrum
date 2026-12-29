@@ -1,51 +1,13 @@
-//! The name that a layer was made with.
-//!
-//! A layer is a hash, and a rule compares it and never reads it. Whoever makes the game wants the name. Only a
-//! game built with `dev` keeps any: those in its source, which `rules_module!` lists while it compiles, and
-//! those of its data files.
-
-#[cfg(feature = "dev")]
-use std::{
-    collections::BTreeMap,
-    sync::{PoisonError, RwLock},
+//! Developer labels for the hash a layer carries in worlds, digests and saves.
+use crate::{
+    Layer,
+    ids::layer::{EditNames, LayerNames},
 };
 
-#[cfg(feature = "dev")]
-use crate::Layer;
-
-#[cfg(feature = "dev")]
-static NAMES: RwLock<BTreeMap<Layer, String>> = RwLock::new(BTreeMap::new());
-
-/// Know the layers of these names from now on.
-///
-/// ```
-/// thrum::__derive::name_layers(&["walls"]);
-/// ```
-#[doc(hidden)]
-#[cfg_attr(
-    not(feature = "dev"),
-    expect(unused_variables, reason = "a finished game names no layer")
-)]
-pub fn name_layers(names: &[&str]) {
-    #[cfg(feature = "dev")]
-    for name in names {
-        let layer = Layer::new(name);
-        let known = NAMES.read().unwrap_or_else(PoisonError::into_inner);
-        if !known.contains_key(&layer) {
-            drop(known);
-            let mut names = NAMES.write().unwrap_or_else(PoisonError::into_inner);
-            names.insert(layer, (*name).to_owned());
-        }
-    }
-}
-
-#[cfg(feature = "dev")]
 impl Layer {
-    /// The name it was made with, or the start of its hash where nothing says it.
-    pub(crate) fn word(self) -> String {
-        let known = NAMES.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(name) = known.get(&self) {
-            return name.clone();
+    pub(crate) fn word(self, layers: &LayerNames) -> String {
+        if let Some(name) = layers.get(self.0) {
+            return name.to_owned();
         }
         if self == Self::new("default") {
             return "default".to_owned();
@@ -53,14 +15,18 @@ impl Layer {
         format!("unnamed {:08x}", self.0 >> 96)
     }
 
-    pub(super) fn of_word(value: &crate::ids::FieldValue) -> crate::Result<Self> {
+    pub(super) fn of_word(
+        value: &crate::ids::FieldValue,
+        edit: &mut EditNames<'_>,
+    ) -> crate::Result<Self> {
         let name: String = crate::dev::scalar(&[], value)?;
         if name.starts_with("unnamed ") {
             let why = "expected the name of a layer, as `Layer::new` has it";
             return Err(crate::Error::invalid("layer", why));
         }
-        name_layers(&[&name]);
-        Ok(Self::new(&name))
+        let layer = Self::new(&name);
+        edit.layers.push(name);
+        Ok(layer)
     }
 }
 
@@ -74,25 +40,23 @@ mod tests {
         // What a world's digest and a save hold of a layer has nothing to do with its name.
         assert_eq!(Layer::SCHEMA, "thrum::Layer");
         assert_eq!(Layer::FORMER_SCHEMA, "thrum::space::Layer(u128)");
+        let mut layers = LayerNames::default();
+        let prefabs = crate::ids::prefab::PrefabNames::default();
         let walls = Layer::new("the walls of this test");
-        assert!(walls.word().starts_with("unnamed "), "{}", walls.word());
         assert!(
-            Layer::dev_decode(
-                &walls.dev_read(),
-                &crate::ids::prefab::PrefabNames::default()
-            )
-            .is_err()
+            walls.word(&layers).starts_with("unnamed "),
+            "{}",
+            walls.word(&layers)
         );
-        name_layers(&["the walls of this test"]);
-        assert_eq!(walls.dev_read(), "the walls of this test");
+        assert!(
+            Layer::dev_decode(&walls.dev_read_in(&layers), &mut EditNames::new(&prefabs)).is_err()
+        );
+        layers.keep("the walls of this test");
+        assert_eq!(walls.dev_read_in(&layers), "the walls of this test");
         assert_eq!(
-            Layer::dev_decode(
-                &walls.dev_read(),
-                &crate::ids::prefab::PrefabNames::default()
-            )
-            .unwrap(),
+            Layer::dev_decode(&walls.dev_read_in(&layers), &mut EditNames::new(&prefabs)).unwrap(),
             walls
         );
-        assert_eq!(Layer::new("default").word(), "default");
+        assert_eq!(Layer::new("default").word(&layers), "default");
     }
 }

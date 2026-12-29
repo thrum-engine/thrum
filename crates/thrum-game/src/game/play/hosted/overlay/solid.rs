@@ -197,7 +197,7 @@ impl Shown {
         } else {
             self.plates(solid, through);
         }
-        self.names = names.chosen();
+        self.names = names.chosen(&solid.layers);
         self.name_sketches(solid, through);
         self.key = key(solid, self.left_out);
     }
@@ -320,7 +320,7 @@ fn key(solid: &Solid, [shapes, edges]: [usize; 2]) -> Vec<(String, [f32; 3])> {
     let mut rows: BTreeMap<Does, Vec<String>> = BTreeMap::new();
     for ((does, layer), count) in &solid.kinds {
         let row = rows.entry(*does).or_default();
-        row.push(format!("{} ({count})", layer.word()));
+        row.push(format!("{} ({count})", layer.word(&solid.layers)));
     }
     let mut key: Vec<_> = rows
         .into_iter()
@@ -415,7 +415,10 @@ impl Names {
         }
     }
 
-    fn chosen(mut self) -> Vec<([f32; 2], String, [f32; 3])> {
+    fn chosen(
+        mut self,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Vec<([f32; 2], String, [f32; 3])> {
         const LEVEL: usize = 3;
         const CROWD: usize = 4;
         self.rows.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -439,7 +442,7 @@ impl Names {
             let clear = |other: &[f32; 2]| (at[0] - other[0]).hypot(at[1] - other[1]) > apart;
             if given.len() < most && (most == usize::MAX || given.iter().all(clear)) {
                 given.push(at);
-                chosen.push((at, layer.word(), does.colour()));
+                chosen.push((at, layer.word(layers), does.colour()));
             }
         }
         chosen

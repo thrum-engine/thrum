@@ -568,11 +568,11 @@ impl Screen {
         let commands = input
             .commands
             .iter()
-            .map(|m| json!({"seat":m.player.seat(),"type":m.name(),"fields":m.value.read_fields()}))
+            .map(|m| json!({"seat":m.player.seat(),"type":m.name(),"fields":m.value.read_fields(&game.session.world.authority.layers)}))
             .collect::<Vec<_>>();
         let mut replies=input.replies.iter().map(|r|{
             use crate::Data;
-            json!({"seat":r.player.seat(),"offer":r.key().1.dev_read(),"choice":r.choice().read_fields(),
+            json!({"seat":r.player.seat(),"offer":r.key().1.dev_read(),"choice":r.choice().read_fields(&game.session.world.authority.layers),
                 "choice_key":self.routes.iter().rev().find(|row| row["disposition"]=="activated").map(|row|&row["choice_key"])})
         }).collect::<Vec<_>>();
         // While a tool holds the clock, the switch that the tick admits is the tool's, and what the

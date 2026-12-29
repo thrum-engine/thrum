@@ -16,7 +16,12 @@ impl TestGame {
         let state = &self.session.world.authority.state;
         let resources: BTreeMap<_, _> = state
             .dev_resources()
-            .map(|(value, _)| Ok((value.label(), value.read_field(&[])?)))
+            .map(|(value, _)| {
+                Ok((
+                    value.label(),
+                    value.read_field(&[], &self.session.world.authority.layers)?,
+                ))
+            })
             .collect::<Result<_>>()?;
         let world = self.session.world.runtime.read();
         let mut live = Vec::new();

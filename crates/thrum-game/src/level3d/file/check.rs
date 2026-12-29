@@ -43,7 +43,11 @@ impl Plan {
     }
 
     /// Whether the file can be taken as the scene asks.
-    pub(crate) fn check(&self, prefabs: &prefab::Catalog) -> Result {
+    pub(crate) fn check(
+        &self,
+        prefabs: &prefab::Catalog,
+        accepted: &mut crate::content::PropertyNames,
+    ) -> Result {
         let name = self.name();
         let Some(level) = self.file() else {
             return Err(Error::refused(
@@ -56,7 +60,7 @@ impl Plan {
         let says = self.says();
         for thing in &level.things {
             let checked = Self::near(says, thing, &level)
-                .and_then(|()| Self::spawnable(says, thing, prefabs));
+                .and_then(|()| Self::spawnable(says, thing, prefabs, accepted));
             if let Err((why, fix)) = checked {
                 let object = format!("object {:?} of level {name:?}", thing.name);
                 return Err(Error::refused("T0636", object, why, fix));
@@ -111,7 +115,12 @@ impl Plan {
     }
 
     /// Whether an object can be spawned as the scene or its own property asks.
-    fn spawnable(says: &Says, thing: &Thing, prefabs: &prefab::Catalog) -> Checked {
+    fn spawnable(
+        says: &Says,
+        thing: &Thing,
+        prefabs: &prefab::Catalog,
+        accepted: &mut crate::content::PropertyNames,
+    ) -> Checked {
         if matches!(says.wish(thing), Some(Wished::LeaveOut)) {
             return Ok(());
         }
@@ -148,7 +157,7 @@ impl Plan {
         let values = thing.values.iter().filter(|(key, _)| key != PREFAB);
         values
             .into_iter()
-            .try_for_each(|(key, value)| says.takes(key, value, &prepared))
+            .try_for_each(|(key, value)| says.takes(key, value, &prepared, accepted))
     }
 
     /// What the scene says of names that no object has, and the properties that nobody takes, a
@@ -209,12 +218,18 @@ impl Plan {
 
 impl Says {
     /// Whether a property of an object can be given to the prefab that the object is.
-    fn takes(&self, key: &str, value: &Value, prepared: &Prepared) -> Checked {
+    fn takes(
+        &self,
+        key: &str,
+        value: &Value,
+        prepared: &Prepared,
+        accepted: &mut crate::content::PropertyNames,
+    ) -> Checked {
         let mut takers = self.properties.iter().filter(|taker| taker.name == key);
         let first = takers.next();
         let mut takers = first.into_iter().chain(takers);
         if let Some(taker) = takers.find(|taker| (taker.held)(prepared)) {
-            let Err(error) = (taker.check)(value, &self.prefabs) else {
+            let Err(error) = (taker.check)(value, &self.prefabs, accepted) else {
                 return Ok(());
             };
             return Err((

@@ -462,7 +462,7 @@ impl Data for Num {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        _: &crate::ids::prefab::PrefabNames,
+        _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let number = crate::dev::scalar::<f32>(&[], value)?;
         if !number.is_finite() {

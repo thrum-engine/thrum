@@ -70,9 +70,13 @@ impl<N: Data> Data for Prefab<N> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_decode(value: &crate::ids::FieldValue, content: &PrefabNames) -> Result<Self> {
+    fn dev_decode(
+        value: &crate::ids::FieldValue,
+        content: &mut crate::ids::layer::EditNames<'_>,
+    ) -> Result<Self> {
         let name: String = crate::dev::scalar(&[], value)?;
         content
+            .prefabs
             .named(&name)
             .map_err(|why| Error::invalid(name, why))
     }

@@ -577,7 +577,7 @@ impl Data for Car {
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         let [name] = field else {
             return Err(crate::dev::field_missing(field));

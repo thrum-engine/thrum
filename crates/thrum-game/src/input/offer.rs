@@ -526,7 +526,11 @@ impl OfferBook {
     /// What a traced rule changed in the book since `before`: a row for each offer that it opened,
     /// closed or answered, or whose answer it took.
     #[cfg(feature = "dev")]
-    pub(crate) fn trace_changes(&self, before: &Self) -> Vec<serde_json::Value> {
+    pub(crate) fn trace_changes(
+        &self,
+        before: &Self,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Vec<serde_json::Value> {
         use std::collections::BTreeMap;
 
         if self == before {
@@ -534,8 +538,13 @@ impl OfferBook {
         }
         let open = |book: &Self| -> BTreeMap<_, _> {
             let rows = book.entries.iter();
-            rows.map(|entry| ((entry.id.entry, entry.id.ordinal), book.trace_offer(entry)))
-                .collect()
+            rows.map(|entry| {
+                (
+                    (entry.id.entry, entry.id.ordinal),
+                    book.trace_offer(entry, layers),
+                )
+            })
+            .collect()
         };
         let (old, new) = (open(before), open(self));
         let mut ids: std::collections::BTreeSet<_> = old.keys().chain(new.keys()).collect();
@@ -552,12 +561,16 @@ impl OfferBook {
     }
 
     #[cfg(feature = "dev")]
-    fn trace_offer(&self, offer: &Active) -> serde_json::Value {
+    fn trace_offer(
+        &self,
+        offer: &Active,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> serde_json::Value {
         let cards = |cards: &Option<Vec<ValueRef>>| {
             cards.as_ref().map(|cards| {
                 cards
                     .iter()
-                    .map(|card| card.read_fields())
+                    .map(|card| card.read_fields(layers))
                     .collect::<Vec<_>>()
             })
         };
@@ -570,7 +583,7 @@ impl OfferBook {
                     .find(|reply| reply.key() == (hand.player, offer.id));
                 serde_json::json!({
                     "seat": hand.player.seat(), "choices": cards(&hand.cards),
-                    "answer": reply.or(hand.answer.as_ref()).map(|reply| reply.choice.read_fields()),
+                    "answer": reply.or(hand.answer.as_ref()).map(|reply| reply.choice.read_fields(layers)),
                     "accepted": hand.answer.is_some(),
                 })
             })

@@ -446,7 +446,10 @@ impl ContentField for Layer {
     }
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let name: String = input.parse()?;
-        crate::space::name_layers(&[&name]);
+        #[cfg(feature = "dev")]
+        if let Some(lookup) = input.lookup {
+            lookup.layers.borrow_mut().keep(&name);
+        }
         Ok(Self::new(&name))
     }
 }

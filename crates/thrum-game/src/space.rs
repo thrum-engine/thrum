@@ -811,9 +811,9 @@ impl Default for SpaceLoan {
 
 impl ReadOnly for Space2d<'_> {}
 
+#[cfg(feature = "dev")]
 mod layer;
 mod movement;
-pub use layer::name_layers;
 mod standing;
 use standing::Standing;
 pub(crate) mod path;

@@ -1905,7 +1905,7 @@ impl ViewerScreen {
             }
             #[cfg(feature = "dev")]
             if self.trace.is_some() {
-                draft.record(self);
+                draft.record(self, &world.layers);
             }
             let cursor = &mut self.cursors[callback.slot];
             cursor.last = Some(cursor.reaches(reached));
@@ -1975,7 +1975,7 @@ impl CallbackDraft {
     }
 
     #[cfg(feature = "dev")]
-    fn record(self, screen: &ViewerScreen) {
+    fn record(self, screen: &ViewerScreen, layers: &crate::ids::layer::LayerNames) {
         use crate::Data;
         use serde_json::json;
         let mut rows = screen
@@ -1985,10 +1985,10 @@ impl CallbackDraft {
             .lock()
             .expect("frame trace");
         for msg in screen.submission.outbox.borrow().iter().skip(self.commands) {
-            rows.push(json!({"command":msg.name(),"fields":msg.value.read_fields(),"seat":msg.player.seat()}));
+            rows.push(json!({"command":msg.name(),"fields":msg.value.read_fields(layers),"seat":msg.player.seat()}));
         }
         for r in screen.submission.replies.borrow().iter().skip(self.replies) {
-            rows.push(json!({"reply":r.key().1.dev_read(),"choice":r.choice().read_fields(),"seat":r.player.seat()}));
+            rows.push(json!({"reply":r.key().1.dev_read(),"choice":r.choice().read_fields(layers),"seat":r.player.seat()}));
         }
         for save in screen
             .submission
@@ -2008,7 +2008,7 @@ impl CallbackDraft {
             && let Some(scene) = screen.submission.requested_scene.borrow().as_ref()
         {
             rows.push(
-                json!({"request":"scene","scene":scene.target.label(),"fields":scene.target.read_fields()}),
+                json!({"request":"scene","scene":scene.target.label(),"fields":scene.target.read_fields(layers)}),
             );
         }
         if let Some(context) = screen.value::<InputContext>()

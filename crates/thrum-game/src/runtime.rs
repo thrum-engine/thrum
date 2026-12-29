@@ -29,17 +29,21 @@ pub(crate) trait Value: Any + Send + Sync {
     fn id(&self) -> TypeId;
     fn describe(&self) -> String;
     #[cfg(feature = "dev")]
-    fn read_fields(&self) -> crate::ids::FieldValue;
+    fn read_fields(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue;
     #[cfg(feature = "dev")]
     fn shape(&self) -> crate::ids::FieldValue;
     #[cfg(feature = "dev")]
-    fn read_field(&self, field: &[String]) -> Result<crate::ids::FieldValue>;
+    fn read_field(
+        &self,
+        field: &[String],
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Result<crate::ids::FieldValue>;
     #[cfg(feature = "dev")]
     fn edit_field(
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> Result;
     fn spatial(&self) -> bool;
     fn schema(&self) -> u128;
@@ -76,23 +80,27 @@ impl<T: Data> Value for T {
         format!("{self:?}")
     }
     #[cfg(feature = "dev")]
-    fn read_fields(&self) -> crate::ids::FieldValue {
-        self.dev_read()
+    fn read_fields(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue {
+        self.dev_read_in(layers)
     }
     #[cfg(feature = "dev")]
     fn shape(&self) -> crate::ids::FieldValue {
         T::dev_shape()
     }
     #[cfg(feature = "dev")]
-    fn read_field(&self, field: &[String]) -> Result<crate::ids::FieldValue> {
-        self.dev_field(field)
+    fn read_field(
+        &self,
+        field: &[String],
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Result<crate::ids::FieldValue> {
+        self.dev_field(field, layers)
     }
     #[cfg(feature = "dev")]
     fn edit_field(
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> Result {
         self.dev_edit(field, value, content)
     }
@@ -510,7 +518,11 @@ impl PartialEq for Resources {
 
 trait EventsBuffer: Send + Sync {
     #[cfg(feature = "dev")]
-    fn read_new(&self, from: usize) -> Vec<serde_json::Value>;
+    fn read_new(
+        &self,
+        from: usize,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Vec<serde_json::Value>;
     #[cfg(feature = "sound")]
     fn name(&self) -> &'static str;
     fn len(&self) -> usize;
@@ -527,8 +539,15 @@ trait EventsBuffer: Send + Sync {
 
 impl<E: Event> EventsBuffer for Vec<E> {
     #[cfg(feature = "dev")]
-    fn read_new(&self, from: usize) -> Vec<serde_json::Value> {
-        self.iter().skip(from).map(Data::dev_read).collect()
+    fn read_new(
+        &self,
+        from: usize,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Vec<serde_json::Value> {
+        self.iter()
+            .skip(from)
+            .map(|event| event.dev_read_in(layers))
+            .collect()
     }
     #[cfg(feature = "sound")]
     fn name(&self) -> &'static str {
@@ -588,11 +607,16 @@ pub(crate) struct EventBuffers(Vec<(TypeId, Box<dyn EventsBuffer>)>);
 
 impl EventBuffers {
     #[cfg(feature = "dev")]
-    pub(crate) fn emitted(&self, kind: TypeId, from: usize) -> Vec<serde_json::Value> {
+    pub(crate) fn emitted(
+        &self,
+        kind: TypeId,
+        from: usize,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Vec<serde_json::Value> {
         self.0
             .iter()
             .find(|(id, _)| *id == kind)
-            .map_or_else(Vec::new, |(_, e)| e.read_new(from))
+            .map_or_else(Vec::new, |(_, e)| e.read_new(from, layers))
     }
     /// The events to keep, asked of each by its type and its place in that type's buffer.
     pub(crate) fn select(&self, mut keep: impl FnMut(TypeId, usize) -> bool) -> Self {
@@ -1298,6 +1322,8 @@ pub(crate) struct Candidate {
     pub(crate) shapes: crate::entity::ShapeEdits,
     pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
+    pub(crate) layers: crate::ids::layer::LayerNames,
+    #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<crate::scene::RuleTrace>>,
     pub(crate) execution: crate::rule::ExecutionScratch,
     pub(crate) state: AuthorityState,
@@ -1475,10 +1501,20 @@ impl<T: Data> ComponentEdit for SetComponent<T> {
 #[cfg(feature = "dev")]
 #[derive(Clone)]
 pub(crate) enum WorldEdit {
-    Component(Entity, Arc<dyn ComponentEdit>),
-    Resource(ValueRef),
+    Component(Entity, Arc<dyn ComponentEdit>, Vec<String>),
+    Resource(ValueRef, Vec<String>),
     Spawn(Arc<crate::prefab::Prepared>),
     Despawn(Entity),
+}
+
+#[cfg(feature = "dev")]
+impl WorldEdit {
+    pub(crate) fn layer_names(&self) -> &[String] {
+        match self {
+            Self::Component(_, _, layers) | Self::Resource(_, layers) => layers,
+            Self::Spawn(_) | Self::Despawn(_) => &[],
+        }
+    }
 }
 
 pub(crate) enum Operation {
@@ -1495,6 +1531,8 @@ pub(crate) enum Operation {
 }
 
 pub(crate) struct Authority {
+    #[cfg(feature = "dev")]
+    pub(crate) layers: crate::ids::layer::LayerNames,
     #[cfg(feature = "dev")]
     pub(crate) profile: Option<crate::dev::Profile>,
     pub(crate) state: AuthorityState,
@@ -1559,6 +1597,8 @@ impl TickGame for Authority {
     fn reset_candidate(&self, candidate: &mut Candidate) {
         candidate.execution.begin();
         candidate.state.clone_from(&self.state);
+        #[cfg(feature = "dev")]
+        candidate.layers.clone_from(&self.layers);
         #[cfg(feature = "multiplayer")]
         if let Some(emissions) = &mut candidate.control_emissions {
             emissions.clear();
@@ -1760,6 +1800,8 @@ impl TickGame for Authority {
     }
 
     fn apply(&mut self, _: &WorldRead<'_>, _: u64, candidate: &Candidate) {
+        #[cfg(feature = "dev")]
+        self.layers.clone_from(&candidate.layers);
         let before = Arc::clone(&self.state.hierarchy.tree);
         self.state.clone_from(&candidate.state);
         self.state.hierarchy.tree_before =
@@ -1879,6 +1921,8 @@ impl EmissionRange {
 /// producer can refresh a free context. A reader never borrows the producer.
 #[derive(Default)]
 pub(crate) struct PublishedContext {
+    #[cfg(feature = "dev")]
+    pub(crate) layers: crate::ids::layer::LayerNames,
     #[cfg(not(thrum_flat))]
     pub(crate) bodies: Vec<crate::ids::model::BodyPose>,
     pub(crate) resources: PublishedResources,
@@ -1986,6 +2030,8 @@ impl PublishedContext {
         Self {
             #[cfg(not(thrum_flat))]
             bodies: self.bodies.clone(),
+            #[cfg(feature = "dev")]
+            layers: self.layers.clone(),
             resources: PublishedResources {
                 values,
                 scene: self
@@ -2044,6 +2090,10 @@ impl ContextPool {
         };
         let context = Arc::get_mut(slot).expect("no reader");
         context.refresh(state);
+        #[cfg(feature = "dev")]
+        {
+            context.layers = crate::ids::layer::LayerNames::default();
+        }
         #[cfg(not(thrum_flat))]
         context.bodies.clear();
         collect(context);
@@ -2168,6 +2218,8 @@ impl TripOutputs {
         page: Arc<thrum_core::sim::PublicationPage>,
     ) -> PublishedWorld {
         let context = self.contexts.seal(&authority.state, |context| {
+            #[cfg(feature = "dev")]
+            context.layers.clone_from(&authority.layers);
             #[cfg(not(thrum_flat))]
             authority.collect_bodies(runtime, &mut context.bodies, &page);
             #[cfg(thrum_flat)]

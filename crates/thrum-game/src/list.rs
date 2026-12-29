@@ -314,20 +314,29 @@ impl<T: Data, const N: usize> Data for List<T, N> {
 
     #[cfg(feature = "dev")]
     fn dev_read(&self) -> crate::ids::FieldValue {
-        serde_json::Value::Array(self.iter().map(Data::dev_read).collect())
+        self.dev_read_in(&crate::ids::layer::LayerNames::default())
     }
 
     #[cfg(feature = "dev")]
-    fn dev_field(&self, field: &[String]) -> crate::Result<crate::ids::FieldValue> {
+    fn dev_read_in(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue {
+        serde_json::Value::Array(self.iter().map(|value| value.dev_read_in(layers)).collect())
+    }
+
+    #[cfg(feature = "dev")]
+    fn dev_field(
+        &self,
+        field: &[String],
+        layers: &crate::ids::layer::LayerNames,
+    ) -> crate::Result<crate::ids::FieldValue> {
         let Some((index, rest)) = field.split_first() else {
-            return Ok(self.dev_read());
+            return Ok(self.dev_read_in(layers));
         };
         index
             .parse::<usize>()
             .ok()
             .and_then(|index| self.get(index))
             .ok_or_else(|| crate::dev::field_missing(field))?
-            .dev_field(rest)
+            .dev_field(rest, layers)
     }
 
     #[cfg(feature = "dev")]
@@ -335,7 +344,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
         &mut self,
         field: &[String],
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         let Some((index, rest)) = field.split_first() else {
             *self = Self::dev_decode(value, content)?;
@@ -353,7 +362,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let mut list = Self::new();
         for value in crate::dev::array(value, 0..=N)? {

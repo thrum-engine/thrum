@@ -632,7 +632,7 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
         let keys = keys.iter();
         quote!(#pattern => ::thrum::__derive::fields_value([
             #variant
-            #((stringify!(#keys), ::thrum::Data::dev_read(#values))),*
+            #((stringify!(#keys), ::thrum::Data::dev_read_in(#values,layers))),*
         ]))
     });
     let pick_fields = variants.iter().map(|(path, fields)| {
@@ -646,7 +646,7 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
         });
         quote!(#pattern => match key.as_str() {
             #variant
-            #(stringify!(#keys) => ::thrum::Data::dev_field(#values, rest),)*
+            #(stringify!(#keys) => ::thrum::Data::dev_field(#values, rest,layers),)*
             _ => Err(::thrum::__derive::field_unknown(field, &[#(stringify!(#keys)),*])),
         })
     });
@@ -723,21 +723,25 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
     quote! {
             ::thrum::__derive::dev_fields! {
                 fn dev_read(&self) -> ::thrum::__derive::FieldValue {
+                    self.dev_read_in(&::thrum::__derive::LayerNames::default())
+                }
+
+                fn dev_read_in(&self, layers: &::thrum::__derive::LayerNames) -> ::thrum::__derive::FieldValue {
                     match self { #(#read_fields,)* }
                 }
 
-                fn dev_field(&self, field: &[::std::string::String]) -> ::thrum::Result<::thrum::__derive::FieldValue> {
-                    let Some((key, rest)) = field.split_first() else { return Ok(self.dev_read()); };
+                fn dev_field(&self, field: &[::std::string::String], layers: &::thrum::__derive::LayerNames) -> ::thrum::Result<::thrum::__derive::FieldValue> {
+                    let Some((key, rest)) = field.split_first() else { return Ok(self.dev_read_in(layers)); };
                     match self { #(#pick_fields,)* }
                 }
 
-                fn dev_decode(value: &::thrum::__derive::FieldValue, content: &::thrum::__derive::PrefabNames) -> ::thrum::Result<Self> {
+                fn dev_decode(value: &::thrum::__derive::FieldValue, content: &mut ::thrum::__derive::EditNames<'_>) -> ::thrum::Result<Self> {
                     let fields = value.as_object()
                         .ok_or_else(|| ::thrum::Error::invalid(Self::SCHEMA, "expected an object in dev value"))?;
                     #decoded
                 }
 
-                fn dev_edit(&mut self, field: &[::std::string::String], value: &::thrum::__derive::FieldValue, content: &::thrum::__derive::PrefabNames) -> ::thrum::Result {
+                fn dev_edit(&mut self, field: &[::std::string::String], value: &::thrum::__derive::FieldValue, content: &mut ::thrum::__derive::EditNames<'_>) -> ::thrum::Result {
                     if field.is_empty() {
                         if let Some(fields) = value.as_object() {
                             #replace_variant
@@ -927,10 +931,14 @@ fn expand_data_with(
         quote! {
             ::thrum::__derive::dev_fields! {
                 fn dev_read(&self) -> ::thrum::__derive::FieldValue {
-                    self.word().into()
+                    self.dev_read_in(&::thrum::__derive::LayerNames::default())
                 }
-                fn dev_decode(value: &::thrum::__derive::FieldValue, _: &::thrum::__derive::PrefabNames) -> ::thrum::Result<Self> {
-                    Self::of_word(value)
+
+                fn dev_read_in(&self, layers: &::thrum::__derive::LayerNames) -> ::thrum::__derive::FieldValue {
+                    self.word(layers).into()
+                }
+                fn dev_decode(value: &::thrum::__derive::FieldValue, content: &mut ::thrum::__derive::EditNames<'_>) -> ::thrum::Result<Self> {
+                    Self::of_word(value,content)
                 }
             }
         }

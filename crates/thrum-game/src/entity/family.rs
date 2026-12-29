@@ -99,7 +99,7 @@ impl Data for Part {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> Result<Self> {
         let id = u128::dev_decode(value, content)?;
         Ok(Self { id, label: None })

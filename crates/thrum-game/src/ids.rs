@@ -5,6 +5,8 @@
 #[doc(hidden)]
 pub type FieldValue = serde_json::Value;
 
+#[cfg(feature = "dev")]
+pub(crate) mod layer;
 pub(crate) mod location;
 pub(crate) mod model;
 pub(crate) mod prefab;

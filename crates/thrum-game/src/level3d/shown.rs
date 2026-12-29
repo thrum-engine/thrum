@@ -46,7 +46,7 @@ impl Held {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn trace_pieces(&self) -> serde_json::Value {
+    pub(crate) fn trace_pieces(&self, layers: &crate::ids::layer::LayerNames) -> serde_json::Value {
         use crate::Data;
         use serde_json::json;
 
@@ -56,7 +56,7 @@ impl Held {
             .iter()
             .flat_map(|flooded| flooded.reports())
             .map(super::survey::Report::read);
-        let mut woods = self.woods().map(|(_, wood)| wood.report());
+        let mut woods = self.woods().map(|(_, wood)| wood.report(layers));
         let recipe = &*self.recipe;
         recipe
             .pieces
@@ -66,13 +66,13 @@ impl Held {
                     Solid::Terrain(terrain, layer) => json!({
                         "terrain": format!("{terrain:?}"),
                         "soils": terrain.soils().iter().map(|soil| format!("{soil:?}")).collect::<Vec<_>>(),
-                        "layer": layer.dev_read(),
+                        "layer": layer.dev_read_in(layers),
                     }),
                     Solid::Model(model, pose, layer) => json!({
-                        "model": model.dev_read(), "pose": pose.dev_read(), "layer": layer.dev_read(),
+                        "model": model.dev_read(), "pose": pose.dev_read(), "layer": layer.dev_read_in(layers),
                     }),
                     Solid::Box(centre, size, layer) => json!({
-                        "box": centre.dev_read(), "size": size.dev_read(), "layer": layer.dev_read(),
+                        "box": centre.dev_read(), "size": size.dev_read(), "layer": layer.dev_read_in(layers),
                     }),
                     Solid::Water(_) => waters.next().unwrap_or_default(),
                     Solid::Plants(_) => woods.next().unwrap_or_default(),

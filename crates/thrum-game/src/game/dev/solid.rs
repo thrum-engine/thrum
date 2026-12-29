@@ -106,6 +106,7 @@ pub(crate) struct Thing {
 /// Everything solid in one picture.
 #[derive(Clone, Debug, Default)]
 pub(in crate::game) struct Solid {
+    pub(in crate::game) layers: crate::ids::layer::LayerNames,
     /// The colliders, in the order of their entities.
     pub(in crate::game) things: Vec<Thing>,
     /// The pieces of a 2D level.
@@ -219,7 +220,10 @@ impl TestGame {
 
     /// Everything that is solid in a picture of this page.
     pub(in crate::game) fn dev_solid(&self, page: &PublicationPage, showing: Showing<'_>) -> Solid {
-        let mut solid = Solid::default();
+        let mut solid = Solid {
+            layers: self.session.world.authority.layers.clone(),
+            ..Solid::default()
+        };
         if let Some(link) = &self.session.dev_link {
             solid.left = link.seen.left(page.id().tick);
         }
@@ -327,7 +331,7 @@ impl TestGame {
             row([
                 ("entity", json!(thing.who.map(Resting::id))),
                 ("name", json!(thing.who.and_then(|who| names.get(&who)))),
-                ("layer", thing.layer.word().into()),
+                ("layer", thing.layer.word(&solid.layers).into()),
                 ("does", thing.does.words().into()),
                 (
                     "shape",
@@ -343,7 +347,7 @@ impl TestGame {
         let rows: Vec<_> = rows.collect();
         let kinds = solid.kinds.iter().map(|((does, layer), count)| {
             json!({
-                "layer": layer.word(),
+                "layer": layer.word(&solid.layers),
                 "does": does.words(),
                 "colour": does.colour_name(),
                 "count": count,
@@ -356,7 +360,7 @@ impl TestGame {
             "colliders": solid.things.len(),
             "colliders_in_sight": in_sight,
             "in_sight": rows,
-            "asked": self.asked_told(&of_tick.asked, &names),
+            "asked": self.asked_told(&of_tick.asked, &names, &solid.layers),
             "asked_in_the_tick": of_tick.asked.len() + of_tick.more[0],
             "marks": marks.take(NAMED).map(marked).collect::<Vec<_>>(),
         });
@@ -368,7 +372,12 @@ impl TestGame {
     }
 
     /// The questions of a tick: one row for each line of the game that asked, with what its first one met.
-    fn asked_told(&self, asked: &[(From, Asked)], names: &HashMap<Entity, String>) -> Vec<Value> {
+    fn asked_told(
+        &self,
+        asked: &[(From, Asked)],
+        names: &HashMap<Entity, String>,
+        layers: &crate::ids::layer::LayerNames,
+    ) -> Vec<Value> {
         let mut rows: Vec<(&From, &Asked, usize, usize)> = Vec::new();
         for (from, asked) in asked {
             let met = usize::from(asked.count > 0);
@@ -394,7 +403,7 @@ impl TestGame {
                 row([
                     ("entity", json!(entity.map(Resting::id))),
                     ("name", json!(entity.and_then(|who| names.get(&who)))),
-                    ("layer", json!(layer.map(Layer::word))),
+                    ("layer", json!(layer.map(|layer| layer.word(layers)))),
                     ("at", numbers(met.at)),
                 ])
             });

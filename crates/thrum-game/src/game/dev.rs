@@ -1122,7 +1122,7 @@ impl TestGame {
                 .state
                 .dev_resource(&name)?
                 .0
-                .read_field(&field)
+                .read_field(&field, &self.session.world.authority.layers)
                 .map(Reply::Now),
             Request::Census => {
                 let (prefabs, unassigned) = self.dev_prefab_counts(None);
@@ -1763,13 +1763,14 @@ impl TestGame {
             ));
         }
         let mut next = current.copy_box();
-        next.edit_field(field, value, &self.definition.program.content.prefabs)?;
+        let mut names = crate::ids::layer::EditNames::new(&self.definition.program.content.prefabs);
+        next.edit_field(field, value, &mut names)?;
         crate::runtime::check_value(next.as_ref())?;
         self.definition
             .program
             .content
             .check_value(next.as_ref(), || name.to_owned())?;
-        Ok(WorldEdit::Resource(next.into()))
+        Ok(WorldEdit::Resource(next.into(), names.layers))
     }
 
     fn queue_dev_action(&mut self, mut action: dev::SeatAction) -> Result<Value> {
@@ -1859,15 +1860,17 @@ impl TestGame {
             } => {
                 let (entity, handle) = self.dev_entity(entity)?;
                 let program = &self.definition.program;
+                let mut names = crate::ids::layer::EditNames::new(&program.content.prefabs);
                 let replace = (self.dev_column(name)?.edit)(
                     &program.content,
+                    &mut names,
                     self.session.world.authority.bindings(),
                     &self.session.world.runtime.read(),
                     handle,
                     field,
                     value,
                 )?;
-                Ok(WorldEdit::Component(entity, replace))
+                Ok(WorldEdit::Component(entity, replace, names.layers))
             }
             DevEdit::Resource { name, field, value } => self.dev_resource_edit(name, field, value),
             DevEdit::Spawn { prefab } => Ok(WorldEdit::Spawn(
@@ -2048,6 +2051,7 @@ impl TestGame {
             world,
             handle,
             field,
+            &self.session.world.authority.layers,
         )
         .ok_or_else(|| Error::invalid(name, "entity does not have that component"))?
     }
@@ -2063,7 +2067,14 @@ impl TestGame {
         let fields: BTreeMap<_, _> = selected
             .iter()
             .filter_map(|(name, column)| {
-                (column.inspect)(bindings, world, handle, &[]).map(|fields| {
+                (column.inspect)(
+                    bindings,
+                    world,
+                    handle,
+                    &[],
+                    &self.session.world.authority.layers,
+                )
+                .map(|fields| {
                     (
                         *name,
                         fields.expect("an empty path reads the whole component"),
@@ -2144,6 +2155,9 @@ impl crate::runtime::Authority {
         profile.active = true;
     }
 }
+
+#[cfg(test)]
+mod layer_tests;
 
 #[cfg(test)]
 mod paused_edit_tests {

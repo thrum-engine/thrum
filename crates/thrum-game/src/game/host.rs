@@ -148,7 +148,9 @@ impl Game {
         let shaped = |_: u128| false;
         let prefabs = Catalog::compile(prefabs, library_set, &shaped)?;
         #[cfg(not(thrum_flat))]
-        files().try_for_each(|file| file.check(&prefabs))?;
+        let mut property_names = crate::content::PropertyNames::default();
+        #[cfg(not(thrum_flat))]
+        files().try_for_each(|file| file.check(&prefabs, &mut property_names))?;
         let initial_values = std::iter::once(value.as_ref()).chain(
             resources
                 .iter()
@@ -166,12 +168,12 @@ impl Game {
                 .map(serde_json::from_str)
                 .transpose()
                 .map_err(|error| Error::invalid("embedded content", error.to_string()))?;
-            crate::content::Catalog::empty(
+            let catalog = crate::content::Catalog::empty(
                 labels,
                 #[cfg(not(thrum_flat))]
                 scenery?,
-            )
-            .compile(
+            );
+            catalog.compile(
                 content,
                 fixtures,
                 embedded.as_ref(),
@@ -379,6 +381,18 @@ impl Game {
         let match_seats = multiplayer.as_ref().map(Multiplayer::seat_limit);
         #[cfg(not(feature = "multiplayer"))]
         let match_seats = None;
+        #[cfg(feature = "dev")]
+        {
+            // A live rebuild can reuse content under a different rules
+            // module. Source and file names belong to this program alone.
+            #[cfg(not(thrum_flat))]
+            program.layers.include(&property_names.layers);
+            if let Some(rules) = rules_module {
+                for name in rules.layers {
+                    program.layers.keep(name);
+                }
+            }
+        }
         let local_players = party.seats(&program.input, match_seats)?;
         if local_players.most > 1 && visible {
             for frames in &mut frames {
@@ -653,6 +667,8 @@ impl GameDefinition {
         state.players.input.clone_from(&program.input);
         let global_resources = state.resources.clone();
         let mut authority = Authority {
+            #[cfg(feature = "dev")]
+            layers: program.layers.clone(),
             #[cfg(feature = "dev")]
             profile: None,
             state,

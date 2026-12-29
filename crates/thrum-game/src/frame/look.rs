@@ -54,7 +54,7 @@ macro_rules! named {
             #[cfg(feature = "dev")]
             fn dev_decode(
                 value: &crate::ids::FieldValue,
-                _: &crate::ids::prefab::PrefabNames,
+                _: &mut crate::ids::layer::EditNames<'_>,
             ) -> crate::Result<Self> {
                 let name = value
                     .as_str()
@@ -114,7 +114,7 @@ impl Data for crate::ids::model::Name {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let name = SpriteAsset::dev_decode(value, content)?;
         Ok(Self::resolved(name.id, name.label, None))

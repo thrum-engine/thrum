@@ -132,7 +132,7 @@ impl<T: ContentType> Data for Id<T> {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::dev::FieldValue,
-        content: &crate::ids::prefab::PrefabNames,
+        content: &mut crate::ids::layer::EditNames<'_>,
     ) -> Result<Self> {
         let key = u128::dev_decode(value, content)?;
         Ok(Self {
@@ -491,6 +491,8 @@ impl<T: ContentType> Table for Records<T> {
 /// let _ = thrum::__derive::ContentCatalog::default();
 /// ```
 pub struct Catalog {
+    #[cfg(feature = "dev")]
+    pub(crate) layers: crate::ids::layer::LayerNames,
     pub(crate) labels: Arc<crate::ids::model::Names>,
     #[cfg(not(thrum_flat))]
     pub(crate) scenery: Arc<crate::ids::scenery::SceneryCatalog>,
@@ -510,19 +512,38 @@ type MatchRecord = (&'static str, u128, String);
 
 struct DecodeNames<'a> {
     prefabs: &'a crate::prefab::PrefabNames,
+    #[cfg(feature = "dev")]
+    layers: std::cell::RefCell<crate::ids::layer::LayerNames>,
     spellings: std::cell::RefCell<BTreeMap<(TypeId, u128), String>>,
+}
+
+/// Only successful property decodes contribute tool spellings. Rejected
+/// alternative encodings and property reads while spawning stay local.
+#[cfg(not(thrum_flat))]
+#[derive(Default)]
+pub(crate) struct PropertyNames {
+    #[cfg(feature = "dev")]
+    pub(crate) layers: crate::ids::layer::LayerNames,
 }
 
 #[cfg(not(thrum_flat))]
 pub(crate) fn property<T: ContentField>(
     text: &str,
     prefabs: &crate::prefab::PrefabNames,
+    accepted: &mut PropertyNames,
 ) -> Result<T> {
     let names = DecodeNames {
         prefabs,
+        #[cfg(feature = "dev")]
+        layers: std::cell::RefCell::default(),
         spellings: std::cell::RefCell::default(),
     };
-    T::decode(ContentInput::in_catalog(text, &names))
+    let value = T::decode(ContentInput::in_catalog(text, &names))?;
+    #[cfg(feature = "dev")]
+    accepted.layers.include(&names.layers.into_inner());
+    #[cfg(not(feature = "dev"))]
+    let _ = accepted;
+    Ok(value)
 }
 
 impl Catalog {
@@ -942,6 +963,8 @@ fn load_record<T: ContentType>(path: &Path, text: &str, catalog: &mut Catalog) -
         .to_owned();
     let names = DecodeNames {
         prefabs: &catalog.prefabs,
+        #[cfg(feature = "dev")]
+        layers: std::cell::RefCell::new(std::mem::take(&mut catalog.layers)),
         spellings: std::cell::RefCell::new(std::mem::take(&mut catalog.spellings)),
     };
     let data = T::decode(ContentInput::in_catalog(text, &names)).map_err(|error| {
@@ -959,6 +982,10 @@ fn load_record<T: ContentType>(path: &Path, text: &str, catalog: &mut Catalog) -
             "Correct the named field in the RON record.",
         )
     })?;
+    #[cfg(feature = "dev")]
+    {
+        catalog.layers = names.layers.into_inner();
+    }
     catalog.spellings = names.spellings.into_inner();
     // Hash the bytes this catalog loaded, not a second read of the source.
     #[cfg(feature = "multiplayer")]

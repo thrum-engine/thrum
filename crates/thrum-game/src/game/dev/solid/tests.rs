@@ -11,7 +11,9 @@ const GUARDS: Layer = Layer::new("guards of the yard");
 fn attached(mut game: TestGame) -> (TestGame, std::net::TcpListener) {
     let tool = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     game.__dev_connect(tool.local_addr().unwrap()).unwrap();
-    crate::__derive::name_layers(&["walls of the yard", "guards of the yard"]);
+    for label in ["walls of the yard", "guards of the yard"] {
+        game.session.world.authority.layers.keep(label);
+    }
     (game, tool)
 }
 

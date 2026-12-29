@@ -172,7 +172,7 @@ impl Data for Seconds {
     #[cfg(feature = "dev")]
     fn dev_decode(
         value: &crate::ids::FieldValue,
-        _: &crate::ids::prefab::PrefabNames,
+        _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let seconds = crate::dev::scalar::<f64>(&[], value)?;
         if !seconds.is_finite()

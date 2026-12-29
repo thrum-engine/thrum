@@ -44,6 +44,8 @@ pub(crate) struct Program {
     pub(crate) rule_names: RuleNames,
     rate: u32,
     pub(crate) prefabs: Arc<Catalog>,
+    #[cfg(feature = "dev")]
+    pub(crate) layers: crate::ids::layer::LayerNames,
     pub(crate) content: Arc<crate::content::Catalog>,
     pub(crate) save_decoders: Vec<crate::game::save::Decoder>,
     #[cfg(feature = "multiplayer")]
@@ -683,6 +685,8 @@ impl Program {
                 rule_names,
                 rate,
                 prefabs: Arc::new(prefabs),
+                #[cfg(feature = "dev")]
+                layers: content.layers.clone(),
                 content,
                 input,
                 #[cfg(all(
@@ -1464,7 +1468,11 @@ impl Program {
     ) -> Result {
         use crate::runtime::WorldEdit;
 
-        if let WorldEdit::Resource(value) = edit {
+        // A later refusal discards this provisional spelling with the candidate.
+        for name in edit.layer_names() {
+            call.candidate.layers.keep(name);
+        }
+        if let WorldEdit::Resource(value, _) = edit {
             let state = &mut call.candidate.state;
             state.resources.update(value.as_ref())?;
             crate::weather::enter(state, self.rate, false);
@@ -1478,14 +1486,14 @@ impl Program {
         changes.prepare_player_edits(call.candidate, &entities, world.capacity());
         let result = (|| {
             match edit {
-                WorldEdit::Component(entity, value) => value.apply(*entity, &mut changes),
+                WorldEdit::Component(entity, value, _) => value.apply(*entity, &mut changes),
                 WorldEdit::Spawn(prefab) => changes.dev_spawn(prefab)?,
                 WorldEdit::Despawn(entity) => {
                     if !changes.retire(*entity) {
                         return Err(Error::invalid("dev edit", "entity is no longer alive"));
                     }
                 }
-                WorldEdit::Resource(_) => unreachable!("resource edits are not structural"),
+                WorldEdit::Resource(_, _) => unreachable!("resource edits are not structural"),
             }
             changes.finish_dev(call.candidate, &world, &call.slot.bindings, &self.columns)
         })();
@@ -1583,7 +1591,7 @@ impl Program {
     ) -> Option<crate::dev::FieldValue> {
         let phases = &self.names.0[scene].phase_values;
         if let Some(index) = phase {
-            return Some(phases[index].read_fields());
+            return Some(phases[index].read_fields(&self.layers));
         }
         if rule.phases.is_empty() {
             return None;
@@ -1595,7 +1603,7 @@ impl Program {
                     .iter()
                     .all(|selection| selection.has(phase.any()))
             })
-            .map(|phase| phase.read_fields());
+            .map(|phase| phase.read_fields(&self.layers));
         let first = selected.next()?;
         if let Some(second) = selected.next() {
             Some(serde_json::Value::Array(
@@ -1618,7 +1626,7 @@ impl Program {
             .iter()
             .zip(&self.names.0)
             .map(|(scene, names)| {
-                let phases: Vec<_> = names.phase_values.iter().map(|p| p.read_fields()).collect();
+                let phases: Vec<_> = names.phase_values.iter().map(|p| p.read_fields(&self.layers)).collect();
                 serde_json::json!({"name": scene.label, "phases": phases, "fields": (names.shape)()})
             })
             .collect()
@@ -1627,7 +1635,8 @@ impl Program {
     /// The running scene's label and phase.
     #[cfg(feature = "dev")]
     pub(crate) fn dev_place(&self, scene: usize, phase: Option<usize>) -> serde_json::Value {
-        let phase = phase.map(|phase| self.names.0[scene].phase_values[phase].read_fields());
+        let phase =
+            phase.map(|phase| self.names.0[scene].phase_values[phase].read_fields(&self.layers));
         serde_json::json!({"name": self.scenes[scene].label, "phase": phase})
     }
 

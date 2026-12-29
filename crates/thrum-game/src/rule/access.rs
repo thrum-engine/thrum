@@ -20,10 +20,12 @@ type InspectColumn = fn(
     &thrum_core::sim::WorldRead<'_>,
     thrum_core::Handle,
     &[String],
+    &crate::ids::layer::LayerNames,
 ) -> Option<Result<crate::dev::FieldValue>>;
 #[cfg(feature = "dev")]
 type PrepareComponentEdit = fn(
     &crate::content::Catalog,
+    &mut crate::ids::layer::EditNames<'_>,
     &Bindings,
     &thrum_core::sim::WorldRead<'_>,
     thrum_core::Handle,
@@ -86,13 +88,13 @@ impl Column {
             rigid: T::rigid(),
             stage: crate::prefab::staging::Values::<T>::allocate,
             #[cfg(feature = "dev")]
-            inspect: |bindings, world, handle, field| {
+            inspect: |bindings, world, handle, field, layers| {
                 world
                     .with(bindings.read::<T>(), handle, |stored| {
                         if field.is_empty() {
-                            Ok(stored.0.dev_read())
+                            Ok(stored.0.dev_read_in(layers))
                         } else {
-                            stored.0.dev_field(field)
+                            stored.0.dev_field(field, layers)
                         }
                     })
                     .ok()
@@ -100,7 +102,7 @@ impl Column {
             #[cfg(feature = "dev")]
             shape: T::dev_shape,
             #[cfg(feature = "dev")]
-            edit: |content, bindings, world, handle, field, value| {
+            edit: |content, names, bindings, world, handle, field, value| {
                 if TypeId::of::<T>() == TypeId::of::<crate::Player>()
                     || TypeId::of::<T>() == TypeId::of::<crate::prefab::Origin>()
                 {
@@ -112,7 +114,7 @@ impl Column {
                 let mut next = world
                     .with(bindings.read::<T>(), handle, |stored| stored.0.clone())
                     .map_err(|error| Error::invalid(type_name::<T>(), error.to_string()))?;
-                next.dev_edit(field, value, &content.prefabs)?;
+                next.dev_edit(field, value, names)?;
                 crate::runtime::check_value(&next)?;
                 content.check_value(&next, || type_name::<T>().to_owned())?;
                 Ok(std::sync::Arc::new(crate::runtime::SetComponent(next)))

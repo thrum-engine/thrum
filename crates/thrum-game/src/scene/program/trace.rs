@@ -52,7 +52,9 @@ fn transition(candidate: &Candidate) -> Value {
     let requests = candidate.requests.lock().expect("requests");
     match &requests.next {
         Some(Transition::Phase(index)) => json!({"phase":index}),
-        Some(Transition::Scene(index, data)) => json!({"scene":index,"value":data.read_fields()}),
+        Some(Transition::Scene(index, data)) => {
+            json!({"scene":index,"value":data.read_fields(&candidate.layers)})
+        }
         None => Value::Null,
     }
 }
@@ -141,21 +143,21 @@ impl Observation {
             } else {
                 "write"
             };
-            changes.push(json!({"kind":kind,"path":key,"before":before.map(|v|v.read_fields()),"after":after.map(|v|v.read_fields())}));
+            changes.push(json!({"kind":kind,"path":key,"before":before.map(|v|v.read_fields(&c.layers)),"after":after.map(|v|v.read_fields(&c.layers))}));
         }
         for &(id, name, count) in &self.emitted {
-            for event in c.events.emitted(id, count) {
+            for event in c.events.emitted(id, count, &c.layers) {
                 changes.push(json!({"kind":"event","type":name,"value":event}));
             }
         }
         if let Some(before) = &self.level {
-            let after = c.state.environment.level.trace_pieces();
+            let after = c.state.environment.level.trace_pieces(&c.layers);
             if before != &after {
                 changes.push(json!({"kind":"level","before":before,"after":after}));
             }
         }
         if let Some(before) = &self.level3d {
-            let after = c.state.environment.level3d.trace_pieces();
+            let after = c.state.environment.level3d.trace_pieces(&c.layers);
             if before != &after {
                 changes.push(json!({"kind":"level3d","before":before,"after":after}));
             }
@@ -170,7 +172,7 @@ impl Observation {
 
     /// What the rule asked of the SDK rather than wrote to a value of the game's own.
     fn requested(&self, c: &Candidate, changes: &mut Vec<Value>) {
-        changes.extend(c.state.offers.trace_changes(&self.offers));
+        changes.extend(c.state.offers.trace_changes(&self.offers, &c.layers));
         for seat in 0..crate::player::SEAT_COUNT {
             let (before, after) = (
                 self.roster.occupant(seat),
@@ -253,7 +255,7 @@ impl RuleTrace {
                         m.send_identity(),
                         m.name(),
                         m.player.seat(),
-                        m.value.read_fields(),
+                        m.value.read_fields(&c.layers),
                     )
                 })
                 .collect(),
@@ -271,8 +273,10 @@ impl RuleTrace {
                 .collect(),
             seats: Vec::new(),
             reads: BTreeSet::new(),
-            level: crate::level::edits(sig).then(|| c.state.environment.level.trace_pieces()),
-            level3d: crate::level3d::edits(sig).then(|| c.state.environment.level3d.trace_pieces()),
+            level: crate::level::edits(sig)
+                .then(|| c.state.environment.level.trace_pieces(&c.layers)),
+            level3d: crate::level3d::edits(sig)
+                .then(|| c.state.environment.level3d.trace_pieces(&c.layers)),
             transition: transition(c),
             offers: std::sync::Arc::clone(&c.state.offers),
             roster: c.state.players.roster.clone(),
@@ -333,7 +337,7 @@ impl RuleTrace {
         let remaining = c.state.offers.pending_answers();
         for reply in &item.answers {
             if !remaining.contains(reply) {
-                reads.push(json!({"kind":"Offers::accept","seat":reply.player.seat(),"offer":crate::Data::dev_read(&reply.key().1),"choice":reply.choice().read_fields()}));
+                reads.push(json!({"kind":"Offers::accept","seat":reply.player.seat(),"offer":crate::Data::dev_read(&reply.key().1),"choice":reply.choice().read_fields(&c.layers)}));
             }
         }
         if let Some(entries) = self.actions.as_object() {

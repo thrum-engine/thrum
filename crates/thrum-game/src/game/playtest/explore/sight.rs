@@ -239,7 +239,11 @@ impl Eyes {
             );
             parts.push(self.keep(key, || {
                 let mut words = Vec::new();
-                flatten(short(value.label()), &value.read_fields(), &mut words);
+                flatten(
+                    short(value.label()),
+                    &value.read_fields(&game.session.world.authority.layers),
+                    &mut words,
+                );
                 words
             }));
         }
@@ -300,7 +304,13 @@ impl Eyes {
                         continue;
                     };
                     let bindings = game.session.world.authority.bindings();
-                    let read = (columns[own.column].inspect)(bindings, &world, handle, &[]);
+                    let read = (columns[own.column].inspect)(
+                        bindings,
+                        &world,
+                        handle,
+                        &[],
+                        &game.session.world.authority.layers,
+                    );
                     let Some(Ok(fields)) = read else { continue };
                     let mut words = Vec::new();
                     flatten(name, &fields, &mut words);

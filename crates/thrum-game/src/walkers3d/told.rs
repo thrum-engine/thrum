@@ -76,7 +76,7 @@ impl<T: Copy + Default + PartialEq + Send + Sync + 'static> Data for Aside<T> {
     #[cfg(feature = "dev")]
     fn dev_decode(
         _: &crate::ids::FieldValue,
-        _: &crate::ids::prefab::PrefabNames,
+        _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         Ok(Self::default())
     }

@@ -271,13 +271,17 @@ impl LevelFile<'_> {
             water: V::declares_water(&mut Vec::new()),
             name: name.to_owned(),
             component: crate::names::type_name::<T>(),
-            check: |value, names| read::<V>(value, names).map(drop),
+            check: |value, names, accepted| read::<V>(value, names, accepted).map(drop),
             held: |prefab| prefab.get::<T>().is_some(),
             tweak: Box::new(move |value| {
                 let (give, value, prefabs) =
                     (Arc::clone(&give), value.clone(), Arc::clone(&prefabs));
                 Box::new(prefab::tweak(move |own: &mut T| {
-                    if let Ok(value) = read::<V>(&value, &prefabs) {
+                    if let Ok(value) = read::<V>(
+                        &value,
+                        &prefabs,
+                        &mut crate::content::PropertyNames::default(),
+                    ) {
                         give(own, value);
                     }
                 }))
@@ -289,7 +293,11 @@ impl LevelFile<'_> {
 
 /// Read a property as the type that takes it. Blender writes a tick box as a number in some
 /// versions, and the name of a variant as words.
-fn read<V: ContentField>(value: &Value, prefabs: &prefab::PrefabNames) -> Result<V> {
+fn read<V: ContentField>(
+    value: &Value,
+    prefabs: &prefab::PrefabNames,
+    accepted: &mut crate::content::PropertyNames,
+) -> Result<V> {
     let mut texts = vec![ron(value)];
     match value {
         Value::Words(words) => texts.push(words.clone()),
@@ -298,7 +306,7 @@ fn read<V: ContentField>(value: &Value, prefabs: &prefab::PrefabNames) -> Result
     }
     let mut read = texts
         .iter()
-        .map(|text| crate::content::property::<V>(text, prefabs));
+        .map(|text| crate::content::property::<V>(text, prefabs, accepted));
     let first = read.next().expect("one text at least");
     first.or_else(|error| read.find_map(Result::ok).ok_or(error))
 }
@@ -340,7 +348,7 @@ struct Property {
     name: String,
     component: &'static str,
     /// Whether the type that takes it can read a value.
-    check: fn(&Value, &prefab::PrefabNames) -> Result,
+    check: fn(&Value, &prefab::PrefabNames, &mut crate::content::PropertyNames) -> Result,
     /// Whether a prefab has the component.
     held: fn(&Prepared) -> bool,
     tweak: Box<dyn Fn(&Value) -> Given + Send + Sync>,
@@ -813,6 +821,22 @@ fn light(lamp: &Lamp) -> Light3d {
 mod tests {
     use super::*;
     use crate::{Layer, library, prefab::Declaration};
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn only_a_valid_property_names_the_layer_in_its_level() {
+        let prefabs = prefab::PrefabNames::default();
+        let mut names = crate::content::PropertyNames::default();
+        let name = "boulders by the waterfall";
+        let layer = Layer::new(name);
+        let invalid = Value::Words(format!(r#"("{name}",false)"#));
+        assert!(read::<(Layer, u32)>(&invalid, &prefabs, &mut names).is_err());
+        assert!(layer.word(&names.layers).starts_with("unnamed "));
+        let valid = Value::Words(format!(r#"("{name}",42)"#));
+        let pair = read::<(Layer, u32)>(&valid, &prefabs, &mut names).unwrap();
+        assert_eq!(pair.0, layer);
+        assert_eq!(pair.0.word(&names.layers), name);
+    }
 
     fn mark(name: &str, values: &[(&str, &str)]) -> Thing {
         let values = values.iter();

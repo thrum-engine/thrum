@@ -324,7 +324,7 @@ impl Plants {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> serde_json::Value {
+    fn dev_read(&self, layers: &crate::ids::layer::LayerNames) -> serde_json::Value {
         let clear = self.clear.iter().map(|(at, radius)| {
             serde_json::json!({"at": [at.x.float(), at.z.float()], "radius": radius.float()})
         });
@@ -333,7 +333,7 @@ impl Plants {
             "with": self.more.iter().map(|(shape, _)| shape.dev_read()).collect::<Vec<_>>(),
             "apart": self.apart.float(),
             "solid": self.trunk.map(|(radius, layer)| {
-                serde_json::json!({"radius": radius.float(), "layer": layer.dev_read()})
+                serde_json::json!({"radius": radius.float(), "layer": layer.dev_read_in(layers)})
             }),
             "seed": self.seed,
             "keep_clear": clear.collect::<Vec<_>>(),
@@ -645,8 +645,8 @@ impl Wood {
 
     /// What was planted, how many stand and why the rest do not.
     #[cfg(feature = "dev")]
-    pub(super) fn report(&self) -> serde_json::Value {
-        let mut report = self.plants.dev_read();
+    pub(super) fn report(&self, layers: &crate::ids::layer::LayerNames) -> serde_json::Value {
+        let mut report = self.plants.dev_read(layers);
         let Dropped {
             water,
             steep,
