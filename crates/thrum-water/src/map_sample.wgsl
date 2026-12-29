@@ -5,7 +5,7 @@
         var supported = chart_water || overland;
         for (var k = 0u; k < 4u && !supported; k++) {
             if cell.weights[k] <= 0.0 { continue; }
-            let source = textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0);
+            let source = lake_node(cell, k, textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0));
             var admitted = source.w != 0.0;
             if kind == 1u && source.y > 0.0 {
                 let bank = body.joins[1].xy;

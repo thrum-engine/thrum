@@ -29,6 +29,23 @@ mod rules {
         }
     }
 
+    #[derive(Resource, Default)]
+    pub(super) struct Gauge(pub(super) Option<LevelPiece>, Num);
+
+    pub(super) fn basins(mut level: LevelMut3d<'_>, mut gauge: ResMut<'_, Gauge>) {
+        level.load(&Terrain::flat(128), GROUND);
+        gauge.0 = Some(level.pour(Water::lake((-25, 0)).dug(21, 3).height(-2)));
+        let lower = level.pour(Water::lake((25, 0)).dug(18, 3));
+        level.set_height(lower, -0.5);
+    }
+
+    pub(super) fn raise(mut level: LevelMut3d<'_>, mut gauge: ResMut<'_, Gauge>) {
+        if let Some(lake) = gauge.0 {
+            gauge.1 = (gauge.1 + num(0.25)).min(num(1.875));
+            level.set_height(lake, gauge.1 - 2);
+        }
+    }
+
     pub(super) fn flood(level: &mut LevelMut3d<'_>) {
         level.load(&Terrain::shaped(256, 1, valley), GROUND);
         level.pour(Water::lake((0, 60)));
@@ -633,5 +650,84 @@ fn a_late_joiner_sees_the_same_water() -> Result {
     let host = water(table.host());
     assert!(host.iter().flatten().count() > 5_000);
     assert_eq!(host, water(table.peer(late)));
+    Ok(())
+}
+
+fn two_lakes() -> Game {
+    checked("Reservoirs")
+        .resource(rules::Gauge::default())
+        .scene(|scene: &mut Scene| {
+            scene.on_enter(rules::basins);
+            scene.rules(rules::raise);
+            scene.players().spawn(rules::guest);
+        })
+}
+
+#[test]
+fn raising_one_lake_moves_its_shore_without_a_level_build() -> Result {
+    let mut game = two_lakes().test()?;
+    let levels =
+        |game: &TestGame| [-25, 25].map(|x| game.level3d().water((x, 0)).expect("middle").height);
+    let shore = |game: &TestGame| {
+        (-25..=0)
+            .filter(|x| game.level3d().water((*x, 0)).is_some())
+            .count()
+    };
+    let dry = shore(&game);
+    assert_eq!(levels(&game), [num(-2.0), num(-0.5)]);
+    let builds = game.level_builds();
+    game.step_ticks(10)?;
+    assert_eq!(game.level_builds(), builds);
+    assert_eq!(levels(&game), [num(-0.125), num(-0.5)]);
+    assert!(shore(&game) > dry + 3);
+    let digest = game.digest();
+    game.rewind(10)?;
+    assert_eq!(levels(&game), [num(-2.0), num(-0.5)]);
+    game.step_ticks(10)?;
+    assert_eq!(digest, game.digest());
+    Ok(())
+}
+
+#[test]
+fn late_join_reads_both_lake_heights_without_pouring() -> Result {
+    let mut table = TestMatch::new(|| two_lakes().multiplayer(Multiplayer::players(1..=4)))?;
+    table.step_for(seconds(1))?;
+    let late = table.join(Link::delayed(seconds(0.06)))?;
+    table.step_for(seconds(1))?;
+    assert!(table.digests_agree());
+    for x in -45..45 {
+        assert_eq!(
+            table.host().level3d().water((x, 0)),
+            table.peer(late).level3d().water((x, 0))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_a_lake_preserves_the_next_height_and_a_refusal_changes_neither() -> Result {
+    let mut game = two_lakes().test()?;
+    let lake = game.resource::<rules::Gauge>()?.0.expect("first lake");
+    let digest = game.digest();
+    let refused = game.run(move |mut level: LevelMut3d<'_>| level.set_height(lake, 1));
+    assert!(refused.is_err());
+    assert_eq!(digest, game.digest());
+    game.run(move |mut level: LevelMut3d<'_>| {
+        assert!(level.remove(lake));
+    })?;
+    assert_eq!(game.level3d().water((-25, 0)), None);
+    assert_eq!(
+        game.level3d()
+            .water((25, 0))
+            .expect("surviving lake")
+            .height,
+        num(-0.5)
+    );
+    let digest = game.digest();
+    assert!(
+        game.run(move |mut level: LevelMut3d<'_>| level.set_height(lake, -1))
+            .is_err()
+    );
+    assert_eq!(digest, game.digest());
     Ok(())
 }

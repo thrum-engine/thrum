@@ -89,20 +89,14 @@ pub(super) fn prepare(
         place: ScenePlace::default(),
         shown: Mutex::default(),
     };
-    if let Some(land) = game
-        .session
-        .world
-        .authority
-        .state
-        .environment
-        .level3d
-        .flooded()
-    {
+    let level = &game.session.world.authority.state.environment.level3d;
+    if let Some(land) = level.flooded() {
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let weather = water_weather(game);
         let water = shown
             .pour(land, weather, game.presentation.look.water)
             .map_err(FrameError::Scene)?;
+        shown.heights(level).map_err(FrameError::Scene)?;
         scene.sun_path = water.sun_path_provider().or(scene.sun_path);
         drop(shown);
         lakes.place.put(Some(Box::new(water)));
@@ -159,14 +153,8 @@ impl Lakes {
     /// Bring the water to the level and the weather of the picture.
     pub(in super::super) fn show(&self, game: &TestGame) {
         let shown = &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let land = game
-            .session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .flooded();
+        let level = &game.session.world.authority.state.environment.level3d;
+        let land = level.flooded();
         let same = match (&shown.land, land) {
             (Some(shown), Some(land)) => Arc::ptr_eq(shown, land) || shown.id() == land.id(),
             (None, None) => true,
@@ -174,6 +162,9 @@ impl Lakes {
         };
         let weather = water_weather(game);
         if same {
+            if let Err(why) = shown.heights(level) {
+                shown.notice = Some(why);
+            }
             shown.blow(weather);
             return;
         }
@@ -184,7 +175,12 @@ impl Lakes {
         };
         let water: Option<Box<dyn SceneContribution>> =
             match shown.pour(land, weather, game.presentation.look.water) {
-                Ok(water) => Some(Box::new(water)),
+                Ok(water) => {
+                    if let Err(why) = shown.heights(level) {
+                        shown.notice = Some(why);
+                    }
+                    Some(Box::new(water))
+                }
                 Err(why) => {
                     shown.notice = Some(format!("the level's water cannot be drawn: {why}"));
                     None
@@ -280,6 +276,17 @@ impl Shown {
         self.waves = Some(waves);
         self.caustics_sun = Some(caustics_sun);
         Ok(water)
+    }
+
+    fn heights(&self, level: &crate::level3d::Held) -> Result<(), String> {
+        if let Some(map) = &self.map {
+            let (changed, heights) = level.stage_heights();
+            map.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .set_lake_stages(changed, heights)
+                .map_err(|why| said(&why))?;
+        }
+        Ok(())
     }
 
     /// Raise or lower the waves with the wind, damp them smoothly toward glass-still as ice
@@ -777,6 +784,25 @@ fn chart(land: &Flooded) -> Result<Map, String> {
         }],
     })
     .map_err(|error| said(&error))?;
+    if !lattice.lakes.is_empty() {
+        let blank = thrum_water_model::LakeCut {
+            id: 0,
+            sill: f32::MAX,
+            margin: f32::MAX,
+            river: f32::NEG_INFINITY,
+        };
+        let mut cuts = vec![blank; count];
+        for (i, cell) in lattice.lakes.iter().enumerate() {
+            let index = (i / lattice.width + WALL) * width + i % lattice.width + WALL;
+            cuts[index] = thrum_water_model::LakeCut {
+                id: cell.id,
+                sill: cell.sill,
+                margin: cell.margin,
+                river: cell.river,
+            };
+        }
+        map.install_lakes(cuts).map_err(|why| said(&why))?;
+    }
     map.set_flow_bands_enabled(runs);
     Ok(map)
 }
@@ -795,6 +821,20 @@ mod tests {
         if which == 0 {
             level.load(&Terrain::flat(96), ground);
             level.pour(Water::lake((4, -6)).dug(20, 3));
+            return;
+        }
+        if which == 3 {
+            level.load(
+                &Terrain::shaped(96, crate::num(0.5), |x, z| {
+                    let along = x.abs() - 22;
+                    (along * along + z * z) / 300
+                }),
+                ground,
+            );
+            let one = level.pour(Water::lake((-22, 0)).height(0.25));
+            let two = level.pour(Water::lake((22, 0)).height(0.75));
+            level.set_height(one, 1.05);
+            level.set_height(two, 0.32);
             return;
         }
         let shapes: [(i32, Height); 2] = [
@@ -869,7 +909,7 @@ mod tests {
 
     #[test]
     fn the_water_that_is_drawn_is_the_water_that_rules_read() -> Result {
-        for which in 0..3 {
+        for which in 0..4 {
             let mut game = Game::new("Water")
                 .scene(move |scene: &mut Scene| {
                     scene.on_enter(move |mut level: LevelMut3d<'_>| poured(&mut level, which));
@@ -885,7 +925,16 @@ mod tests {
                 .flooded()
                 .expect("water");
             let land = Arc::clone(land);
-            let map = super::chart(&land).expect("a map");
+            let mut map = super::chart(&land).expect("a map");
+            let (changed, levels) = game
+                .session
+                .world
+                .authority
+                .state
+                .environment
+                .level3d
+                .stage_heights();
+            map.set_lake_stages(changed, levels).expect("levels");
             let lattice = land.lattice();
             let (origin, cell) = (land.ground().origin(), land.ground().cell());
             let mut places = Vec::new();
@@ -910,6 +959,13 @@ mod tests {
                 wet += usize::from(read.is_some());
                 let (height, depth) =
                     drawn.map_or((f64::NAN, 0.0), |water| (water.row.level, water.depth));
+                if which == 3 {
+                    let expected = read.map_or(0., |sample| f64::from(sample.depth.float()));
+                    assert!(
+                        (depth - expected).abs() < 0.05,
+                        "{at:?} drew {depth}, rule read {expected}"
+                    );
+                }
                 match read {
                     // The map's ground is curved within a cell, where the level's is two triangles.
                     None => assert!(depth < 0.1, "{which}: only drawn at {at:?}, {depth} deep"),

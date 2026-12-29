@@ -19246,6 +19246,157 @@ fn jump(mut input: thrum::BotInputs<'_, Controls>, p: Player) {
 }
 ```
 
+## `thrum::BotTurn`
+
+```rust
+pub struct BotTurn<'a> {
+    /* private fields */
+}
+```
+
+One turn of a playtest bot, before input is admitted.
+
+Only its own controls, inbox and random stream can change.
+
+```rust
+fn wait(turn: thrum::BotTurn<'_>) -> thrum::Result {
+    let _tick = turn.committed_tick();
+    Ok(())
+}
+```
+
+### `BotTurn::committed_tick`
+
+```rust
+pub fn committed_tick(&self) -> u64
+```
+
+The number of commits so far.
+
+```rust
+fn first(turn: &thrum::BotTurn<'_>) -> bool { turn.committed_tick() == 0 }
+```
+
+### `BotTurn::controls`
+
+```rust
+pub fn controls(&mut self) -> &mut TestPlayer<'a>
+```
+
+The controls of the local player for the next tick.
+
+```rust
+fn move_player(turn: &mut thrum::BotTurn<'_>) {
+    let _input = turn.controls();
+}
+```
+
+### `BotTurn::random`
+
+```rust
+pub fn random(&mut self) -> &mut Random
+```
+
+Draw chances from the bot's own stream for this seed.
+
+```rust
+fn roll(turn: &mut thrum::BotTurn<'_>) -> u32 { turn.random().below(6) }
+```
+
+### `BotTurn::events`
+
+```rust
+pub fn events<E: Event>(&mut self) -> Vec<E>
+```
+
+Take what the previous tick sent, or what the first scene sent at entry.
+This does not consume any playtest count or screen event.
+
+```rust
+#[derive(thrum::Event)]
+struct Bell;
+fn heard(turn: &mut thrum::BotTurn<'_>) -> bool { !turn.events::<Bell>().is_empty() }
+```
+
+### `BotTurn::resource`
+
+```rust
+pub fn resource<T: Data>(&self) -> Result<T>
+```
+
+Read one active resource.
+
+#### Errors
+The resource is absent.
+
+```rust
+#[derive(thrum::Resource)]
+struct Coins(u32);
+fn coins(turn: &thrum::BotTurn<'_>) -> thrum::Result<Coins> { turn.resource() }
+```
+
+### `BotTurn::character`
+
+```rust
+pub fn character(&self, player: Player) -> Result<Entity>
+```
+
+Find a player's current character.
+
+#### Errors
+The player or character is absent.
+
+```rust
+fn hero(turn: &thrum::BotTurn<'_>) -> thrum::Result<thrum::Entity> {
+    turn.character(thrum::Player::FIRST)
+}
+```
+
+### `BotTurn::get`
+
+```rust
+pub fn get<T: Component>(&self, entity: Entity) -> Result<T>
+```
+
+Read one component from the committed tick.
+
+#### Errors
+The entity or component is absent.
+
+```rust
+fn place(turn: &thrum::BotTurn<'_>, id: thrum::Entity) -> thrum::Result<thrum::Transform2d> {
+    turn.get(id)
+}
+```
+
+### `BotTurn::find`
+
+```rust
+pub fn find<F: Filter>(&self) -> Vec<Entity>
+```
+
+Find all entities matching a filter, in spawn order.
+
+```rust
+fn actors(turn: &thrum::BotTurn<'_>) -> Vec<thrum::Entity> {
+    turn.find::<thrum::With<thrum::Transform2d>>()
+}
+```
+
+### `BotTurn::level3d`
+
+```rust
+pub fn level3d(&self) -> Level3d<'a>
+```
+
+Inspect fixed collision in the current 3D level.
+
+```rust
+fn ground(turn: &thrum::BotTurn<'_>) -> Option<thrum::Num> {
+    turn.level3d().ground_height(0, 0)
+}
+```
+
 ## `thrum::Bounds3d`
 
 ```rust
@@ -22072,6 +22223,19 @@ use thrum::Data;
 assert_ne!(u32::SCHEMA, i32::SCHEMA);
 ```
 
+### `Data::SPATIAL`
+
+```rust
+const SPATIAL: bool
+```
+
+A declaration that can only be compiled with the 3D simulation.
+This capability follows fields independently of the schema and wire layout.
+```rust
+use thrum::Data;
+assert!(<Option<thrum::Body3d>>::SPATIAL);
+```
+
 ### `Data::SCHEMA_ID`
 
 ```rust
@@ -22082,6 +22246,28 @@ Fingerprint of the declaration and the resolved field schemas.
 ```rust
 use thrum::Data;
 assert_ne!(<[u32; 2]>::SCHEMA_ID, <[u32; 3]>::SCHEMA_ID);
+```
+
+### `Data::FORMER_SCHEMA`
+
+```rust
+const FORMER_SCHEMA: &'static str
+```
+
+Legacy declaration used only to read a save from before durable layouts.
+```rust
+assert!(!<thrum::Num as thrum::Data>::FORMER_SCHEMA.is_empty());
+```
+
+### `Data::FORMER_SCHEMA_ID`
+
+```rust
+const FORMER_SCHEMA_ID: u128
+```
+
+Legacy field identity for `SaveType::FORMER_LAYOUT` and epoch 1 playback.
+```rust
+assert_ne!(<thrum::Num as thrum::Data>::FORMER_SCHEMA_ID, 0);
 ```
 
 ### `Data::SAVED_ID`
@@ -22188,6 +22374,15 @@ fn dev_shape() -> FieldValue
 
 The shape of what `dev_read` returns: a type name, or an object of field shapes.
 
+### `Data::TRACKS_PLAYERS`
+
+```rust
+const TRACKS_PLAYERS: bool
+```
+
+Whether this value contains seats that follow the current roster.
+The derive propagates this bit through nested fields.
+
 ### `Data::update_players`
 
 ```rust
@@ -22212,33 +22407,6 @@ The value of a resource that comes with the SDK's rule that takes it.
 ```rust
 use thrum::{Data, Num};
 assert!(Num::provided().is_none());
-```
-
-### `Data::level3d_changed`
-
-```rust
-fn level3d_changed(&mut self, _before: &Level3d<'_>, _after: &Level3d<'_>)
-```
-
-Take in an edit of the 3D level the moment it stands.
-
-```rust
-use thrum::{Data, Level3d, Num};
-fn edited(mut score: Num, before: &Level3d<'_>, after: &Level3d<'_>) { score.level3d_changed(before, after); }
-```
-
-### `Data::hand_over`
-
-```rust
-fn hand_over(&self, _level: &Level3d<'_>) -> Vec<Vec<u8>>
-```
-
-What a reload of the code hands over besides the world, so that the new code need not work it out
-again.
-
-```rust
-use thrum::{Data, Level3d, Num};
-fn carried(level: &Level3d<'_>) -> bool { !Num::ONE.hand_over(level).is_empty() }
 ```
 
 ### `Data::rigid`
@@ -28051,6 +28219,24 @@ const GROUND: Layer = Layer::new("ground");
 fn grow(mut level: LevelMut3d) {
     let pine = Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a));
     level.plant(Plants::of(pine).apart(7).solid(0.3, GROUND));
+}
+```
+
+### `LevelMut3d::set_height`
+
+```rust
+pub fn set_height(&mut self, lake: LevelPiece, y: impl Into<Num>)
+```
+
+Move a lake's still surface at the end of this rule. Use the piece returned by
+[pour](Self::pour). Each of up to 64 lakes has its own height. A surface at or
+below the bottom dries the lake. A missing lake, a river or a height at or
+above the brim refuses the edit. The survey and terrain stay in place.
+
+```rust
+use thrum::prelude::*;
+fn lower(mut level: LevelMut3d, lake: LevelPiece) {
+    level.set_height(lake, -1.5);
 }
 ```
 
@@ -35439,6 +35625,27 @@ use thrum::{Playtest, seconds};
 fn sprint(test: &mut Playtest) { test.lasts(seconds(20)); }
 ```
 
+### `Playtest::turn`
+
+```rust
+pub fn turn(&mut self, play: impl FnMut(BotTurn<'_>) -> Result + 'static)
+```
+
+Work a player's controls without authority to step, rewind or edit the game.
+Each turn can read the previous tick's events. Unread events expire when the turn ends.
+
+```rust
+use thrum::{Playtest, prelude::*};
+#[derive(Actions)]
+struct Run { #[bind(Key::Space)] jump: Button }
+fn jump(test: &mut Playtest) {
+    test.turn(|mut turn| {
+        if turn.random().below(6) == 0 { turn.controls().press(Run::JUMP); }
+        Ok(())
+    });
+}
+```
+
 ### `Playtest::bot`
 
 ```rust
@@ -36529,7 +36736,7 @@ const TIN: SoundAsset = SoundAsset::new("sounds/rain_on_tin");
 fn barn(scene: &mut Scene) { scene.acoustics(Acoustics::room().rain_on(RainOn::Roof, TIN)); }
 ```
 
-Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `StructuralPartialEq`, `TrivialClone`.
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `Ord`, `PartialEq`, `PartialOrd`, `StructuralPartialEq`, `TrivialClone`.
 
 ## `thrum::Random`
 
@@ -36732,7 +36939,8 @@ pub const fn cut_off(&self) -> bool
 ```
 
 Whether the file ended part way through a tick, as when the game that made it was stopped. The
-recording holds every tick before that one.
+digests include every completed tick. A complete final input without
+its outcome replays once without a digest check.
 
 ```rust
 fn whole(run: &thrum::Recording) -> bool { !run.cut_off() }
@@ -38625,7 +38833,7 @@ fn guard(mut guards: Query<(&mut Walker3d, &Senses3d)>) {
 ## `thrum::Session`
 
 ```rust
-pub struct Session<'a>(_);
+pub struct Session<'a>(_, _);
 ```
 
 Host or join a match from a frame function.
@@ -40439,7 +40647,7 @@ fn show(mut ui: thrum::Ui, mut angle: thrum::Screen<f32>) {
 ## `thrum::Slot`
 
 ```rust
-pub struct Slot(_);
+pub struct Slot(_, _);
 ```
 
 A stable local slot name, scoped to the game.
@@ -41497,7 +41705,9 @@ fn start(mut entities: Entities) { entities.spawn(actor()); }
 ## `thrum::Split`
 
 ```rust
-pub struct Split(_);
+pub struct Split {
+    /* private fields */
+}
 ```
 
 How people at one machine share a scene's picture, for [`Scene::split`](crate::Scene::split).
@@ -41523,6 +41733,23 @@ use thrum::prelude::*;
 fn arena(scene: &mut Scene) {
     scene.camera(Camera2d::fit(24.0, 14.0).keeping_us_in_view(40.0));
     scene.split(Split::shared());
+}
+```
+
+### `Split::per_player`
+
+```rust
+pub const fn per_player() -> Self
+```
+
+Give each local player a camera, controls and screen values. Every
+picture runs the frame functions once for each player, in seat order.
+The first player handles match and save requests.
+
+```rust
+use thrum::prelude::*;
+fn race(scene: &mut Scene) {
+    scene.split(Split::per_player());
 }
 ```
 
@@ -42091,6 +42318,25 @@ use thrum::prelude::*;
 #[derive(Scene)] struct Arena;
 let _lobby = Lobby::standard().starts(Arena);
 ```
+
+## `thrum::StepReport`
+
+```rust
+pub struct StepReport {
+    pub committed: u64,
+    pub output_warnings: Vec<String>,
+}
+```
+
+Output from one committed simulation tick.
+
+```rust
+fn report(game: &mut thrum::TestGame) -> thrum::Result<thrum::StepReport> {
+    game.step_report()
+}
+```
+
+Implements `Debug`.
 
 ## `thrum::Stick`
 
@@ -42682,6 +42928,25 @@ The headless game harness, stepped by a test without a window.
 ```rust
 let _: &mut thrum::TestGame = &mut game;
 game.step().unwrap();
+```
+
+### `TestGame::step_report`
+
+```rust
+pub fn step_report(&mut self) -> Result<StepReport>
+```
+
+Advance once and distinguish a refused tick from an output failure
+that happened after the tick was already committed.
+
+#### Errors
+The input, rule or transition was refused before commit.
+
+```rust
+let mut game = thrum::Game::new("Clock").scene(|_: &mut thrum::Scene| {}).test()?;
+let report = game.step_report()?;
+assert_eq!(report.committed, 1);
+assert!(report.output_warnings.is_empty());
 ```
 
 ### `TestGame::player`
@@ -50469,6 +50734,18 @@ prefabs! { const BIRD: Prefab = "bird"; }
 let mut game = Game::new("Birds").prefab(BIRD, ()).scene(|_: &mut Scene| {}).test().unwrap();
 let bird = game.spawn(BIRD.at(2, 3)).unwrap();
 assert!(game.alive(bird));
+```
+
+## `thrum::prelude::ids::schema_id`
+
+```rust
+pub const fn schema_id(declaration: &str, fields: &[u128]) -> u128
+```
+
+Compose a portable schema fingerprint from a declaration and its field schemas.
+```rust
+use thrum::{Data, __derive::schema_id};
+assert_ne!(schema_id("Score", &[u32::SCHEMA_ID]), schema_id("Score", &[u64::SCHEMA_ID]));
 ```
 
 ## `thrum::rules_module`

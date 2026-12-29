@@ -94,6 +94,9 @@ pub(super) struct Survey {
     origin: [f64; 2],
     pub(super) ground: Vec<f64>,
     pub(super) level: Vec<Option<f64>>,
+    pub(super) lakes: Vec<super::stages::Basin>,
+    pub(super) owners: Vec<u8>,
+    pub(super) river: Vec<Option<f64>>,
     /// The surface that a river's bank stands beside, where it falls from height to height.
     pub(super) bank: Vec<Option<f64>>,
     pub(super) flow: Vec<[f64; 2]>,
@@ -123,6 +126,9 @@ impl Survey {
                 .map(|height| metres(Num(*height)))
                 .collect(),
             level: vec![None; count],
+            lakes: Vec::new(),
+            owners: vec![0; count],
+            river: vec![None; count],
             bank: vec![None; count],
             flow: vec![[0.0; 2]; count],
             slope: vec![0.0; count],
@@ -317,6 +323,15 @@ impl Survey {
                 "at {level:.2} m it would run over: the most .height that holds is {most:.2}"
             ));
         }
+        let lake = u8::try_from(self.lakes.len() + 1)
+            .ok()
+            .filter(|id| usize::from(*id) <= super::stages::MAX_LAKES)
+            .ok_or("a level holds up to 64 independent lakes")?;
+        self.lakes.push(super::stages::Basin {
+            lowest,
+            level,
+            brim,
+        });
         let mut wet = vec![lowest];
         let mut next = 0;
         let mut inside = vec![false; self.ground.len()];
@@ -338,6 +353,7 @@ impl Survey {
         let area = wet.len() as f64 * self.cell * self.cell;
         for index in wet {
             self.level[index] = Some(level);
+            self.owners[index] = lake;
         }
         self.breadth = self.breadth.max(area.sqrt());
         Ok(Report::Lake {
@@ -764,6 +780,9 @@ impl Survey {
             // Beyond 1 this is negative, and is no longer the river.
             let full = 1.0 - off * off;
             let shaped = past < width;
+            if full > 0.0 && shaped {
+                self.river[index] = Some(level);
+            }
             if held {
                 if full > 0.0 && shaped {
                     let deep = depth * full * (1.0 - past / width) * mix(a.fade, b.fade);

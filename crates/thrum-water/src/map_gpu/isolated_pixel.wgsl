@@ -23,7 +23,7 @@ fn surface_pixel(point: vec2<f32>, slot: u32) -> SurfaceRow {
         if cell.bed >= level && cell.bed <= level + map.origin_spacing_margin.w {
             for (var k = 0u; k < 4u && !owned; k++) {
                 if cell.weights[k] <= 0.0 { continue; }
-                let source = textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0);
+                let source = lake_node(cell, k, textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0));
                 if source.w != 0.0 { owned = map_reaches(cell, k, source.x, false); }
             }
         }

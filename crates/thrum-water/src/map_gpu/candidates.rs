@@ -38,6 +38,11 @@ impl Candidates {
                     *bits |= u16::from(bed < body.level + body.stage.max) << id;
                 }
             }
+            if let Some(cuts) = map.lake_cuts() {
+                for (bits, cell) in footprint.iter_mut().zip(cuts) {
+                    *bits |= u16::from(cell.id != 0) << id;
+                }
+            }
             if let BodyKind::Chart(chart) = &body.kind {
                 for end in chart.ends.iter().filter(|end| !end.is_brink()) {
                     dependencies[id] |= dependencies[end.body];

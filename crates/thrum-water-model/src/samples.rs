@@ -491,7 +491,7 @@ impl Map {
                 continue;
             }
             let m = c.cell(gauges, at, i, self.bed.heights[i]);
-            out.level += m.level * a;
+            out.level += self.lake_level(i, m.level) * a;
             out.loss += m.loss * a;
             for k in 0..2 {
                 out.current[k] += m.current[k] * a;

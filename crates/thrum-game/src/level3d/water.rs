@@ -453,11 +453,29 @@ impl Level3d<'_> {
     /// ```
     pub fn water(&self, place: impl Into<GroundPoint>) -> Option<WaterAt> {
         let place = place.into();
-        self.built.flooded.as_ref()?.water([place.x, place.z])
+        self.built
+            .flooded
+            .as_ref()?
+            .water_at([place.x, place.z], self.stages)
     }
 }
 
 impl LevelMut3d<'_> {
+    /// Move a lake's still surface at the end of this rule. Use the piece returned by
+    /// [pour](Self::pour). Each of up to 64 lakes has its own height. A surface at or
+    /// below the bottom dries the lake. A missing lake, a river or a height at or
+    /// above the brim refuses the edit. The survey and terrain stay in place.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn lower(mut level: LevelMut3d, lake: LevelPiece) {
+    ///     level.set_height(lake, -1.5);
+    /// }
+    /// ```
+    pub fn set_height(&mut self, lake: LevelPiece, y: impl Into<Num>) {
+        self.edits.1.push((lake, y.into()));
+    }
+
     /// Pour a lake or a river. The level needs a terrain for it to lie on, so
     /// [`load`](Self::load) that first. The ground is cut to hold the water, and closes when the
     /// piece is removed.

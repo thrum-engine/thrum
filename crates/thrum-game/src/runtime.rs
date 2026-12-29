@@ -927,7 +927,7 @@ impl EnvironmentState {
         }
         #[cfg(not(thrum_flat))]
         if level3d.recipe.used() {
-            level3d.recipe.encode(&mut DataWriter::new(digest));
+            level3d.encode(&mut DataWriter::new(digest));
         }
     }
 
@@ -960,7 +960,7 @@ impl EnvironmentState {
         level.encode(&mut DataWriter::new(sink));
         #[cfg(not(thrum_flat))]
         if *space3d {
-            level3d.recipe.write_image(&mut DataWriter::new(sink));
+            level3d.write_image(&mut DataWriter::new(sink));
         }
         #[cfg(thrum_flat)]
         let _ = space3d;
@@ -985,12 +985,10 @@ impl EnvironmentState {
         let level_built = level.rebuild(tiles, &program.content)?;
         #[cfg(not(thrum_flat))]
         let level3d = if space3d {
-            crate::level3d::Recipe::read_image(reader, limit)?
+            crate::level3d::Held::read_image(reader, limit, floor)?
         } else {
-            crate::level3d::Recipe::default()
+            crate::level3d::Recipe::default().hold(floor)?
         };
-        #[cfg(not(thrum_flat))]
-        let level3d = level3d.hold(floor)?;
         Ok(Self {
             space_cell,
             level,

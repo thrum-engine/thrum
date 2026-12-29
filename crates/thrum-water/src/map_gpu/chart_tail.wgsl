@@ -2,7 +2,7 @@ fn continued_chart(cell: Cell, body: BodyRecord, own: MapRow) -> MapRow {
     var row = own;
     var total = 0.0;
     for (var k = 0u; k < 4u; k++) {
-        let water = textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0);
+        let water = lake_node(cell, k, textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0));
         let weight = cell.weights[k];
         if weight > 0.0 && water.w > 0.0 {
             total += weight;

@@ -15,12 +15,36 @@ use crate::{Num, Result, data::schema_hash, vec3};
 const SHORE_REACH: f64 = 5.0;
 const SHORE_RISE: f64 = 0.7;
 
+use super::stages::MAX_LAKES;
+#[derive(Clone, PartialEq)]
+pub(super) struct LakeStages {
+    pub(super) changed: u64,
+    pub(super) lake_stages: [Num; MAX_LAKES],
+}
+
+impl Default for LakeStages {
+    fn default() -> Self {
+        Self {
+            changed: 0,
+            lake_stages: [Num::ZERO; MAX_LAKES],
+        }
+    }
+}
+
+impl LakeStages {
+    fn at(&self, id: u8) -> Option<Num> {
+        let index = usize::from(id.checked_sub(1)?);
+        (self.changed & (1 << index) != 0).then(|| self.lake_stages[index])
+    }
+}
+
 /// A terrain with water on it.
 pub(crate) struct Flooded {
     /// What the terrain and its water were compiled from.
     key: u128,
     ground: Terrain,
     lattice: Lattice,
+    pub(super) lakes: Vec<super::stages::Basin>,
     #[cfg(feature = "dev")]
     reports: Vec<super::survey::Report>,
 }
@@ -39,6 +63,7 @@ pub(crate) struct Lattice {
         expect(dead_code, reason = "only what draws the water reads it")
     )]
     pub(crate) wet: Vec<bool>,
+    pub(crate) lakes: Vec<super::stages::LakeCell>,
     /// The current, in x and z.
     pub(crate) flow: Vec<[f32; 2]>,
     /// The slope of the surface, along the current.
@@ -89,6 +114,7 @@ impl Flooded {
             key,
             ground: terrain.flooded(heights, lattice.shores(terrain.size().into())),
             lattice,
+            lakes: survey.lakes,
             #[cfg(feature = "dev")]
             reports: survey.reports,
         })
@@ -122,7 +148,15 @@ impl Flooded {
     }
 
     /// The water at a place, by the same two triangles of a cell as the ground.
-    pub(super) fn water(&self, [x, z]: [Num; 2]) -> Option<WaterAt> {
+    pub(super) fn water(&self, point: [Num; 2]) -> Option<WaterAt> {
+        self.water_at(point, None)
+    }
+
+    pub(super) fn water_at(
+        &self,
+        [x, z]: [Num; 2],
+        stages: Option<&LakeStages>,
+    ) -> Option<WaterAt> {
         let Lattice {
             first,
             width,
@@ -166,7 +200,16 @@ impl Flooded {
                 .zip(parts)
                 .fold(Num::ZERO, |sum, (corner, part)| sum + of(corner) * part)
         };
-        let height = mixed(&|corner| Num::from(self.lattice.level[corner.water]));
+        let height = mixed(&|corner| {
+            let at = corner.water;
+            if let Some(stages) = stages
+                && let Some(lake) = self.lattice.lakes.get(at)
+                && let Some(stage) = stages.at(lake.id)
+            {
+                return lake.height(stage, corner.ground);
+            }
+            Num::from(self.lattice.level[at])
+        });
         let depth = height - mixed(&|corner| corner.ground);
         // Beyond the shore there is no level, and what is not a number is not deep.
         if depth.float().is_nan() || depth <= 0 {
@@ -216,14 +259,25 @@ impl Lattice {
     }
 
     fn of(survey: &Survey) -> Self {
+        let lakes = super::stages::survey(
+            &super::stages::Bed {
+                ground: &survey.ground,
+                lakes: &survey.lakes,
+                owners: &survey.owners,
+                bank: &survey.bank,
+                river: &survey.river,
+            },
+            |at| survey.beside(at),
+            |at| survey.around_one(at),
+            narrow,
+        );
         let around = whole_cells(SHORE_REACH / survey.cell).max(2);
         let mut low = [survey.width, survey.depth];
         let mut high = [0, 0];
-        for (index, _) in survey
-            .level
-            .iter()
-            .enumerate()
-            .filter(|(_, wet)| wet.is_some())
+        for (index, _) in
+            survey.level.iter().enumerate().filter(|(at, wet)| {
+                wet.is_some() || lakes.get(*at).is_some_and(|lake| lake.id != 0)
+            })
         {
             let at = [index % survey.width, index / survey.width];
             for axis in 0..2 {
@@ -271,6 +325,11 @@ impl Lattice {
                 .map(|level| level.map_or(f32::NAN, narrow))
                 .collect(),
             wet,
+            lakes: if lakes.is_empty() {
+                Vec::new()
+            } else {
+                (0..count).map(|at| lakes[index(at)]).collect()
+            },
             flow: (0..count)
                 .map(|at| survey.flow[index(at)].map(narrow))
                 .collect(),
@@ -348,7 +407,7 @@ const fn narrow(value: f64) -> f32 {
     value as f32
 }
 
-fn rounded(metres: f64) -> Num {
+pub(super) fn rounded(metres: f64) -> Num {
     Num::from(narrow(metres))
 }
 
@@ -372,5 +431,26 @@ pub(super) fn of<'w>(
         // The same ground may have been given another material since.
         Some(land) if land.ground.soils() == terrain.soils() => Ok(Arc::clone(land)),
         _ => Ok(Arc::new(Flooded::compile(key, terrain, waters)?)),
+    }
+}
+
+impl super::stages::LakeCell {
+    pub(super) fn height(self, y: Num, bed: Num) -> Num {
+        use super::stages::rank;
+        let cut = rank(y.float());
+        let lake = if rank(self.sill) < cut {
+            y
+        } else if rank(self.margin) < cut {
+            y.min(bed - Num::from(0.001))
+        } else if self.river.is_finite() {
+            return Num::from(self.river);
+        } else {
+            return Num::from(f32::NAN);
+        };
+        if self.river.is_finite() {
+            lake.max(Num::from(self.river))
+        } else {
+            lake
+        }
     }
 }

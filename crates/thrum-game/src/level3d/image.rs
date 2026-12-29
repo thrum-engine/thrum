@@ -15,13 +15,81 @@ use crate::{
     space3d::finite,
 };
 
+// Only a level with non-default heights needs an extension. No old
+// image can have this many pieces, even when next has reached u64::MAX.
+const STAGED: u64 = u64::MAX;
+
+impl Held {
+    pub(crate) fn encode(&self, writer: &mut DataWriter<'_, '_>) {
+        self.recipe
+            .write_level(writer, self.stages.as_deref(), false);
+    }
+
+    pub(crate) fn write_image(&self, writer: &mut DataWriter<'_, '_>) {
+        self.recipe
+            .write_level(writer, self.stages.as_deref(), true);
+    }
+
+    pub(crate) fn read_image(
+        reader: &mut StateReader<'_>,
+        limit: usize,
+        floor: Floor,
+    ) -> Result<Self, StateDecodeError> {
+        let (recipe, stages) = Recipe::read_level(reader, limit)?;
+        let mut held = recipe.hold(floor)?;
+        if let Some(stages) = stages {
+            for index in 0..super::stages::MAX_LAKES {
+                if stages.changed & (1 << index) != 0 {
+                    let piece = *held
+                        .built
+                        .lake_ids
+                        .get(index)
+                        .ok_or(StateDecodeError::Invalid)?;
+                    held.move_lake(piece, stages.lake_stages[index])
+                        .map_err(|_| StateDecodeError::Invalid)?;
+                }
+            }
+            if held.stages.as_deref() != Some(&stages) {
+                return Err(StateDecodeError::Invalid);
+            }
+        }
+        Ok(held)
+    }
+}
+
 impl Recipe {
+    #[cfg(any(test, feature = "dev"))]
+    pub(crate) fn write_image(&self, writer: &mut DataWriter<'_, '_>) {
+        self.write_level(writer, None, true);
+    }
     /// Write the level so that another machine can build it. A digest names a terrain by its
     /// hash, and an image carries its heights.
-    pub(crate) fn write_image(&self, writer: &mut DataWriter<'_, '_>) {
+    pub(super) fn write_level(
+        &self,
+        writer: &mut DataWriter<'_, '_>,
+        stages: Option<&super::LakeStages>,
+        image: bool,
+    ) {
         self.next.write(writer);
+        if let Some(super::LakeStages {
+            changed,
+            lake_stages,
+        }) = stages
+        {
+            STAGED.write(writer);
+            changed.write(writer);
+            for (index, y) in lake_stages.iter().enumerate() {
+                if changed & (1 << index) != 0 {
+                    y.write(writer);
+                }
+            }
+        }
         (self.pieces.len() as u64).write(writer);
         for piece in &self.pieces {
+            if !image {
+                piece.write(writer);
+                continue;
+            }
             if let Some(from) = piece.from {
                 piece.id.write(writer);
                 FROM_FILE.write(writer);
@@ -48,14 +116,40 @@ impl Recipe {
     }
 
     /// Read the level at a committed endpoint. The active scene supplies the limit.
+    #[cfg(any(test, feature = "dev"))]
     pub(crate) fn read_image(
         reader: &mut StateReader<'_>,
         limit: usize,
     ) -> Result<Self, StateDecodeError> {
+        Self::read_level(reader, limit).map(|pair| pair.0)
+    }
+    fn read_level(
+        reader: &mut StateReader<'_>,
+        limit: usize,
+    ) -> Result<(Self, Option<super::LakeStages>), StateDecodeError> {
         let mut input = DataReader::new(reader);
         let next = word(&mut input)?;
+        let mut count_word = word(&mut input)?;
+        let mut levels = None;
+        if count_word == STAGED {
+            let changed = word(&mut input)?;
+            if changed == 0 {
+                return Err(StateDecodeError::Invalid);
+            }
+            let mut lake_stages = [Num::ZERO; super::stages::MAX_LAKES];
+            for (index, y) in lake_stages.iter_mut().enumerate() {
+                if changed & (1 << index) != 0 {
+                    *y = value(&mut input)?;
+                }
+            }
+            levels = Some(super::LakeStages {
+                changed,
+                lake_stages,
+            });
+            count_word = word(&mut input)?;
+        }
         // What a level file brought takes none of the scene's own.
-        let held = count::<Piece>(&mut input, limit.saturating_add(FILE_PIECES))?;
+        let held = counted::<Piece>(&mut input, count_word, limit.saturating_add(FILE_PIECES))?;
         let mut pieces: Vec<Piece> = Vec::with_capacity(held);
         let mut last = 0;
         for _ in 0..held {
@@ -105,11 +199,14 @@ impl Recipe {
             }
             marks.push((mark, at));
         }
-        Ok(Self {
-            next,
-            pieces,
-            marks,
-        })
+        Ok((
+            Self {
+                next,
+                pieces,
+                marks,
+            },
+            levels,
+        ))
     }
 
     /// Hold the level that was read, with its collision built again.
@@ -264,7 +361,16 @@ fn word(input: &mut DataReader<'_, '_>) -> Result<u64, StateDecodeError> {
 
 /// Read a count of entries that will be held, charging for them first.
 fn count<T>(input: &mut DataReader<'_, '_>, limit: usize) -> Result<usize, StateDecodeError> {
-    let count = usize::try_from(word(input)?).map_err(|_| StateDecodeError::Limit)?;
+    let n = word(input)?;
+    counted::<T>(input, n, limit)
+}
+
+fn counted<T>(
+    input: &mut DataReader<'_, '_>,
+    n: u64,
+    limit: usize,
+) -> Result<usize, StateDecodeError> {
+    let count = usize::try_from(n).map_err(|_| StateDecodeError::Limit)?;
     if count > limit {
         return Err(StateDecodeError::Limit);
     }

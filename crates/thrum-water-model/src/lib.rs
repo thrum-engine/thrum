@@ -44,7 +44,8 @@ pub use immersion::{
     WaterHull, WaterLoad,
 };
 pub use map::{
-    BRINK, Body, BodyKind, Chart, End, Map, MapSample, Profile, Row, SpillPatch, Spillway, Stage,
+    BRINK, Body, BodyKind, Chart, End, LakeCut, Map, MapSample, Profile, Row, SpillPatch, Spillway,
+    Stage,
 };
 pub use meter::meter_light_factor;
 pub use pyramid::BedPyramid;

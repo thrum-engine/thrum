@@ -376,6 +376,10 @@ struct MapRecord {
     size_count_sea: [u32; 4],
     swash: [f32; 4],
     bodies: [BodyRecord; BODY_LIMIT],
+    // Survey layer, low and high masks, padding. A rollback can keep the
+    // spatial revision while moving a different lake, so compare the cuts.
+    lake_mask: [u32; 4],
+    lake_stages: [[f32; 4]; 16],
 }
 
 /// Only immutable declarations authorize the short lookup. The live gauge,
@@ -602,6 +606,7 @@ pub fn declarations_at(group: u32) -> String {
         false,
         BankSource::Ordinary,
         false,
+        LakeSource::Surveyed,
     )
 }
 
@@ -620,6 +625,45 @@ enum ChartSource {
 }
 
 impl MapRecord {
+    fn write_cuts(
+        &self,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        map: &Map,
+        support: &mut [[f32; 4]],
+    ) {
+        if let Some(cells) = map.lake_cuts() {
+            for (pixel, cell) in support.iter_mut().zip(cells) {
+                *pixel = [
+                    f32::from(cell.id),
+                    cell.sill,
+                    cell.margin,
+                    cell.river.max(f32::MIN),
+                ];
+            }
+            write_layer(queue, texture, self.lake_mask[0], support);
+        }
+    }
+
+    fn publish_lakes(&mut self, map: &Map) -> bool {
+        let Some((mask, stages)) = map.lake_stages() else {
+            return false;
+        };
+        let [lo, hi] = [mask & u64::from(u32::MAX), mask >> 32]
+            .map(|bits| u32::try_from(bits).expect("half of lake mask"));
+        let layout = [self.lake_mask[0], lo, hi, 0];
+        let levels: &[[f32; 4]; 16] = bytemuck::cast_ref(stages);
+        if self.lake_mask == layout
+            && self.lake_stages.map(|row| row.map(f32::to_bits))
+                == levels.map(|row| row.map(f32::to_bits))
+        {
+            return false;
+        }
+        self.lake_mask = layout;
+        self.lake_stages = *levels;
+        true
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -646,6 +690,12 @@ impl MapRecord {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LakeSource {
+    Surveyed,
+    Fixed,
+}
+
 fn map_source(
     group: u32,
     hollows: bool,
@@ -653,6 +703,7 @@ fn map_source(
     flow: bool,
     bank: BankSource,
     spillway: bool,
+    lakes: LakeSource,
 ) -> String {
     let spill_row = if spillway {
         include_str!("map_gpu/spillway.wgsl")
@@ -701,6 +752,11 @@ fn map_source(
             include_str!("map_gpu/brink_bank.wgsl"),
         ),
     };
+    let stages = if matches!(lakes, LakeSource::Surveyed) {
+        include_str!("map_gpu/lakes.wgsl")
+    } else {
+        "fn lake_node(_cell:Cell,_k:u32,row:vec4f)->vec4f{return row;}"
+    };
     let map_sample = include_str!("map_sample.wgsl");
     let steady_reference = include_str!("map_gpu/steady_wave_reference.wgsl");
     let wave_reference = if rivers {
@@ -717,7 +773,7 @@ fn map_source(
         ""
     };
     let source = format!(
-        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst SPILLWAY = {spillway};\n{spill_row}\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{body_join}\nfn join_body(point:vec2f,body:BodyRecord,row:MapRow,rows:ptr<function,array<MapRow,BODY_LIMIT>>) -> MapRow {{ return {chart_join}; }}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_sample}\nfn bounded_wave(record: BodyRecord, first: vec2i, layer: i32, uv: vec2f, current: vec2f) -> vec4f {{\n{wave_reference}\n}}\n{}{river_source}",
+        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst SPILLWAY = {spillway};\n{spill_row}\n{stages}\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = lake_node(cell,k,{chart_cell});\n{body_join}\nfn join_body(point:vec2f,body:BodyRecord,row:MapRow,rows:ptr<function,array<MapRow,BODY_LIMIT>>) -> MapRow {{ return {chart_join}; }}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_sample}\nfn bounded_wave(record: BodyRecord, first: vec2i, layer: i32, uv: vec2f, current: vec2f) -> vec4f {{\n{wave_reference}\n}}\n{}{river_source}",
         include_str!("map_gpu/body_record.wgsl").to_owned()
             + if flow {
                 include_str!("map_gpu/flow_record.wgsl")
@@ -852,6 +908,10 @@ impl MapGpu {
                 }
             }
         }
+        if map.lake_cuts().is_some() {
+            record.lake_mask[0] = layers;
+            layers += 1;
+        }
         let spill_layer = map.has_spillway().then(|| {
             layers += 1;
             layers - 1
@@ -874,6 +934,7 @@ impl MapGpu {
         let candidates = flow || rivers.iter().any(Option::is_some);
         bed_layer(map.bed().heights(), size, candidates, &mut support);
         write_layer(queue, &texture, 0, &support);
+        record.write_cuts(queue, &texture, map, &mut support);
         for (id, body) in record
             .bodies
             .iter()
@@ -1003,6 +1064,11 @@ impl MapGpu {
             self.flow,
             bank,
             self.spill_layer.is_some(),
+            if self.record.lake_mask[0] != 0 {
+                LakeSource::Surveyed
+            } else {
+                LakeSource::Fixed
+            },
         );
         if self.flow {
             source + include_str!("map_gpu/flow.wgsl")
@@ -1239,6 +1305,8 @@ impl MapGpu {
         let count = self.record.size_count_sea[2] as usize;
         if self.uploaded_support.as_ref().is_none_or(|old| {
             !std::ptr::eq(old.bed(), map.bed())
+                || old.lake_cuts().map(std::ptr::from_ref)
+                    != map.lake_cuts().map(std::ptr::from_ref)
                 || map.body(count).is_some()
                 || (0..count).any(|i| map.body(i).is_none() || map.river_of(i) != old.river_of(i))
         }) {
@@ -1288,7 +1356,9 @@ impl MapGpu {
                 old.spill_patch().map(std::ptr::from_ref)
                     != map.spill_patch().map(std::ptr::from_ref)
             });
+        let lake_changed = self.record.publish_lakes(map);
         let changed = dirty != 0
+            || lake_changed
             || bank_changed
             || moved
             || gains_changed
@@ -1326,7 +1396,7 @@ impl MapGpu {
             }
             if spatial {
                 if self.sills[id].is_none() {
-                    if record.layers[0] == 1 {
+                    if record.layers[0] == 1 || self.record.lake_mask[0] != 0 {
                         self.lake_stage_upload_bytes += size_of_val(self.support.as_slice());
                     }
                     layers |= 1 << id;
@@ -1400,7 +1470,7 @@ impl MapGpu {
         }
         self.revision = Some(revision);
         self.uploaded_stages = *displayed;
-        if self.uploaded_support.is_none() || dirty != 0 || gains_changed || moved {
+        if self.uploaded_support.is_none() || dirty != 0 || gains_changed || moved || lake_changed {
             self.uploaded_support = Some(Arc::new(map.clone()));
         }
         layers

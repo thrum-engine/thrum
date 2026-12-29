@@ -32,6 +32,7 @@ mod shapes;
 mod shown;
 mod sky;
 mod soil;
+mod stages;
 mod survey;
 mod terrain;
 mod water;
@@ -418,13 +419,9 @@ impl Recipe {
         self.pieces.len() == other.pieces.len() && bytes(self) == bytes(other)
     }
 
+    #[cfg(any(test, feature = "multiplayer"))]
     pub(crate) fn encode(&self, writer: &mut DataWriter<'_, '_>) {
-        self.next.write(writer);
-        (self.pieces.len() as u64).write(writer);
-        for piece in &self.pieces {
-            piece.write(writer);
-        }
-        self.write_marks(writer);
+        self.write_level(writer, None, false);
     }
 
     fn write_marks(&self, writer: &mut DataWriter<'_, '_>) {
@@ -532,6 +529,7 @@ pub(crate) struct Built {
     bounds: Bounds3d,
     /// The terrain as its water cut it, for a level that has any.
     flooded: Option<Arc<Flooded>>,
+    lake_ids: Vec<LevelPiece>,
     /// Where the plants of each planting stand, by its place in the recipe.
     woods: Vec<(usize, Arc<Wood>)>,
     /// Which building of any level this is, for what is worked out from it on the screen's side. A piece
@@ -560,6 +558,7 @@ impl Built {
         let mut out = Self {
             floor,
             flooded,
+            lake_ids: recipe.lake_ids(),
             #[cfg(all(feature = "dev", thrum_play))]
             serial: {
                 use std::sync::atomic::{AtomicU64, Ordering};
@@ -880,6 +879,7 @@ impl Cache {
             retained.push(Held {
                 recipe: Arc::clone(recipe),
                 built: Arc::clone(built),
+                stages: None,
             });
         }
     }
@@ -892,7 +892,12 @@ impl Cache {
         (space3d, floor): (bool, Floor),
     ) -> Result {
         state.environment.space3d = space3d;
-        let Held { recipe, built } = &mut state.environment.level3d;
+        let Held {
+            recipe,
+            built,
+            stages,
+        } = &mut state.environment.level3d;
+        *stages = None;
         let used = recipe.used();
         if used {
             self.retain_tick(tick, recipe, built);
@@ -908,6 +913,7 @@ impl Cache {
         let same = |Held {
                         recipe: held,
                         built,
+                        stages: _,
                     }: &&Held| {
             built.floor == earlier.floor && held.pieces == recipe.pieces
         };
@@ -1013,6 +1019,7 @@ impl Bounds3d {
 /// ```
 #[derive(Clone, Copy)]
 pub struct Level3d<'t> {
+    stages: Option<&'t LakeStages>,
     built: &'t Built,
     recipe: &'t Recipe,
     requests: Option<&'t Mutex<Requests>>,
@@ -1020,13 +1027,15 @@ pub struct Level3d<'t> {
 }
 
 impl<'t> Level3d<'t> {
-    pub(crate) const fn view(
+    const fn view(
+        stages: Option<&'t LakeStages>,
         built: &'t Built,
         recipe: &'t Recipe,
         requests: Option<&'t Mutex<Requests>>,
         dt: Num,
     ) -> Self {
         Self {
+            stages,
             built,
             recipe,
             requests,
@@ -1634,24 +1643,113 @@ impl IntoIterator for FoundPieces3d<'_> {
     }
 }
 
-/// A level as the world, a rule or a space holds it: the recipe, which is the world's state, and
-/// the collision built from it.
+use stages::MAX_LAKES;
+
+use flooded::LakeStages;
+impl Held {
+    fn lake_slot(&self, piece: LevelPiece) -> Option<usize> {
+        self.built.lake_ids.binary_search(&piece).ok()
+    }
+
+    fn carry_stages(&mut self, before: &Self) -> Result {
+        let Some(stages) = &before.stages else {
+            return Ok(());
+        };
+        for (index, &id) in before.built.lake_ids.iter().enumerate() {
+            if stages.changed & (1 << index) != 0 && self.lake_slot(id).is_some() {
+                self.move_lake(id, stages.lake_stages[index])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn move_lake(&mut self, piece: LevelPiece, y: Num) -> Result {
+        let refused = |reason: String| {
+            Error::refused(
+                "T0620",
+                "lake height",
+                reason,
+                "Give set_height a lake still in this level and a finite height below its brim.",
+            )
+        };
+        let index = self
+            .lake_slot(piece)
+            .ok_or_else(|| refused(format!("piece {} is not a lake in this level", piece.0)))?;
+        let basin = &self.built.flooded.as_ref().expect("surveyed lake").lakes[index];
+        if !y.float().is_finite() || f64::from(y.float()) >= basin.brim {
+            return Err(refused(format!(
+                "the surface must be below the brim at {:.3} m",
+                basin.brim
+            )));
+        }
+        let bit = 1 << index;
+        let old = self
+            .stages
+            .as_ref()
+            .filter(|s| s.changed & bit != 0)
+            .map(|s| s.lake_stages[index]);
+        let original = flooded::rounded(basin.level);
+        if y == old.unwrap_or(original) {
+            return Ok(());
+        }
+        let stages = Arc::make_mut(self.stages.get_or_insert_with(Arc::default));
+        if y == original {
+            stages.changed &= !bit;
+            stages.lake_stages[index] = Num::ZERO;
+            if stages.changed == 0 {
+                self.stages = None;
+            }
+        } else {
+            stages.changed |= bit;
+            stages.lake_stages[index] = y;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "water")]
+    pub(crate) fn stage_heights(&self) -> (u64, [f32; MAX_LAKES]) {
+        self.stages.as_ref().map_or((0, [0.; MAX_LAKES]), |stages| {
+            (stages.changed, stages.lake_stages.map(Num::float))
+        })
+    }
+}
+
+impl Recipe {
+    fn lake_ids(&self) -> Vec<LevelPiece> {
+        self.pieces
+            .iter()
+            .filter_map(|piece| {
+                if let Solid::Water(water) = &piece.solid
+                    && matches!(water.kind, water::Kind::Lake { .. })
+                {
+                    Some(piece.id)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+/// The level recipe and its moving water are authoritative. Collision and the survey are derived.
 #[derive(Clone)]
 pub(crate) struct Held {
     pub(crate) recipe: Arc<Recipe>,
+    stages: Option<Arc<LakeStages>>,
     built: Arc<Built>,
 }
 
-// The recipe alone is state: building it again never changes the world.
+// Rebuilding collision and the survey never changes the world.
 impl PartialEq for Held {
     fn eq(&self, other: &Self) -> bool {
-        self.recipe == other.recipe
+        self.recipe == other.recipe && self.stages == other.stages
     }
 }
 
 static EMPTY: LazyLock<Held> = LazyLock::new(|| Held {
     recipe: Arc::default(),
     built: Arc::default(),
+    stages: None,
 });
 
 impl Default for Held {
@@ -1667,6 +1765,7 @@ impl Held {
         Ok(Self {
             recipe: Arc::new(recipe),
             built,
+            stages: None,
         })
     }
 
@@ -1680,7 +1779,8 @@ impl Held {
     /// Whether the two worlds have the same level.
     #[cfg(feature = "multiplayer")]
     pub(crate) fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.recipe, &other.recipe) || self.recipe.same_recipe(&other.recipe)
+        self.stages == other.stages
+            && (Arc::ptr_eq(&self.recipe, &other.recipe) || self.recipe.same_recipe(&other.recipe))
     }
 
     /// The hills this level stands on or was given, for the picture: a loaded terrain with soils, or
@@ -1717,7 +1817,13 @@ impl Held {
         requests: Option<&'t Mutex<Requests>>,
         dt: Num,
     ) -> Level3d<'t> {
-        Level3d::view(&self.built, &self.recipe, requests, dt)
+        Level3d::view(
+            self.stages.as_deref(),
+            &self.built,
+            &self.recipe,
+            requests,
+            dt,
+        )
     }
 }
 
@@ -1759,7 +1865,7 @@ impl ReadOnly for Level3d<'_> {}
 
 #[doc(hidden)]
 #[derive(Default)]
-struct Level3dEdits(Option<Recipe>);
+struct Level3dEdits(Option<Recipe>, Vec<(LevelPiece, Num)>);
 
 #[doc(hidden)]
 #[derive(Default)]
@@ -1806,6 +1912,7 @@ impl LevelMut3d<'_> {
     /// Take another level's place, names and all.
     #[cfg(feature = "dev")]
     pub(crate) fn become_level(&mut self, level: Recipe) {
+        self.edits.1.clear();
         *self.recipe() = level;
     }
 
@@ -1995,6 +2102,7 @@ impl LevelMut3d<'_> {
             return false;
         };
         recipe.pieces.remove(index);
+        self.edits.1.retain(|(id, _)| *id != piece);
         true
     }
 
@@ -2009,6 +2117,7 @@ impl LevelMut3d<'_> {
         let recipe = self.recipe();
         recipe.pieces.retain(|piece| !piece.coded());
         recipe.marks.clear();
+        self.edits.1.clear();
     }
 }
 
@@ -2025,6 +2134,7 @@ unsafe impl Param for LevelMut3d<'_> {
         let candidate = context.candidate;
         state.executor = context.executor;
         state.edits.0 = None;
+        state.edits.1.clear();
         state
             .prior
             .clone_from(&candidate.state.environment.level3d.recipe);
@@ -2044,19 +2154,28 @@ unsafe impl Param for LevelMut3d<'_> {
         }
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        let Some(recipe) = state.edits.0.take() else {
-            return Ok(());
-        };
         let candidate = &mut *context.candidate;
-        let Held {
-            recipe: held,
-            built: prior,
-        } = candidate.state.environment.level3d.clone();
-        if recipe == *held {
-            return Ok(());
+        if let Some(recipe) = state.edits.0.take()
+            && recipe != *candidate.state.environment.level3d.recipe
+        {
+            state.replace_level(context, recipe)?;
         }
+        let held = &mut context.candidate.state.environment.level3d;
+        for (lake, stage) in state.edits.1.drain(..) {
+            held.move_lake(lake, stage)?;
+        }
+        Ok(())
+    }
+}
+
+impl Level3dEditLoan {
+    fn replace_level(&self, context: &mut Context<'_, '_>, recipe: Recipe) -> Result {
+        let candidate = &mut *context.candidate;
+        let before = &candidate.state.environment.level3d;
+        let held = &before.recipe;
+        let prior = &before.built;
         let built = if recipe.pieces == held.pieces {
-            Arc::clone(&prior)
+            Arc::clone(prior)
         } else {
             candidate.notes.time(
                 Work::Load,
@@ -2064,27 +2183,28 @@ unsafe impl Param for LevelMut3d<'_> {
                 || {
                     if let Some(terrain) = recipe.loaded() {
                         terrain.check()?;
-                        terrain.land().prepare(state.executor);
+                        terrain.land().prepare(self.executor);
                     }
-                    candidate.derived.level3d_cache.build(&recipe, &prior)
+                    candidate.derived.level3d_cache.build(&recipe, prior)
                 },
             )?
         };
         let recipe = Arc::new(recipe);
-        if !Arc::ptr_eq(&built, &prior) {
+        if !Arc::ptr_eq(&built, prior) {
             let cache = &mut candidate.derived.level3d_cache;
             if held.used() {
-                cache.retain_tick(state.tick, &held, &prior);
+                cache.retain_tick(self.tick, held, prior);
             }
-            cache.retain_tick(state.tick, &recipe, &built);
+            cache.retain_tick(self.tick, &recipe, &built);
         }
-        let after = Held { recipe, built };
-        if !Arc::ptr_eq(&after.built, &prior) {
-            let before = Held {
-                recipe: held,
-                built: prior,
-            };
-            let [before, after] = [&before, &after].map(|held| held.view(None, Num::ZERO));
+        let mut after = Held {
+            recipe,
+            built,
+            stages: None,
+        };
+        after.carry_stages(before)?;
+        if !Arc::ptr_eq(&after.built, prior) {
+            let [before, after] = [before, &after].map(|held| held.view(None, Num::ZERO));
             candidate
                 .derived
                 .level_changed(&mut candidate.state.resources, &before, &after);

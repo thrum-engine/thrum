@@ -92,6 +92,7 @@ fn continuous_map_matches_the_cpu_at_scattered_points_and_shores_and_stage_ramp(
     }
     assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
     stage_ramp(&test_gpu);
+    lake_slots(&test_gpu);
 }
 
 fn connected_bed() -> thrum_water_model::Map {
@@ -234,4 +235,93 @@ fn stage_ramp(gpu: &thrum_test_support::Opened) {
         wet.iter().filter(|n| (1..120).contains(*n)).count() >= 10,
         "{wet:?}"
     );
+}
+
+// Opposite ends of the mask, a one-ULP saddle and two independent shores.
+fn lake_slots(gpu: &thrum_test_support::Opened) {
+    use thrum_water_model::{Bed, BodyKind, Chart, LakeCut, Map, Profile};
+    let mut bed = Vec::new();
+    let mut levels = Vec::new();
+    let mut footprint = Vec::new();
+    let mut cuts = Vec::new();
+    for z in 0_i16..17 {
+        for x in 0_i16..33 {
+            let (middle, id) = if x <= 16 { (8, 1) } else { (24, 64) };
+            let distance = (x - middle).abs().max((z - 8).abs());
+            let ground = f32::from(distance) * 0.125 - 0.625;
+            let inside = distance <= 6;
+            bed.push(f64::from(ground));
+            levels.push(-0.375);
+            footprint.push(inside);
+            cuts.push(LakeCut {
+                id: if inside { id } else { 0 },
+                sill: if x == 10 && z == 8 { -0.125 } else { ground },
+                margin: ground - 0.125,
+                river: if x == 6 && z == 8 {
+                    -0.1875
+                } else {
+                    f32::NEG_INFINITY
+                },
+            });
+        }
+    }
+    let chart = Chart {
+        currents: vec![[0.; 2]; bed.len()],
+        levels,
+        footprint,
+        ends: Vec::new(),
+    };
+    let mut map = Map::prepare(
+        Bed::new([0., 0.], 1., [33, 17], bed).expect("surveyed bed"),
+        vec![support::body("paired", BodyKind::Chart(chart), 0., 10.)],
+        Profile {
+            margin_height: 0.25,
+            swash_ratio: 0.6,
+        },
+    )
+    .expect("two basins");
+    map.install_lakes(cuts).expect("lake cuts");
+    let mut products =
+        thrum_water::map_gpu::MapGpu::new(&gpu.device, &gpu.queue, &map).expect("GPU map");
+    let points: Vec<_> = (0..=208_i16)
+        .map(|i| [3. + f32::from(i) / 8., 8., 0., 0., 0., 0., 0., 0.])
+        .collect();
+    let probes = support::Probe::new(&gpu.device, &products, &points);
+    let mut worst = 0_f64;
+    let mut count = 0;
+    for (low, high) in [
+        (-0.5, -0.125),
+        (-0.125, -0.375),
+        ((-0.125_f32).next_up(), -0.25),
+        (-0.0625, -0.5),
+    ] {
+        let mut stages = [0.; 64];
+        stages[0] = low;
+        stages[63] = high;
+        map.set_lake_stages((1 << 63) | 1, stages)
+            .expect("valid levels");
+        assert_eq!(
+            products
+                .write_display(&gpu.queue, &map)
+                .expect("stage update"),
+            0
+        );
+        assert_eq!(products.lake_stage_upload_bytes(), 0);
+        for (p, [answer, _, _]) in points.iter().zip(probes.read(gpu)) {
+            let expected = map.wet_sample([p[0], p[1]].map(f64::from));
+            let wet = answer[0] >= 0. && answer[3] > 0.;
+            assert_eq!(
+                wet,
+                expected.is_some(),
+                "at {} with {low} {high} got {answer:?} vs {expected:?}",
+                p[0]
+            );
+            if let Some(expected) = expected {
+                count += 1;
+                worst = worst.max((f64::from(answer[1]) - expected.row.level).abs());
+            }
+        }
+    }
+    assert!(count > 200);
+    assert!(worst < support::EPS_METRES, "{worst}");
 }

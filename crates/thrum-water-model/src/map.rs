@@ -1,5 +1,7 @@
 use crate::{Bed, Gauge, Hollows, HollowsProfile, WaterError};
 use std::collections::VecDeque;
+mod lakes;
+pub use lakes::LakeCut;
 mod sills;
 mod spillway;
 pub use spillway::{SpillPatch, Spillway};
@@ -171,6 +173,7 @@ pub struct Map {
     // bank continuations need the endpoint that supplied their origins.
     bank_tick: Option<Arc<Self>>,
     sills: Vec<Option<Arc<[f64]>>>,
+    lakes: Option<Box<lakes::Lakes>>,
     spill: Option<(Arc<Spillway>, Arc<spillway::Channel>)>,
     // Upper brink centres that bound each receiving chart on its uphill side.
     brink_banks: Vec<Arc<[usize]>>,
@@ -221,7 +224,11 @@ impl Map {
     /// Smallest half-open bed rectangle containing all the current
     /// wet and margin origins. An empty body has no rectangle.
     pub fn support_bounds(&self, body: usize) -> Option<[[usize; 2]; 2]> {
-        self.support[body].bounds
+        if self.lakes.is_some() {
+            Some([[0, 0], self.bed.size])
+        } else {
+            self.support[body].bounds
+        }
     }
 
     /// Lowest connecting water level for each centre of a moving basin.
@@ -303,6 +310,7 @@ impl Map {
             support: Vec::new(),
             bank_tick: None,
             sills: Vec::new(),
+            lakes: None,
             spill: None,
             brink_banks: Vec::new(),
             brink_lips: Arc::new([]),
@@ -585,7 +593,10 @@ impl Map {
             && chart.ends.is_empty()
         {
             if (!self.rivers_enabled && self.river_of(0).is_some())
-                || !self.bed.weights(point).is_some_and(|w| chart.contains(w))
+                || !self
+                    .bed
+                    .weights(point)
+                    .is_some_and(|w| self.contains_chart(chart, w))
             {
                 return None;
             }
@@ -622,7 +633,7 @@ impl Map {
                 BodyKind::Basin { .. } => (1, self.row(id, point), false),
                 BodyKind::Chart(chart) => {
                     let Some(w) = weights else { continue };
-                    if chart.contains(w) {
+                    if self.contains_chart(chart, w) {
                         (2, self.row(id, point), true)
                     } else if let Some(bank) = self.bank_row(id, w) {
                         (2, bank, false)
@@ -646,7 +657,7 @@ impl Map {
                         if a <= 0.0 {
                             return false;
                         }
-                        let mut origin = self.support[id].origins[i];
+                        let mut origin = self.chart_origin(id, i);
                         if self.bed.heights[i] < row.level {
                             if let Some(sills) = self.basin_sills(id) {
                                 origin = (sills[i] < row.level).then_some(i);
@@ -704,7 +715,7 @@ impl Map {
     pub fn supported_row(&self, id: usize, point: [f64; 2]) -> Row {
         if let BodyKind::Chart(c) = &self.bodies[id].kind
             && let Some(weights) = self.bed.weights(point)
-            && !c.contains(weights)
+            && !self.contains_chart(c, weights)
             && let Some(row) = self.bank_row(id, weights)
         {
             return row;
@@ -719,7 +730,7 @@ impl Map {
         let mut row = Row::default();
         for (i, w) in weights {
             if w > 0.0
-                && let Some(origin) = self.support[id].origins[i]
+                && let Some(origin) = self.chart_origin(id, i)
             {
                 total += w;
                 row = row.mix(self.origin_row(id, origin), w / total);
@@ -783,7 +794,10 @@ impl Map {
                 row.level = m.level;
                 row.current = m.current;
             } else if let Some(w) = self.bed.weights(point) {
-                row.level = b.stage.value + w.iter().map(|&(i, a)| c.levels[i] * a).sum::<f64>();
+                row.level = b.stage.value
+                    + w.iter()
+                        .map(|&(i, a)| self.lake_level(i, c.levels[i]) * a)
+                        .sum::<f64>();
                 row.current = std::array::from_fn(|axis| {
                     w.iter().map(|&(i, a)| c.currents[i][axis] * a).sum()
                 });
