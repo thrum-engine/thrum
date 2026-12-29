@@ -91,7 +91,7 @@ impl TestGame {
             page: &page,
             alpha,
             saves: (
-                &self.session.saves.storage,
+                &self.presentation.saves,
                 &self.definition.program.content,
                 &self.definition.program.prefabs,
             ),

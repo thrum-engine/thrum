@@ -262,3 +262,43 @@ fn a_game_with_slots_can_be_marked_and_sent_back() {
         ]
     );
 }
+
+#[test]
+fn the_picture_and_the_next_picture_read_the_published_slot_without_opening_it() -> Result {
+    let folder = Scratch::new("cached-slot");
+    let path = file(folder.path(), "run.save");
+    std::fs::write(&path, bytes(&Checkpoint { wave: 7 })).unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let out = std::sync::Arc::clone(&seen);
+    let mut game =
+        Game::new("Peek")
+            .save(|| Checkpoint { wave: 11 })
+            .scene(move |scene: &mut Scene| {
+                let out = std::sync::Arc::clone(&out);
+                scene.each_frame(move |saves: Saves<'_>| {
+                    let value = saves.peek::<Checkpoint>(RUN);
+                    out.lock().unwrap().push(value);
+                });
+                scene.rules(|mut saving: Saving<'_>| {
+                    saving.request::<Checkpoint>(RUN);
+                });
+            });
+    game.description.save_setup.backend = Backend::native(folder.path().to_owned());
+    let mut game = game.test()?;
+    // The path disappears between boot and drawing the first frame.
+    std::fs::rename(&path, folder.join("moved")).unwrap();
+    game.draw_sample(0.01, Some(0.5), None)?;
+    game.draw_sample(0.01, Some(0.75), None)?;
+    game.step()?;
+    game.draw_sample(0.01, Some(0.5), None)?;
+    let observed = seen.lock().unwrap();
+    assert_eq!(
+        observed.as_slice(),
+        [
+            Loaded::Ready(Checkpoint { wave: 7 }),
+            Loaded::Ready(Checkpoint { wave: 7 }),
+            Loaded::Ready(Checkpoint { wave: 11 })
+        ]
+    );
+    Ok(())
+}

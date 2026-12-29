@@ -1190,6 +1190,7 @@ impl Game {
                 lobby_selector,
             }),
             presentation: Presentation {
+                saves: save::SaveView::default(),
                 #[cfg(feature = "dev")]
                 tuned: dev::tuned::Tuned::default(),
                 #[cfg(feature = "sound")]
@@ -1854,6 +1855,7 @@ struct GameDefinition {
 
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 struct Presentation {
+    saves: save::SaveView,
     /// What a person or an agent set of the scenes' sky, camera and look.
     #[cfg(feature = "dev")]
     tuned: dev::tuned::Tuned,

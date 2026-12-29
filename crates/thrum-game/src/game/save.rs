@@ -218,12 +218,84 @@ enum Target {
 
 pub(super) type StartingValues = BTreeMap<String, SlotBytes>;
 
+/// A viewer borrows a read-only publication. It cannot reach a file, an async
+/// writer, a validation callback on the world, or undo storage.
+#[derive(Default)]
+pub(crate) struct SaveView {
+    slots: Arc<Slots>,
+    allowed: Vec<TypeId>,
+}
+
+impl SaveView {
+    pub(crate) fn allowed(&self, kind: TypeId) -> bool {
+        self.allowed.contains(&kind)
+    }
+    pub(crate) fn slot_bytes(&self, slot: Slot) -> Result<Option<&SlotBytes>> {
+        self.slots.read(slot)
+    }
+    pub(crate) fn status(&self, slot: Slot) -> SaveStatus {
+        self.slots
+            .status
+            .get(slot.name())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// A change copies the directory only if a viewer still has the previous publication.
+#[derive(Default, Clone)]
+struct Slots {
+    bytes: BTreeMap<String, Arc<SlotBytes>>,
+    errors: BTreeMap<String, String>,
+    status: BTreeMap<String, SaveStatus>,
+    unavailable: Option<String>,
+}
+
+impl Slots {
+    fn revert(&mut self, name: &str, previous: Option<Arc<SlotBytes>>) {
+        if let Some(bytes) = previous {
+            self.bytes.insert(name.into(), bytes);
+        } else {
+            self.bytes.remove(name);
+        }
+    }
+    fn open(backend: &Backend, held: StartingValues) -> Self {
+        let mut slots = Self::default();
+        let result = backend.load(|slot, value| match value {
+            Ok(bytes) => {
+                slots.bytes.insert(slot.into(), Arc::new(bytes));
+            }
+            Err(why) => {
+                slots.errors.insert(slot.into(), why.why());
+            }
+        });
+        if let Err(why) = result {
+            slots.unavailable = Some(why.why());
+        }
+        for (name, value) in held {
+            slots.bytes.insert(name, Arc::new(value));
+        }
+        slots
+    }
+    fn read(&self, slot: Slot) -> Result<Option<&SlotBytes>> {
+        slot.check()?;
+        if let Some(value) = self.bytes.get(slot.name()) {
+            return Ok(Some(value.as_ref()));
+        }
+        if let Some(message) = self.errors.get(slot.name()).or(self.unavailable.as_ref()) {
+            return Err(Error::invalid(slot.name(), message));
+        }
+        Ok(None)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Storage {
     content: Arc<crate::content::Catalog>,
     backend: Backend,
-    fixtures: BTreeMap<String, SlotBytes>,
-    status: BTreeMap<String, SaveStatus>,
+    slots: Arc<Slots>,
+    /// Retain the last durable publication until async acknowledgement.
+    writing: BTreeMap<String, Option<Arc<SlotBytes>>>,
     /// The value each progress slot was last given.
     observed: Vec<Option<Box<dyn Value>>>,
     /// Progress slots the next confirmed tick writes even when their value has not changed.
@@ -232,7 +304,6 @@ pub(crate) struct Storage {
     /// Input values from before any of the first scene's entry rules.
     pub(super) starting: StartingValues,
     undo: Vec<Undo>,
-    allowed: Vec<TypeId>,
     write_ticks: BTreeMap<String, u64>,
     /// Slots already looked at for contents this game cannot read.
     looked_at: BTreeSet<&'static str>,
@@ -245,7 +316,7 @@ pub(crate) struct Storage {
 struct Undo {
     tick: u64,
     slot: Slot,
-    before: Option<SlotBytes>,
+    before: Option<Arc<SlotBytes>>,
     status: Option<SaveStatus>,
 }
 
@@ -259,8 +330,8 @@ impl Setup {
     ) -> Result<Storage> {
         let mut storage = Storage {
             content: Arc::clone(content),
+            slots: Arc::new(Slots::open(&self.backend, self.held)),
             backend: self.backend,
-            fixtures: self.held,
             persisted,
             ..Storage::default()
         };
@@ -305,7 +376,9 @@ impl Setup {
                 }
             };
             slot.check()?;
-            storage.fixtures.insert(slot.name().into(), bytes);
+            Arc::make_mut(&mut storage.slots)
+                .bytes
+                .insert(slot.name().into(), Arc::new(bytes));
         }
         for entry in &storage.persisted {
             if state.resources.types().contains(&entry.kind) {
@@ -337,7 +410,7 @@ impl Setup {
         // Beside the slots, so that a recording begins with the options its player had.
         for option in shared.iter().filter(|setting| setting.is_option()) {
             let slot = format!("option {}", option.name);
-            let chosen = match storage.fixtures.get(&slot) {
+            let chosen = match storage.slots.bytes.get(&slot) {
                 Some(recorded) => (option.decode)(&recorded.0, content).ok(),
                 None => option.chosen_in(&state.resources, &self.options),
             };
@@ -383,11 +456,12 @@ impl Storage {
     pub(super) fn hand_on(&self) -> Setup {
         Setup {
             backend: self.backend.clone(),
-            held: if self.backend.asynchronous() {
-                StartingValues::new()
-            } else {
-                self.fixtures.clone()
-            },
+            held: self
+                .slots
+                .bytes
+                .iter()
+                .map(|(name, data)| (name.clone(), data.as_ref().clone()))
+                .collect(),
             ..Setup::default()
         }
     }
@@ -399,9 +473,11 @@ impl Storage {
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn carry_on(&mut self, from: &mut Self) {
-        for (slot, status) in std::mem::take(&mut from.status) {
-            self.status.entry(slot).or_insert(status);
+        let slots = Arc::make_mut(&mut self.slots);
+        for (slot, status) in std::mem::take(&mut Arc::make_mut(&mut from.slots).status) {
+            slots.status.entry(slot).or_insert(status);
         }
+        self.writing.append(&mut from.writing);
         for (slot, tick) in std::mem::take(&mut from.write_ticks) {
             self.write_ticks.entry(slot).or_insert(tick);
         }
@@ -421,14 +497,16 @@ impl Storage {
         }
     }
 
-    pub(crate) fn allowed(&self, kind: TypeId) -> bool {
-        self.allowed.contains(&kind)
-    }
     pub(crate) fn status(&self, slot: Slot) -> SaveStatus {
-        self.status.get(slot.name()).cloned().unwrap_or_default()
+        self.slots
+            .status
+            .get(slot.name())
+            .cloned()
+            .unwrap_or_default()
     }
     pub(crate) fn fail(&mut self, slot: &str, error: impl Into<String>) {
-        self.status
+        Arc::make_mut(&mut self.slots)
+            .status
             .insert(slot.into(), SaveStatus::Failed(error.into()));
     }
     pub(super) fn is_replay(&self) -> bool {
@@ -441,7 +519,9 @@ impl Storage {
     pub(crate) fn keep_bytes(&mut self, slot: Slot, bytes: Vec<u8>) {
         let bytes = SlotBytes(bytes);
         self.backend.write(slot, &bytes);
-        self.fixtures.insert(slot.name().to_owned(), bytes);
+        Arc::make_mut(&mut self.slots)
+            .bytes
+            .insert(slot.name().into(), Arc::new(bytes));
     }
 
     fn checkpoint(&self, slot: Slot) -> Result {
@@ -460,11 +540,7 @@ impl Storage {
     }
 
     pub(crate) fn slot_bytes(&self, slot: Slot) -> Result<Option<SlotBytes>> {
-        slot.check()?;
-        if let Some(bytes) = self.fixtures.get(slot.name()) {
-            return Ok(Some(bytes.clone()));
-        }
-        self.backend.read(slot)
+        Ok(self.slots.read(slot)?.cloned())
     }
 
     pub(super) fn write(&mut self, slot: Slot, bytes: Result<SlotBytes>, tick: u64) -> bool {
@@ -480,17 +556,19 @@ impl Storage {
         });
         let (status, success) = match result {
             Ok(bytes) => {
+                let slots = Arc::make_mut(&mut self.slots);
+                let before = slots.bytes.insert(slot.name().into(), Arc::new(bytes));
                 if matches!(self.backend, Backend::Memory) {
-                    let before = self.fixtures.insert(slot.name().into(), bytes);
-                    let status = self.status.get(slot.name()).cloned();
+                    let status = slots.status.get(slot.name()).cloned();
                     self.undo.push(Undo {
                         tick,
                         slot,
                         before,
                         status,
                     });
-                }
-                if self.backend.asynchronous() {
+                    (SaveStatus::Written { at: tick }, true)
+                } else if self.backend.asynchronous() {
+                    self.writing.entry(slot.name().into()).or_insert(before);
                     self.write_ticks.insert(slot.name().into(), tick);
                     (SaveStatus::Writing, true)
                 } else {
@@ -499,7 +577,9 @@ impl Storage {
             }
             Err(error) => (SaveStatus::Failed(error.to_string()), false),
         };
-        self.status.insert(slot.name().into(), status);
+        Arc::make_mut(&mut self.slots)
+            .status
+            .insert(slot.name().into(), status);
         success
     }
 
@@ -507,9 +587,13 @@ impl Storage {
     fn poll(&mut self) {
         for (slot, result) in self.backend.completed() {
             let tick = self.write_ticks.remove(&slot).unwrap_or_default();
+            let previous = self.writing.remove(&slot);
             let status = match result {
                 Ok(()) => SaveStatus::Written { at: tick },
                 Err(why) => {
+                    if let Some(previous) = previous {
+                        Arc::make_mut(&mut self.slots).revert(&slot, previous);
+                    }
                     // The next confirmed tick writes it again.
                     if let Some(index) = self
                         .persisted
@@ -521,7 +605,7 @@ impl Storage {
                     SaveStatus::Failed(why)
                 }
             };
-            self.status.insert(slot, status);
+            Arc::make_mut(&mut self.slots).status.insert(slot, status);
         }
     }
 
@@ -582,7 +666,7 @@ impl Storage {
                 continue;
             };
             let entry = &self.persisted[index];
-            let failed = self.status.get(entry.slot.name()).cloned();
+            let failed = self.slots.status.get(entry.slot.name()).cloned();
             let slot = entry.slot;
             if self.write(slot, (entry.encode)(value, &self.content), tick) {
                 self.observed[index] = Some(value.copy_box());
@@ -591,7 +675,9 @@ impl Storage {
                 if self.backend.asynchronous()
                     && let Some(failed @ SaveStatus::Failed(_)) = failed
                 {
-                    self.status.insert(slot.name().into(), failed);
+                    Arc::make_mut(&mut self.slots)
+                        .status
+                        .insert(slot.name().into(), failed);
                 }
             }
         }
@@ -663,15 +749,15 @@ impl Storage {
         }
         while self.undo.last().is_some_and(|undo| undo.tick > tick) {
             let undo = self.undo.pop().expect("last undo");
-            if let Some(bytes) = undo.before {
-                self.fixtures.insert(undo.slot.name().into(), bytes);
-            } else {
-                self.fixtures.remove(undo.slot.name());
-            }
+            Arc::make_mut(&mut self.slots).revert(undo.slot.name(), undo.before);
             if let Some(status) = undo.status {
-                self.status.insert(undo.slot.name().into(), status);
+                Arc::make_mut(&mut self.slots)
+                    .status
+                    .insert(undo.slot.name().into(), status);
             } else {
-                self.status.remove(undo.slot.name());
+                Arc::make_mut(&mut self.slots)
+                    .status
+                    .remove(undo.slot.name());
             }
         }
         self.observe(state);
@@ -1161,7 +1247,8 @@ impl TestGame {
     pub(super) fn prepare_save_picture(&mut self) {
         self.session.saves.storage.poll();
         self.report_notices();
-        self.session.saves.storage.allowed.clear();
+        self.presentation.saves.slots = Arc::clone(&self.session.saves.storage.slots);
+        self.presentation.saves.allowed.clear();
         if self.session.saves.storage.is_replay() {
             return;
         }
@@ -1174,7 +1261,7 @@ impl TestGame {
                 .clone()
                 .is_none_or(|f| self.invoke_save(f).unwrap_or(false))
             {
-                self.session.saves.storage.allowed.push(kind);
+                self.presentation.saves.allowed.push(kind);
             }
         }
     }

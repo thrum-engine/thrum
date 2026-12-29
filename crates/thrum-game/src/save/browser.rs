@@ -134,6 +134,30 @@ impl Browser {
         })
     }
 
+    pub(crate) fn load(
+        &self,
+        mut add: impl FnMut(&str, crate::Result<SlotBytes>),
+    ) -> crate::Result {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| Error::invalid("browser slots", "could not take a consistent snapshot"))?;
+        for (name, bytes) in &state.slots {
+            if super::is_slot(name) {
+                add(
+                    name,
+                    bytes.clone().ok_or_else(|| {
+                        Error::invalid(
+                            name,
+                            "the stored value is no save, or is larger than the save limit",
+                        )
+                    }),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn read(&self, slot: Slot) -> crate::Result<Option<SlotBytes>> {
         match self
             .state

@@ -510,7 +510,7 @@ pub struct FrameContext<'a> {
     asked_options: &'a RefCell<Vec<crate::runtime::ValueRef>>,
     window: &'a RefCell<window::Window>,
     requested_scene: &'a RefCell<Option<crate::runtime::SceneIntent>>,
-    pub(crate) saves: &'a crate::game::save::Storage,
+    pub(crate) saves: &'a crate::game::save::SaveView,
     pub(crate) save_content: &'a crate::content::Catalog,
     pub(crate) save_prefabs: &'a crate::prefab::Catalog,
     pub(crate) save_requests: &'a RefCell<Vec<crate::save::params::SaveRequest>>,
@@ -539,7 +539,7 @@ pub(crate) struct Picture<'a> {
     pub(crate) page: &'a thrum_core::sim::PublicationPage,
     pub(crate) alpha: f32,
     pub(crate) saves: (
-        &'a crate::game::save::Storage,
+        &'a crate::game::save::SaveView,
         &'a crate::content::Catalog,
         &'a crate::prefab::Catalog,
     ),

@@ -39,7 +39,7 @@ impl Storage {
     pub(in crate::game) fn saved_later(&self) -> BTreeSet<String> {
         let mut slots = self.gone_back.later.clone();
         if let Some(over) = self.gone_back.over {
-            let written = self.status.iter().filter_map(|(slot, status)| {
+            let written = self.slots.status.iter().filter_map(|(slot, status)| {
                 let tick = match status {
                     SaveStatus::Written { at } => Some(at),
                     _ => self.write_ticks.get(slot),

@@ -18,6 +18,23 @@ use crate::{
     data::{DataReader, DataWriter},
 };
 
+fn portable(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+#[cfg(any(thrum_play, not(target_arch = "wasm32")))]
+fn is_slot(name: &str) -> bool {
+    #[cfg(feature = "multiplayer")]
+    if name == Slot::RECONNECT.name() {
+        return true;
+    }
+    portable(name)
+}
+
 /// A stable local slot name, scoped to the game.
 ///
 /// ```
@@ -55,13 +72,7 @@ impl Slot {
         if self.1 {
             return Ok(());
         }
-        if self.0.is_empty()
-            || self.0.len() > 64
-            || !self
-                .0
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        {
+        if !portable(self.0) {
             return Err(Error::invalid(
                 self.0,
                 "use a slot name of 1–64 letters, digits, underscores or hyphens",
@@ -490,20 +501,55 @@ impl Backend {
         Self::Native(folder, disk::Disk::default())
     }
 
-    pub(crate) fn read(&self, slot: Slot) -> Result<Option<SlotBytes>> {
-        let _ = slot;
+    /// Take one bounded snapshot when opening the session. A save folder may also
+    /// contain backups, settings, and files belonging to another application.
+    pub(crate) fn load(&self, mut add: impl FnMut(&str, Result<SlotBytes>)) -> Result {
         match self {
-            Self::Memory | Self::Replay => Ok(None),
+            Self::Memory | Self::Replay => {
+                let _ = &mut add;
+            }
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
-            Self::Browser(browser) => browser.read(slot),
+            Self::Browser(browser) => browser.load(add)?,
             #[cfg(not(target_arch = "wasm32"))]
             Self::Native(folder, disk) => {
-                let path = file_of(folder, slot);
-                disk.read(&path, MAX_PAYLOAD + HEADER_BYTES)
-                    .map(|bytes| bytes.map(SlotBytes))
-                    .map_err(|why| Error::invalid(path.display().to_string(), why.to_string()))
+                let files = match std::fs::read_dir(folder) {
+                    Ok(files) => files,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(error) => {
+                        return Err(Error::invalid(
+                            folder.display().to_string(),
+                            error.to_string(),
+                        ));
+                    }
+                };
+                for entry in files {
+                    let entry = entry.map_err(|why| {
+                        Error::invalid(folder.display().to_string(), why.to_string())
+                    })?;
+                    let file = entry.file_name();
+                    let Some(name) = file
+                        .to_str()
+                        .and_then(|name| name.strip_suffix(".save"))
+                        .filter(|name| is_slot(name))
+                    else {
+                        continue;
+                    };
+                    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        add(
+                            name,
+                            Err(Error::invalid(name, "the slot is not a regular file")),
+                        );
+                        continue;
+                    }
+                    match disk.read(&entry.path(), MAX_PAYLOAD + HEADER_BYTES) {
+                        Ok(Some(bytes)) => add(name, Ok(SlotBytes(bytes))),
+                        Ok(None) => {}
+                        Err(why) => add(name, Err(Error::invalid(name, why.to_string()))),
+                    }
+                }
             }
         }
+        Ok(())
     }
 
     /// Give a slot its next bytes. A native or browser write ends later, in `completed`.
