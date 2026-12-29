@@ -17,7 +17,7 @@ use crate::{
     frame::events::{moment_of, moments, reached},
     input::frame::session::{Sample, admitted},
     player::{AdmittedInput, TickInputs},
-    runtime::Transition,
+    runtime::{CommitPolicy, CommittedTickRecord, Transition},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -223,22 +223,8 @@ impl MatchWorld {
             ),
             ..TickInputs::default()
         };
-        self.game.guess(&input)?;
-        let game = &mut self.game;
-        game.session
-            .world
-            .candidate
-            .events
-            .discard_prefix::<crate::CharacterSpawned>(
-                game.session.world.candidate.carried_arrivals,
-            );
-        let digest = (due || self.guesses.endpoints.is_some()).then(|| game.digest());
-        game.session.unconfirmed.remember(
-            game.session.world.runtime.endpoint(),
-            digest,
-            std::mem::take(&mut game.session.world.candidate.events),
-        );
-        Ok(())
+        self.game
+            .guess(&input, due || self.guesses.endpoints.is_some())
     }
 
     pub(super) fn go_back(&mut self, ticks: u64) -> Result {
@@ -353,15 +339,23 @@ impl MatchWorld {
 
 impl TestGame {
     /// Step a tick that may be taken back.
-    fn guess(&mut self, input: &TickInputs) -> Result {
-        self.session
-            .world
-            .advance(AdmittedInput::check(input)?, false)?;
+    fn guess(&mut self, input: &TickInputs, digest: bool) -> Result {
+        self.session.world.advance(
+            AdmittedInput::check(input)?,
+            false,
+            CommitPolicy {
+                checkpoints: false,
+                digest,
+            },
+            &mut self.session.outputs,
+        )?;
+        let mut committed = self.session.outputs.take();
         // Nothing takes back a scene that has begun: its picture, its music, its menus. It waits for the match's word.
         if matches!(
             self.session.world.candidate.transition,
             Some(Transition::Scene(..))
         ) {
+            self.session.outputs.recycle(committed);
             self.session
                 .world
                 .history
@@ -375,7 +369,13 @@ impl TestGame {
             return Err(Error::invalid("guess", "another scene waits for the host"));
         }
         self.session.world.candidate.offer_notices.clear();
-        self.show_tick(false);
+        self.show_tick(false, &mut committed);
+        self.session.unconfirmed.remember(
+            committed.endpoint,
+            committed.digest,
+            std::mem::take(&mut committed.fresh_emissions),
+        );
+        self.session.outputs.recycle(committed);
         self.sync_input_state();
         Ok(())
     }
@@ -448,12 +448,9 @@ impl TestGame {
     }
 
     /// Give the screen what a tick of a world played ahead has for it, once.
-    fn show_tick(&mut self, confirmed: bool) {
-        let tick = self.session.world.runtime.tick();
-        let entering = matches!(
-            self.session.world.candidate.transition,
-            Some(Transition::Scene(..))
-        );
+    fn show_tick(&mut self, confirmed: bool, committed: &mut CommittedTickRecord) {
+        let tick = committed.endpoint.tick();
+        let entering = committed.entering;
         let born = self
             .session
             .world
@@ -475,7 +472,7 @@ impl TestGame {
             });
         let whole = &mut self.presentation.screen.prediction.whole;
         whole.births.note(tick, born.unwrap_or_default());
-        whole.jumps(self.session.world.authority.state.cuts.iter().copied());
+        whole.jumps(committed.pose_cuts.iter().copied());
         // The world is on its way back to where the screen last had it.
         let there = whole.waits_for();
         if there.is_some_and(|there| tick + 1 == there) {
@@ -485,17 +482,17 @@ impl TestGame {
             events.note_departed(
                 tick,
                 self.definition.program.rate() as usize,
-                &self.session.world.candidate.departed,
+                &committed.departed,
             );
         }
-        let mut happened = self.happened(tick, confirmed);
+        let mut happened = Self::happened(committed, confirmed);
         if entering {
             self.tell_again();
             self.enter_scene_ahead(tick);
         } else if there.is_some_and(|there| tick < there) {
             // Which of the things made by now are ones that the screen knows is seen once all of them are made.
             let events = happened.events.select(|_, _| true);
-            self.session.world.candidate.events = std::mem::replace(&mut happened.events, events);
+            committed.fresh_emissions = std::mem::replace(&mut happened.events, events);
             self.presentation
                 .screen
                 .predicted_events
@@ -526,23 +523,18 @@ impl TestGame {
             self.tell(&before);
         }
         self.tell(&happened);
-        self.session.world.candidate.events = happened.events;
+        committed.fresh_emissions = happened.events;
     }
 
     /// Take what the tick that was just stepped has to tell.
-    fn happened(&mut self, tick: u64, confirmed: bool) -> Happened {
-        let skip = {
-            let unseen = self.session.world.candidate.unseen_from();
-            let kinds = self.session.world.candidate.events.lengths();
-            kinds.map(|(kind, _)| (kind, unseen(kind))).collect()
-        };
+    fn happened(committed: &mut CommittedTickRecord, confirmed: bool) -> Happened {
         Happened {
-            tick,
+            tick: committed.endpoint.tick(),
             confirmed,
-            events: std::mem::take(&mut self.session.world.candidate.events),
-            answered: self.session.world.candidate.answered.clone(),
-            skip,
-            cuts: self.session.world.authority.state.cuts.clone(),
+            events: std::mem::take(&mut committed.fresh_emissions),
+            answered: std::mem::take(&mut committed.answered),
+            skip: committed.outgoing.clone(),
+            cuts: std::mem::take(&mut committed.pose_cuts),
         }
     }
 
@@ -630,12 +622,12 @@ impl TestGame {
     }
 
     /// Show a tick of the match itself, and pass what it bears out to what waited for that.
-    pub(in crate::game) fn show_confirmed_tick(&mut self) {
-        self.show_tick(true);
-        self.presentation.screen.predicted_events.certain(
-            &self.session.world.candidate.events,
-            self.session.world.candidate.unseen_from(),
-        );
+    pub(in crate::game) fn show_confirmed_tick(&mut self, committed: &mut CommittedTickRecord) {
+        self.show_tick(true, committed);
+        self.presentation
+            .screen
+            .predicted_events
+            .certain(&committed.fresh_emissions, committed.unseen_from());
     }
 
     fn settle_told(&mut self, tick: u64) {

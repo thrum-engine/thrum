@@ -31,8 +31,7 @@ pub(crate) fn reached(tick: u64, behind: f64) -> u64 {
     }
 }
 
-/// Some of the events of one tick, in a type and between two places in its buffer.
-pub(crate) type Answer = (std::any::TypeId, std::ops::Range<usize>);
+pub(crate) use crate::runtime::Answer;
 
 /// When the screen reads this event of a tick.
 pub(crate) fn moment_of(

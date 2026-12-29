@@ -1271,9 +1271,9 @@ pub(crate) struct Candidate {
     /// The rule that runs has read a press, or a command, that came in with this tick.
     pub(crate) answers: std::sync::atomic::AtomicBool,
     /// The events sent by rules that had, which the screen reads at once.
-    pub(crate) answered: Vec<crate::frame::events::Answer>,
+    pub(crate) answered: Vec<Answer>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) control_emissions: Option<Vec<crate::game::multiplayer::prediction::EmissionRange>>,
+    pub(crate) control_emissions: Option<Vec<EmissionRange>>,
     /// What this tick made, on a machine that may play it again.
     #[cfg(feature = "multiplayer")]
     pub(crate) newborns: Option<crate::game::multiplayer::prediction::births::Newborns>,
@@ -1336,25 +1336,6 @@ impl Candidate {
     /// scene that ends are on their way out.
     pub(crate) fn lists_world(&self, world: &WorldRead<'_>) -> bool {
         self.entities_at == Some((world.instance(), world.lives()))
-    }
-
-    /// How many events of each kind at the head of this tick are not for the screen's functions of the scene it
-    /// left the game in: the outgoing scene's, and arrivals its entry has told of.
-    pub(crate) fn unseen_from(&self) -> impl Fn(TypeId) -> usize + '_ {
-        let entering = matches!(self.transition, Some(Transition::Scene(..)));
-        move |kind| {
-            if entering {
-                // This tick contains outgoing rules as well as scene entry.
-                self.outgoing_events
-                    .iter()
-                    .find(|(outgoing, _)| *outgoing == kind)
-                    .map_or(0, |(_, count)| *count)
-            } else if kind == TypeId::of::<crate::CharacterSpawned>() {
-                self.carried_arrivals
-            } else {
-                0
-            }
-        }
     }
 
     pub(crate) fn end_motion(&mut self) {
@@ -1779,5 +1760,206 @@ pub(crate) fn operation_result(error: thrum_core::sim::TickError<Error>) -> Erro
             error.to_string(),
             "Correct the rule or increase Game::max_entities(..).",
         ),
+    }
+}
+
+/// Which intervals within this tick answer a press or a command.
+pub(crate) type Answer = (TypeId, std::ops::Range<usize>);
+
+/// One invocation's contributions to a control tick.
+#[cfg(feature = "multiplayer")]
+pub(crate) struct EmissionRange {
+    pub(crate) player: crate::Player,
+    pub(crate) invocation: usize,
+    pub(crate) kind: TypeId,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+#[cfg(feature = "multiplayer")]
+impl EmissionRange {
+    pub(crate) fn record(
+        ranges: &mut Vec<Self>,
+        player: crate::Player,
+        invocation: usize,
+        before: &[(TypeId, usize)],
+        events: &EventBuffers,
+    ) {
+        for (kind, end) in events.lengths() {
+            let start = before
+                .iter()
+                .find(|(key, _)| *key == kind)
+                .map_or(0, |(_, len)| *len);
+            if start < end {
+                ranges.push(Self {
+                    player,
+                    invocation,
+                    kind,
+                    start,
+                    end,
+                });
+            }
+        }
+    }
+}
+
+/// Callers choose which durable effects an endpoint may carry. In
+/// particular a guest never takes ownership of a lazy checkpoint.
+#[derive(Clone, Copy)]
+pub(crate) struct CommitPolicy {
+    pub(crate) checkpoints: bool,
+    pub(crate) digest: bool,
+}
+
+/// Everything emitted by one successful tick. No receipt is constructed
+/// until history has committed both the columns and the resources.
+pub(crate) struct CommittedTickRecord {
+    pub(crate) endpoint: thrum_core::sim::RuntimeEndpoint,
+    pub(crate) digest: Option<u64>,
+    pub(crate) fresh_emissions: EventBuffers,
+    pub(crate) save_requests: Vec<crate::save::params::SaveRequest>,
+    pub(crate) pose_cuts: Vec<Entity>,
+    pub(crate) published: Option<Arc<thrum_core::sim::PublicationPage>>,
+    pub(crate) entering: bool,
+    pub(crate) answered: Vec<Answer>,
+    pub(crate) departed: Vec<(Entity, crate::Transform3d)>,
+    pub(crate) outgoing: Vec<(TypeId, usize)>,
+    #[cfg(feature = "multiplayer")]
+    pub(crate) control_emissions: Option<Vec<EmissionRange>>,
+}
+
+impl CommittedTickRecord {
+    fn new(endpoint: thrum_core::sim::RuntimeEndpoint) -> Self {
+        Self {
+            endpoint,
+            digest: None,
+            published: None,
+            entering: false,
+            fresh_emissions: EventBuffers::default(),
+            save_requests: Vec::new(),
+            pose_cuts: Vec::new(),
+            answered: Vec::new(),
+            departed: Vec::new(),
+            outgoing: Vec::new(),
+            #[cfg(feature = "multiplayer")]
+            control_emissions: None,
+        }
+    }
+
+    /// The outgoing scene's emissions go to inboxes, but never to the
+    /// incoming scene's frame functions.
+    pub(crate) fn unseen_from(&self) -> impl Fn(TypeId) -> usize + '_ {
+        move |kind| {
+            self.outgoing
+                .iter()
+                .find(|(outgoing, _)| *outgoing == kind)
+                .map_or(0, |(_, count)| *count)
+        }
+    }
+
+    fn receive(&mut self, candidate: &mut Candidate, checkpoints: bool) {
+        use std::mem::swap;
+        self.entering = matches!(candidate.transition, Some(Transition::Scene(..)));
+        swap(&mut self.fresh_emissions, &mut candidate.events);
+        swap(&mut self.answered, &mut candidate.answered);
+        swap(&mut self.departed, &mut candidate.departed);
+        swap(&mut self.outgoing, &mut candidate.outgoing_events);
+        if checkpoints {
+            swap(&mut self.save_requests, &mut candidate.save_requests);
+        }
+        #[cfg(feature = "multiplayer")]
+        if let Some(ranges) = &mut candidate.control_emissions {
+            swap(self.control_emissions.get_or_insert_with(Vec::new), ranges);
+        } else {
+            self.control_emissions = None;
+        }
+        // Entry has already announced these characters. The first running
+        // tick carries them solely so the rules get to see them. Rebase all
+        // offsets into the compacted buffer at the same boundary.
+        let carried = std::mem::take(&mut candidate.carried_arrivals);
+        if carried != 0 {
+            self.fresh_emissions
+                .discard_prefix::<crate::CharacterSpawned>(carried);
+            let arrivals = TypeId::of::<crate::CharacterSpawned>();
+            for (kind, range) in &mut self.answered {
+                if *kind == arrivals {
+                    range.start = range.start.saturating_sub(carried);
+                    range.end = range.end.saturating_sub(carried);
+                }
+            }
+            for (kind, count) in &mut self.outgoing {
+                if *kind == arrivals {
+                    *count = count.saturating_sub(carried);
+                }
+            }
+            #[cfg(feature = "multiplayer")]
+            for range in self.control_emissions.iter_mut().flatten() {
+                if range.kind == arrivals {
+                    range.start = range.start.saturating_sub(carried);
+                    range.end = range.end.saturating_sub(carried);
+                }
+            }
+        }
+    }
+}
+
+/// A trip can return several ticks, including ticks without pictures.
+/// Recycle the vectors, releasing any page lease immediately on consumption.
+#[derive(Default)]
+pub(crate) struct TripOutputs {
+    ready: std::collections::VecDeque<CommittedTickRecord>,
+    spare: Vec<CommittedTickRecord>,
+}
+
+impl TripOutputs {
+    pub(crate) fn pending(&self) -> usize {
+        self.ready.len()
+    }
+    pub(crate) fn commit(
+        &mut self,
+        runtime: &GameRuntime<Authority>,
+        state: &State,
+        candidate: &mut Candidate,
+        publish: bool,
+        policy: CommitPolicy,
+    ) {
+        let endpoint = runtime.endpoint();
+        let mut next = self
+            .spare
+            .pop()
+            .unwrap_or_else(|| CommittedTickRecord::new(endpoint));
+        next.endpoint = endpoint;
+        next.published = publish
+            .then(|| runtime.latest())
+            .flatten()
+            .filter(|page| page.id().tick == endpoint.tick());
+        next.digest = policy.digest.then(|| {
+            runtime
+                .world_digest(state, |_, _| {})
+                .expect("all SDK columns have canonical encoding")
+        });
+        next.pose_cuts.clone_from(&state.cuts);
+        next.receive(candidate, policy.checkpoints);
+        self.ready.push_back(next);
+    }
+
+    pub(crate) fn take(&mut self) -> CommittedTickRecord {
+        self.ready
+            .pop_front()
+            .expect("only committed ticks have output")
+    }
+
+    pub(crate) fn recycle(&mut self, mut record: CommittedTickRecord) {
+        record.published = None;
+        record.fresh_emissions.clear();
+        record.save_requests.clear();
+        record.answered.clear();
+        record.departed.clear();
+        record.outgoing.clear();
+        #[cfg(feature = "multiplayer")]
+        if let Some(ranges) = &mut record.control_emissions {
+            ranges.clear();
+        }
+        self.spare.push(record);
     }
 }

@@ -2,7 +2,8 @@ pub(crate) mod births;
 mod emissions;
 pub(crate) mod told;
 pub(crate) mod whole;
-pub(crate) use emissions::{Happened, Range as EmissionRange, ScreenEmissions};
+use crate::runtime::EmissionRange;
+pub(crate) use emissions::{Happened, ScreenEmissions};
 pub(crate) mod presentation;
 pub(crate) use presentation::Presentation;
 
@@ -82,7 +83,7 @@ impl EventHistory {
         span: u64,
         events: crate::runtime::EventBuffers,
         ranges: Vec<EmissionRange>,
-        answers: Vec<crate::frame::events::Answer>,
+        answers: Vec<crate::runtime::Answer>,
     ) {
         self.0
             .retain(|batch| batch.tick.saturating_add(span) > tick);

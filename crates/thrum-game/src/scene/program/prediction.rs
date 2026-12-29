@@ -171,7 +171,7 @@ impl ControllerRules {
                 self.invoke(&rule.invoke, snapshot, candidate, &mut changes)
             })();
             result?;
-            crate::game::multiplayer::prediction::EmissionRange::record(
+            crate::runtime::EmissionRange::record(
                 candidate
                     .control_emissions
                     .as_mut()

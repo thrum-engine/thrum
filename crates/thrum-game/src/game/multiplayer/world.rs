@@ -481,10 +481,6 @@ impl MatchWorld {
                 }
         );
         self.game.commit_session_input(frames, events, windowed)?;
-        if self.is_authority() {
-            let saves = std::mem::take(&mut self.game.session.world.candidate.save_requests);
-            self.game.save_committed_requests(saves);
-        }
         self.confirm_owned_saves();
         #[cfg(feature = "dev")]
         self.game.publish_dev_tick();

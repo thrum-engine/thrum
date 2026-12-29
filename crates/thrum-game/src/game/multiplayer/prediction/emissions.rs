@@ -8,7 +8,7 @@ use super::told::Told;
 use crate::{
     Entity, Player,
     frame::events::{Answer, at_the_end, moment_of, moments},
-    runtime::EventBuffers,
+    runtime::{EmissionRange as Range, EventBuffers},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,39 +20,7 @@ struct Emission {
     ordinal: usize,
 }
 
-pub(crate) struct Range {
-    player: Player,
-    invocation: usize,
-    kind: TypeId,
-    start: usize,
-    end: usize,
-}
-
 impl Range {
-    pub(crate) fn record(
-        ranges: &mut Vec<Self>,
-        player: Player,
-        invocation: usize,
-        before: &[(TypeId, usize)],
-        events: &EventBuffers,
-    ) {
-        for (kind, end) in events.lengths() {
-            let start = before
-                .iter()
-                .find(|(key, _)| *key == kind)
-                .map_or(0, |(_, len)| *len);
-            if start < end {
-                ranges.push(Self {
-                    player,
-                    invocation,
-                    kind,
-                    start,
-                    end,
-                });
-            }
-        }
-    }
-
     fn key(&self, tick: u64, index: usize) -> Emission {
         Emission {
             tick,

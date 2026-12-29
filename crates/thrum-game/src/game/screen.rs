@@ -695,7 +695,7 @@ impl TestGame {
     /// Write what the frame functions saved, and what the player chose.
     fn keep_what_was_asked(&mut self) -> Result {
         let saves = std::mem::take(self.presentation.screen.save_requests.get_mut());
-        self.save_committed_requests(saves);
+        self.save_committed_requests(&saves);
         #[cfg(feature = "multiplayer")]
         for (slot, reason) in self
             .presentation

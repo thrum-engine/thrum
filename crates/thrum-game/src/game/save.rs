@@ -1149,16 +1149,15 @@ impl TestGame {
 
     /// Rebuild the test fixture at this exact endpoint. Replaying a retained
     /// tick has no permission to write an external file.
-    pub(super) fn settle_replay(&mut self) {
+    pub(super) fn settle_replay(&mut self, saves: &[SaveRequest]) {
         if matches!(self.session.saves.storage.backend, Backend::Memory) {
-            let saves = std::mem::take(&mut self.session.world.candidate.save_requests);
             self.settle_saves(saves);
             self.report_notices();
         }
     }
 
     /// Write what the tick that was just made saved, unless that tick was made before.
-    pub(super) fn settle_saves(&mut self, requests: Vec<SaveRequest>) {
+    pub(super) fn settle_saves(&mut self, requests: &[SaveRequest]) {
         let tick = self.session.world.runtime.tick();
         #[cfg(feature = "dev")]
         if self.went_as_it_did() {
@@ -1177,7 +1176,7 @@ impl TestGame {
             .confirmed(&self.session.world.authority.state, tick, oldest);
     }
 
-    pub(super) fn save_committed_requests(&mut self, requests: Vec<SaveRequest>) {
+    pub(super) fn save_committed_requests(&mut self, requests: &[SaveRequest]) {
         #[cfg(feature = "dev")]
         if self.stands_in_the_past() {
             return;

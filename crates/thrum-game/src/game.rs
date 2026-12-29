@@ -25,8 +25,8 @@ use crate::{
         params::Context,
     },
     runtime::{
-        Authority, Candidate, EventBuffers, Operation, State, Transition, ValueRef, history_error,
-        operation_result,
+        Authority, Candidate, CommitPolicy, CommittedTickRecord, EventBuffers, Operation, State,
+        Transition, TripOutputs, ValueRef, history_error, operation_result,
     },
     scene::{Definition, Names, Program, SceneDescription, SceneNames},
     settings::For,
@@ -1057,6 +1057,7 @@ impl Game {
         let program = Arc::clone(&authority.program);
         let mut game = TestGame {
             session: RunSession {
+                outputs: TripOutputs::default(),
                 #[cfg(feature = "multiplayer")]
                 unconfirmed: session::UnconfirmedGuessRing::default(),
                 mode,
@@ -1749,6 +1750,7 @@ struct SaveCoordinator {
 
 /// Owns admission, rewind, persistence and the mode in which a world advances.
 struct RunSession {
+    outputs: TripOutputs,
     #[cfg(feature = "multiplayer")]
     unconfirmed: session::UnconfirmedGuessRing<EventBuffers>,
     mode: SessionMode,
@@ -2201,11 +2203,13 @@ impl TestGame {
     /// assert_eq!(game.digest(), before);
     /// ```
     pub fn replay_next(&mut self) -> Result<bool> {
-        let stepped = self.session.world.replay_next()?;
+        let stepped = self.session.world.replay_next(&mut self.session.outputs)?;
         if stepped {
-            self.collect_step_events();
+            let mut committed = self.session.outputs.take();
+            self.collect_step_events(&mut committed);
             self.settle_seats();
-            self.settle_replay();
+            self.settle_replay(&committed.save_requests);
+            self.session.outputs.recycle(committed);
             self.rejoin_recording();
             self.session
                 .sampler
@@ -2224,15 +2228,30 @@ impl TestGame {
         let publish = !self.presentation.screen.prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
-        self.session
-            .world
-            .advance(AdmittedInput::check(input)?, publish)?;
-        self.collect_step_events();
+        #[cfg(feature = "multiplayer")]
+        let checkpoints = matches!(self.session.mode, SessionMode::MatchHost { .. });
+        #[cfg(not(feature = "multiplayer"))]
+        let checkpoints = false;
+        self.session.world.advance(
+            AdmittedInput::check(input)?,
+            publish,
+            CommitPolicy {
+                checkpoints,
+                digest: false,
+            },
+            &mut self.session.outputs,
+        )?;
+        let mut committed = self.session.outputs.take();
+        self.collect_step_events(&mut committed);
+        if checkpoints {
+            self.save_committed_requests(&committed.save_requests);
+        }
+        self.session.outputs.recycle(committed);
         self.sync_input_state();
         Ok(())
     }
 
-    fn collect_step_events(&mut self) {
+    fn collect_step_events(&mut self, committed: &mut CommittedTickRecord) {
         self.record_offer_notices();
         #[cfg(feature = "multiplayer")]
         let ahead = self.presentation.screen.prediction.whole.on();
@@ -2240,61 +2259,37 @@ impl TestGame {
         let ahead = false;
         if ahead {
             #[cfg(feature = "multiplayer")]
-            self.show_confirmed_tick();
+            self.show_confirmed_tick(committed);
         } else {
-            self.record_pose_cuts();
+            self.presentation
+                .accept_pose_cuts(&self.session.world.runtime, &committed.pose_cuts);
             #[cfg(not(thrum_flat))]
             self.sample_figures();
             self.tell_the_scene_that_was_left(None);
-            self.collect_frame_events();
+            self.collect_frame_events(committed);
         }
-        // The entry already published these. They return at the head of the
-        // first running tick's events so the scene's rules can read them.
-        self.session
-            .world
-            .candidate
-            .events
-            .discard_prefix::<crate::CharacterSpawned>(
-                self.session.world.candidate.carried_arrivals,
-            );
         let read = self
             .session
             .mode
-            .deliver(self.session.world.candidate.events.lengths());
-        if self.session.hosted || !read {
-            self.session.world.candidate.events.clear();
-        } else {
-            self.session
-                .inbox
-                .collect(&mut self.session.world.candidate.events);
+            .deliver(committed.fresh_emissions.lengths());
+        if !self.session.hosted && read {
+            self.session.inbox.collect(&mut committed.fresh_emissions);
         }
     }
 
     fn record_pose_cuts(&mut self) {
-        let cuts = &self.session.world.authority.state.cuts;
-        if !cuts.is_empty() {
-            let pending = &mut self.presentation.screen.pending_pose_cuts;
-            // If no picture runs for a long time, retired entities must not
-            // accumulate in the screen's pending set.
-            pending.retain(|entity| self.session.world.runtime.handle(entity.stable()).is_some());
-            pending.extend(
-                cuts.iter()
-                    .copied()
-                    .filter(|entity| self.session.world.runtime.handle(entity.stable()).is_some()),
-            );
-        }
+        self.presentation.accept_pose_cuts(
+            &self.session.world.runtime,
+            &self.session.world.authority.state.cuts,
+        );
     }
 
-    fn collect_frame_events(&mut self) {
+    fn collect_frame_events(&mut self, sent: &CommittedTickRecord) {
         let Some(events) = &mut self.presentation.frames_events else {
             return;
         };
-        let tick = self.session.world.runtime.tick();
-        let entering = matches!(
-            self.session.world.candidate.transition,
-            Some(Transition::Scene(..))
-        );
-        if entering {
+        let tick = sent.endpoint.tick();
+        if sent.entering {
             #[cfg(feature = "multiplayer")]
             self.presentation.screen.predicted_events.reset();
             let before = events.counts_through(tick.checked_sub(1));
@@ -2302,9 +2297,8 @@ impl TestGame {
                 callback.enter_scene(&mut self.presentation.screen, tick, &before);
             }
         }
-        let skip = self.session.world.candidate.unseen_from();
+        let skip = sent.unseen_from();
         let capacity = self.definition.program.rate() as usize;
-        let sent = &self.session.world.candidate;
         #[cfg(feature = "multiplayer")]
         if let Some(ranges) = &sent.control_emissions {
             let ahead = &self.presentation.screen.predicted_events;
@@ -2313,7 +2307,7 @@ impl TestGame {
             events.push(
                 tick,
                 capacity,
-                &sent.events,
+                &sent.fresh_emissions,
                 &sent.answered,
                 &sent.departed,
                 Keep::News(&news),
@@ -2321,14 +2315,14 @@ impl TestGame {
             let screen = &mut self.presentation.screen.predicted_events;
             screen.confirm(tick);
             if screen.early {
-                screen.certain(&sent.events, skip);
+                screen.certain(&sent.fresh_emissions, skip);
             }
             return;
         }
         events.push(
             tick,
             capacity,
-            &sent.events,
+            &sent.fresh_emissions,
             &sent.answered,
             &sent.departed,
             Keep::After(&skip),
@@ -2817,11 +2811,21 @@ impl TestGame {
             self.presentation.screen.requested_pause.set(None);
             self.session.inputs.pause.clear();
             self.tell_the_scene_that_was_left(departing);
-            self.collect_frame_events();
         }
-        self.session
-            .inbox
-            .collect(&mut self.session.world.candidate.events);
+        self.session.world.emit(
+            false,
+            CommitPolicy {
+                digest: false,
+                checkpoints: false,
+            },
+            &mut self.session.outputs,
+        );
+        let mut edit = self.session.outputs.take();
+        if edit.entering {
+            self.collect_frame_events(&edit);
+        }
+        self.session.inbox.collect(&mut edit.fresh_emissions);
+        self.session.outputs.recycle(edit);
         if changed {
             self.record_pose_cuts();
             self.session.world.rebaseline();
@@ -2846,7 +2850,13 @@ impl WorldRun {
 
     /// All runs, including predictions, commit through the same history.
     /// A failed attempt can recycle scratch but cannot displace the future.
-    fn advance(&mut self, input: AdmittedInput<'_>, publish: bool) -> Result<u64> {
+    fn advance(
+        &mut self,
+        input: AdmittedInput<'_>,
+        publish: bool,
+        policy: CommitPolicy,
+        out: &mut TripOutputs,
+    ) -> Result<thrum_core::sim::RuntimeEndpoint> {
         let input = input.value();
         self.candidate
             .discard_levels_before(self.history.oldest_tick());
@@ -2866,17 +2876,40 @@ impl WorldRun {
             )
         };
         self.candidate.end_motion();
-        result.map_err(history_error)
+        result.map_err(history_error)?;
+        self.emit(publish, policy, out);
+        Ok(self.runtime.endpoint())
     }
 
-    fn replay_next(&mut self) -> Result<bool> {
+    fn emit(&mut self, publish: bool, policy: CommitPolicy, out: &mut TripOutputs) {
+        out.commit(
+            &self.runtime,
+            &self.authority.state,
+            &mut self.candidate,
+            publish,
+            policy,
+        );
+    }
+
+    fn replay_next(&mut self, out: &mut TripOutputs) -> Result<bool> {
         self.candidate
             .discard_levels_before(self.history.oldest_tick());
         let stepped =
             self.history
                 .replay_next(&mut self.runtime, &mut self.authority, &mut self.candidate);
         self.candidate.end_motion();
-        stepped.map_err(history_error)
+        let committed = stepped.map_err(history_error)?;
+        if committed {
+            self.emit(
+                true,
+                CommitPolicy {
+                    checkpoints: true,
+                    digest: false,
+                },
+                out,
+            );
+        }
+        Ok(committed)
     }
 
     fn apply_edit(&mut self, operation: Operation, input: &TickInputs) -> Result<bool> {
@@ -2905,3 +2938,19 @@ impl WorldRun {
 
 #[cfg(test)]
 mod tests;
+
+impl Presentation {
+    fn accept_pose_cuts(&mut self, runtime: &GameRuntime<Authority>, cuts: &[Entity]) {
+        if !cuts.is_empty() {
+            let pending = &mut self.screen.pending_pose_cuts;
+            // If no picture runs for a long time, retired entities must not
+            // accumulate in the screen's pending set.
+            pending.retain(|entity| runtime.handle(entity.stable()).is_some());
+            pending.extend(
+                cuts.iter()
+                    .copied()
+                    .filter(|entity| runtime.handle(entity.stable()).is_some()),
+            );
+        }
+    }
+}

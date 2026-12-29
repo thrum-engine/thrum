@@ -2080,7 +2080,7 @@ impl Program {
                                     .as_ref()
                                     .zip(call.candidate.control_emissions.as_mut())
                                 {
-                                    crate::game::multiplayer::prediction::EmissionRange::record(
+                                    crate::runtime::EmissionRange::record(
                                         ranges,
                                         player,
                                         call.world.system_id().0 as usize,

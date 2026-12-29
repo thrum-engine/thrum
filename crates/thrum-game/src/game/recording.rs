@@ -1062,10 +1062,14 @@ impl TestGame {
 
     /// Add a committed tick. A file that cannot take it ends there, and play goes on.
     pub(super) fn record_commit(&mut self, input: Input) {
+        self.record_known(input, None);
+    }
+
+    pub(super) fn record_known(&mut self, input: Input, digest: Option<u64>) {
         let entry = Committed {
             screen_events: std::mem::take(&mut self.session.record.screen_events),
             tick: self.session.world.runtime.tick(),
-            digest: self.digest(),
+            digest: digest.unwrap_or_else(|| self.digest()),
             input,
             tool_hold: self.presentation.screen.tool_hold,
         };

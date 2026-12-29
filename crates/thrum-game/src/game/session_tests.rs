@@ -166,3 +166,78 @@ fn a_failed_picture_cannot_make_a_committed_tick_look_refused() -> Result {
     assert_eq!(game.committed_tick(), 2);
     Ok(())
 }
+
+#[derive(Event)]
+struct Pulse(u64);
+
+fn make_one(
+    tick: Tick,
+    mut entities: Entities<'_>,
+    mut pulses: Emit<'_, Pulse>,
+    mut saving: Saving<'_>,
+) {
+    entities.spawn(());
+    pulses.send(Pulse(tick.number.0));
+    saving.request::<Score>(SLOT);
+}
+
+#[test]
+fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Result {
+    use crate::{player::AdmittedInput, runtime::CommitPolicy};
+    let mut game = Game::new("One trip")
+        .max_entities(2)
+        .save(|| Score(0))
+        .scene(|scene: &mut Scene| scene.rules(make_one))
+        .test()?;
+    let run = &mut game.session;
+    let input = || AdmittedInput::check(&run.inputs);
+    let policy = CommitPolicy {
+        checkpoints: true,
+        digest: true,
+    };
+    let first = run
+        .world
+        .advance(input()?, true, policy, &mut run.outputs)?;
+    let next = run.world.advance(
+        input()?,
+        false,
+        CommitPolicy {
+            checkpoints: false,
+            digest: false,
+        },
+        &mut run.outputs,
+    )?;
+    assert_eq!(run.world.candidate.save_requests.len(), 1);
+    let digest = run
+        .world
+        .runtime
+        .world_digest(&run.world.authority.state, |_, _| {})
+        .unwrap();
+    assert!(
+        run.world
+            .advance(input()?, false, policy, &mut run.outputs)
+            .is_err()
+    );
+    assert_eq!(run.world.runtime.endpoint(), next);
+    assert_eq!(
+        run.world
+            .runtime
+            .world_digest(&run.world.authority.state, |_, _| {})
+            .unwrap(),
+        digest
+    );
+    assert_eq!(run.outputs.pending(), 2);
+    for (endpoint, saved) in [(first, true), (next, false)] {
+        let record = run.outputs.take();
+        assert_eq!(record.endpoint, endpoint);
+        assert_eq!(record.digest.is_some(), saved);
+        assert_eq!(record.published.is_some(), saved);
+        assert_eq!(record.save_requests.len(), usize::from(saved));
+        let pulses = record.fresh_emissions.read::<Pulse>();
+        assert_eq!(pulses.len(), 1);
+        assert_eq!(pulses[0].0, endpoint.tick());
+        run.outputs.recycle(record);
+    }
+    assert_eq!(run.outputs.pending(), 0);
+    Ok(())
+}

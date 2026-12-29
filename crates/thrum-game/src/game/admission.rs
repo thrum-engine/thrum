@@ -1,7 +1,7 @@
 //! Admit one sample before the world sees it. Only successful commits settle
 //! the queues and produce output warnings.
 
-use super::{StepReport, TestGame, recording};
+use super::{CommitPolicy, StepReport, TestGame, recording};
 use crate::{
     Error, Result,
     input::command::Message,
@@ -119,10 +119,16 @@ impl TestGame {
             .dev_link
             .as_ref()
             .map(|link| link.seen.listen());
-        let mut stepped = self
-            .session
-            .world
-            .advance(AdmittedInput::check(&self.session.inputs)?, true);
+        let policy = CommitPolicy {
+            checkpoints: true,
+            digest: recording,
+        };
+        let mut stepped = self.session.world.advance(
+            AdmittedInput::check(&self.session.inputs)?,
+            true,
+            policy,
+            &mut self.session.outputs,
+        );
         let mut recorded = recorded_attempt;
         if stepped.is_err()
             && let Some(piece) = self.session.inputs.restore.take()
@@ -141,12 +147,13 @@ impl TestGame {
                 self.write_admission(Some(&retry));
                 recorded = Some(retry);
             }
-            stepped = self
-                .session
-                .world
-                .advance(AdmittedInput::check(&self.session.inputs)?, true);
+            stepped = self.session.world.advance(
+                AdmittedInput::check(&self.session.inputs)?,
+                true,
+                policy,
+                &mut self.session.outputs,
+            );
         }
-        let saves = std::mem::take(&mut self.session.world.candidate.save_requests);
         self.session.inputs.cancel_restore = false;
         self.session.inputs.restore = None;
         // History has its own copy when a request commits. Do not retry a refusal.
@@ -161,7 +168,10 @@ impl TestGame {
         if stepped.is_err() && recorded.is_some() {
             self.write_admission(None);
         }
-        stepped?;
+        let endpoint = stepped?;
+        debug_assert_eq!(self.session.outputs.pending(), 1);
+        let mut committed = self.session.outputs.take();
+        debug_assert_eq!(endpoint, committed.endpoint);
         self.session.record.displaced.clear();
         #[cfg(feature = "dev")]
         self.worked();
@@ -184,7 +194,7 @@ impl TestGame {
         }
         self.presentation.screen.replies.get_mut().clear();
         self.session.inputs.replies.clear();
-        self.collect_step_events();
+        self.collect_step_events(&mut committed);
         self.session.inputs.roster.clear();
         self.session.inputs.pause.clear();
         self.session.inputs.scene = None;
@@ -199,7 +209,7 @@ impl TestGame {
             self.follow_carried();
             self.publish_dev_tick();
         }
-        self.settle_saves(saves);
+        self.settle_saves(&committed.save_requests);
         if let Some(input) = recorded {
             // A tool goes back to any tick by it, and every ten seconds it holds the whole world.
             let name = || "the recording that only a tool has".into();
@@ -207,8 +217,11 @@ impl TestGame {
                 .screen
                 .notes
                 .clone()
-                .time(Work::Load, name, || self.record_commit(input));
+                .time(Work::Load, name, || {
+                    self.record_known(input, committed.digest);
+                });
         }
+        self.session.outputs.recycle(committed);
         #[cfg(feature = "sound")]
         if let Err(error) = self.hear_tick() {
             self.session.saves.storage.notices.push(error.to_string());
@@ -216,7 +229,7 @@ impl TestGame {
         let output_warnings = self.session.saves.storage.notices.clone();
         self.report_notices();
         Ok(StepReport {
-            committed: self.committed_tick(),
+            committed: endpoint.tick(),
             output_warnings,
         })
     }
