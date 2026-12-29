@@ -1156,6 +1156,16 @@ impl TestGame {
         }
     }
 
+    /// Rebuild the test fixture at this exact endpoint. Replaying a retained
+    /// tick has no permission to write an external file.
+    pub(super) fn settle_replay(&mut self) {
+        if matches!(self.session.saves.storage.backend, Backend::Memory) {
+            let saves = std::mem::take(&mut self.session.world.candidate.save_requests);
+            self.settle_saves(saves);
+            self.report_notices();
+        }
+    }
+
     /// Write what the tick that was just made saved, unless that tick was made before.
     pub(super) fn settle_saves(&mut self, requests: Vec<SaveRequest>) {
         let tick = self.session.world.runtime.tick();

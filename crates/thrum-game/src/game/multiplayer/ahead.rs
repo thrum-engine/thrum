@@ -16,7 +16,7 @@ use crate::{
     Component, Entity, Error, TestGame, Transform2d, Transform3d,
     frame::events::{moment_of, moments, reached},
     input::frame::session::{Sample, admitted},
-    player::TickInputs,
+    player::{AdmittedInput, TickInputs},
     runtime::{EventBuffers, Transition},
 };
 
@@ -363,7 +363,9 @@ impl MatchWorld {
 impl TestGame {
     /// Step a tick that may be taken back.
     fn guess(&mut self, input: &TickInputs) -> Result {
-        self.session.world.advance(input, false)?;
+        self.session
+            .world
+            .advance(AdmittedInput::check(input)?, false)?;
         // Nothing takes back a scene that has begun: its picture, its music, its menus. It waits for the match's word.
         if matches!(
             self.session.world.candidate.transition,

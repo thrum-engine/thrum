@@ -13,7 +13,7 @@ use crate::{
             carry::{Before, Carry, Layout, Part},
         },
     },
-    player::{RosterChange, SEAT_COUNT, TickInputs},
+    player::{AdmittedInput, RosterChange, SEAT_COUNT, TickInputs},
     runtime::{State, Value, ValueRef},
 };
 
@@ -72,8 +72,6 @@ impl Stream {
 }
 const FILE_LIMIT: u64 = 128 * 1024 * 1024;
 const COMMAND_LIMIT: usize = 8;
-// This is the recording format's V1 match budget, even in a solo-only replay build.
-const ADMITTED_COMMAND_LIMIT: usize = SEAT_COUNT * 8;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Start {
@@ -205,6 +203,52 @@ struct Committed {
     tool_hold: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     screen_events: Vec<super::screen_events::Observation>,
+}
+
+/// Retain the recording's displaced suffix in replay order, newest first.
+/// Repeated rewinds prepend older entries without copying inputs or screen events.
+#[derive(Default)]
+pub(super) struct Displaced(Vec<Committed>);
+
+impl Displaced {
+    pub(super) fn rewind(&mut self, recording: &mut Recording, tick: u64, limit: usize) {
+        let ticks = &mut recording.0.ticks;
+        let split = ticks.partition_point(|entry| entry.tick <= tick);
+        self.0.extend(ticks.drain(split..).rev());
+        let over = self.0.len().saturating_sub(limit);
+        self.0.drain(..over);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl TestGame {
+    /// History already owns this tick. Reattach exactly what had been observed
+    /// on the old branch, even if several rewinds interleaved with replays.
+    pub(super) fn rejoin_recording(&mut self) {
+        let tick = self.committed_tick();
+        let record = &mut self.session.record;
+        let Some(recording) = &mut record.recording else {
+            return;
+        };
+        if let Some(entry) = record.displaced.0.pop()
+            && entry.tick == tick
+        {
+            record.screen_events.clear();
+            recording.0.ticks.push(entry);
+            return;
+        }
+        // Recording began after the rewind. The retained input is authoritative.
+        match Input::capture(&self.session.world.authority.inputs) {
+            Ok(input) => self.record_commit(input),
+            Err(error) => {
+                self.session.record.recording = None;
+                self.session.saves.storage.notices.push(error.to_string());
+            }
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -361,6 +405,7 @@ impl Terms<'_> {
 
 impl Input {
     pub(super) fn capture(input: &TickInputs) -> Result<Self> {
+        AdmittedInput::check(input)?;
         Ok(Self {
             frames: input.frames.map(OfferedFrame::record),
             pause: None,
@@ -440,7 +485,7 @@ impl Input {
                 "Continue requires a build with multiplayer enabled",
             ));
         }
-        if self.commands.len() > ADMITTED_COMMAND_LIMIT
+        if self.commands.len() > TickInputs::MAX_COMMANDS
             || self
                 .commands
                 .iter()
@@ -450,7 +495,7 @@ impl Input {
                 .as_ref()
                 .is_some_and(|player| self.pause.is_none() || player.0.seat() >= SEAT_COUNT)
             || (self.pause.is_some() && !self.pauses.is_empty())
-            || self.pauses.len() > 4 * SEAT_COUNT
+            || self.pauses.len() > TickInputs::MAX_PAUSES
             || self
                 .pauses
                 .iter()
@@ -836,6 +881,7 @@ impl TestGame {
             _ => (None, Some(self.world_image("recording")?)),
         };
         self.session.record.screen_events.clear();
+        self.session.record.displaced.clear();
         self.session.record.recording = Some(Recording(RecordedRun {
             format: FORMAT,
             rules: rules.into(),
@@ -890,6 +936,7 @@ impl TestGame {
             sent: None,
         };
         self.session.record.screen_events.clear();
+        self.session.record.displaced.clear();
         self.session.record.recording = Some(Recording(restarted));
         Ok(())
     }

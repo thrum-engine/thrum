@@ -6,7 +6,6 @@ use std::{
 
 use thrum_core::{
     WorldEpoch,
-    noted::Work,
     sim::{CrewPolicy, GameRuntime, RuntimeHistory},
 };
 
@@ -18,7 +17,7 @@ use crate::{
         events::{EventRing, Keep},
     },
     names::type_name,
-    player::{FIRST_SEATS, Roster, RosterChange, SEAT_COUNT, TickInputs},
+    player::{AdmittedInput, FIRST_SEATS, Roster, RosterChange, SEAT_COUNT, TickInputs},
     prefab::{Authored, Catalog, Fields},
     rule::{
         Invocation, ReadContextParts, RuleFunction, RuleNames, RuleOrigin, RuleShape,
@@ -35,8 +34,11 @@ use crate::{
 
 const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive history");
 
+mod admission;
 mod assets;
 mod session;
+#[cfg(test)]
+mod session_tests;
 use session::SessionMode;
 #[cfg(not(thrum_flat))]
 pub(crate) mod figures;
@@ -1111,6 +1113,7 @@ impl Game {
                     history_ticks,
                 },
                 record: RecordingState {
+                    displaced: recording::Displaced::default(),
                     #[cfg(feature = "dev")]
                     trace_live: None,
                     #[cfg(all(
@@ -1680,8 +1683,32 @@ pub struct BotTurn<'a> {
     random: &'a mut crate::Random,
 }
 
+/// Output from one committed simulation tick.
+///
+/// ```
+/// fn report(game: &mut thrum::TestGame) -> thrum::Result<thrum::StepReport> {
+///     game.step_report()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct StepReport {
+    /// The tick that committed. An output warning is never a request to repeat that tick.
+    ///
+    /// ```
+    /// fn tick(report: &thrum::StepReport) -> u64 { report.committed }
+    /// ```
+    pub committed: u64,
+    /// Failed output, including a frame that could not be heard or a file that could not be written.
+    ///
+    /// ```
+    /// fn clean(report: &thrum::StepReport) -> bool { report.output_warnings.is_empty() }
+    /// ```
+    pub output_warnings: Vec<String>,
+}
+
 /// The recording and playback cursors for one branch of this run.
 struct RecordingState {
+    displaced: recording::Displaced,
     #[cfg(feature = "dev")]
     trace_live: Option<Box<recording::live::Live>>,
     #[cfg(all(
@@ -1986,6 +2013,10 @@ impl TestGame {
     /// Queue a local pause request. Alone it is that of the player whose window this is; in a match
     /// the host admits it for the seat it came from.
     pub(crate) fn request_pause(&mut self, ask: crate::runtime::PauseAsk) {
+        // Keep one overflow request so admission can report the refusal once.
+        if self.session.inputs.pause.len() > TickInputs::MAX_PAUSES {
+            return;
+        }
         self.session
             .inputs
             .pause
@@ -1999,160 +2030,7 @@ impl TestGame {
     /// # Errors
     /// A rule or transition refused the tick.
     pub fn step(&mut self) -> Result {
-        // The picture may have asked too, since the last tick.
-        #[cfg(not(thrum_flat))]
-        if let Some(fault) = self.session.world.authority.state.level3d.fault() {
-            return Err(fault);
-        }
-        #[cfg(all(feature = "dev", thrum_play))]
-        self.finish_unseen_tick()?;
-        #[cfg(all(feature = "dev", thrum_play))]
-        let tool_stepped = self.session.inputs.time_step;
-        #[cfg(feature = "dev")]
-        let carried = self.admit_carried()?;
-        #[cfg(feature = "dev")]
-        let samples_dev_actions = self.session.inputs.time_step
-            || !self
-                .session
-                .world
-                .authority
-                .state
-                .paused_after(&self.session.inputs.pause);
-        let played = self.presentation.screen.input.anybody_played();
-        let poll = played
-            && !self
-                .session
-                .world
-                .authority
-                .state
-                .paused_after(&self.session.inputs.pause);
-        #[cfg(feature = "dev")]
-        let poll = !carried && (poll || (played && self.session.inputs.time_step));
-        #[cfg(not(feature = "dev"))]
-        if poll {
-            self.poll_devices();
-        }
-        #[cfg(feature = "dev")]
-        self.sample_dev_actions(poll)?;
-        *self.session.inputs.frames = self.session.sampler.frames(&self.input_roster());
-        let screen_command = self
-            .presentation
-            .screen
-            .outbox
-            .get_mut()
-            .front()
-            .filter(|message| self.session.inputs.frames[message.player.seat()].fresh())
-            .cloned();
-        self.session.inputs.commands.clear();
-        self.session
-            .inputs
-            .commands
-            .extend(self.session.pending_commands.iter().cloned());
-        self.session
-            .inputs
-            .commands
-            .extend(screen_command.iter().cloned());
-        self.session
-            .inputs
-            .replies
-            .clone_from(self.presentation.screen.replies.get_mut());
-        #[cfg(feature = "multiplayer")]
-        self.admit_solo_lobby_setup();
-        self.admit_save_input();
-        let recording = self.session.record.recording.is_some();
-        let recorded_attempt = if recording {
-            Some(recording::Input::capture(&self.session.inputs)?)
-        } else {
-            None
-        };
-        #[cfg(feature = "dev")]
-        let _listens = self
-            .session
-            .dev_link
-            .as_ref()
-            .map(|link| link.seen.listen());
-        let mut stepped = self.session.world.advance(&self.session.inputs, true);
-        let mut recorded = recorded_attempt;
-        if stepped.is_err()
-            && let Some(piece) = self.session.inputs.restore.take()
-        {
-            if let Err(error) = stepped {
-                self.session
-                    .saves
-                    .storage
-                    .fail(&piece.slot, error.to_string());
-            }
-            self.session.saves.restore = None;
-            self.session.inputs.scene = None;
-            self.session.inputs.cancel_restore = true;
-            if recording {
-                recorded = Some(recording::Input::capture(&self.session.inputs)?);
-            }
-            stepped = self.session.world.advance(&self.session.inputs, true);
-        }
-        let saves = std::mem::take(&mut self.session.world.candidate.save_requests);
-        self.session.inputs.cancel_restore = false;
-        self.session.inputs.restore = None;
-        // History has its own copy when a request commits. Do not retry a refusal.
-        self.session.inputs.scene = None;
-        self.session.inputs.settings.clear();
-        #[cfg(feature = "dev")]
-        {
-            self.session.inputs.edit = None;
-            self.session.inputs.recorded_edit = None;
-            self.session.inputs.time_step = false;
-        }
-        stepped?;
-        #[cfg(feature = "dev")]
-        self.worked();
-        #[cfg(feature = "dev")]
-        if samples_dev_actions {
-            self.count_dev_action_tick();
-            #[cfg(thrum_play)]
-            if let Some(link) = &mut self.session.dev_link
-                && (link.has_no_display()
-                    || self.presentation.screen.tool_hold.is_some() && tool_stepped)
-            {
-                link.pending_screen_dt =
-                    crate::Num::ratio(1, u64::from(self.definition.program.rate())).float();
-            }
-        }
-        self.session.inputs.commands.clear();
-        self.session.pending_commands.clear();
-        if screen_command.is_some() {
-            self.presentation.screen.outbox.get_mut().pop_front();
-        }
-        self.presentation.screen.replies.get_mut().clear();
-        self.session.inputs.replies.clear();
-        self.collect_step_events();
-        self.session.inputs.roster.clear();
-        self.session.inputs.pause.clear();
-        self.session.inputs.scene = None;
-        self.session.sampler.finish();
-        self.settle_seats();
-        self.sync_input_state();
-        if poll {
-            self.presentation.screen.input.finish_tick();
-        }
-        #[cfg(feature = "dev")]
-        {
-            self.follow_carried();
-            self.publish_dev_tick();
-        }
-        self.settle_saves(saves);
-        self.report_notices();
-        if let Some(input) = recorded {
-            // A tool goes back to any tick by it, and every ten seconds it holds the whole world.
-            let name = || "the recording that only a tool has".into();
-            self.presentation
-                .screen
-                .notes
-                .clone()
-                .time(Work::Load, name, || self.record_commit(input));
-        }
-        #[cfg(feature = "sound")]
-        self.hear_tick()?;
-        Ok(())
+        self.step_report().map(drop)
     }
 
     /// The oldest unanswered offer of this type for a player.
@@ -2321,6 +2199,9 @@ impl TestGame {
         let stepped = self.session.world.replay_next()?;
         if stepped {
             self.collect_step_events();
+            self.settle_seats();
+            self.settle_replay();
+            self.rejoin_recording();
             self.session
                 .sampler
                 .resume(&self.session.world.authority.state.input);
@@ -2338,7 +2219,9 @@ impl TestGame {
         let publish = !self.presentation.screen.prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
-        self.session.world.advance(input, publish)?;
+        self.session
+            .world
+            .advance(AdmittedInput::check(input)?, publish)?;
         self.collect_step_events();
         self.sync_input_state();
         Ok(())
@@ -2517,10 +2400,21 @@ impl TestGame {
             if recording.first_tick() > tick {
                 self.restart_recording_after_change()?;
             } else {
-                recording.truncate(tick);
+                self.session.record.displaced.rewind(
+                    recording,
+                    tick,
+                    self.session.world.history_ticks.get(),
+                );
             }
         }
         self.session.pending_commands.clear();
+        self.session.inputs = TickInputs::default();
+        self.session.record.screen_events.clear();
+        let screen = &mut self.presentation.screen;
+        screen.outbox.get_mut().clear();
+        screen.replies.get_mut().clear();
+        screen.asked_options.get_mut().clear();
+        screen.requested_pause.set(None);
         self.session
             .saves
             .storage
@@ -2540,9 +2434,6 @@ impl TestGame {
                 callback.rewind(&mut self.presentation.screen, tick, &restored, lost_counts);
             }
         }
-        self.session.inputs.roster.clear();
-        self.session.inputs.pause.clear();
-        self.session.inputs.scene = None;
         *self.presentation.screen.requested_scene.get_mut() = None;
         self.session
             .sampler
@@ -2942,7 +2833,8 @@ impl TestGame {
 impl WorldRun {
     /// All runs, including predictions, commit through the same history.
     /// A failed attempt can recycle scratch but cannot displace the future.
-    fn advance(&mut self, input: &TickInputs, publish: bool) -> Result<u64> {
+    fn advance(&mut self, input: AdmittedInput<'_>, publish: bool) -> Result<u64> {
+        let input = input.value();
         self.candidate
             .discard_levels_before(self.history.oldest_tick());
         let result = if publish {

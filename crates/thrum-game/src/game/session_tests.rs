@@ -1,0 +1,168 @@
+//! Only admitted input and output belonging to this branch survive a tick.
+
+use crate::{RulesModule, input::command::Message, prelude::*};
+use std::sync::Arc;
+
+#[derive(Command)]
+struct Mark;
+
+#[derive(Save, Default)]
+struct Score(u32);
+
+const SLOT: Slot = Slot::new("points");
+
+fn score(mut points: ResMut<'_, Score>, mut commands: Commands<'_, Mark>) {
+    points.0 += 1 + u32::from(commands.read().next().is_some());
+}
+
+fn arena() -> Game {
+    Game::new("Arena")
+        .add(RulesModule::declared(
+            module_path!(),
+            "crate::game::session_tests",
+            Some("session"),
+            None,
+            (None, None, "thrum", None),
+        ))
+        .saved::<Score>(SLOT)
+        .scene(|scene: &mut Scene| scene.rules(score))
+}
+
+fn mark(player: Player) -> Message {
+    Message {
+        player,
+        value: Arc::new(Mark),
+    }
+}
+
+#[test]
+fn the_pause_bound_is_admitted_before_the_commit() -> Result {
+    for count in [64, 65] {
+        let mut game = arena().test()?;
+        game.start_recording()?;
+        for _ in 0..count {
+            game.pause();
+        }
+        let before = game.digest();
+        let attempt = game.step();
+        if count == 65 {
+            assert!(attempt.is_err());
+            assert_eq!(game.committed_tick(), 0);
+            assert_eq!(game.digest(), before);
+            game.step()?;
+        } else {
+            attempt?;
+        }
+        let recorded = game.finish_recording().unwrap();
+        assert_eq!(arena().play_run(recorded)?.digest(), game.digest());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_departed_sender_cannot_block_a_live_sender() -> Result {
+    let mut game = arena().test()?;
+    let here = game.join()?;
+    game.step()?;
+    game.presentation
+        .screen
+        .outbox
+        .get_mut()
+        .extend([mark(Player::FIRST), mark(here)]);
+    game.leave(Player::FIRST);
+    game.step()?;
+    assert_eq!(game.resource::<Score>()?.0, 3);
+    assert!(game.presentation.screen.outbox.get_mut().is_empty());
+    Ok(())
+}
+
+#[test]
+fn rewind_disposes_of_uncommitted_requests() -> Result {
+    let mut game = arena().test()?;
+    game.step_ticks(2)?;
+    game.presentation
+        .screen
+        .outbox
+        .get_mut()
+        .push_back(mark(Player::FIRST));
+    game.session.inputs.settings.push(Arc::new(Score(88)));
+    game.rewind(1)?;
+    assert!(game.session.inputs.settings.is_empty());
+    assert!(game.presentation.screen.outbox.get_mut().is_empty());
+    game.step()?;
+    assert_eq!(game.resource::<Score>()?.0, 2);
+    Ok(())
+}
+
+#[test]
+fn replay_next_restores_the_seat_even_if_its_index_was_reused() -> Result {
+    let mut game = arena().test()?;
+    game.leave(Player::FIRST);
+    let next = game.join()?;
+    assert_ne!(next, Player::FIRST);
+    game.step()?;
+    assert_eq!(game.first_here(), next);
+    game.rewind(1)?;
+    assert_eq!(game.first_here(), Player::FIRST);
+    assert!(game.replay_next()?);
+    assert_eq!(game.first_here(), next);
+    Ok(())
+}
+
+#[test]
+fn replay_next_restores_the_memory_slot() -> Result {
+    let mut game = arena().test()?;
+    game.step_ticks(3)?;
+    assert_eq!(game.slot::<Score>(SLOT), Loaded::Ready(Score(3)));
+    game.rewind(2)?;
+    assert_eq!(game.slot::<Score>(SLOT), Loaded::Ready(Score(1)));
+    assert!(game.replay_next()?);
+    assert_eq!(game.slot::<Score>(SLOT), Loaded::Ready(Score(2)));
+    Ok(())
+}
+
+#[test]
+fn a_recording_splices_its_replayed_ticks_before_branching() -> Result {
+    let mut game = arena().test()?;
+    game.start_recording()?;
+    game.step_ticks(4)?;
+    game.rewind(3)?;
+    assert!(game.replay_next()?);
+    game.rewind(1)?;
+    assert!(game.replay_next()?);
+    assert!(game.replay_next()?);
+    let _ = game.send(Mark);
+    game.step()?;
+    assert!(!game.replay_next()?);
+    let recorded = game.finish_recording().unwrap();
+    assert_eq!(
+        recorded.digests().map(|(tick, _)| tick).collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4]
+    );
+    assert_eq!(arena().play_run(recorded)?.digest(), game.digest());
+    Ok(())
+}
+
+#[cfg(feature = "sound")]
+#[test]
+fn a_failed_picture_cannot_make_a_committed_tick_look_refused() -> Result {
+    let mut game = Game::new("Warning")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|_: Frame| assert!(std::hint::black_box(false), "picture refused"));
+        })
+        .test()?;
+    game.__listen_to(Vec::new())?;
+    let outcome = game.step_report();
+    assert_eq!(game.committed_tick(), 1);
+    let report = outcome?;
+    assert_eq!(report.committed, 1);
+    assert!(
+        report
+            .output_warnings
+            .iter()
+            .any(|message| message.contains("picture refused"))
+    );
+    game.step()?;
+    assert_eq!(game.committed_tick(), 2);
+    Ok(())
+}

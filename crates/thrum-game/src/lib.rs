@@ -134,7 +134,7 @@ pub use frame::{
 };
 pub use game::{
     BotTurn, Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule, Split,
-    TestGame, TestPad, TestPlayer, TestScreen, TestSetup,
+    StepReport, TestGame, TestPad, TestPlayer, TestScreen, TestSetup,
 };
 #[cfg(feature = "multiplayer")]
 pub use game::{

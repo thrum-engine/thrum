@@ -191,13 +191,12 @@ fn after_tick(game: &mut TestGame, admitted: &TickInputs) {
     if !game.session.world.authority.state.paused() || admitted.time_step {
         game.presentation.screen.input.finish_tick();
     }
-    if game
-        .presentation
-        .screen
-        .outbox
-        .get_mut()
-        .front()
-        .is_some_and(|m| admitted.frames[m.player.seat()].fresh())
+    if TestGame::ready_command(
+        game.presentation.screen.outbox.get_mut(),
+        &game.session.world.authority.state.roster,
+        admitted,
+    )
+    .is_some()
     {
         game.presentation.screen.outbox.get_mut().pop_front();
     }
@@ -661,8 +660,12 @@ impl Screen {
             input.frames[first.seat()] =
                 game.session.sampler.frames(&game.input_roster())[first.seat()];
         }
-        if let Some(command) = game.presentation.screen.outbox.get_mut().pop_front()
-            && input.frames[command.player.seat()].fresh()
+        let mut roster = game.session.world.authority.state.roster.clone();
+        for change in &input.roster {
+            change.preview(&mut roster);
+        }
+        if let Some(command) =
+            TestGame::ready_command(game.presentation.screen.outbox.get_mut(), &roster, input)
         {
             input.commands.push(command);
         }

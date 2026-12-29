@@ -1150,7 +1150,31 @@ pub(crate) struct TickInputs {
     pub(crate) frames: Box<[crate::input::frame::OfferedFrame; SEAT_COUNT]>,
 }
 
+pub(crate) struct AdmittedInput<'a>(&'a TickInputs);
+
+impl<'a> AdmittedInput<'a> {
+    pub(crate) fn check(input: &'a TickInputs) -> crate::Result<Self> {
+        if input.pause.len() > TickInputs::MAX_PAUSES
+            || input.commands.len() > TickInputs::MAX_COMMANDS
+        {
+            return Err(crate::Error::invalid(
+                "tick input",
+                "too many pause or command requests for one tick",
+            ));
+        }
+        // OfferedFrame already bounds each encoded action to ACTION_BYTES.
+        Ok(Self(input))
+    }
+
+    pub(crate) fn value(self) -> &'a TickInputs {
+        self.0
+    }
+}
+
 impl TickInputs {
+    pub(crate) const MAX_PAUSES: usize = 4 * SEAT_COUNT;
+    pub(crate) const MAX_COMMANDS: usize = 8 * SEAT_COUNT;
+
     /// Whether it has something for the rules that run in a pause.
     pub(crate) fn admits_in_a_pause(&self) -> bool {
         !self.pause.is_empty()
