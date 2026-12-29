@@ -957,10 +957,10 @@ impl Water {
     /// # Errors
     /// Requires mapped water and a finite wind vector.
     pub fn enable_foam(&mut self, wind: [f32; 2]) -> Result<foam::Input, &'static str> {
-        if !self.mapped || !wind.into_iter().all(f32::is_finite) {
+        let input = foam::Input::default();
+        if !self.mapped || !input.set_wind(wind) {
             return Err("foam requires mapped water and a finite wind vector");
         }
-        let input = foam::Input::default();
         self.foam = Some(foam::Whitewater {
             input: input.clone(),
             wind,
@@ -1768,7 +1768,7 @@ impl SceneContribution for Water {
                         || {
                             self.foam
                                 .as_ref()
-                                .map(|foam| foam.wind)
+                                .map(|foam| foam.input.wind())
                                 .or(self.crest_wind)
                                 .unwrap_or_default()
                         },
@@ -1914,6 +1914,8 @@ impl SceneContribution for Water {
                     live.jacobian_variances,
                     column::long_bounds(&live.long),
                 );
+            } else {
+                foam.sample_scenic_wind();
             }
             let long = live
                 .as_ref()

@@ -677,3 +677,20 @@ fn heaped_knobs_reach_the_submitted_recording() {
         "both local light knob values reach the submitted header: {words:?}"
     );
 }
+
+#[test]
+fn a_clear_mailbox_is_stable_and_a_broken_one_refuses_to_publish() {
+    let input = WeatherInput::default();
+    let publish = input.publisher();
+    publish.clear().unwrap();
+    let gap = input.frame_input().unwrap().0.gap;
+    assert_ne!(gap, 0);
+    publish.clear().unwrap();
+    assert_eq!(input.frame_input().unwrap().0.gap, gap);
+    let broken = std::panic::catch_unwind(|| {
+        let _hold = publish.0.lock().unwrap();
+        panic!("lost publisher");
+    });
+    assert!(broken.is_err());
+    assert!(matches!(publish.clear(), Err(Error::InputUnavailable)));
+}

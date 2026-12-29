@@ -244,8 +244,7 @@ impl Rains {
             || snap.ice_cover > 0.01;
         let shown = Rain {
             from: self.came.get(),
-            // Under a thunderhead's own shaft the ground is wet even if broad weather is dry.
-            wet: snap.wet.max(falling),
+            wet: snap.wet,
             falling,
             seconds: within(air.seconds, CLOCK),
             temperature: snap.temperature,
@@ -307,7 +306,12 @@ fn snapshot(weather: Option<&Weather>, eye: [f32; 3]) -> WeatherSnapshot {
             )
         });
     WeatherSnapshot {
-        wet: weather.wetness_now().float(),
+        // The simulation accumulates broad rainfall. Only the local excess under
+        // a thunderhead lies outside that accumulation.
+        wet: weather
+            .wetness_now()
+            .float()
+            .max(share((rain - weather.rain_now().float()).max(0.0))),
         rain,
         snow,
         snow_cover,

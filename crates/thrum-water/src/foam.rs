@@ -6,7 +6,7 @@ mod swash_tests;
 
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 pub(crate) use gpu::{Foam, ImpactSpray};
@@ -147,15 +147,42 @@ pub struct Contact {
 
 /// The latest authored hull input. A missing page supplies no births.
 #[derive(Clone, Default)]
-pub struct Input(Arc<Mutex<(u64, Vec<Contact>)>>, Arc<AtomicBool>);
+pub struct Input(Arc<Forcing>);
+
+#[derive(Default)]
+struct Forcing {
+    contacts: Mutex<(u64, Vec<Contact>)>,
+    chart_loss_off: AtomicBool,
+    // Both components must come from the same observation on a turn of the wind.
+    wind: AtomicU64,
+}
+
 impl Input {
+    /// Set transport and crest spray in world x/z metres per second without replacing
+    /// the foam banks. A live wave publication supplies its own wind instead.
+    /// Returns false and keeps the previous wind for non-finite components.
+    #[must_use]
+    pub fn set_wind(&self, wind: [f32; 2]) -> bool {
+        if !wind.into_iter().all(f32::is_finite) {
+            return false;
+        }
+        self.0.wind.store(bytemuck::cast(wind), Ordering::Relaxed);
+        true
+    }
+
+    /// The last complete scenic wind vector.
+    #[must_use]
+    pub fn wind(&self) -> [f32; 2] {
+        bytemuck::cast(self.0.wind.load(Ordering::Relaxed))
+    }
+
     /// Switch births from chart loss off or on. Existing foam continues to age and travel.
     pub fn set_chart_loss_births(&self, enabled: bool) {
-        self.1.store(!enabled, Ordering::Relaxed);
+        self.0.chart_loss_off.store(!enabled, Ordering::Relaxed);
     }
 
     pub(crate) fn chart_loss_births(&self) -> bool {
-        !self.1.load(Ordering::Relaxed)
+        !self.0.chart_loss_off.load(Ordering::Relaxed)
     }
 
     /// Replace the hull input for a tick.
@@ -191,7 +218,7 @@ impl Input {
     /// # Panics
     /// Panics if another thread poisoned the hull input lock.
     pub fn post_contacts(&self, tick: u64, hulls: impl IntoIterator<Item = Contact>) {
-        let mut page = self.0.lock().expect("foam input");
+        let mut page = self.0.contacts.lock().expect("foam input");
         page.0 = tick;
         page.1.clear();
         page.1.extend(

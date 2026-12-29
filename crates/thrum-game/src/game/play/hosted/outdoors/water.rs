@@ -59,6 +59,7 @@ struct Shown {
     land: Option<Arc<Flooded>>,
     map: Option<Arc<Mutex<Map>>>,
     waves: Option<Waves>,
+    foam: Option<thrum_water::foam::Input>,
     caustics_sun: Option<Arc<AtomicBool>>,
     notice: Option<String>,
 }
@@ -272,7 +273,7 @@ impl Shown {
             drop(water.set_quality_knob("river.depth_refinement", 0));
             let _ = water.commit_quality_knobs();
         }
-        water.enable_foam(foam_drift(weather.wind))?;
+        self.foam = Some(water.enable_foam(foam_drift(weather.wind))?);
         let caustics_sun = water.caustics_direct_sun();
         caustics_sun.store(weather.direct_sun, Ordering::Relaxed);
         self.map = Some(map);
@@ -293,6 +294,10 @@ impl Shown {
             let gains = damped_gains(waves, x.hypot(z), weather.ice);
             // Gains between none and all are always taken, and the same ones write nothing.
             drop(map.set_wave_gains(0, gains));
+            if let Some(foam) = &self.foam {
+                let changed = foam.set_wind(foam_drift(weather.wind));
+                debug_assert!(changed, "the weather always gives a finite wind");
+            }
         }
     }
 }
@@ -809,6 +814,57 @@ mod tests {
             (-7, -size / 4),
             (0, end),
         ]));
+    }
+
+    #[test]
+    fn scenic_weather_turns_the_same_stock_of_foam_and_changes_spray() -> Result {
+        let game = Game::new("Wind")
+            .scene(|scene: &mut Scene| {
+                scene.on_enter(|mut level: LevelMut3d<'_>| poured(&mut level, 0));
+            })
+            .test()?;
+        let land = game
+            .session
+            .world
+            .authority
+            .state
+            .environment
+            .level3d
+            .flooded()
+            .expect("water");
+        let air = |wind| super::WaterWeather {
+            wind,
+            ice: 0.0,
+            direct_sun: true,
+        };
+        let mut shown = super::Shown::default();
+        let _water = shown
+            .pour(land, air([3., 0.]), super::WaterDetail::Simple)
+            .expect("a lake");
+        let input = shown.foam.clone().unwrap();
+        let revision = || {
+            shown
+                .map
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .spatial_revision()
+        };
+        let mut last_speed = 3.0_f64;
+        for wind in [[3., 0.], [0., 3.], [0., 15.], [-15., 0.], [0., 0.]] {
+            let before = revision();
+            shown.blow(air(wind));
+            let speed = wind[0].hypot(wind[1]);
+            if (speed - last_speed).abs() < f64::EPSILON {
+                assert_eq!(before, revision());
+            }
+            last_speed = speed;
+            assert_eq!(input.wind(), super::foam_drift(wind));
+        }
+        assert!(!input.set_wind([f32::NAN, 0.0]));
+        assert_eq!(input.wind(), [0.0, 0.0]);
+        Ok(())
     }
 
     #[test]

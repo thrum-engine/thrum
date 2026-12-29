@@ -64,6 +64,9 @@ pub struct WeatherPublisher(Arc<Mutex<PublishedWeather>>);
 
 #[derive(Clone, Default)]
 struct PublishedWeather {
+    // Every prepared view must notice a weatherless interval, even if it missed every
+    // picture in that interval or the next scene starts at exactly the old tick.
+    gap: u64,
     state: Option<Arc<State>>,
     surface: Option<Arc<thrum_cloud_model::Surface>>,
 }
@@ -90,6 +93,19 @@ impl WeatherPublisher {
     /// Refuses an unavailable mailbox.
     pub fn publish(&self, state: Arc<State>) -> Result<(), Error> {
         self.0.lock().map_err(|_| Error::InputUnavailable)?.state = Some(state);
+        Ok(())
+    }
+
+    /// Start a scene without weather. Repeating this on the next picture is free.
+    /// # Errors
+    /// Refuses an unavailable mailbox.
+    pub fn clear(&self) -> Result<(), Error> {
+        let mut weather = self.0.lock().map_err(|_| Error::InputUnavailable)?;
+        if weather.gap == 0 || weather.state.is_some() || weather.surface.is_some() {
+            weather.gap = weather.gap.wrapping_add(1).max(1);
+            weather.state = None;
+            weather.surface = None;
+        }
         Ok(())
     }
 
@@ -333,6 +349,7 @@ pub struct Shade {
 }
 
 struct Prepared {
+    gap: u64,
     placed_map: Option<crate::shapes::map::ShapeMap>,
     recorded_placed_state: Option<Arc<State>>,
     shapes: Option<Box<Shapes>>,
@@ -714,7 +731,8 @@ impl SceneContribution for Shade {
         };
         let Some((
             PublishedWeather {
-                state: Some(state),
+                gap,
+                state,
                 surface,
             },
             field_overlay,
@@ -722,6 +740,13 @@ impl SceneContribution for Shade {
         else {
             gpu.sun.disable(&gpu.queue);
             self.dropped += 1;
+            return;
+        };
+        let Some(state) = state else {
+            gpu.sun.disable(&gpu.queue);
+            if gap == 0 {
+                self.dropped += 1;
+            }
             return;
         };
         let Some(environment) = frame.environment else {
@@ -734,6 +759,22 @@ impl SceneContribution for Shade {
             self.dropped += 1;
             return;
         }
+        let mut selected = *frame;
+        if gap != gpu.gap {
+            // A capture cannot borrow the previous scene's history while waiting for a tick.
+            if frame.time.capture {
+                gpu.sun.disable(&gpu.queue);
+                return;
+            }
+            selected.history_reset = true;
+            gpu.weather.rebuild(self.generation, gap.wrapping_add(1));
+            gpu.sun.invalidate();
+            if let Some(sky) = &mut gpu.sky {
+                sky.invalidate();
+            }
+            gpu.gap = gap;
+        }
+        let frame = &selected;
         let camera = [f64::from(frame.camera[0]), f64::from(frame.camera[2])];
         if frame.history_reset && !frame.time.capture {
             gpu.weather.volume.invalidate();

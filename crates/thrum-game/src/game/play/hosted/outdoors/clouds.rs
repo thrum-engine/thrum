@@ -27,7 +27,7 @@ pub(super) struct Clouds {
 }
 
 /// Make the clouds of a game whose scenes have weather, and let its 3D scene be shaded by them.
-/// A scene of the same game that has none posts nothing, and its sky stays clear.
+/// A weatherless scene explicitly clears the previous scene’s publication.
 pub(super) fn prepare(
     game: &TestGame,
     scene: &mut SyntheticScene,
@@ -52,8 +52,10 @@ impl Clouds {
     /// Post the weather of the tick that a picture shows, if its scene has any.
     pub(super) fn show(&self, game: &TestGame, tick: u64) -> Result<(), FrameError> {
         let state = &game.session.world.authority.state;
+        let refuse =
+            |error: thrum_clouds::Error| FrameError::Scene(format!("cannot publish sky: {error}"));
         let Some(weather) = state.resources.get::<Weather>() else {
-            return Ok(());
+            return self.weather.clear().map_err(refuse);
         };
         let shown = weather.shown(state.rules_wait());
         let state = State::at(
@@ -70,8 +72,7 @@ impl Clouds {
             shown.age,
         )
         .map_err(|error| FrameError::Scene(format!("the weather cannot be drawn: {error:?}")))?;
-        drop(self.weather.publish(Arc::new(state)));
-        Ok(())
+        self.weather.publish(Arc::new(state)).map_err(refuse)
     }
 
     /// What the maker of the game should know of this device's sky, told once.

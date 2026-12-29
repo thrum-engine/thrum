@@ -189,6 +189,7 @@ impl Shade {
         Ok(Prepared {
             shapes,
             placed_map,
+            gap: 0,
             recorded_placed_state: None,
             sky,
             weather,

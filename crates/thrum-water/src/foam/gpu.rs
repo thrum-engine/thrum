@@ -732,6 +732,11 @@ impl Foam {
         }
     }
 
+    // Keep a frame's advection settings and spray dispatch on exactly the same observation.
+    pub(crate) fn sample_scenic_wind(&mut self) {
+        self.whitewater.wind = self.whitewater.input.wind();
+    }
+
     pub(crate) fn update_forcing(
         &mut self,
         wind: [f32; 2],
@@ -907,7 +912,13 @@ impl Foam {
                 Component::at(component, origin, seconds);
             settings.banks[3] += 1;
         }
-        let page = self.whitewater.input.0.lock().expect("foam hull input");
+        let page = self
+            .whitewater
+            .input
+            .0
+            .contacts
+            .lock()
+            .expect("foam hull input");
         // The attached part of the bow sheet follows a presented hull
         // even while its foam banks hold. Only Step can admit new births.
         if page.0 == time.tick {

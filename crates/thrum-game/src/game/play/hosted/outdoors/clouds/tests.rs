@@ -181,3 +181,25 @@ fn the_clouds_have_all_their_light_from_the_first_pictures_on_metal()
     assert!(off < 1.0, "the clouds went on changing by {off} of 255");
     Ok(())
 }
+
+#[test]
+fn the_middle_scene_resets_the_sky_even_at_the_same_tick() {
+    let storm = crate::Game::new("Clouds")
+        .scene(|scene: &mut crate::Scene| {
+            scene.weather(Weather::storm());
+        })
+        .test()
+        .expect("storm");
+    let empty = crate::Game::new("Indoors")
+        .scene(|_: &mut crate::Scene| {})
+        .test()
+        .expect("indoors");
+    let clouds = Clouds {
+        weather: WeatherPublisher::default(),
+        unread: Cell::new(None),
+    };
+    for (game, active) in [(&storm, true), (&empty, false), (&storm, true)] {
+        clouds.show(game, 3).expect("sky");
+        assert_eq!(clouds.weather.aerosol(0.00001).is_some(), active);
+    }
+}

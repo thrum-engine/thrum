@@ -663,3 +663,23 @@ fn lightning_strike_pulses_through_three_return_strokes_on_one_channel() {
         "strike must remain off after 0.19 s: {flash:?}"
     );
 }
+
+#[test]
+fn scenic_weather_falling_and_stored_water_are_independent() {
+    let view = look_view();
+    for (rate, wet) in [(36, 0.0), (36, 0.04), (0, 0.04), (36, 0.97)] {
+        let weather = Weather::clear().rain(rate).wetness(wet);
+        let expected = weather.wetness_now().float();
+        let game = yard(weather);
+        let (rains, _) = prepare(&game);
+        let seen = show_rain(&rains, &game, TICK0, &view).expect("rain view");
+        let rain = seen.rain().expect("water on ground or in air");
+        assert!(
+            (rain.wet - expected).abs() < 0.0001,
+            "onset/drying: {} instead of {}",
+            rain.wet,
+            expected
+        );
+        assert_eq!(rain.falling > 0.9, rate == 36);
+    }
+}

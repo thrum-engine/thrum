@@ -807,7 +807,19 @@ fn wind_transport_and_shift_keep_the_interior_patch() {
         );
     }
     assert!(after.width > before.width);
-    for tick in (16..=8 * 151).step_by(8) {
+    // Rotate the same wind by a right angle. The old stock must survive and turn with it.
+    assert!(fixture.contacts.as_ref().unwrap().set_wind([2.0, 9.0]));
+    fixture.draw(16);
+    let turned = patch(&fixture, 2);
+    assert_age(&turned, &after, 8);
+    for (axis, wind) in [2.0, 9.0].into_iter().enumerate() {
+        let expected = after.centre[axis] + 0.027 * wind * (Fixture::STEP * 8).as_secs_f64();
+        assert!(
+            (turned.centre[axis] - expected).abs() < 0.000_04,
+            "{turned:?}, expected {expected}"
+        );
+    }
+    for tick in (24..=8 * 151).step_by(8) {
         fixture.draw(tick);
     }
     let faded = patch(&fixture, 2);
