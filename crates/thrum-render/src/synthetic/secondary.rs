@@ -9,6 +9,7 @@ use crate::features::shadow::layers::SunLayers;
 use crate::features::shadow::sun::SunCasterVolume;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
+use crate::visibility::secondary::SecondaryVisibility;
 use crate::{
     features::views::{
         SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
@@ -107,10 +108,7 @@ pub(super) struct SecondaryPrepared {
     lighting: lighting::Lighting,
     aerial: Option<crate::atmosphere::SecondaryAerial>,
     sun: Option<sun::Sun>,
-    culling: Option<(
-        crate::visibility::SecondaryVisibility,
-        crate::visibility::VisibilityTarget,
-    )>,
+    culling: Option<(SecondaryVisibility, crate::visibility::VisibilityTarget)>,
 }
 
 pub(super) struct Resources {
@@ -469,7 +467,7 @@ impl SecondaryPrepared {
         )?;
         let culling = prepared.visibility.as_ref().map(|world| {
             (
-                crate::visibility::SecondaryVisibility::new(world, device, handle.record()),
+                SecondaryVisibility::new(world, device, handle.record()),
                 world.member_target(
                     device,
                     (
@@ -605,7 +603,7 @@ impl SecondaryPrepared {
             ));
             // The descriptor shape is the same as the main visibility buffers;
             // the physical outputs and tests belong to this slot.
-            crate::visibility::SecondaryVisibility::append(
+            SecondaryVisibility::append(
                 visibility.ok_or(RenderError::GraphPassMismatch)?,
                 graph,
                 key,

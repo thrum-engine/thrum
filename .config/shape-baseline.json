@@ -428,8 +428,6 @@
         "crates/thrum-render/src/features/surface.rs": 1,
         "crates/thrum-render/src/features/view_state.rs": 1,
         "crates/thrum-render/src/features/views.rs": 1,
-        "crates/thrum-render/src/hook.rs": 1,
-        "crates/thrum-render/src/hook/judge.rs": 1,
         "crates/thrum-render/src/runtime.rs": 14,
         "crates/thrum-render/src/runtime/admission_trace.rs": 1,
         "crates/thrum-render/src/runtime/completion.rs": 2,
@@ -512,9 +510,7 @@
         "crates/thrum-render/src/synthetic/target_inputs.rs": 20,
         "crates/thrum-render/src/synthetic/temporal.rs": 3,
         "crates/thrum-render/src/synthetic/upload.rs": 1,
-        "crates/thrum-render/src/synthetic/view.rs": 1,
-        "crates/thrum-render/src/visibility.rs": 1,
-        "crates/thrum-render/src/visibility/secondary.rs": 1
+        "crates/thrum-render/src/synthetic/view.rs": 1
       }
     },
     "module-direction": {

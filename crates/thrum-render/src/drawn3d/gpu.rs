@@ -17,13 +17,13 @@ use crate::{
     timing::{ContributedPass, PassOwners},
 };
 
-use super::{Batch, DEEP, DRAWN, Mark, Ordering, PASS, Picture, Quad, Shared, Source};
+use super::picture::{Batch, DEEP, DRAWN, Mark, PASS, Picture, Quad, Reader, Source};
 
 /// The name of the control by which fewer particles are thrown, on a device that cannot keep up.
 const THROWN: &str = "particles.thrown_percent";
 
 pub(super) struct Drawer {
-    shared: Arc<Shared>,
+    reader: Reader,
     capacity: u32,
     decals: usize,
     quality: QualitySettings,
@@ -98,9 +98,9 @@ pub(super) fn source(lent: &str) -> String {
 }
 
 impl Drawer {
-    pub(super) fn new(shared: Arc<Shared>, capacity: u32, decals: usize) -> Self {
+    pub(super) fn new(reader: Reader, capacity: u32, decals: usize) -> Self {
         Self {
-            shared,
+            reader,
             capacity: capacity.max(1),
             decals: decals.max(1),
             quality: QualitySettings::new(vec![QualityKnob {
@@ -434,7 +434,7 @@ impl crate::contribution::FeatureLate for Drawer {
 }
 impl crate::contribution::FeaturePicking for Drawer {
     fn late_things(&self, _: usize, view: &PickView, _: &ContributionFrame) -> Vec<Thing> {
-        let picture = self.shared.picture();
+        let picture = self.reader.picture();
         let marks = picture.marks.iter().enumerate();
         let marks = marks
             .filter(|(_, mark)| super::pick::mark_reaches(mark, view))
@@ -480,7 +480,7 @@ impl crate::contribution::FeaturePicking for Drawer {
             return None;
         };
         (*system == DRAWN)
-            .then(|| super::pick::bounds(&self.shared.picture(), Source::from_key(*key)))
+            .then(|| super::pick::bounds(&self.reader.picture(), Source::from_key(*key)))
             .flatten()
     }
 }
@@ -507,7 +507,7 @@ impl crate::contribution::FeatureQuality for Drawer {
     fn commit_quality_knobs(&mut self) -> QualityInvalidation {
         let changed = self.quality.commit();
         let thrown = self.quality.knobs()[0].value;
-        self.shared.thrown.store(thrown, Ordering::Relaxed);
+        self.reader.set_thrown(thrown);
         changed
     }
 }
@@ -543,7 +543,7 @@ impl FeatureEntry for Drawer {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let picture = self.shared.picture();
+        let picture = self.reader.picture();
         self.quads.clone_from(&picture.batches);
         self.marks.clone_from(&picture.mark_batches);
         self.sources.clone_from(&picture.sources);

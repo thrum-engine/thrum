@@ -81,19 +81,3 @@ fn the_strip_of_a_box_shows_its_twelve_triangles_outwards() {
     }
     assert!((area - 24.0).abs() < 1e-4, "{area}");
 }
-
-#[test]
-fn a_batch_takes_what_reads_the_same_sheet_and_what_reads_none() {
-    let mut batches = Vec::new();
-    for (index, sheet) in [None, Some(1), None, Some(1), Some(0), None]
-        .into_iter()
-        .enumerate()
-    {
-        join(&mut batches, sheet, index);
-    }
-    let sheets: Vec<_> = batches
-        .iter()
-        .map(|b| (b.sheet, b.records.clone()))
-        .collect();
-    assert_eq!(sheets, [(Some(1), 0..4), (Some(0), 4..6)]);
-}

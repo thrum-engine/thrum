@@ -3,7 +3,7 @@
 //! rain streaks/splashes/veils, falling snow, wind-blown spindrift, saltating sand/dust,
 //! tumbling leaves, and branching lightning bolts.
 
-use std::sync::PoisonError;
+use crate::features::publication::Reader;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::{ExtentResizeJob, SecondaryResize};
@@ -21,9 +21,9 @@ use crate::{
     timing::{ContributedPass, PassOwners},
 };
 
-use super::{
+use super::air::{
     ActiveDraws, FLAG_BOLT, FLAG_LEAVES, FLAG_RAIN, FLAG_SAND, FLAG_SHAFTS, FLAG_SNOW,
-    FLAG_SPINDRIFT, FLAG_VEIL, Falling, Shared, active_draws,
+    FLAG_SPINDRIFT, FLAG_VEIL, Falling, active_draws,
 };
 
 pub(super) const PASS: &str = "falling rain";
@@ -65,7 +65,7 @@ fn shaft_extent([width, height]: [u32; 2]) -> [u32; 2] {
 }
 
 pub(super) struct Drawer {
-    shared: Shared,
+    weather: Reader<Falling>,
     quality: QualitySettings,
     gpu: Option<Gpu>,
     active: ActiveDraws,
@@ -700,9 +700,9 @@ fn prepare_shaft_trace(
 }
 
 impl Drawer {
-    pub(super) fn new(shared: Shared) -> Self {
+    pub(super) fn new(weather: Reader<Falling>) -> Self {
         Self {
-            shared,
+            weather,
             quality: QualitySettings::new(vec![QualityKnob {
                 name: DROPS.into(),
                 effect: "Parts of a hundred of the weather particles and splashes that are drawn",
@@ -830,7 +830,7 @@ impl crate::contribution::FeatureLate for Drawer {
     fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
         match index {
             0 | 1 => self.active.has(FLAG_SHAFTS),
-            _ => self.active.flags != 0,
+            _ => self.active.any(),
         }
     }
 
@@ -905,7 +905,7 @@ impl crate::contribution::FeatureLate for Drawer {
         if a.has(FLAG_BOLT) {
             pass.draw(0..4, BOLT_FIRST..BOLT_FIRST + BOLT_SEGMENTS);
         }
-        let share = (self.quality.knobs()[0].value * a.tier_percent / 100).clamp(10, 100);
+        let share = (self.quality.knobs()[0].value * a.tier_percent() / 100).clamp(10, 100);
         if a.has(FLAG_RAIN) {
             for (first, most) in FIRST.into_iter().zip(MOST) {
                 pass.draw(0..4, first..first + most * share / 100);
@@ -1055,14 +1055,14 @@ impl FeatureEntry for Drawer {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let falling = *self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let falling = self.weather.current();
         self.active = if let Some(mut falling) = falling {
             let mut active = active_draws(&falling);
             let sun_up = frame
                 .environment
                 .is_none_or(|env| env.surface_sun.toward_sun[1] > -0.015);
             if !sun_up {
-                active.flags &= !FLAG_SHAFTS;
+                active = active.without_shafts();
             }
             if let Some(gpu) = &self.gpu {
                 #[expect(clippy::cast_precision_loss, reason = "a picture's height in pixels")]

@@ -3,7 +3,7 @@
 use crate::{contribution::ShadowBounds, pick::PickView};
 use glam::Vec3;
 
-use super::{DEEP, Mark, Picture, Quad, Source, look};
+use super::picture::{DEEP, Mark, Picture, Quad, Source, look};
 
 /// The box round one quad, with room for its turn and for a line's round ends.
 fn quad_box(quad: &Quad) -> ([f32; 3], [f32; 3]) {

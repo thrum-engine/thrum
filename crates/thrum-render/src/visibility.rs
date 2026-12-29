@@ -44,8 +44,7 @@ pub(crate) const PREPASS_LIST_PASS: &str = PassKey::PrepassList.constant_name();
 /// Graph pass name of the final occlusion cull.
 pub(crate) const FINAL_PASS: &str = PassKey::FinalCull.constant_name();
 pub(crate) use pyramid::PASS as PYRAMID_PASS;
-mod secondary;
-pub(crate) use secondary::SecondaryVisibility;
+pub(crate) mod secondary;
 
 /// Stable mesh row: index range and local bounds. Rows never move once
 /// assigned, so a bucket's first index and base vertex stay fixed.
@@ -434,6 +433,15 @@ impl VisibilityPrepared {
 
     fn groups(&self) -> u32 {
         self.active.div_ceil(WORKGROUP).max(1)
+    }
+
+    /// Count and scatter run over the same workgroups. The offsets pass
+    /// runs once per live record, including each bucket of a member list.
+    fn dispatch_counts(&self) -> (u32, u32) {
+        match &self.members {
+            Some(members) => (members.counts.groups.max(1), members.counts.buckets),
+            None => (self.groups(), 1),
+        }
     }
 
     fn write_params(&self, queue: &wgpu::Queue) {
@@ -833,10 +841,7 @@ impl VisibilityPrepared {
         compiled: &CompiledPass,
         timings: Option<&mut GpuTimings>,
     ) -> Result<bool, TimingError> {
-        let (groups, records) = match &self.members {
-            Some(members) => (members.counts.groups.max(1), members.counts.buckets),
-            None => (self.groups(), 1),
-        };
+        let (groups, records) = self.dispatch_counts();
         let phase = target.phase;
         // Logical slots from different buckets can share a word. Clear the
         // next side before the atomic ORs; layout shrink and inactive slots

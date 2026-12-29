@@ -26,7 +26,7 @@ impl SecondaryVisibility {
             entries: &[binding::uniform(
                 0,
                 wgpu::ShaderStages::COMPUTE,
-                size_of::<crate::contribution::SecondaryViewRecord>() as u64,
+                size_of::<crate::records::secondary::SecondaryViewRecord>() as u64,
             )],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -100,12 +100,7 @@ impl SecondaryVisibility {
         compiled: &CompiledPass,
         timings: Option<&mut GpuTimings>,
     ) -> Result<bool, TimingError> {
-        let (groups, records) = world
-            .members
-            .as_ref()
-            .map_or((world.groups(), 1), |members| {
-                (members.counts.groups.max(1), members.counts.buckets)
-            });
+        let (groups, records) = world.dispatch_counts();
         let Some(mut pass) = compiled.begin_compute(encoder, generation, timings)? else {
             return Ok(false);
         };

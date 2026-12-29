@@ -7,6 +7,7 @@ pub(crate) mod frame;
 pub(crate) mod metalfx;
 pub(crate) mod observation;
 pub(crate) mod programs;
+pub(crate) mod publication;
 pub(crate) mod rays;
 pub(crate) mod shadow;
 pub(crate) mod surface;

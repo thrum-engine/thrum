@@ -1,7 +1,7 @@
 //! The contribution that draws a sea of cloud over the finished scene, under all that hangs over it.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::FeatureEffects as _;
-use std::sync::PoisonError;
+use crate::features::publication::Reader;
 
 use crate::{
     binding,
@@ -15,14 +15,14 @@ use crate::{
 };
 
 use super::{
-    Sea, Shared,
     billows::{LEVELS, SIZE, picture},
+    sea::Sea,
 };
 
 pub(super) const PASS: &str = "sea of cloud";
 
 pub(super) struct Drawer {
-    shared: Shared,
+    bank: Reader<Sea>,
     gpu: Option<Gpu>,
     /// Whether this picture shows it.
     shows: bool,
@@ -55,9 +55,9 @@ pub(super) fn source(lent: &str) -> String {
 }
 
 impl Drawer {
-    pub(super) fn new(shared: Shared) -> Self {
+    pub(super) fn new(bank: Reader<Sea>) -> Self {
         Self {
-            shared,
+            bank,
             gpu: None,
             shows: false,
         }
@@ -303,7 +303,7 @@ impl FeatureEntry for Drawer {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
-        let sea = *self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let sea = self.bank.current();
         self.shows = sea.is_some();
         if let (Some(gpu), Some(sea)) = (&self.gpu, sea) {
             gpu.queue
