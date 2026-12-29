@@ -877,6 +877,16 @@ pub(crate) struct AudioDirector {
 }
 
 impl AudioDirector {
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) fn has_pending_travelling<'a>(
+        mut speakers: impl Iterator<Item = std::cell::Ref<'a, Speaker>>,
+    ) -> bool {
+        speakers.any(|speaker| !speaker.travelling.is_empty())
+    }
+
     fn accepts(&mut self, play: &PendingPlay, seat: usize) -> bool {
         let Some(origin) = play.origin() else {
             return true;

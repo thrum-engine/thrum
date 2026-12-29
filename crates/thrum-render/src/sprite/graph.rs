@@ -190,6 +190,13 @@ impl PreparedSprites {
         )
     }
 
+    pub(crate) fn keeps_changing(&self) -> bool {
+        self.world
+            .shader
+            .and_then(|slot| self.scene.shaders.get(slot))
+            .is_some_and(super::hook::SpriteShader::keeps_changing)
+    }
+
     fn select_shader(&mut self) {
         if let Some(hooks) = &mut self.sprites.hooks {
             hooks.select(self.world.shader, &mut self.sprites.pipeline);

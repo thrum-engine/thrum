@@ -198,7 +198,7 @@ pub(super) struct Tap {
     generation: u64,
     extent: [u32; 2],
     started_at: Instant,
-    accepting: bool,
+    pub(super) accepting: bool,
     slots: Vec<Slot>,
     omitted: u64,
     free_cpu: Vec<Vec<u8>>,

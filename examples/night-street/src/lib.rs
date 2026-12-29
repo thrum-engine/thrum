@@ -119,7 +119,7 @@ struct Opened(bool);
     reason = "SDK frame hooks receive Screen and Events by value"
 )]
 fn weather_and_impacts(
-    frame: Frame,
+    frame: Frame<'_>,
     camera: Screen<'_, Camera2d>,
     lit_events: Events<'_, LampLit>,
     mut opened: Screen<'_, Opened>,
@@ -232,7 +232,7 @@ fn animate(figures: Query<'_, (Entity, &Figure)>, mut shown: Shown<'_, Sprite>) 
     reason = "the SDK supplies frame parameters by value"
 )]
 pub fn ember(
-    frame: Frame,
+    frame: Frame<'_>,
     figures: Query<'_, (Entity, &Pose2d), With<Figure>>,
     mut lights: Shown<'_, Light2d>,
     mut draw: Draw2d<'_>,
@@ -291,7 +291,7 @@ struct Lightning {
     reason = "the SDK supplies frame parameters by value"
 )]
 fn lightning(
-    frame: Frame,
+    frame: Frame<'_>,
     strikes: Events<'_, Strike>,
     mut shown: Screen<'_, Lightning>,
     mut lighting: Screen<'_, Lighting2d>,

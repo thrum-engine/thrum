@@ -27,7 +27,7 @@ fn town(scene: &mut Scene<Town>) {
     scene.on_enter(rules::build);
     scene.rules(rules::sway);
     scene.each_frame(
-        |frame: Frame, place: Res<'_, Town>, mut camera: Screen<'_, Camera3d>| {
+        |frame: Frame<'_>, place: Res<'_, Town>, mut camera: Screen<'_, Camera3d>| {
             let on = if place.still {
                 0.0
             } else {

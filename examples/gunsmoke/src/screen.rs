@@ -100,7 +100,7 @@ pub(crate) fn wheels(cars: Query<'_, Entity, With<Car>>, mut draw: Draw3d<'_>) {
 }
 
 /// Turn from side to side beside the gun.
-pub(crate) fn look_round(frame: Frame, place: Res<'_, Room>, mut camera: Screen<'_, Camera3d>) {
+pub(crate) fn look_round(frame: Frame<'_>, place: Res<'_, Room>, mut camera: Screen<'_, Camera3d>) {
     let sway = if place.still {
         0.0
     } else {
@@ -115,7 +115,11 @@ pub(crate) fn look_round(frame: Frame, place: Res<'_, Room>, mut camera: Screen<
 }
 
 /// Walk slowly round the track.
-pub(crate) fn walk_round(frame: Frame, place: Res<'_, Track>, mut camera: Screen<'_, Camera3d>) {
+pub(crate) fn walk_round(
+    frame: Frame<'_>,
+    place: Res<'_, Track>,
+    mut camera: Screen<'_, Camera3d>,
+) {
     let round = if place.still {
         0.0
     } else {

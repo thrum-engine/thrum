@@ -18,6 +18,13 @@ pub trait FrameWorld {
     }
     /// Whether the current committed endpoint has an available publication.
     fn has_current_page(&self) -> bool;
+    /// Sample screen movement and outstanding audio after routing input.
+    /// Hosts lacking a complete account always draw.
+    fn presentation_activity(&self) -> Option<PresentationActivity> {
+        None
+    }
+    /// Acknowledge redraw requests only after the whole display was submitted.
+    fn presented(&mut self) {}
     /// Whether authoritative work runs independently of the render caller.
     fn is_threaded(&self) -> bool;
     /// Advance inline authority or observe resident authority at monotonic time.
@@ -87,5 +94,75 @@ impl<D: WorldDriver> FrameWorld for DrivenWorld<D> {
 
     fn tick_due_time(&self) -> Option<Duration> {
         self.tick_due_time()
+    }
+}
+
+/// Work the presentation still owes on the current publication.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PresentationActivity {
+    /// A frame used the screen clock or a camera, input or control is moving.
+    pub moving: bool,
+    /// At least one listener still has a sound in transit.
+    pub travelling: bool,
+}
+
+/// A still world is necessary but insufficient to leave a picture on screen.
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "seven independent wake sources, any one sufficient"
+)]
+pub struct IdleReadiness {
+    pub(super) same_endpoint: bool,
+    pub(super) presentation: PresentationActivity,
+    pub(super) changing_shader: bool,
+    pub(super) settled: bool,
+    pub(super) picture_waits: bool,
+    pub(super) in_flight_presents: usize,
+}
+
+impl IdleReadiness {
+    /// All seven votes must agree. Display admission still polls input and
+    /// advances the clock while GPU presentation sleeps.
+    #[must_use]
+    pub const fn can_sleep(self) -> bool {
+        self.same_endpoint
+            && !self.presentation.moving
+            && !self.changing_shader
+            && self.settled
+            && !self.picture_waits
+            && !self.presentation.travelling
+            && self.in_flight_presents == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IdleReadiness, PresentationActivity};
+
+    #[test]
+    fn each_wake_source_alone_requires_a_picture() {
+        let quiet = IdleReadiness {
+            same_endpoint: true,
+            presentation: PresentationActivity::default(),
+            changing_shader: false,
+            settled: true,
+            picture_waits: false,
+            in_flight_presents: 0,
+        };
+        assert!(quiet.can_sleep());
+        for vote in 0..7 {
+            let mut active = quiet;
+            match vote {
+                0 => active.same_endpoint = false,
+                1 => active.presentation.moving = true,
+                2 => active.changing_shader = true,
+                3 => active.settled = false,
+                4 => active.picture_waits = true,
+                5 => active.presentation.travelling = true,
+                _ => active.in_flight_presents = 1,
+            }
+            assert!(!active.can_sleep(), "{active:?}");
+        }
     }
 }

@@ -160,7 +160,8 @@ fn a_recording_splices_its_replayed_ticks_before_branching() -> Result {
 fn a_failed_picture_cannot_make_a_committed_tick_look_refused() -> Result {
     let mut game = Game::new("Warning")
         .scene(|scene: &mut Scene| {
-            scene.each_frame(|_: Frame| assert!(std::hint::black_box(false), "picture refused"));
+            scene
+                .each_frame(|_: Frame<'_>| assert!(std::hint::black_box(false), "picture refused"));
         })
         .test()?;
     game.__listen_to(Vec::new())?;

@@ -82,7 +82,7 @@ fn frame_time_samples_the_published_game_clock_and_keeps_dressing_local() -> Res
                 wait.observed_left = wait.timer.left(tick);
             });
             scene.each_frame(
-                move |frame: Frame,
+                move |frame: Frame<'_>,
                       tick: Tick,
                       wait: Res<'_, Wait>,
                       players: Players<'_>,

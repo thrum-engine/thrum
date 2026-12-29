@@ -28,7 +28,7 @@ struct Witness {
 
 #[cfg(target_os = "macos")]
 fn dress(
-    frame: Frame,
+    frame: Frame<'_>,
     players: Players<'_>,
     mut shown: Shown<'_, Sprite>,
     mut witness: Screen<'_, Witness>,

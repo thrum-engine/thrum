@@ -111,7 +111,7 @@ fn reject(restored: Restored<'_, Run>, mut read: ResMut<'_, Readback>) -> Result
 fn menu(
     mut ui: Ui<'_>,
     mut request: Request<'_>,
-    frame: Frame,
+    frame: Frame<'_>,
     read: Res<'_, Readback>,
     saves: Saves<'_>,
 ) {

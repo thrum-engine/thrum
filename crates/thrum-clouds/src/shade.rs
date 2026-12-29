@@ -536,6 +536,11 @@ pub struct CloudView {
 }
 
 impl thrum_render::contribution::RenderFeature for Shade {
+    fn settled(&self, still_frames: u32) -> bool {
+        // Cover every phase of a four-by-four interleaved trace before
+        // leaving the history on screen.
+        self.gpu.is_none() || still_frames >= 16
+    }
     type ViewState = CloudView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{

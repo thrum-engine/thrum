@@ -1356,6 +1356,16 @@ impl Water {
 
 impl thrum_render::contribution::RenderFeature for Water {
     type ViewState = WaterViewState;
+    fn settled(&self, still_frames: u32) -> bool {
+        // Both reflection histories must contain the same endpoint. An
+        // admitted or draining film on the camera has its own longer clock.
+        still_frames >= 2
+            && self
+                .prepared
+                .as_ref()
+                .and_then(|gpu| gpu.glass.as_ref())
+                .is_none_or(underwater::glass::Glass::settled)
+    }
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,

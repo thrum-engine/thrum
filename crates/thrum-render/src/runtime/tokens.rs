@@ -47,6 +47,19 @@ impl<'a, W: FrameWorld, V: SceneSource<W::Page>> AdvancedFrame<'a, W, V> {
             .is_some_and(|host| host.world.has_current_page())
     }
 
+    /// Query only for an ordinary on-screen refresh, after platform edits
+    /// and requests. Offscreen measurements and forced captures always draw.
+    pub fn can_sleep(&self, picture_waits: bool) -> bool {
+        self.report.as_ref().is_some_and(|report| {
+            report.overload.is_none() && report.completed_ticks == 0 && !report.dropped_view
+        }) && !self.recovered_publication
+            && self
+                .host
+                .as_deref()
+                .and_then(|host| host.idle_readiness(picture_waits))
+                .is_some_and(super::IdleReadiness::can_sleep)
+    }
+
     /// Whether a serial frame can use a drawable after world admission.
     /// Native extraction may finish later and remains separately scheduled.
     pub fn can_acquire_serial(&self) -> bool {

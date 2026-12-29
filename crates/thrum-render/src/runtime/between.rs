@@ -69,9 +69,18 @@ impl Between {
 
 /// Whether the player has pictures made up between those that are drawn, and what makes them.
 #[derive(Default)]
-pub(super) struct MakingUp {
+pub(super) struct FrameInterpolator {
     pub(super) on: bool,
     pub(super) by: Option<Between>,
+}
+
+impl FrameInterpolator {
+    pub(super) fn in_flight_presents(&self) -> usize {
+        #[cfg(target_os = "macos")]
+        return usize::from(self.by.as_ref().is_some_and(Between::waits));
+        #[cfg(not(target_os = "macos"))]
+        usize::from(self.by.is_some())
+    }
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
@@ -95,7 +104,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// by [`show_drawn`](Self::show_drawn).
     pub fn make_up(&mut self, on: bool) {
         if on != self.making_up.on {
-            self.making_up = MakingUp {
+            self.making_up = FrameInterpolator {
                 on: on && self.can_make_up(),
                 by: None,
             };
@@ -484,6 +493,10 @@ mod native {
         }
 
         /// Put the picture that waits on the surface, if one does.
+        pub(super) fn waits(&self) -> bool {
+            self.waits
+        }
+
         pub(in crate::runtime) fn show_drawn(
             &mut self,
             encoder: &mut wgpu::CommandEncoder,

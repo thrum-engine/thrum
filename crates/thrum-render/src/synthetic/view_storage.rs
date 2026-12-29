@@ -14,6 +14,21 @@ impl ViewStorage {
 }
 
 impl PreparedSynthetic {
+    pub(crate) fn histories_settled(
+        &self,
+        still_frames: u32,
+        eye: &crate::history::EyeAdaptation,
+    ) -> bool {
+        self.indirect_light_settled()
+            && self
+                .soft_sun
+                .as_ref()
+                .is_none_or(|sun| sun.settled(still_frames))
+            && (self.screen_occlusion.is_none()
+                || still_frames >= super::SCREEN_OCCLUSION_SETTLE_FRAMES)
+            && (self.eye.is_none() || eye.settled())
+    }
+
     /// Allocate history, exposure, frustum and light bindings for a new eye.
     /// Geometry, materials, ray structures and scene uploads stay in place.
     /// # Errors

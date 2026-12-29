@@ -27,7 +27,7 @@ fn open(first: &Camera3d, then: Vec<Camera3d>, device: &OpenedDevice) -> Outcome
         scene.sky(Sky::clear().sun(30.0, 160.0));
         scene.ground(Ground::flat().material(Color::GREEN));
         scene.camera(first);
-        scene.each_frame(move |mut camera: Screen<'_, Camera3d>, frame: Frame| {
+        scene.each_frame(move |mut camera: Screen<'_, Camera3d>, frame: Frame<'_>| {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,

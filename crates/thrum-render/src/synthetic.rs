@@ -333,6 +333,16 @@ impl SyntheticMeshes {
 const MESH_COORDINATE_LIMIT: f32 = 1e30;
 
 impl SyntheticScene {
+    pub(crate) fn keeps_changing(&self) -> bool {
+        self.surfaces
+            .as_ref()
+            .is_some_and(crate::hook::SurfaceShaders::keeps_changing)
+            || self
+                .picture
+                .as_ref()
+                .is_some_and(crate::hook::PictureShaders::keeps_changing)
+    }
+
     pub(crate) fn ray_admission(&self, capabilities: &DeviceContext) -> RayStructureSelection {
         self.ray_admission_with_contribution(capabilities, false)
     }

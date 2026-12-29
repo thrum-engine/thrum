@@ -1,6 +1,24 @@
 //! Explicit submitted-sample and accepted-history metadata. No global frame
 //! parity, skipped draw or submission completion can manufacture valid history.
 
+/// Use the same time the camera actually integrated, clamped exactly as
+/// in pack_step. Ten slow (dark) time constants leave less than 0.005%
+/// of the initial gap. Never wait for a synchronous GPU readback.
+#[derive(Default)]
+pub(crate) struct EyeAdaptation(f32);
+
+impl EyeAdaptation {
+    pub(crate) const LONGEST_STEP: f32 = 0.25;
+
+    pub(crate) fn advance(&mut self, step: f32) {
+        self.0 += step.clamp(0.0, Self::LONGEST_STEP);
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.0 >= 10.0 * 1.1
+    }
+}
+
 /// Stable camera identity. Extent changes may reset a camera, but two equal extents never
 /// make one camera. Offscreen inspectors are distinct from the ordinary player view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -164,6 +164,13 @@ impl TestGame {
             .left_out
             .get_or_insert_default();
         for Envelope { id, request } in link.receive() {
+            #[cfg(all(
+                thrum_play,
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            {
+                self.presentation.viewers[0].activity.redraw = true;
+            }
             if let Request::Picture {
                 step,
                 show,

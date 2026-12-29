@@ -774,6 +774,22 @@ impl ScreenInput {
         self.let_go = pressed.let_go;
     }
 
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) fn moving(&self) -> bool {
+        self.keys
+            .iter()
+            .chain(&self.pad_buttons)
+            .any(|key| key.held || key.frames > 0 || key.released)
+            || self.pad.reading.axes.iter().any(|axis| axis.abs() > 0.)
+            || self.touch.stick.is_some()
+            || self.touch.tap.held
+            || self.touch.buttons.iter().any(|button| button.held)
+            || self.friends.iter().any(|friend| friend.input.moving())
+    }
+
     pub(crate) fn finish_frame(&mut self) {
         for key in self.keys.iter_mut().chain(&mut self.pad_buttons) {
             key.frames = 0;

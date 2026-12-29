@@ -840,6 +840,15 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
         pipelines::begin_picture(self.recovery.options().every_pipeline_first);
         let advanced = self.host.advance(now).map_err(WebHostError::Frame)?;
         let drawable_ready = extent[0] > 0 && extent[1] > 0 && !resize && !self.needs_reconfigure;
+        if drawable_ready
+            && !self.recovery.awaiting_first_present
+            && !self.profile_enabled
+            && advanced.can_sleep(pipelines::picture_waits())
+        {
+            let report = advanced.skip().map_err(WebHostError::Frame)?;
+            self.observe_world(report, now)?;
+            return self.collect_completed().map_err(WebHostError::Frame);
+        }
         let mut outcome = CallbackOutcome::Declined;
         let report = if drawable_ready && advanced.can_acquire_serial() {
             let encoded = advanced.encode_scene().map_err(WebHostError::Frame)?;

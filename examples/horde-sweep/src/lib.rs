@@ -155,7 +155,7 @@ struct Effects {
     reason = "the SDK supplies frame parameters by value"
 )]
 fn sweeps(
-    frame: Frame,
+    frame: Frame<'_>,
     swung: Events<'_, Swung>,
     figures: Query<'_, &Pose2d, With<Figure>>,
     mut effects: Screen<'_, Effects>,
@@ -195,7 +195,7 @@ fn sweeps(
     reason = "the SDK supplies frame parameters by value"
 )]
 fn bursts(
-    frame: Frame,
+    frame: Frame<'_>,
     fell: Events<'_, Fell>,
     mut effects: Screen<'_, Effects>,
     mut draw: Draw2d<'_>,
@@ -230,7 +230,7 @@ fn bursts(
     clippy::needless_pass_by_value,
     reason = "the SDK supplies frame parameters by value"
 )]
-fn squash(frame: Frame, figures: Query<'_, (Entity, &Figure)>, mut shown: Shown<'_, Sprite>) {
+fn squash(frame: Frame<'_>, figures: Query<'_, (Entity, &Figure)>, mut shown: Shown<'_, Sprite>) {
     let phase = (frame.in_scene() % STEP) / STEP;
     // Down quickly in the first third of the step, back over the rest.
     let depth = if phase < 1.0 / 3.0 {
@@ -275,7 +275,11 @@ fn follow(figures: Query<'_, Entity, With<Figure>>, mut camera: Screen<'_, Camer
     clippy::needless_pass_by_value,
     reason = "the SDK supplies frame parameters by value"
 )]
-fn dress_all(frame: Frame, bodies: Query<'_, Entity, With<Body>>, mut shown: Shown<'_, Sprite>) {
+fn dress_all(
+    frame: Frame<'_>,
+    bodies: Query<'_, Entity, With<Body>>,
+    mut shown: Shown<'_, Sprite>,
+) {
     let turn = frame.seconds() * 0.5;
     for entity in &bodies {
         let mut sprite = shown.of(entity);

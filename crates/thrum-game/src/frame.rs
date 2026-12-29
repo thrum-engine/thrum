@@ -71,16 +71,26 @@ use crate::{
 /// fn animate(frame: thrum::Frame) -> f32 { frame.seconds() }
 /// ```
 #[derive(Clone, Copy, Debug)]
-pub struct Frame {
+pub struct Frame<'a> {
+    /// Set only for the copy lent to a game's callback. Internal timekeeping
+    /// (menu dispatch, shader clocks, and look bookkeeping) is not animation.
+    observed: Option<&'a std::sync::atomic::AtomicBool>,
     pub(crate) tick: Tick,
     pub(crate) behind: f32,
     age: f32,
     dt: f32,
 }
 
-impl Frame {
+impl Frame<'_> {
+    fn observe_time(self) {
+        if let Some(flag) = self.observed {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn sample(tick: Tick, alpha: f32, adjacent: bool, age: f32, dt: f32) -> Self {
         Self {
+            observed: None,
             tick,
             behind: if adjacent {
                 1.0 - alpha.clamp(0.0, 1.0)
@@ -98,6 +108,7 @@ impl Frame {
     /// fn age(frame: thrum::Frame) -> f32 { frame.seconds() }
     /// ```
     pub fn seconds(self) -> f32 {
+        self.observe_time();
         self.age
     }
 
@@ -107,6 +118,7 @@ impl Frame {
     /// fn step(frame: thrum::Frame) -> f32 { frame.dt() }
     /// ```
     pub fn dt(self) -> f32 {
+        self.observe_time();
         self.dt
     }
 
@@ -480,9 +492,10 @@ function_tuples!((A MA a), (A MA a, B MB b), (A MA a, B MB b, C MC c),
 /// fn view(_: &thrum::__derive::FrameContext<'_>) {}
 /// ```
 pub struct FrameContext<'a> {
+    time_read: &'a std::sync::atomic::AtomicBool,
     #[cfg(feature = "dev")]
     trace: Option<&'a HandlerTrace>,
-    pub(crate) frame: Frame,
+    pub(crate) frame: Frame<'static>,
     pub(crate) world: &'a PublishedContext,
     /// What the host of a match last confirmed, where the world is played ahead of it.
     pub(crate) confirmed: Option<&'a PublishedContext>,
@@ -537,7 +550,7 @@ pub(crate) struct Picture<'a> {
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that it has reached.
     pub(crate) reached: u64,
-    pub(crate) frame: Frame,
+    pub(crate) frame: Frame<'static>,
     pub(crate) index: &'a thrum_core::sim::PublicationIndex,
     pub(crate) page: &'a thrum_core::sim::PublicationPage,
     pub(crate) alpha: f32,
@@ -785,8 +798,9 @@ pub trait FrameArgument {
     ///
     /// ```
     /// use thrum::__derive::{FrameArgument, FrameContext, EventCursor};
-    /// fn take_frame(context: &FrameContext, cursor: &EventCursor) -> thrum::Result<thrum::Frame> {
-    ///     thrum::Frame::item(&mut (), context, cursor)
+    /// fn take_frame<'a>(scratch: &'a mut (), context: &'a FrameContext<'_>,
+    ///     cursor: &EventCursor) -> thrum::Result<thrum::Frame<'a>> {
+    ///     thrum::Frame::item(scratch, context, cursor)
     /// }
     /// ```
     ///
@@ -799,12 +813,19 @@ pub trait FrameArgument {
     ) -> Result<Self::Item<'a>>;
 }
 
-impl FrameArgument for Frame {
+impl FrameArgument for Frame<'_> {
     type Scratch = ();
-    type Item<'a> = Self;
+    type Item<'a> = Frame<'a>;
 
-    fn item<'a>((): &'a mut (), context: &'a FrameContext<'_>, _: &EventCursor) -> Result<Self> {
-        Ok(context.frame)
+    fn item<'a>(
+        (): &'a mut (),
+        context: &'a FrameContext<'_>,
+        _: &EventCursor,
+    ) -> Result<Self::Item<'a>> {
+        Ok(Frame {
+            observed: Some(context.time_read),
+            ..context.frame
+        })
     }
 }
 
@@ -1395,7 +1416,23 @@ impl ViewRect {
     }
 }
 #[derive(Default)]
+pub(crate) struct FrameActivity {
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) redraw: bool,
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) camera_moved: bool,
+    pub(crate) time_read: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Default)]
 pub(crate) struct ViewerScreen {
+    pub(crate) activity: FrameActivity,
     pub(crate) rectangle: ViewRect,
     pub(crate) shown_scene: Option<u64>,
     pub(crate) viewer: usize,
@@ -1561,7 +1598,7 @@ impl ViewerScreen {
 
     /// How many seconds the world went on from the last picture to this one, which is none while it
     /// stands still, or `None` when what the last one showed does not lead up to this.
-    pub(crate) fn world_went(&mut self, frame: Frame, timeline: u64) -> Option<f32> {
+    pub(crate) fn world_went(&mut self, frame: Frame<'_>, timeline: u64) -> Option<f32> {
         // A world played ahead of its match goes over the same ticks again, which its pictures do not.
         #[cfg(feature = "multiplayer")]
         let timeline = timeline.wrapping_sub(self.prediction.whole.retaken());
@@ -1698,6 +1735,7 @@ impl ViewerScreen {
         let Picture { frame, page, .. } = picture;
         let endpoint = (page.id(), page.timeline());
         self.last_page = Some(endpoint);
+        *self.activity.time_read.get_mut() = false;
         let comfort = self.comfort();
         self.input.press_once(comfort.hold == Holding::PressOnce);
         self.looks.get_mut().flashes = look::Flashes(comfort.flashes);
@@ -1774,6 +1812,7 @@ impl ViewerScreen {
             self.speaker.get_mut().begin_requests();
             let mut cursor = std::mem::take(self.cursor(callback.slot));
             let context = FrameContext {
+                time_read: &self.activity.time_read,
                 #[cfg(feature = "dev")]
                 trace: self.trace.as_deref(),
                 frame,

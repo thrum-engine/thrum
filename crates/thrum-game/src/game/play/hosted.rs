@@ -925,6 +925,11 @@ impl Game for Hosted {
         let prior = host.last_submission();
         let source = host.continuous_source_mut();
         source.begin_frame(prior);
+        if !edits.is_empty() {
+            source.game.borrow_mut().presentation.viewers[0]
+                .activity
+                .redraw = true;
+        }
         if !edits.settings.is_empty() {
             let mut game = source.game.borrow_mut();
             for (key, value) in edits.settings {
@@ -1478,6 +1483,40 @@ impl World {
 }
 
 impl FrameWorld for World {
+    fn presentation_activity(&self) -> Option<thrum_render::runtime::PresentationActivity> {
+        if self.held || self.overload.is_some() {
+            return None;
+        }
+        #[cfg(not(thrum_flat))]
+        if self
+            .loading
+            .as_ref()
+            .is_some_and(|loading| loading.borrow_mut().waits())
+        {
+            return None;
+        }
+        let game = self.game.borrow_mut();
+        if !game.presentation_paused() {
+            return None;
+        }
+        #[cfg(feature = "dev")]
+        if game.session.dev_link.as_ref().is_some_and(|link| {
+            link.settling != 0
+                || link.walking
+                || link.picture.is_some()
+                || link.pointing.unplaced()
+                || !link.profiles.is_empty()
+        }) {
+            return None;
+        }
+        Some(game.presentation.activity())
+    }
+    fn presented(&mut self) {
+        for screen in &mut self.game.borrow_mut().presentation.viewers {
+            screen.activity.redraw = false;
+        }
+    }
+
     type Page = Arc<PublicationPage>;
 
     fn source(&self) -> SourceTick {
@@ -1519,6 +1558,7 @@ impl FrameWorld for World {
         #[cfg(feature = "dev")]
         self.late_begins(game, now);
         for event in self.input.lock().expect("platform input").drain(..) {
+            game.presentation.viewers[0].activity.redraw = true;
             #[cfg(feature = "dev")]
             if pick::takes(game, &event) {
                 continue;

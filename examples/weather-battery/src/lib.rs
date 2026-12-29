@@ -201,7 +201,7 @@ fn lighting_for(place: &Battery, elapsed: f32) -> (f32, f32, f32) {
     clippy::needless_pass_by_value,
     reason = "frame parameters are lent by value"
 )]
-fn sky(place: Res<'_, Battery>, frame: Frame, mut sky: Screen<'_, Sky>) {
+fn sky(place: Res<'_, Battery>, frame: Frame<'_>, mut sky: Screen<'_, Sky>) {
     let (sun, bearing, haze) = lighting_for(&place, frame.seconds());
     *sky = Sky::clear().sun(sun, bearing).haze(haze);
 }
@@ -286,7 +286,7 @@ fn camera_for(place: &Battery, elapsed: f32) -> ([f32; 3], [f32; 3], f32) {
     clippy::needless_pass_by_value,
     reason = "frame parameters are lent by value"
 )]
-fn watch(place: Res<'_, Battery>, frame: Frame, mut camera: Screen<'_, Camera3d>) {
+fn watch(place: Res<'_, Battery>, frame: Frame<'_>, mut camera: Screen<'_, Camera3d>) {
     let (eye, to, fov) = camera_for(&place, frame.seconds());
     *camera = Camera3d::looking_at(eye, to).fov(fov);
 }
@@ -367,7 +367,7 @@ fn hearth_day_boost(sun: f32, bounce: bool) -> f32 {
 fn shade_shed_interior(
     place: Res<'_, Battery>,
     interior: Res<'_, InteriorBounce>,
-    frame: Frame,
+    frame: Frame<'_>,
     panels: Query<'_, (Entity, &ShedInterior)>,
     mut models: Shown<'_, Model>,
 ) {
@@ -405,7 +405,7 @@ fn porch_day_boost(sun: f32, bounce: bool) -> f32 {
 fn glow_fires(
     place: Res<'_, Battery>,
     interior: Res<'_, InteriorBounce>,
-    frame: Frame,
+    frame: Frame<'_>,
     fires: Query<'_, (Entity, &Fire)>,
     fire_lights: Query<'_, (Entity, &FireLight)>,
     wisps: Query<'_, (Entity, &SteamWisp)>,
@@ -453,7 +453,7 @@ fn glow_fires(
 fn glow_lamps(
     place: Res<'_, Battery>,
     interior: Res<'_, InteriorBounce>,
-    frame: Frame,
+    frame: Frame<'_>,
     lamps: Query<'_, (Entity, &Lamp)>,
     bulbs: Query<'_, Entity, With<LampBulb>>,
     mut lights: Shown<'_, Light3d>,

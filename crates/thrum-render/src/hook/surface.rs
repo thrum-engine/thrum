@@ -92,6 +92,15 @@ impl SurfaceShaders {
         })))
     }
 
+    /// A time-dependent hook needs a new sample even over a still world.
+    #[must_use]
+    pub(crate) fn keeps_changing(&self) -> bool {
+        self.held()
+            .shaders
+            .iter()
+            .any(SurfaceShader::keeps_changing)
+    }
+
     fn held(&self) -> MutexGuard<'_, Held> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

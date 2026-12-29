@@ -499,6 +499,17 @@ pub(crate) struct Interface {
 }
 
 impl Interface {
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(crate) fn moving(&self) -> bool {
+        self.activation.is_some()
+            || !self.edits.is_empty()
+            || self.typing.is_some()
+            || self.eased.moving()
+    }
+
     pub(crate) fn begin(&mut self, dt: f32, device: crate::Device) {
         self.draft.clear();
         self.draft_pause = false;

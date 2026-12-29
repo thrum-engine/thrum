@@ -52,6 +52,10 @@ pub struct SpriteShader {
 }
 
 impl SpriteShader {
+    pub(super) fn keeps_changing(&self) -> bool {
+        self.declared.0.clocks().contains(&true)
+    }
+
     /// Link the checked CPU fragment with the renderer's sprite entry.
     /// # Errors
     /// Reports a declaration, signature or syntax error at its location in the asset.

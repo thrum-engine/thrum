@@ -23,6 +23,7 @@ fn the_street_is_night_its_lamps_come_on_in_turn_and_lightning_strikes_once() ->
     let figure = game.find::<With<Figure>>()[0];
     let beam = game.find::<With<Beam>>()[0];
     let mut lit_at = Vec::new();
+    let mut seen = Vec::new();
     let mut flashes = 0;
     let mut flashing = false;
     let mut beam_directions: Vec<f32> = Vec::new();
@@ -35,6 +36,15 @@ fn the_street_is_night_its_lamps_come_on_in_turn_and_lightning_strikes_once() ->
             lit_at.push(tick);
         }
         let lights = game.screen().lights();
+        for flame in game.find::<With<Flame>>() {
+            if let Some(light) = lights.iter().find(|light| light.entity == Some(flame)) {
+                let x = game.get::<Transform2d>(flame)?.position.x;
+                assert!(LAMPS.contains(&x) && (num(light.at[0]) - x).abs() < num(0.001));
+                if !seen.contains(&flame) {
+                    seen.push(flame);
+                }
+            }
+        }
         let ember = lights
             .iter()
             .find(|light| light.entity == Some(figure))
@@ -92,18 +102,18 @@ fn the_street_is_night_its_lamps_come_on_in_turn_and_lightning_strikes_once() ->
         "the ember flickers: {flicker:?}"
     );
 
-    // Every lit lamp's flame carries its light; its flame and halo stay bright in the dark.
+    // Every lamp lit the street as we passed it. The last picture
+    // includes only the lamps whose reach still overlaps the camera.
     let flames = game.find::<With<Flame>>();
+    assert_eq!(seen.len(), LAMPS.len());
     let lights = game.screen().lights();
+    let centre = num(game.screen().camera2d().centre()[0]);
     for flame in &flames {
-        let light = lights
-            .iter()
-            .find(|light| light.entity == Some(*flame))
-            .expect("a lit lamp's flame carries its light");
-        assert!(
-            LAMPS
-                .iter()
-                .any(|x| (num(light.at[0]) - *x).abs() < num(0.001))
+        let x = game.get::<Transform2d>(*flame)?.position.x;
+        assert!(seen.contains(flame));
+        assert_eq!(
+            lights.iter().any(|light| light.entity == Some(*flame)),
+            (x - centre).abs() < num(VIEW[0] * 0.5 + 5.5),
         );
         let look = game
             .screen()

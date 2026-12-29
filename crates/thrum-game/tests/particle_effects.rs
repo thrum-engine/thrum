@@ -578,7 +578,7 @@ fn within(t: f32, from: f32, to: f32) -> bool {
 }
 
 /// A stream on a mover, first asked at 0.2 s and asked for one second.
-fn one_second(frame: Frame, mut draw: Draw2d<'_>) {
+fn one_second(frame: Frame<'_>, mut draw: Draw2d<'_>) {
     let t = frame.seconds();
     if within(t, 0.2, 1.2) {
         let _ = draw.emit(STREAM60, vec2(60.0 * (t - 0.2), 0.0));
@@ -586,7 +586,7 @@ fn one_second(frame: Frame, mut draw: Draw2d<'_>) {
 }
 
 /// A stream asked, left for longer or shorter than its particles live, and asked again.
-fn on_and_off(frame: Frame, mut draw: Draw2d<'_>) {
+fn on_and_off(frame: Frame<'_>, mut draw: Draw2d<'_>) {
     let t = frame.seconds();
     if within(t, 0.2, 0.6) || within(t, 0.8, 1.0) || within(t, 1.8, 2.2) {
         let _ = draw.emit(SPRAY, vec2(t, 0.0));
@@ -594,7 +594,7 @@ fn on_and_off(frame: Frame, mut draw: Draw2d<'_>) {
 }
 
 /// Two streams that ask for more than the scene holds, and a burst among them.
-fn crowded(frame: Frame, mut draw: Draw2d<'_>, mut thrown: Screen<'_, Thrown>) {
+fn crowded(frame: Frame<'_>, mut draw: Draw2d<'_>, mut thrown: Screen<'_, Thrown>) {
     let t = frame.seconds();
     if within(t, 0.2, 2.2) {
         let _ = draw.emit(RUSH, vec2(t, 0.0));
@@ -607,7 +607,7 @@ fn crowded(frame: Frame, mut draw: Draw2d<'_>, mut thrown: Screen<'_, Thrown>) {
 }
 
 /// A burst as large as the scene's limit at 0 s, and the same again once all of it has expired.
-fn full_twice(frame: Frame, mut draw: Draw2d<'_>, mut thrown: Screen<'_, Thrown>) {
+fn full_twice(frame: Frame<'_>, mut draw: Draw2d<'_>, mut thrown: Screen<'_, Thrown>) {
     if !thrown.0 {
         thrown.0 = true;
         draw.burst(FULL, vec2(0, 0));

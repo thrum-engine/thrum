@@ -390,3 +390,52 @@ pub(super) fn split() -> Outcome {
     }
     Ok(())
 }
+
+pub(super) fn idle() -> Outcome {
+    let opened = device()?;
+    for clock in 0..3 {
+        let game = Game::new("Paused").scene(move |scene: &mut Scene| {
+            scene.camera(Camera2d::fit(16.0, 9.0));
+            scene.each_frame(move |frame: Frame<'_>| {
+                let _ = match clock {
+                    1 => frame.seconds(),
+                    2 => frame.dt(),
+                    _ => frame.in_scene(),
+                };
+            });
+        });
+        let mut game = game.test()?;
+        game.pause();
+        let mut off = Offscreen::new(
+            Hosted::new(game, Assets::default(), None)?.offscreen(),
+            &opened.device,
+            &opened.capabilities,
+            &opened.queue,
+            EXTENT,
+        )?;
+        let step = Duration::from_millis(20);
+        for picture in 1..=4 {
+            off.wait_for_slot()?;
+            assert!(off.step_at(step * picture)?.submitted);
+        }
+        let host = off.host_mut();
+        let prior = host.last_submission();
+        {
+            let frame = host.advance(step * 5)?;
+            assert!(!frame.can_sleep(true));
+            assert_eq!(frame.can_sleep(false), clock == 0, "clock {clock}");
+            let report = frame.skip()?;
+            assert!(!report.submitted && !report.dropped_view);
+        }
+        assert_eq!(host.last_submission(), prior);
+        host.world()
+            .input
+            .lock()
+            .expect("input")
+            .push(super::super::DeviceEvent::Key(Key::D, true));
+        let frame = host.advance(step * 6)?;
+        assert!(!frame.can_sleep(false));
+        frame.skip()?;
+    }
+    Ok(())
+}

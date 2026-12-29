@@ -69,7 +69,7 @@ pub fn world(at: [i32; 2]) -> [f32; 2] {
     at.map(|value| value as f32)
 }
 
-fn night(frame: Frame, mut lighting: Screen<'_, Lighting2d>, mut draw: Draw2d<'_>) {
+fn night(frame: Frame<'_>, mut lighting: Screen<'_, Lighting2d>, mut draw: Draw2d<'_>) {
     let half = half_tick(frame.in_scene());
     lighting.ambient = if white(half) { Color::WHITE } else { AMBIENT };
     if flash(half) {

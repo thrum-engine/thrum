@@ -195,7 +195,7 @@ fn every_picture_of_a_hold_shows_one_moment_and_the_screen_goes_on() -> Result {
         .scene(move |scene: &mut Scene| {
             scene.rules(rules::swing);
             let writes = Arc::clone(&writes);
-            scene.each_frame(move |frame: Frame| {
+            scene.each_frame(move |frame: Frame<'_>| {
                 let time = (frame.in_scene(), frame.seconds());
                 writes.lock().unwrap().push(time);
             });

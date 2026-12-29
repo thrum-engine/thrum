@@ -204,7 +204,7 @@ fn check_carried(device: &OpenedDevice, output: &Path) -> Outcome {
         scene.each_frame(
             |hubs: Query<'_, Entity, With<rules::Hub>>,
              mut shown: Shown<'_, Model>,
-             frame: Frame| {
+             frame: Frame<'_>| {
                 for hub in &hubs {
                     if frame.seconds() > 0.9 {
                         shown.of(hub).offset([-2.0, 0.0, 0.0]);
@@ -223,7 +223,7 @@ fn check_carried(device: &OpenedDevice, output: &Path) -> Outcome {
         scene.each_frame(
             |hubs: Query<'_, Entity, With<rules::Hub>>,
              mut shown: Shown<'_, Sprite>,
-             frame: Frame| {
+             frame: Frame<'_>| {
                 for hub in &hubs {
                     if frame.seconds() > 0.9 {
                         shown.of(hub).offset([-2.0, 0.0]);

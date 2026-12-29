@@ -161,10 +161,10 @@ fn step_with_const<const STEP: i32>(
 #[test]
 fn constant_and_frame_edit_keeps_world_with_per_library_decls_and_two_maps() -> Result {
     static FRAME_VERSION: AtomicU32 = AtomicU32::new(0);
-    fn frame_v1(_: Frame) {
+    fn frame_v1(_: Frame<'_>) {
         FRAME_VERSION.store(1, Ordering::Relaxed);
     }
-    fn frame_v2(_: Frame) {
+    fn frame_v2(_: Frame<'_>) {
         FRAME_VERSION.store(2, Ordering::Relaxed);
     }
 

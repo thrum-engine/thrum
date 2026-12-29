@@ -32,7 +32,7 @@ fn pillar(scene: &mut Scene) {
         level.add(tall, vec3(0, -80, 0), Layer::new("pillar"));
     });
     scene.each_frame(
-        |mut sky: Screen<'_, Sky>, mut camera: Screen<'_, Camera3d>, frame: Frame| {
+        |mut sky: Screen<'_, Sky>, mut camera: Screen<'_, Camera3d>, frame: Frame<'_>| {
             let view = VIEW.get();
             *sky = view.sky;
             let target = if view.down {
@@ -70,7 +70,7 @@ fn weathered() -> Game {
             at.rotation = Rot3::about(vec3(1, 2, 3), Angle::degrees(40));
             world.spawn((Model::cuboid(8, 8, 8).material(PILLAR), at));
         });
-        scene.each_frame(|mut camera: Screen<'_, Camera3d>, frame: Frame| {
+        scene.each_frame(|mut camera: Screen<'_, Camera3d>, frame: Frame<'_>| {
             let into = frame.seconds() % 1.5;
             if into > 1.0 {
                 let down = Camera3d::looking_at([0.0, 0.0, 30.0], [0.0, -30.0, 29.99]);

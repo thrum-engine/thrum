@@ -1,7 +1,7 @@
 //! Sequential cameras of one display sample. Each eye is copied before
 //! the next reuses its graph. The last eye also drives presentation.
 
-use super::{CaptureSource, PixelReadback, RenderViewId};
+use super::{CaptureSource, IdleReadiness, PixelReadback, RenderViewId, SourceTick, StillPicture};
 use super::{
     DriveReport, FrameError, FrameTarget, FrameWorld, ParkedView, PreparedRenderer, PreparedSample,
     RenderView, RenderWorld, SceneSource, SplitViews, SubmitFrame, TemporalMode, ViewDiscontinuity,
@@ -109,6 +109,74 @@ impl FrameTarget {
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
+    pub(super) fn note_picture(&mut self, source: SourceTick) {
+        let view = &mut self.active;
+        let still = &mut view.still;
+        if view.last_view_source != Some(source)
+            || view.history_reset_pending != ViewDiscontinuity::None
+            || self
+                .world
+                .presentation_activity()
+                .is_none_or(|pose| pose.moving)
+        {
+            *still = StillPicture::default();
+            return;
+        }
+        still.frames = still.frames.saturating_add(1);
+        still.eye.advance(self.scene.view.picture_seconds());
+        still.settled = self
+            .contribution
+            .as_ref()
+            .is_none_or(|f| f.view_settled(still.frames))
+            && match &self.prepared {
+                PreparedRenderer::TwoD(_) => true,
+                PreparedRenderer::ThreeD(scene) => {
+                    scene.histories_settled(still.frames, &still.eye)
+                }
+            };
+    }
+
+    pub(super) fn idle_readiness(&self, picture_waits: bool) -> Option<IdleReadiness> {
+        let view = &self.active;
+        if self.numbered_frame_timing
+            || self
+                .submitted_capture
+                .as_ref()
+                .is_some_and(|tap| tap.accepting)
+            || view.pick.asked.is_some()
+            || view.pick.flying.is_some()
+            || view.last_submitted_frame_id.is_none()
+            || view.history_reset_pending != ViewDiscontinuity::None
+            || self.upload_reset_pending
+            || !self.world.has_current_page()
+        {
+            return None;
+        }
+        let presentation = self.world.presentation_activity()?;
+        let source = self.world.source();
+        let same_endpoint = view.last_view_source == Some(source) && !self.world.is_interpolating();
+        let changing_shader = match &self.prepared {
+            PreparedRenderer::TwoD(scene) => scene.keeps_changing(),
+            PreparedRenderer::ThreeD(_) => self.scene.keeps_changing(),
+        };
+        let settled = view.still.settled
+            && self.panes.as_ref().is_none_or(|grid| {
+                grid.others.iter().all(|other| {
+                    other.view.still.settled
+                        && other.view.last_view_source == Some(source)
+                        && other.view.history_reset_pending == ViewDiscontinuity::None
+                })
+            });
+        Some(IdleReadiness {
+            same_endpoint,
+            presentation,
+            changing_shader,
+            settled,
+            picture_waits,
+            in_flight_presents: self.making_up.in_flight_presents(),
+        })
+    }
+
     pub(super) fn discard_split(&mut self) {
         if let Some(scene) = self.prepared.three_d_mut() {
             scene.retire_clusters();
@@ -121,7 +189,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// local players. Read the other cameras without running those again.
     pub(super) fn focus_players(
         &mut self,
-        source: super::SourceTick,
+        source: SourceTick,
         alpha: f32,
         here: [f32; 3],
     ) -> Result<(), FrameError> {
@@ -248,6 +316,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                         pane: Some(viewport),
                         render_extent: window,
                         last_submitted_frame_id: None,
+                        still: StillPicture::default(),
                         history_reset_pending: ViewDiscontinuity::CameraCut,
                         submitted_view_history_epoch: 0,
                         last_view_source: None,
@@ -450,6 +519,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if let Some(feature) = &mut self.contribution {
             feature.submitted(true);
         }
+        self.note_picture(frame.source);
         self.active.last_submitted_frame_id = Some(self.next_submission_order);
         self.active.last_view_source = Some(frame.source);
         self.active.submitted_view_history_epoch = epoch;

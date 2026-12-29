@@ -105,6 +105,35 @@ impl SceneView {
     }
 }
 
+#[cfg(all(
+    thrum_play,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl super::Presentation {
+    pub(super) fn activity(&self) -> thrum_render::runtime::PresentationActivity {
+        let viewers = &self.viewers;
+        let moving = viewers.iter().any(|screen| {
+            let looks = screen.looks.borrow();
+            screen.activity.redraw
+                || screen.activity.camera_moved
+                || screen
+                    .activity
+                    .time_read
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                || screen.input.moving()
+                || screen.interface.borrow().moving()
+                || !looks.bursts.is_empty()
+                || looks.particles.as_ref().is_some_and(|p| {
+                    !p.settled.is_empty() || !p.settled3d.is_empty() || !p.pending_emits.is_empty()
+                })
+        });
+        let travelling = crate::sound::AudioDirector::has_pending_travelling(
+            viewers.iter().map(|s| s.speaker.borrow()),
+        );
+        thrum_render::runtime::PresentationActivity { moving, travelling }
+    }
+}
+
 impl TestGame {
     #[cfg(all(
         thrum_play,
@@ -1000,6 +1029,16 @@ impl super::FrameDriver<'_> {
         {
             screen.set_value(camera);
         }
+        #[cfg(all(
+            thrum_play,
+            any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+        ))]
+        let previous_view = (
+            screen.view3d,
+            screen
+                .value::<crate::Camera2d>()
+                .map(|camera| camera.view()),
+        );
         let committed = page.id().tick;
         if screen.last_page != Some((page.id(), page.timeline())) {
             screen.since_tick = 0.0;
@@ -1139,6 +1178,21 @@ impl super::FrameDriver<'_> {
             &self.presentation.effects,
         );
         self.settle_labels([alpha, dt], effective_viewport);
+        #[cfg(all(
+            thrum_play,
+            any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+        ))]
+        {
+            let screen = &mut self.presentation.viewers[self.viewer];
+            screen.activity.camera_moved = entering
+                || previous_view
+                    != (
+                        screen.view3d,
+                        screen
+                            .value::<crate::Camera2d>()
+                            .map(|camera| camera.view()),
+                    );
+        }
         self.gather_picture(&page, alpha, dt);
         Ok(alpha)
     }

@@ -1462,6 +1462,9 @@ fn admit_window_view<'a, W: FrameWorld, V: SceneSource<W::Page>, R>(
     }
 
     let advanced = host.advance(observation)?;
+    if proof.is_none() && advanced.can_sleep(false) {
+        return Ok(WindowView::Skipped(advanced.skip()?));
+    }
     let can_acquire = advanced.can_acquire_serial();
     let admitted_at = media_now();
     let lead = display_target_lead(target.target, admitted_at).status;

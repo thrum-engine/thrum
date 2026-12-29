@@ -461,6 +461,11 @@ pub struct TableViews(Vec<(u64, FeatureView)>);
 
 impl RenderFeature for FeatureTable {
     type ViewState = TableViews;
+    fn settled(&self, still_frames: u32) -> bool {
+        self.entries
+            .iter()
+            .all(|entry| entry.view_settled(still_frames))
+    }
     fn capabilities(&self) -> FeatureCapabilities {
         let mut sun = false;
         let mut lamp = false;

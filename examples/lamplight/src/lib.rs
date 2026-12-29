@@ -41,7 +41,7 @@ fn yard(scene: &mut Scene<Yard>) {
     scene.on_enter(rules::build_yard);
     scene.rules((rules::walk, rules::lift));
     scene.each_frame(
-        |frame: Frame, place: Res<'_, Yard>, mut camera: Screen<'_, Camera3d>| {
+        |frame: Frame<'_>, place: Res<'_, Yard>, mut camera: Screen<'_, Camera3d>| {
             let round = if place.still {
                 0.0
             } else {
@@ -61,7 +61,7 @@ fn street(scene: &mut Scene<Street>) {
     scene.rules(rules::walk);
     scene.each_frame(flicker);
     scene.each_frame(
-        |frame: Frame, place: Res<'_, Street>, mut camera: Screen<'_, Camera3d>| {
+        |frame: Frame<'_>, place: Res<'_, Street>, mut camera: Screen<'_, Camera3d>| {
             let on = if place.still {
                 0.0
             } else {
@@ -80,7 +80,7 @@ fn room(scene: &mut Scene<Room>) {
     scene.rules(rules::walk);
     scene.each_frame(flicker);
     scene.each_frame(
-        |frame: Frame, place: Res<'_, Room>, mut camera: Screen<'_, Camera3d>| {
+        |frame: Frame<'_>, place: Res<'_, Room>, mut camera: Screen<'_, Camera3d>| {
             let sway = if place.still {
                 0.0
             } else {
@@ -103,7 +103,7 @@ fn doorway(scene: &mut Scene<Doorway>) {
     scene.on_enter(rules::build_doorway);
     scene.rules((rules::walk, rules::swing));
     scene.each_frame(
-        |frame: Frame, place: Res<'_, Doorway>, mut camera: Screen<'_, Camera3d>| {
+        |frame: Frame<'_>, place: Res<'_, Doorway>, mut camera: Screen<'_, Camera3d>| {
             let sway = if place.still {
                 0.0
             } else {
@@ -132,7 +132,7 @@ fn flicker(
     flames: Query<'_, Entity, With<Flame>>,
     worn: Query<'_, Entity, With<Worn>>,
     mut shown: Shown<'_, Light3d>,
-    frame: Frame,
+    frame: Frame<'_>,
 ) {
     let t = frame.in_scene();
     for flame in &flames {

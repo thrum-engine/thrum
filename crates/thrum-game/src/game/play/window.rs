@@ -66,7 +66,7 @@ mod tests {
         let _ = (walk.go, walk.jump, walk.run, walk.look);
     }
 
-    fn ring(mut audio: Audio<'_>, mut camera: Screen<'_, Camera3d>, frame: Frame) {
+    fn ring(mut audio: Audio<'_>, mut camera: Screen<'_, Camera3d>, frame: Frame<'_>) {
         if frame.seconds() > 1000.0 {
             audio.play(SoundAsset::new("sounds/bell"));
             camera.shake(0.1);

@@ -19,7 +19,7 @@ fn attached() -> (TestGame, std::net::TcpListener, impl FnMut() -> Vec<f32>) {
     let pictures = Arc::clone(&seen);
     let mut game = Game::new("Held")
         .scene(move |scene: &mut Scene| {
-            scene.each_frame(move |frame: Frame| pictures.lock().unwrap().push(frame.dt()));
+            scene.each_frame(move |frame: Frame<'_>| pictures.lock().unwrap().push(frame.dt()));
         })
         .test()
         .unwrap();

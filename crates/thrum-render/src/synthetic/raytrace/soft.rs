@@ -345,6 +345,10 @@ impl SoftSun {
         }
     }
 
+    pub(crate) fn settled(&self, still_frames: u32) -> bool {
+        still_frames >= self.settings.knobs()[1].value
+    }
+
     const MAX_SETTLE: u32 = 31;
     pub(in crate::synthetic) const PENUMBRA: &str = "Sun penumbra";
     const SETTLE: &str = "Sun penumbra settle length";

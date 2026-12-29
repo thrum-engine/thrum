@@ -18,7 +18,7 @@ const KEEP: u32 = 120;
 /// Where questions wait, are recorded and come back. It is empty until somebody asks.
 #[derive(Default)]
 pub(super) struct Desk {
-    asked: Option<PickAsk>,
+    pub(super) asked: Option<PickAsk>,
     pub(super) flying: Option<Box<Taken>>,
     landed: Option<Result<Picked, RenderError>>,
     pub(super) scratch: Vec<Scratch>,

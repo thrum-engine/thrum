@@ -93,7 +93,7 @@ fn light(place: Res<'_, Valley>, mut sky: Screen<'_, Sky>) {
     clippy::needless_pass_by_value,
     reason = "frame parameters are lent by value"
 )]
-fn watch(place: Res<'_, Valley>, mut camera: Screen<'_, Camera3d>, frame: Frame) {
+fn watch(place: Res<'_, Valley>, mut camera: Screen<'_, Camera3d>, frame: Frame<'_>) {
     let view = (place.view as usize).checked_sub(1);
     let Some(way) = view.and_then(|view| VIEWS.get(view)) else {
         return;

@@ -245,7 +245,7 @@ fn stunts() -> Outcome<Hosted> {
                  mut shown: Shown<'_, Model>,
                  mut camera: Screen<'_, Camera3d>,
                  mut sky: Screen<'_, Sky>,
-                 frame: Frame| {
+                 frame: Frame<'_>| {
                     let time = frame.in_scene();
                     for (entity, stunt) in &all {
                         match stunt {

@@ -1062,6 +1062,11 @@ pub trait RenderFeature: wgpu::WasmNotSend + Any {
     type ViewState: Default + wgpu::WasmNotSend + Any;
     /// Describe the complete contract before any GPU work.
     fn capabilities(&self) -> FeatureCapabilities;
+    /// Can this camera stop resampling its current endpoint? Stateless features
+    /// have no history to converge. Count only pictures actually submitted.
+    fn settled(&self, _still_frames: u32) -> bool {
+        true
+    }
     /// Allocate the resources retained by this eye while its own scene
     /// bindings are mounted. Stateless features have nothing to allocate.
     /// # Errors
@@ -1089,6 +1094,8 @@ impl<T: wgpu::WasmNotSend + Any> StoredView for T {}
 pub trait FeatureViews: wgpu::WasmNotSend + Any {
     /// Inspect capabilities without a downcast.
     fn declared(&self) -> FeatureCapabilities;
+    /// Whether this camera's feature histories have converged.
+    fn view_settled(&self, still_frames: u32) -> bool;
     /// Prepare a camera before its first draw, without mutating the active one.
     /// # Errors
     /// Returns any failure to create the camera's feature resources.
@@ -1101,6 +1108,9 @@ pub trait FeatureViews: wgpu::WasmNotSend + Any {
 }
 
 impl<F: RenderFeature> FeatureViews for F {
+    fn view_settled(&self, still_frames: u32) -> bool {
+        self.settled(still_frames)
+    }
     fn declared(&self) -> FeatureCapabilities {
         self.capabilities()
     }

@@ -23,6 +23,16 @@ struct Value {
 }
 
 impl Eased {
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(super) fn moving(&self) -> bool {
+        self.0
+            .values()
+            .any(|value| value.at.to_bits() != value.to.to_bits())
+    }
+
     /// Go on by a picture's time. What the last picture did not ask for is forgotten.
     pub(super) fn pass(&mut self, dt: f32) {
         self.0.retain(|_, value| std::mem::take(&mut value.asked));

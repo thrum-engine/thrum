@@ -208,6 +208,10 @@ impl Glass {
         }
     }
 
+    pub(crate) fn settled(&self) -> bool {
+        self.accepted.is_none_or(|film| film.remaining <= 0.) && !self.runs()
+    }
+
     pub(crate) fn runs(&self) -> bool {
         self.recorded.is_some_and(|e| e.remaining > 0.)
     }

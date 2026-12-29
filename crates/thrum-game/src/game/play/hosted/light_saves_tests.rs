@@ -44,3 +44,10 @@ fn a_save_changes_the_lighting_of_a_running_2d_game_on_metal() -> metal::Outcome
 fn two_players_see_their_own_half_of_a_2d_and_a_3d_window() -> metal::Outcome {
     metal::split()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_paused_view_sleeps_until_screen_time_input_or_pipelines_need_a_picture_on_metal()
+-> metal::Outcome {
+    metal::idle()
+}

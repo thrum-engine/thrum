@@ -831,7 +831,7 @@ fn a_skid_mark_lies_on_the_bumps_it_passes() -> Result {
 #[cfg(all(feature = "dev", feature = "ui"))]
 #[test]
 fn a_trace_lists_what_a_picture_drew() -> Result {
-    fn draw(mut draw: Draw3d<'_>, frame: Frame) {
+    fn draw(mut draw: Draw3d<'_>, frame: Frame<'_>) {
         draw.line([0.0; 3], [0.0, frame.in_scene(), 0.0]);
         draw.decal(HOLE, [frame.in_scene(), 0.0, 0.0], Vec3::UP);
         draw.emit(STEAM, [0.0; 3]);

@@ -79,7 +79,7 @@ fn dust(events: Events<'_, Jumped>, mut draw: Draw2d<'_>) {
     }
 }
 
-fn clock(mut ui: Ui<'_>, frame: Frame) {
+fn clock(mut ui: Ui<'_>, frame: Frame<'_>) {
     ui.top_left(|ui| {
         ui.text("LEVEL TIME");
         ui.time(frame.in_scene());

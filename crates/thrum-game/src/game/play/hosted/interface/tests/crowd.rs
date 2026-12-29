@@ -78,7 +78,7 @@ fn a_row_is_known_by_what_asked_for_it() {
         clippy::needless_pass_by_value,
         reason = "frame functions take their parameters by value"
     )]
-    fn some(mut ui: Ui<'_>, flies: Query<'_, (Entity, &Fly)>, time: Frame) {
+    fn some(mut ui: Ui<'_>, flies: Query<'_, (Entity, &Fly)>, time: Frame<'_>) {
         for (fly, name) in flies.iter().take(3) {
             if name.0 > 0 || time.tick.number().0 > 0 {
                 ui.over(fly, |ui| ui.text(format!("Fly {}", name.0)));
@@ -150,7 +150,7 @@ fn a_button_over_a_thing_keeps_its_press_when_another_label_goes() {
     fn talk(
         mut ui: Ui<'_>,
         npcs: Query<'_, (Entity, &Npc)>,
-        time: Frame,
+        time: Frame<'_>,
         mut asked: Screen<'_, Asked>,
     ) {
         for (npc, it) in &npcs {
@@ -213,7 +213,7 @@ fn a_reader_finds_every_text_again_when_a_label_goes() {
         clippy::needless_pass_by_value,
         reason = "frame functions take their parameters by value"
     )]
-    fn names(mut ui: Ui<'_>, npcs: Query<'_, (Entity, &Npc)>, time: Frame) {
+    fn names(mut ui: Ui<'_>, npcs: Query<'_, (Entity, &Npc)>, time: Frame<'_>) {
         for (npc, it) in &npcs {
             if it.0 > 0 || time.tick.number().0 == 0 {
                 ui.over(npc, |ui| ui.text(format!("Name {}", it.0)));

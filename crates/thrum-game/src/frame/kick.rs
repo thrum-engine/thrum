@@ -440,7 +440,7 @@ impl Spring {
     /// use thrum::prelude::*;
     /// fn lower(gun: &mut Spring, frame: Frame) -> f32 { gun.toward(0.0, seconds(0.2), frame) }
     /// ```
-    pub fn toward(&mut self, target: f32, time: Seconds, frame: Frame) -> f32 {
+    pub fn toward(&mut self, target: f32, time: Seconds, frame: Frame<'_>) -> f32 {
         self.step(target, time.num().float(), frame.dt());
         self.at
     }

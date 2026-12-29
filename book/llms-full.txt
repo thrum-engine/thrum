@@ -25015,7 +25015,7 @@ fn count(found: thrum::FoundTiles) -> usize { found.iter().count() }
 ## `thrum::Frame`
 
 ```rust
-pub struct Frame {
+pub struct Frame<'a> {
     /* private fields */
 }
 ```
@@ -28775,7 +28775,7 @@ let _sharp = thrum::Lighting2d::ambient(thrum::Color::NIGHT).sharp();
 pub const fn lights(self, count: u32) -> Self
 ```
 
-How many lights one picture may hold, 256 unless set. A light past it is not drawn and
+How many lights in view one picture may hold, 256 unless set. A light past it is not drawn and
 is named in the screen's diagnostics.
 
 ```rust
@@ -41853,7 +41853,7 @@ fn is_up(spring: &thrum::Spring) -> bool { spring.value() > 0.9 }
 ### `Spring::toward`
 
 ```rust
-pub fn toward(&mut self, target: f32, time: Seconds, frame: Frame) -> f32
+pub fn toward(&mut self, target: f32, time: Seconds, frame: Frame<'_>) -> f32
 ```
 
 Move toward a target for this picture, and give the number there. It is there after `time`,

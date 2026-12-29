@@ -82,7 +82,7 @@ fn field(weather: Weather, sun: f32, bounce: Bounce) -> Game {
                 place([2.0, 0.05, 2.0], [60.0, 0.0, 0.0]);
                 place([14.0, 0.3, 14.0], [60.0, 3.0, 0.0]);
             });
-            scene.each_frame(move |mut camera: Screen<'_, Camera3d>, frame: Frame| {
+            scene.each_frame(move |mut camera: Screen<'_, Camera3d>, frame: Frame<'_>| {
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_precision_loss,
@@ -181,7 +181,7 @@ fn dusk_falls_evenly() -> Outcome {
             scene.ground(Ground::flat());
             scene.camera(Camera3d::looking_at([0.0, 2.0, 0.0], [0.0, 30.0, -20.0]));
             scene.weather(Weather::overcast());
-            scene.each_frame(|mut sky: Screen<'_, Sky>, frame: Frame| {
+            scene.each_frame(|mut sky: Screen<'_, Sky>, frame: Frame<'_>| {
                 sky.sun_height = -0.6 * frame.seconds();
             });
         });

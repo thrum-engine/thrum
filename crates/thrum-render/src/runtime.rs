@@ -110,7 +110,7 @@ pub use together::{CompileTogether, compile_together};
 pub use tokens::{AdvancedFrame, EncodedFrame};
 #[cfg(not(target_arch = "wasm32"))]
 pub use visual::{PreparedVisual, VisualPrepareInputs};
-pub use world::FrameWorld;
+pub use world::{FrameWorld, IdleReadiness, PresentationActivity};
 
 pub(crate) const GPU_WAIT: Duration = Duration::from_secs(10);
 use crate::graph::IN_FLIGHT;
@@ -840,6 +840,7 @@ pub struct RenderView {
     id: RenderViewId,
     temporal: TemporalMode,
     last_submitted_frame_id: Option<u64>,
+    still: StillPicture,
     history_reset_pending: ViewDiscontinuity,
     submitted_view_history_epoch: u64,
     last_view_source: Option<SourceTick>,
@@ -849,6 +850,14 @@ pub struct RenderView {
     slots: Vec<FrameSlot>,
     retired_slots: Vec<FrameSlot>,
     pick: pick::Desk,
+}
+
+/// History belongs to the eye. A failed encoder cannot make it settle.
+#[derive(Default)]
+struct StillPicture {
+    frames: u32,
+    eye: crate::history::EyeAdaptation,
+    settled: bool,
 }
 
 struct ParkedView {
@@ -905,7 +914,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     prepared: PreparedRenderer,
 
     presenter: Option<SurfacePresenter>,
-    making_up: between::MakingUp,
+    making_up: between::FrameInterpolator,
     surface_output_policy: Option<FrameOutput>,
 
     #[cfg(target_os = "macos")]
@@ -1607,6 +1616,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 id: RenderViewId::PRIMARY,
                 temporal: TemporalMode::EveryFrame,
                 last_submitted_frame_id: None,
+                still: StillPicture::default(),
                 history_reset_pending: ViewDiscontinuity::None,
                 submitted_view_history_epoch: 0,
                 last_view_source: Some(initial_source),
@@ -1650,7 +1660,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             prepared: gpu.prepared,
 
             presenter,
-            making_up: between::MakingUp::default(),
+            making_up: between::FrameInterpolator::default(),
             surface_output_policy: None,
 
             #[cfg(target_os = "macos")]
@@ -2866,6 +2876,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         view_history_epoch: u64,
         frame_id: u64,
     ) {
+        self.note_picture(source);
+        self.world.presented();
         self.active.last_submitted_frame_id = Some(frame_id);
         if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
             scene.commit_frame();

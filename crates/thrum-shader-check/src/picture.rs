@@ -33,6 +33,12 @@ impl PartialEq for PictureShader {
 }
 
 impl PictureShader {
+    /// Does this file read the display clock or the scene clock?
+    #[must_use]
+    pub fn keeps_changing(&self) -> bool {
+        self.declared.keeps_changing()
+    }
+
     /// Check a file, natively by the renderer's own compiler. A browser takes a file that was checked
     /// when the game was built or saved.
     ///

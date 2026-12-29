@@ -35,7 +35,7 @@ struct Story {
     clippy::needless_pass_by_value,
     reason = "the SDK lends rule parameters by value"
 )]
-fn status(mut ui: Ui<'_>, run: Res<'_, Run>, frame: Frame, tick: Tick) {
+fn status(mut ui: Ui<'_>, run: Res<'_, Run>, frame: Frame<'_>, tick: Tick) {
     let styled = even(tick);
     ui.top_left(|ui| {
         ui.text(format!("Wave {}", run.wave));
@@ -62,7 +62,7 @@ fn status(mut ui: Ui<'_>, run: Res<'_, Run>, frame: Frame, tick: Tick) {
     clippy::needless_pass_by_value,
     reason = "the SDK lends rule parameters by value"
 )]
-fn story(mut ui: Ui<'_>, story: Res<'_, Story>, frame: Frame, tick: Tick) {
+fn story(mut ui: Ui<'_>, story: Res<'_, Story>, frame: Frame<'_>, tick: Tick) {
     let styled = even(tick);
     // Described after the status display, so painted over it.
     ui.top_left(|ui| {
@@ -116,7 +116,7 @@ fn story(mut ui: Ui<'_>, story: Res<'_, Story>, frame: Frame, tick: Tick) {
 }
 
 /// The same game with no style anywhere.
-fn plain_story(mut ui: Ui<'_>, frame: Frame) {
+fn plain_story(mut ui: Ui<'_>, frame: Frame<'_>) {
     ui.top_left(|ui| {
         for line in [
             "coloured", "faint", "centred", "righted", "large", "1234", "bare", "veiled",
@@ -139,7 +139,7 @@ fn plain_story(mut ui: Ui<'_>, frame: Frame) {
     clippy::needless_pass_by_value,
     reason = "the SDK lends rule parameters by value"
 )]
-fn plain_status(mut ui: Ui<'_>, run: Res<'_, Run>, frame: Frame) {
+fn plain_status(mut ui: Ui<'_>, run: Res<'_, Run>, frame: Frame<'_>) {
     ui.top_left(|ui| {
         ui.text(format!("Wave {}", run.wave));
         ui.bar(f32::from(run.health) / 100.0);

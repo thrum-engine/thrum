@@ -19,7 +19,7 @@ use crate::shaders::Shader;
 pub(crate) const STATE_BYTES: u64 = size_of::<Eye>() as u64;
 const STEP_BYTES: u64 = size_of::<EyeStep>() as u64;
 /// The longest step the eye takes for one picture.
-const LONGEST_STEP: f32 = 0.25;
+const LONGEST_STEP: f32 = crate::history::EyeAdaptation::LONGEST_STEP;
 
 /// Allocate the reading. Zero says that the eye has not settled, and moves no exposure.
 pub(crate) fn allocate_state(device: &wgpu::Device) -> wgpu::Buffer {

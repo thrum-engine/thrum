@@ -978,6 +978,9 @@ impl<G: MobileGame> Gpu<G> {
         let observe_background_discard = self.host.native_witness_report().is_some()
             || (diagnostics && self.host.resolved_reconstructor().is_some());
         let advanced = self.host.advance(now)?;
+        if !diagnostics && advanced.can_sleep(false) {
+            return advanced.skip().map(Some);
+        }
         if !advanced.can_acquire_serial() {
             return advanced.submit(None).map(Some);
         }
