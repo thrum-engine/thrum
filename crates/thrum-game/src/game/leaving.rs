@@ -4,118 +4,69 @@
 //! the new scene's. So the frame functions of the scene that was left read what they were on the way to,
 //! as in a last picture of it that nobody sees: its sounds are heard and what it keeps on this screen is
 //! kept, and what it drew goes with it.
-use super::{TestGame, screen::finish_sound};
+use super::{GameDefinition, Presentation, screen::finish_sound};
 use crate::{
     Frame,
     frame::{FrameCallback, Picture, events::at_the_end, menu::Offered},
-    runtime::Transition,
 };
 
-impl TestGame {
-    /// Read the last events of a scene that this commit left, before the new one's are kept.
-    pub(super) fn tell_the_scene_that_was_left(
-        &mut self,
-        departing: Option<std::sync::Arc<thrum_core::sim::PublicationPage>>,
-    ) {
-        if !matches!(
-            self.session.world.candidate.transition,
-            Some(Transition::Scene(..))
-        ) {
-            return;
-        }
-        let stepped = self.session.world.history.latest_tick() == self.session.world.runtime.tick()
-            && self
-                .session
-                .world
-                .history
-                .committed_state()
-                .stage
-                .scene_entry
-                == self.session.world.authority.state.stage.scene_entry;
-        let left = if stepped {
-            self.session.world.history.previous_state()
-        } else {
-            // A change between ticks, which the history does not have yet.
-            Some(self.session.world.history.committed_state())
-        };
-        let tick = self
-            .session
-            .world
-            .runtime
-            .tick()
-            .checked_sub(u64::from(stepped));
-        let (Some(state), Some(tick), Some(events)) =
-            (left, tick, &self.presentation.frames_events)
-        else {
+impl Presentation {
+    /// Finish the outgoing picture before changing the screen's one identity table.
+    pub(super) fn finish_scene(&mut self, definition: &GameDefinition, hosted: bool) {
+        let Some(events) = &self.frames_events else {
             return;
         };
-        // A scene that no picture showed tells nobody anything.
-        if self.presentation.shown_scene != Some(state.stage.scene_entry) {
+        let published = &self.published.current;
+        let page = &published.page;
+        let state = &published.context;
+        if self.shown_scene != Some(state.stage.scene_entry) {
             return;
         }
+        let tick = page.id().tick;
         let through = at_the_end(tick);
         #[cfg(feature = "multiplayer")]
         let ahead = {
-            let told = &mut self.presentation.screen.predicted_events;
+            let told = &mut self.screen.predicted_events;
             told.reach(through) || told.has_certain()
         };
         #[cfg(not(feature = "multiplayer"))]
         let ahead = false;
-        let callbacks = &self.definition.frames[state.stage.scene];
+        let callbacks = &definition.frames[state.stage.scene];
         let waiting: Vec<_> = callbacks
             .iter()
             .filter(|callback| {
-                callback.reads_events && ahead
-                    || callback.waits_for(&self.presentation.screen, events, through)
+                callback.reads_events && ahead || callback.waits_for(&self.screen, events, through)
             })
             .collect();
         if waiting.is_empty() {
             return;
         }
-        let page = [
-            departing,
-            self.session.world.runtime.latest(),
-            self.session.world.runtime.previous(),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|page| page.id().tick == tick);
-        let Some(page) = page else {
-            return;
-        };
-        let Some(published) = std::iter::once(&self.presentation.published.current)
-            .chain(&self.presentation.published.previous)
-            .find(|held| std::sync::Arc::ptr_eq(&held.page, &page))
-        else {
-            return;
-        };
-        let state = &published.context;
-        let index = thrum_core::sim::PublicationIndex::new(std::sync::Arc::clone(&page));
-        let rate = self.definition.program.rate();
+        let index = &self.published.slots;
+        let rate = definition.program.rate();
         let tick = state.shown_tick(tick, rate);
         let alpha = state.way_through(1.0);
         let picture = Picture {
             world: state,
             confirmed: None,
-            names: self.definition.program.names(),
+            names: definition.program.names(),
             events,
             reached: through,
-            frame: Frame::sample(tick, alpha, false, self.presentation.screen.seconds, 0.0),
-            index: &index,
-            page: &page,
+            frame: Frame::sample(tick, alpha, false, self.screen.seconds, 0.0),
+            index,
+            page,
             alpha,
             saves: (
-                &self.presentation.saves,
-                &self.definition.program.content,
-                &self.definition.program.prefabs,
+                &self.saves,
+                &definition.program.content,
+                &definition.program.prefabs,
             ),
             offered: Offered {
-                local: &self.presentation.local_settings,
-                shared: &self.definition.shared_settings,
+                local: &self.local_settings,
+                shared: &definition.shared_settings,
                 world_is_theirs: false,
             },
         };
-        let screen = &mut self.presentation.screen;
+        let screen = &mut self.screen;
         // Where the game goes from here, and whether it waits, is no longer this scene's to ask.
         let pause = screen.submission.requested_pause.take();
         let scene = screen.submission.requested_scene.get_mut().take();
@@ -135,11 +86,11 @@ impl TestGame {
         finish_sound(
             screen,
             state,
-            &index,
-            &page,
+            index,
+            page,
             Some(events),
             [alpha, 0.0],
-            self.session.hosted,
+            hosted,
         );
     }
 }

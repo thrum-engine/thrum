@@ -1503,9 +1503,6 @@ impl TestGame {
 
     fn collect_step_events(&mut self, committed: &mut CommittedTickRecord) {
         self.record_offer_notices();
-        if let Some(published) = committed.published.take() {
-            self.presentation.published.accept(published);
-        }
         #[cfg(feature = "multiplayer")]
         let ahead = self.presentation.screen.prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
@@ -1514,11 +1511,16 @@ impl TestGame {
             #[cfg(feature = "multiplayer")]
             self.show_confirmed_tick(committed);
         } else {
-            self.presentation
-                .accept_pose_cuts(&self.session.world.runtime, &committed.pose_cuts);
+            if committed.entering {
+                self.presentation
+                    .finish_scene(&self.definition, self.session.hosted);
+            }
+            if let Some(published) = committed.published.take() {
+                self.presentation.published.accept(published);
+            }
+            self.presentation.accept_pose_cuts(&committed.pose_cuts);
             #[cfg(not(thrum_flat))]
             self.sample_figures();
-            self.tell_the_scene_that_was_left(None);
             self.collect_frame_events(committed);
         }
         let read = self
@@ -1532,7 +1534,6 @@ impl TestGame {
 
     fn record_pose_cuts(&mut self) {
         self.presentation.accept_pose_cuts(
-            &self.session.world.runtime,
             self.session
                 .world
                 .authority
@@ -1682,6 +1683,7 @@ impl TestGame {
         self.presentation.screen.reset_pose_cuts();
         self.presentation.screen.speaker.get_mut().drop_travelling();
         self.presentation.screen.drop_kicks();
+        self.publish_screen_page();
         self.record_pose_cuts();
         self.session.inbox.clear();
         if let Some(events) = &mut self.presentation.frames_events {
@@ -2062,12 +2064,6 @@ impl TestGame {
     }
 
     fn edit(&mut self, operation: Operation) -> Result {
-        // The edit retires both pages. Keep the scene that was actually
-        // shown until its last events have been presented, even on go_to.
-        let departing = self
-            .presentation
-            .shown_scene
-            .and_then(|_| self.session.world.runtime.latest());
         let changed = self
             .session
             .world
@@ -2089,7 +2085,8 @@ impl TestGame {
                 .requested_pause
                 .set(None);
             self.session.inputs.pause.clear();
-            self.tell_the_scene_that_was_left(departing);
+            self.presentation
+                .finish_scene(&self.definition, self.session.hosted);
         }
         self.session.world.emit(
             false,
@@ -2106,12 +2103,12 @@ impl TestGame {
         self.session.inbox.collect(&mut edit.fresh_emissions);
         self.session.outputs.recycle(edit);
         if changed {
-            self.record_pose_cuts();
             self.session.world.rebaseline();
             self.sync_input_state();
             // The ring can be fully leased by readers. In that case the
             // next draw seals the same baseline when a page becomes free.
             self.publish_screen_page();
+            self.record_pose_cuts();
             self.restart_recording_after_change()?;
         }
         Ok(())
@@ -2219,17 +2216,14 @@ impl WorldRun {
 mod tests;
 
 impl Presentation {
-    fn accept_pose_cuts(&mut self, runtime: &GameRuntime<Authority>, cuts: &[Entity]) {
+    fn accept_pose_cuts(&mut self, cuts: &[Entity]) {
         if !cuts.is_empty() {
             let pending = &mut self.screen.pending_pose_cuts;
             // If no picture runs for a long time, retired entities must not
             // accumulate in the screen's pending set.
-            pending.retain(|entity| runtime.handle(entity.stable()).is_some());
-            pending.extend(
-                cuts.iter()
-                    .copied()
-                    .filter(|entity| runtime.handle(entity.stable()).is_some()),
-            );
+            pending.retain(|entity| self.published.slots.handle(entity.stable()).is_some());
+            // Some commits deliberately carry no page. Cuts from them must still reach a later picture.
+            pending.extend(cuts.iter().copied());
         }
     }
 }

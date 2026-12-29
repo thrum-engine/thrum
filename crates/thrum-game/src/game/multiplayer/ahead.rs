@@ -578,7 +578,8 @@ impl TestGame {
     }
 
     fn enter_scene_ahead(&mut self, tick: u64) {
-        self.tell_the_scene_that_was_left(None);
+        self.presentation
+            .finish_scene(&self.definition, self.session.hosted);
         self.presentation.screen.predicted_events.reset();
         self.presentation.screen.prediction.whole.births.forget();
         if let Some(events) = &mut self.presentation.frames_events {
