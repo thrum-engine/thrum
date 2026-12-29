@@ -6,9 +6,10 @@ use super::{
 };
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
-    pub(super) fn record_endpoint(
+    pub(super) fn record_one_endpoint(
         &mut self,
         readback: bool,
+        canvas: Option<&wgpu::Texture>,
     ) -> Result<
         (
             Option<crate::synthetic::PixelReadback>,
@@ -30,7 +31,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let creations = self.creations.clone();
         let _region = creations.region(CreationPhase::Transition, "capture");
         if self.scene_kind() == SceneKind::TwoD {
-            return self.record_sprite_endpoint(readback);
+            return self.record_sprite_endpoint(readback, canvas);
         }
         let needs_extract = self.extractor.frame().source().is_none_or(|source| {
             source.epoch != self.world.source().epoch
@@ -67,7 +68,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let frame_scene = self.source.frame(
             self.world.source(),
             capture_alpha,
-            self.active.render_extent,
+            self.active.extent(),
             self.visual_lighting(),
         )?;
         let lighting = frame_scene.lighting;
@@ -123,8 +124,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut target = OffscreenTarget::new(
             &self.device,
             &self.prepared,
-            self.active.render_extent[0],
-            self.active.render_extent[1],
+            self.active.extent()[0],
+            self.active.extent()[1],
         )
         .map_err(|error| FrameError::gpu("capture target", error))?;
         if let Err(error) = self.prepared.update_frame(
@@ -148,7 +149,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 display_phase: 1.0,
                 capture: true,
             });
-        self.update_interface(Some(self.active.render_extent), None)?;
+        self.update_interface(Some(self.active.extent()), None)?;
         self.prepared.hold_probes(cut);
         // A capture shows the scene as it is now, whichever frames came before it. What it draws is
         // never committed, so the next recording draws every map whole too. It has to: the
@@ -171,6 +172,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.active.interface.as_deref(),
             )
             .map_err(|error| FrameError::gpu("capture render/readback", error))?;
+        if let (Some(pane), Some(output)) = (self.active.pane, canvas) {
+            pane.copy(&mut encoder, target.output_view().texture(), output)?;
+        }
         let submitted = self.queue.submit([encoder.finish()]);
         self.prepared.submit_mesh_rows();
         if let Some(contribution) = self.contribution.as_mut() {

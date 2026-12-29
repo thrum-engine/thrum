@@ -343,7 +343,9 @@ impl Tap {
         device: &wgpu::Device,
     ) {
         for _ in self.slots.len()..staging_slots {
-            let mut readback = if self.source == CaptureSource::Edr {
+            let mut readback = if self.source == CaptureSource::Edr
+                || self.extent != target.capture_extent()
+            {
                 let row = (self.extent[0] * self.source.bytes_per_pixel())
                     .next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
                 PixelReadback::new(
@@ -352,7 +354,7 @@ impl Tap {
                     self.extent,
                     self.source,
                     row,
-                    "EDR drawable readback",
+                    "window readback",
                 )
             } else {
                 match target {
@@ -477,13 +479,14 @@ pub(super) fn capture_extent(
     source: CaptureSource,
     target: &super::preparation::FrameTarget,
     presenter: Option<&SurfacePresenter>,
+    panes: Option<&super::SplitViews>,
 ) -> [u32; 2] {
     if source == CaptureSource::Edr
         && let Some(presenter) = presenter
     {
         return presenter.extent();
     }
-    target.capture_extent()
+    panes.map_or_else(|| target.capture_extent(), |grid| grid.window)
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
@@ -588,6 +591,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 source,
                 &self.active.slots[0].target,
                 self.presenter.as_ref(),
+                self.panes.as_ref(),
             );
             validate_capture_budget(extent, source, limits)?;
             None
@@ -622,7 +626,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             Some(slots)
         };
         let target = &replacement.as_ref().unwrap_or(&self.active.slots)[0].target;
-        let extent = capture_extent(source, target, self.presenter.as_ref());
+        let extent = capture_extent(source, target, self.presenter.as_ref(), self.panes.as_ref());
         let mut tap = Tap::empty(spec, source, limits, self.generation, extent);
         tap.spare_timers = CopyTiming::prepare(
             self.prepared.capabilities(),
@@ -642,6 +646,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             &self.device,
         );
         if let Some(slots) = replacement {
+            self.discard_split();
             self.active.slots = slots;
             self.presenter_generation += 1;
         }
@@ -679,6 +684,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     tap.source,
                     &self.active.slots[0].target,
                     self.presenter.as_ref(),
+                    self.panes.as_ref(),
                 )
         {
             return Err(FrameError::InvalidState("retired capture generation"));
@@ -733,6 +739,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 tap.source,
                 &self.active.slots[0].target,
                 self.presenter.as_ref(),
+                self.panes.as_ref(),
             );
             ((tap.source == CaptureSource::Edr
                 || matches!(self.prepared, super::PreparedRenderer::TwoD(_)))
@@ -791,6 +798,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             tap.source,
             &self.active.slots[0].target,
             self.presenter.as_ref(),
+            self.panes.as_ref(),
         );
         let mut available = tap.limits;
         self.retired_capture.retain_mut(|retired| {

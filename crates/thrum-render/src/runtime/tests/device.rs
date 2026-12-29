@@ -9,6 +9,8 @@ use std::{
 
 #[derive(Default)]
 struct Policy {
+    players: u8,
+    selected: u8,
     native: crate::synthetic::NativeWitness,
     native_content_origin: Option<[u32; 2]>,
     exposure: Option<f32>,
@@ -23,6 +25,17 @@ struct Policy {
 }
 
 impl SceneSource<SourceTick> for Policy {
+    fn local_views(&self) -> u8 {
+        self.players.max(1)
+    }
+    fn select_view(&mut self, seat: u8) {
+        self.selected = seat;
+        if self.players > 1 {
+            self.camera = f32::from(seat) * 0.4;
+            self.exposure = Some([0.025, 0.25, 1.0, 4.0][usize::from(seat)]);
+        }
+    }
+
     fn sprites(
         &self,
         _: SourceTick,
@@ -99,6 +112,14 @@ impl SceneSource<SourceTick> for Policy {
         let view = self
             .native_content_origin
             .map_or(view, |origin| view.with_native_content_rect(origin, [2, 2]));
+        let lighting = if self.players > 1 {
+            FrameLighting::Diagnostic(SyntheticLight {
+                direction_to_light: [0.2, 0.2, 1.0],
+                irradiance: [4.0; 3],
+            })
+        } else {
+            lighting
+        };
         Ok(SceneFrame { view, lighting })
     }
 }

@@ -125,7 +125,7 @@ mod temporal;
 pub mod translucent;
 mod upload;
 mod view;
-pub mod view_storage;
+mod view_storage;
 pub(crate) use crate::apple_tile::NativeFrame;
 pub use crate::apple_tile::metalfx::MetalFxProbe;
 use crate::apple_tile::{NativeBinding, NativeGraph, NativeProvider};
@@ -953,6 +953,32 @@ impl SceneContext<'_> {
                 self.native,
             )
     }
+}
+
+/// A parked camera. Exchange it only between submissions. The opaque world
+/// identity prevents pairing one scene's mesh table with another's history.
+pub struct ViewStorage {
+    world_owner: Arc<()>,
+    view_id: crate::history::RenderViewId,
+    owner: Arc<()>,
+    view_buffer: wgpu::Buffer,
+    view_sample: SyntheticView,
+    jitter_phase: u32,
+    pending_view: Option<SyntheticView>,
+    frame_revision: u64,
+    atmosphere: Option<AtmospherePrepared>,
+    visibility: Option<VisibilityPrepared>,
+    history: TransformHistory,
+    exposure: ExposureResolve,
+    history_source: Option<(u128, u64)>,
+    light: [wgpu::BindGroup; 2],
+    still_light_groups: std::sync::OnceLock<[wgpu::BindGroup; 2]>,
+    last_lamps: Vec<SyntheticPointLight>,
+    lamps_jumped: [f32; 4],
+    screen_occlusion: Option<screen_occlusion::ScreenOcclusion>,
+    screen_reflection: Option<screen_reflection::ScreenReflection>,
+    soft_sun: Option<raytrace::soft::SoftSun>,
+    ambient: Option<raytrace::ambient::Ambient>,
 }
 
 impl PreparedSynthetic {

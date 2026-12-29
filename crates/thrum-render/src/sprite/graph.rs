@@ -44,6 +44,7 @@ pub(crate) struct PreparedSprites {
 }
 
 pub(crate) struct SpriteTarget {
+    pub(crate) view_id: crate::history::RenderViewId,
     pub(crate) extent: [u32; 2],
     source: CaptureSource,
     sprite_rows_bytes: u64,
@@ -374,7 +375,7 @@ impl SpriteTarget {
         let mut projection = self.camera_relative_projection();
         projection.w_axis = translation;
         Ok(ContributionFrame {
-            view_id: crate::history::RenderViewId::PRIMARY,
+            view_id: self.view_id,
             time,
             generation: self.generation,
             view_proj: projection.to_cols_array_2d(),
@@ -565,6 +566,7 @@ impl SpriteTarget {
             .map(|view| interface::sdr_view(view.texture()));
         let tone_input = prepared.tone.bind(device, &scene_view);
         let mut target = Self {
+            view_id: crate::history::RenderViewId::PRIMARY,
             extent,
             source,
             generation,

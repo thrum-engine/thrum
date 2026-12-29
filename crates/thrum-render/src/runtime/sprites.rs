@@ -49,6 +49,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.active
             .retired_slots
             .extend(std::mem::replace(&mut self.active.slots, gpu.slots));
+        self.discard_split();
         self.prepared = gpu.prepared;
         self.active.interface = prepared_interface;
         self.active.last_view_source = None;
@@ -112,6 +113,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         });
         match slots {
             Ok(slots) => {
+                self.discard_split();
                 self.active.slots = slots;
                 self.visual_owner = Arc::new(());
                 Ok(())
@@ -148,6 +150,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let FrameTarget::TwoD(target) = &mut self.active.slots[slot_index].target else {
             unreachable!()
         };
+        target.view_id = self.active.id;
         let sprites =
             self.source
                 .sprite_picture(frame.source, frame.presentation_alpha, target.extent)?;
@@ -176,7 +179,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 platform_target: self.platform_target,
                 lead_status: self.lead_status,
                 submission_order: 0,
-                render_extent: self.active.render_extent,
+                render_extent: self.active.extent(),
                 output: self.frame_output(),
                 governor: None,
                 history_identity: [0; 2],
@@ -225,6 +228,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn record_sprite_endpoint(
         &mut self,
         readback: bool,
+        canvas: Option<&wgpu::Texture>,
     ) -> Result<(Option<PixelReadback>, wgpu::SubmissionIndex), FrameError> {
         let source = self.world.source();
         let snapshot = self.world.publication()?;
@@ -240,13 +244,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.source.extract_sprites(sink, &snapshot.page);
         });
         drop(snapshot);
-        let mut target = SpriteTarget::prepare(
-            prepared,
-            self.active.render_extent,
-            CaptureSource::Sdr,
-            None,
-        )
-        .map_err(|error| FrameError::gpu("capture sprite target", error))?;
+        let mut target =
+            SpriteTarget::prepare(prepared, self.active.extent(), CaptureSource::Sdr, None)
+                .map_err(|error| FrameError::gpu("capture sprite target", error))?;
+        target.view_id = self.active.id;
         let frame = self.source.sprite_picture(source, 1.0, target.extent)?;
         let upload = prepared
             .upload(&self.queue, &mut target, frame, 1.0, false)
@@ -255,7 +256,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .dropped_capture_rows
             .saturating_add(u64::from(upload.dropped));
         // The interface belongs to this sampled picture, not the preceding picture.
-        self.update_interface(Some(self.active.render_extent), None)?;
+        self.update_interface(Some(self.active.extent()), None)?;
         let PreparedRenderer::TwoD(prepared) = &self.prepared else {
             unreachable!()
         };
@@ -284,6 +285,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.active.interface.as_deref(),
             )
             .map_err(|error| FrameError::gpu("capture sprite encode", error))?;
+        if let (Some(pane), Some(output)) = (self.active.pane, canvas) {
+            pane.copy(&mut encoder, target.output().texture(), output)?;
+        }
         let submitted = self.queue.submit([encoder.finish()]);
         if let Some(contribution) = self.contribution.as_mut() {
             contribution.submitted(false);

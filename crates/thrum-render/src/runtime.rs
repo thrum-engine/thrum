@@ -24,11 +24,13 @@ use crate::{
     capabilities::DeviceContext,
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
+    history::RenderViewId,
     present::{PresentError, PresentationBinding, SurfacePresenter, SurfaceProfile},
     synthetic::{
-        CullMode, CullingCounts, CullingReason, CullingSelection, FrameLighting, OffscreenTarget,
-        PictureRows, PreparedSynthetic, SceneApplyReport, SceneTimingLayout, SyntheticScene,
-        SyntheticView, ViewDiscontinuity,
+        CaptureSource, CullMode, CullingCounts, CullingReason, CullingSelection, FrameLighting,
+        NativeFrame, OffscreenTarget, PictureRows, PixelReadback, PreparedSynthetic, RenderScale,
+        SceneApplyReport, SceneTimingLayout, SyntheticScene, SyntheticView, ViewDiscontinuity,
+        ViewStorage,
     },
     timing::{FrameCounters, GpuTimings, TimingError, TimingFrame, TimingRecords, TimingStats},
 };
@@ -50,6 +52,7 @@ mod extent;
 #[cfg(not(target_arch = "wasm32"))]
 mod extent_transition;
 mod frame_timing;
+mod panes;
 pub use frame_timing::NumberedFrameAdmission;
 #[cfg(target_os = "macos")]
 pub use frame_timing::{FrameSlotObservation, FrameSlotPoll};
@@ -117,7 +120,7 @@ const COMPLETED_REPORTS: usize = 2 * IN_FLIGHT;
 /// readback and belongs to the recording host's device generation.
 #[must_use = "a pending capture is read with try_finish_capture"]
 pub struct PendingCapture {
-    pixels: crate::synthetic::PixelReadback,
+    pixels: PixelReadback,
     submitted: wgpu::SubmissionIndex,
     owner: Arc<()>,
     generation: u64,
@@ -145,6 +148,17 @@ impl PendingCapture {
 
 /// Game-owned mapping from committed schema to the prepared renderer.
 pub trait SceneSource<P> {
+    /// Local cameras sharing one world and display. The first is primary.
+    fn local_views(&self) -> u8 {
+        1
+    }
+
+    /// Start one display sample, before any camera reads its screen.
+    fn begin_views(&mut self, _window: [u32; 2]) {}
+
+    /// Select a screen before sampling its camera, rows, UI and immediate draws.
+    fn select_view(&mut self, _seat: u8) {}
+
     /// Extract immutable game values into retained renderer columns.
     fn extract(&self, into: &mut RenderExtractor, page: &P) -> ExtractReport;
     /// Sample game camera and lighting policy for a presentation endpoint.
@@ -540,7 +554,7 @@ pub struct FrameOutput {
     /// Window backing grid when this generation was requested.
     pub backing_extent: [u32; 2],
     /// Prepared scale applied to the backing grid.
-    pub output_scale: crate::synthetic::RenderScale,
+    pub output_scale: RenderScale,
     /// Drawable and reconstruction grid.
     pub output_extent: [u32; 2],
     /// The launch configuration selected the output scale.
@@ -553,7 +567,7 @@ impl FrameOutput {
     pub fn native(extent: [u32; 2]) -> Self {
         Self {
             backing_extent: extent,
-            output_scale: crate::synthetic::RenderScale::Native,
+            output_scale: RenderScale::Native,
             output_extent: extent,
             output_scale_forced: false,
         }
@@ -844,7 +858,7 @@ struct PreparedSample {
 
 struct RecordedScene {
     segments: Vec<wgpu::CommandBuffer>,
-    native: Option<crate::synthetic::NativeFrame>,
+    native: Option<NativeFrame>,
     slot_index: usize,
     capture_slot: Option<usize>,
     encoder: wgpu::CommandEncoder,
@@ -867,31 +881,56 @@ pub enum TemporalMode {
 /// Camera-local controls, interface, pick readbacks and the in-flight target ring. The scene
 /// and its world tick remain with the shared renderer when the active camera changes.
 pub struct RenderView {
-    id: crate::history::RenderViewId,
+    pane: Option<ViewPane>,
+    id: RenderViewId,
     temporal: TemporalMode,
     last_submitted_frame_id: Option<u64>,
     history_reset_pending: ViewDiscontinuity,
     submitted_view_history_epoch: u64,
     last_view_source: Option<SourceTick>,
     render_extent: [u32; 2],
-    render_scale: crate::synthetic::RenderScale,
+    render_scale: RenderScale,
     interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     slots: Vec<FrameSlot>,
     retired_slots: Vec<FrameSlot>,
     pick: pick::Desk,
 }
 
+/// A whole-pixel destination in the shared window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ViewPane {
+    /// Top left pixel.
+    pub origin: [u32; 2],
+    /// Number of pixels on each axis.
+    pub extent: [u32; 2],
+}
+
+struct ParkedView {
+    view: RenderView,
+    scene: Option<Box<ViewStorage>>,
+    features: crate::contribution::FeatureView,
+}
+
+struct SplitViews {
+    window: [u32; 2],
+    others: Vec<ParkedView>,
+    output: [wgpu::Texture; IN_FLIGHT],
+}
+
 impl RenderView {
     /// Camera identity within this world.
     #[must_use]
-    pub const fn id(&self) -> crate::history::RenderViewId {
+    pub const fn id(&self) -> RenderViewId {
         self.id
     }
 
     /// The physical pixel extent of one pane.
     #[must_use]
     pub const fn extent(&self) -> [u32; 2] {
-        self.render_extent
+        match self.pane {
+            Some(pane) => pane.extent,
+            None => self.render_extent,
+        }
     }
 
     /// Last frame actually submitted for this camera. Preparing or abandoning a frame does not count.
@@ -917,6 +956,7 @@ impl RenderView {
 /// prepared presentation pass; the host never owns the surface lifecycle.
 pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     active: RenderView,
+    panes: Option<SplitViews>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Stable across visual changes. Backend device IDs can repeat across instances.
@@ -1140,6 +1180,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
         }
         if let Some(slots) = slots {
+            self.discard_split();
             self.active.slots = slots;
             self.visual_owner = Arc::new(());
             self.reset_replacement_history();
@@ -1185,6 +1226,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         );
         match result {
             Ok(Some(slots)) => {
+                self.discard_split();
                 self.active.slots = slots;
                 self.visual_owner = Arc::new(());
                 self.reset_replacement_history();
@@ -1259,11 +1301,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     ///
     /// # Errors
     /// Reduced scale requires portable temporal reconstruction.
-    pub fn set_render_scale(
-        &mut self,
-        scale: crate::synthetic::RenderScale,
-    ) -> Result<(), FrameError> {
-        if scale != crate::synthetic::RenderScale::Native
+    pub fn set_render_scale(&mut self, scale: RenderScale) -> Result<(), FrameError> {
+        if scale != RenderScale::Native
             && !self
                 .prepared
                 .three_d()
@@ -1647,15 +1686,17 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     ) -> Self {
         Self {
+            panes: None,
             active: RenderView {
-                id: crate::history::RenderViewId::PRIMARY,
+                pane: None,
+                id: RenderViewId::PRIMARY,
                 temporal: TemporalMode::EveryFrame,
                 last_submitted_frame_id: None,
                 history_reset_pending: ViewDiscontinuity::None,
                 submitted_view_history_epoch: 0,
                 last_view_source: Some(initial_source),
                 render_extent,
-                render_scale: crate::synthetic::RenderScale::Native,
+                render_scale: RenderScale::Native,
                 interface,
                 slots: gpu.slots,
                 retired_slots: Vec::with_capacity(IN_FLIGHT),
@@ -2258,7 +2299,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.finish_encoded(recorded, report, surface, wall_start)
     }
 
-    fn prepare_extracted(
+    fn prepare_eye(
         &mut self,
         slot_index: usize,
         report: &mut DriveReport,
@@ -2286,7 +2327,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let frame_scene = self.source.frame(
             frame.source,
             frame.presentation_alpha,
-            self.active.render_extent,
+            self.active.extent(),
             self.visual_lighting(),
         )?;
         self.source.sample_local_lights(
@@ -2327,7 +2368,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         {
             self.active.render_scale
         } else {
-            crate::synthetic::RenderScale::Native
+            RenderScale::Native
         };
         #[cfg(not(target_arch = "wasm32"))]
         let bare = self
@@ -2399,7 +2440,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     .prepared
                     .three_d()
                     .and_then(PreparedSynthetic::pending_jitter_phase),
-                render_extent: scale.extent(self.active.render_extent),
+                render_extent: scale.extent(self.active.extent()),
                 output: self.frame_output(),
                 governor: self.governor_frame(),
                 completed_ticks: frame.completed_ticks,
@@ -2480,11 +2521,16 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         } else {
             ViewDiscontinuity::CameraCut
         };
-        view.with_discontinuity(discontinuity).with_output_extent(
-            self.presenter
-                .as_ref()
-                .map_or(self.active.render_extent, SurfacePresenter::extent),
-        )
+        let output = self.active.pane.map_or_else(
+            || {
+                self.presenter
+                    .as_ref()
+                    .map_or(self.active.render_extent, SurfacePresenter::extent)
+            },
+            |pane| pane.extent,
+        );
+        view.with_discontinuity(discontinuity)
+            .with_output_extent(output)
     }
 
     /// Give each changed row its mesh before the Sun's view is fitted to it.
@@ -2621,7 +2667,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let edr_capture = self
             .submitted_capture
             .as_ref()
-            .is_some_and(|tap| tap.source == crate::synthetic::CaptureSource::Edr);
+            .is_some_and(|tap| tap.source == CaptureSource::Edr);
         command_recording::count_draws(observed);
         if makes_up {
             let site = self.prepared.capabilities().site();

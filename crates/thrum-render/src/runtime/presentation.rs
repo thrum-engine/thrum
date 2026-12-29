@@ -39,6 +39,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     pub(super) fn install_prepared_for_display(&mut self, prepared: PreparedRenderer) {
         prepared.initialize_display(&self.queue, self.display_headroom);
+        self.discard_split();
         self.prepared = prepared;
     }
 }

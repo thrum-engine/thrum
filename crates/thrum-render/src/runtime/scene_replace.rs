@@ -70,6 +70,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.active
             .retired_slots
             .extend(std::mem::replace(&mut self.active.slots, gpu.slots));
+        self.discard_split();
         self.prepared = gpu.prepared;
         self.active.interface = prepared_interface;
         self.contribution = None;

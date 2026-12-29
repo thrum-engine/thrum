@@ -376,6 +376,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.device = wgpu::Device::clone(candidate.capabilities.device());
         self.queue = candidate.queue.clone();
         self.active.interface = candidate.interface.take();
+        self.discard_split();
         self.generation = candidate.capabilities.generation();
         self.submitted_clock = None;
         self.native_failed_generation = None;

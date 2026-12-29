@@ -360,3 +360,86 @@ fn a_view_resuming_after_a_gap_rejects_history_until_the_next_submission() {
         assert!(host.render_view().history_reset(5));
     });
 }
+
+#[test]
+fn four_player_views_submit_one_window_with_distinct_histories() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Some(test_gpu) = thrum_test_support::gpu_on(
+            "four_player_views_submit_one_window_with_distinct_histories",
+            &instance,
+        ) else {
+            return;
+        };
+        let (capabilities, queue) = gpu(&test_gpu, 7).await;
+        let mut host = host(
+            &capabilities,
+            &queue,
+            Policy {
+                players: 4,
+                ..Policy::default()
+            },
+        )
+        .await;
+        for display in 0..3 {
+            host.advance(Duration::ZERO)
+                .unwrap()
+                .encode_scene()
+                .unwrap()
+                .submit(None)
+                .unwrap();
+            retire_scene(&mut host);
+            assert_eq!(host.source.selected, 0);
+            let views = host.panes.as_ref().unwrap();
+            assert_eq!(views.others.len(), 3);
+            assert_eq!(host.active.extent(), [32, 32]);
+            for eye in &views.others {
+                assert_eq!(eye.view.last_submitted_frame_id(), Some(display));
+                assert_eq!(eye.view.extent(), [32, 32]);
+                assert_eq!(eye.view.id(), eye.scene.as_ref().unwrap().id());
+            }
+            assert_eq!(host.active.last_submitted_frame_id(), Some(display));
+            if display == 0 {
+                let mut encoder = host
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let read = thrum_test_support::readback::Readback::texture(
+                    &host.device,
+                    &mut encoder,
+                    &views.output[0],
+                    thrum_test_support::readback::Mip::level(0),
+                    ..,
+                );
+                let submission = queue.submit([encoder.finish()]);
+                let bytes = read.wait(&host.device, submission);
+                let centre =
+                    |x: usize, y: usize| bytes[y * 256 + x * 4..y * 256 + x * 4 + 3].to_vec();
+                let centres = [
+                    centre(16, 16),
+                    centre(48, 16),
+                    centre(16, 48),
+                    centre(48, 48),
+                ];
+                eprintln!("four eyes {centres:?}");
+                assert!(centres.windows(2).all(|pair| pair[0] != pair[1]));
+            }
+        }
+        let pixels = host.capture_pixels().unwrap();
+        assert_eq!(pixels.len(), 64 * 64 * 4);
+        assert_ne!(
+            &pixels[16 * 256 + 64..16 * 256 + 67],
+            &pixels[48 * 256 + 192..48 * 256 + 195]
+        );
+        assert_eq!(host.active.last_submitted_frame_id(), Some(2));
+        host.source.players = 1;
+        host.advance(Duration::ZERO)
+            .unwrap()
+            .encode_scene()
+            .unwrap()
+            .submit(None)
+            .unwrap();
+        retire_scene(&mut host);
+        assert!(host.panes.is_none());
+        assert_eq!(host.active.extent(), [64, 64]);
+    });
+}

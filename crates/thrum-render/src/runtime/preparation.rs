@@ -138,6 +138,15 @@ pub(super) struct Destination {
 }
 
 impl Destination {
+    /// Each sprite graph describes its own attachments. The presenter samples
+    /// the assembled window in a single pass after the last pane is ready.
+    pub(super) fn pane(mut self, extent: [u32; 2]) -> Self {
+        if let Some(profile) = &mut self.profile {
+            profile.extent = extent;
+        }
+        self
+    }
+
     /// A surface that is not known yet, or none.
     pub(super) fn surface(surface: bool) -> Self {
         Self {
@@ -606,6 +615,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
         match publication {
             ScenePublication::Legacy(scene, view) => {
                 self.install_prepared_for_display(scene.prepared);
+                self.discard_split();
                 self.active.slots = scene.slots;
                 if let Some(view) = view {
                     self.scene.view = view;
@@ -682,6 +692,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
             },
         );
         if committed {
+            self.discard_split();
             // What was said holds while the scene is prepared without the rays that were refused.
             let without = self.prepared.ray_structure_selection()
                 == RayStructureSelection::UnsupportedContribution;

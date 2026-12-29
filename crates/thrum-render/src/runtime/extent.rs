@@ -101,6 +101,7 @@ impl ExtentPrepareInputs {
                         source,
                         &slots[0].target,
                         Some(&presenter),
+                        None,
                     );
                     Tap::prepare_extent(spec, self.format, self.generation, extent)
                 })
@@ -348,6 +349,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if !self.admits_extent(&candidate) {
             return false;
         }
+        self.discard_split();
         let previous = std::mem::replace(&mut self.active.slots, candidate.slots);
         self.active
             .retired_slots
@@ -486,6 +488,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if !current() {
             return Ok(false);
         }
+        self.discard_split();
         self.active.slots = slots;
         self.presenter = Some(presenter);
         self.active.render_extent = extent;

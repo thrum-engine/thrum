@@ -1,11 +1,11 @@
 //! Reserve and record one scene candidate before drawable acquisition.
 
+use super::{CaptureSource, NativeFrame, PreparedSynthetic, RenderViewId};
 use super::{
     Clock, CommandRecording, FrameError, FrameTarget, FrameWorld, Instant, PreparedRenderer,
     PreparedSample, RecordedScene, RenderError, RenderWorld, SceneSource, command_recording,
     submitted_capture,
 };
-use crate::synthetic::PreparedSynthetic;
 
 /// The labels of the encoders that record a picture and the work of its ticks. What they record may be
 /// thrown away before it is submitted, and is then recorded anew. Every other encoder's work is done once.
@@ -21,7 +21,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         crate::live_shaders::recording();
         let observed = command_recording::observed();
         let preparation = Clock::start(observed);
-        self.refresh_capture_capacity();
+        if self.active.id == RenderViewId::PRIMARY {
+            self.refresh_capture_capacity();
+        }
         prepared.sample.interface = self.sample_interface(slot_index)?;
         let start = Instant::now();
         let mut encoder = self
@@ -46,16 +48,22 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .flatten();
         let mut segments = Vec::new();
         if let FrameTarget::ThreeD(target) = &mut slot.target {
-            target.arm_culling_stats(self.admission.draw_counts_requested);
+            target.arm_culling_stats(
+                self.active.id == RenderViewId::PRIMARY && self.admission.draw_counts_requested,
+            );
         }
         let timing_requested = prepared.sample.timing_requested;
-        let capture = submitted_capture::reserve(
-            &mut self.submitted_capture,
-            self.generation,
-            slot.target.capture_extent(),
-            slot.target.capture_source(),
-            timing_requested,
-        );
+        let capture = if self.active.id == RenderViewId::PRIMARY && self.panes.is_none() {
+            submitted_capture::reserve(
+                &mut self.submitted_capture,
+                self.generation,
+                slot.target.capture_extent(),
+                slot.target.capture_source(),
+                timing_requested,
+            )
+        } else {
+            None
+        };
         let capture_slot = capture.as_ref().map(|(index, _)| *index);
         let timings = timing_requested.then_some(&mut slot.timing.queries);
         let readback = capture.map(|(_, readback)| readback);
@@ -115,9 +123,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 prepare,
                 scene,
                 #[cfg(any(target_os = "macos", target_os = "ios"))]
-                native: native
-                    .as_ref()
-                    .and_then(crate::synthetic::NativeFrame::take_recording),
+                native: native.as_ref().and_then(NativeFrame::take_recording),
                 direct_commands,
                 prepared_draws,
                 ..CommandRecording::default()
@@ -127,6 +133,27 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             let scene = self.prepared.three_d();
             quality.chart_position = scene.and_then(PreparedSynthetic::pending_chart_position);
             quality.chart_change = scene.and_then(PreparedSynthetic::pending_chart_change);
+        }
+        let mut capture_slot = capture_slot;
+        if let Some(panes) = &self.panes {
+            let pane = self
+                .active
+                .pane
+                .ok_or(FrameError::InvalidState("missing primary pane"))?;
+            let canvas = &panes.output[slot_index];
+            pane.copy(&mut encoder, slot.target.pane_texture(), canvas)?;
+            if let Some((index, pixels)) = submitted_capture::reserve(
+                &mut self.submitted_capture,
+                self.generation,
+                panes.window,
+                CaptureSource::Sdr,
+                timing_requested,
+            ) {
+                pixels
+                    .copy_texture(&mut encoder, canvas, None)
+                    .map_err(FrameError::Render)?;
+                capture_slot = Some(index);
+            }
         }
         Ok(RecordedScene {
             native,
