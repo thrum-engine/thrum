@@ -7,6 +7,7 @@ use crate::{
     capabilities::DeviceContext,
     error::RenderError,
     graph::{Access, AccessKind, FrameGraph, GraphTextures},
+    history::RenderViewId,
     pass_key::PassKey,
 };
 use std::{
@@ -49,13 +50,15 @@ pub enum MetalFxProbe {
     SkipFirstReset,
 }
 
+type Scalers = BTreeMap<(RenderViewId, [u32; 2]), Weak<Extent>>;
+
 pub(crate) struct Factory {
     capabilities: DeviceContext,
     queue: wgpu::Queue,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     probe: MetalFxProbe,
     policy: NativePolicy,
-    extents: Mutex<BTreeMap<[u32; 2], Weak<Extent>>>,
+    extents: Mutex<Scalers>,
 }
 
 struct Extent {
@@ -123,13 +126,13 @@ impl Factory {
         })
     }
 
-    fn extent(&self, extent: [u32; 2]) -> Result<Arc<Extent>, RenderError> {
+    fn extent(&self, view: RenderViewId, extent: [u32; 2]) -> Result<Arc<Extent>, RenderError> {
         let mut extents = self
             .extents
             .lock()
             .map_err(|_| RenderError::NativePreparationPoisoned)?;
         extents.retain(|_, cached| cached.strong_count() != 0);
-        if let Some(provider) = extents.get(&extent).and_then(Weak::upgrade) {
+        if let Some(provider) = extents.get(&(view, extent)).and_then(Weak::upgrade) {
             return Ok(provider);
         }
         let preparation = NativePreparation::new(&self.capabilities, self.policy);
@@ -147,7 +150,7 @@ impl Factory {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             scaler,
         });
-        extents.insert(extent, Arc::downgrade(&provider));
+        extents.insert((view, extent), Arc::downgrade(&provider));
         Ok(provider)
     }
 }
@@ -212,8 +215,9 @@ impl NativeProvider for Factory {
         &self,
         textures: &GraphTextures,
         graph: &NativeGraph,
+        view: RenderViewId,
     ) -> Result<Arc<NativeBinding>, RenderError> {
-        let provider = self.extent(graph.extent)?;
+        let provider = self.extent(view, graph.extent)?;
         let [width, height] = graph.extent;
         let size = wgpu::Extent3d {
             width,
@@ -309,3 +313,6 @@ impl PreparedProvider for Binding {
         &self.output_view
     }
 }
+
+#[cfg(test)]
+mod tests;

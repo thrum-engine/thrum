@@ -17,6 +17,7 @@ use super::{
     reason = "independent scene features are copied from the active renderer"
 )]
 pub(crate) struct SyntheticTargetInputs {
+    pub(crate) view_id: crate::history::RenderViewId,
     pub(super) capabilities: DeviceContext,
     pub(super) key: PipelineKey,
     pub(super) owner: Arc<()>,
@@ -104,6 +105,7 @@ impl SyntheticTargetInputs {
 impl PreparedSynthetic {
     pub(crate) fn target_inputs(&self) -> SyntheticTargetInputs {
         SyntheticTargetInputs {
+            view_id: self.view_id,
             capabilities: self.capabilities.clone(),
             key: self.key,
             owner: Arc::clone(&self.owner),

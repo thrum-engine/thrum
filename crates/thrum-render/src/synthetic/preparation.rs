@@ -1223,6 +1223,7 @@ impl PreparedSynthetic {
             culling_selection,
             classes,
             owner: Arc::new(()),
+            view_id: crate::history::RenderViewId::PRIMARY,
             key: PipelineRole::Opaque.pipeline_key(generation, SYNTHETIC_REVISION),
             pipeline,
             pipeline_two_sided,

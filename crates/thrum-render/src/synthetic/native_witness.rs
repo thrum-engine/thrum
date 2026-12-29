@@ -214,6 +214,7 @@ impl NativeProvider for Factory {
         &self,
         textures: &GraphTextures,
         graph: &NativeGraph,
+        _: crate::history::RenderViewId,
     ) -> Result<Arc<NativeBinding>, RenderError> {
         let source = graph
             .bindings

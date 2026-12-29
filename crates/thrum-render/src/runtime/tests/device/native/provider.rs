@@ -202,7 +202,12 @@ impl NativeProvider for Factory {
         })
     }
 
-    fn bind(&self, _: &GraphTextures, _: &NativeGraph) -> Result<Arc<NativeBinding>, RenderError> {
+    fn bind(
+        &self,
+        _: &GraphTextures,
+        _: &NativeGraph,
+        _: crate::history::RenderViewId,
+    ) -> Result<Arc<NativeBinding>, RenderError> {
         let crop = Arc::clone(&self.crop);
         Ok(NativeBinding::new(&self.state, crop))
     }

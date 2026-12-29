@@ -1,6 +1,40 @@
 //! Explicit submitted-sample and accepted-history metadata. No global frame
 //! parity, skipped draw or submission completion can manufacture valid history.
 
+/// Stable camera identity. Extent changes may reset a camera, but two equal extents never
+/// make one camera. Offscreen inspectors are distinct from the ordinary player view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RenderViewId(u64);
+
+impl RenderViewId {
+    /// The first player and the single-camera default.
+    pub const PRIMARY: Self = Self(0);
+    /// A camera owned by an offscreen inspector.
+    pub const AGENT: Self = Self(u64::MAX);
+
+    /// Player seat, starting at zero.
+    #[must_use]
+    pub const fn player(index: u8) -> Option<Self> {
+        if index < 4 {
+            Some(Self(index as u64))
+        } else {
+            None
+        }
+    }
+
+    /// A mirror or monitor belongs to both its owner view and the declared slot.
+    #[must_use]
+    pub fn monitor(self, slot: u32) -> Self {
+        Self(4 + (self.0 & 7) * (1_u64 << 32) + u64::from(slot))
+    }
+
+    /// One low bit per player. World cameras and inspectors see canonical appearances.
+    #[must_use]
+    pub const fn audience(self) -> u8 {
+        if self.0 < 4 { 1 << self.0 } else { 128 }
+    }
+}
+
 /// All epochs whose changes invalidate this bounded spatial/temporal handoff.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HistoryKey {

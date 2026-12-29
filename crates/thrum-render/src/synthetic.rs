@@ -571,6 +571,7 @@ pub struct InstanceUploadReport {
 /// Fully prepared opaque/static forward and SDR display roles. Both pipelines
 /// finish creation before this object is returned; encode never builds them.
 pub struct PreparedSynthetic {
+    view_id: crate::history::RenderViewId,
     pub(crate) native: Option<Arc<dyn NativeProvider>>,
     culling_selection: CullingSelection,
     temporal_inputs: bool,
@@ -2502,7 +2503,7 @@ impl OffscreenTarget {
             .native
             .as_ref()
             .zip(ids.native.as_ref())
-            .map(|(provider, declaration)| provider.bind(&textures, declaration))
+            .map(|(provider, declaration)| provider.bind(&textures, declaration, prepared.view_id))
             .transpose()?;
         let taau = prepared.prepare_taau_target(
             device,

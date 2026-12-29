@@ -139,6 +139,7 @@ pub(crate) trait NativeProvider: wgpu::WasmNotSendSync {
         &self,
         textures: &GraphTextures,
         graph: &NativeGraph,
+        view: crate::history::RenderViewId,
     ) -> Result<Arc<NativeBinding>, RenderError>;
 }
 
