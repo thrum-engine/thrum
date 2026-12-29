@@ -763,10 +763,7 @@ impl TestGame {
     }
 
     pub(super) fn publish_screen_page(&mut self) -> bool {
-        if !self.session.world.runtime.publish_current_if_available(
-            &mut self.session.world.authority,
-            &mut self.session.world.candidate,
-        ) {
+        if !self.session.world.publish_current() {
             return false;
         }
         self.observe_publication();

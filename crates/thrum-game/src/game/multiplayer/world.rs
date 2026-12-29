@@ -475,27 +475,21 @@ impl MatchWorld {
         // local screen values, settings backend, slots and dev connection.
         adjust(&mut game.session.saves.storage, &mut state);
         game.session.world.authority.bound = game.definition.program.bind(&runtime);
-        game.session.world.authority.state = state;
+        let world = &mut *game.session.world;
+        world.authority.state = state;
         game.session.unconfirmed.clear();
         game.session.inbox.clear();
-        game.session.world.authority.inputs = TickInputs::default();
-        game.session.world.candidate = Candidate {
+        world.authority.inputs = TickInputs::default();
+        world.candidate = Candidate {
             notes: thrum_core::noted::Notes::default(),
-            control_emissions: game.session.world.candidate.control_emissions.take(),
-            newborns: game.session.world.candidate.newborns.take(),
-            seat_limit: game.session.world.candidate.seat_limit,
+            control_emissions: world.candidate.control_emissions.take(),
+            newborns: world.candidate.newborns.take(),
+            seat_limit: world.candidate.seat_limit,
             ..Candidate::for_program(&game.definition.program, capacity)
         };
-        runtime.publish_initial(
-            &mut game.session.world.authority,
-            &mut game.session.world.candidate,
-        );
-        game.session.world.history = RuntimeHistory::new(
-            &runtime,
-            &game.session.world.authority,
-            game.session.world.history_ticks,
-        );
-        game.session.world.runtime = runtime;
+        runtime.publish_initial(&mut world.authority, &mut world.candidate);
+        world.history = RuntimeHistory::new(&runtime, &world.authority, world.history_ticks);
+        world.runtime = runtime;
         game.reset_match_screen(tick);
         Ok(())
     }

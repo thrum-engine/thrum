@@ -1,6 +1,6 @@
 //! A world kept whole in memory, and put back in any game of the same rules.
 
-use thrum_core::sim::{RuntimeCapture, RuntimeHistory};
+use thrum_core::sim::RuntimeCapture;
 
 use crate::{
     Error, Result,
@@ -38,26 +38,17 @@ impl TestGame {
     /// [`rewind`](Self::rewind) to a tick that need not be of this game's own past, and lets go of
     /// the same things.
     pub(super) fn put_back(&mut self, world: &World) -> Result {
-        self.session
-            .world
-            .runtime
+        let run = &mut *self.session.world;
+        run.runtime
             .restore_published_twin(&world.capture)
             .map_err(|why| Error::invalid("kept world", why.to_string()))?;
-        self.session.world.authority.state.clone_from(&world.state);
-        self.session.world.authority.operation = Operation::Tick;
-        self.session.world.runtime.publish_initial(
-            &mut self.session.world.authority,
-            &mut self.session.world.candidate,
-        );
-        self.session.world.history = RuntimeHistory::new(
-            &self.session.world.runtime,
-            &self.session.world.authority,
-            self.session.world.history_ticks,
-        );
-        self.session
-            .world
-            .candidate
-            .discard_levels_before(self.session.world.history.oldest_tick());
+        run.authority.state.clone_from(&world.state);
+        run.authority.operation = Operation::Tick;
+        run.runtime
+            .publish_initial(&mut run.authority, &mut run.candidate);
+        run.rebaseline();
+        run.candidate
+            .discard_levels_before(run.history.oldest_tick());
         self.session.pending_commands.clear();
         self.session
             .saves

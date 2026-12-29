@@ -10,6 +10,20 @@ use crate::{
 use std::collections::VecDeque;
 use thrum_core::noted::Work;
 
+/// Session-side receipt for a single call to WorldRun::advance. The admission
+/// is durable before dispatch. Screen queues stay here until that result arrives.
+pub(super) struct Admission {
+    pub(super) policy: CommitPolicy,
+    recorded: Option<recording::Input>,
+    poll: bool,
+    screen_command: Option<Message>,
+    replies: usize,
+    #[cfg(feature = "dev")]
+    samples_dev_actions: bool,
+    #[cfg(all(feature = "dev", thrum_play))]
+    tool_stepped: bool,
+}
+
 impl TestGame {
     /// Validate the full identity at admission. A new stay in the same chair
     /// does not inherit replies, scene changes or part of someone else's save.
@@ -92,6 +106,23 @@ impl TestGame {
     /// # Ok::<(), thrum::Error>(())
     /// ```
     pub fn step_report(&mut self) -> Result<StepReport> {
+        let admission = self.admit_tick()?;
+        #[cfg(feature = "dev")]
+        let _listens = self
+            .session
+            .dev_link
+            .as_ref()
+            .map(|link| link.seen.listen());
+        let stepped = self.session.world.advance(
+            AdmittedInput::check(&self.session.inputs)?,
+            true,
+            admission.policy,
+            &mut self.session.outputs,
+        );
+        self.settle_tick(admission, stepped)
+    }
+
+    pub(super) fn admit_tick(&mut self) -> Result<Admission> {
         if self.session.inputs.pause.len() > TickInputs::MAX_PAUSES {
             self.session.inputs.pause.clear();
             return Err(Error::invalid(
@@ -152,23 +183,42 @@ impl TestGame {
         if let Some(input) = &recorded_attempt {
             self.write_admission(Some(input));
         }
-        #[cfg(feature = "dev")]
-        let _listens = self
-            .session
-            .dev_link
-            .as_ref()
-            .map(|link| link.seen.listen());
-        let policy = CommitPolicy {
-            checkpoints: true,
-            digest: recording,
-        };
-        let mut stepped = self.session.world.advance(
-            AdmittedInput::check(&self.session.inputs)?,
-            true,
+        Ok(Admission {
+            policy: CommitPolicy {
+                checkpoints: true,
+                digest: recording,
+            },
+            recorded: recorded_attempt,
+            poll,
+            screen_command,
+            replies: self.presentation.viewers[0]
+                .submission
+                .replies
+                .borrow()
+                .len(),
+            #[cfg(feature = "dev")]
+            samples_dev_actions,
+            #[cfg(all(feature = "dev", thrum_play))]
+            tool_stepped,
+        })
+    }
+
+    pub(super) fn settle_tick(
+        &mut self,
+        admission: Admission,
+        mut stepped: Result<thrum_core::sim::RuntimeEndpoint>,
+    ) -> Result<StepReport> {
+        let Admission {
             policy,
-            &mut self.session.outputs,
-        );
-        let mut recorded = recorded_attempt;
+            mut recorded,
+            poll,
+            screen_command,
+            replies,
+            #[cfg(feature = "dev")]
+            samples_dev_actions,
+            #[cfg(all(feature = "dev", thrum_play))]
+            tool_stepped,
+        } = admission;
         if stepped.is_err()
             && let Some(piece) = self.session.inputs.restore.take()
         {
@@ -181,7 +231,7 @@ impl TestGame {
             self.session.saves.restore = None;
             self.session.inputs.scene = None;
             self.session.inputs.cancel_restore = true;
-            if recording {
+            if policy.digest {
                 let retry = recording::Input::capture(&self.session.inputs)?;
                 self.write_admission(Some(&retry));
                 recorded = Some(retry);
@@ -241,7 +291,7 @@ impl TestGame {
             .submission
             .replies
             .get_mut()
-            .clear();
+            .drain(..replies);
         self.session.inputs.replies.clear();
         self.collect_step_events(&mut committed);
         self.session.inputs.roster.clear();

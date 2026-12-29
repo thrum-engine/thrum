@@ -349,15 +349,7 @@ impl TestGame {
             Some(Transition::Scene(..))
         ) {
             self.session.outputs.recycle(committed);
-            self.session
-                .world
-                .history
-                .rewind(
-                    &mut self.session.world.runtime,
-                    &mut self.session.world.authority,
-                    1,
-                )
-                .map_err(crate::game::history_error)?;
+            self.session.world.rewind(1)?;
             self.presentation.viewers[0].prediction.whole.undid();
             return Err(Error::invalid("guess", "another scene waits for the host"));
         }
@@ -400,24 +392,14 @@ impl TestGame {
     }
 
     fn rewind_guesses(&mut self, ticks: usize) -> Result {
-        self.session
-            .world
-            .history
-            .rewind(
-                &mut self.session.world.runtime,
-                &mut self.session.world.authority,
-                ticks,
-            )
-            .map_err(crate::game::history_error)
+        self.session.world.rewind(ticks)
     }
 
     /// Where everything with a place of its own stands, in entity order.
     fn places(&mut self) -> Places {
-        self.session.world.candidate.entities_valid = false;
-        self.session
-            .world
-            .candidate
-            .list_entities(&self.session.world.runtime.read());
+        let world = &mut *self.session.world;
+        world.candidate.entities_valid = false;
+        world.candidate.list_entities(&world.runtime.read());
         (
             self.standing_by::<Transform2d>(),
             self.standing_by::<Transform3d>(),

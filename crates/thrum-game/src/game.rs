@@ -877,6 +877,27 @@ struct WorldRun {
     history_ticks: NonZeroUsize,
 }
 
+/// A run has one home. A native rules trip moves its box to the worker,
+/// leaving the presentation free to read only published facts.
+struct WorldSeat(Option<Box<WorldRun>>);
+
+impl std::ops::Deref for WorldSeat {
+    type Target = WorldRun;
+    fn deref(&self) -> &WorldRun {
+        self.0
+            .as_deref()
+            .expect("join the rules trip before querying live state")
+    }
+}
+
+impl std::ops::DerefMut for WorldSeat {
+    fn deref_mut(&mut self) -> &mut WorldRun {
+        self.0
+            .as_deref_mut()
+            .expect("join the rules trip before mutating live state")
+    }
+}
+
 /// Immutable facts shared by a test and a bot. No edit, history or advance capability.
 struct Queries<'a> {
     state: &'a AuthorityState,
@@ -1016,7 +1037,7 @@ struct RunSession {
     match_network: dev::MatchNetworkState,
     #[cfg(feature = "dev")]
     dev_key: Option<crate::Key>,
-    world: WorldRun,
+    world: WorldSeat,
     record: RecordingState,
     saves: SaveCoordinator,
 }
@@ -1749,14 +1770,7 @@ impl TestGame {
                 "cannot rewind a live recording",
             ));
         }
-        let back = || {
-            (self.session.world.history).rewind(
-                &mut self.session.world.runtime,
-                &mut self.session.world.authority,
-                ticks,
-            )
-        };
-        crate::fault::quietly(back).map_err(history_error)?;
+        crate::fault::quietly(|| self.session.world.rewind(ticks))?;
         let tick = self.session.world.runtime.tick();
         if let Some(recording) = &mut self.session.record.recording {
             if recording.first_tick() > tick {
@@ -2307,6 +2321,17 @@ impl WorldRun {
         self.authority.operation = Operation::Tick;
         self.candidate.reserved_seats.fill(false);
         result.map_err(operation_result)
+    }
+
+    fn rewind(&mut self, ticks: usize) -> Result {
+        self.history
+            .rewind(&mut self.runtime, &mut self.authority, ticks)
+            .map_err(history_error)
+    }
+
+    fn publish_current(&mut self) -> bool {
+        self.runtime
+            .publish_current_if_available(&mut self.authority, &mut self.candidate)
     }
 
     fn rebaseline(&mut self) {

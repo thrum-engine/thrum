@@ -886,7 +886,7 @@ impl GameDefinition {
                 match_network: dev::MatchNetworkState::default(),
                 #[cfg(feature = "dev")]
                 dev_key: self.dev_key,
-                world,
+                world: super::WorldSeat(Some(Box::new(world))),
                 record: RecordingState {
                     displaced: recording::Displaced::default(),
                     #[cfg(feature = "dev")]
