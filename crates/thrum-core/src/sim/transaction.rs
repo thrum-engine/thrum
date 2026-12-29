@@ -1,14 +1,14 @@
 //! Typed candidate edits. The engine preflights every operation and bundle
 //! before it changes committed storage, then applies the checked batch once.
 
-use std::{any::Any, collections::BTreeSet};
+use std::any::Any;
 
 use crate::{Handle, StableId};
 
 use super::{
     EntityWriter, RegisteredWorldError, StructuralChange, StructuralPermit, SystemId, WritePermit,
     column_store::EntityBundle,
-    column_world::{ColumnWorld, WorldUndo},
+    column_world::{ColumnWorld, IdIndex, WorldUndo},
 };
 
 type ValueAt<C> = fn(&C, usize) -> &dyn Any;
@@ -389,6 +389,45 @@ impl<C> Edit<C> {
     }
 }
 
+/// Membership only. A refusal must name the first conflicting edit in the
+/// author's order, so sorting the batch after validation is too late. Keep
+/// the world's index bound to peak batch size, and retire only touched keys.
+struct BatchIds {
+    names: Vec<StableId>,
+    index: IdIndex,
+}
+
+impl BatchIds {
+    fn new() -> Self {
+        Self {
+            names: Vec::new(),
+            index: IdIndex::new(0),
+        }
+    }
+
+    fn clear(&mut self) {
+        for id in self.names.drain(..) {
+            self.index.remove(id);
+        }
+    }
+
+    fn insert(&mut self, id: StableId) -> bool {
+        if self.index.get(id).is_some() {
+            return false;
+        }
+        if self.names.len() == self.names.capacity() {
+            self.names.reserve(1);
+            self.index = IdIndex::new(self.names.capacity());
+            for &prior in &self.names {
+                self.index.insert(prior, 0);
+            }
+        }
+        self.names.push(id);
+        self.index.insert(id, 0);
+        true
+    }
+}
+
 pub(super) struct EditScratch {
     spawn_slots: Vec<u32>,
     marks: Vec<u64>,
@@ -397,7 +436,7 @@ pub(super) struct EditScratch {
     components: usize,
     builders: Vec<EntityBundle>,
     builders_used: usize,
-    spawn_ids: BTreeSet<StableId>,
+    spawn_ids: BatchIds,
     undo_counts: Vec<usize>,
 }
 
@@ -411,7 +450,7 @@ impl EditScratch {
             components,
             builders: Vec::new(),
             builders_used: 0,
-            spawn_ids: BTreeSet::new(),
+            spawn_ids: BatchIds::new(),
             undo_counts: vec![0; components],
         }
     }
@@ -682,5 +721,26 @@ impl EditScratch {
                 spawn += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BatchIds, StableId};
+
+    #[test]
+    fn spawn_scratch_keeps_every_duplicate_through_growth_and_resets_after_a_refusal() {
+        let mut ids = BatchIds::new();
+        for n in 0..10_000 {
+            assert!(ids.insert(StableId(n)));
+            assert!(!ids.insert(StableId(n / 2)));
+        }
+        let buffer = ids.names.as_ptr();
+        ids.clear();
+        for n in (0..10_000).rev() {
+            assert!(ids.insert(StableId(n)));
+            assert!(!ids.insert(StableId(n)));
+        }
+        assert_eq!(buffer, ids.names.as_ptr());
     }
 }
