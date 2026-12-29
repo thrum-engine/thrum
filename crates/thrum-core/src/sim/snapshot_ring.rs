@@ -3,7 +3,23 @@
 
 use std::{mem::size_of, sync::Arc};
 
-pub(super) const PAGE_COUNT: usize = 4;
+/// Which threads can retain a live publication pair at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublicationLane {
+    /// The caller ticks and renders in sequence.
+    Inline,
+    /// Separate producer and viewer may each hold an endpoint pair.
+    Worker,
+}
+
+impl PublicationLane {
+    const fn pages(self) -> usize {
+        match self {
+            Self::Inline => 4,
+            Self::Worker => 6,
+        }
+    }
+}
 
 fn reusable<T>(page: &Arc<T>) -> bool {
     Arc::strong_count(page) == 1 && Arc::weak_count(page) == 0
@@ -181,6 +197,7 @@ impl std::error::Error for PublicationBusy {}
 /// page, then publishes it atomically as the latest endpoint. Dirty sidecars
 /// retain each page's changes separately from the last-publication change union.
 pub struct SnapshotRing<T> {
+    pub(super) lane: PublicationLane,
     pages: Vec<Arc<T>>,
     changes: Vec<PageChanges>,
     outbound: DirtyUnion,
@@ -198,10 +215,20 @@ impl<T> SnapshotRing<T> {
     /// called once per page. Two pages retain endpoints and two remain available
     /// for capture or external leases. Component and structural bitsets are allocated
     /// once for the fixed slot capacity.
-    pub fn new(capacity: usize, component_count: usize, mut make: impl FnMut() -> T) -> Self {
+    pub fn new(capacity: usize, component_count: usize, make: impl FnMut() -> T) -> Self {
+        Self::for_lane(capacity, component_count, PublicationLane::Inline, make)
+    }
+
+    pub(super) fn for_lane(
+        capacity: usize,
+        component_count: usize,
+        lane: PublicationLane,
+        mut make: impl FnMut() -> T,
+    ) -> Self {
         Self {
-            pages: (0..PAGE_COUNT).map(|_| Arc::new(make())).collect(),
-            changes: (0..PAGE_COUNT)
+            lane,
+            pages: (0..lane.pages()).map(|_| Arc::new(make())).collect(),
+            changes: (0..lane.pages())
                 .map(|_| PageChanges {
                     dirty: DirtyUnion::new(capacity, component_count),
                     captured: false,

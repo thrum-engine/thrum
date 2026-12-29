@@ -18,6 +18,7 @@ use std::{
     marker::PhantomData,
     mem::size_of,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    sync::Arc,
 };
 
 use crate::{Handle, StableId, WorldEpoch};
@@ -611,7 +612,7 @@ pub(super) struct ColumnWorld {
     ids: IdIndex,
     columns: Vec<Box<dyn StorageColumn>>,
     builder: EntityBundle,
-    registry: ComponentRegistry,
+    registry: Arc<ComponentRegistry>,
     change_ticks: Vec<u64>,
     changed: Vec<Vec<u32>>,
     pending_slots: Vec<u32>,
@@ -1061,8 +1062,9 @@ impl ColumnWorld {
     pub(super) fn new(
         epoch: WorldEpoch,
         capacity: usize,
-        registry: ComponentRegistry,
+        registry: impl Into<Arc<ComponentRegistry>>,
     ) -> Result<Self, RegisteredWorldError> {
+        let registry = registry.into();
         if capacity > u32::MAX as usize
             || capacity
                 .checked_mul(2)

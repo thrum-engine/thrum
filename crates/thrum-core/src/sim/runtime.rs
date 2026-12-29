@@ -36,7 +36,7 @@ use super::{
         WorldUndo,
     },
     publication::{PublicationCapture, PublicationPage},
-    snapshot_ring::{PAGE_COUNT, PublicationBusy},
+    snapshot_ring::{PublicationBusy, PublicationLane},
     transaction::{Edit, EditError, EditScratch, EditWriter},
 };
 
@@ -616,6 +616,93 @@ enum Callback<G: TickGame> {
     Direct(DirectCallback<G>),
 }
 
+impl<G: TickGame> Copy for Callback<G> {}
+
+impl<G: TickGame> Clone for Callback<G> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// Validated, immutable declarations that can start any number of independent worlds.
+/// A blueprint never holds a runtime nonce, a permit or a game's scratch values.
+pub struct RuntimeBlueprint<G: TickGame> {
+    registry: Arc<ComponentRegistry>,
+    schedule: Arc<Schedule>,
+    callbacks: Vec<Vec<(SystemId, Callback<G>)>>,
+}
+
+impl<G: TickGame> RuntimeBlueprint<G> {
+    /// Check the schedule and bind the declared callbacks once.
+    ///
+    /// # Errors
+    /// The registrations do not form a valid schedule.
+    ///
+    /// # Panics
+    /// Only if a validated batch refers to an absent registration.
+    pub fn compile(
+        registry: ComponentRegistry,
+        systems: Vec<RegisteredSystem<G>>,
+    ) -> Result<Self, RuntimeError> {
+        let schedule = Schedule::new(
+            &registry,
+            systems.iter().map(|system| system.spec.clone()).collect(),
+        )
+        .map_err(RuntimeError::Schedule)?;
+        let mut callbacks_by_id: BTreeMap<_, _> = systems
+            .into_iter()
+            .map(|system| (system.spec.id, system.callback))
+            .collect();
+        let callbacks = schedule
+            .batches()
+            .map(|batch| {
+                batch
+                    .iter()
+                    .map(|id| {
+                        (
+                            *id,
+                            callbacks_by_id.remove(id).expect("compiled registration"),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        Ok(Self {
+            registry: Arc::new(registry),
+            schedule: Arc::new(schedule),
+            callbacks,
+        })
+    }
+
+    /// Bind fresh permits, mutable callback outputs and publication storage.
+    ///
+    /// # Errors
+    /// The capacity or the runtime identity is exhausted.
+    pub fn start(
+        &self,
+        epoch: WorldEpoch,
+        capacity: usize,
+        lane: PublicationLane,
+    ) -> Result<GameRuntime<G>, RuntimeError> {
+        GameRuntime::from_blueprint(self, epoch, capacity, lane)
+    }
+
+    /// Start a world that applies each rule's edits before running the next.
+    ///
+    /// # Errors
+    /// The capacity or the runtime identity is exhausted.
+    pub fn start_with_rule_boundaries(
+        &self,
+        epoch: WorldEpoch,
+        capacity: usize,
+        lane: PublicationLane,
+    ) -> Result<GameRuntime<G>, RuntimeError> {
+        let mut runtime = self.start(epoch, capacity, lane)?;
+        runtime.rule_boundaries = true;
+        Ok(runtime)
+    }
+}
+
 struct BoundSystem<G: TickGame> {
     id: SystemId,
     callback: Callback<G>,
@@ -721,7 +808,7 @@ enum PublicationState {
 /// The concrete game supplies no engine-side component or action type.
 pub struct GameRuntime<G: TickGame> {
     world: ColumnWorld,
-    schedule: Schedule,
+    schedule: Arc<Schedule>,
     waves: Vec<Vec<BoundSystem<G>>>,
     pages: SnapshotRing<PublicationPage>,
     initial_published: bool,
@@ -819,11 +906,7 @@ impl<G: TickGame> GameRuntime<G> {
     /// # Errors
     ///
     /// The capture belongs to a different epoch, capacity or component schema.
-    fn restore(
-        &mut self,
-        capture: &RuntimeCapture,
-        make_page: impl FnMut() -> PublicationPage,
-    ) -> Result<(), RuntimeError> {
+    fn restore(&mut self, capture: &RuntimeCapture) -> Result<(), RuntimeError> {
         let following_timeline = self
             .timeline
             .checked_add(1)
@@ -835,10 +918,17 @@ impl<G: TickGame> GameRuntime<G> {
         self.world.begin_tick();
         self.structural_journal.clear();
         self.initial_published = false;
-        self.pages = SnapshotRing::new(
+        self.pages = SnapshotRing::for_lane(
             self.world.capacity(),
             self.world.component_count(),
-            make_page,
+            self.pages.lane,
+            || {
+                PublicationPage::new(
+                    self.world.registry(),
+                    self.world.epoch(),
+                    self.world.capacity(),
+                )
+            },
         );
         self.publication_state = PublicationState::Current;
         self.poisoned = false;
@@ -959,41 +1049,25 @@ impl<G: TickGame> GameRuntime<G> {
         self.timeline
     }
 
-    /// Compile declarations and allocate the world and four complete pages.
-    ///
-    /// # Errors
-    ///
-    /// Capacity, registration or schedule validation failed.
-    ///
-    /// # Panics
-    ///
-    /// Only if the compiled schedule refers to a registration absent from
-    /// its own validated input list.
-    ///
-    fn new(
+    fn from_blueprint(
+        blueprint: &RuntimeBlueprint<G>,
         epoch: WorldEpoch,
         capacity: usize,
-        registry: ComponentRegistry,
-        systems: Vec<RegisteredSystem<G>>,
-        make_page: impl FnMut() -> PublicationPage,
+        lane: PublicationLane,
     ) -> Result<Self, RuntimeError> {
-        let schedule = Schedule::new(
-            &registry,
-            systems.iter().map(|system| system.spec.clone()).collect(),
-        )
-        .map_err(RuntimeError::Schedule)?;
-        let mut callbacks_by_id: BTreeMap<_, _> = systems
-            .into_iter()
-            .map(|system| (system.spec.id, system.callback))
-            .collect();
-        let waves = schedule
-            .batches()
+        let registry = &blueprint.registry;
+        let component_count = registry.entries.len();
+        let world = ColumnWorld::new(epoch, capacity, Arc::clone(registry))?;
+        let schedule = Arc::clone(&blueprint.schedule);
+        let waves = blueprint
+            .callbacks
+            .iter()
             .map(|batch| {
                 batch
                     .iter()
-                    .map(|id| BoundSystem {
-                        id: *id,
-                        callback: callbacks_by_id.remove(id).expect("compiled registration"),
+                    .map(|&(id, callback)| BoundSystem {
+                        id,
+                        callback,
                         output: G::ParallelOutput::default(),
                         #[cfg(not(target_arch = "wasm32"))]
                         result: None,
@@ -1001,8 +1075,6 @@ impl<G: TickGame> GameRuntime<G> {
                     .collect()
             })
             .collect();
-        let component_count = registry.entries.len();
-        let world = ColumnWorld::new(epoch, capacity, registry)?;
         let nonce = NEXT_RUNTIME
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
@@ -1014,7 +1086,9 @@ impl<G: TickGame> GameRuntime<G> {
             world,
             schedule,
             waves,
-            pages: SnapshotRing::new(capacity, component_count, make_page),
+            pages: SnapshotRing::for_lane(capacity, component_count, lane, || {
+                PublicationPage::new(registry, epoch, capacity)
+            }),
             initial_published: false,
             publication_state: PublicationState::Current,
             tick: 0,
@@ -1915,31 +1989,23 @@ fn capture_publication_page(
 }
 
 impl<G: TickGame> GameRuntime<G> {
-    /// Construct a registry-selected engine publication ring before the
-    /// registry moves into authority storage. Games supply only their schema
-    /// and rule callbacks; page capture stays inside the engine.
+    /// Compile a single world and its inline publication ring. For many worlds
+    /// with the same declarations, share a [`RuntimeBlueprint`].
     ///
     /// # Errors
     ///
     /// Capacity, registration or schedule validation failed.
-    ///
-    /// # Panics
-    ///
-    /// Only if the fixed ring requests more than its prepared page count.
     pub fn new_published(
         epoch: WorldEpoch,
         capacity: usize,
         registry: ComponentRegistry,
         systems: Vec<RegisteredSystem<G>>,
     ) -> Result<Self, RuntimeError> {
-        let mut prepared = (0..PAGE_COUNT)
-            .map(|_| PublicationPage::new(&registry, epoch, capacity))
-            .collect::<Vec<_>>();
-        Self::new(epoch, capacity, registry, systems, || {
-            prepared
-                .pop()
-                .expect("one prepared publication per ring page")
-        })
+        RuntimeBlueprint::compile(registry, systems)?.start(
+            epoch,
+            capacity,
+            PublicationLane::Inline,
+        )
     }
 
     /// Construct a serial schedule whose staged edits land after each system.
@@ -1953,9 +2019,11 @@ impl<G: TickGame> GameRuntime<G> {
         registry: ComponentRegistry,
         systems: Vec<RegisteredSystem<G>>,
     ) -> Result<Self, RuntimeError> {
-        let mut runtime = Self::new_published(epoch, capacity, registry, systems)?;
-        runtime.rule_boundaries = true;
-        Ok(runtime)
+        RuntimeBlueprint::compile(registry, systems)?.start_with_rule_boundaries(
+            epoch,
+            capacity,
+            PublicationLane::Inline,
+        )
     }
 
     /// Restore a cold authority capture and rebuild engine publication pages.
@@ -1963,10 +2031,6 @@ impl<G: TickGame> GameRuntime<G> {
     /// # Errors
     ///
     /// The capture belongs to another runtime or is incompatible.
-    ///
-    /// # Panics
-    ///
-    /// Only if the fixed ring requests more than its prepared page count.
     pub fn restore_published(&mut self, capture: &RuntimeCapture) -> Result<(), RuntimeError> {
         if capture.nonce != self.nonce {
             return Err(RuntimeError::WrongCapture);
@@ -1980,21 +2044,8 @@ impl<G: TickGame> GameRuntime<G> {
     /// # Errors
     ///
     /// The capture is of another epoch, capacity or component schema.
-    ///
-    /// # Panics
-    ///
-    /// Only if the fixed ring requests more than its prepared page count.
     pub fn restore_published_twin(&mut self, capture: &RuntimeCapture) -> Result<(), RuntimeError> {
-        let epoch = self.world.epoch();
-        let capacity = self.world.capacity();
-        let mut prepared = (0..PAGE_COUNT)
-            .map(|_| PublicationPage::new(self.world.registry(), epoch, capacity))
-            .collect::<Vec<_>>();
-        self.restore(capture, || {
-            prepared
-                .pop()
-                .expect("replacement publication ring was prepared")
-        })
+        self.restore(capture)
     }
 }
 

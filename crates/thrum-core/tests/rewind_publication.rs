@@ -5,8 +5,9 @@ use thrum_core::{
     Handle, StableId, WorldEpoch,
     sim::{
         Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId,
-        EditWriter, GameRuntime, PublicationMode, PublicationPage, RegisteredSystem, Stage,
-        SystemId, SystemSpec, TickGame, WorldRead, WritePermit,
+        EditWriter, GameRuntime, PublicationLane, PublicationMode, PublicationPage,
+        RegisteredSystem, RuntimeBlueprint, Stage, SystemId, SystemSpec, TickGame, WorldRead,
+        WritePermit,
     },
 };
 
@@ -40,7 +41,7 @@ impl TickGame for Game {
     fn apply(&mut self, _: &WorldRead<'_>, _: u64, (): &()) {}
 }
 
-fn fixture() -> (GameRuntime<Game>, Game) {
+fn blueprint() -> RuntimeBlueprint<Game> {
     let mut registry = ComponentRegistry::default();
     registry
         .register::<Position>(ComponentSchemaId(1))
@@ -89,8 +90,15 @@ fn fixture() -> (GameRuntime<Game>, Game) {
             Ok(())
         },
     );
-    let mut runtime =
-        GameRuntime::new_published(WorldEpoch(7), 8, registry, vec![system]).expect("runtime");
+    RuntimeBlueprint::compile(registry, vec![system]).expect("game")
+}
+
+fn fixture() -> (GameRuntime<Game>, Game) {
+    start(&blueprint(), PublicationLane::Inline)
+}
+
+fn start(compiled: &RuntimeBlueprint<Game>, lane: PublicationLane) -> (GameRuntime<Game>, Game) {
+    let mut runtime = compiled.start(WorldEpoch(7), 8, lane).expect("runtime");
     for id in 0..3 {
         runtime
             .seed(StableId(id), |entity| {
@@ -304,4 +312,47 @@ fn same_tick_edits_fork_the_timeline_without_an_interpolation_pair() {
     );
     assert_eq!(resumed.previous_id(), Some(edited.id()));
     assert_eq!(resumed.timeline(), edited.timeline());
+}
+
+#[test]
+fn one_schedule_starts_independent_runs_with_four_or_six_leases_even_after_restore() {
+    let compiled = blueprint();
+    let (unchanged, _) = start(&compiled, PublicationLane::Inline);
+    let mut foreign_undo = unchanged.new_undo();
+    for (lane, count) in [(PublicationLane::Inline, 4), (PublicationLane::Worker, 6)] {
+        let (mut runtime, mut game) = start(&compiled, lane);
+        assert!(std::ptr::eq(unchanged.schedule(), runtime.schedule()));
+        assert!(
+            runtime
+                .step_recording(
+                    &mut game,
+                    &mut (),
+                    &mut foreign_undo,
+                    PublicationMode::Capture
+                )
+                .is_err()
+        );
+        let initial = runtime.capture();
+        for again in [false, true] {
+            if again {
+                runtime.restore_published(&initial).expect("restore");
+                runtime.publish_initial(&mut game, &mut ());
+            }
+            let mut held = vec![runtime.latest().unwrap()];
+            for _ in 1..count {
+                assert!(runtime.can_publish_next());
+                runtime.step(&mut game, &mut ()).expect("tick");
+                held.push(runtime.latest().unwrap());
+            }
+            assert!(!runtime.can_publish_next());
+            runtime.step(&mut game, &mut ()).expect("tick while held");
+            assert!(!runtime.has_current_publication());
+            assert!(!runtime.publish_current_if_available(&mut game, &mut ()));
+            assert_eq!(held[0].id().tick, 0);
+            held.remove(0);
+            assert!(runtime.publish_current_if_available(&mut game, &mut ()));
+            assert_eq!(runtime.latest().unwrap().id().tick, count);
+            assert_eq!(unchanged.tick(), 0);
+        }
+    }
 }

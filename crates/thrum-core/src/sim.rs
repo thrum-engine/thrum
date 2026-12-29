@@ -41,15 +41,16 @@ pub use publication::{PublicationChanges, PublicationPage};
 pub use runtime::{
     ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
     PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleColumn, RuleRows, RuleSetIdentity,
-    RuleStorage, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo, StructuralPermit,
-    TickError, TickGame, WorldImageError, WorldRead, WorldTxn, WritePermit, WriteRead2,
+    RuleStorage, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo,
+    StructuralPermit, TickError, TickGame, WorldImageError, WorldRead, WorldTxn, WritePermit,
+    WriteRead2,
 };
 pub use schedule::{
     Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId,
     RegistrationError, Schedule, ScheduleError, Stage, SystemId, SystemSpec,
 };
 pub use snapshot::{SnapshotId, StructuralChange};
-pub use snapshot_ring::{DirtyPage, PublicationBusy, SnapshotRing};
+pub use snapshot_ring::{DirtyPage, PublicationBusy, PublicationLane, SnapshotRing};
 pub use transaction::{Edit, EditError, EditWriter};
 #[cfg(not(target_arch = "wasm32"))]
 pub use world_lane::{
