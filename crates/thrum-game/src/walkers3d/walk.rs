@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use thrum_core::profile::Number;
-use thrum_nav::{NavSolid, Spot};
+use thrum_nav::{NavSolid, PolyRef, Spot};
 use thrum_npc::{Crowd, EASE, Held, Moved, Obstacle, Share, Stance, Walker};
 use thrum_sim3d::Vector3;
 
@@ -129,13 +129,47 @@ impl Targets {
 }
 
 /// Where a goal leads those of one sort and island.
-#[derive(Clone, Copy)]
 struct Place {
     spot: Spot,
     /// Whether that is near enough to it.
     reaches: bool,
     /// Which of the tick's trees goes there, once somebody has asked for the way.
     tree: Option<usize>,
+}
+
+/// Each distinct route tree keeps the position of its first request.
+/// Rows lend their sorted door numbers for the duration of this pass.
+#[derive(Default)]
+struct Requests<'a> {
+    index: BTreeMap<(usize, &'a [u16], PolyRef), usize>,
+    trees: Vec<Leads>,
+}
+
+impl<'a> Requests<'a> {
+    fn tree(&mut self, sort: usize, barred: &'a [u16], poly: PolyRef) -> usize {
+        // Most crowds need only a few trees. Keep that fixed prefix
+        // outside the map and index the rest by their complete route key.
+        const DIRECT: usize = 4;
+        let key = (sort, barred, poly);
+        for (index, lead) in self.trees.iter().take(DIRECT).enumerate() {
+            if (lead.sort, lead.barred.as_slice(), lead.poly) == key {
+                return index;
+            }
+        }
+        let position = self.trees.len();
+        if position >= DIRECT {
+            let first = *self.index.entry(key).or_insert(position);
+            if first != position {
+                return first;
+            }
+        }
+        self.trees.push(Leads {
+            sort,
+            barred: barred.to_vec(),
+            poly,
+        });
+        position
+    }
 }
 
 /// One walker of the tick.
@@ -636,8 +670,8 @@ impl Scratch {
         gates: &Gates,
     ) {
         // Where each goal leads those of one sort and island, to whom the same doors are walls.
-        let mut goals: BTreeMap<(usize, Barred, u32, [u32; 3]), Place> = BTreeMap::new();
-        let mut trees: Vec<Leads> = Vec::new();
+        let mut goals = BTreeMap::new();
+        let mut requests = Requests::default();
         let mut asks: Vec<(u64, usize, Ask)> = Vec::new();
         for (index, ((entity, walker, ..), row)) in
             walkers.iter_mut().zip(&mut self.rows).enumerate()
@@ -680,28 +714,27 @@ impl Scratch {
             let land = ground.walled(sort, &row.barred);
             let island = land.island(spot.poly).unwrap_or(u32::MAX);
             let goal = walker.goal;
+            let barred = row.barred.as_slice();
             let key = (
                 sort,
-                row.barred.clone(),
+                barred,
                 island,
                 [goal.x, goal.y, goal.z].map(|axis| axis.0.to_bits()),
             );
-            let found = goals.get(&key).copied().or_else(|| {
+            let found = goals.entry(key).or_insert_with(|| {
                 let mine = land.toward(point(goal), |run| run == island)?;
                 let any = land.toward(point(goal), |_| true)?;
                 let [mine_off, any_off] =
                     [mine, any].map(|spot| from_point(spot.at).distance(goal));
                 let joined = land.island(any.poly) == Some(island);
                 let reaches = (joined || mine_off <= any_off + num(0.5)) && any_off <= 2;
-                let place = Place {
+                Some(Place {
                     spot: mine,
                     reaches,
                     tree: None,
-                };
-                goals.insert(key.clone(), place);
-                Some(place)
+                })
             });
-            let reaches = found.is_some_and(|place| place.reaches);
+            let reaches = found.as_ref().is_some_and(|place| place.reaches);
             if !reaches && (row.lacks || ground.awaited(sort, level, None)) {
                 walker.set_off();
                 walker.going = Going::Waiting;
@@ -741,24 +774,9 @@ impl Scratch {
                 }
                 walker.stood = Seconds::ZERO;
             }
-            let tree = place.tree.unwrap_or_else(|| {
-                let leads = Leads {
-                    sort,
-                    barred: row.barred.clone(),
-                    poly: place.spot.poly,
-                };
-                let known = trees.iter().position(|known| *known == leads);
-                let tree = known.unwrap_or(trees.len());
-                if known.is_none() {
-                    trees.push(leads);
-                }
-                let asked = Place {
-                    tree: Some(tree),
-                    ..place
-                };
-                goals.insert(key, asked);
-                tree
-            });
+            let tree = *place
+                .tree
+                .get_or_insert_with(|| requests.tree(sort, barred, place.spot.poly));
             asks.push((
                 walker.since,
                 index,
@@ -768,6 +786,7 @@ impl Scratch {
                 },
             ));
         }
+        let trees = requests.trees;
         asks.sort_by_key(|&(since, index, _)| (since, index));
         let indices: Vec<usize> = asks.iter().map(|&(_, index, _)| index).collect();
         let asks: Vec<Ask> = asks.into_iter().map(|(_, _, ask)| ask).collect();
@@ -1478,6 +1497,77 @@ pub(super) fn no_way(ground: &GroundWork, sort: usize, goal: Vec3, place: Vec3) 
 mod tests {
     use super::*;
     use crate::{Entities, Game, Ground, Layer, Scene, walkers3d};
+
+    #[test]
+    fn trees_follow_the_first_request_for_each_sort_set_of_doors_and_polygon() {
+        let doors: [&[u16]; 4] = [&[], &[2], &[2, 5], &[5]];
+        let mut requests = Requests::default();
+        let mut seen: Vec<Leads> = Vec::new();
+        for index in 0..4096 {
+            let key = (index * 197) % 512;
+            let sort = key % 4;
+            let barred = doors[(key / 4) % 4];
+            let poly = PolyRef {
+                tile: [i32::try_from(key / 32).unwrap(), 0],
+                poly: u16::try_from((key / 16) % 2).unwrap(),
+            };
+            let goal = Leads {
+                sort,
+                barred: barred.to_vec(),
+                poly,
+            };
+            let first = seen.iter().position(|old| *old == goal).unwrap_or_else(|| {
+                seen.push(goal);
+                seen.len() - 1
+            });
+            assert_eq!(requests.tree(sort, barred, poly), first);
+        }
+        assert_eq!(seen.len(), 512);
+        assert!(requests.trees == seen);
+    }
+
+    #[test]
+    fn a_tick_that_runs_out_of_route_work_resumes_and_replays_in_the_same_order() {
+        fn spawn(mut spawn: Entities<'_>) {
+            for i in 0..384 {
+                let mut walker = Walker3d::new();
+                let x = i % 24;
+                let z = i / 24;
+                walker.run_to(match i % 7 {
+                    0 => vec3(2, 0, 9),
+                    1 => vec3(1200, 0, 1000),
+                    2 => vec3(x * 2 + 4, 0, z * 2 + 2),
+                    _ => vec3(49 - x * 2, 0, 31 - z * 2),
+                });
+                spawn.spawn((
+                    Transform3d::at(x * 2 + 1, 0, z * 2 + 1),
+                    Collider3d::capsule(0.35, 1.8).standing(),
+                    walker,
+                ));
+            }
+        }
+        let mut game = Game::new("Routes")
+            .max_entities(512)
+            .scene(|s: &mut Scene| {
+                s.ground(Ground::flat().on(Layer::new("ground")));
+                s.on_enter(spawn);
+                s.rules(walkers3d::step);
+            })
+            .test()
+            .unwrap();
+        // 329 requests for 54 trees use all 10,000 settlements on the
+        // first tick, then 8,324 on the next. Recorded before indexing.
+        let digests = [14_555_865_086_195_037_017, 16_614_893_880_737_663_486];
+        for digest in digests {
+            game.step().unwrap();
+            assert_eq!(game.digest(), digest);
+        }
+        game.rewind(2).unwrap();
+        for digest in digests {
+            assert!(game.replay_next().unwrap());
+            assert_eq!(game.digest(), digest);
+        }
+    }
 
     #[test]
     fn one_search_for_a_common_target_and_bounded_search_for_distinct_targets() {
