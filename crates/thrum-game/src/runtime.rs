@@ -23,6 +23,7 @@ use crate::{
 };
 
 pub(crate) mod image;
+mod leases;
 #[cfg(test)]
 mod resource_tests;
 
@@ -251,113 +252,134 @@ impl SceneValues {
     }
 }
 
-pub(crate) struct ResourceSlot {
-    pub(crate) value: ValueRef,
-    pub(crate) local: bool,
-    active: bool,
-    // True only for a complete payload checked after its final edit.
-    // Copies can inherit this fact only by sharing that same immutable Arc.
-    verified: bool,
-    // History and readers carry the value alone. Only a writer needs a pool.
-    pool: Option<Box<ValuePool>>,
-}
+use slot::ResourceSlot;
 
-/// Values made by this writer and lent to older snapshots. A read-only slot
-/// never queues a borrowed value. Otherwise every copy of history would hold
-/// its own copy of the retirement ring and no allocation would become free.
-#[derive(Default)]
-struct ValuePool {
-    values: std::collections::VecDeque<ValueRef>,
-    owns_current: bool,
-}
-
-impl ValuePool {
-    fn retired(&mut self) -> Option<ValueRef> {
-        // With ordered retirement the next free entry is at the front. A
-        // reader may have held that page while newer pages were returned.
-        let index = self.values.iter().position(|v| Arc::strong_count(v) == 1)?;
-        self.values.remove(index)
+/// A successful check certifies a particular immutable payload. Keep both
+/// private so even image and history code must edit through this boundary.
+mod slot {
+    use super::{Data, Error, Resources, Result, Value, ValueRef, check_value, leases::Pool};
+    use std::{any::TypeId, sync::Arc};
+    pub(super) struct ResourceSlot {
+        value: ValueRef,
+        pub(super) local: bool,
+        pub(super) active: bool,
+        // True only for a complete payload checked after its final edit.
+        // Copies can inherit this fact only by sharing that same immutable Arc.
+        verified: bool,
+        // History and readers carry the value alone. Only a writer needs a pool.
+        pool: Option<Box<Pool<dyn Value>>>,
     }
 
-    fn copy(&mut self, value: &dyn Value) -> ValueRef {
-        let Some(mut next) = self.retired() else {
-            return value.copy_arc();
-        };
-        value.copy_to(Arc::get_mut(&mut next).expect("slot owns the only reference"));
-        next
-    }
-
-    fn install(&mut self, current: &mut ValueRef, fresh: ValueRef) {
-        let old = std::mem::replace(current, fresh);
-        if std::mem::replace(&mut self.owns_current, true) {
-            self.values.push_back(old);
+    impl ResourceSlot {
+        pub(super) fn value(&self) -> &ValueRef {
+            &self.value
         }
-    }
-}
 
-impl ResourceSlot {
-    fn shared(value: ValueRef, local: bool) -> Self {
-        Self {
-            value,
-            local,
-            active: true,
-            verified: false,
-            pool: None,
+        pub(super) fn verified(&self) -> bool {
+            self.verified
         }
-    }
 
-    fn share(&mut self, source: &Self) {
-        self.active = source.active;
-        self.verified = source.verified;
-        if Arc::ptr_eq(&self.value, &source.value) {
-            return;
-        }
-        let old = std::mem::replace(&mut self.value, Arc::clone(&source.value));
-        if let Some(pool) = &mut self.pool
-            && std::mem::take(&mut pool.owns_current)
-        {
-            pool.values.push_back(old);
-        }
-    }
-
-    /// Take a private value, optionally overwriting it in the same copy.
-    fn edit(&mut self, replace: Option<&dyn Value>) -> &mut dyn Value {
-        self.verified = false;
-        if Arc::strong_count(&self.value) == 1 {
-            let value = Arc::get_mut(&mut self.value).expect("private value");
-            if let Some(source) = replace {
-                source.copy_to(value);
+        pub(super) fn snapshot(&self) -> Self {
+            Self {
+                verified: self.verified,
+                active: self.active,
+                ..Self::shared(Arc::clone(&self.value), self.local)
             }
-            return value;
         }
-        let pool = self.pool.get_or_insert_with(Box::default);
-        let fresh = pool.copy(replace.unwrap_or(self.value.as_ref()));
-        pool.install(&mut self.value, fresh);
-        Arc::get_mut(&mut self.value).expect("unpublished value")
+
+        pub(super) fn shared(value: ValueRef, local: bool) -> Self {
+            Self {
+                value,
+                local,
+                active: true,
+                verified: false,
+                pool: None,
+            }
+        }
+
+        pub(super) fn share(&mut self, source: &Self) {
+            self.active = source.active;
+            self.verified = source.verified;
+            if Arc::ptr_eq(&self.value, &source.value) {
+                return;
+            }
+            let old = std::mem::replace(&mut self.value, Arc::clone(&source.value));
+            if let Some(pool) = &mut self.pool {
+                pool.release(old);
+            }
+        }
+
+        /// Take a private value, optionally overwriting it in the same copy.
+        pub(super) fn edit(&mut self, replace: Option<&dyn Value>) -> &mut dyn Value {
+            self.verified = false;
+            // A weak observer can still access a sole strong owner's allocation.
+            if Arc::get_mut(&mut self.value).is_some() {
+                let value = Arc::get_mut(&mut self.value).expect("private value");
+                if let Some(source) = replace {
+                    source.copy_to(value);
+                }
+                return value;
+            }
+            let pool = self.pool.get_or_insert_with(Box::default);
+            let source = replace.unwrap_or(self.value.as_ref());
+            let fresh = if let Some(mut slot) = pool.retired() {
+                source.copy_to(Arc::get_mut(&mut slot).expect("retired value"));
+                slot
+            } else {
+                source.copy_arc()
+            };
+            pool.install(&mut self.value, fresh);
+            Arc::get_mut(&mut self.value).expect("unpublished value")
+        }
+
+        /// Move an owned payload into the current slot or a free one. Return
+        /// the previous payload so the next rule can reuse its buffers.
+        pub(super) fn store<T: Data>(&mut self, value: T) -> Option<T> {
+            fn exchange<T: Data>(place: &mut dyn Value, value: T) -> T {
+                let target = place.any_mut().downcast_mut::<T>().expect("resource slot");
+                std::mem::replace(target, value)
+            }
+
+            self.verified = false;
+            if let Some(place) = Arc::get_mut(&mut self.value) {
+                return Some(exchange(place, value));
+            }
+            let pool = self.pool.get_or_insert_with(Box::default);
+            let (fresh, previous): (ValueRef, Option<T>) = if let Some(mut slot) = pool.retired() {
+                let place = Arc::get_mut(&mut slot).expect("retired resource");
+                let previous = exchange(place, value);
+                (slot, Some(previous))
+            } else {
+                (Arc::new(value), None)
+            };
+            pool.install(&mut self.value, fresh);
+            previous
+        }
     }
 
-    /// Move an owned payload into the current slot or a free one. Return
-    /// the previous payload so the next rule can reuse its buffers.
-    fn store<T: Data>(&mut self, value: T) -> Option<T> {
-        fn exchange<T: Data>(place: &mut dyn Value, value: T) -> T {
-            let target = place.any_mut().downcast_mut::<T>().expect("resource slot");
-            std::mem::replace(target, value)
+    impl Resources {
+        /// Validate the exact value being published. A refusal leaves the
+        /// current value, including any outstanding snapshots, unchanged.
+        pub(crate) fn commit_rule<T: Data>(&mut self, value: T) -> Result<Option<T>> {
+            check_value(&value)?;
+            let slot = self
+                .0
+                .iter_mut()
+                .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
+                .ok_or_else(|| Error::invalid(value.label(), "resource is not active"))?;
+            let previous = slot.store(value);
+            slot.verified = true;
+            Ok(previous)
         }
+    }
 
-        self.verified = false;
-        if let Some(place) = Arc::get_mut(&mut self.value) {
-            return Some(exchange(place, value));
+    #[cfg(test)]
+    mod pool_tests {
+        impl super::ResourceSlot {
+            pub(in super::super) fn retired_count(&self) -> Option<usize> {
+                self.pool.as_ref().map(|pool| pool.len())
+            }
         }
-        let pool = self.pool.get_or_insert_with(Box::default);
-        let (fresh, previous): (ValueRef, Option<T>) = if let Some(mut slot) = pool.retired() {
-            let place = Arc::get_mut(&mut slot).expect("retired resource");
-            let previous = exchange(place, value);
-            (slot, Some(previous))
-        } else {
-            (Arc::new(value), None)
-        };
-        pool.install(&mut self.value, fresh);
-        previous
     }
 }
 
@@ -398,7 +420,7 @@ impl Clone for Resources {
                 .0
                 .iter()
                 .zip(&source.0)
-                .all(|(a, b)| a.local == b.local && a.value.id() == b.value.id())
+                .all(|(a, b)| a.local == b.local && a.value().id() == b.value().id())
         {
             for (slot, from) in self.0.iter_mut().zip(&source.0) {
                 slot.share(from);
@@ -412,14 +434,11 @@ impl Clone for Resources {
             if let Some(slot) = self
                 .0
                 .iter_mut()
-                .find(|slot| slot.local == from.local && slot.value.id() == from.value.id())
+                .find(|slot| slot.local == from.local && slot.value().id() == from.value().id())
             {
                 slot.share(from);
             } else {
-                self.0.push(ResourceSlot {
-                    verified: from.verified,
-                    ..ResourceSlot::shared(Arc::clone(&from.value), from.local)
-                });
+                self.0.push(from.snapshot());
             }
         }
         self.sort_slots();
@@ -437,41 +456,52 @@ impl Resources {
 
     pub(crate) fn update_players(&mut self, roster: &crate::player::Roster, new_tick: bool) {
         for slot in &mut self.0 {
-            if slot.active && slot.value.tracks_players() {
+            if slot.active && slot.value().tracks_players() {
                 slot.edit(None)
                     .update_players(crate::Players(roster), new_tick);
             }
         }
     }
 
-    pub(crate) fn active(&self) -> impl Iterator<Item = &ResourceSlot> {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&dyn Value, bool)> {
+        self.active()
+            .map(|slot| (slot.value().as_ref(), slot.local))
+    }
+
+    fn encode_pending(&self, digest: &mut Digest<'_>) {
+        for slot in self.active().filter(|slot| !slot.verified()) {
+            slot.value().encode_value(digest);
+        }
+    }
+
+    fn active(&self) -> impl Iterator<Item = &ResourceSlot> {
         self.0.iter().filter(|slot| slot.active)
     }
 
     #[cfg(any(feature = "dev", feature = "multiplayer"))]
     pub(crate) fn value(&self, kind: TypeId) -> Option<&dyn Value> {
         self.active()
-            .find(|slot| slot.value.id() == kind)
-            .map(|slot| slot.value.as_ref())
+            .find(|slot| slot.value().id() == kind)
+            .map(|slot| slot.value().as_ref())
     }
 
     pub(crate) fn get<T: Data>(&self) -> Option<&T> {
         self.active()
-            .find_map(|slot| slot.value.any().downcast_ref())
+            .find_map(|slot| slot.value().any().downcast_ref())
     }
 
     pub(crate) fn shared<T: Data>(&self) -> Option<Arc<T>> {
         let slot = self
             .active()
-            .find(|slot| slot.value.id() == TypeId::of::<T>())?;
-        let any: Arc<dyn Any + Send + Sync> = Arc::<dyn Value>::clone(&slot.value);
+            .find(|slot| slot.value().id() == TypeId::of::<T>())?;
+        let any: Arc<dyn Any + Send + Sync> = Arc::<dyn Value>::clone(slot.value());
         any.downcast().ok()
     }
 
     pub(crate) fn get_mut<T: Data>(&mut self) -> Option<&mut T> {
         self.0
             .iter_mut()
-            .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
+            .find(|slot| slot.active && slot.value().id() == TypeId::of::<T>())
             .and_then(|slot| slot.edit(None).any_mut().downcast_mut())
     }
 
@@ -479,31 +509,17 @@ impl Resources {
         if let Some(slot) = self
             .0
             .iter_mut()
-            .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
+            .find(|slot| slot.active && slot.value().id() == TypeId::of::<T>())
         {
             drop(slot.store(value));
         }
-    }
-
-    /// Validate the exact value being published. A refusal leaves the
-    /// current value, including any outstanding snapshots, unchanged.
-    pub(crate) fn commit_rule<T: Data>(&mut self, value: T) -> Result<Option<T>> {
-        check_value(&value)?;
-        let slot = self
-            .0
-            .iter_mut()
-            .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
-            .ok_or_else(|| Error::invalid(value.label(), "resource is not active"))?;
-        let previous = slot.store(value);
-        slot.verified = true;
-        Ok(previous)
     }
 
     pub(crate) fn update(&mut self, value: &dyn Value) -> Result {
         let slot = self
             .0
             .iter_mut()
-            .find(|slot| slot.active && slot.value.id() == value.id())
+            .find(|slot| slot.active && slot.value().id() == value.id())
             .ok_or_else(|| Error::invalid(value.label(), "resource is not active"))?;
         slot.edit(Some(value));
         Ok(())
@@ -513,7 +529,7 @@ impl Resources {
         if let Some(slot) = self
             .0
             .iter_mut()
-            .find(|slot| slot.value.id() == value.id() && slot.local == local)
+            .find(|slot| slot.value().id() == value.id() && slot.local == local)
         {
             slot.edit(Some(value));
             slot.active = true;
@@ -526,13 +542,13 @@ impl Resources {
     fn sort_slots(&mut self) {
         let epoch = self.epoch();
         self.0.sort_unstable_by_key(|slot| {
-            let value = slot.value.as_ref();
+            let value = slot.value().as_ref();
             (epoch.name(value), epoch.schema(value), !slot.local)
         });
     }
 
     pub(crate) fn types(&self) -> Vec<TypeId> {
-        self.active().map(|slot| slot.value.id()).collect()
+        self.active().map(|slot| slot.value().id()).collect()
     }
 
     pub(crate) fn remove_scene(&mut self) {
@@ -544,11 +560,11 @@ impl Resources {
     fn encode(&self, digest: &mut Digest<'_>) {
         (self.active().count() as u64).encode(digest);
         for slot in self.active() {
-            let name = self.epoch().name(slot.value.as_ref());
+            let name = self.epoch().name(slot.value().as_ref());
             (name.len() as u64).encode(digest);
             digest.bytes(name.as_bytes());
             slot.local.encode(digest);
-            slot.value.encode_value(digest);
+            slot.value().encode_value(digest);
         }
     }
 }
@@ -559,8 +575,8 @@ impl PartialEq for Resources {
         self.active().all(|slot| {
             other.next().is_some_and(|rhs| {
                 slot.local == rhs.local
-                    && (Arc::ptr_eq(&slot.value, &rhs.value)
-                        || slot.value.equals(rhs.value.as_ref()))
+                    && (Arc::ptr_eq(slot.value(), rhs.value())
+                        || slot.value().equals(rhs.value().as_ref()))
             })
         }) && other.next().is_none()
     }
@@ -1267,7 +1283,7 @@ impl AuthorityState {
             .into_iter()
             .map(|value| (value, true))
             .chain(self.resources.active().filter_map(move |slot| {
-                let value = slot.value.as_ref();
+                let value = slot.value().as_ref();
                 scene
                     .is_none_or(|scene| scene.id() != value.id())
                     .then_some((value, false))
@@ -2076,7 +2092,7 @@ impl PublishedContext {
             self.resources
                 .values
                 .active()
-                .map(|slot| ResourceSlot::shared(slot.value.copy_arc(), slot.local)),
+                .map(|slot| ResourceSlot::shared(slot.value().copy_arc(), slot.local)),
         );
         Self {
             #[cfg(not(thrum_flat))]
@@ -2133,7 +2149,7 @@ impl ContextPool {
         state: &AuthorityState,
         collect: impl FnOnce(&mut PublishedContext),
     ) -> Arc<PublishedContext> {
-        let slot = if let Some(i) = self.0.iter().position(|v| Arc::strong_count(v) == 1) {
+        let slot = if let Some(i) = leases::unobserved(self.0.iter_mut()) {
             &mut self.0[i]
         } else {
             self.0.push(Arc::default());

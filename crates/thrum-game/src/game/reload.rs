@@ -82,11 +82,11 @@ impl WorldShape {
             })
             .collect();
         let global_resources = global_resources
-            .active()
-            .map(|slot| ResourceShape {
-                name: epoch.label(slot.value.label(), slot.value.name()),
-                schema: epoch.schema(slot.value.as_ref()),
-                local: slot.local,
+            .entries()
+            .map(|(value, local)| ResourceShape {
+                name: epoch.label(value.label(), value.name()),
+                schema: epoch.schema(value),
+                local,
             })
             .collect();
         let scenes = (0..program.scene_plans_count())

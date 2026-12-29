@@ -165,10 +165,10 @@ fn one_slow_reader_does_not_pin_the_rest_of_a_writers_slots() {
         }
         assert_eq!(current.get::<Counter>().unwrap().0, i);
     }
-    assert!(writer.0[0].pool.as_ref().unwrap().values.len() <= 4);
+    assert!(writer.0[0].retired_count().unwrap() <= 4);
     for (state, i) in held.iter().zip([1, 3, 5]) {
         assert_eq!(state.get::<Counter>().unwrap().0, i);
-        assert!(state.0[0].pool.is_none());
+        assert!(state.0[0].retired_count().is_none());
     }
 }
 
@@ -214,4 +214,50 @@ fn an_optional_edit_validates_before_replacement_and_mutation_revokes_it() -> Re
     assert_eq!(game.resource::<Speed>()?.0, Num::ZERO);
     assert_eq!(held.get::<Speed>().expect("held").0, Num::ONE);
     Ok(())
+}
+
+#[test]
+fn weak_reader_cannot_turn_a_private_edit_into_a_panic() {
+    use std::sync::Arc;
+    #[derive(crate::Resource)]
+    struct Counter(u32);
+    let mut resources = super::Resources::default();
+    resources.install(&Counter(1), false);
+    let observer = Arc::downgrade(&resources.shared::<Counter>().unwrap());
+    resources.get_mut::<Counter>().unwrap().0 = 2;
+    assert_eq!(resources.get::<Counter>().unwrap().0, 2);
+    assert!(observer.upgrade().is_none_or(|old| old.0 == 1));
+}
+
+#[test]
+fn a_retired_resource_with_a_weak_observer_is_still_the_old_generation() -> Result {
+    use std::sync::Arc;
+    #[derive(crate::Resource)]
+    struct Counter(u32);
+    let mut seed = super::Resources::default();
+    seed.install(&Counter(0), false);
+    let mut resources = seed.clone();
+    resources.commit_rule(Counter(1))?;
+    let first = resources.shared::<Counter>().unwrap();
+    let observer = Arc::downgrade(&first);
+    resources.commit_rule(Counter(2))?;
+    drop(first);
+    let previous = resources.clone();
+    resources.commit_rule(Counter(3))?;
+    assert_eq!(previous.get::<Counter>().unwrap().0, 2);
+    assert_eq!(resources.get::<Counter>().unwrap().0, 3);
+    assert!(observer.upgrade().is_none_or(|old| old.0 == 1));
+    Ok(())
+}
+
+#[test]
+fn a_weak_observer_of_a_published_context_never_sees_the_next_one() {
+    use std::sync::Arc;
+    let mut pool = super::ContextPool::default();
+    let state = super::AuthorityState::default();
+    let first = pool.seal(&state, |_| {});
+    let observer = Arc::downgrade(&first);
+    drop(first);
+    let next = pool.seal(&state, |_| {});
+    assert!(!observer.ptr_eq(&Arc::downgrade(&next)));
 }

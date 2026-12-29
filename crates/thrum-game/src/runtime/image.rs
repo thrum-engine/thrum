@@ -128,9 +128,9 @@ impl Resources {
     pub(crate) fn write_image(&self, digest: &mut Digest<'_>) {
         (self.active().count() as u64).encode(digest);
         for slot in self.active() {
-            self.epoch().schema(slot.value.as_ref()).encode(digest);
+            self.epoch().schema(slot.value().as_ref()).encode(digest);
             slot.local.encode(digest);
-            slot.value.encode_value(digest);
+            slot.value().encode_value(digest);
         }
     }
 
@@ -150,13 +150,13 @@ impl Resources {
         )?;
         let mut active = Vec::with_capacity(count);
         for slot in layout.active() {
-            if u128::decode(reader)? != layout.epoch().schema(slot.value.as_ref())
+            if u128::decode(reader)? != layout.epoch().schema(slot.value().as_ref())
                 || bool::decode(reader)? != slot.local
             {
                 return Err(StateDecodeError::Invalid);
             }
-            let owner = Some(format!("resource {}", slot.value.label()));
-            let value = slot.value.read_image_value(reader, content, owner)?;
+            let owner = Some(format!("resource {}", slot.value().label()));
+            let value = slot.value().read_image_value(reader, content, owner)?;
             active.push(ResourceSlot::shared(value, slot.local));
         }
         Ok(Self(active, layout.epoch()))
@@ -641,11 +641,8 @@ struct PendingChecks<'a>(&'a super::AuthorityState);
 
 impl StateEncode for PendingChecks<'_> {
     fn encode(&self, digest: &mut Digest<'_>) {
-        self.0.encode_with_resources(digest, |resources, digest| {
-            for slot in resources.active().filter(|slot| !slot.verified) {
-                slot.value.encode_value(digest);
-            }
-        });
+        self.0
+            .encode_with_resources(digest, Resources::encode_pending);
     }
 }
 
