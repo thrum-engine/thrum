@@ -484,6 +484,23 @@ impl thrum_render::contribution::RenderFeature for RagdollOverlay {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for RagdollOverlay {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let (Some(pipeline), Some(buffer)) = (&self.pipeline, &self.buffer)
+            && !self.vertices.is_empty()
+        {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..u32::try_from(self.vertices.len()).unwrap_or(0), 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for RagdollOverlay {}
+impl thrum_render::contribution::FeaturePicking for RagdollOverlay {}
+impl thrum_render::contribution::FeatureShadows for RagdollOverlay {}
+impl thrum_render::contribution::FeatureCameras for RagdollOverlay {}
+impl thrum_render::contribution::FeatureEffects for RagdollOverlay {}
+impl thrum_render::contribution::FeatureQuality for RagdollOverlay {}
 impl FeatureEntry for RagdollOverlay {
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         let device = surface.device;
@@ -569,14 +586,4 @@ impl FeatureEntry for RagdollOverlay {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let (Some(pipeline), Some(buffer)) = (&self.pipeline, &self.buffer)
-            && !self.vertices.is_empty()
-        {
-            pass.set_pipeline(pipeline);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..u32::try_from(self.vertices.len()).unwrap_or(0), 0..1);
-        }
-    }
 }

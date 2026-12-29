@@ -42,32 +42,15 @@ impl thrum_render::contribution::RenderFeature for MainOnly {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for MainOnly {
-    fn rebuild(
-        &mut self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<(), thrum_render::runtime::FrameError> {
-        assert!(surface.secondary_surfaces.is_empty());
-        assert!(surface.secondary_views.is_empty());
-        self.0.prepared.fetch_add(1, Ordering::Relaxed);
-        Ok(())
-    }
-
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
-        self.0.uploaded.fetch_add(1, Ordering::Relaxed);
-    }
-
+impl thrum_render::contribution::FeatureDraw for MainOnly {
     fn draw(&self, _: &mut wgpu::RenderPass<'_>) {
         self.0.drawn.fetch_add(1, Ordering::Relaxed);
     }
-
+}
+impl thrum_render::contribution::FeatureLate for MainOnly {}
+impl thrum_render::contribution::FeaturePicking for MainOnly {}
+impl thrum_render::contribution::FeatureShadows for MainOnly {}
+impl thrum_render::contribution::FeatureCameras for MainOnly {
     fn encode_secondary_upload(
         &mut self,
         _: &mut wgpu::CommandEncoder,
@@ -88,6 +71,30 @@ impl FeatureEntry for MainOnly {
         _: &mut wgpu::RenderPass<'_>,
     ) {
         panic!("main-only contribution received view Sun draw");
+    }
+}
+impl thrum_render::contribution::FeatureEffects for MainOnly {}
+impl thrum_render::contribution::FeatureQuality for MainOnly {}
+impl FeatureEntry for MainOnly {
+    fn rebuild(
+        &mut self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<(), thrum_render::runtime::FrameError> {
+        assert!(surface.secondary_surfaces.is_empty());
+        assert!(surface.secondary_views.is_empty());
+        self.0.prepared.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
+        self.0.uploaded.fetch_add(1, Ordering::Relaxed);
     }
 }
 

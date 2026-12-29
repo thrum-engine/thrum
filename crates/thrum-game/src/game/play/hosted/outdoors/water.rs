@@ -8,6 +8,7 @@ use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
+use thrum_render::contribution::FeatureQuality as _;
 
 use thrum_app::GameError;
 use thrum_render::{

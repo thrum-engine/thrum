@@ -124,21 +124,16 @@ impl thrum_render::contribution::RenderFeature for TickQuery {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for TickQuery {
+impl thrum_render::contribution::FeatureDraw for TickQuery {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
-
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses::default()
-    }
-
-    fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
-        Ok(())
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
+}
+impl thrum_render::contribution::FeatureLate for TickQuery {}
+impl thrum_render::contribution::FeaturePicking for TickQuery {}
+impl thrum_render::contribution::FeatureShadows for TickQuery {}
+impl thrum_render::contribution::FeatureCameras for TickQuery {}
+impl thrum_render::contribution::FeatureEffects for TickQuery {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             tick_passes: vec![TickPass {
@@ -157,6 +152,18 @@ impl FeatureEntry for TickQuery {
         assert_eq!(passes, [0]);
         assert!(self.0.swap(false, Ordering::Relaxed));
     }
+}
+impl thrum_render::contribution::FeatureQuality for TickQuery {}
+impl FeatureEntry for TickQuery {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses::default()
+    }
+
+    fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
 }
 
 const STEP: Duration = Duration::from_millis(20);

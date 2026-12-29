@@ -574,6 +574,20 @@ impl crate::contribution::RenderFeature for Veil {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Veil {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(pipeline) = &self.pipeline {
+            pass.set_pipeline(pipeline);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+impl crate::contribution::FeatureLate for Veil {}
+impl crate::contribution::FeaturePicking for Veil {}
+impl crate::contribution::FeatureShadows for Veil {}
+impl crate::contribution::FeatureCameras for Veil {}
+impl crate::contribution::FeatureEffects for Veil {}
+impl crate::contribution::FeatureQuality for Veil {}
 impl FeatureEntry for Veil {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()
@@ -644,12 +658,6 @@ impl FeatureEntry for Veil {
         _: &mut wgpu::CommandEncoder,
         _: &crate::contribution::ContributionFrame,
     ) {
-    }
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(pipeline) = &self.pipeline {
-            pass.set_pipeline(pipeline);
-            pass.draw(0..3, 0..1);
-        }
     }
 }
 

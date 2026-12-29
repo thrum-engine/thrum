@@ -6,6 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
+use thrum_render::contribution::FeatureEffects as _;
 
 use glam::{Mat4, Vec3};
 use thrum_asset::{
@@ -166,6 +167,20 @@ impl thrum_render::contribution::RenderFeature for Observe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Observe {}
+impl thrum_render::contribution::FeatureLate for Observe {}
+impl thrum_render::contribution::FeaturePicking for Observe {}
+impl thrum_render::contribution::FeatureShadows for Observe {}
+impl thrum_render::contribution::FeatureCameras for Observe {
+    fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
+        vec![SecondaryViewSlot::new(1.0).expect("secondary slot")]
+    }
+    fn secondary_views_enabled(&self) -> bool {
+        true
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Observe {}
+impl thrum_render::contribution::FeatureQuality for Observe {}
 impl FeatureEntry for Observe {
     fn supports_candidate_preparation(&self) -> bool {
         true
@@ -188,12 +203,6 @@ impl FeatureEntry for Observe {
             self.effect_graph(),
             move |observer: &mut Self| observer.attach(slot),
         ))
-    }
-    fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
-        vec![SecondaryViewSlot::new(1.0).expect("secondary slot")]
-    }
-    fn secondary_views_enabled(&self) -> bool {
-        true
     }
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {

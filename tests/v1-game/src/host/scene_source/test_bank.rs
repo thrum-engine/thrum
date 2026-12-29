@@ -85,6 +85,92 @@ impl thrum_render::contribution::RenderFeature for TestBank {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for TestBank {}
+impl thrum_render::contribution::FeatureLate for TestBank {}
+impl thrum_render::contribution::FeaturePicking for TestBank {}
+impl thrum_render::contribution::FeatureShadows for TestBank {}
+impl thrum_render::contribution::FeatureCameras for TestBank {}
+impl thrum_render::contribution::FeatureEffects for TestBank {
+    fn effect_graph(&self) -> EffectGraph {
+        let Some(gpu) = &self.0 else {
+            return EffectGraph::default();
+        };
+        let write = AccessKind::StorageWrite;
+        let uniform = AccessKind::UniformRead;
+        EffectGraph {
+            resources: vec![
+                (
+                    ResourceDescriptor::of_texture(&gpu.medium.coefficients),
+                    ResourceScope::Imported { initialized: false },
+                ),
+                (
+                    ResourceDescriptor::Texture {
+                        dimension: TextureKind::D3 {
+                            depth: gpu.band.depth_or_array_layers(),
+                        },
+                        width: gpu.band.width(),
+                        height: gpu.band.height(),
+                        layers: 1,
+                        mips: 1,
+                        samples: 1,
+                        format: gpu.band.format(),
+                        usage: gpu.band.usage(),
+                    },
+                    ResourceScope::Imported { initialized: false },
+                ),
+                uniform_resource(&gpu.medium.observer),
+                uniform_resource(&gpu.medium.history),
+                uniform_resource(&gpu.mapping),
+            ],
+            passes: vec![EffectPass {
+                name: PASS.into(),
+                cadence: EffectCadence::EveryFrame,
+                async_eligible: false,
+                accesses: vec![
+                    access(
+                        0,
+                        write,
+                        u64::from(gpu.medium.coefficients.depth_or_array_layers()),
+                    ),
+                    access(1, write, 1),
+                    access(2, uniform, gpu.medium.observer.size()),
+                    access(3, uniform, gpu.medium.history.size()),
+                    access(4, uniform, gpu.mapping.size()),
+                ],
+            }],
+            opaque_reads: vec![access(1, AccessKind::SampledRead, 1)],
+            chained: Vec::new(),
+            view_volume_media: vec![ViewVolumeResources {
+                coefficients: 0,
+                ground_band: Some(1),
+            }],
+            ..EffectGraph::default()
+        }
+    }
+
+    fn encode_effect(&mut self, _: usize, pass: &mut wgpu::ComputePass<'_>, _: &ContributionFrame) {
+        let Some(gpu) = &self.0 else {
+            return;
+        };
+        pass.set_pipeline(&gpu.pipelines[0]);
+        pass.set_bind_group(0, &gpu.groups[0], &[]);
+        let extent = gpu.medium.coefficients.size();
+        pass.dispatch_workgroups(
+            extent.width.div_ceil(8),
+            extent.height.div_ceil(8),
+            extent.depth_or_array_layers,
+        );
+        pass.set_pipeline(&gpu.pipelines[1]);
+        pass.set_bind_group(1, &gpu.groups[1], &[]);
+        let extent = gpu.band.size();
+        pass.dispatch_workgroups(
+            extent.width.div_ceil(8),
+            extent.height.div_ceil(8),
+            extent.depth_or_array_layers,
+        );
+    }
+}
+impl thrum_render::contribution::FeatureQuality for TestBank {}
 impl FeatureEntry for TestBank {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -174,84 +260,5 @@ impl FeatureEntry for TestBank {
             groups,
         });
         Ok(())
-    }
-
-    fn effect_graph(&self) -> EffectGraph {
-        let Some(gpu) = &self.0 else {
-            return EffectGraph::default();
-        };
-        let write = AccessKind::StorageWrite;
-        let uniform = AccessKind::UniformRead;
-        EffectGraph {
-            resources: vec![
-                (
-                    ResourceDescriptor::of_texture(&gpu.medium.coefficients),
-                    ResourceScope::Imported { initialized: false },
-                ),
-                (
-                    ResourceDescriptor::Texture {
-                        dimension: TextureKind::D3 {
-                            depth: gpu.band.depth_or_array_layers(),
-                        },
-                        width: gpu.band.width(),
-                        height: gpu.band.height(),
-                        layers: 1,
-                        mips: 1,
-                        samples: 1,
-                        format: gpu.band.format(),
-                        usage: gpu.band.usage(),
-                    },
-                    ResourceScope::Imported { initialized: false },
-                ),
-                uniform_resource(&gpu.medium.observer),
-                uniform_resource(&gpu.medium.history),
-                uniform_resource(&gpu.mapping),
-            ],
-            passes: vec![EffectPass {
-                name: PASS.into(),
-                cadence: EffectCadence::EveryFrame,
-                async_eligible: false,
-                accesses: vec![
-                    access(
-                        0,
-                        write,
-                        u64::from(gpu.medium.coefficients.depth_or_array_layers()),
-                    ),
-                    access(1, write, 1),
-                    access(2, uniform, gpu.medium.observer.size()),
-                    access(3, uniform, gpu.medium.history.size()),
-                    access(4, uniform, gpu.mapping.size()),
-                ],
-            }],
-            opaque_reads: vec![access(1, AccessKind::SampledRead, 1)],
-            chained: Vec::new(),
-            view_volume_media: vec![ViewVolumeResources {
-                coefficients: 0,
-                ground_band: Some(1),
-            }],
-            ..EffectGraph::default()
-        }
-    }
-
-    fn encode_effect(&mut self, _: usize, pass: &mut wgpu::ComputePass<'_>, _: &ContributionFrame) {
-        let Some(gpu) = &self.0 else {
-            return;
-        };
-        pass.set_pipeline(&gpu.pipelines[0]);
-        pass.set_bind_group(0, &gpu.groups[0], &[]);
-        let extent = gpu.medium.coefficients.size();
-        pass.dispatch_workgroups(
-            extent.width.div_ceil(8),
-            extent.height.div_ceil(8),
-            extent.depth_or_array_layers,
-        );
-        pass.set_pipeline(&gpu.pipelines[1]);
-        pass.set_bind_group(1, &gpu.groups[1], &[]);
-        let extent = gpu.band.size();
-        pass.dispatch_workgroups(
-            extent.width.div_ceil(8),
-            extent.height.div_ceil(8),
-            extent.depth_or_array_layers,
-        );
     }
 }

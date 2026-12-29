@@ -781,7 +781,7 @@ impl crate::contribution::RenderFeature for Drawer {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Drawer {
+impl crate::contribution::FeatureDraw for Drawer {
     fn pass_owners(&self, pass: ContributedPass) -> PassOwners {
         match pass {
             ContributedPass::Upload | ContributedPass::AfterOpaque(_) => {
@@ -791,137 +791,11 @@ impl FeatureEntry for Drawer {
         }
     }
 
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
-
-    fn effect_graph(&self) -> EffectGraph {
-        if let Some(gpu) = &self.gpu {
-            gpu.effect_graph()
-        } else {
-            EffectGraph {
-                late_sun_visibility: true,
-                after_opaque: vec![main_pass_decl()],
-                ..EffectGraph::default()
-            }
-        }
-    }
-
-    fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
-        let needed = shaft_extent(extent);
-        self.gpu
-            .as_ref()
-            .is_some_and(|gpu| needed[0] > gpu.shaft_extent[0] || needed[1] > gpu.shaft_extent[1])
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn extent_resize_job(
-        &self,
-        extent: [u32; 2],
-        _resize_secondary: bool,
-    ) -> Result<Option<ExtentResizeJob>, FrameError> {
-        let Some(gpu) = &self.gpu else {
-            return Ok(None);
-        };
-        let needed = shaft_extent(extent);
-        if needed[0] <= gpu.shaft_extent[0] && needed[1] <= gpu.shaft_extent[1] {
-            return Ok(None);
-        }
-        let next_extent = [
-            needed[0].max(gpu.shaft_extent[0]),
-            needed[1].max(gpu.shaft_extent[1]),
-        ];
-        let device = gpu.device.clone();
-        let falling = gpu.falling.clone();
-        let trace_layout = gpu.shaft_trace.layout().clone();
-        let blur_layout = gpu.blur_layout.clone();
-        let main_layout = gpu.main_layout.clone();
-        let compute_shafts = gpu.shaft_trace.is_compute();
-        Ok(Some(Box::new(move |_| {
-            let (shaft_raw, raw_view) = create_shaft_texture(&device, SHAFTS_PASS, next_extent);
-            let (shaft_blur, blur_view) =
-                create_shaft_texture(&device, SHAFTS_BLUR_PASS, next_extent);
-            let (trace_group, blur_group, main_group) = bind_shaft_groups(
-                &device,
-                &falling,
-                &raw_view,
-                &blur_view,
-                &trace_layout,
-                &blur_layout,
-                &main_layout,
-            );
-            let graph = build_effect_graph(
-                &ResourceDescriptor::of_texture(&shaft_raw),
-                &ResourceDescriptor::of_texture(&shaft_blur),
-                compute_shafts,
-            );
-            Ok(SecondaryResize::new(graph, move |drawer: &mut Self| {
-                if let Some(gpu) = &mut drawer.gpu {
-                    gpu.shaft_extent = next_extent;
-                    gpu.shaft_raw = shaft_raw;
-                    gpu.shaft_blur = shaft_blur;
-                    gpu.shaft_trace.set_group(trace_group);
-                    gpu.blur_group = blur_group;
-                    gpu.main_group = main_group;
-                }
-            }))
-        })))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        true
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
-        &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
-        let gpu = Self::prepare(surface)?;
-        let graph = gpu.effect_graph();
-        Ok(crate::contribution::ContributionCandidate::new(
-            self.passes(),
-            graph,
-            move |drawer: &mut Self| drawer.gpu = Some(gpu),
-        ))
-    }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.gpu = Some(Self::prepare(surface)?);
-        Ok(())
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let falling = *self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        self.active = if let Some(mut falling) = falling {
-            let mut active = active_draws(&falling);
-            let sun_up = frame
-                .environment
-                .is_none_or(|env| env.surface_sun.toward_sun[1] > -0.015);
-            if !sun_up {
-                active.flags &= !FLAG_SHAFTS;
-            }
-            if let Some(gpu) = &self.gpu {
-                #[expect(clippy::cast_precision_loss, reason = "a picture's height in pixels")]
-                let pixel = 1.0 / frame.render_extent[1].max(1) as f32;
-                falling.air[3] = pixel;
-                gpu.queue
-                    .write_buffer(&gpu.falling, 0, bytemuck::bytes_of(&falling));
-            }
-            active
-        } else {
-            ActiveDraws::default()
-        };
-    }
-
+}
+impl crate::contribution::FeatureLate for Drawer {
     fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
         match index {
             0 | 1 => self.active.has(FLAG_SHAFTS),
@@ -1026,7 +900,85 @@ impl FeatureEntry for Drawer {
             pass.draw(0..4, LEAVES_FIRST..LEAVES_FIRST + count);
         }
     }
+}
+impl crate::contribution::FeaturePicking for Drawer {}
+impl crate::contribution::FeatureShadows for Drawer {}
+impl crate::contribution::FeatureCameras for Drawer {
+    fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
+        let needed = shaft_extent(extent);
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| needed[0] > gpu.shaft_extent[0] || needed[1] > gpu.shaft_extent[1])
+    }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn extent_resize_job(
+        &self,
+        extent: [u32; 2],
+        _resize_secondary: bool,
+    ) -> Result<Option<ExtentResizeJob>, FrameError> {
+        let Some(gpu) = &self.gpu else {
+            return Ok(None);
+        };
+        let needed = shaft_extent(extent);
+        if needed[0] <= gpu.shaft_extent[0] && needed[1] <= gpu.shaft_extent[1] {
+            return Ok(None);
+        }
+        let next_extent = [
+            needed[0].max(gpu.shaft_extent[0]),
+            needed[1].max(gpu.shaft_extent[1]),
+        ];
+        let device = gpu.device.clone();
+        let falling = gpu.falling.clone();
+        let trace_layout = gpu.shaft_trace.layout().clone();
+        let blur_layout = gpu.blur_layout.clone();
+        let main_layout = gpu.main_layout.clone();
+        let compute_shafts = gpu.shaft_trace.is_compute();
+        Ok(Some(Box::new(move |_| {
+            let (shaft_raw, raw_view) = create_shaft_texture(&device, SHAFTS_PASS, next_extent);
+            let (shaft_blur, blur_view) =
+                create_shaft_texture(&device, SHAFTS_BLUR_PASS, next_extent);
+            let (trace_group, blur_group, main_group) = bind_shaft_groups(
+                &device,
+                &falling,
+                &raw_view,
+                &blur_view,
+                &trace_layout,
+                &blur_layout,
+                &main_layout,
+            );
+            let graph = build_effect_graph(
+                &ResourceDescriptor::of_texture(&shaft_raw),
+                &ResourceDescriptor::of_texture(&shaft_blur),
+                compute_shafts,
+            );
+            Ok(SecondaryResize::new(graph, move |drawer: &mut Self| {
+                if let Some(gpu) = &mut drawer.gpu {
+                    gpu.shaft_extent = next_extent;
+                    gpu.shaft_raw = shaft_raw;
+                    gpu.shaft_blur = shaft_blur;
+                    gpu.shaft_trace.set_group(trace_group);
+                    gpu.blur_group = blur_group;
+                    gpu.main_group = main_group;
+                }
+            }))
+        })))
+    }
+}
+impl crate::contribution::FeatureEffects for Drawer {
+    fn effect_graph(&self) -> EffectGraph {
+        if let Some(gpu) = &self.gpu {
+            gpu.effect_graph()
+        } else {
+            EffectGraph {
+                late_sun_visibility: true,
+                after_opaque: vec![main_pass_decl()],
+                ..EffectGraph::default()
+            }
+        }
+    }
+}
+impl crate::contribution::FeatureQuality for Drawer {
     fn quality_knobs(&self) -> Vec<QualityKnob> {
         self.quality.knobs().to_vec()
     }
@@ -1037,6 +989,61 @@ impl FeatureEntry for Drawer {
 
     fn commit_quality_knobs(&mut self) -> QualityInvalidation {
         self.quality.commit()
+    }
+}
+impl FeatureEntry for Drawer {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
+        let gpu = Self::prepare(surface)?;
+        let graph = gpu.effect_graph();
+        Ok(crate::contribution::ContributionCandidate::new(
+            self.passes(),
+            graph,
+            move |drawer: &mut Self| drawer.gpu = Some(gpu),
+        ))
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.gpu = Some(Self::prepare(surface)?);
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        let falling = *self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        self.active = if let Some(mut falling) = falling {
+            let mut active = active_draws(&falling);
+            let sun_up = frame
+                .environment
+                .is_none_or(|env| env.surface_sun.toward_sun[1] > -0.015);
+            if !sun_up {
+                active.flags &= !FLAG_SHAFTS;
+            }
+            if let Some(gpu) = &self.gpu {
+                #[expect(clippy::cast_precision_loss, reason = "a picture's height in pixels")]
+                let pixel = 1.0 / frame.render_extent[1].max(1) as f32;
+                falling.air[3] = pixel;
+                gpu.queue
+                    .write_buffer(&gpu.falling, 0, bytemuck::bytes_of(&falling));
+            }
+            active
+        } else {
+            ActiveDraws::default()
+        };
     }
 
     fn memory(&self) -> Vec<MemoryHeld> {

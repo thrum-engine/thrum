@@ -55,6 +55,64 @@ impl thrum_render::contribution::RenderFeature for DebugLoad {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for DebugLoad {}
+impl thrum_render::contribution::FeatureLate for DebugLoad {}
+impl thrum_render::contribution::FeaturePicking for DebugLoad {}
+impl thrum_render::contribution::FeatureShadows for DebugLoad {}
+impl thrum_render::contribution::FeatureCameras for DebugLoad {}
+impl thrum_render::contribution::FeatureEffects for DebugLoad {
+    fn effect_graph(&self) -> EffectGraph {
+        EffectGraph {
+            resources: vec![(
+                ResourceDescriptor::Buffer {
+                    bytes: BYTES,
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+                ResourceScope::Persistent {
+                    owner: 0,
+                    epoch: 0,
+                    initialized: true,
+                },
+            )],
+            passes: vec![EffectPass {
+                name: PASS.into(),
+                cadence: EffectCadence::Skippable,
+                async_eligible: false,
+                accesses: vec![EffectAccess {
+                    resource: 0,
+                    range: 0..BYTES,
+                    kind: AccessKind::StorageReadWrite,
+                    view: None,
+                    history: None,
+                }],
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn effect_runs(&self, _: usize, frame: &ContributionFrame) -> bool {
+        self.rounds != 0 && self.ticks.contains(&frame.time.tick)
+    }
+
+    fn encode_effect(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        let (pipeline, group) = self
+            .prepared
+            .as_ref()
+            .expect("debug load was prepared at attach");
+        let [x, y] = frame
+            .render_extent
+            .map(|size| size.div_ceil(8).min(MAX_AXIS));
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.dispatch_workgroups(x, y, 1);
+    }
+}
+impl thrum_render::contribution::FeatureQuality for DebugLoad {}
 impl FeatureEntry for DebugLoad {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -95,56 +153,5 @@ impl FeatureEntry for DebugLoad {
         Ok(())
     }
 
-    fn effect_graph(&self) -> EffectGraph {
-        EffectGraph {
-            resources: vec![(
-                ResourceDescriptor::Buffer {
-                    bytes: BYTES,
-                    usage: wgpu::BufferUsages::STORAGE,
-                },
-                ResourceScope::Persistent {
-                    owner: 0,
-                    epoch: 0,
-                    initialized: true,
-                },
-            )],
-            passes: vec![EffectPass {
-                name: PASS.into(),
-                cadence: EffectCadence::Skippable,
-                async_eligible: false,
-                accesses: vec![EffectAccess {
-                    resource: 0,
-                    range: 0..BYTES,
-                    kind: AccessKind::StorageReadWrite,
-                    view: None,
-                    history: None,
-                }],
-            }],
-            ..Default::default()
-        }
-    }
-
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn effect_runs(&self, _: usize, frame: &ContributionFrame) -> bool {
-        self.rounds != 0 && self.ticks.contains(&frame.time.tick)
-    }
-
-    fn encode_effect(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        let (pipeline, group) = self
-            .prepared
-            .as_ref()
-            .expect("debug load was prepared at attach");
-        let [x, y] = frame
-            .render_extent
-            .map(|size| size.div_ceil(8).min(MAX_AXIS));
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, group, &[]);
-        pass.dispatch_workgroups(x, y, 1);
-    }
 }

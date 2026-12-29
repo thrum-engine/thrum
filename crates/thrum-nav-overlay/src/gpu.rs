@@ -631,81 +631,8 @@ impl thrum_render::contribution::RenderFeature for NavOverlay {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for NavOverlay {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
-    fn effect_graph(&self) -> EffectGraph {
-        EffectGraph {
-            after_opaque: vec![
-                Self::grid_declaration(),
-                Self::solids_declaration(),
-                Self::declaration(),
-            ],
-            ..EffectGraph::default()
-        }
-    }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        // Every rebuild starts from empty sides and uploads the newest parts again.
-        self.gpu = Some(Gpu::new(surface, &self.style));
-        self.frame = None;
-        Ok(())
-    }
-
-    fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        // A recording that was never submitted commits nothing: restart from the last commit.
-        if let Some(gpu) = self.gpu.as_mut() {
-            gpu.extent_tentative = None;
-            for sides in &mut gpu.parts {
-                if let Some(job) = sides.job.as_mut() {
-                    job.tentative = job.committed;
-                }
-            }
-        }
-        let Some(gpu) = self
-            .gpu
-            .as_mut()
-            .filter(|gpu| gpu.generation == frame.generation)
-        else {
-            self.frame = None;
-            return;
-        };
-        gpu.copy_extent(encoder, frame.render_extent);
-        let snapshot = self.feed.try_snapshot();
-        if let Some(Snapshot {
-            visible, layers, ..
-        }) = &snapshot
-        {
-            self.frame = Some(FrameView {
-                visible: *visible,
-                layers: *layers,
-            });
-        }
-        // The newest part waits for the one in flight, so a part that changes every frame
-        // still reaches the screen. One of which nothing was submitted gives way to it.
-        let parts = snapshot.map(|snapshot| snapshot.parts);
-        for index in 0..PARTS {
-            let sides = &gpu.parts[index];
-            let Some(part) = parts.as_ref().map(|parts| &parts[index]) else {
-                break;
-            };
-            let held = match &sides.job {
-                Some(job) if job.committed > 0 => continue,
-                Some(job) => job.part.revision,
-                None => sides.drawn.revision,
-            };
-            if part.revision != held {
-                gpu.start(index, part.clone());
-            }
-        }
-        gpu.copy(encoder, self.style.upload_budget);
-    }
-
+impl thrum_render::contribution::FeatureDraw for NavOverlay {}
+impl thrum_render::contribution::FeatureLate for NavOverlay {
     fn after_opaque_runs(&self, index: usize, _frame: &ContributionFrame) -> bool {
         let (Some(gpu), Some(view)) = (self.gpu.as_ref(), self.frame.as_ref()) else {
             return false;
@@ -801,6 +728,86 @@ impl FeatureEntry for NavOverlay {
                 pass.draw(0..6, range);
             }
         }
+    }
+}
+impl thrum_render::contribution::FeaturePicking for NavOverlay {}
+impl thrum_render::contribution::FeatureShadows for NavOverlay {}
+impl thrum_render::contribution::FeatureCameras for NavOverlay {}
+impl thrum_render::contribution::FeatureEffects for NavOverlay {
+    fn effect_graph(&self) -> EffectGraph {
+        EffectGraph {
+            after_opaque: vec![
+                Self::grid_declaration(),
+                Self::solids_declaration(),
+                Self::declaration(),
+            ],
+            ..EffectGraph::default()
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for NavOverlay {}
+impl FeatureEntry for NavOverlay {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        // Every rebuild starts from empty sides and uploads the newest parts again.
+        self.gpu = Some(Gpu::new(surface, &self.style));
+        self.frame = None;
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        // A recording that was never submitted commits nothing: restart from the last commit.
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.extent_tentative = None;
+            for sides in &mut gpu.parts {
+                if let Some(job) = sides.job.as_mut() {
+                    job.tentative = job.committed;
+                }
+            }
+        }
+        let Some(gpu) = self
+            .gpu
+            .as_mut()
+            .filter(|gpu| gpu.generation == frame.generation)
+        else {
+            self.frame = None;
+            return;
+        };
+        gpu.copy_extent(encoder, frame.render_extent);
+        let snapshot = self.feed.try_snapshot();
+        if let Some(Snapshot {
+            visible, layers, ..
+        }) = &snapshot
+        {
+            self.frame = Some(FrameView {
+                visible: *visible,
+                layers: *layers,
+            });
+        }
+        // The newest part waits for the one in flight, so a part that changes every frame
+        // still reaches the screen. One of which nothing was submitted gives way to it.
+        let parts = snapshot.map(|snapshot| snapshot.parts);
+        for index in 0..PARTS {
+            let sides = &gpu.parts[index];
+            let Some(part) = parts.as_ref().map(|parts| &parts[index]) else {
+                break;
+            };
+            let held = match &sides.job {
+                Some(job) if job.committed > 0 => continue,
+                Some(job) => job.part.revision,
+                None => sides.drawn.revision,
+            };
+            if part.revision != held {
+                gpu.start(index, part.clone());
+            }
+        }
+        gpu.copy(encoder, self.style.upload_budget);
     }
 
     fn submitted(&mut self, _history_advanced: bool) {

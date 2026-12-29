@@ -277,21 +277,33 @@ impl thrum_render::contribution::RenderFeature for DualProbe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for DualProbe {
+impl thrum_render::contribution::FeatureDraw for DualProbe {}
+impl thrum_render::contribution::FeatureLate for DualProbe {
+    fn encode_after_opaque(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        let groups = self.size / 8;
+        for (pipeline, group) in &self.prepared {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(2, group, &[]);
+            pass.dispatch_workgroups(groups, groups, 1);
+        }
+    }
+}
+impl thrum_render::contribution::FeaturePicking for DualProbe {}
+impl thrum_render::contribution::FeatureShadows for DualProbe {}
+impl thrum_render::contribution::FeatureCameras for DualProbe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         self.mirror
             .iter()
             .map(|_| SecondaryViewSlot::new(1.0).expect("slot"))
             .collect()
     }
-
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: self.mirror.is_some(),
-            compute: false,
-        }
-    }
-
+}
+impl thrum_render::contribution::FeatureEffects for DualProbe {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             resources: vec![(
@@ -309,25 +321,20 @@ impl FeatureEntry for DualProbe {
             ..EffectGraph::default()
         }
     }
+}
+impl thrum_render::contribution::FeatureQuality for DualProbe {}
+impl FeatureEntry for DualProbe {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: self.mirror.is_some(),
+            compute: false,
+        }
+    }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
         if let (Some(slot), Some((request, _))) = (&self.slot, &self.mirror) {
             slot.request(&request.lock().expect("mirror"))
                 .expect("mirror request");
-        }
-    }
-
-    fn encode_after_opaque(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        let groups = self.size / 8;
-        for (pipeline, group) in &self.prepared {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(2, group, &[]);
-            pass.dispatch_workgroups(groups, groups, 1);
         }
     }
 

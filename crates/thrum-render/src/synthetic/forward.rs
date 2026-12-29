@@ -135,7 +135,9 @@ impl PreparedSynthetic {
             CameraDraw::Forward,
         )?;
         self.draw_camera(&mut pass, target, CameraDraw::Forward)?;
-        if contribution.is_some_and(FeatureEntry::shades) {
+        if let Some(feature) = contribution
+            && feature.shades()
+        {
             self.light_shaded(
                 &mut pass,
                 target,

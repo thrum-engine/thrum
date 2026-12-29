@@ -659,6 +659,21 @@ fn sun_cascades_gpu_casters_left_out_of_one_picture_come_back() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl crate::contribution::FeatureDraw for Still {}
+    impl crate::contribution::FeatureLate for Still {}
+    impl crate::contribution::FeaturePicking for Still {}
+    impl crate::contribution::FeatureShadows for Still {
+        fn shadow_bounds(&self) -> Option<ShadowBounds> {
+            self.0
+        }
+        fn caster_changes(&self, _: &mut CasterChanges) {}
+        fn draw_main_shadow(&self, _: &SecondaryShadowCascade, _: &mut wgpu::RenderPass<'_>) {
+            self.1.set(self.1.get() + 1);
+        }
+    }
+    impl crate::contribution::FeatureCameras for Still {}
+    impl crate::contribution::FeatureEffects for Still {}
+    impl crate::contribution::FeatureQuality for Still {}
     impl FeatureEntry for Still {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
@@ -670,13 +685,6 @@ fn sun_cascades_gpu_casters_left_out_of_one_picture_come_back() {
             Ok(())
         }
         fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-        fn shadow_bounds(&self) -> Option<ShadowBounds> {
-            self.0
-        }
-        fn caster_changes(&self, _: &mut CasterChanges) {}
-        fn draw_main_shadow(&self, _: &SecondaryShadowCascade, _: &mut wgpu::RenderPass<'_>) {
-            self.1.set(self.1.get() + 1);
-        }
     }
 
     let Some((device, queue)) = observer::device("Sun casters left out once", None) else {

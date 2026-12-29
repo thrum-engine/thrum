@@ -2,6 +2,7 @@
 
 thrum_test_support::macos_gpu_test! {
 fn first_submission_keeps_the_ordered_members_resident_maps_receiver() {
+use thrum_render::contribution::FeatureEffects as _;
 use super::support::{LIGHT, Source, World, camera};
 use std::{
     path::Path,
@@ -39,6 +40,13 @@ impl thrum_render::contribution::RenderFeature for PipelineFault {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for PipelineFault {}
+impl thrum_render::contribution::FeatureLate for PipelineFault {}
+impl thrum_render::contribution::FeaturePicking for PipelineFault {}
+impl thrum_render::contribution::FeatureShadows for PipelineFault {}
+impl thrum_render::contribution::FeatureCameras for PipelineFault {}
+impl thrum_render::contribution::FeatureEffects for PipelineFault {}
+impl thrum_render::contribution::FeatureQuality for PipelineFault {}
 impl FeatureEntry for PipelineFault {
     fn supports_candidate_preparation(&self) -> bool {
         true

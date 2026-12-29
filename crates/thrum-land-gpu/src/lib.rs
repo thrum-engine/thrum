@@ -12,6 +12,7 @@
 //! its surface (`mirrored.wgsl`).
 #![forbid(unsafe_code)]
 
+use thrum_render::contribution::FeatureEffects as _;
 mod among;
 mod casts;
 mod feed;
@@ -486,11 +487,113 @@ impl thrum_render::contribution::RenderFeature for Ground {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Ground {
+impl thrum_render::contribution::FeatureDraw for Ground {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system(OWNER)
     }
 
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        // Grass first: what it hides of the ground is then never lit.
+        self.draw_grass(pass);
+        self.draw_seen(pass, |programs| Some(self.forward_program(programs)));
+    }
+}
+impl thrum_render::contribution::FeatureLate for Ground {}
+impl thrum_render::contribution::FeaturePicking for Ground {
+    fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.store.grass().is_some())
+        {
+            picked.thing(Thing::System(GRASS.into()), |pass| self.draw_grass(pass));
+        }
+        picked.thing(Thing::System(OWNER.into()), |pass| {
+            self.draw_seen(pass, |programs| Some(self.forward_program(programs)));
+        });
+    }
+}
+impl thrum_render::contribution::FeatureShadows for Ground {
+    fn ray_instances(&self, instances: &mut thrum_render::contribution::RayInstances<'_>) {
+        if let Some(live) = &self.live
+            && let Some(rays) = &live.rays
+        {
+            rays.offer(instances, live.soils.looks());
+        }
+    }
+
+    fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_seen(pass, |programs| programs.receiver.as_ref());
+    }
+
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        self.live.as_ref()?.pages.bounds()
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let now = self.live.as_ref().and_then(|live| live.cast.as_ref());
+        casts::changes(self.cast.as_ref(), now, changes);
+    }
+
+    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_casters(cascade, pass, |programs| {
+            programs.casters.get(Some(cascade))
+        });
+    }
+}
+impl thrum_render::contribution::FeatureCameras for Ground {
+    fn secondary_views_enabled(&self) -> bool {
+        true
+    }
+
+    fn encode_secondary_upload(
+        &mut self,
+        _: &mut wgpu::CommandEncoder,
+        _: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
+        if let Some(live) = &mut self.live {
+            for view in views {
+                live.mirrored[view.index] = live.reached(|bounds| shows(view, bounds));
+            }
+        }
+    }
+
+    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_runs(
+            pass,
+            |programs| Some(&programs.mirrored.get(index)?.forward),
+            SHADED,
+            |live| live.mirrored[index].clone(),
+        );
+    }
+
+    fn draw_secondary_shadow(
+        &self,
+        index: usize,
+        cascade: &SecondaryShadowCascade,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        self.draw_casters(cascade, pass, |programs| {
+            programs.mirrored.get(index)?.caster.as_ref()
+        });
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Ground {}
+impl thrum_render::contribution::FeatureQuality for Ground {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        self.quality.knobs().to_vec()
+    }
+
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        self.quality.set(name, value)
+    }
+
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        self.quality.commit()
+    }
+}
+impl FeatureEntry for Ground {
     fn memory(&self) -> Vec<MemoryHeld> {
         let mut held = MemoryTally::default();
         if let Some(live) = &self.live {
@@ -532,14 +635,6 @@ impl FeatureEntry for Ground {
             self.effect_graph(),
             move |owner: &mut Self| owner.install(generation, fresh, programs, tracer),
         ))
-    }
-
-    fn ray_instances(&self, instances: &mut thrum_render::contribution::RayInstances<'_>) {
-        if let Some(live) = &self.live
-            && let Some(rays) = &live.rays
-        {
-            rays.offer(instances, live.soils.looks());
-        }
     }
 
     fn passes(&self) -> ContributionPasses {
@@ -608,93 +703,6 @@ impl FeatureEntry for Ground {
                 grass.encode(kit, pass);
             }
         }
-    }
-
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        self.quality.knobs().to_vec()
-    }
-
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        self.quality.set(name, value)
-    }
-
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        self.quality.commit()
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        // Grass first: what it hides of the ground is then never lit.
-        self.draw_grass(pass);
-        self.draw_seen(pass, |programs| Some(self.forward_program(programs)));
-    }
-
-    fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
-        if self
-            .live
-            .as_ref()
-            .is_some_and(|live| live.store.grass().is_some())
-        {
-            picked.thing(Thing::System(GRASS.into()), |pass| self.draw_grass(pass));
-        }
-        picked.thing(Thing::System(OWNER.into()), |pass| {
-            self.draw_seen(pass, |programs| Some(self.forward_program(programs)));
-        });
-    }
-
-    fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_seen(pass, |programs| programs.receiver.as_ref());
-    }
-
-    fn secondary_views_enabled(&self) -> bool {
-        true
-    }
-
-    fn encode_secondary_upload(
-        &mut self,
-        _: &mut wgpu::CommandEncoder,
-        _: &ContributionFrame,
-        views: &[SecondaryViewFrame],
-    ) {
-        if let Some(live) = &mut self.live {
-            for view in views {
-                live.mirrored[view.index] = live.reached(|bounds| shows(view, bounds));
-            }
-        }
-    }
-
-    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_runs(
-            pass,
-            |programs| Some(&programs.mirrored.get(index)?.forward),
-            SHADED,
-            |live| live.mirrored[index].clone(),
-        );
-    }
-
-    fn draw_secondary_shadow(
-        &self,
-        index: usize,
-        cascade: &SecondaryShadowCascade,
-        pass: &mut wgpu::RenderPass<'_>,
-    ) {
-        self.draw_casters(cascade, pass, |programs| {
-            programs.mirrored.get(index)?.caster.as_ref()
-        });
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        self.live.as_ref()?.pages.bounds()
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let now = self.live.as_ref().and_then(|live| live.cast.as_ref());
-        casts::changes(self.cast.as_ref(), now, changes);
-    }
-
-    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_casters(cascade, pass, |programs| {
-            programs.casters.get(Some(cascade))
-        });
     }
 
     fn submitted(&mut self, _: bool) {
@@ -767,6 +775,7 @@ fn grass_quality(percent: u32) -> QualitySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use thrum_render::contribution::FeatureQuality as _;
 
     #[test]
     fn with_grass_percent_sets_knob_and_caps_governor_steps() {

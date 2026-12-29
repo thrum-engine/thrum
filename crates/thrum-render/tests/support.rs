@@ -77,13 +77,24 @@ impl thrum_render::contribution::RenderFeature for MainObserver {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for MainObserver {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: false,
-            compute: false,
-        }
+impl thrum_render::contribution::FeatureDraw for MainObserver {}
+impl thrum_render::contribution::FeatureLate for MainObserver {
+    fn encode_after_opaque(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        let (pipeline, group) = self.prepared.as_ref().expect("main observer prepared");
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, group, &[]);
+        pass.dispatch_workgroups(self.extent[0].div_ceil(8), self.extent[1].div_ceil(8), 1);
     }
+}
+impl thrum_render::contribution::FeaturePicking for MainObserver {}
+impl thrum_render::contribution::FeatureShadows for MainObserver {}
+impl thrum_render::contribution::FeatureCameras for MainObserver {}
+impl thrum_render::contribution::FeatureEffects for MainObserver {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             resources: vec![(
@@ -100,6 +111,15 @@ impl FeatureEntry for MainObserver {
             )],
             after_opaque: vec![self.pass()],
             ..EffectGraph::default()
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for MainObserver {}
+impl FeatureEntry for MainObserver {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: false,
+            compute: false,
         }
     }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
@@ -154,17 +174,6 @@ impl FeatureEntry for MainObserver {
         Ok(())
     }
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-    fn encode_after_opaque(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        let (pipeline, group) = self.prepared.as_ref().expect("main observer prepared");
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(2, group, &[]);
-        pass.dispatch_workgroups(self.extent[0].div_ceil(8), self.extent[1].div_ceil(8), 1);
-    }
 }
 
 pub(crate) const SIDE: u32 = 64;
@@ -613,18 +622,29 @@ impl thrum_render::contribution::RenderFeature for Observer {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Observer {
+impl thrum_render::contribution::FeatureDraw for Observer {}
+impl thrum_render::contribution::FeatureLate for Observer {
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        self.control.lock().expect("control").admitted[index]
+    }
+    fn encode_after_opaque(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        let (_, _, pipeline) = self.pipeline.as_ref().expect("observer pipeline");
+        let extent = self.control.lock().expect("control").handles[index].maximum_extent();
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, &self.prepared[index], &[]);
+        pass.dispatch_workgroups(extent[0].div_ceil(8), extent[1].div_ceil(8), 1);
+    }
+}
+impl thrum_render::contribution::FeaturePicking for Observer {}
+impl thrum_render::contribution::FeatureShadows for Observer {}
+impl thrum_render::contribution::FeatureCameras for Observer {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("declaration"); self.slots]
-    }
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: self.slots != 0,
-            compute: false,
-        }
-    }
-    fn effect_graph(&self) -> EffectGraph {
-        observer_graph(&self.control.lock().expect("control").outputs)
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn secondary_resize_job(
@@ -641,6 +661,20 @@ impl FeatureEntry for Observer {
                 move |owner: &mut Self| owner.install_bindings(slots, outputs, groups),
             ))
         })))
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Observer {
+    fn effect_graph(&self) -> EffectGraph {
+        observer_graph(&self.control.lock().expect("control").outputs)
+    }
+}
+impl thrum_render::contribution::FeatureQuality for Observer {}
+impl FeatureEntry for Observer {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: self.slots != 0,
+            compute: false,
+        }
     }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         self.prepare_observer(surface);
@@ -661,21 +695,6 @@ impl FeatureEntry for Observer {
                 control.results.push(result);
             }
         }
-    }
-    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        self.control.lock().expect("control").admitted[index]
-    }
-    fn encode_after_opaque(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        let (_, _, pipeline) = self.pipeline.as_ref().expect("observer pipeline");
-        let extent = self.control.lock().expect("control").handles[index].maximum_extent();
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(2, &self.prepared[index], &[]);
-        pass.dispatch_workgroups(extent[0].div_ceil(8), extent[1].div_ceil(8), 1);
     }
 }
 
@@ -884,7 +903,31 @@ impl thrum_render::contribution::RenderFeature for AirProbe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for AirProbe {
+impl thrum_render::contribution::FeatureDraw for AirProbe {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.render[0]);
+        pass.draw(0..3, 0..1);
+    }
+}
+impl thrum_render::contribution::FeatureLate for AirProbe {
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        index == 0 || self.control.lock().expect("air control").request.is_some()
+    }
+    fn encode_after_opaque(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        let (pipeline, group) = &self.copy[index];
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, group, &[]);
+        pass.dispatch_workgroups(AIR_EXTENT[0] / 8, AIR_EXTENT[1] / 8, 1);
+    }
+}
+impl thrum_render::contribution::FeaturePicking for AirProbe {}
+impl thrum_render::contribution::FeatureShadows for AirProbe {}
+impl thrum_render::contribution::FeatureCameras for AirProbe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         if self.declared {
             vec![SecondaryViewSlot::new(1.0).expect("air slot")]
@@ -895,12 +938,12 @@ impl FeatureEntry for AirProbe {
     fn secondary_views_enabled(&self) -> bool {
         true
     }
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: self.declared,
-            compute: false,
-        }
+    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.render[index + 1]);
+        pass.draw(0..3, 0..1);
     }
+}
+impl thrum_render::contribution::FeatureEffects for AirProbe {
     fn effect_graph(&self) -> EffectGraph {
         let count = 1 + usize::from(self.declared);
         EffectGraph {
@@ -921,6 +964,15 @@ impl FeatureEntry for AirProbe {
                 .collect(),
             after_opaque: (0..count).map(air_late).collect(),
             ..EffectGraph::default()
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for AirProbe {}
+impl FeatureEntry for AirProbe {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: self.declared,
+            compute: false,
         }
     }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
@@ -1087,28 +1139,6 @@ impl FeatureEntry for AirProbe {
                 .request(&request)
                 .expect("air ask");
         }
-    }
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.render[0]);
-        pass.draw(0..3, 0..1);
-    }
-    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.render[index + 1]);
-        pass.draw(0..3, 0..1);
-    }
-    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        index == 0 || self.control.lock().expect("air control").request.is_some()
-    }
-    fn encode_after_opaque(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        let (pipeline, group) = &self.copy[index];
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(2, group, &[]);
-        pass.dispatch_workgroups(AIR_EXTENT[0] / 8, AIR_EXTENT[1] / 8, 1);
     }
 }
 

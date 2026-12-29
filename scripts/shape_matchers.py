@@ -16,6 +16,7 @@ RULES = {
     "module-direction": (1, "runtime-ownership", "move shared values down and pass the result to the higher layer"),
     "module-cycle": (1, "runtime-ownership", "break the import cycle at the owner of the decision"),
     "engine-schema": (1, "runtime-ownership", "give every engine declaration one stable thrum_schema and keep its save layout"),
+    "feature-forwarding": (1, "runtime-ownership", "implement every feature protocol method on FeatureTable, including defaults"),
     "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),
     "live-authority": (1, "runtime-ownership", "pass a published value or BotTurn to this reader"),
     "runtime-registry": (1, "runtime-ownership", "keep mutable state with the run, viewer or device that owns it"),
@@ -406,6 +407,31 @@ def end_brace(code, start):
         if not depth:
             return brace.end()
     return len(code)
+
+
+def feature_forwarding(root, only):
+    """Check both sides when a protocol gains a default or a table method goes away."""
+    api = RENDER_SOURCE + "contribution.rs"
+    table = RENDER_SOURCE + "contribution/list.rs"
+    if only is not None and not {api, table}.intersection(only):
+        return
+
+    def methods(path, pattern):
+        if not (root / path).is_file():
+            return
+        text = text_of(root / path)
+        _, _, code = production(mask(text, strings=True))
+        for group in re.finditer(pattern, code):
+            end = end_brace(code, group.end())
+            for method in re.finditer(r"\bfn\s+(\w+)\b", code[group.end():end]):
+                yield (group[1], method[1]), line_of(code, group.end() + method.start())
+
+    declared = methods(api, r"\btrait\s+(Feature\w+)\b[^{;]*\{")
+    members = methods(table, r"\bimpl\s+(?:[\w:]+::)?(Feature\w+)\s+for\s+FeatureTable\s*\{")
+    provided = {key for key, _ in members}
+    for key, line in declared:
+        if key not in provided:
+            yield api, line
 
 
 def owner_sites(code, path):

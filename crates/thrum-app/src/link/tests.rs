@@ -235,6 +235,22 @@ impl thrum_render::contribution::RenderFeature for Slow {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Slow {
+    fn pass_owners(&self, _: ContributedPass) -> PassOwners {
+        PassOwners::system("slow paint")
+    }
+}
+impl thrum_render::contribution::FeatureLate for Slow {}
+impl thrum_render::contribution::FeaturePicking for Slow {}
+impl thrum_render::contribution::FeatureShadows for Slow {}
+impl thrum_render::contribution::FeatureCameras for Slow {}
+impl thrum_render::contribution::FeatureEffects for Slow {}
+impl thrum_render::contribution::FeatureQuality for Slow {
+    fn reprepare_ready(&mut self) -> bool {
+        self.left = self.left.saturating_sub(1);
+        self.left == 0
+    }
+}
 impl FeatureEntry for Slow {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -250,15 +266,6 @@ impl FeatureEntry for Slow {
 
     fn submitted(&mut self, _: bool) {
         self.plain.fetch_add(u32::from(self.left > 0), Relaxed);
-    }
-
-    fn reprepare_ready(&mut self) -> bool {
-        self.left = self.left.saturating_sub(1);
-        self.left == 0
-    }
-
-    fn pass_owners(&self, _: ContributedPass) -> PassOwners {
-        PassOwners::system("slow paint")
     }
 }
 

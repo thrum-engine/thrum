@@ -44,16 +44,33 @@ impl thrum_render::contribution::RenderFeature for Beside {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Beside {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some((_, pipeline, bound)) = &self.drawn
+            && self.asked.lock().expect("asked").is_some()
+        {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bound, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for Beside {}
+impl thrum_render::contribution::FeaturePicking for Beside {}
+impl thrum_render::contribution::FeatureShadows for Beside {}
+impl thrum_render::contribution::FeatureCameras for Beside {
+    fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
+        vec![SecondaryViewSlot::new(1.0).expect("a slot")]
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Beside {}
+impl thrum_render::contribution::FeatureQuality for Beside {}
 impl FeatureEntry for Beside {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
             compute: false,
         }
-    }
-
-    fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
-        vec![SecondaryViewSlot::new(1.0).expect("a slot")]
     }
 
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
@@ -138,16 +155,6 @@ impl FeatureEntry for Beside {
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
         if let (Some((view, ..)), Some(asked)) = (&self.drawn, *self.asked.lock().expect("asked")) {
             view.request(&asked).expect("the camera's own upright");
-        }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some((_, pipeline, bound)) = &self.drawn
-            && self.asked.lock().expect("asked").is_some()
-        {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, bound, &[]);
-            pass.draw(0..3, 0..1);
         }
     }
 }

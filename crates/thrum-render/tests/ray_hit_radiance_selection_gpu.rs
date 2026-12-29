@@ -4,6 +4,7 @@
 use crate::ray_support;
 #[cfg(all(target_os = "macos", feature = "creation-counters"))]
 use crate::support;
+use thrum_render::contribution::FeatureEffects as _;
 
 #[cfg(feature = "creation-counters")]
 thrum_test_support::macos_gpu_test! {
@@ -67,13 +68,21 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for AskingContribution {
-        fn passes(&self) -> ContributionPasses {
-            ContributionPasses::default()
-        }
+    impl thrum_render::contribution::FeatureDraw for AskingContribution {}
+    impl thrum_render::contribution::FeatureLate for AskingContribution {}
+    impl thrum_render::contribution::FeaturePicking for AskingContribution {}
+    impl thrum_render::contribution::FeatureShadows for AskingContribution {
 
         fn requests_ray_hit_radiance(&self) -> bool {
             self.asks
+        }
+    }
+    impl thrum_render::contribution::FeatureCameras for AskingContribution {}
+    impl thrum_render::contribution::FeatureEffects for AskingContribution {}
+    impl thrum_render::contribution::FeatureQuality for AskingContribution {}
+    impl FeatureEntry for AskingContribution {
+        fn passes(&self) -> ContributionPasses {
+            ContributionPasses::default()
         }
 
         fn supports_candidate_preparation(&self) -> bool {

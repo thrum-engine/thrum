@@ -12,14 +12,14 @@
 //!    [`FeatureEntry::encode_upload`] for bounded staged copies in the frame's encoder.
 //! 3. `contribution compute`, a timed graph Compute pass after the upload and before forward,
 //!    calls [`FeatureEntry::encode_compute`] (for example GPU culling).
-//! 4. The forward pass calls [`FeatureEntry::draw`] after the scene's own geometry, with the
+//! 4. The forward pass calls [`FeatureDraw::draw`] after the scene's own geometry, with the
 //!    scene's view (group 0), light (group 1) and instance (group 3) bind groups still set.
 //! 5. Declared [`AfterOpaquePass`] callbacks draw after sky and stars, before temporal inputs
 //!    and tone. Depth and the shared refraction source are independent requests.
 //! 6. [`FeatureEntry::submitted`] after the frame's encoder is submitted.
 //! 7. Declared [`TickPass`] callbacks record separately, before any view of the advance.
 //!    They read only committed frame state and write only their own query resources.
-//!    [`FeatureEntry::tick_submitted`] starts publication after the host submits.
+//!    [`FeatureEffects::tick_submitted`] starts publication after the host submits.
 //!
 //! **Recording is not publication.** A frame may be encoded and then discarded (no drawable, a
 //! timing or encode failure). Everything recorded in steps 2–5 is tentative: a contribution must
@@ -39,8 +39,8 @@
 //! of real resource descriptors and named simulate passes. Resource owner identities are local to
 //! each member. The graph validates the declarations against the prepared generation's capability
 //! record; physical resources and both sides' bind groups are created by the member in `rebuild`.
-//! A named simulate pass computes with [`FeatureEntry::encode_effect`] or draws into one
-//! cleared mip and layer of its own colour texture with [`FeatureEntry::draw_effect`]. The
+//! A named simulate pass computes with [`FeatureEffects::encode_effect`] or draws into one
+//! cleared mip and layer of its own colour texture with [`FeatureEffects::draw_effect`]. The
 //! executor opens the prepared view before the Sun and opaque passes and controls load, store and
 //! timing. A skippable draw targets retained state, and its owner runs it on the first frame of
 //! each epoch. A runtime skip creates no graph or pipeline.
@@ -88,6 +88,9 @@ pub use graph::{
     TickPass, ViewVolumeResources,
 };
 pub use list::{FeaturePlace, FeatureTable, TableViews};
+
+// Import compatibility for the separately versioned V1 game. There is only one table and
+// one erased protocol. New platform code uses their declared names.
 pub use quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings};
 pub use state::{EffectState, EffectStep, EffectTime, HistoryBinding};
 pub use sun::{SunCasterVolume, SunLayer, SunLayerKey, SunLayers};
@@ -96,6 +99,8 @@ pub use views::{
     SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
     SecondaryViewRecord, SecondaryViewRequest, SecondaryViewSlot, ViewAir, ViewClipPlane,
 };
+#[doc(hidden)]
+pub use {FeatureEntry as SceneContribution, FeatureTable as SceneContributions};
 
 /// Worker-side binding of replacement secondary view attachments, in slot order.
 #[cfg(not(target_arch = "wasm32"))]
@@ -356,7 +361,7 @@ pub struct SceneSurface<'a> {
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     pub ray_build_probe: Option<crate::synthetic::RayBuildProbe>,
     /// Prepared pipeline surfaces for all slots, lent only to a contribution
-    /// that opts in through [`FeatureEntry::secondary_views_enabled`].
+    /// that opts in through [`FeatureCameras::secondary_views_enabled`].
     pub secondary_surfaces: Vec<SecondarySceneSurface<'a>>,
     /// Only this contribution's declared slots, in declaration order. Clone a handle
     /// in `rebuild`, ask it in `encode_upload`, and bind its textures and record in
@@ -856,7 +861,7 @@ impl SecondaryShadowCascade {
     }
 
     /// Whether the scene's rays shade this lamp already, so that only what is offered to no ray is
-    /// to be drawn here ([`FeatureEntry::casters_beyond_rays`]).
+    /// to be drawn here ([`FeatureShadows::casters_beyond_rays`]).
     #[must_use]
     pub fn beyond_rays(&self) -> bool {
         self.lamp.is_some_and(|lamp| lamp.beyond_rays)
@@ -1018,18 +1023,8 @@ pub struct SpriteContributionSurface<'a> {
     pub queue: &'a wgpu::Queue,
 }
 
-/// An engine module drawing into the prepared scene. See the module documentation.
-///
-/// [`Self::passes`], [`Self::rebuild`] and [`Self::encode_upload`] are required. The other hooks
-/// have default bodies that do nothing, so an implementation writes only the hooks it uses. Two
-/// rules follow from those defaults:
-///
-/// - A wrapper that stands in front of other contributions, such as [`FeatureTable`], must
-///   forward every hook, the defaulted ones included: a hook it leaves to its default never
-///   reaches the contributions behind it, and nothing at compile time says so.
-/// - [`Self::encode_compute`] is called only in a frame where [`Self::computes`] returned true,
-///   and [`Self::submitted`] is where the work [`Self::encode_upload`] staged is committed.
-pub trait FeatureEntry: FeatureViews {
+/// The opaque, shaded and forward-identity draws of a feature.
+pub trait FeatureDraw: FeatureViews {
     /// What a tool calls this effect when it has to name one: its type, without what it is generic
     /// over.
     fn name(&self) -> &'static str {
@@ -1037,52 +1032,162 @@ pub trait FeatureEntry: FeatureViews {
         whole.split_once('<').map_or(whole, |(name, _)| name)
     }
 
-    /// Whether this member can prepare beside its accepted state, which stays on screen if the new
-    /// scene fails. A member that cannot is prepared again in place, after the scene is replaced.
-    /// Both draw with rays.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        false
-    }
-
-    /// Create a traced or Maps candidate using the declared secondary view slots.
-    /// Until installation, writes must be confined to resources owned by the candidate.
-    ///
-    /// # Errors
-    /// Returns a preparation fault or the default refusal for a legacy member.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
-        &self,
-        _surface: &SceneSurface<'_>,
-    ) -> Result<ContributionCandidate, crate::runtime::FrameError> {
-        Err(crate::runtime::FrameError::InvalidState(
-            "contribution does not support candidate preparation",
-        ))
-    }
-
     /// Legacy drawing stages this contribution needs. Pure upload/simulate
-    /// contributions declare an empty list and implement [Self::rebuild_2d].
+    /// contributions declare an empty list and implement [FeatureEntry::rebuild_2d].
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         vec![SceneDrawStage::Opaque]
     }
 
-    /// Name a configured input that the contribution must refuse in a 2D scene.
-    fn sprite_stage_refusal(&self) -> Option<String> {
+    /// Draw at the end of the forward pass. Groups 0, 1 and 3 are the scene's. The default
+    /// draws nothing.
+    fn draw(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// Whether this contribution supports the four-target forward identity draw.
+    ///
+    /// A contribution declaring no [`SceneDrawStage::Opaque`] draws needs no identity variant
+    /// and returns `true` by default. An opaque contribution defaults to unsupported (`false`)
+    /// until it opts in and prepares a four-target pipeline from [`SceneSurface::forward_identity`].
+    fn supports_forward_identity(&self) -> bool {
+        !self.draw_stages().contains(&SceneDrawStage::Opaque)
+    }
+
+    /// Report the codes needed by this contribution for the selected main view's
+    /// forward identity draw, pushing one entry per participating opaque contributor
+    /// in draw order. Non-opaque contributors push nothing.
+    fn collect_forward_identity_demands(
+        &self,
+        _frame: &ContributionFrame,
+        _demands: &mut Vec<ForwardIdentityDemand>,
+    ) {
+    }
+
+    /// Receive the disjoint code ranges assigned for this frame's forward identity draw,
+    /// consuming from the front of `grants` in the same order as
+    /// [`Self::collect_forward_identity_demands`]. Non-participating contributors consume nothing.
+    ///
+    /// # Errors
+    /// Returns [`ForwardObservationRefusal::InvalidCodeGrant`] if the grant slice does not
+    /// match this contribution's demand or contains an invalid code range.
+    fn apply_forward_identity_grants(
+        &mut self,
+        _grants: &mut &[ForwardIdentityGrant],
+    ) -> Result<(), ForwardObservationRefusal> {
+        Ok(())
+    }
+
+    /// Clear any tentative per-frame identity code grant before an ordinary draw or after refusal.
+    fn clear_forward_identity_grants(&mut self) {}
+
+    /// Draw opaque geometry into the four-target forward identity continuation pass.
+    ///
+    /// Groups 0, 1 and 3 are the scene's, matching [`Self::draw`]. Called once in place of
+    /// [`Self::draw`] on an admitted identity frame.
+    fn draw_with_identity(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// The scene's own rows that wear a game's surface shader, as they stand in the picture that
+    /// [`FeatureEntry::encode_upload`] is about to be asked for. The scene draws none of them itself: whoever
+    /// [`SceneSurface::surfaces`] was lent to draws them, and their shadows where the shader has holes
+    /// or moves its points.
+    fn place_shaded(&mut self, _rows: &[crate::synthetic::surfaces::ShadedRow]) {}
+
+    /// Whether [`Self::draw_shaded`] draws anything in this picture.
+    fn shades(&self) -> bool {
+        false
+    }
+
+    /// Draw what wears a game's surface shader, into the images of
+    /// [`SurfaceStage::TARGETS`](crate::synthetic::surfaces::SurfaceStage::TARGETS). The scene's view is
+    /// at group 0.
+    fn draw_shaded(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// The systems whose work `pass` records. The default is unknown, so a
+    /// contribution that does not name its systems is charged to unassigned time
+    /// rather than guessed from a pass label or timing bucket.
+    fn pass_owners(&self, _pass: crate::timing::ContributedPass) -> crate::timing::PassOwners {
+        crate::timing::PassOwners::unknown()
+    }
+}
+
+/// Work against the completed opaque picture and its retained attachments.
+pub trait FeatureLate: FeatureViews {
+    /// Whether a late compute, skippable render or pre-tone pass runs, asked after upload.
+    fn after_opaque_runs(&self, _index: usize, _frame: &ContributionFrame) -> bool {
+        true
+    }
+    /// Record a declared late compute pass. The renderer binds the view at group 0 and
+    /// requested scene inputs at group 1. Owned outputs and history sides are prebound by
+    /// the effect; mark a history produced only after recording its whole-output writer.
+    fn encode_after_opaque(
+        &mut self,
+        _index: usize,
+        _pass: &mut wgpu::ComputePass<'_>,
+        _frame: &ContributionFrame,
+    ) {
+    }
+    /// Record copies from a late compute pass into effect-owned readback buffers.
+    /// Called only for a recorded pass, on its tentative encoder after the compute pass ends.
+    fn encode_after_opaque_readback(&mut self, _index: usize, _encoder: &mut wgpu::CommandEncoder) {
+    }
+    /// Draw a declared late pass. The renderer binds the view at group 0 and requested
+    /// inputs at group 1. Scene composition writes linear colour, unjittered pixel
+    /// motion (previous minus current), and reactive coverage. Invalid motion is
+    /// `(65504, 65504)`. A pre-tone diagnostic writes only resolved linear colour.
+    fn draw_after_opaque(
+        &self,
+        _index: usize,
+        _pass: &mut wgpu::RenderPass<'_>,
+        _frame: &ContributionFrame,
+    ) {
+    }
+}
+
+/// Owners, geometry and bounds for a differential pick.
+pub trait FeaturePicking: FeatureDraw + FeatureLate {
+    /// Draw the forward pass's things again for a [pick](crate::pick), each on its own.
+    ///
+    /// The scene's groups 0, 1 and 3 are bound as for [`FeatureDraw::draw`], and everything still holds the
+    /// frame that was just submitted. The default gives the whole contribution as one thing.
+    fn draw_picked(&self, picked: &mut crate::pick::PickPass<'_, '_>) {
+        if self.draw_stages().contains(&SceneDrawStage::Opaque) {
+            let system = system_of(
+                &self.pass_owners(crate::timing::ContributedPass::Opaque),
+                self.name(),
+            );
+            picked.thing(crate::pick::Thing::System(system), |pass| self.draw(pass));
+        }
+    }
+
+    /// The things that one after-opaque pass draws and that a [pick](crate::pick) at `view` may
+    /// find, in the order they are drawn. The default gives the pass as one thing.
+    fn late_things(
+        &self,
+        index: usize,
+        _view: &crate::pick::PickView,
+        _frame: &ContributionFrame,
+    ) -> Vec<crate::pick::Thing> {
+        let owners = self.pass_owners(crate::timing::ContributedPass::AfterOpaque(index));
+        vec![crate::pick::Thing::System(system_of(&owners, self.name()))]
+    }
+
+    /// Draw one of [`Self::late_things`] alone, as [`FeatureLate::draw_after_opaque`] draws them all.
+    fn draw_late_thing(
+        &self,
+        index: usize,
+        _thing: &crate::pick::Thing,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        self.draw_after_opaque(index, pass, frame);
+    }
+
+    /// The box in the world that one of this contribution's pieces fills, in the last frame.
+    fn thing_bounds(&self, _thing: &crate::pick::Thing) -> Option<ShadowBounds> {
         None
     }
+}
 
-    /// Prepare generation-bound upload/simulate resources for a sprite scene.
-    /// # Errors
-    /// Refuses a contribution that cannot prepare with the supplied capabilities.
-    fn rebuild_2d(
-        &mut self,
-        _surface: &SpriteContributionSurface<'_>,
-    ) -> Result<(), crate::runtime::FrameError> {
-        Err(crate::runtime::FrameError::Render(
-            crate::error::RenderError::UnsupportedSpriteContribution,
-        ))
-    }
-
+/// Shadow casters, ambient receivers and geometry supplied for ray tracing.
+pub trait FeatureShadows: FeatureViews {
     /// Whether this contribution asks the scene to prepare radiance at a hit.
     ///
     /// When admitted, [`SceneSurface::ray_hit_radiance`] returns the layout and
@@ -1107,6 +1212,67 @@ pub trait FeatureEntry: FeatureViews {
     /// is done. The default offers no instances.
     fn ray_instances(&self, _instances: &mut RayInstances<'_>) {}
 
+    /// Replay the same opaque draws in the optional ambient receiver pass.
+    /// Forward-only or translucent contributions may leave this empty.
+    fn draw_ambient_receivers(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// Bounds of the opaque casters selected by this frame's upload recording.
+    /// The selection must stay fixed through both cascade draws and forward.
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        None
+    }
+
+    /// Say which casters do not stand where the last [submitted](FeatureEntry::submitted) picture drew
+    /// them. Asked once for each recording, after its uploads.
+    ///
+    /// The Sun's maps are kept between pictures and drawn again only where a caster moved, so a
+    /// contribution that answers this pays for its shadows only while something in it moves. The
+    /// default says that anything may have moved, which draws every map whole in every picture.
+    ///
+    /// A capture draws every map whole, and so does the picture after it, whatever is said here. So a
+    /// contribution may commit its casters in every [`FeatureEntry::submitted`], or only in one that
+    /// advanced the history.
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        if self.shadow_bounds().is_some() {
+            changes.everything();
+        }
+    }
+
+    /// Append the selected casters to a cascade pass with its view bound at group 0.
+    fn draw_shadow(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// Append main casters for this exact fitted Sun layer. Legacy casters
+    /// keep the existing callback unless they opt into CPU layer culling.
+    fn draw_main_shadow(&self, _cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_shadow(pass);
+    }
+
+    /// The boxes of this frame's casters that it draws round a lamp and offers to no ray: people,
+    /// cloth, a tree in the wind. Where the scene's rays shade its lamps, faces are drawn only round
+    /// those that reach one of these.
+    fn casters_beyond_rays(&self, _boxes: &mut Vec<ShadowBounds>) {}
+
+    /// Append the casters one face of the cube round a lamp may see, with its view bound at
+    /// group 0. Draw with pipelines made for [`SceneSurface::lamp_shadow`]: the view is a
+    /// perspective, and `face` bounds what it sees. A device that traces no rays asks for some
+    /// forty faces a picture. One that does asks only round a lamp that reaches a
+    /// [caster no ray meets](Self::casters_beyond_rays), and then for those alone
+    /// ([`SecondaryShadowCascade::beyond_rays`]). A contribution that leaves this empty lets the
+    /// lamps shine through what it draws there.
+    fn draw_lamp_shadow(&self, _face: &SecondaryShadowCascade, _pass: &mut wgpu::RenderPass<'_>) {}
+
+    /// Whether the last [`Self::draw_main_shadow`] call encoded any draw. A Sun layer
+    /// that received no draw is timed as cleared: tile-based GPUs write no valid
+    /// timestamps for a pass without draws. The default assumes a contribution
+    /// with caster bounds draws into every layer; one that culls per layer in
+    /// [`Self::draw_main_shadow`] reports what it actually drew.
+    fn main_shadow_drew(&self) -> bool {
+        self.shadow_bounds().is_some()
+    }
+}
+
+/// Secondary camera requests, visible draws and staged extent changes.
+pub trait FeatureCameras: FeatureViews {
     /// Whether this contribution needs replacement resources before rendering at this capacity.
     /// The default reuses size-independent resources across scene resizes.
     fn needs_render_capacity(&self, _extent: [u32; 2]) -> bool {
@@ -1187,71 +1353,10 @@ pub trait FeatureEntry: FeatureViews {
             resize
         }))
     }
+}
 
-    /// Whether a late compute, skippable render or pre-tone pass runs, asked after upload.
-    fn after_opaque_runs(&self, _index: usize, _frame: &ContributionFrame) -> bool {
-        true
-    }
-    /// Record a declared late compute pass. The renderer binds the view at group 0 and
-    /// requested scene inputs at group 1. Owned outputs and history sides are prebound by
-    /// the effect; mark a history produced only after recording its whole-output writer.
-    fn encode_after_opaque(
-        &mut self,
-        _index: usize,
-        _pass: &mut wgpu::ComputePass<'_>,
-        _frame: &ContributionFrame,
-    ) {
-    }
-    /// Record copies from a late compute pass into effect-owned readback buffers.
-    /// Called only for a recorded pass, on its tentative encoder after the compute pass ends.
-    fn encode_after_opaque_readback(&mut self, _index: usize, _encoder: &mut wgpu::CommandEncoder) {
-    }
-    /// Runtime controls available to a caller without effect-specific knowledge.
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        Vec::new()
-    }
-    /// Stage a named control for the next frame boundary.
-    /// # Errors
-    /// Refuses unknown names and values outside the declared range.
-    fn set_quality_knob(&mut self, name: &str, _value: u32) -> Result<(), QualityError> {
-        Err(QualityError::UnknownKnob { name: name.into() })
-    }
-    /// Apply staged values before frame preparation. Effects reset their own state here.
-    /// A view-history result also asks the host to invalidate reconstruction.
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        QualityInvalidation::None
-    }
-    /// Whether the contribution asks to be re-prepared before the next frame, because what it
-    /// declares has changed, as a quality preset does. The host re-prepares it along the path
-    /// a visual republication takes and resets reconstruction history.
-    fn wants_reprepare(&self) -> bool {
-        false
-    }
-    /// Whether this feature owns the sunlight field when it is replaced.
-    fn owns_sun_path(&self) -> bool {
-        false
-    }
-
-    /// Commit pending presentation choices before the host reads view declarations.
-    /// A registered Sun-path producer can enable or disable its field here. The host
-    /// prepares the matching lighting layout before rebuilding members.
-    fn stage_reprepare(&mut self, _sun_path: Option<&mut crate::sun_path::SunPathProvider>) {}
-    /// Poll dependencies that must be restored before the first view after a live
-    /// re-preparation. Returning false holds the previous picture, never the world.
-    fn reprepare_ready(&mut self) -> bool {
-        true
-    }
-    /// Draw a declared late pass. The renderer binds the view at group 0 and requested
-    /// inputs at group 1. Scene composition writes linear colour, unjittered pixel
-    /// motion (previous minus current), and reactive coverage. Invalid motion is
-    /// `(65504, 65504)`. A pre-tone diagnostic writes only resolved linear colour.
-    fn draw_after_opaque(
-        &self,
-        _index: usize,
-        _pass: &mut wgpu::RenderPass<'_>,
-        _frame: &ContributionFrame,
-    ) {
-    }
+/// The member-local pass graph and its separate tick and frame submissions.
+pub trait FeatureEffects: FeatureViews {
     /// Real resources and named simulate passes, prepared before the first frame.
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph::default()
@@ -1300,7 +1405,7 @@ pub trait FeatureEntry: FeatureViews {
         None
     }
 
-    /// Record a simulate draw in the executor's open pass. Use [Self::submitted] to commit state.
+    /// Record a simulate draw in the executor's open pass. Use [FeatureEntry::submitted] to commit state.
     fn draw_effect(
         &mut self,
         _index: usize,
@@ -1312,6 +1417,92 @@ pub trait FeatureEntry: FeatureViews {
     /// Record copies of a named simulate compute pass into its own readback buffers.
     /// Called only for a recorded pass, on the same tentative encoder.
     fn encode_effect_readback(&mut self, _index: usize, _encoder: &mut wgpu::CommandEncoder) {}
+}
+
+/// Quality limits, Sun-path ownership and staged preparation changes.
+pub trait FeatureQuality: FeatureViews {
+    /// Runtime controls available to a caller without effect-specific knowledge.
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        Vec::new()
+    }
+    /// Stage a named control for the next frame boundary.
+    /// # Errors
+    /// Refuses unknown names and values outside the declared range.
+    fn set_quality_knob(&mut self, name: &str, _value: u32) -> Result<(), QualityError> {
+        Err(QualityError::UnknownKnob { name: name.into() })
+    }
+    /// Apply staged values before frame preparation. Effects reset their own state here.
+    /// A view-history result also asks the host to invalidate reconstruction.
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        QualityInvalidation::None
+    }
+    /// Whether the contribution asks to be re-prepared before the next frame, because what it
+    /// declares has changed, as a quality preset does. The host re-prepares it along the path
+    /// a visual republication takes and resets reconstruction history.
+    fn wants_reprepare(&self) -> bool {
+        false
+    }
+    /// Whether this feature owns the sunlight field when it is replaced.
+    fn owns_sun_path(&self) -> bool {
+        false
+    }
+
+    /// Commit pending presentation choices before the host reads view declarations.
+    /// A registered Sun-path producer can enable or disable its field here. The host
+    /// prepares the matching lighting layout before rebuilding members.
+    fn stage_reprepare(&mut self, _sun_path: Option<&mut crate::sun_path::SunPathProvider>) {}
+    /// Poll dependencies that must be restored before the first view after a live
+    /// re-preparation. Returning false holds the previous picture, never the world.
+    fn reprepare_ready(&mut self) -> bool {
+        true
+    }
+}
+
+/// An installed feature. Preparation, upload and submission belong to the same owner. Each
+/// additional protocol has a separate trait. The feature table must implement every hook,
+/// including optional ones.
+pub trait FeatureEntry:
+    FeaturePicking + FeatureShadows + FeatureCameras + FeatureEffects + FeatureQuality
+{
+    /// Whether this member can prepare beside its accepted state, which stays on screen if the new
+    /// scene fails. A member that cannot is prepared again in place, after the scene is replaced.
+    /// Both draw with rays.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        false
+    }
+
+    /// Create a traced or Maps candidate using the declared secondary view slots.
+    /// Until installation, writes must be confined to resources owned by the candidate.
+    ///
+    /// # Errors
+    /// Returns a preparation fault or the default refusal for a legacy member.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        _surface: &SceneSurface<'_>,
+    ) -> Result<ContributionCandidate, crate::runtime::FrameError> {
+        Err(crate::runtime::FrameError::InvalidState(
+            "contribution does not support candidate preparation",
+        ))
+    }
+
+    /// Name a configured input that the contribution must refuse in a 2D scene.
+    fn sprite_stage_refusal(&self) -> Option<String> {
+        None
+    }
+
+    /// Prepare generation-bound upload/simulate resources for a sprite scene.
+    /// # Errors
+    /// Refuses a contribution that cannot prepare with the supplied capabilities.
+    fn rebuild_2d(
+        &mut self,
+        _surface: &SpriteContributionSurface<'_>,
+    ) -> Result<(), crate::runtime::FrameError> {
+        Err(crate::runtime::FrameError::Render(
+            crate::error::RenderError::UnsupportedSpriteContribution,
+        ))
+    }
 
     /// The graph passes this contribution records into; constant for its lifetime.
     fn passes(&self) -> ContributionPasses;
@@ -1355,175 +1546,6 @@ pub trait FeatureEntry: FeatureViews {
     /// still before forward and still tentative. The default records nothing.
     fn encode_after_compute(&mut self, _encoder: &mut wgpu::CommandEncoder) {}
 
-    /// Draw at the end of the forward pass. Groups 0, 1 and 3 are the scene's. The default
-    /// draws nothing.
-    fn draw(&self, _pass: &mut wgpu::RenderPass<'_>) {}
-
-    /// Whether this contribution supports the four-target forward identity draw.
-    ///
-    /// A contribution declaring no [`SceneDrawStage::Opaque`] draws needs no identity variant
-    /// and returns `true` by default. An opaque contribution defaults to unsupported (`false`)
-    /// until it opts in and prepares a four-target pipeline from [`SceneSurface::forward_identity`].
-    fn supports_forward_identity(&self) -> bool {
-        !self.draw_stages().contains(&SceneDrawStage::Opaque)
-    }
-
-    /// Report the codes needed by this contribution for the selected main view's
-    /// forward identity draw, pushing one entry per participating opaque contributor
-    /// in draw order. Non-opaque contributors push nothing.
-    fn collect_forward_identity_demands(
-        &self,
-        _frame: &ContributionFrame,
-        _demands: &mut Vec<ForwardIdentityDemand>,
-    ) {
-    }
-
-    /// Receive the disjoint code ranges assigned for this frame's forward identity draw,
-    /// consuming from the front of `grants` in the same order as
-    /// [`Self::collect_forward_identity_demands`]. Non-participating contributors consume nothing.
-    ///
-    /// # Errors
-    /// Returns [`ForwardObservationRefusal::InvalidCodeGrant`] if the grant slice does not
-    /// match this contribution's demand or contains an invalid code range.
-    fn apply_forward_identity_grants(
-        &mut self,
-        _grants: &mut &[ForwardIdentityGrant],
-    ) -> Result<(), ForwardObservationRefusal> {
-        Ok(())
-    }
-
-    /// Clear any tentative per-frame identity code grant before an ordinary draw or after refusal.
-    fn clear_forward_identity_grants(&mut self) {}
-
-    /// Draw the forward pass's things again for a [pick](crate::pick), each on its own.
-    ///
-    /// The scene's groups 0, 1 and 3 are bound as for [`Self::draw`], and everything still holds the
-    /// frame that was just submitted. The default gives the whole contribution as one thing.
-    fn draw_picked(&self, picked: &mut crate::pick::PickPass<'_, '_>) {
-        if self.draw_stages().contains(&SceneDrawStage::Opaque) {
-            let system = system_of(
-                &self.pass_owners(crate::timing::ContributedPass::Opaque),
-                self.name(),
-            );
-            picked.thing(crate::pick::Thing::System(system), |pass| self.draw(pass));
-        }
-    }
-
-    /// The things that one after-opaque pass draws and that a [pick](crate::pick) at `view` may
-    /// find, in the order they are drawn. The default gives the pass as one thing.
-    fn late_things(
-        &self,
-        index: usize,
-        _view: &crate::pick::PickView,
-        _frame: &ContributionFrame,
-    ) -> Vec<crate::pick::Thing> {
-        let owners = self.pass_owners(crate::timing::ContributedPass::AfterOpaque(index));
-        vec![crate::pick::Thing::System(system_of(&owners, self.name()))]
-    }
-
-    /// Draw one of [`Self::late_things`] alone, as [`Self::draw_after_opaque`] draws them all.
-    fn draw_late_thing(
-        &self,
-        index: usize,
-        _thing: &crate::pick::Thing,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        self.draw_after_opaque(index, pass, frame);
-    }
-
-    /// The box in the world that one of this contribution's pieces fills, in the last frame.
-    fn thing_bounds(&self, _thing: &crate::pick::Thing) -> Option<ShadowBounds> {
-        None
-    }
-
-    /// Draw opaque geometry into the four-target forward identity continuation pass.
-    ///
-    /// Groups 0, 1 and 3 are the scene's, matching [`Self::draw`]. Called once in place of
-    /// [`Self::draw`] on an admitted identity frame.
-    fn draw_with_identity(&self, _pass: &mut wgpu::RenderPass<'_>) {}
-
-    /// The scene's own rows that wear a game's surface shader, as they stand in the picture that
-    /// [`Self::encode_upload`] is about to be asked for. The scene draws none of them itself: whoever
-    /// [`SceneSurface::surfaces`] was lent to draws them, and their shadows where the shader has holes
-    /// or moves its points.
-    fn place_shaded(&mut self, _rows: &[crate::synthetic::surfaces::ShadedRow]) {}
-
-    /// Whether [`Self::draw_shaded`] draws anything in this picture.
-    fn shades(&self) -> bool {
-        false
-    }
-
-    /// Draw what wears a game's surface shader, into the images of
-    /// [`SurfaceStage::TARGETS`](crate::synthetic::surfaces::SurfaceStage::TARGETS). The scene's view is
-    /// at group 0.
-    fn draw_shaded(&self, _pass: &mut wgpu::RenderPass<'_>) {}
-
-    /// Replay the same opaque draws in the optional ambient receiver pass.
-    /// Forward-only or translucent contributions may leave this empty.
-    fn draw_ambient_receivers(&self, _pass: &mut wgpu::RenderPass<'_>) {}
-
-    /// Bounds of the opaque casters selected by this frame's upload recording.
-    /// The selection must stay fixed through both cascade draws and forward.
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        None
-    }
-
-    /// Say which casters do not stand where the last [submitted](Self::submitted) picture drew
-    /// them. Asked once for each recording, after its uploads.
-    ///
-    /// The Sun's maps are kept between pictures and drawn again only where a caster moved, so a
-    /// contribution that answers this pays for its shadows only while something in it moves. The
-    /// default says that anything may have moved, which draws every map whole in every picture.
-    ///
-    /// A capture draws every map whole, and so does the picture after it, whatever is said here. So a
-    /// contribution may commit its casters in every [`Self::submitted`], or only in one that
-    /// advanced the history.
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        if self.shadow_bounds().is_some() {
-            changes.everything();
-        }
-    }
-
-    /// Append the selected casters to a cascade pass with its view bound at group 0.
-    fn draw_shadow(&self, _pass: &mut wgpu::RenderPass<'_>) {}
-
-    /// Append main casters for this exact fitted Sun layer. Legacy casters
-    /// keep the existing callback unless they opt into CPU layer culling.
-    fn draw_main_shadow(&self, _cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_shadow(pass);
-    }
-
-    /// The boxes of this frame's casters that it draws round a lamp and offers to no ray: people,
-    /// cloth, a tree in the wind. Where the scene's rays shade its lamps, faces are drawn only round
-    /// those that reach one of these.
-    fn casters_beyond_rays(&self, _boxes: &mut Vec<ShadowBounds>) {}
-
-    /// Append the casters one face of the cube round a lamp may see, with its view bound at
-    /// group 0. Draw with pipelines made for [`SceneSurface::lamp_shadow`]: the view is a
-    /// perspective, and `face` bounds what it sees. A device that traces no rays asks for some
-    /// forty faces a picture. One that does asks only round a lamp that reaches a
-    /// [caster no ray meets](Self::casters_beyond_rays), and then for those alone
-    /// ([`SecondaryShadowCascade::beyond_rays`]). A contribution that leaves this empty lets the
-    /// lamps shine through what it draws there.
-    fn draw_lamp_shadow(&self, _face: &SecondaryShadowCascade, _pass: &mut wgpu::RenderPass<'_>) {}
-
-    /// Whether the last [`Self::draw_main_shadow`] call encoded any draw. A Sun layer
-    /// that received no draw is timed as cleared: tile-based GPUs write no valid
-    /// timestamps for a pass without draws. The default assumes a contribution
-    /// with caster bounds draws into every layer; one that culls per layer in
-    /// [`Self::draw_main_shadow`] reports what it actually drew.
-    fn main_shadow_drew(&self) -> bool {
-        self.shadow_bounds().is_some()
-    }
-
-    /// The systems whose work `pass` records. The default is unknown, so a
-    /// contribution that does not name its systems is charged to unassigned time
-    /// rather than guessed from a pass label or timing bucket.
-    fn pass_owners(&self, _pass: crate::timing::ContributedPass) -> crate::timing::PassOwners {
-        crate::timing::PassOwners::unknown()
-    }
-
     /// The encoder holding this frame's recording was submitted: commit it. `history_advanced`
     /// is false for a capture, which renders without making itself the scene's previous frame.
     /// This is where a contribution commits what [`Self::encode_upload`] staged; the default
@@ -1532,7 +1554,7 @@ pub trait FeatureEntry: FeatureViews {
 
     /// GPU memory this contribution holds, under the name of what it draws, for a tool that asks
     /// where memory went. The default says that it keeps no account, under the names its passes
-    /// have in [`Self::pass_owners`], or else its type's.
+    /// have in [`FeatureDraw::pass_owners`], or else its type's.
     fn memory(&self) -> Vec<crate::memory::MemoryHeld> {
         let named = self.pass_owners(crate::timing::ContributedPass::Upload);
         let owner = if named.systems().is_empty() {

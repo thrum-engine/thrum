@@ -53,6 +53,79 @@ impl thrum_render::contribution::RenderFeature for DrawnField {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for DrawnField {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let gpu = self.gpu.as_ref().expect("prepared drawn field");
+        pass.set_pipeline(&gpu.opaque);
+        pass.set_bind_group(0, &gpu.field, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+impl thrum_render::contribution::FeatureLate for DrawnField {}
+impl thrum_render::contribution::FeaturePicking for DrawnField {}
+impl thrum_render::contribution::FeatureShadows for DrawnField {}
+impl thrum_render::contribution::FeatureCameras for DrawnField {}
+impl thrum_render::contribution::FeatureEffects for DrawnField {
+    fn effect_graph(&self) -> EffectGraph {
+        let Some(gpu) = &self.gpu else {
+            return EffectGraph::default();
+        };
+        let access = |kind, range| EffectAccess {
+            resource: 0,
+            range,
+            kind,
+            view: None,
+            history: None,
+        };
+        EffectGraph {
+            resources: vec![(
+                ResourceDescriptor::of_texture(&gpu.texture),
+                ResourceScope::Persistent {
+                    owner: 0,
+                    epoch: 0,
+                    initialized: false,
+                },
+            )],
+            passes: DRAW_FIELD
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let layer = index as u64;
+                    EffectPass {
+                        name: name.into(),
+                        cadence: EffectCadence::EveryFrame,
+                        async_eligible: false,
+                        accesses: vec![access(AccessKind::AttachmentClear, layer..layer + 1)],
+                    }
+                })
+                .collect(),
+            opaque_reads: vec![access(AccessKind::SampledRead, 0..2)],
+            ..Default::default()
+        }
+    }
+
+    fn effect_draw_target(&self, index: usize) -> Option<&EffectDrawTarget> {
+        self.gpu.as_ref()?.targets.get(index)
+    }
+
+    fn draw_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        let gpu = self.gpu.as_ref().expect("prepared drawn field");
+        let layer = u32::try_from(index).expect("two drawn-field layers");
+        let x = ((frame.time.tick + u64::from(layer * 2)) % 5) as u32;
+        let y = 1 + layer * 3;
+        pass.set_pipeline(&gpu.additive);
+        for left in [x, x + 1] {
+            pass.set_scissor_rect(left, y, 2, 2);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for DrawnField {}
 impl FeatureEntry for DrawnField {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -183,73 +256,7 @@ impl FeatureEntry for DrawnField {
         Ok(())
     }
 
-    fn effect_graph(&self) -> EffectGraph {
-        let Some(gpu) = &self.gpu else {
-            return EffectGraph::default();
-        };
-        let access = |kind, range| EffectAccess {
-            resource: 0,
-            range,
-            kind,
-            view: None,
-            history: None,
-        };
-        EffectGraph {
-            resources: vec![(
-                ResourceDescriptor::of_texture(&gpu.texture),
-                ResourceScope::Persistent {
-                    owner: 0,
-                    epoch: 0,
-                    initialized: false,
-                },
-            )],
-            passes: DRAW_FIELD
-                .into_iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    let layer = index as u64;
-                    EffectPass {
-                        name: name.into(),
-                        cadence: EffectCadence::EveryFrame,
-                        async_eligible: false,
-                        accesses: vec![access(AccessKind::AttachmentClear, layer..layer + 1)],
-                    }
-                })
-                .collect(),
-            opaque_reads: vec![access(AccessKind::SampledRead, 0..2)],
-            ..Default::default()
-        }
-    }
-
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn effect_draw_target(&self, index: usize) -> Option<&EffectDrawTarget> {
-        self.gpu.as_ref()?.targets.get(index)
-    }
-
-    fn draw_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        let gpu = self.gpu.as_ref().expect("prepared drawn field");
-        let layer = u32::try_from(index).expect("two drawn-field layers");
-        let x = ((frame.time.tick + u64::from(layer * 2)) % 5) as u32;
-        let y = 1 + layer * 3;
-        pass.set_pipeline(&gpu.additive);
-        for left in [x, x + 1] {
-            pass.set_scissor_rect(left, y, 2, 2);
-            pass.draw(0..3, 0..1);
-        }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let gpu = self.gpu.as_ref().expect("prepared drawn field");
-        pass.set_pipeline(&gpu.opaque);
-        pass.set_bind_group(0, &gpu.field, &[]);
-        pass.draw(0..3, 0..1);
-    }
 }
 
 async fn two_frames(

@@ -44,19 +44,36 @@ mod witness {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for Probe {
-        fn passes(&self) -> ContributionPasses {
-            ContributionPasses {
-                upload: false,
-                compute: false,
-            }
+    impl thrum_render::contribution::FeatureDraw for Probe {}
+    impl thrum_render::contribution::FeatureLate for Probe {
+        fn draw_after_opaque(
+            &self,
+            _: usize,
+            pass: &mut wgpu::RenderPass<'_>,
+            _: &ContributionFrame,
+        ) {
+            pass.set_pipeline(self.0.as_ref().expect("prepared Sun witness"));
+            pass.draw(0..3, 0..1);
         }
-
+    }
+    impl thrum_render::contribution::FeaturePicking for Probe {}
+    impl thrum_render::contribution::FeatureShadows for Probe {}
+    impl thrum_render::contribution::FeatureCameras for Probe {}
+    impl thrum_render::contribution::FeatureEffects for Probe {
         fn effect_graph(&self) -> EffectGraph {
             EffectGraph {
                 late_sun_visibility: true,
                 after_opaque: vec![pass()],
                 ..EffectGraph::default()
+            }
+        }
+    }
+    impl thrum_render::contribution::FeatureQuality for Probe {}
+    impl FeatureEntry for Probe {
+        fn passes(&self) -> ContributionPasses {
+            ContributionPasses {
+                upload: false,
+                compute: false,
             }
         }
 
@@ -109,16 +126,6 @@ mod witness {
         }
 
         fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-        fn draw_after_opaque(
-            &self,
-            _: usize,
-            pass: &mut wgpu::RenderPass<'_>,
-            _: &ContributionFrame,
-        ) {
-            pass.set_pipeline(self.0.as_ref().expect("prepared Sun witness"));
-            pass.draw(0..3, 0..1);
-        }
     }
 }
 

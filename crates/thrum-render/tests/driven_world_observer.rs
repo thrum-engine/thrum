@@ -140,11 +140,18 @@ impl thrum_render::contribution::RenderFeature for EffectObserver {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for EffectObserver {
+impl thrum_render::contribution::FeatureDraw for EffectObserver {
     fn draw_stages(&self) -> Vec<thrum_render::contribution::SceneDrawStage> {
         Vec::new()
     }
-
+}
+impl thrum_render::contribution::FeatureLate for EffectObserver {}
+impl thrum_render::contribution::FeaturePicking for EffectObserver {}
+impl thrum_render::contribution::FeatureShadows for EffectObserver {}
+impl thrum_render::contribution::FeatureCameras for EffectObserver {}
+impl thrum_render::contribution::FeatureEffects for EffectObserver {}
+impl thrum_render::contribution::FeatureQuality for EffectObserver {}
+impl FeatureEntry for EffectObserver {
     fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
         unreachable!("2D contribution")
     }

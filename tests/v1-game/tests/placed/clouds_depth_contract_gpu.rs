@@ -355,21 +355,13 @@ impl thrum_render::contribution::RenderFeature for SecondaryProbe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for SecondaryProbe {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
+impl thrum_render::contribution::FeatureDraw for SecondaryProbe {}
+impl thrum_render::contribution::FeatureLate for SecondaryProbe {}
+impl thrum_render::contribution::FeaturePicking for SecondaryProbe {}
+impl thrum_render::contribution::FeatureShadows for SecondaryProbe {}
+impl thrum_render::contribution::FeatureCameras for SecondaryProbe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("full-sized secondary slot")]
-    }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.view = Some(surface.secondary_views[0].clone());
-        Ok(())
     }
 
     fn secondary_resize_job(&self) -> Result<Option<SecondaryResizeJob>, FrameError> {
@@ -382,6 +374,21 @@ impl FeatureEntry for SecondaryProbe {
                 },
             ))
         })))
+    }
+}
+impl thrum_render::contribution::FeatureEffects for SecondaryProbe {}
+impl thrum_render::contribution::FeatureQuality for SecondaryProbe {}
+impl FeatureEntry for SecondaryProbe {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.view = Some(surface.secondary_views[0].clone());
+        Ok(())
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
@@ -586,6 +593,19 @@ impl thrum_render::contribution::RenderFeature for Occluder {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Occluder {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let position = self.position.load(Ordering::Relaxed);
+        pass.set_pipeline(self.pipeline.as_ref().expect("prepared mover"));
+        pass.draw(0..3, position..position + 1);
+    }
+}
+impl thrum_render::contribution::FeatureLate for Occluder {}
+impl thrum_render::contribution::FeaturePicking for Occluder {}
+impl thrum_render::contribution::FeatureShadows for Occluder {}
+impl thrum_render::contribution::FeatureCameras for Occluder {}
+impl thrum_render::contribution::FeatureEffects for Occluder {}
+impl thrum_render::contribution::FeatureQuality for Occluder {}
 impl FeatureEntry for Occluder {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -669,10 +689,4 @@ impl FeatureEntry for Occluder {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let position = self.position.load(Ordering::Relaxed);
-        pass.set_pipeline(self.pipeline.as_ref().expect("prepared mover"));
-        pass.draw(0..3, position..position + 1);
-    }
 }

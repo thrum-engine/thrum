@@ -171,7 +171,7 @@ where
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl<F> FeatureEntry for Liquid<F>
+impl<F> thrum_render::contribution::FeatureDraw for Liquid<F>
 where
     F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static,
 {
@@ -189,13 +189,76 @@ where
             _ => PassOwners::none(),
         }
     }
+}
+impl<F> thrum_render::contribution::FeatureLate for Liquid<F>
+where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static,
+{
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        // Decide before opening the compute pass. Metal writes no timestamps
+        // for an empty encoder, so issuing it would invalidate the whole frame.
+        self.prepared
+            .as_ref()
+            .is_some_and(|p| !p.layer(index, self.vertices.len()).is_empty())
+    }
 
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
+    fn encode_after_opaque(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some(p) = &self.prepared
+            && let Some(pipeline) = &p.capture
+        {
+            pass.set_pipeline(pipeline);
+            let [x, y] = frame.render_extent;
+            pass.dispatch_workgroups(x.div_ceil(8), y.div_ceil(8), 1);
         }
     }
+
+    fn draw_after_opaque(
+        &self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some(p) = &self.prepared {
+            let layer = p.layer(index, self.vertices.len());
+            if layer.is_empty() {
+                return;
+            }
+            pass.set_pipeline(&p.pipeline);
+            pass.set_bind_group(
+                2,
+                p.environment
+                    .group(frame.exposure_side)
+                    .expect("exposure side"),
+                &[],
+            );
+            let end = p.buffer.size() - 4;
+            pass.set_vertex_buffer(0, p.buffer.slice(..end));
+            pass.set_vertex_buffer(1, p.buffer.slice(end..));
+            pass.draw(layer, 0..1);
+        }
+    }
+}
+impl<F> thrum_render::contribution::FeaturePicking for Liquid<F> where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static
+{
+}
+impl<F> thrum_render::contribution::FeatureShadows for Liquid<F> where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static
+{
+}
+impl<F> thrum_render::contribution::FeatureCameras for Liquid<F> where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static
+{
+}
+impl<F> thrum_render::contribution::FeatureEffects for Liquid<F>
+where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static,
+{
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             after_opaque: if self.live {
@@ -215,6 +278,21 @@ where
                 vec![pass(false)]
             },
             ..EffectGraph::default()
+        }
+    }
+}
+impl<F> thrum_render::contribution::FeatureQuality for Liquid<F> where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static
+{
+}
+impl<F> FeatureEntry for Liquid<F>
+where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static,
+{
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
         }
     }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
@@ -372,55 +450,6 @@ where
             && advanced
         {
             self.committed = Some(time);
-        }
-    }
-
-    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        // Decide before opening the compute pass. Metal writes no timestamps
-        // for an empty encoder, so issuing it would invalidate the whole frame.
-        self.prepared
-            .as_ref()
-            .is_some_and(|p| !p.layer(index, self.vertices.len()).is_empty())
-    }
-
-    fn encode_after_opaque(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some(p) = &self.prepared
-            && let Some(pipeline) = &p.capture
-        {
-            pass.set_pipeline(pipeline);
-            let [x, y] = frame.render_extent;
-            pass.dispatch_workgroups(x.div_ceil(8), y.div_ceil(8), 1);
-        }
-    }
-
-    fn draw_after_opaque(
-        &self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some(p) = &self.prepared {
-            let layer = p.layer(index, self.vertices.len());
-            if layer.is_empty() {
-                return;
-            }
-            pass.set_pipeline(&p.pipeline);
-            pass.set_bind_group(
-                2,
-                p.environment
-                    .group(frame.exposure_side)
-                    .expect("exposure side"),
-                &[],
-            );
-            let end = p.buffer.size() - 4;
-            pass.set_vertex_buffer(0, p.buffer.slice(..end));
-            pass.set_vertex_buffer(1, p.buffer.slice(end..));
-            pass.draw(layer, 0..1);
         }
     }
 }

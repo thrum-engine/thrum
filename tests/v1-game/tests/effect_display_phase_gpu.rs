@@ -39,16 +39,30 @@ impl thrum_render::contribution::RenderFeature for EffectClock {
 }
 
 #[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeatureDraw for EffectClock {
+    fn draw_stages(&self) -> Vec<SceneDrawStage> {
+        Vec::new()
+    }
+}
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeatureLate for EffectClock {}
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeaturePicking for EffectClock {}
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeatureShadows for EffectClock {}
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeatureCameras for EffectClock {}
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeatureEffects for EffectClock {}
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl thrum_render::contribution::FeatureQuality for EffectClock {}
+#[cfg(all(target_os = "macos", feature = "proving"))]
 impl FeatureEntry for EffectClock {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
             compute: false,
         }
-    }
-
-    fn draw_stages(&self) -> Vec<SceneDrawStage> {
-        Vec::new()
     }
 
     fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {

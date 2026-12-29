@@ -129,6 +129,100 @@ impl crate::contribution::RenderFeature for Field {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Field {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let gpu = self.gpu.as_ref().unwrap();
+        pass.set_pipeline(&gpu.forward);
+        pass.set_bind_group(0, &gpu.input, &[]);
+        pass.set_scissor_rect(
+            u32::try_from(self.first).unwrap() * SIZE,
+            0,
+            u32::try_from(self.layers).unwrap() * SIZE,
+            SIZE,
+        );
+        pass.draw(0..3, 0..1);
+        pass.set_scissor_rect(0, 0, EXTENT[0], EXTENT[1]);
+    }
+}
+impl crate::contribution::FeatureLate for Field {}
+impl crate::contribution::FeaturePicking for Field {}
+impl crate::contribution::FeatureShadows for Field {}
+impl crate::contribution::FeatureCameras for Field {}
+impl crate::contribution::FeatureEffects for Field {
+    fn effect_graph(&self) -> EffectGraph {
+        let Some(gpu) = &self.gpu else {
+            return EffectGraph::default();
+        };
+        let access = |kind, range| EffectAccess {
+            resource: 0,
+            range,
+            kind,
+            view: None,
+            history: None,
+        };
+        EffectGraph {
+            resources: vec![(
+                ResourceDescriptor::of_texture(&gpu.texture),
+                ResourceScope::Persistent {
+                    owner: 0,
+                    epoch: 0,
+                    initialized: false,
+                },
+            )],
+            passes: (0..self.layers)
+                .map(|layer| EffectPass {
+                    name: PASS_NAMES[self.first + layer].into(),
+                    cadence: if self.first + layer == self.skippable {
+                        EffectCadence::Skippable
+                    } else {
+                        EffectCadence::EveryFrame
+                    },
+                    async_eligible: false,
+                    accesses: vec![access(
+                        AccessKind::AttachmentClear,
+                        layer as u64..layer as u64 + 1,
+                    )],
+                })
+                .collect(),
+            opaque_reads: vec![access(AccessKind::SampledRead, 0..self.layers as u64)],
+            ..Default::default()
+        }
+    }
+
+    fn effect_runs(&self, _: usize, frame: &ContributionFrame) -> bool {
+        frame.time.tick.is_multiple_of(2)
+            || self.state.committed().is_none_or(|time| {
+                time.epoch != frame.time.epoch || time.timeline != frame.time.timeline
+            })
+    }
+
+    fn effect_draw_target(&self, index: usize) -> Option<&EffectDrawTarget> {
+        self.gpu.as_ref()?.targets.get(index)
+    }
+
+    fn draw_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        let gpu = self.gpu.as_ref().unwrap();
+        self.state.begin(frame.time, 1, [0; 2]);
+        let part = u32::try_from(self.first + index).unwrap();
+        let x = ((frame.time.tick + u64::from(2 * part)) % 5) as u32;
+        let (rectangles, height) = if part == 0 {
+            ([(x, 1), (x + 1, 1)], 2)
+        } else {
+            ([(x, 4), (x, 5)], 3)
+        };
+        pass.set_pipeline(&gpu.draw);
+        for (left, top) in rectangles {
+            pass.set_scissor_rect(left, top, 2, height);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+impl crate::contribution::FeatureQuality for Field {}
 impl FeatureEntry for Field {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -243,94 +337,7 @@ impl FeatureEntry for Field {
         Ok(())
     }
 
-    fn effect_graph(&self) -> EffectGraph {
-        let Some(gpu) = &self.gpu else {
-            return EffectGraph::default();
-        };
-        let access = |kind, range| EffectAccess {
-            resource: 0,
-            range,
-            kind,
-            view: None,
-            history: None,
-        };
-        EffectGraph {
-            resources: vec![(
-                ResourceDescriptor::of_texture(&gpu.texture),
-                ResourceScope::Persistent {
-                    owner: 0,
-                    epoch: 0,
-                    initialized: false,
-                },
-            )],
-            passes: (0..self.layers)
-                .map(|layer| EffectPass {
-                    name: PASS_NAMES[self.first + layer].into(),
-                    cadence: if self.first + layer == self.skippable {
-                        EffectCadence::Skippable
-                    } else {
-                        EffectCadence::EveryFrame
-                    },
-                    async_eligible: false,
-                    accesses: vec![access(
-                        AccessKind::AttachmentClear,
-                        layer as u64..layer as u64 + 1,
-                    )],
-                })
-                .collect(),
-            opaque_reads: vec![access(AccessKind::SampledRead, 0..self.layers as u64)],
-            ..Default::default()
-        }
-    }
-
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn effect_runs(&self, _: usize, frame: &ContributionFrame) -> bool {
-        frame.time.tick.is_multiple_of(2)
-            || self.state.committed().is_none_or(|time| {
-                time.epoch != frame.time.epoch || time.timeline != frame.time.timeline
-            })
-    }
-
-    fn effect_draw_target(&self, index: usize) -> Option<&EffectDrawTarget> {
-        self.gpu.as_ref()?.targets.get(index)
-    }
-
-    fn draw_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        let gpu = self.gpu.as_ref().unwrap();
-        self.state.begin(frame.time, 1, [0; 2]);
-        let part = u32::try_from(self.first + index).unwrap();
-        let x = ((frame.time.tick + u64::from(2 * part)) % 5) as u32;
-        let (rectangles, height) = if part == 0 {
-            ([(x, 1), (x + 1, 1)], 2)
-        } else {
-            ([(x, 4), (x, 5)], 3)
-        };
-        pass.set_pipeline(&gpu.draw);
-        for (left, top) in rectangles {
-            pass.set_scissor_rect(left, top, 2, height);
-            pass.draw(0..3, 0..1);
-        }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let gpu = self.gpu.as_ref().unwrap();
-        pass.set_pipeline(&gpu.forward);
-        pass.set_bind_group(0, &gpu.input, &[]);
-        pass.set_scissor_rect(
-            u32::try_from(self.first).unwrap() * SIZE,
-            0,
-            u32::try_from(self.layers).unwrap() * SIZE,
-            SIZE,
-        );
-        pass.draw(0..3, 0..1);
-        pass.set_scissor_rect(0, 0, EXTENT[0], EXTENT[1]);
-    }
 
     fn submitted(&mut self, history_advanced: bool) {
         if history_advanced {
@@ -759,6 +766,21 @@ impl crate::contribution::RenderFeature for PreparedDraws {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for PreparedDraws {}
+impl crate::contribution::FeatureLate for PreparedDraws {}
+impl crate::contribution::FeaturePicking for PreparedDraws {}
+impl crate::contribution::FeatureShadows for PreparedDraws {}
+impl crate::contribution::FeatureCameras for PreparedDraws {}
+impl crate::contribution::FeatureEffects for PreparedDraws {
+    fn effect_graph(&self) -> EffectGraph {
+        self.graph.clone()
+    }
+
+    fn effect_draw_target(&self, index: usize) -> Option<&EffectDrawTarget> {
+        self.targets.get(index)
+    }
+}
+impl crate::contribution::FeatureQuality for PreparedDraws {}
 impl FeatureEntry for PreparedDraws {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -848,14 +870,6 @@ impl FeatureEntry for PreparedDraws {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn effect_graph(&self) -> EffectGraph {
-        self.graph.clone()
-    }
-
-    fn effect_draw_target(&self, index: usize) -> Option<&EffectDrawTarget> {
-        self.targets.get(index)
-    }
 }
 
 #[test]

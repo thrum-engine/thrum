@@ -208,7 +208,7 @@ impl thrum_render::contribution::RenderFeature for Sky {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Sky {
+impl thrum_render::contribution::FeatureDraw for Sky {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,
@@ -223,115 +223,62 @@ impl FeatureEntry for Sky {
             _ => PassOwners::none(),
         }
     }
-
-    fn memory(&self) -> Vec<MemoryHeld> {
-        let Some(gpu) = &self.gpu else {
-            return Vec::new();
-        };
-        let mut held = MemoryTally::default();
-        for texture in [
-            &gpu.density,
-            &gpu.lighting,
-            &gpu.shallow_density,
-            &gpu.shallow_lighting,
-            &gpu.ice,
-        ] {
-            held.texture("cloud density and light", texture);
-        }
-        for texture in gpu.transport.iter().chain([&gpu.overlay]) {
-            held.texture("traced sky", texture);
-        }
-        held.texture("cloud shadow on the ground", &gpu.ground);
-        gpu.noise.tally(&mut held);
-        for buffer in [&gpu.parcels, &gpu.indices, &gpu.columns] {
-            held.buffer("parcels", buffer);
-        }
-        vec![held.finish(
-            "clouds",
-            Some("ground mist and small tables are not counted"),
-        )]
+}
+impl thrum_render::contribution::FeatureLate for Sky {
+    fn after_opaque_runs(&self, _index: usize, _frame: &ContributionFrame) -> bool {
+        // The visibility trace and its only consumer form one unit.
+        // Ground mist has already entered the view volume. With no
+        // upper condensate there is nothing to composite or reproject.
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.pending.is_some() || gpu.report.streaks > 0)
     }
 
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
+    fn encode_after_opaque(
+        &mut self,
+        _index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some(gpu) = &self.gpu {
+            pass.set_pipeline(&gpu.trace.pipeline);
+            pass.set_bind_group(0, gpu.environment.group(frame.exposure_side), &[]);
+            pass.set_bind_group(2, &gpu.trace.group, &[]);
+            pass.dispatch_workgroups(gpu.active[0].div_ceil(8), gpu.active[1].div_ceil(8), 1);
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        true
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
+    fn draw_after_opaque(
         &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, FrameError> {
-        let (gpu, init) = self.prepare(surface)?;
-        let graph = gpu.graph();
-        Ok(thrum_render::contribution::ContributionCandidate::new(
-            self.passes(),
-            graph,
-            move |sky: &mut Self| sky.install(gpu),
-        )
-        .with_initialization(vec![init]))
+        _index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        _frame: &ContributionFrame,
+    ) {
+        if let Some(gpu) = &self.gpu {
+            pass.set_pipeline(&gpu.compose);
+            pass.set_bind_group(2, &gpu.blend, &[]);
+            pass.draw(0..3, 0..1);
+            if gpu.report.streaks > 0 {
+                pass.set_pipeline(&gpu.streaks);
+                pass.draw(0..6, 0..gpu.report.streaks);
+            }
+        }
     }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        let (gpu, init) = self.prepare(surface)?;
-        surface.queue.submit([init]);
-        self.install(gpu);
-        Ok(())
-    }
-
+}
+impl thrum_render::contribution::FeaturePicking for Sky {}
+impl thrum_render::contribution::FeatureShadows for Sky {}
+impl thrum_render::contribution::FeatureCameras for Sky {
     fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
         self.gpu
             .as_ref()
             .is_some_and(|gpu| (0..2).any(|axis| extent[axis] > gpu.capacity[axis]))
     }
-
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        self.quality.knobs().to_vec()
-    }
-
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        self.quality.set(name, value)
-    }
-
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        let change = self.quality.commit();
-        if change != QualityInvalidation::None
-            && let Some(gpu) = &mut self.gpu
-        {
-            gpu.previous = None;
-        }
-        change
-    }
-
+}
+impl thrum_render::contribution::FeatureEffects for Sky {
     fn effect_graph(&self) -> EffectGraph {
         self.gpu
             .as_deref()
             .map_or_else(EffectGraph::default, Gpu::graph)
-    }
-
-    fn encode_upload(&mut self, _encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let Some(gpu) = &mut self.gpu else { return };
-        let (state, surface) = self.input.front_state();
-        let state = state.filter(|s| s.tick() == frame.time.tick);
-        let quality = self.quality.knobs()[0].value;
-        let bytes = gpu.mist.as_mut().map_or(0, |m| {
-            m.upload(&gpu.queue, frame, state.as_deref(), surface, quality)
-        });
-        gpu.upload(
-            frame,
-            &self.source,
-            state.as_deref(),
-            quality,
-            self.surface_rain,
-        );
-        gpu.report.upload_bytes += bytes;
     }
 
     fn encode_effect(
@@ -397,45 +344,105 @@ impl FeatureEntry for Sky {
         pass.set_bind_group(0, &kernel.group, &[]);
         pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
     }
-
-    fn after_opaque_runs(&self, _index: usize, _frame: &ContributionFrame) -> bool {
-        // The visibility trace and its only consumer form one unit.
-        // Ground mist has already entered the view volume. With no
-        // upper condensate there is nothing to composite or reproject.
-        self.gpu
-            .as_ref()
-            .is_some_and(|gpu| gpu.pending.is_some() || gpu.report.streaks > 0)
+}
+impl thrum_render::contribution::FeatureQuality for Sky {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        self.quality.knobs().to_vec()
     }
 
-    fn encode_after_opaque(
-        &mut self,
-        _index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some(gpu) = &self.gpu {
-            pass.set_pipeline(&gpu.trace.pipeline);
-            pass.set_bind_group(0, gpu.environment.group(frame.exposure_side), &[]);
-            pass.set_bind_group(2, &gpu.trace.group, &[]);
-            pass.dispatch_workgroups(gpu.active[0].div_ceil(8), gpu.active[1].div_ceil(8), 1);
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        self.quality.set(name, value)
+    }
+
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        let change = self.quality.commit();
+        if change != QualityInvalidation::None
+            && let Some(gpu) = &mut self.gpu
+        {
+            gpu.previous = None;
+        }
+        change
+    }
+}
+impl FeatureEntry for Sky {
+    fn memory(&self) -> Vec<MemoryHeld> {
+        let Some(gpu) = &self.gpu else {
+            return Vec::new();
+        };
+        let mut held = MemoryTally::default();
+        for texture in [
+            &gpu.density,
+            &gpu.lighting,
+            &gpu.shallow_density,
+            &gpu.shallow_lighting,
+            &gpu.ice,
+        ] {
+            held.texture("cloud density and light", texture);
+        }
+        for texture in gpu.transport.iter().chain([&gpu.overlay]) {
+            held.texture("traced sky", texture);
+        }
+        held.texture("cloud shadow on the ground", &gpu.ground);
+        gpu.noise.tally(&mut held);
+        for buffer in [&gpu.parcels, &gpu.indices, &gpu.columns] {
+            held.buffer("parcels", buffer);
+        }
+        vec![held.finish(
+            "clouds",
+            Some("ground mist and small tables are not counted"),
+        )]
+    }
+
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
         }
     }
 
-    fn draw_after_opaque(
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
         &self,
-        _index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        _frame: &ContributionFrame,
-    ) {
-        if let Some(gpu) = &self.gpu {
-            pass.set_pipeline(&gpu.compose);
-            pass.set_bind_group(2, &gpu.blend, &[]);
-            pass.draw(0..3, 0..1);
-            if gpu.report.streaks > 0 {
-                pass.set_pipeline(&gpu.streaks);
-                pass.draw(0..6, 0..gpu.report.streaks);
-            }
-        }
+        surface: &SceneSurface<'_>,
+    ) -> Result<thrum_render::contribution::ContributionCandidate, FrameError> {
+        let (gpu, init) = self.prepare(surface)?;
+        let graph = gpu.graph();
+        Ok(thrum_render::contribution::ContributionCandidate::new(
+            self.passes(),
+            graph,
+            move |sky: &mut Self| sky.install(gpu),
+        )
+        .with_initialization(vec![init]))
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        let (gpu, init) = self.prepare(surface)?;
+        surface.queue.submit([init]);
+        self.install(gpu);
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        let Some(gpu) = &mut self.gpu else { return };
+        let (state, surface) = self.input.front_state();
+        let state = state.filter(|s| s.tick() == frame.time.tick);
+        let quality = self.quality.knobs()[0].value;
+        let bytes = gpu.mist.as_mut().map_or(0, |m| {
+            m.upload(&gpu.queue, frame, state.as_deref(), surface, quality)
+        });
+        gpu.upload(
+            frame,
+            &self.source,
+            state.as_deref(),
+            quality,
+            self.surface_rain,
+        );
+        gpu.report.upload_bytes += bytes;
     }
 
     fn submitted(&mut self, history_advanced: bool) {

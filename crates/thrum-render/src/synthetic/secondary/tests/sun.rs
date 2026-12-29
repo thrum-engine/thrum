@@ -48,20 +48,20 @@ fn shifted_secondary_drawings_pass_their_own_clip_to_contributions() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for Probe {
-        fn rebuild(
-            &mut self,
-            surface: &SceneSurface<'_>,
-        ) -> Result<(), crate::runtime::FrameError> {
-            self.ask.rebuild(surface)
+    impl crate::contribution::FeatureDraw for Probe {}
+    impl crate::contribution::FeatureLate for Probe {}
+    impl crate::contribution::FeaturePicking for Probe {}
+    impl crate::contribution::FeatureShadows for Probe {
+        fn shadow_bounds(&self) -> Option<ShadowBounds> {
+            assert_eq!((self.main.len(), self.local.len()), (20, 4));
+            Some(self.bounds)
         }
-        fn passes(&self) -> ContributionPasses {
-            self.ask.passes()
+        fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, _: &mut wgpu::RenderPass<'_>) {
+            assert_eq!(self.main[self.main_draws.get()].key, cascade.key);
+            self.main_draws.set(self.main_draws.get() + 1);
         }
-        fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-            self.main.extend_from_slice(frame.sun_layers.as_slice());
-            self.ask.encode_upload(encoder, frame);
-        }
+    }
+    impl crate::contribution::FeatureCameras for Probe {
         fn encode_secondary_upload(
             &mut self,
             _: &mut wgpu::CommandEncoder,
@@ -73,14 +73,6 @@ fn shifted_secondary_drawings_pass_their_own_clip_to_contributions() {
         }
         fn secondary_views_enabled(&self) -> bool {
             true
-        }
-        fn shadow_bounds(&self) -> Option<ShadowBounds> {
-            assert_eq!((self.main.len(), self.local.len()), (20, 4));
-            Some(self.bounds)
-        }
-        fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, _: &mut wgpu::RenderPass<'_>) {
-            assert_eq!(self.main[self.main_draws.get()].key, cascade.key);
-            self.main_draws.set(self.main_draws.get() + 1);
         }
         fn draw_secondary_shadow(
             &self,
@@ -97,6 +89,23 @@ fn shifted_secondary_drawings_pass_their_own_clip_to_contributions() {
             overlap[self.count.get()] = cascade.overlaps(self.bounds);
             self.overlap.set(overlap);
             self.count.set(self.count.get() + 1);
+        }
+    }
+    impl crate::contribution::FeatureEffects for Probe {}
+    impl crate::contribution::FeatureQuality for Probe {}
+    impl FeatureEntry for Probe {
+        fn rebuild(
+            &mut self,
+            surface: &SceneSurface<'_>,
+        ) -> Result<(), crate::runtime::FrameError> {
+            self.ask.rebuild(surface)
+        }
+        fn passes(&self) -> ContributionPasses {
+            self.ask.passes()
+        }
+        fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+            self.main.extend_from_slice(frame.sun_layers.as_slice());
+            self.ask.encode_upload(encoder, frame);
         }
     }
 

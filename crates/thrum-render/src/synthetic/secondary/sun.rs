@@ -243,7 +243,7 @@ impl SceneContext<'_> {
             (request.cascades, request.shadow_reach),
             self.contribution
                 .as_deref()
-                .and_then(crate::contribution::FeatureEntry::shadow_bounds),
+                .and_then(crate::contribution::FeatureShadows::shadow_bounds),
         )?;
         sun.culling
             .as_ref()
@@ -290,7 +290,7 @@ impl SceneContext<'_> {
             (request.cascades, request.shadow_reach),
             self.contribution
                 .as_deref()
-                .and_then(crate::contribution::FeatureEntry::shadow_bounds),
+                .and_then(crate::contribution::FeatureShadows::shadow_bounds),
         )?;
         let (matrix, patch) = drawings[layer];
         let arena = prepared

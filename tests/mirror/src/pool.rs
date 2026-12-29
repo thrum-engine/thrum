@@ -5,6 +5,7 @@ use std::sync::{
 };
 use thrum_app::sky::Camera;
 use thrum_render::binding;
+use thrum_render::contribution::FeatureEffects as _;
 use thrum_render::{
     atmosphere::EnvironmentProducts,
     contribution::{
@@ -176,7 +177,7 @@ impl thrum_render::contribution::RenderFeature for Pool {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Pool {
+impl thrum_render::contribution::FeatureDraw for Pool {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,
@@ -188,19 +189,33 @@ impl FeatureEntry for Pool {
             _ => PassOwners::none(),
         }
     }
-
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        self.quality.knobs().to_vec()
+}
+impl thrum_render::contribution::FeatureLate for Pool {
+    fn draw_after_opaque(
+        &self,
+        _index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some(p) = &self.prepared
+            && self.asked
+        {
+            pass.set_pipeline(&p.pipeline);
+            pass.set_bind_group(
+                2,
+                p.environment
+                    .group(frame.exposure_side)
+                    .expect("exposure side"),
+                &[],
+            );
+            pass.set_bind_group(3, &p.group, &[]);
+            pass.draw(0..6, 0..1);
+        }
     }
-
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        self.quality.set(name, value)
-    }
-
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        self.quality.commit()
-    }
-
+}
+impl thrum_render::contribution::FeaturePicking for Pool {}
+impl thrum_render::contribution::FeatureShadows for Pool {}
+impl thrum_render::contribution::FeatureCameras for Pool {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![
             SecondaryViewSlot::new(1.0).expect("full extent");
@@ -241,14 +256,29 @@ impl FeatureEntry for Pool {
             ))
         })))
     }
-
+}
+impl thrum_render::contribution::FeatureEffects for Pool {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             after_opaque: vec![declaration()],
             ..EffectGraph::default()
         }
     }
+}
+impl thrum_render::contribution::FeatureQuality for Pool {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        self.quality.knobs().to_vec()
+    }
 
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        self.quality.set(name, value)
+    }
+
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        self.quality.commit()
+    }
+}
+impl FeatureEntry for Pool {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -323,28 +353,6 @@ impl FeatureEntry for Pool {
                 let result = second.request(&request);
                 debug_assert!(result.is_ok(), "{result:?}");
             }
-        }
-    }
-
-    fn draw_after_opaque(
-        &self,
-        _index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some(p) = &self.prepared
-            && self.asked
-        {
-            pass.set_pipeline(&p.pipeline);
-            pass.set_bind_group(
-                2,
-                p.environment
-                    .group(frame.exposure_side)
-                    .expect("exposure side"),
-                &[],
-            );
-            pass.set_bind_group(3, &p.group, &[]);
-            pass.draw(0..6, 0..1);
         }
     }
 }

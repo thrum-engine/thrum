@@ -546,11 +546,18 @@ impl thrum_render::contribution::RenderFeature for SelectionView {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for SelectionView {
+impl thrum_render::contribution::FeatureDraw for SelectionView {}
+impl thrum_render::contribution::FeatureLate for SelectionView {}
+impl thrum_render::contribution::FeaturePicking for SelectionView {}
+impl thrum_render::contribution::FeatureShadows for SelectionView {}
+impl thrum_render::contribution::FeatureCameras for SelectionView {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("selection slot")]
     }
-
+}
+impl thrum_render::contribution::FeatureEffects for SelectionView {}
+impl thrum_render::contribution::FeatureQuality for SelectionView {}
+impl FeatureEntry for SelectionView {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

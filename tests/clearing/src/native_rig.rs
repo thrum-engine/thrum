@@ -604,6 +604,31 @@ impl thrum_render::contribution::RenderFeature for NativeRigOverlay {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for NativeRigOverlay {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let (Some(pipeline), Some(buffer)) = (&self.depth_pipeline, &self.props_buffer)
+            && !self.props.is_empty()
+        {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..u32::try_from(self.props.len()).unwrap_or(0), 0..1);
+        }
+        let range = self.active_points();
+        if let (Some(pipeline), Some(buffer)) = (&self.overlay_pipeline, &self.points_buffer)
+            && !range.is_empty()
+        {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(range, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for NativeRigOverlay {}
+impl thrum_render::contribution::FeaturePicking for NativeRigOverlay {}
+impl thrum_render::contribution::FeatureShadows for NativeRigOverlay {}
+impl thrum_render::contribution::FeatureCameras for NativeRigOverlay {}
+impl thrum_render::contribution::FeatureEffects for NativeRigOverlay {}
+impl thrum_render::contribution::FeatureQuality for NativeRigOverlay {}
 impl FeatureEntry for NativeRigOverlay {
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         let device = surface.device;
@@ -706,22 +731,4 @@ impl FeatureEntry for NativeRigOverlay {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let (Some(pipeline), Some(buffer)) = (&self.depth_pipeline, &self.props_buffer)
-            && !self.props.is_empty()
-        {
-            pass.set_pipeline(pipeline);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..u32::try_from(self.props.len()).unwrap_or(0), 0..1);
-        }
-        let range = self.active_points();
-        if let (Some(pipeline), Some(buffer)) = (&self.overlay_pipeline, &self.points_buffer)
-            && !range.is_empty()
-        {
-            pass.set_pipeline(pipeline);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(range, 0..1);
-        }
-    }
 }

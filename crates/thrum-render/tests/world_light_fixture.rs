@@ -37,6 +37,13 @@ impl thrum_render::contribution::RenderFeature for Borrow {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Borrow {}
+impl thrum_render::contribution::FeatureLate for Borrow {}
+impl thrum_render::contribution::FeaturePicking for Borrow {}
+impl thrum_render::contribution::FeatureShadows for Borrow {}
+impl thrum_render::contribution::FeatureCameras for Borrow {}
+impl thrum_render::contribution::FeatureEffects for Borrow {}
+impl thrum_render::contribution::FeatureQuality for Borrow {}
 impl FeatureEntry for Borrow {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()

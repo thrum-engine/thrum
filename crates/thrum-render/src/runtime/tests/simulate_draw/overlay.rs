@@ -50,6 +50,38 @@ impl crate::contribution::RenderFeature for OverlayDraw {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for OverlayDraw {}
+impl crate::contribution::FeatureLate for OverlayDraw {}
+impl crate::contribution::FeaturePicking for OverlayDraw {}
+impl crate::contribution::FeatureShadows for OverlayDraw {}
+impl crate::contribution::FeatureCameras for OverlayDraw {}
+impl crate::contribution::FeatureEffects for OverlayDraw {
+    fn effect_graph(&self) -> EffectGraph {
+        self.graph.clone()
+    }
+
+    fn effect_draw_target(&self, _index: usize) -> Option<&EffectDrawTarget> {
+        self.prepared.as_ref().map(|(target, _, _)| target)
+    }
+
+    fn effect_runs(&self, _index: usize, frame: &ContributionFrame) -> bool {
+        frame.time.tick != 1
+    }
+
+    fn draw_effect(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        let (_, pipe, group) = self.prepared.as_ref().unwrap();
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, group, &[]);
+        let instance = u32::from(frame.time.tick != 0);
+        pass.draw(0..3, instance..instance + 1);
+    }
+}
+impl crate::contribution::FeatureQuality for OverlayDraw {}
 impl FeatureEntry for OverlayDraw {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -137,32 +169,7 @@ impl FeatureEntry for OverlayDraw {
         Ok(())
     }
 
-    fn effect_graph(&self) -> EffectGraph {
-        self.graph.clone()
-    }
-
-    fn effect_draw_target(&self, _index: usize) -> Option<&EffectDrawTarget> {
-        self.prepared.as_ref().map(|(target, _, _)| target)
-    }
-
-    fn effect_runs(&self, _index: usize, frame: &ContributionFrame) -> bool {
-        frame.time.tick != 1
-    }
-
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw_effect(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        let (_, pipe, group) = self.prepared.as_ref().unwrap();
-        pass.set_pipeline(pipe);
-        pass.set_bind_group(0, group, &[]);
-        let instance = u32::from(frame.time.tick != 0);
-        pass.draw(0..3, instance..instance + 1);
-    }
 }
 
 #[test]

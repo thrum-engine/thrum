@@ -5,11 +5,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
+use thrum_render::contribution::FeatureQuality as _;
 
 use glam::{Mat4, Vec3};
 use thrum_render::contribution::{
-    ContributionFrame, EffectTime, FeatureEntry, QualityInvalidation, SecondaryViewFrame,
-    ShadowBounds,
+    ContributionFrame, EffectTime, QualityInvalidation, SecondaryViewFrame, ShadowBounds,
 };
 
 use super::impostor::impostor_rest_box;

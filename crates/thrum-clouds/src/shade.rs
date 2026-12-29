@@ -5,6 +5,8 @@ use crate::{
 };
 use std::sync::{Arc, Mutex};
 use thrum_cloud_model::{Field, HeapedForm, Profile, State, Type};
+use thrum_render::contribution::FeatureCameras as _;
+use thrum_render::contribution::FeatureEffects as _;
 use thrum_render::{
     atmosphere::SunOpticalDepth,
     contribution::{
@@ -541,7 +543,7 @@ impl thrum_render::contribution::RenderFeature for Shade {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Shade {
+impl thrum_render::contribution::FeatureDraw for Shade {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,
@@ -556,28 +558,57 @@ impl FeatureEntry for Shade {
             _ => PassOwners::none(),
         }
     }
-
-    fn memory(&self) -> Vec<thrum_render::memory::MemoryHeld> {
-        let Some(gpu) = &self.gpu else {
-            return Vec::new();
+}
+impl thrum_render::contribution::FeatureLate for Shade {
+    fn after_opaque_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        let Some(sky) = self.gpu.as_ref().and_then(|gpu| gpu.sky.as_ref()) else {
+            return false;
         };
-        let mut held = thrum_render::memory::MemoryTally::default();
-        gpu.weather.tally(&mut held);
-        gpu.sun.tally(&mut held);
-        if let Some(sky) = &gpu.sky {
-            sky.tally(&mut held);
+        let arm = self.cost_arm(frame);
+        match index + usize::from(sky.has_overlay()) {
+            2 => !frame.time.capture && !matches!(arm, CostArm::NoResolve | CostArm::NoCloudPasses),
+            4 => self.valid_recording && sky.field_runs(),
+            _ => arm != CostArm::NoCloudPasses,
         }
-        if let Some(shapes) = &gpu.shapes {
-            for (_, bytes) in shapes.resource_bytes() {
-                held.bytes("placed clouds", bytes);
+    }
+    fn encode_after_opaque(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if self.valid_recording
+            && let Some(gpu) = self.gpu.as_mut()
+            && let Some(sky) = &mut gpu.sky
+        {
+            sky.encode(
+                index + usize::from(sky.has_overlay()),
+                pass,
+                frame,
+                gpu.shapes.as_deref(),
+            );
+        }
+    }
+    fn draw_after_opaque(
+        &self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if self.valid_recording
+            && let Some(sky) = self.gpu.as_ref().and_then(|gpu| gpu.sky.as_ref())
+        {
+            let field = index + usize::from(sky.has_overlay()) == 4;
+            let arm = self.cost_arm(frame);
+            if field || !matches!(arm, CostArm::NoCompose | CostArm::NoCloudPasses) {
+                sky.draw(pass, frame, field);
             }
         }
-        vec![held.finish(
-            "clouds",
-            Some("ground mist and small tables are not counted"),
-        )]
     }
-
+}
+impl thrum_render::contribution::FeaturePicking for Shade {}
+impl thrum_render::contribution::FeatureShadows for Shade {}
+impl thrum_render::contribution::FeatureCameras for Shade {
     fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
         (self.ground.is_some() || self.sky_follows_extent)
             && self
@@ -634,7 +665,105 @@ impl FeatureEntry for Shade {
             ))
         })))
     }
-
+}
+impl thrum_render::contribution::FeatureEffects for Shade {
+    fn effect_graph(&self) -> EffectGraph {
+        self.gpu.as_ref().map_or_else(EffectGraph::default, |gpu| {
+            gpu.declaration(
+                self.generation,
+                gpu.sky.as_ref(),
+                gpu.sun.ground(),
+                gpu.sun.mapping(),
+                gpu.ground.as_ref().map(|ground| &ground.targets),
+            )
+        })
+    }
+    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        let arm = self.cost_arm(frame);
+        let all_off = arm == CostArm::NoCloudPasses;
+        self.valid_recording
+            && self.gpu.as_ref().is_some_and(|gpu| {
+                if index == 1 {
+                    return !all_off && arm != CostArm::NoVolumeFill && gpu.weather.volume.runs();
+                }
+                if all_off {
+                    return false;
+                }
+                let index = index - usize::from(index > 1);
+                let index = match (&gpu.ground, index) {
+                    (Some(ground), 6) => return ground.band_cadence.runs(),
+                    (Some(ground), 7) => return ground.medium_cadence.runs(),
+                    (Some(_), 8..) => index - 2,
+                    _ => index,
+                };
+                match index {
+                    0 => arm != CostArm::HeldWeatherMap && gpu.weather.runs(),
+                    6 if gpu
+                        .sky
+                        .as_ref()
+                        .is_some_and(crate::layer::Layer::has_overlay) =>
+                    {
+                        gpu.sky
+                            .as_ref()
+                            .is_some_and(crate::layer::Layer::overlay_runs)
+                    }
+                    6 | 7 => gpu
+                        .placed_map
+                        .as_ref()
+                        .is_some_and(crate::shapes::map::ShapeMap::runs),
+                    _ => arm != CostArm::HeldSunPath && gpu.sun.runs(index - 1),
+                }
+            })
+    }
+    fn encode_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if self.valid_recording
+            && let Some(gpu) = &self.gpu
+        {
+            if index == 1 {
+                return gpu.weather.volume.encode(pass);
+            }
+            let index = index - usize::from(index > 1);
+            let index = match (&gpu.ground, index) {
+                (Some(ground), 6) => return ground.targets.band.encode(pass),
+                (Some(ground), 7) => {
+                    return ground.targets.medium.encode(
+                        pass,
+                        frame.exposure_side,
+                        gpu.shapes.as_deref(),
+                    );
+                }
+                (Some(_), 8..) => index - 2,
+                _ => index,
+            };
+            match index {
+                0 => gpu.weather.encode_map(pass),
+                6 if gpu
+                    .sky
+                    .as_ref()
+                    .is_some_and(crate::layer::Layer::has_overlay) =>
+                {
+                    if let Some(sky) = &gpu.sky {
+                        sky.encode_overlay(pass, gpu.shapes.as_deref());
+                    }
+                }
+                6 | 7 => {
+                    if let (Some(map), Some(shapes)) = (&gpu.placed_map, &gpu.shapes) {
+                        map.encode(shapes, pass);
+                    }
+                }
+                _ => gpu
+                    .sun
+                    .encode_with_shapes(index - 1, pass, gpu.shapes.as_deref()),
+            }
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for Shade {
     fn quality_knobs(&self) -> Vec<QualityKnob> {
         self.quality
             .knobs()
@@ -661,6 +790,28 @@ impl FeatureEntry for Shade {
             self.apply_quality();
         }
         invalidation
+    }
+}
+impl FeatureEntry for Shade {
+    fn memory(&self) -> Vec<thrum_render::memory::MemoryHeld> {
+        let Some(gpu) = &self.gpu else {
+            return Vec::new();
+        };
+        let mut held = thrum_render::memory::MemoryTally::default();
+        gpu.weather.tally(&mut held);
+        gpu.sun.tally(&mut held);
+        if let Some(sky) = &gpu.sky {
+            sky.tally(&mut held);
+        }
+        if let Some(shapes) = &gpu.shapes {
+            for (_, bytes) in shapes.resource_bytes() {
+                held.bytes("placed clouds", bytes);
+            }
+        }
+        vec![held.finish(
+            "clouds",
+            Some("ground mist and small tables are not counted"),
+        )]
     }
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
@@ -721,18 +872,6 @@ impl FeatureEntry for Shade {
         }
         staged.install(self);
         Ok(())
-    }
-
-    fn effect_graph(&self) -> EffectGraph {
-        self.gpu.as_ref().map_or_else(EffectGraph::default, |gpu| {
-            gpu.declaration(
-                self.generation,
-                gpu.sky.as_ref(),
-                gpu.sun.ground(),
-                gpu.sun.mapping(),
-                gpu.ground.as_ref().map(|ground| &ground.targets),
-            )
-        })
     }
     fn encode_upload(&mut self, _encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         self.valid_recording = false;
@@ -893,135 +1032,6 @@ impl FeatureEntry for Shade {
                     } else {
                         0
                     };
-            }
-        }
-    }
-    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        let arm = self.cost_arm(frame);
-        let all_off = arm == CostArm::NoCloudPasses;
-        self.valid_recording
-            && self.gpu.as_ref().is_some_and(|gpu| {
-                if index == 1 {
-                    return !all_off && arm != CostArm::NoVolumeFill && gpu.weather.volume.runs();
-                }
-                if all_off {
-                    return false;
-                }
-                let index = index - usize::from(index > 1);
-                let index = match (&gpu.ground, index) {
-                    (Some(ground), 6) => return ground.band_cadence.runs(),
-                    (Some(ground), 7) => return ground.medium_cadence.runs(),
-                    (Some(_), 8..) => index - 2,
-                    _ => index,
-                };
-                match index {
-                    0 => arm != CostArm::HeldWeatherMap && gpu.weather.runs(),
-                    6 if gpu
-                        .sky
-                        .as_ref()
-                        .is_some_and(crate::layer::Layer::has_overlay) =>
-                    {
-                        gpu.sky
-                            .as_ref()
-                            .is_some_and(crate::layer::Layer::overlay_runs)
-                    }
-                    6 | 7 => gpu
-                        .placed_map
-                        .as_ref()
-                        .is_some_and(crate::shapes::map::ShapeMap::runs),
-                    _ => arm != CostArm::HeldSunPath && gpu.sun.runs(index - 1),
-                }
-            })
-    }
-    fn encode_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if self.valid_recording
-            && let Some(gpu) = &self.gpu
-        {
-            if index == 1 {
-                return gpu.weather.volume.encode(pass);
-            }
-            let index = index - usize::from(index > 1);
-            let index = match (&gpu.ground, index) {
-                (Some(ground), 6) => return ground.targets.band.encode(pass),
-                (Some(ground), 7) => {
-                    return ground.targets.medium.encode(
-                        pass,
-                        frame.exposure_side,
-                        gpu.shapes.as_deref(),
-                    );
-                }
-                (Some(_), 8..) => index - 2,
-                _ => index,
-            };
-            match index {
-                0 => gpu.weather.encode_map(pass),
-                6 if gpu
-                    .sky
-                    .as_ref()
-                    .is_some_and(crate::layer::Layer::has_overlay) =>
-                {
-                    if let Some(sky) = &gpu.sky {
-                        sky.encode_overlay(pass, gpu.shapes.as_deref());
-                    }
-                }
-                6 | 7 => {
-                    if let (Some(map), Some(shapes)) = (&gpu.placed_map, &gpu.shapes) {
-                        map.encode(shapes, pass);
-                    }
-                }
-                _ => gpu
-                    .sun
-                    .encode_with_shapes(index - 1, pass, gpu.shapes.as_deref()),
-            }
-        }
-    }
-    fn after_opaque_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        let Some(sky) = self.gpu.as_ref().and_then(|gpu| gpu.sky.as_ref()) else {
-            return false;
-        };
-        let arm = self.cost_arm(frame);
-        match index + usize::from(sky.has_overlay()) {
-            2 => !frame.time.capture && !matches!(arm, CostArm::NoResolve | CostArm::NoCloudPasses),
-            4 => self.valid_recording && sky.field_runs(),
-            _ => arm != CostArm::NoCloudPasses,
-        }
-    }
-    fn encode_after_opaque(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if self.valid_recording
-            && let Some(gpu) = self.gpu.as_mut()
-            && let Some(sky) = &mut gpu.sky
-        {
-            sky.encode(
-                index + usize::from(sky.has_overlay()),
-                pass,
-                frame,
-                gpu.shapes.as_deref(),
-            );
-        }
-    }
-    fn draw_after_opaque(
-        &self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if self.valid_recording
-            && let Some(sky) = self.gpu.as_ref().and_then(|gpu| gpu.sky.as_ref())
-        {
-            let field = index + usize::from(sky.has_overlay()) == 4;
-            let arm = self.cost_arm(frame);
-            if field || !matches!(arm, CostArm::NoCompose | CostArm::NoCloudPasses) {
-                sky.draw(pass, frame, field);
             }
         }
     }

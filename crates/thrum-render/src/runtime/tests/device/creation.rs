@@ -606,6 +606,13 @@ impl crate::contribution::RenderFeature for Compiling {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Compiling {}
+impl crate::contribution::FeatureLate for Compiling {}
+impl crate::contribution::FeaturePicking for Compiling {}
+impl crate::contribution::FeatureShadows for Compiling {}
+impl crate::contribution::FeatureCameras for Compiling {}
+impl crate::contribution::FeatureEffects for Compiling {}
+impl crate::contribution::FeatureQuality for Compiling {}
 impl crate::contribution::FeatureEntry for Compiling {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()

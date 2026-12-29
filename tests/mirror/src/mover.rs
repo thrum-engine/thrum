@@ -30,7 +30,7 @@ impl thrum_render::contribution::RenderFeature for Mover {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Mover {
+impl thrum_render::contribution::FeatureDraw for Mover {
     fn pass_owners(
         &self,
         _: thrum_render::timing::ContributedPass,
@@ -38,10 +38,25 @@ impl FeatureEntry for Mover {
         thrum_render::timing::PassOwners::system("moving beacon")
     }
 
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.record(pass, self.main.as_ref());
+    }
+}
+impl thrum_render::contribution::FeatureLate for Mover {}
+impl thrum_render::contribution::FeaturePicking for Mover {}
+impl thrum_render::contribution::FeatureShadows for Mover {}
+impl thrum_render::contribution::FeatureCameras for Mover {
     fn secondary_views_enabled(&self) -> bool {
         true
     }
 
+    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        self.record(pass, self.views.get(index));
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Mover {}
+impl thrum_render::contribution::FeatureQuality for Mover {}
+impl FeatureEntry for Mover {
     fn rebuild(
         &mut self,
         surface: &SceneSurface<'_>,
@@ -95,14 +110,6 @@ impl FeatureEntry for Mover {
                 bytemuck::cast_slice(&[x, BEACON_Y, BEACON_Z, 0.0]),
             );
         }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.record(pass, self.main.as_ref());
-    }
-
-    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
-        self.record(pass, self.views.get(index));
     }
 }
 

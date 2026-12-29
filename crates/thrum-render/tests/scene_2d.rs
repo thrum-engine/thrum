@@ -536,10 +536,68 @@ impl thrum_render::contribution::RenderFeature for Contribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Contribution {
+impl thrum_render::contribution::FeatureDraw for Contribution {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         self.stage.into_iter().collect()
     }
+    fn draw(&self, _: &mut wgpu::RenderPass<'_>) {
+        panic!("unexpected opaque draw")
+    }
+}
+impl thrum_render::contribution::FeatureLate for Contribution {}
+impl thrum_render::contribution::FeaturePicking for Contribution {}
+impl thrum_render::contribution::FeatureShadows for Contribution {}
+impl thrum_render::contribution::FeatureCameras for Contribution {}
+impl thrum_render::contribution::FeatureEffects for Contribution {
+    fn effect_graph(&self) -> EffectGraph {
+        EffectGraph {
+            passes: vec![EffectPass {
+                name: "simulation witness".into(),
+                cadence: EffectCadence::EveryFrame,
+                async_eligible: false,
+                accesses: vec![],
+            }],
+            after_opaque: self
+                .late
+                .then(|| AfterOpaquePass {
+                    name: "late draw".into(),
+                    kind: AfterOpaqueKind::Render,
+                    cadence: EffectCadence::EveryFrame,
+                    accesses: vec![],
+                    depth: false,
+                    write_depth: false,
+                    refraction: false,
+                    images: thrum_render::contribution::AfterOpaqueImages::None,
+                })
+                .into_iter()
+                .collect(),
+            ..EffectGraph::default()
+        }
+    }
+    fn encode_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        assert_contribution_view(frame);
+        assert_eq!(index, 0);
+        self.actions
+            .lock()
+            .expect("contribution log is not poisoned")
+            .push("simulate");
+        pass.set_pipeline(
+            &self
+                .prepared
+                .as_ref()
+                .expect("required prepared state or timing sample")
+                .1,
+        );
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+}
+impl thrum_render::contribution::FeatureQuality for Contribution {}
+impl FeatureEntry for Contribution {
     fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
         panic!("called 3D rebuild")
     }
@@ -570,31 +628,6 @@ impl FeatureEntry for Contribution {
         self.prepared = Some((buffer, pipeline));
         Ok(())
     }
-    fn effect_graph(&self) -> EffectGraph {
-        EffectGraph {
-            passes: vec![EffectPass {
-                name: "simulation witness".into(),
-                cadence: EffectCadence::EveryFrame,
-                async_eligible: false,
-                accesses: vec![],
-            }],
-            after_opaque: self
-                .late
-                .then(|| AfterOpaquePass {
-                    name: "late draw".into(),
-                    kind: AfterOpaqueKind::Render,
-                    cadence: EffectCadence::EveryFrame,
-                    accesses: vec![],
-                    depth: false,
-                    write_depth: false,
-                    refraction: false,
-                    images: thrum_render::contribution::AfterOpaqueImages::None,
-                })
-                .into_iter()
-                .collect(),
-            ..EffectGraph::default()
-        }
-    }
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -617,32 +650,8 @@ impl FeatureEntry for Contribution {
             None,
         );
     }
-    fn encode_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        assert_contribution_view(frame);
-        assert_eq!(index, 0);
-        self.actions
-            .lock()
-            .expect("contribution log is not poisoned")
-            .push("simulate");
-        pass.set_pipeline(
-            &self
-                .prepared
-                .as_ref()
-                .expect("required prepared state or timing sample")
-                .1,
-        );
-        pass.dispatch_workgroups(1, 1, 1);
-    }
     fn encode_compute(&mut self, _: &mut wgpu::ComputePass<'_>, _: &ContributionFrame) {
         panic!("unexpected legacy compute")
-    }
-    fn draw(&self, _: &mut wgpu::RenderPass<'_>) {
-        panic!("unexpected opaque draw")
     }
     fn submitted(&mut self, advanced: bool) {
         assert!(advanced);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::contribution::FeatureDraw as _;
 use crate::contribution::{
     AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
     EffectAccess, EffectCadence, EffectGraph, EffectPass, FeatureEntry, FeatureTable,
@@ -775,6 +776,13 @@ impl crate::contribution::RenderFeature for LegacyOpaqueContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for LegacyOpaqueContribution {}
+impl crate::contribution::FeatureLate for LegacyOpaqueContribution {}
+impl crate::contribution::FeaturePicking for LegacyOpaqueContribution {}
+impl crate::contribution::FeatureShadows for LegacyOpaqueContribution {}
+impl crate::contribution::FeatureCameras for LegacyOpaqueContribution {}
+impl crate::contribution::FeatureEffects for LegacyOpaqueContribution {}
+impl crate::contribution::FeatureQuality for LegacyOpaqueContribution {}
 impl FeatureEntry for LegacyOpaqueContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -805,10 +813,25 @@ impl crate::contribution::RenderFeature for ComputeOnlyContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for ComputeOnlyContribution {
+impl crate::contribution::FeatureDraw for ComputeOnlyContribution {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
+    fn apply_forward_identity_grants(
+        &mut self,
+        _grants: &mut &[ForwardIdentityGrant],
+    ) -> Result<(), ForwardObservationRefusal> {
+        *self.grant_calls.lock().unwrap() += 1;
+        Ok(())
+    }
+}
+impl crate::contribution::FeatureLate for ComputeOnlyContribution {}
+impl crate::contribution::FeaturePicking for ComputeOnlyContribution {}
+impl crate::contribution::FeatureShadows for ComputeOnlyContribution {}
+impl crate::contribution::FeatureCameras for ComputeOnlyContribution {}
+impl crate::contribution::FeatureEffects for ComputeOnlyContribution {}
+impl crate::contribution::FeatureQuality for ComputeOnlyContribution {}
+impl FeatureEntry for ComputeOnlyContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,
@@ -819,13 +842,6 @@ impl FeatureEntry for ComputeOnlyContribution {
         Ok(())
     }
     fn encode_upload(&mut self, _encoder: &mut wgpu::CommandEncoder, _frame: &ContributionFrame) {}
-    fn apply_forward_identity_grants(
-        &mut self,
-        _grants: &mut &[ForwardIdentityGrant],
-    ) -> Result<(), ForwardObservationRefusal> {
-        *self.grant_calls.lock().unwrap() += 1;
-        Ok(())
-    }
 }
 
 struct ParticipantContribution {
@@ -851,14 +867,7 @@ impl crate::contribution::RenderFeature for ParticipantContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for ParticipantContribution {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses::default()
-    }
-    fn rebuild(&mut self, _surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        Ok(())
-    }
-    fn encode_upload(&mut self, _encoder: &mut wgpu::CommandEncoder, _frame: &ContributionFrame) {}
+impl crate::contribution::FeatureDraw for ParticipantContribution {
     fn supports_forward_identity(&self) -> bool {
         true
     }
@@ -893,6 +902,21 @@ impl FeatureEntry for ParticipantContribution {
     fn clear_forward_identity_grants(&mut self) {
         *self.received_base.lock().unwrap() = None;
     }
+}
+impl crate::contribution::FeatureLate for ParticipantContribution {}
+impl crate::contribution::FeaturePicking for ParticipantContribution {}
+impl crate::contribution::FeatureShadows for ParticipantContribution {}
+impl crate::contribution::FeatureCameras for ParticipantContribution {}
+impl crate::contribution::FeatureEffects for ParticipantContribution {}
+impl crate::contribution::FeatureQuality for ParticipantContribution {}
+impl FeatureEntry for ParticipantContribution {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses::default()
+    }
+    fn rebuild(&mut self, _surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        Ok(())
+    }
+    fn encode_upload(&mut self, _encoder: &mut wgpu::CommandEncoder, _frame: &ContributionFrame) {}
 }
 
 fn dummy_contribution_frame() -> ContributionFrame {

@@ -1,4 +1,5 @@
 //! The water scene's authored weather, surface field and fog table.
+use thrum_render::contribution::FeatureQuality as _;
 mod valley;
 
 pub mod passage;

@@ -135,7 +135,12 @@ impl crate::contribution::RenderFeature for OneOverlay {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for OneOverlay {
+impl crate::contribution::FeatureDraw for OneOverlay {}
+impl crate::contribution::FeatureLate for OneOverlay {}
+impl crate::contribution::FeaturePicking for OneOverlay {}
+impl crate::contribution::FeatureShadows for OneOverlay {}
+impl crate::contribution::FeatureCameras for OneOverlay {}
+impl crate::contribution::FeatureEffects for OneOverlay {
     fn effect_runs(&self, _: usize, _: &ContributionFrame) -> bool {
         self.runs
     }
@@ -146,7 +151,9 @@ impl FeatureEntry for OneOverlay {
         pass.dispatch_workgroups(6, 6, 6);
         self.executions += 1;
     }
-
+}
+impl crate::contribution::FeatureQuality for OneOverlay {}
+impl FeatureEntry for OneOverlay {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

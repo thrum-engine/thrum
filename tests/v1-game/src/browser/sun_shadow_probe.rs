@@ -210,6 +210,24 @@ impl thrum_render::contribution::RenderFeature for ProbeCasterContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for ProbeCasterContribution {}
+impl thrum_render::contribution::FeatureLate for ProbeCasterContribution {}
+impl thrum_render::contribution::FeaturePicking for ProbeCasterContribution {}
+impl thrum_render::contribution::FeatureShadows for ProbeCasterContribution {
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        ShadowBounds::new([-2.0, 2.5, -8.0], [2.0, 3.5, -4.0])
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(pipeline) = &self.pipeline {
+            pass.set_pipeline(pipeline);
+            pass.draw(0..6, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureCameras for ProbeCasterContribution {}
+impl thrum_render::contribution::FeatureEffects for ProbeCasterContribution {}
+impl thrum_render::contribution::FeatureQuality for ProbeCasterContribution {}
 impl FeatureEntry for ProbeCasterContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
@@ -267,17 +285,6 @@ impl FeatureEntry for ProbeCasterContribution {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        ShadowBounds::new([-2.0, 2.5, -8.0], [2.0, 3.5, -4.0])
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(pipeline) = &self.pipeline {
-            pass.set_pipeline(pipeline);
-            pass.draw(0..6, 0..1);
-        }
-    }
 }
 
 const READ_CASCADE_WGSL: &str = "

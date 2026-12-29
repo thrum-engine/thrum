@@ -15,6 +15,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
+use thrum_render::contribution::FeatureEffects as _;
 
 use glam::{Mat4, Vec2};
 use thrum_render::contribution::{
@@ -688,11 +689,175 @@ impl thrum_render::contribution::RenderFeature for Wood {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Wood {
+impl thrum_render::contribution::FeatureDraw for Wood {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system(OWNER)
     }
 
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(programs) = &self.programs else {
+            return;
+        };
+        for step in Step::ALL {
+            for (live, layer) in self.layers(step) {
+                live.draw(programs, step, layer, live.runs(layer), pass);
+            }
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for Wood {}
+impl thrum_render::contribution::FeaturePicking for Wood {
+    fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
+        let Some(programs) = &self.programs else {
+            return;
+        };
+        for step in Step::ALL {
+            for (live, layer) in self.layers(step) {
+                // What only finds the nearest shows nothing by itself.
+                if step == Step::Finds {
+                    live.draw(programs, step, layer, live.runs(layer), picked.pass());
+                    continue;
+                }
+                for place in live.runs(layer).iter().cloned().flatten() {
+                    let (plant, leans) = live.at(layer, place);
+                    let bounds = stand::round(&plant, &live.resident.kind, leans);
+                    if !picked.view().reaches(bounds) {
+                        continue;
+                    }
+                    let thing = Thing::Piece {
+                        system: OWNER,
+                        key: live.named,
+                        part: stand::number(&plant),
+                    };
+                    let one = place..place + 1;
+                    picked.thing(thing, |pass| {
+                        live.draw(programs, step, layer, std::slice::from_ref(&one), pass);
+                    });
+                }
+            }
+        }
+    }
+
+    fn thing_bounds(&self, thing: &Thing) -> Option<ShadowBounds> {
+        let Thing::Piece { system, key, part } = thing else {
+            return None;
+        };
+        let live = self.live.iter().find(|live| live.named == *key);
+        let live = live.filter(|_| *system == OWNER)?;
+        let mut plants = live.stand.plants.iter().zip(&live.leans[0]);
+        let (plant, lean) = plants.find(|(plant, _)| stand::number(plant) == *part)?;
+        Some(stand::round(plant, &live.resident.kind, lean.length()))
+    }
+}
+impl thrum_render::contribution::FeatureShadows for Wood {
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        let bounds = self.live.iter().map(|live| live.stand.bounds);
+        bounds.reduce(ShadowBounds::union)
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let now = self.casting();
+        for (one, other) in [(&now, &self.cast), (&self.cast, &now)] {
+            for (id, bounds) in one {
+                if !other.iter().any(|(known, _)| known == id) {
+                    changes.replaced(*bounds);
+                }
+            }
+        }
+        for (bounds, metres) in self.live.iter().flat_map(|live| &live.swayed) {
+            changes.swayed(*bounds, *metres);
+        }
+    }
+
+    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.drew.set(false);
+        self.draw_casters(None, cascade, pass);
+    }
+
+    fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
+        let shades = self.live.iter().filter(|live| live.shades_lamps());
+        boxes.extend(shades.map(|live| live.stand.bounds));
+    }
+
+    fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        let programs = self.programs.as_ref();
+        let Some(casters) = programs.and_then(|programs| programs.casters(None, face)) else {
+            return;
+        };
+        let mut runs = Runs::default();
+        for live in &self.live {
+            if live.shades_lamps() {
+                live.reached(|bounds| face.overlaps(bounds), &mut runs);
+                for plants in runs.of(live) {
+                    live.resident.draw(pass, plants, CAST, |finish| {
+                        Some(casters.model(finish.cutout()))
+                    });
+                }
+            }
+        }
+    }
+
+    fn main_shadow_drew(&self) -> bool {
+        self.drew.get()
+    }
+}
+impl thrum_render::contribution::FeatureCameras for Wood {
+    fn secondary_views_enabled(&self) -> bool {
+        true
+    }
+
+    fn encode_secondary_upload(
+        &mut self,
+        _: &mut wgpu::CommandEncoder,
+        _: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
+        for live in &mut self.live {
+            for view in views {
+                let mut runs = std::mem::take(&mut live.mirrored[view.index]);
+                live.reached(|bounds| shows(view, bounds), &mut runs);
+                live.mirrored[view.index] = runs;
+            }
+        }
+    }
+
+    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(programs) = &self.programs else {
+            return;
+        };
+        for live in &self.live {
+            let runs = live.mirrored[index].of(live);
+            for (plants, card) in runs.into_iter().zip([Card::Far, Card::Near]) {
+                live.resident
+                    .draw_cards(pass, plants, card, programs.mirrored(index));
+            }
+        }
+    }
+
+    fn draw_secondary_shadow(
+        &self,
+        index: usize,
+        cascade: &SecondaryShadowCascade,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        self.draw_casters(Some(index), cascade, pass);
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Wood {}
+impl thrum_render::contribution::FeatureQuality for Wood {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        self.quality.knobs().to_vec()
+    }
+
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        self.quality.set(name, value)
+    }
+
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        self.quality.commit()
+    }
+}
+impl FeatureEntry for Wood {
     fn memory(&self) -> Vec<MemoryHeld> {
         let mut held = MemoryTally::default();
         for live in &self.live {
@@ -754,163 +919,6 @@ impl FeatureEntry for Wood {
             live.resident.draw_views(kit, encoder);
             live.choose(kit, frame, &eye, &air, self.beats);
         }
-    }
-
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        self.quality.knobs().to_vec()
-    }
-
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        self.quality.set(name, value)
-    }
-
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        self.quality.commit()
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(programs) = &self.programs else {
-            return;
-        };
-        for step in Step::ALL {
-            for (live, layer) in self.layers(step) {
-                live.draw(programs, step, layer, live.runs(layer), pass);
-            }
-        }
-    }
-
-    fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
-        let Some(programs) = &self.programs else {
-            return;
-        };
-        for step in Step::ALL {
-            for (live, layer) in self.layers(step) {
-                // What only finds the nearest shows nothing by itself.
-                if step == Step::Finds {
-                    live.draw(programs, step, layer, live.runs(layer), picked.pass());
-                    continue;
-                }
-                for place in live.runs(layer).iter().cloned().flatten() {
-                    let (plant, leans) = live.at(layer, place);
-                    let bounds = stand::round(&plant, &live.resident.kind, leans);
-                    if !picked.view().reaches(bounds) {
-                        continue;
-                    }
-                    let thing = Thing::Piece {
-                        system: OWNER,
-                        key: live.named,
-                        part: stand::number(&plant),
-                    };
-                    let one = place..place + 1;
-                    picked.thing(thing, |pass| {
-                        live.draw(programs, step, layer, std::slice::from_ref(&one), pass);
-                    });
-                }
-            }
-        }
-    }
-
-    fn thing_bounds(&self, thing: &Thing) -> Option<ShadowBounds> {
-        let Thing::Piece { system, key, part } = thing else {
-            return None;
-        };
-        let live = self.live.iter().find(|live| live.named == *key);
-        let live = live.filter(|_| *system == OWNER)?;
-        let mut plants = live.stand.plants.iter().zip(&live.leans[0]);
-        let (plant, lean) = plants.find(|(plant, _)| stand::number(plant) == *part)?;
-        Some(stand::round(plant, &live.resident.kind, lean.length()))
-    }
-
-    fn secondary_views_enabled(&self) -> bool {
-        true
-    }
-
-    fn encode_secondary_upload(
-        &mut self,
-        _: &mut wgpu::CommandEncoder,
-        _: &ContributionFrame,
-        views: &[SecondaryViewFrame],
-    ) {
-        for live in &mut self.live {
-            for view in views {
-                let mut runs = std::mem::take(&mut live.mirrored[view.index]);
-                live.reached(|bounds| shows(view, bounds), &mut runs);
-                live.mirrored[view.index] = runs;
-            }
-        }
-    }
-
-    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(programs) = &self.programs else {
-            return;
-        };
-        for live in &self.live {
-            let runs = live.mirrored[index].of(live);
-            for (plants, card) in runs.into_iter().zip([Card::Far, Card::Near]) {
-                live.resident
-                    .draw_cards(pass, plants, card, programs.mirrored(index));
-            }
-        }
-    }
-
-    fn draw_secondary_shadow(
-        &self,
-        index: usize,
-        cascade: &SecondaryShadowCascade,
-        pass: &mut wgpu::RenderPass<'_>,
-    ) {
-        self.draw_casters(Some(index), cascade, pass);
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        let bounds = self.live.iter().map(|live| live.stand.bounds);
-        bounds.reduce(ShadowBounds::union)
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let now = self.casting();
-        for (one, other) in [(&now, &self.cast), (&self.cast, &now)] {
-            for (id, bounds) in one {
-                if !other.iter().any(|(known, _)| known == id) {
-                    changes.replaced(*bounds);
-                }
-            }
-        }
-        for (bounds, metres) in self.live.iter().flat_map(|live| &live.swayed) {
-            changes.swayed(*bounds, *metres);
-        }
-    }
-
-    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.drew.set(false);
-        self.draw_casters(None, cascade, pass);
-    }
-
-    fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
-        let shades = self.live.iter().filter(|live| live.shades_lamps());
-        boxes.extend(shades.map(|live| live.stand.bounds));
-    }
-
-    fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        let programs = self.programs.as_ref();
-        let Some(casters) = programs.and_then(|programs| programs.casters(None, face)) else {
-            return;
-        };
-        let mut runs = Runs::default();
-        for live in &self.live {
-            if live.shades_lamps() {
-                live.reached(|bounds| face.overlaps(bounds), &mut runs);
-                for plants in runs.of(live) {
-                    live.resident.draw(pass, plants, CAST, |finish| {
-                        Some(casters.model(finish.cutout()))
-                    });
-                }
-            }
-        }
-    }
-
-    fn main_shadow_drew(&self) -> bool {
-        self.drew.get()
     }
 
     fn submitted(&mut self, history_advanced: bool) {

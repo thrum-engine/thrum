@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use thrum_render::contribution::FeatureQuality as _;
 
 use thrum_core::{
     WorldEpoch,
@@ -14,7 +15,7 @@ use thrum_render::{
     abi::MaterialRecord,
     atmosphere::AtmosphereFrame,
     capabilities::{DeviceCapabilities, GlobalIlluminationRequest, HardwareRequest, RayProvider},
-    contribution::{FeatureEntry as _, FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
+    contribution::{FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
     extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},

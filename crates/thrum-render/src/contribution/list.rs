@@ -5,6 +5,8 @@ use super::{
     FeatureView, LampShadow, RenderFeature, SceneSurface, SecondaryShadowCascade, ShadowBounds,
     ShadowCapability, ViewSupport,
 };
+use crate::contribution::FeatureCameras as _;
+use crate::contribution::FeatureDraw as _;
 use crate::runtime::FrameError;
 
 mod place;
@@ -516,478 +518,16 @@ impl RenderFeature for FeatureTable {
     }
 }
 
-impl FeatureEntry for FeatureTable {
+impl crate::contribution::FeatureDraw for FeatureTable {
     /// The member that refused its last preparation, once one has.
     fn name(&self) -> &'static str {
         self.refused.get().unwrap_or(std::any::type_name::<Self>())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        self.entries
-            .iter()
-            .all(|entry| entry.supports_candidate_preparation())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
-        &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<super::ContributionCandidate, FrameError> {
-        let identity_supported = self.supports_forward_identity();
-        let mut first = 0;
-        self.prepare_members(|entry| {
-            let end = first + entry.secondary_view_slots().len();
-            let mut member = surface.clone();
-            if !entry.secondary_views_enabled() {
-                member.secondary_surfaces.clear();
-            }
-            if !identity_supported {
-                member.forward_identity = None;
-            }
-            member.secondary_views =
-                surface
-                    .secondary_views
-                    .get(first..end)
-                    .ok_or(FrameError::InvalidState(
-                        "secondary view declaration changed during preparation",
-                    ))?;
-            first = end;
-            entry.prepare_candidate(&member)
-        })
-    }
-
-    fn requests_ray_hit_radiance(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.requests_ray_hit_radiance())
-    }
-
-    fn ray_instances(&self, instances: &mut super::RayInstances<'_>) {
-        for entry in &self.entries {
-            if entry.declared().ray_instances {
-                entry.ray_instances(instances);
-            }
-        }
-    }
-
-    fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.needs_render_capacity(extent))
-    }
-
-    fn secondary_views_enabled(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.secondary_views_enabled())
-    }
-    fn encode_secondary_upload(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &ContributionFrame,
-        views: &[super::SecondaryViewFrame],
-    ) {
-        for entry in &mut self.entries {
-            if entry.secondary_views_enabled() {
-                entry.encode_secondary_upload(encoder, frame, views);
-            }
-        }
-    }
-    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
-        for entry in &self.entries {
-            if entry.secondary_views_enabled() {
-                entry.draw_secondary(index, pass);
-            }
-        }
-    }
-    fn draw_secondary_shadow(
-        &self,
-        index: usize,
-        cascade: &SecondaryShadowCascade,
-        pass: &mut wgpu::RenderPass<'_>,
-    ) {
-        for entry in &self.entries {
-            if entry.secondary_views_enabled() {
-                entry.draw_secondary_shadow(index, cascade, pass);
-            }
-        }
-    }
-    fn secondary_view_slots(&self) -> Vec<super::SecondaryViewSlot> {
-        self.entries
-            .iter()
-            .flat_map(|entry| entry.secondary_view_slots())
-            .collect()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn secondary_resize_job(&self) -> Result<Option<super::SecondaryResizeJob>, FrameError> {
-        Ok(self.resize_job(None, true)?.map(|job| {
-            let job: super::SecondaryResizeJob = Box::new(move |slots| job(Some(slots)));
-            job
-        }))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn extent_resize_job(
-        &self,
-        extent: [u32; 2],
-        resize_secondary: bool,
-    ) -> Result<Option<super::ExtentResizeJob>, FrameError> {
-        self.resize_job(Some(extent), resize_secondary)
-    }
-
-    fn quality_knobs(&self) -> Vec<super::QualityKnob> {
-        self.entries
-            .iter()
-            .enumerate()
-            .flat_map(|(member, entry)| {
-                entry.quality_knobs().into_iter().map(move |mut knob| {
-                    knob.name = format!("{member}/{}", knob.name);
-                    knob
-                })
-            })
-            .collect()
-    }
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), super::QualityError> {
-        let unknown = || super::QualityError::UnknownKnob { name: name.into() };
-        let (member, local) = name.split_once('/').ok_or_else(unknown)?;
-        let member: usize = member.parse().map_err(|_| unknown())?;
-        self.entries
-            .get_mut(member)
-            .ok_or_else(unknown)?
-            .set_quality_knob(local, value)
-    }
-    fn commit_quality_knobs(&mut self) -> super::QualityInvalidation {
-        self.entries
-            .iter_mut()
-            .map(|entry| entry.commit_quality_knobs())
-            .max()
-            .unwrap_or_default()
-    }
-    fn owns_sun_path(&self) -> bool {
-        self.entries.iter().any(|feature| feature.owns_sun_path())
-    }
-
-    fn stage_reprepare(&mut self, mut sun_path: Option<&mut crate::sun_path::SunPathProvider>) {
-        // With identical primary bindings and no secondary views, siblings can
-        // keep their validated materials. Recount all graph offsets either way.
-        let before = sun_path.as_deref().copied();
-        let primary_only = self.secondary_view_slots().is_empty();
-        let mut changed = Vec::with_capacity(self.entries.len());
-        let mut posted = vec![false; self.entries.len()];
-        for (index, place) in &self.places {
-            if let Some(member) = place.take() {
-                if self.entries[*index].owns_sun_path()
-                    && !member.owns_sun_path()
-                    && let Some(provider) = sun_path.as_deref_mut()
-                {
-                    *provider = provider.disabled();
-                }
-                self.entries[*index] = member;
-                self.slots[*index].1 = self.slots[*index].1.wrapping_add(1);
-                posted[*index] = true;
-            }
-        }
-        for (entry, posted) in self.entries.iter_mut().zip(posted) {
-            let pending = posted || entry.wants_reprepare();
-            changed.push(pending);
-            if pending {
-                let provider = if entry.owns_sun_path() {
-                    sun_path.as_deref_mut()
-                } else {
-                    None
-                };
-                entry.stage_reprepare(provider);
-            }
-        }
-        self.staged = (primary_only
-            && self.secondary_view_slots().is_empty()
-            && before == sun_path.as_deref().copied()
-            && changed.contains(&true))
-        .then_some(changed);
-    }
-    fn reprepare_ready(&mut self) -> bool {
-        self.entries.iter_mut().all(|entry| entry.reprepare_ready())
-    }
-    fn wants_reprepare(&self) -> bool {
-        self.places.iter().any(|(_, place)| place.waits())
-            || self.entries.iter().any(|entry| entry.wants_reprepare())
-    }
-    fn effect_graph(&self) -> super::EffectGraph {
-        Self::combined_graph(self.entries.iter().map(|entry| entry.effect_graph()))
-    }
-    fn tick_has_work(&self, index: usize) -> bool {
-        self.tick_member(index)
-            .is_some_and(|(member, local)| self.entries[member].tick_has_work(local))
-    }
-
-    fn encode_tick_upload(
-        &mut self,
-        index: usize,
-        encoder: &mut wgpu::CommandEncoder,
-        tick_duration: std::time::Duration,
-    ) {
-        if let Some((member, local)) = self.tick_member(index) {
-            self.entries[member].encode_tick_upload(local, encoder, tick_duration);
-        }
-    }
-
-    fn encode_tick(&mut self, index: usize, pass: &mut wgpu::ComputePass<'_>) {
-        if let Some((member, local)) = self.tick_member(index) {
-            self.entries[member].encode_tick(local, pass);
-        }
-    }
-
-    fn encode_tick_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
-        if let Some((member, local)) = self.tick_member(index) {
-            self.entries[member].encode_tick_readback(local, encoder);
-        }
-    }
-
-    fn tick_submitted(&mut self, mut passes: &[usize]) {
-        let mut first = 0;
-        let mut local = Vec::new();
-        for (entry, count) in self.entries.iter_mut().zip(&self.tick_counts) {
-            let end = first + count;
-            let split = passes.partition_point(|&index| index < end);
-            if split != 0 {
-                local.extend(passes[..split].iter().map(|index| index - first));
-                entry.tick_submitted(&local);
-                local.clear();
-                passes = &passes[split..];
-            }
-            first = end;
-        }
-    }
-
-    fn effect_runs(&self, mut index: usize, frame: &ContributionFrame) -> bool {
-        for (entry, count) in self.entries.iter().zip(self.pass_counts.iter().copied()) {
-            if index < count {
-                return entry.effect_runs(index, frame);
-            }
-            index -= count;
-        }
-        false
-    }
-    fn draw_after_opaque(
-        &self,
-        mut index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        for (entry, count) in self.entries.iter().zip(self.after_counts.iter().copied()) {
-            if index < count {
-                entry.draw_after_opaque(index, pass, frame);
-                return;
-            }
-            index -= count;
-        }
-    }
-    fn after_opaque_runs(&self, mut index: usize, frame: &ContributionFrame) -> bool {
-        for (entry, count) in self.entries.iter().zip(self.after_counts.iter().copied()) {
-            if index < count {
-                return entry.after_opaque_runs(index, frame);
-            }
-            index -= count;
-        }
-        false
-    }
-    fn encode_after_opaque(
-        &mut self,
-        mut index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        for (entry, count) in self
-            .entries
-            .iter_mut()
-            .zip(self.after_counts.iter().copied())
-        {
-            if index < count {
-                entry.encode_after_opaque(index, pass, frame);
-                return;
-            }
-            index -= count;
-        }
-    }
-    fn encode_after_opaque_readback(
-        &mut self,
-        mut index: usize,
-        encoder: &mut wgpu::CommandEncoder,
-    ) {
-        for (entry, count) in self
-            .entries
-            .iter_mut()
-            .zip(self.after_counts.iter().copied())
-        {
-            if index < count {
-                entry.encode_after_opaque_readback(index, encoder);
-                return;
-            }
-            index -= count;
-        }
-    }
-    fn encode_effect(
-        &mut self,
-        mut index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        for (entry, count) in self
-            .entries
-            .iter_mut()
-            .zip(self.pass_counts.iter().copied())
-        {
-            if index < count {
-                entry.encode_effect(index, pass, frame);
-                return;
-            }
-            index -= count;
-        }
-    }
-
-    fn draw_picked(&self, picked: &mut crate::pick::PickPass<'_, '_>) {
-        for entry in &self.entries {
-            entry.draw_picked(picked);
-        }
-    }
-
-    fn late_things(
-        &self,
-        index: usize,
-        view: &crate::pick::PickView,
-        frame: &ContributionFrame,
-    ) -> Vec<crate::pick::Thing> {
-        self.after_member(index)
-            .map_or_else(Vec::new, |(entry, index)| {
-                entry.late_things(index, view, frame)
-            })
-    }
-
-    fn draw_late_thing(
-        &self,
-        index: usize,
-        thing: &crate::pick::Thing,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some((entry, index)) = self.after_member(index) {
-            entry.draw_late_thing(index, thing, pass, frame);
-        }
-    }
-
-    fn thing_bounds(&self, thing: &crate::pick::Thing) -> Option<ShadowBounds> {
-        self.entries
-            .iter()
-            .find_map(|entry| entry.thing_bounds(thing))
-    }
-
-    fn effect_draw_target(&self, mut index: usize) -> Option<&super::EffectDrawTarget> {
-        for (entry, &count) in self.entries.iter().zip(&self.pass_counts) {
-            if index < count {
-                return entry.effect_draw_target(index);
-            }
-            index -= count;
-        }
-        None
-    }
-
-    fn draw_effect(
-        &mut self,
-        mut index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        for (entry, &count) in self.entries.iter_mut().zip(&self.pass_counts) {
-            if index < count {
-                entry.draw_effect(index, pass, frame);
-                return;
-            }
-            index -= count;
-        }
-    }
-
-    fn encode_effect_readback(&mut self, mut index: usize, encoder: &mut wgpu::CommandEncoder) {
-        for (entry, count) in self
-            .entries
-            .iter_mut()
-            .zip(self.pass_counts.iter().copied())
-        {
-            if index < count {
-                entry.encode_effect_readback(index, encoder);
-                return;
-            }
-            index -= count;
-        }
-    }
-
-    fn passes(&self) -> ContributionPasses {
-        self.entries
-            .iter()
-            .fold(ContributionPasses::default(), |mut passes, entry| {
-                let member = entry.passes();
-                passes.upload |= member.upload;
-                passes.compute |= member.compute;
-                passes
-            })
     }
     fn draw_stages(&self) -> Vec<super::SceneDrawStage> {
         self.entries
             .iter()
             .flat_map(|entry| entry.draw_stages())
             .collect()
-    }
-
-    fn sprite_stage_refusal(&self) -> Option<String> {
-        self.entries
-            .iter()
-            .find_map(|entry| entry.sprite_stage_refusal())
-    }
-
-    fn rebuild_2d(
-        &mut self,
-        surface: &super::SpriteContributionSurface<'_>,
-    ) -> Result<(), FrameError> {
-        self.pass_counts.clear();
-        self.tick_counts.clear();
-        self.after_counts.clear();
-        for entry in &mut self.entries {
-            entry.rebuild_2d(surface)?;
-            let graph = entry.effect_graph();
-            graph.validate().map_err(FrameError::EffectGraph)?;
-            graph
-                .validate_2d_stages()
-                .map_err(FrameError::EffectGraph)?;
-            self.pass_counts.push(graph.passes.len());
-            self.after_counts.push(0);
-        }
-        Ok(())
-    }
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.rebuild_members(surface, false)
-    }
-    fn rebuild_for_attachment(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.rebuild_members(surface, true)
-    }
-    fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        for entry in &mut self.entries {
-            entry.encode_upload(encoder, frame);
-        }
-    }
-    fn computes(&self, frame: &ContributionFrame) -> bool {
-        self.entries.iter().any(|entry| entry.computes(frame))
-    }
-    fn encode_compute(&mut self, pass: &mut wgpu::ComputePass<'_>, frame: &ContributionFrame) {
-        for entry in &mut self.entries {
-            if entry.computes(frame) {
-                entry.encode_compute(pass, frame);
-            }
-        }
-    }
-    fn encode_after_compute(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        for entry in &mut self.entries {
-            entry.encode_after_compute(encoder);
-        }
     }
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         for entry in &self.entries {
@@ -1041,53 +581,6 @@ impl FeatureEntry for FeatureTable {
         for entry in &self.entries {
             entry.draw_shaded(pass);
         }
-    }
-
-    fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
-        for entry in &self.entries {
-            entry.draw_ambient_receivers(pass);
-        }
-    }
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        self.entries
-            .iter()
-            .filter_map(|entry| entry.shadow_bounds())
-            .reduce(ShadowBounds::union)
-    }
-    fn caster_changes(&self, changes: &mut super::CasterChanges) {
-        for entry in &self.entries {
-            entry.caster_changes(changes);
-        }
-    }
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        for entry in &self.entries {
-            if entry.declared().shadows.sun() {
-                entry.draw_shadow(pass);
-            }
-        }
-    }
-
-    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        for entry in &self.entries {
-            if entry.declared().shadows.sun() {
-                entry.draw_main_shadow(cascade, pass);
-            }
-        }
-    }
-    fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
-        for entry in &self.entries {
-            entry.casters_beyond_rays(boxes);
-        }
-    }
-    fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        for entry in &self.entries {
-            if entry.declared().shadows.lamp() {
-                entry.draw_lamp_shadow(face, pass);
-            }
-        }
-    }
-    fn main_shadow_drew(&self) -> bool {
-        self.entries.iter().any(|entry| entry.main_shadow_drew())
     }
     fn pass_owners(&self, pass: crate::timing::ContributedPass) -> crate::timing::PassOwners {
         use crate::timing::{ContributedPass, PassOwners};
@@ -1174,6 +667,524 @@ impl FeatureEntry for FeatureTable {
             }
         }
     }
+}
+impl crate::contribution::FeatureLate for FeatureTable {
+    fn draw_after_opaque(
+        &self,
+        mut index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        for (entry, count) in self.entries.iter().zip(self.after_counts.iter().copied()) {
+            if index < count {
+                entry.draw_after_opaque(index, pass, frame);
+                return;
+            }
+            index -= count;
+        }
+    }
+    fn after_opaque_runs(&self, mut index: usize, frame: &ContributionFrame) -> bool {
+        for (entry, count) in self.entries.iter().zip(self.after_counts.iter().copied()) {
+            if index < count {
+                return entry.after_opaque_runs(index, frame);
+            }
+            index -= count;
+        }
+        false
+    }
+    fn encode_after_opaque(
+        &mut self,
+        mut index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        for (entry, count) in self
+            .entries
+            .iter_mut()
+            .zip(self.after_counts.iter().copied())
+        {
+            if index < count {
+                entry.encode_after_opaque(index, pass, frame);
+                return;
+            }
+            index -= count;
+        }
+    }
+    fn encode_after_opaque_readback(
+        &mut self,
+        mut index: usize,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        for (entry, count) in self
+            .entries
+            .iter_mut()
+            .zip(self.after_counts.iter().copied())
+        {
+            if index < count {
+                entry.encode_after_opaque_readback(index, encoder);
+                return;
+            }
+            index -= count;
+        }
+    }
+}
+impl crate::contribution::FeaturePicking for FeatureTable {
+    fn draw_picked(&self, picked: &mut crate::pick::PickPass<'_, '_>) {
+        for entry in &self.entries {
+            entry.draw_picked(picked);
+        }
+    }
+
+    fn late_things(
+        &self,
+        index: usize,
+        view: &crate::pick::PickView,
+        frame: &ContributionFrame,
+    ) -> Vec<crate::pick::Thing> {
+        self.after_member(index)
+            .map_or_else(Vec::new, |(entry, index)| {
+                entry.late_things(index, view, frame)
+            })
+    }
+
+    fn draw_late_thing(
+        &self,
+        index: usize,
+        thing: &crate::pick::Thing,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some((entry, index)) = self.after_member(index) {
+            entry.draw_late_thing(index, thing, pass, frame);
+        }
+    }
+
+    fn thing_bounds(&self, thing: &crate::pick::Thing) -> Option<ShadowBounds> {
+        self.entries
+            .iter()
+            .find_map(|entry| entry.thing_bounds(thing))
+    }
+}
+impl crate::contribution::FeatureShadows for FeatureTable {
+    fn requests_ray_hit_radiance(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.requests_ray_hit_radiance())
+    }
+
+    fn ray_instances(&self, instances: &mut super::RayInstances<'_>) {
+        for entry in &self.entries {
+            if entry.declared().ray_instances {
+                entry.ray_instances(instances);
+            }
+        }
+    }
+
+    fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            entry.draw_ambient_receivers(pass);
+        }
+    }
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.shadow_bounds())
+            .reduce(ShadowBounds::union)
+    }
+    fn caster_changes(&self, changes: &mut super::CasterChanges) {
+        for entry in &self.entries {
+            entry.caster_changes(changes);
+        }
+    }
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            if entry.declared().shadows.sun() {
+                entry.draw_shadow(pass);
+            }
+        }
+    }
+
+    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            if entry.declared().shadows.sun() {
+                entry.draw_main_shadow(cascade, pass);
+            }
+        }
+    }
+    fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
+        for entry in &self.entries {
+            entry.casters_beyond_rays(boxes);
+        }
+    }
+    fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            if entry.declared().shadows.lamp() {
+                entry.draw_lamp_shadow(face, pass);
+            }
+        }
+    }
+    fn main_shadow_drew(&self) -> bool {
+        self.entries.iter().any(|entry| entry.main_shadow_drew())
+    }
+}
+impl crate::contribution::FeatureCameras for FeatureTable {
+    fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.needs_render_capacity(extent))
+    }
+
+    fn secondary_views_enabled(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.secondary_views_enabled())
+    }
+    fn encode_secondary_upload(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &ContributionFrame,
+        views: &[super::SecondaryViewFrame],
+    ) {
+        for entry in &mut self.entries {
+            if entry.secondary_views_enabled() {
+                entry.encode_secondary_upload(encoder, frame, views);
+            }
+        }
+    }
+    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            if entry.secondary_views_enabled() {
+                entry.draw_secondary(index, pass);
+            }
+        }
+    }
+    fn draw_secondary_shadow(
+        &self,
+        index: usize,
+        cascade: &SecondaryShadowCascade,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        for entry in &self.entries {
+            if entry.secondary_views_enabled() {
+                entry.draw_secondary_shadow(index, cascade, pass);
+            }
+        }
+    }
+    fn secondary_view_slots(&self) -> Vec<super::SecondaryViewSlot> {
+        self.entries
+            .iter()
+            .flat_map(|entry| entry.secondary_view_slots())
+            .collect()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn secondary_resize_job(&self) -> Result<Option<super::SecondaryResizeJob>, FrameError> {
+        Ok(self.resize_job(None, true)?.map(|job| {
+            let job: super::SecondaryResizeJob = Box::new(move |slots| job(Some(slots)));
+            job
+        }))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn extent_resize_job(
+        &self,
+        extent: [u32; 2],
+        resize_secondary: bool,
+    ) -> Result<Option<super::ExtentResizeJob>, FrameError> {
+        self.resize_job(Some(extent), resize_secondary)
+    }
+}
+impl crate::contribution::FeatureEffects for FeatureTable {
+    fn effect_graph(&self) -> super::EffectGraph {
+        Self::combined_graph(self.entries.iter().map(|entry| entry.effect_graph()))
+    }
+    fn tick_has_work(&self, index: usize) -> bool {
+        self.tick_member(index)
+            .is_some_and(|(member, local)| self.entries[member].tick_has_work(local))
+    }
+
+    fn encode_tick_upload(
+        &mut self,
+        index: usize,
+        encoder: &mut wgpu::CommandEncoder,
+        tick_duration: std::time::Duration,
+    ) {
+        if let Some((member, local)) = self.tick_member(index) {
+            self.entries[member].encode_tick_upload(local, encoder, tick_duration);
+        }
+    }
+
+    fn encode_tick(&mut self, index: usize, pass: &mut wgpu::ComputePass<'_>) {
+        if let Some((member, local)) = self.tick_member(index) {
+            self.entries[member].encode_tick(local, pass);
+        }
+    }
+
+    fn encode_tick_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
+        if let Some((member, local)) = self.tick_member(index) {
+            self.entries[member].encode_tick_readback(local, encoder);
+        }
+    }
+
+    fn tick_submitted(&mut self, mut passes: &[usize]) {
+        let mut first = 0;
+        let mut local = Vec::new();
+        for (entry, count) in self.entries.iter_mut().zip(&self.tick_counts) {
+            let end = first + count;
+            let split = passes.partition_point(|&index| index < end);
+            if split != 0 {
+                local.extend(passes[..split].iter().map(|index| index - first));
+                entry.tick_submitted(&local);
+                local.clear();
+                passes = &passes[split..];
+            }
+            first = end;
+        }
+    }
+
+    fn effect_runs(&self, mut index: usize, frame: &ContributionFrame) -> bool {
+        for (entry, count) in self.entries.iter().zip(self.pass_counts.iter().copied()) {
+            if index < count {
+                return entry.effect_runs(index, frame);
+            }
+            index -= count;
+        }
+        false
+    }
+    fn encode_effect(
+        &mut self,
+        mut index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        for (entry, count) in self
+            .entries
+            .iter_mut()
+            .zip(self.pass_counts.iter().copied())
+        {
+            if index < count {
+                entry.encode_effect(index, pass, frame);
+                return;
+            }
+            index -= count;
+        }
+    }
+
+    fn effect_draw_target(&self, mut index: usize) -> Option<&super::EffectDrawTarget> {
+        for (entry, &count) in self.entries.iter().zip(&self.pass_counts) {
+            if index < count {
+                return entry.effect_draw_target(index);
+            }
+            index -= count;
+        }
+        None
+    }
+
+    fn draw_effect(
+        &mut self,
+        mut index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        for (entry, &count) in self.entries.iter_mut().zip(&self.pass_counts) {
+            if index < count {
+                entry.draw_effect(index, pass, frame);
+                return;
+            }
+            index -= count;
+        }
+    }
+
+    fn encode_effect_readback(&mut self, mut index: usize, encoder: &mut wgpu::CommandEncoder) {
+        for (entry, count) in self
+            .entries
+            .iter_mut()
+            .zip(self.pass_counts.iter().copied())
+        {
+            if index < count {
+                entry.encode_effect_readback(index, encoder);
+                return;
+            }
+            index -= count;
+        }
+    }
+}
+impl crate::contribution::FeatureQuality for FeatureTable {
+    fn quality_knobs(&self) -> Vec<super::QualityKnob> {
+        self.entries
+            .iter()
+            .enumerate()
+            .flat_map(|(member, entry)| {
+                entry.quality_knobs().into_iter().map(move |mut knob| {
+                    knob.name = format!("{member}/{}", knob.name);
+                    knob
+                })
+            })
+            .collect()
+    }
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), super::QualityError> {
+        let unknown = || super::QualityError::UnknownKnob { name: name.into() };
+        let (member, local) = name.split_once('/').ok_or_else(unknown)?;
+        let member: usize = member.parse().map_err(|_| unknown())?;
+        self.entries
+            .get_mut(member)
+            .ok_or_else(unknown)?
+            .set_quality_knob(local, value)
+    }
+    fn commit_quality_knobs(&mut self) -> super::QualityInvalidation {
+        self.entries
+            .iter_mut()
+            .map(|entry| entry.commit_quality_knobs())
+            .max()
+            .unwrap_or_default()
+    }
+    fn owns_sun_path(&self) -> bool {
+        self.entries.iter().any(|feature| feature.owns_sun_path())
+    }
+
+    fn stage_reprepare(&mut self, mut sun_path: Option<&mut crate::sun_path::SunPathProvider>) {
+        // With identical primary bindings and no secondary views, siblings can
+        // keep their validated materials. Recount all graph offsets either way.
+        let before = sun_path.as_deref().copied();
+        let primary_only = self.secondary_view_slots().is_empty();
+        let mut changed = Vec::with_capacity(self.entries.len());
+        let mut posted = vec![false; self.entries.len()];
+        for (index, place) in &self.places {
+            if let Some(member) = place.take() {
+                if self.entries[*index].owns_sun_path()
+                    && !member.owns_sun_path()
+                    && let Some(provider) = sun_path.as_deref_mut()
+                {
+                    *provider = provider.disabled();
+                }
+                self.entries[*index] = member;
+                self.slots[*index].1 = self.slots[*index].1.wrapping_add(1);
+                posted[*index] = true;
+            }
+        }
+        for (entry, posted) in self.entries.iter_mut().zip(posted) {
+            let pending = posted || entry.wants_reprepare();
+            changed.push(pending);
+            if pending {
+                let provider = if entry.owns_sun_path() {
+                    sun_path.as_deref_mut()
+                } else {
+                    None
+                };
+                entry.stage_reprepare(provider);
+            }
+        }
+        self.staged = (primary_only
+            && self.secondary_view_slots().is_empty()
+            && before == sun_path.as_deref().copied()
+            && changed.contains(&true))
+        .then_some(changed);
+    }
+    fn reprepare_ready(&mut self) -> bool {
+        self.entries.iter_mut().all(|entry| entry.reprepare_ready())
+    }
+    fn wants_reprepare(&self) -> bool {
+        self.places.iter().any(|(_, place)| place.waits())
+            || self.entries.iter().any(|entry| entry.wants_reprepare())
+    }
+}
+impl FeatureEntry for FeatureTable {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        self.entries
+            .iter()
+            .all(|entry| entry.supports_candidate_preparation())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<super::ContributionCandidate, FrameError> {
+        let identity_supported = self.supports_forward_identity();
+        let mut first = 0;
+        self.prepare_members(|entry| {
+            let end = first + entry.secondary_view_slots().len();
+            let mut member = surface.clone();
+            if !entry.secondary_views_enabled() {
+                member.secondary_surfaces.clear();
+            }
+            if !identity_supported {
+                member.forward_identity = None;
+            }
+            member.secondary_views =
+                surface
+                    .secondary_views
+                    .get(first..end)
+                    .ok_or(FrameError::InvalidState(
+                        "secondary view declaration changed during preparation",
+                    ))?;
+            first = end;
+            entry.prepare_candidate(&member)
+        })
+    }
+
+    fn passes(&self) -> ContributionPasses {
+        self.entries
+            .iter()
+            .fold(ContributionPasses::default(), |mut passes, entry| {
+                let member = entry.passes();
+                passes.upload |= member.upload;
+                passes.compute |= member.compute;
+                passes
+            })
+    }
+
+    fn sprite_stage_refusal(&self) -> Option<String> {
+        self.entries
+            .iter()
+            .find_map(|entry| entry.sprite_stage_refusal())
+    }
+
+    fn rebuild_2d(
+        &mut self,
+        surface: &super::SpriteContributionSurface<'_>,
+    ) -> Result<(), FrameError> {
+        self.pass_counts.clear();
+        self.tick_counts.clear();
+        self.after_counts.clear();
+        for entry in &mut self.entries {
+            entry.rebuild_2d(surface)?;
+            let graph = entry.effect_graph();
+            graph.validate().map_err(FrameError::EffectGraph)?;
+            graph
+                .validate_2d_stages()
+                .map_err(FrameError::EffectGraph)?;
+            self.pass_counts.push(graph.passes.len());
+            self.after_counts.push(0);
+        }
+        Ok(())
+    }
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.rebuild_members(surface, false)
+    }
+    fn rebuild_for_attachment(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.rebuild_members(surface, true)
+    }
+    fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        for entry in &mut self.entries {
+            entry.encode_upload(encoder, frame);
+        }
+    }
+    fn computes(&self, frame: &ContributionFrame) -> bool {
+        self.entries.iter().any(|entry| entry.computes(frame))
+    }
+    fn encode_compute(&mut self, pass: &mut wgpu::ComputePass<'_>, frame: &ContributionFrame) {
+        for entry in &mut self.entries {
+            if entry.computes(frame) {
+                entry.encode_compute(pass, frame);
+            }
+        }
+    }
+    fn encode_after_compute(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        for entry in &mut self.entries {
+            entry.encode_after_compute(encoder);
+        }
+    }
 
     fn memory(&self) -> Vec<crate::memory::MemoryHeld> {
         crate::memory::join(self.entries.iter().flat_map(|entry| entry.memory()))
@@ -1191,6 +1202,7 @@ mod tests {
     //! The list stands in front of its members, so a hook it leaves to the trait's default
     //! never reaches them. A probe behind it sees each of the eight hooks arrive.
     use super::*;
+    use crate::contribution::FeatureEffects as _;
     use std::sync::{Arc, Mutex};
 
     type Seen = Arc<Mutex<Vec<&'static str>>>;
@@ -1323,6 +1335,21 @@ mod tests {
             fn exchange_view(&mut self, (): &mut Self::ViewState) {}
         }
 
+        impl crate::contribution::FeatureDraw for Layer {
+            fn pass_owners(&self, _: ContributedPass) -> PassOwners {
+                PassOwners::system(self.0)
+            }
+        }
+        impl crate::contribution::FeatureLate for Layer {}
+        impl crate::contribution::FeaturePicking for Layer {}
+        impl crate::contribution::FeatureShadows for Layer {}
+        impl crate::contribution::FeatureCameras for Layer {}
+        impl crate::contribution::FeatureEffects for Layer {
+            fn effect_graph(&self) -> EffectGraph {
+                self.1.clone()
+            }
+        }
+        impl crate::contribution::FeatureQuality for Layer {}
         impl FeatureEntry for Layer {
             fn passes(&self) -> ContributionPasses {
                 ContributionPasses::default()
@@ -1331,12 +1358,6 @@ mod tests {
                 Ok(())
             }
             fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-            fn effect_graph(&self) -> EffectGraph {
-                self.1.clone()
-            }
-            fn pass_owners(&self, _: ContributedPass) -> PassOwners {
-                PassOwners::system(self.0)
-            }
         }
         let mut group = FeatureTable::new(vec![
             Box::new(Layer("clouds", EffectGraph::default())),
@@ -1573,6 +1594,17 @@ mod tests {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl crate::contribution::FeatureDraw for Probe {
+        fn draw(&self, _: &mut wgpu::RenderPass<'_>) {
+            self.saw("draw");
+        }
+    }
+    impl crate::contribution::FeatureLate for Probe {}
+    impl crate::contribution::FeaturePicking for Probe {}
+    impl crate::contribution::FeatureShadows for Probe {}
+    impl crate::contribution::FeatureCameras for Probe {}
+    impl crate::contribution::FeatureEffects for Probe {}
+    impl crate::contribution::FeatureQuality for Probe {}
     impl FeatureEntry for Probe {
         fn passes(&self) -> ContributionPasses {
             self.saw("passes");
@@ -1597,9 +1629,6 @@ mod tests {
         }
         fn encode_after_compute(&mut self, _: &mut wgpu::CommandEncoder) {
             self.saw("encode_after_compute");
-        }
-        fn draw(&self, _: &mut wgpu::RenderPass<'_>) {
-            self.saw("draw");
         }
         fn submitted(&mut self, _: bool) {
             self.saw("submitted");
@@ -1729,6 +1758,13 @@ mod view_tests {
             *saved = self.1.swap(*saved, Ordering::Relaxed);
         }
     }
+    impl crate::contribution::FeatureDraw for Pane {}
+    impl crate::contribution::FeatureLate for Pane {}
+    impl crate::contribution::FeaturePicking for Pane {}
+    impl crate::contribution::FeatureShadows for Pane {}
+    impl crate::contribution::FeatureCameras for Pane {}
+    impl crate::contribution::FeatureEffects for Pane {}
+    impl crate::contribution::FeatureQuality for Pane {}
     impl FeatureEntry for Pane {
         fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
             Ok(())

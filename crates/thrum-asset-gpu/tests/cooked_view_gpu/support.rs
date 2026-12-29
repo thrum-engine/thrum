@@ -404,19 +404,31 @@ impl thrum_render::contribution::RenderFeature for Probe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Probe {
+impl thrum_render::contribution::FeatureDraw for Probe {}
+impl thrum_render::contribution::FeatureLate for Probe {
+    fn encode_after_opaque(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        let (pipeline, group, _) = self.prepared.as_ref().expect("probe");
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, group, &[]);
+        pass.dispatch_workgroups(self.size / 8, self.size / 8, 1);
+    }
+}
+impl thrum_render::contribution::FeaturePicking for Probe {}
+impl thrum_render::contribution::FeatureShadows for Probe {}
+impl thrum_render::contribution::FeatureCameras for Probe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         match self.witness {
             Witness::Main => Vec::new(),
             _ => vec![SecondaryViewSlot::new(1.0).expect("slot")],
         }
     }
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: matches!(self.witness, Witness::View(_)),
-            compute: false,
-        }
-    }
+}
+impl thrum_render::contribution::FeatureEffects for Probe {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             resources: vec![(
@@ -434,6 +446,15 @@ impl FeatureEntry for Probe {
             ..EffectGraph::default()
         }
     }
+}
+impl thrum_render::contribution::FeatureQuality for Probe {}
+impl FeatureEntry for Probe {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: matches!(self.witness, Witness::View(_)),
+            compute: false,
+        }
+    }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         self.prepare(surface);
         Ok(())
@@ -449,17 +470,6 @@ impl FeatureEntry for Probe {
                 .request(request)
                 .expect("request");
         }
-    }
-    fn encode_after_opaque(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        let (pipeline, group, _) = self.prepared.as_ref().expect("probe");
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(2, group, &[]);
-        pass.dispatch_workgroups(self.size / 8, self.size / 8, 1);
     }
 }
 

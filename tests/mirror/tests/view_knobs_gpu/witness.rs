@@ -85,22 +85,59 @@ impl thrum_render::contribution::RenderFeature for PoolWitness {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for PoolWitness {
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        self.pool.quality_knobs()
+impl thrum_render::contribution::FeatureDraw for PoolWitness {}
+impl thrum_render::contribution::FeatureLate for PoolWitness {
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        index == 0
+            || self
+                .observation
+                .lock()
+                .expect("observation")
+                .measure_viewport
     }
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        self.pool.set_quality_knob(name, value)
+    fn encode_after_opaque(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        let (pipeline, group) = self
+            .viewport_probe
+            .as_ref()
+            .expect("prepared viewport probe");
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
     }
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        self.pool.commit_quality_knobs()
+    fn draw_after_opaque(
+        &self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        self.pool.draw_after_opaque(index, pass, frame);
     }
+}
+impl thrum_render::contribution::FeaturePicking for PoolWitness {}
+impl thrum_render::contribution::FeatureShadows for PoolWitness {}
+impl thrum_render::contribution::FeatureCameras for PoolWitness {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         self.pool.secondary_view_slots()
     }
     fn secondary_views_enabled(&self) -> bool {
         true
     }
+    fn encode_secondary_upload(
+        &mut self,
+        _: &mut wgpu::CommandEncoder,
+        _: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
+        assert_eq!(views.len(), 1);
+        self.observation.lock().expect("observation").view = Some(views[0]);
+    }
+}
+impl thrum_render::contribution::FeatureEffects for PoolWitness {
     fn effect_graph(&self) -> EffectGraph {
         let mut graph = self.pool.effect_graph();
         graph.resources.push((
@@ -117,6 +154,19 @@ impl FeatureEntry for PoolWitness {
         graph.after_opaque.push(viewport_pass());
         graph
     }
+}
+impl thrum_render::contribution::FeatureQuality for PoolWitness {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        self.pool.quality_knobs()
+    }
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        self.pool.set_quality_knob(name, value)
+    }
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        self.pool.commit_quality_knobs()
+    }
+}
+impl FeatureEntry for PoolWitness {
     fn passes(&self) -> ContributionPasses {
         self.pool.passes()
     }
@@ -197,28 +247,6 @@ impl FeatureEntry for PoolWitness {
         self.viewport_probe = Some((pipeline, group));
         self.pool.rebuild(surface)
     }
-    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        index == 0
-            || self
-                .observation
-                .lock()
-                .expect("observation")
-                .measure_viewport
-    }
-    fn encode_after_opaque(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        let (pipeline, group) = self
-            .viewport_probe
-            .as_ref()
-            .expect("prepared viewport probe");
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(2, group, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
-    }
     fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         self.pool.encode_upload(encoder, frame);
         if let Some(reference) = self.observation.lock().expect("observation").reference {
@@ -228,23 +256,6 @@ impl FeatureEntry for PoolWitness {
                 .request(&reference)
                 .expect("reference request");
         }
-    }
-    fn encode_secondary_upload(
-        &mut self,
-        _: &mut wgpu::CommandEncoder,
-        _: &ContributionFrame,
-        views: &[SecondaryViewFrame],
-    ) {
-        assert_eq!(views.len(), 1);
-        self.observation.lock().expect("observation").view = Some(views[0]);
-    }
-    fn draw_after_opaque(
-        &self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        self.pool.draw_after_opaque(index, pass, frame);
     }
 }
 

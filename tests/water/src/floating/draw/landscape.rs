@@ -217,21 +217,22 @@ impl thrum_render::contribution::RenderFeature for Landscape {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Landscape {
+impl thrum_render::contribution::FeatureDraw for Landscape {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system("landscape")
     }
 
-    fn memory(&self) -> Vec<MemoryHeld> {
-        let mut held = MemoryTally::default();
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(p) = &self.prepared {
-            held.buffer("vertices", &p.vertices);
-            held.buffer("triangles", &p.indices);
-            held.buffer("places of the plants", &p.poses);
+            pass.set_pipeline(&p.pipeline);
+            Self::solid(p, pass, |g| {
+                p.main.is_none_or(|m| g.bounds.overlaps_clip(m))
+            });
         }
-        vec![held.finish("landscape", None)]
     }
-
+}
+impl thrum_render::contribution::FeatureLate for Landscape {}
+impl thrum_render::contribution::FeaturePicking for Landscape {
     fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
         let Some(p) = &self.prepared else { return };
         for group in &p.groups {
@@ -243,6 +244,85 @@ impl FeatureEntry for Landscape {
                 });
             }
         }
+    }
+}
+impl thrum_render::contribution::FeatureShadows for Landscape {
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        self.prepared.as_ref()?.casts
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let Some(p) = &self.prepared else {
+            return;
+        };
+        for group in p.groups.iter().filter(|group| group.sway > 0.0) {
+            let turned = p.motion.turned(&p.records, group.instances.clone());
+            changes.moved(group.bounds, group.sway * turned);
+        }
+    }
+
+    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.cast(Some(layer), pass);
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.cast(None, pass);
+    }
+}
+impl thrum_render::contribution::FeatureCameras for Landscape {
+    fn encode_secondary_upload(
+        &mut self,
+        _: &mut wgpu::CommandEncoder,
+        _: &thrum_render::contribution::ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
+        if let Some(p) = &mut self.prepared {
+            p.mirrors.fill(None);
+            for view in views {
+                if let Some(slot) = p.mirrors.get_mut(view.index) {
+                    *slot = Some(view.record.view_proj);
+                }
+            }
+        }
+    }
+    fn secondary_views_enabled(&self) -> bool {
+        true
+    }
+    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(p) = &self.prepared
+            && let Some(pipeline) = p.secondary.get(index)
+        {
+            pass.set_pipeline(&pipeline.colour);
+            Self::solid(p, pass, |g| {
+                p.mirrors[index].is_none_or(|m| g.bounds.overlaps_clip(m))
+            });
+        }
+    }
+    fn draw_secondary_shadow(
+        &self,
+        index: usize,
+        layer: &SecondaryShadowCascade,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        if let Some(p) = &self.prepared
+            && let Some(sun) = p.secondary.get(index).and_then(|v| v.sun.as_ref())
+        {
+            pass.set_pipeline(sun);
+            Self::solid(p, pass, |g| layer.overlaps(g.bounds));
+        }
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Landscape {}
+impl thrum_render::contribution::FeatureQuality for Landscape {}
+impl FeatureEntry for Landscape {
+    fn memory(&self) -> Vec<MemoryHeld> {
+        let mut held = MemoryTally::default();
+        if let Some(p) = &self.prepared {
+            held.buffer("vertices", &p.vertices);
+            held.buffer("triangles", &p.indices);
+            held.buffer("places of the plants", &p.poses);
+        }
+        vec![held.finish("landscape", None)]
     }
 
     fn passes(&self) -> thrum_render::contribution::ContributionPasses {
@@ -284,47 +364,6 @@ impl FeatureEntry for Landscape {
     fn submitted(&mut self, history_advanced: bool) {
         if history_advanced && let Some(p) = &mut self.prepared {
             p.motion.commit(&p.records);
-        }
-    }
-    fn encode_secondary_upload(
-        &mut self,
-        _: &mut wgpu::CommandEncoder,
-        _: &thrum_render::contribution::ContributionFrame,
-        views: &[SecondaryViewFrame],
-    ) {
-        if let Some(p) = &mut self.prepared {
-            p.mirrors.fill(None);
-            for view in views {
-                if let Some(slot) = p.mirrors.get_mut(view.index) {
-                    *slot = Some(view.record.view_proj);
-                }
-            }
-        }
-    }
-    fn secondary_views_enabled(&self) -> bool {
-        true
-    }
-    fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(p) = &self.prepared
-            && let Some(pipeline) = p.secondary.get(index)
-        {
-            pass.set_pipeline(&pipeline.colour);
-            Self::solid(p, pass, |g| {
-                p.mirrors[index].is_none_or(|m| g.bounds.overlaps_clip(m))
-            });
-        }
-    }
-    fn draw_secondary_shadow(
-        &self,
-        index: usize,
-        layer: &SecondaryShadowCascade,
-        pass: &mut wgpu::RenderPass<'_>,
-    ) {
-        if let Some(p) = &self.prepared
-            && let Some(sun) = p.secondary.get(index).and_then(|v| v.sun.as_ref())
-        {
-            pass.set_pipeline(sun);
-            Self::solid(p, pass, |g| layer.overlaps(g.bounds));
         }
     }
 
@@ -395,36 +434,5 @@ impl FeatureEntry for Landscape {
             mirrors: vec![None; surface.secondary_surfaces.len()],
         });
         Ok(())
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(p) = &self.prepared {
-            pass.set_pipeline(&p.pipeline);
-            Self::solid(p, pass, |g| {
-                p.main.is_none_or(|m| g.bounds.overlaps_clip(m))
-            });
-        }
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        self.prepared.as_ref()?.casts
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let Some(p) = &self.prepared else {
-            return;
-        };
-        for group in p.groups.iter().filter(|group| group.sway > 0.0) {
-            let turned = p.motion.turned(&p.records, group.instances.clone());
-            changes.moved(group.bounds, group.sway * turned);
-        }
-    }
-
-    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(Some(layer), pass);
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(None, pass);
     }
 }

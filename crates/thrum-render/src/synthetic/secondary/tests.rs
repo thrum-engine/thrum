@@ -85,6 +85,13 @@ impl crate::contribution::RenderFeature for Asker {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Asker {}
+impl crate::contribution::FeatureLate for Asker {}
+impl crate::contribution::FeaturePicking for Asker {}
+impl crate::contribution::FeatureShadows for Asker {}
+impl crate::contribution::FeatureCameras for Asker {}
+impl crate::contribution::FeatureEffects for Asker {}
+impl crate::contribution::FeatureQuality for Asker {}
 impl FeatureEntry for Asker {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {

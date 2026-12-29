@@ -336,6 +336,13 @@ impl thrum_render::contribution::RenderFeature for Receiver {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Receiver {}
+impl thrum_render::contribution::FeatureLate for Receiver {}
+impl thrum_render::contribution::FeaturePicking for Receiver {}
+impl thrum_render::contribution::FeatureShadows for Receiver {}
+impl thrum_render::contribution::FeatureCameras for Receiver {}
+impl thrum_render::contribution::FeatureEffects for Receiver {}
+impl thrum_render::contribution::FeatureQuality for Receiver {}
 impl FeatureEntry for Receiver {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()

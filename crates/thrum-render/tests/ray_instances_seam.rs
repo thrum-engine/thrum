@@ -9,6 +9,7 @@ use crate::support;
 mod metal {
     #[cfg(target_os = "macos")]
     use super::{ray_support, support};
+    use thrum_render::contribution::FeatureEffects as _;
     #[cfg(target_os = "macos")]
     use thrum_render::contribution::{
         ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable,
@@ -92,6 +93,31 @@ mod metal {
     }
 
     #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeatureDraw for Geometry {}
+    #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeatureLate for Geometry {}
+    #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeaturePicking for Geometry {}
+    #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeatureShadows for Geometry {
+        fn ray_instances(&self, instances: &mut RayInstances<'_>) {
+            let mesh = self.mesh.as_ref().expect("mesh");
+            for &([x, y, z], mask) in &self.placements {
+                instances.offer(
+                    mesh,
+                    [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z],
+                    mask,
+                );
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeatureCameras for Geometry {}
+    #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeatureEffects for Geometry {}
+    #[cfg(target_os = "macos")]
+    impl thrum_render::contribution::FeatureQuality for Geometry {}
+    #[cfg(target_os = "macos")]
     impl FeatureEntry for Geometry {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
@@ -161,17 +187,6 @@ mod metal {
         fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
             if !self.prebuild {
                 self.build(encoder);
-            }
-        }
-
-        fn ray_instances(&self, instances: &mut RayInstances<'_>) {
-            let mesh = self.mesh.as_ref().expect("mesh");
-            for &([x, y, z], mask) in &self.placements {
-                instances.offer(
-                    mesh,
-                    [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z],
-                    mask,
-                );
             }
         }
     }

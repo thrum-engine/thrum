@@ -4,6 +4,7 @@
 use crate::ray_support;
 #[cfg(all(target_os = "macos", feature = "creation-counters"))]
 use crate::support;
+use thrum_render::contribution::FeatureEffects as _;
 
 #[cfg(feature = "creation-counters")]
 thrum_test_support::macos_gpu_test! {
@@ -284,21 +285,62 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for RadianceProbe {
-        fn passes(&self) -> ContributionPasses {
-            ContributionPasses {
-                upload: true,
-                compute: false,
+    impl thrum_render::contribution::FeatureDraw for RadianceProbe {}
+    impl thrum_render::contribution::FeatureLate for RadianceProbe {
+
+        fn encode_after_opaque(
+            &mut self,
+            _index: usize,
+            pass: &mut wgpu::ComputePass<'_>,
+            frame: &ContributionFrame,
+        ) {
+            let env_group = self
+                .env
+                .as_ref()
+                .unwrap()
+                .group(frame.exposure_side)
+                .expect("env group");
+            let hit_group = self.hit.as_ref().unwrap().group().expect("hit group");
+            pass.set_pipeline(self.pipeline.as_ref().unwrap());
+            pass.set_bind_group(0, env_group, &[]);
+            pass.set_bind_group(1, &hit_group, &[]);
+            pass.set_bind_group(2, self.io_group.as_ref().unwrap(), &[]);
+            pass.dispatch_workgroups(u32::try_from(MAX_RAYS).expect("MAX_RAYS fits u32"), 1, 1);
+        }
+
+        fn encode_after_opaque_readback(
+            &mut self,
+            _index: usize,
+            encoder: &mut wgpu::CommandEncoder,
+        ) {
+            if let (Some(out), Some(rb)) = (&self.out_buf, &self.readback) {
+                encoder.copy_buffer_to_buffer(out, 0, rb, 0, rb.size());
             }
         }
+    }
+    impl thrum_render::contribution::FeaturePicking for RadianceProbe {}
+    impl thrum_render::contribution::FeatureShadows for RadianceProbe {
 
         fn requests_ray_hit_radiance(&self) -> bool {
             true
         }
 
-        fn supports_candidate_preparation(&self) -> bool {
-            true
+        fn ray_instances(&self, instances: &mut RayInstances<'_>) {
+            let shared = self.shared.lock().unwrap();
+            if let Some(blas) = &self.panel_blas {
+                let transform = [1.0, 0.0, 0.0, 30.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+                instances.offer_reflected(
+                    blas,
+                    [transform; 2],
+                    shared.panel_mask,
+                    Some(shared.panel_color),
+                    self.panel_normals.as_ref(),
+                );
+            }
         }
+    }
+    impl thrum_render::contribution::FeatureCameras for RadianceProbe {}
+    impl thrum_render::contribution::FeatureEffects for RadianceProbe {
 
         fn effect_graph(&self) -> EffectGraph {
             let bytes = (MAX_RAYS * size_of::<ProbeAnswer>()) as u64;
@@ -332,6 +374,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                 }],
                 ..EffectGraph::default()
             }
+        }
+    }
+    impl thrum_render::contribution::FeatureQuality for RadianceProbe {}
+    impl FeatureEntry for RadianceProbe {
+        fn passes(&self) -> ContributionPasses {
+            ContributionPasses {
+                upload: true,
+                compute: false,
+            }
+        }
+
+        fn supports_candidate_preparation(&self) -> bool {
+            true
         }
 
         fn prepare_candidate(
@@ -399,50 +454,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                 };
                 encoder.build_acceleration_structures([&entry], []);
                 self.panel_built = true;
-            }
-        }
-
-        fn ray_instances(&self, instances: &mut RayInstances<'_>) {
-            let shared = self.shared.lock().unwrap();
-            if let Some(blas) = &self.panel_blas {
-                let transform = [1.0, 0.0, 0.0, 30.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-                instances.offer_reflected(
-                    blas,
-                    [transform; 2],
-                    shared.panel_mask,
-                    Some(shared.panel_color),
-                    self.panel_normals.as_ref(),
-                );
-            }
-        }
-
-        fn encode_after_opaque(
-            &mut self,
-            _index: usize,
-            pass: &mut wgpu::ComputePass<'_>,
-            frame: &ContributionFrame,
-        ) {
-            let env_group = self
-                .env
-                .as_ref()
-                .unwrap()
-                .group(frame.exposure_side)
-                .expect("env group");
-            let hit_group = self.hit.as_ref().unwrap().group().expect("hit group");
-            pass.set_pipeline(self.pipeline.as_ref().unwrap());
-            pass.set_bind_group(0, env_group, &[]);
-            pass.set_bind_group(1, &hit_group, &[]);
-            pass.set_bind_group(2, self.io_group.as_ref().unwrap(), &[]);
-            pass.dispatch_workgroups(u32::try_from(MAX_RAYS).expect("MAX_RAYS fits u32"), 1, 1);
-        }
-
-        fn encode_after_opaque_readback(
-            &mut self,
-            _index: usize,
-            encoder: &mut wgpu::CommandEncoder,
-        ) {
-            if let (Some(out), Some(rb)) = (&self.out_buf, &self.readback) {
-                encoder.copy_buffer_to_buffer(out, 0, rb, 0, rb.size());
             }
         }
     }

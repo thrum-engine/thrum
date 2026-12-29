@@ -28,6 +28,13 @@ impl thrum_render::contribution::RenderFeature for Meter {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Meter {}
+impl thrum_render::contribution::FeatureLate for Meter {}
+impl thrum_render::contribution::FeaturePicking for Meter {}
+impl thrum_render::contribution::FeatureShadows for Meter {}
+impl thrum_render::contribution::FeatureCameras for Meter {}
+impl thrum_render::contribution::FeatureEffects for Meter {}
+impl thrum_render::contribution::FeatureQuality for Meter {}
 impl FeatureEntry for Meter {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()

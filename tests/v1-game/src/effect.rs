@@ -1,4 +1,5 @@
 //! Opt-in integer diagnostic for EFFECT-GRAPH. It is never installed by default.
+use thrum_render::contribution::FeatureEffects as _;
 mod after_compute;
 pub mod after_opaque;
 #[cfg(all(feature = "proving", target_arch = "wasm32"))]
@@ -236,36 +237,38 @@ impl thrum_render::contribution::RenderFeature for DiagnosticEffect {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for DiagnosticEffect {
-    fn quality_knobs(&self) -> Vec<thrum_render::contribution::QualityKnob> {
-        self.quality.knobs().to_vec()
+impl thrum_render::contribution::FeatureDraw for DiagnosticEffect {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.slab.is_some() || !self.opaque_visual {
+            return;
+        }
+        if let Some(gpu) = &self.gpu {
+            let witness = self.witness.lock().expect("diagnostic witness");
+            gpu.visual.draw(
+                pass,
+                witness.state.side(0, H::Result) * 2 + witness.state.side(1, H::Result),
+            );
+        }
     }
-    fn set_quality_knob(
-        &mut self,
-        name: &str,
-        value: u32,
-    ) -> Result<(), thrum_render::contribution::QualityError> {
-        self.quality.set(name, value)
-    }
-    fn commit_quality_knobs(&mut self) -> thrum_render::contribution::QualityInvalidation {
-        let before = self.quality.knobs()[0].value;
-        let reset = self.quality.commit();
-        if before != self.quality.knobs()[0].value {
-            self.witness
+}
+impl thrum_render::contribution::FeatureLate for DiagnosticEffect {
+    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
+        if let Some(slab) = &self.slab
+            && self
+                .witness
                 .lock()
                 .expect("diagnostic witness")
                 .controls
-                .cadence = u64::from(self.quality.knobs()[0].value);
+                .slab_draw
+        {
+            slab.draw(pass);
         }
-        if reset != thrum_render::contribution::QualityInvalidation::None {
-            self.witness
-                .lock()
-                .expect("diagnostic witness")
-                .state
-                .invalidate();
-        }
-        reset
     }
+}
+impl thrum_render::contribution::FeaturePicking for DiagnosticEffect {}
+impl thrum_render::contribution::FeatureShadows for DiagnosticEffect {}
+impl thrum_render::contribution::FeatureCameras for DiagnosticEffect {}
+impl thrum_render::contribution::FeatureEffects for DiagnosticEffect {
     fn effect_graph(&self) -> EffectGraph {
         let mut field = descriptor(K::D2, SIZE, 1);
         if let D::Texture { layers, .. } = &mut field {
@@ -455,6 +458,110 @@ impl FeatureEntry for DiagnosticEffect {
                 .map_or_else(Vec::new, |slab| vec![slab.declaration()]),
         }
     }
+    fn tick_has_work(&self, _: usize) -> bool {
+        self.gpu.is_some() && self.queries.lock().expect("trail queries").has_work()
+    }
+
+    fn encode_tick_upload(
+        &mut self,
+        _: usize,
+        _: &mut wgpu::CommandEncoder,
+        _: std::time::Duration,
+    ) {
+        if let Some(gpu) = &mut self.gpu {
+            let witness = self.witness.lock().expect("diagnostic witness");
+            let posts = self.queries.lock().expect("trail queries");
+            gpu.query.stage(&gpu.queue, &posts, &witness.state);
+        }
+    }
+
+    fn encode_tick(&mut self, _: usize, pass: &mut wgpu::ComputePass<'_>) {
+        if let Some(gpu) = &self.gpu {
+            gpu.query.encode(pass);
+        }
+    }
+
+    fn encode_tick_readback(&mut self, _: usize, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(gpu) = &self.gpu {
+            gpu.query.copy(encoder);
+        }
+    }
+
+    fn tick_submitted(&mut self, _: &[usize]) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.query.submitted(&self.queries);
+        }
+    }
+
+    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        if index == 7 {
+            !frame.time.capture && self.runs[0]
+        } else {
+            self.runs[index]
+        }
+    }
+    fn encode_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _frame: &ContributionFrame,
+    ) {
+        let Some(gpu) = &self.gpu else {
+            return;
+        };
+        let mut witness = self.witness.lock().expect("diagnostic witness");
+        let a = witness
+            .state
+            .side(0, if index == 0 { H::Previous } else { H::Result });
+        let b = witness
+            .state
+            .side(1, if index == 1 { H::Previous } else { H::Result });
+        pass.set_pipeline(&gpu.pipelines[index]);
+        pass.set_bind_group(0, &gpu.groups[index][a * 2 + b], &[]);
+        let (size, depth) = match index {
+            0..=2 => (SIZE, 1),
+            3 => (8, 4),
+            4..=6 => (8 >> (index - 4), 2),
+            _ => (8, 6),
+        };
+        pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), depth);
+        if index < 2 {
+            witness.state.produced(index);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for DiagnosticEffect {
+    fn quality_knobs(&self) -> Vec<thrum_render::contribution::QualityKnob> {
+        self.quality.knobs().to_vec()
+    }
+    fn set_quality_knob(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Result<(), thrum_render::contribution::QualityError> {
+        self.quality.set(name, value)
+    }
+    fn commit_quality_knobs(&mut self) -> thrum_render::contribution::QualityInvalidation {
+        let before = self.quality.knobs()[0].value;
+        let reset = self.quality.commit();
+        if before != self.quality.knobs()[0].value {
+            self.witness
+                .lock()
+                .expect("diagnostic witness")
+                .controls
+                .cadence = u64::from(self.quality.knobs()[0].value);
+        }
+        if reset != thrum_render::contribution::QualityInvalidation::None {
+            self.witness
+                .lock()
+                .expect("diagnostic witness")
+                .state
+                .invalidate();
+        }
+        reset
+    }
+}
+impl FeatureEntry for DiagnosticEffect {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -713,89 +820,6 @@ impl FeatureEntry for DiagnosticEffect {
             gpu.queue.write_buffer(&gpu.params, 0, &bytes);
         }
     }
-    fn tick_has_work(&self, _: usize) -> bool {
-        self.gpu.is_some() && self.queries.lock().expect("trail queries").has_work()
-    }
-
-    fn encode_tick_upload(
-        &mut self,
-        _: usize,
-        _: &mut wgpu::CommandEncoder,
-        _: std::time::Duration,
-    ) {
-        if let Some(gpu) = &mut self.gpu {
-            let witness = self.witness.lock().expect("diagnostic witness");
-            let posts = self.queries.lock().expect("trail queries");
-            gpu.query.stage(&gpu.queue, &posts, &witness.state);
-        }
-    }
-
-    fn encode_tick(&mut self, _: usize, pass: &mut wgpu::ComputePass<'_>) {
-        if let Some(gpu) = &self.gpu {
-            gpu.query.encode(pass);
-        }
-    }
-
-    fn encode_tick_readback(&mut self, _: usize, encoder: &mut wgpu::CommandEncoder) {
-        if let Some(gpu) = &self.gpu {
-            gpu.query.copy(encoder);
-        }
-    }
-
-    fn tick_submitted(&mut self, _: &[usize]) {
-        if let Some(gpu) = &mut self.gpu {
-            gpu.query.submitted(&self.queries);
-        }
-    }
-
-    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        if index == 7 {
-            !frame.time.capture && self.runs[0]
-        } else {
-            self.runs[index]
-        }
-    }
-    fn encode_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _frame: &ContributionFrame,
-    ) {
-        let Some(gpu) = &self.gpu else {
-            return;
-        };
-        let mut witness = self.witness.lock().expect("diagnostic witness");
-        let a = witness
-            .state
-            .side(0, if index == 0 { H::Previous } else { H::Result });
-        let b = witness
-            .state
-            .side(1, if index == 1 { H::Previous } else { H::Result });
-        pass.set_pipeline(&gpu.pipelines[index]);
-        pass.set_bind_group(0, &gpu.groups[index][a * 2 + b], &[]);
-        let (size, depth) = match index {
-            0..=2 => (SIZE, 1),
-            3 => (8, 4),
-            4..=6 => (8 >> (index - 4), 2),
-            _ => (8, 6),
-        };
-        pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), depth);
-        if index < 2 {
-            witness.state.produced(index);
-        }
-    }
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.slab.is_some() || !self.opaque_visual {
-            return;
-        }
-        if let Some(gpu) = &self.gpu {
-            let witness = self.witness.lock().expect("diagnostic witness");
-            gpu.visual.draw(
-                pass,
-                witness.state.side(0, H::Result) * 2 + witness.state.side(1, H::Result),
-            );
-        }
-    }
     fn submitted(&mut self, history_advanced: bool) {
         if history_advanced {
             if let Some(slab) = &mut self.slab {
@@ -806,18 +830,6 @@ impl FeatureEntry for DiagnosticEffect {
                 .expect("diagnostic witness")
                 .state
                 .submitted();
-        }
-    }
-    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        if let Some(slab) = &self.slab
-            && self
-                .witness
-                .lock()
-                .expect("diagnostic witness")
-                .controls
-                .slab_draw
-        {
-            slab.draw(pass);
         }
     }
 }

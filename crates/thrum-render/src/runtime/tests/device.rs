@@ -756,6 +756,13 @@ mod metal {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl crate::contribution::FeatureDraw for Attached {}
+    impl crate::contribution::FeatureLate for Attached {}
+    impl crate::contribution::FeaturePicking for Attached {}
+    impl crate::contribution::FeatureShadows for Attached {}
+    impl crate::contribution::FeatureCameras for Attached {}
+    impl crate::contribution::FeatureEffects for Attached {}
+    impl crate::contribution::FeatureQuality for Attached {}
     impl crate::contribution::FeatureEntry for Attached {
         fn passes(&self) -> crate::contribution::ContributionPasses {
             crate::contribution::ContributionPasses::default()
@@ -1708,6 +1715,13 @@ impl crate::contribution::RenderFeature for RecoveryContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for RecoveryContribution {}
+impl crate::contribution::FeatureLate for RecoveryContribution {}
+impl crate::contribution::FeaturePicking for RecoveryContribution {}
+impl crate::contribution::FeatureShadows for RecoveryContribution {}
+impl crate::contribution::FeatureCameras for RecoveryContribution {}
+impl crate::contribution::FeatureEffects for RecoveryContribution {}
+impl crate::contribution::FeatureQuality for RecoveryContribution {}
 impl crate::contribution::FeatureEntry for RecoveryContribution {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         self.passes

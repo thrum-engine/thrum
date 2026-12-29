@@ -540,16 +540,18 @@ impl thrum_render::contribution::RenderFeature for AddedWork {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for AddedWork {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses::default()
+impl thrum_render::contribution::FeatureDraw for AddedWork {}
+impl thrum_render::contribution::FeatureLate for AddedWork {
+    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
+        if let Some(pipeline) = &self.0 {
+            Self::draw(pipeline, pass);
+        }
     }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.0 = Some(Self::prepare(surface.device));
-        Ok(())
-    }
-
+}
+impl thrum_render::contribution::FeaturePicking for AddedWork {}
+impl thrum_render::contribution::FeatureShadows for AddedWork {}
+impl thrum_render::contribution::FeatureCameras for AddedWork {}
+impl thrum_render::contribution::FeatureEffects for AddedWork {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             after_opaque: vec![AfterOpaquePass {
@@ -565,12 +567,17 @@ impl FeatureEntry for AddedWork {
             ..Default::default()
         }
     }
+}
+impl thrum_render::contribution::FeatureQuality for AddedWork {}
+impl FeatureEntry for AddedWork {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses::default()
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.0 = Some(Self::prepare(surface.device));
+        Ok(())
+    }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        if let Some(pipeline) = &self.0 {
-            Self::draw(pipeline, pass);
-        }
-    }
 }

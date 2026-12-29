@@ -1,4 +1,5 @@
 //! The contribution that draws a sea of cloud over the finished scene, under all that hangs over it.
+use crate::contribution::FeatureEffects as _;
 use std::sync::PoisonError;
 
 use crate::{
@@ -226,7 +227,7 @@ impl crate::contribution::RenderFeature for Drawer {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Drawer {
+impl crate::contribution::FeatureDraw for Drawer {
     fn pass_owners(&self, pass: ContributedPass) -> PassOwners {
         match pass {
             ContributedPass::Upload | ContributedPass::AfterOpaque(_) => PassOwners::system("sky"),
@@ -235,22 +236,41 @@ impl FeatureEntry for Drawer {
         }
     }
 
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
+}
+impl crate::contribution::FeatureLate for Drawer {
+    fn after_opaque_runs(&self, _: usize, _: &ContributionFrame) -> bool {
+        self.shows
+    }
 
+    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
+        if let Some(gpu) = &self.gpu {
+            pass.set_pipeline(&gpu.pipeline);
+            pass.set_bind_group(3, &gpu.group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+impl crate::contribution::FeaturePicking for Drawer {}
+impl crate::contribution::FeatureShadows for Drawer {}
+impl crate::contribution::FeatureCameras for Drawer {}
+impl crate::contribution::FeatureEffects for Drawer {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             late_sun_visibility: true,
             after_opaque: vec![pass()],
             ..EffectGraph::default()
+        }
+    }
+}
+impl crate::contribution::FeatureQuality for Drawer {}
+impl FeatureEntry for Drawer {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
         }
     }
 
@@ -283,18 +303,6 @@ impl FeatureEntry for Drawer {
         if let (Some(gpu), Some(sea)) = (&self.gpu, sea) {
             gpu.queue
                 .write_buffer(&gpu.sea, 0, bytemuck::bytes_of(&sea));
-        }
-    }
-
-    fn after_opaque_runs(&self, _: usize, _: &ContributionFrame) -> bool {
-        self.shows
-    }
-
-    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        if let Some(gpu) = &self.gpu {
-            pass.set_pipeline(&gpu.pipeline);
-            pass.set_bind_group(3, &gpu.group, &[]);
-            pass.draw(0..3, 0..1);
         }
     }
 

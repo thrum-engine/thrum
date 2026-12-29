@@ -1,6 +1,7 @@
 //! Slot declaration, admission and actual GPU reads through the public seam.
 use crate::support;
 use support::*;
+use thrum_render::contribution::FeatureCameras as _;
 use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
@@ -129,7 +130,11 @@ fn lists_forward_secondary_resize_through_both_public_hooks() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for Owner {
+    impl thrum_render::contribution::FeatureDraw for Owner {}
+    impl thrum_render::contribution::FeatureLate for Owner {}
+    impl thrum_render::contribution::FeaturePicking for Owner {}
+    impl thrum_render::contribution::FeatureShadows for Owner {}
+    impl thrum_render::contribution::FeatureCameras for Owner {
         fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
             vec![SecondaryViewSlot::new(1.0).expect("slot")]
         }
@@ -143,7 +148,10 @@ fn lists_forward_secondary_resize_through_both_public_hooks() {
                 ))
             })))
         }
-
+    }
+    impl thrum_render::contribution::FeatureEffects for Owner {}
+    impl thrum_render::contribution::FeatureQuality for Owner {}
+    impl FeatureEntry for Owner {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()
         }
@@ -173,7 +181,11 @@ fn lists_forward_secondary_resize_through_both_public_hooks() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for Forwarder {
+    impl thrum_render::contribution::FeatureDraw for Forwarder {}
+    impl thrum_render::contribution::FeatureLate for Forwarder {}
+    impl thrum_render::contribution::FeaturePicking for Forwarder {}
+    impl thrum_render::contribution::FeatureShadows for Forwarder {}
+    impl thrum_render::contribution::FeatureCameras for Forwarder {
         fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
             self.0.secondary_view_slots()
         }
@@ -181,7 +193,10 @@ fn lists_forward_secondary_resize_through_both_public_hooks() {
         fn secondary_resize_job(&self) -> Result<Option<SecondaryResizeJob>, FrameError> {
             self.0.secondary_resize_job()
         }
-
+    }
+    impl thrum_render::contribution::FeatureEffects for Forwarder {}
+    impl thrum_render::contribution::FeatureQuality for Forwarder {}
+    impl FeatureEntry for Forwarder {
         fn passes(&self) -> ContributionPasses {
             self.0.passes()
         }

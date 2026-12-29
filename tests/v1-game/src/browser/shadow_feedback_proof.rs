@@ -294,6 +294,46 @@ impl thrum_render::contribution::RenderFeature for ProofContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for ProofContribution {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(ground) = &self.ground {
+            pass.set_pipeline(ground);
+            pass.draw(0..6, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for ProofContribution {}
+impl thrum_render::contribution::FeaturePicking for ProofContribution {}
+impl thrum_render::contribution::FeatureShadows for ProofContribution {
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        self.cards.as_ref().and(self.understory.get().bounds())
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let cards = self.understory.get();
+        if let (Cards::Near | Cards::Distant, Some(pipeline)) = (cards, &self.cards) {
+            pass.set_pipeline(pipeline);
+            pass.draw(0..6, cards.instances());
+        }
+    }
+
+    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        let drew = self
+            .shadow_bounds()
+            .is_some_and(|bounds| cascade.overlaps(bounds));
+        self.drew.set(drew);
+        if drew {
+            self.draw_shadow(pass);
+        }
+    }
+
+    fn main_shadow_drew(&self) -> bool {
+        self.drew.get()
+    }
+}
+impl thrum_render::contribution::FeatureCameras for ProofContribution {}
+impl thrum_render::contribution::FeatureEffects for ProofContribution {}
+impl thrum_render::contribution::FeatureQuality for ProofContribution {}
 impl FeatureEntry for ProofContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
@@ -383,39 +423,6 @@ impl FeatureEntry for ProofContribution {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(ground) = &self.ground {
-            pass.set_pipeline(ground);
-            pass.draw(0..6, 0..1);
-        }
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        self.cards.as_ref().and(self.understory.get().bounds())
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let cards = self.understory.get();
-        if let (Cards::Near | Cards::Distant, Some(pipeline)) = (cards, &self.cards) {
-            pass.set_pipeline(pipeline);
-            pass.draw(0..6, cards.instances());
-        }
-    }
-
-    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        let drew = self
-            .shadow_bounds()
-            .is_some_and(|bounds| cascade.overlaps(bounds));
-        self.drew.set(drew);
-        if drew {
-            self.draw_shadow(pass);
-        }
-    }
-
-    fn main_shadow_drew(&self) -> bool {
-        self.drew.get()
-    }
 }
 
 fn sample_json(case: &str, sample: &thrum_render::runtime::FrameSample) -> Value {

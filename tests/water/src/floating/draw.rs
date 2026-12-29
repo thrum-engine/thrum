@@ -1,3 +1,4 @@
+use thrum_render::contribution::FeatureEffects as _;
 mod boot;
 mod dock;
 mod landscape;
@@ -389,30 +390,19 @@ impl thrum_render::contribution::RenderFeature for Draw {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Draw {
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        true
+impl thrum_render::contribution::FeatureDraw for Draw {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(prepared) = &self.prepared else {
+            return;
+        };
+        pass.set_pipeline(&prepared.pipeline);
+        self.record_draw(prepared, pass);
+        self.draw_panes(prepared, prepared.panes.as_ref(), pass);
     }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
-        &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, thrum_render::runtime::FrameError>
-    {
-        let (prepared, initialization) = self.stage(surface)?;
-        Ok(thrum_render::contribution::ContributionCandidate::new(
-            self.passes(),
-            self.effect_graph(),
-            move |draw: &mut Self| {
-                draw.previous.clear();
-                draw.prepared = Some(prepared);
-            },
-        )
-        .with_initialization(initialization))
-    }
-
+}
+impl thrum_render::contribution::FeatureLate for Draw {}
+impl thrum_render::contribution::FeaturePicking for Draw {}
+impl thrum_render::contribution::FeatureShadows for Draw {
     #[cfg(not(target_arch = "wasm32"))]
     fn ray_instances(&self, instances: &mut thrum_render::contribution::RayInstances<'_>) {
         let Some(prepared) = &self.prepared else {
@@ -439,6 +429,50 @@ impl FeatureEntry for Draw {
         }
     }
 
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        self.casts.iter().copied().reduce(ShadowBounds::union)
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let Some(prepared) = &self.prepared else {
+            return;
+        };
+        // Without a pose from the last picture for each, say only where they are and were.
+        let known = self.casts.len() == self.recorded.len()
+            && self.cast.len() == self.recorded.len()
+            && self.previous.len() == self.recorded.len();
+        if !known {
+            for &bounds in self.cast.iter().chain(&self.casts) {
+                changes.replaced(bounds);
+            }
+            return;
+        }
+        let reach = prepared
+            .bounds
+            .iter()
+            .flatten()
+            .map(|corner| corner.length())
+            .fold(stone_radius(), f32::max);
+        for (((was, now), before), after) in self
+            .cast
+            .iter()
+            .zip(&self.casts)
+            .zip(&self.previous)
+            .zip(&self.recorded)
+        {
+            changes.moved(was.union(*now), moved(before, after, reach));
+        }
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.cast(None, pass);
+    }
+
+    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.cast(Some(layer), pass);
+    }
+}
+impl thrum_render::contribution::FeatureCameras for Draw {
     fn secondary_views_enabled(&self) -> bool {
         self.reflected
     }
@@ -464,6 +498,32 @@ impl FeatureEntry for Draw {
             pass.set_pipeline(sun);
             self.record_draw(p, pass);
         }
+    }
+}
+impl thrum_render::contribution::FeatureEffects for Draw {}
+impl thrum_render::contribution::FeatureQuality for Draw {}
+impl FeatureEntry for Draw {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<thrum_render::contribution::ContributionCandidate, thrum_render::runtime::FrameError>
+    {
+        let (prepared, initialization) = self.stage(surface)?;
+        Ok(thrum_render::contribution::ContributionCandidate::new(
+            self.passes(),
+            self.effect_graph(),
+            move |draw: &mut Self| {
+                draw.previous.clear();
+                draw.prepared = Some(prepared);
+            },
+        )
+        .with_initialization(initialization))
     }
 
     fn passes(&self) -> ContributionPasses {
@@ -612,58 +672,6 @@ impl FeatureEntry for Draw {
         prepared
             .queue
             .write_buffer(&prepared.instances, 0, bytemuck::cast_slice(&inputs));
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(prepared) = &self.prepared else {
-            return;
-        };
-        pass.set_pipeline(&prepared.pipeline);
-        self.record_draw(prepared, pass);
-        self.draw_panes(prepared, prepared.panes.as_ref(), pass);
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        self.casts.iter().copied().reduce(ShadowBounds::union)
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let Some(prepared) = &self.prepared else {
-            return;
-        };
-        // Without a pose from the last picture for each, say only where they are and were.
-        let known = self.casts.len() == self.recorded.len()
-            && self.cast.len() == self.recorded.len()
-            && self.previous.len() == self.recorded.len();
-        if !known {
-            for &bounds in self.cast.iter().chain(&self.casts) {
-                changes.replaced(bounds);
-            }
-            return;
-        }
-        let reach = prepared
-            .bounds
-            .iter()
-            .flatten()
-            .map(|corner| corner.length())
-            .fold(stone_radius(), f32::max);
-        for (((was, now), before), after) in self
-            .cast
-            .iter()
-            .zip(&self.casts)
-            .zip(&self.previous)
-            .zip(&self.recorded)
-        {
-            changes.moved(was.union(*now), moved(before, after, reach));
-        }
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(None, pass);
-    }
-
-    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(Some(layer), pass);
     }
 
     fn submitted(&mut self, history_advanced: bool) {

@@ -1,4 +1,5 @@
 //! Focused lighting diagnosis on a real Metal scene contribution.
+use thrum_render::contribution::FeatureQuality as _;
 mod fixture;
 use super::*;
 use std::{
@@ -45,6 +46,53 @@ impl thrum_render::contribution::RenderFeature for Observed {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Observed {}
+impl thrum_render::contribution::FeatureLate for Observed {
+    fn encode_after_opaque(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        self.shade.encode_after_opaque(index, pass, frame);
+        if index == 1
+            && let Some(probe) = &self.probe
+        {
+            probe.encode(pass);
+        }
+    }
+    fn after_opaque_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        self.shade.after_opaque_runs(index, frame)
+    }
+    fn draw_after_opaque(
+        &self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        self.shade.draw_after_opaque(index, pass, frame);
+    }
+}
+impl thrum_render::contribution::FeaturePicking for Observed {}
+impl thrum_render::contribution::FeatureShadows for Observed {}
+impl thrum_render::contribution::FeatureCameras for Observed {}
+impl thrum_render::contribution::FeatureEffects for Observed {
+    fn effect_graph(&self) -> EffectGraph {
+        self.shade.effect_graph()
+    }
+    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        self.shade.effect_runs(index, frame)
+    }
+    fn encode_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        self.shade.encode_effect(index, pass, frame);
+    }
+}
+impl thrum_render::contribution::FeatureQuality for Observed {}
 impl FeatureEntry for Observed {
     fn passes(&self) -> ContributionPasses {
         self.shade.passes()
@@ -80,46 +128,8 @@ impl FeatureEntry for Observed {
         }
         Ok(())
     }
-    fn effect_graph(&self) -> EffectGraph {
-        self.shade.effect_graph()
-    }
-    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        self.shade.effect_runs(index, frame)
-    }
-    fn encode_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        self.shade.encode_effect(index, pass, frame);
-    }
     fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         self.shade.encode_upload(encoder, frame);
-    }
-    fn encode_after_opaque(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        self.shade.encode_after_opaque(index, pass, frame);
-        if index == 1
-            && let Some(probe) = &self.probe
-        {
-            probe.encode(pass);
-        }
-    }
-    fn after_opaque_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        self.shade.after_opaque_runs(index, frame)
-    }
-    fn draw_after_opaque(
-        &self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        self.shade.draw_after_opaque(index, pass, frame);
     }
     fn submitted(&mut self, history: bool) {
         if let Some(reader) = &self.reader {

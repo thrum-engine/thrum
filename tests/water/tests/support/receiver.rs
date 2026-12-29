@@ -40,6 +40,18 @@ impl thrum_render::contribution::RenderFeature for Receiver {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Receiver {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(self.pipeline.as_ref().expect("prepared receiver"));
+        pass.draw(0..3, 0..1);
+    }
+}
+impl thrum_render::contribution::FeatureLate for Receiver {}
+impl thrum_render::contribution::FeaturePicking for Receiver {}
+impl thrum_render::contribution::FeatureShadows for Receiver {}
+impl thrum_render::contribution::FeatureCameras for Receiver {}
+impl thrum_render::contribution::FeatureEffects for Receiver {}
+impl thrum_render::contribution::FeatureQuality for Receiver {}
 impl FeatureEntry for Receiver {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
@@ -90,9 +102,4 @@ impl FeatureEntry for Receiver {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(self.pipeline.as_ref().expect("prepared receiver"));
-        pass.draw(0..3, 0..1);
-    }
 }

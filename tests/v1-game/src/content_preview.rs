@@ -110,6 +110,24 @@ impl thrum_render::contribution::RenderFeature for PreviewReader {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for PreviewReader {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.recorded.is_some()
+            && let Some(surface) = &self.prepared
+            && let Some((_, group)) = &surface.binding
+        {
+            pass.set_pipeline(&surface.pipeline);
+            pass.set_bind_group(2, group, &[]);
+            pass.draw(0..6, 0..2);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for PreviewReader {}
+impl thrum_render::contribution::FeaturePicking for PreviewReader {}
+impl thrum_render::contribution::FeatureShadows for PreviewReader {}
+impl thrum_render::contribution::FeatureCameras for PreviewReader {}
+impl thrum_render::contribution::FeatureEffects for PreviewReader {}
+impl thrum_render::contribution::FeatureQuality for PreviewReader {}
 impl FeatureEntry for PreviewReader {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
@@ -249,17 +267,6 @@ impl FeatureEntry for PreviewReader {
             surface.binding = Some((serials, group));
         }
         self.recorded = Some(set.generation);
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.recorded.is_some()
-            && let Some(surface) = &self.prepared
-            && let Some((_, group)) = &surface.binding
-        {
-            pass.set_pipeline(&surface.pipeline);
-            pass.set_bind_group(2, group, &[]);
-            pass.draw(0..6, 0..2);
-        }
     }
 
     fn submitted(&mut self, _: bool) {

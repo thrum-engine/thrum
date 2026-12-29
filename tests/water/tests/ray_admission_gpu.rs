@@ -3,6 +3,7 @@
 //! preparation failure, and keep the mirror view and structure across extent
 //! changes and device replacement.
 
+use thrum_render::contribution::FeatureEffects as _;
 thrum_test_support::macos_gpu_test! {
 fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
     use crate::support::optics::{Fixed, camera, sun};
@@ -55,6 +56,13 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl thrum_render::contribution::FeatureDraw for Probe {}
+    impl thrum_render::contribution::FeatureLate for Probe {}
+    impl thrum_render::contribution::FeaturePicking for Probe {}
+    impl thrum_render::contribution::FeatureShadows for Probe {}
+    impl thrum_render::contribution::FeatureCameras for Probe {}
+    impl thrum_render::contribution::FeatureEffects for Probe {}
+    impl thrum_render::contribution::FeatureQuality for Probe {}
     impl FeatureEntry for Probe {
         fn supports_candidate_preparation(&self) -> bool {
             true

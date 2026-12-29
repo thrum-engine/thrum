@@ -235,6 +235,18 @@ impl thrum_render::contribution::RenderFeature for DepthSteps {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for DepthSteps {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(self.pipeline.as_ref().expect("prepared depth steps"));
+        pass.draw(0..3, 0..1);
+    }
+}
+impl thrum_render::contribution::FeatureLate for DepthSteps {}
+impl thrum_render::contribution::FeaturePicking for DepthSteps {}
+impl thrum_render::contribution::FeatureShadows for DepthSteps {}
+impl thrum_render::contribution::FeatureCameras for DepthSteps {}
+impl thrum_render::contribution::FeatureEffects for DepthSteps {}
+impl thrum_render::contribution::FeatureQuality for DepthSteps {}
 impl FeatureEntry for DepthSteps {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -298,9 +310,4 @@ impl FeatureEntry for DepthSteps {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(self.pipeline.as_ref().expect("prepared depth steps"));
-        pass.draw(0..3, 0..1);
-    }
 }

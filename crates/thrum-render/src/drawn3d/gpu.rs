@@ -1,5 +1,6 @@
 //! The contribution that draws a picture's records over the finished scene, before it is rebuilt at
 //! the window's size: decals first, on what they lie on, and then everything that hangs in the air.
+use crate::contribution::FeatureEffects as _;
 use std::sync::Arc;
 
 use crate::{
@@ -390,7 +391,7 @@ impl crate::contribution::RenderFeature for Drawer {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Drawer {
+impl crate::contribution::FeatureDraw for Drawer {
     fn pass_owners(&self, pass: ContributedPass) -> PassOwners {
         match pass {
             ContributedPass::Upload | ContributedPass::AfterOpaque(_) => {
@@ -401,59 +402,11 @@ impl FeatureEntry for Drawer {
         }
     }
 
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
-
-    fn effect_graph(&self) -> EffectGraph {
-        EffectGraph {
-            late_sun_visibility: true,
-            after_opaque: vec![pass()],
-            ..EffectGraph::default()
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        true
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
-        &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
-        let gpu = self.prepare(surface)?;
-        Ok(crate::contribution::ContributionCandidate::new(
-            self.passes(),
-            self.effect_graph(),
-            move |drawer: &mut Self| drawer.gpu = Some(gpu),
-        ))
-    }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.gpu = Some(self.prepare(surface)?);
-        Ok(())
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let picture = self.shared.picture();
-        self.quads.clone_from(&picture.batches);
-        self.marks.clone_from(&picture.mark_batches);
-        self.sources.clone_from(&picture.sources);
-        let drawing = !(self.quads.is_empty() && self.marks.is_empty());
-        if let Some(gpu) = &mut self.gpu {
-            gpu.upload(&picture, self.capacity, frame.render_extent[1], drawing);
-        }
-    }
-
+}
+impl crate::contribution::FeatureLate for Drawer {
     fn after_opaque_runs(&self, _: usize, _: &ContributionFrame) -> bool {
         !(self.quads.is_empty() && self.marks.is_empty())
     }
@@ -463,7 +416,8 @@ impl FeatureEntry for Drawer {
         gpu.draw(pass, &gpu.draw_marks, 14, &self.marks);
         gpu.draw(pass, &gpu.draw_quads, 4, &self.quads);
     }
-
+}
+impl crate::contribution::FeaturePicking for Drawer {
     fn late_things(&self, _: usize, view: &PickView, _: &ContributionFrame) -> Vec<Thing> {
         let picture = self.shared.picture();
         let marks = picture.marks.iter().enumerate();
@@ -514,7 +468,19 @@ impl FeatureEntry for Drawer {
             .then(|| super::pick::bounds(&self.shared.picture(), Source::from_key(*key)))
             .flatten()
     }
-
+}
+impl crate::contribution::FeatureShadows for Drawer {}
+impl crate::contribution::FeatureCameras for Drawer {}
+impl crate::contribution::FeatureEffects for Drawer {
+    fn effect_graph(&self) -> EffectGraph {
+        EffectGraph {
+            late_sun_visibility: true,
+            after_opaque: vec![pass()],
+            ..EffectGraph::default()
+        }
+    }
+}
+impl crate::contribution::FeatureQuality for Drawer {
     fn quality_knobs(&self) -> Vec<QualityKnob> {
         self.quality.knobs().to_vec()
     }
@@ -528,6 +494,48 @@ impl FeatureEntry for Drawer {
         let thrown = self.quality.knobs()[0].value;
         self.shared.thrown.store(thrown, Ordering::Relaxed);
         changed
+    }
+}
+impl FeatureEntry for Drawer {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
+        let gpu = self.prepare(surface)?;
+        Ok(crate::contribution::ContributionCandidate::new(
+            self.passes(),
+            self.effect_graph(),
+            move |drawer: &mut Self| drawer.gpu = Some(gpu),
+        ))
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.gpu = Some(self.prepare(surface)?);
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        let picture = self.shared.picture();
+        self.quads.clone_from(&picture.batches);
+        self.marks.clone_from(&picture.mark_batches);
+        self.sources.clone_from(&picture.sources);
+        let drawing = !(self.quads.is_empty() && self.marks.is_empty());
+        if let Some(gpu) = &mut self.gpu {
+            gpu.upload(&picture, self.capacity, frame.render_extent[1], drawing);
+        }
     }
 
     fn memory(&self) -> Vec<MemoryHeld> {

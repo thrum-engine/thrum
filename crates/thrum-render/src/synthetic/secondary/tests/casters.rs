@@ -29,6 +29,13 @@ impl crate::contribution::RenderFeature for Asks {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Asks {}
+impl crate::contribution::FeatureLate for Asks {}
+impl crate::contribution::FeaturePicking for Asks {}
+impl crate::contribution::FeatureShadows for Asks {}
+impl crate::contribution::FeatureCameras for Asks {}
+impl crate::contribution::FeatureEffects for Asks {}
+impl crate::contribution::FeatureQuality for Asks {}
 impl FeatureEntry for Asks {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {

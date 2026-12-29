@@ -1,5 +1,6 @@
 //! A place in a list of effects whose member comes and goes while the scene runs.
 
+use crate::contribution::FeatureEffects as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{
@@ -76,6 +77,17 @@ impl crate::contribution::RenderFeature for Vacant {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Vacant {
+    fn draw_stages(&self) -> Vec<SceneDrawStage> {
+        Vec::new()
+    }
+}
+impl crate::contribution::FeatureLate for Vacant {}
+impl crate::contribution::FeaturePicking for Vacant {}
+impl crate::contribution::FeatureShadows for Vacant {}
+impl crate::contribution::FeatureCameras for Vacant {}
+impl crate::contribution::FeatureEffects for Vacant {}
+impl crate::contribution::FeatureQuality for Vacant {}
 impl FeatureEntry for Vacant {
     #[cfg(not(target_arch = "wasm32"))]
     fn supports_candidate_preparation(&self) -> bool {
@@ -94,10 +106,6 @@ impl FeatureEntry for Vacant {
         ))
     }
 
-    fn draw_stages(&self) -> Vec<SceneDrawStage> {
-        Vec::new()
-    }
-
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -113,6 +121,7 @@ impl FeatureEntry for Vacant {
 mod tests {
     use super::super::FeatureTable;
     use super::*;
+    use crate::contribution::FeatureQuality as _;
     use crate::sun_path::SunPathProvider;
 
     struct Lake(Arc<Mutex<Vec<&'static str>>>, &'static str);
@@ -133,6 +142,20 @@ mod tests {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl crate::contribution::FeatureDraw for Lake {}
+    impl crate::contribution::FeatureLate for Lake {}
+    impl crate::contribution::FeaturePicking for Lake {}
+    impl crate::contribution::FeatureShadows for Lake {}
+    impl crate::contribution::FeatureCameras for Lake {}
+    impl crate::contribution::FeatureEffects for Lake {}
+    impl crate::contribution::FeatureQuality for Lake {
+        fn owns_sun_path(&self) -> bool {
+            self.1 == "water"
+        }
+        fn stage_reprepare(&mut self, _: Option<&mut SunPathProvider>) {
+            self.0.lock().unwrap().push(self.1);
+        }
+    }
     impl FeatureEntry for Lake {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
@@ -146,13 +169,6 @@ mod tests {
         }
 
         fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-        fn owns_sun_path(&self) -> bool {
-            self.1 == "water"
-        }
-        fn stage_reprepare(&mut self, _: Option<&mut SunPathProvider>) {
-            self.0.lock().unwrap().push(self.1);
-        }
     }
 
     #[test]

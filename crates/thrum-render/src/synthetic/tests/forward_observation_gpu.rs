@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::capabilities::{DeviceCapabilities, DeviceProfile, Recipe};
+use crate::contribution::FeatureDraw as _;
 use crate::contribution::{
     ContributionFrame, ContributionPasses, FeatureEntry, ForwardIdentityDemand,
     ForwardIdentityGrant, ForwardIdentityPrimitiveKey, ForwardObservationRefusal, SceneSurface,
@@ -161,16 +162,76 @@ impl crate::contribution::RenderFeature for GeneratedContributor {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for GeneratedContributor {
+    fn supports_forward_identity(&self) -> bool {
+        self.supports_identity
+    }
+
+    fn collect_forward_identity_demands(
+        &self,
+        _frame: &ContributionFrame,
+        demands: &mut Vec<ForwardIdentityDemand>,
+    ) {
+        if self.supports_identity {
+            demands.push(ForwardIdentityDemand::new(vec![
+                ForwardIdentityPrimitiveKey {
+                    producer: 1,
+                    primitive: 0,
+                },
+                ForwardIdentityPrimitiveKey {
+                    producer: 1,
+                    primitive: 1,
+                },
+            ]));
+        }
+    }
+
+    fn apply_forward_identity_grants(
+        &mut self,
+        grants: &mut &[ForwardIdentityGrant],
+    ) -> Result<(), ForwardObservationRefusal> {
+        if !self.supports_identity {
+            return Ok(());
+        }
+        let grant = ForwardIdentityGrant::take_for_demand(grants, 2)?;
+        *self.base_code.lock().unwrap() = Some(grant.base_code);
+        Ok(())
+    }
+
+    fn clear_forward_identity_grants(&mut self) {
+        *self.base_code.lock().unwrap() = None;
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.ordinary_draws.fetch_add(1, Ordering::Relaxed);
+        if let (Some(pipeline), Some(group)) = (&self.ordinary_pipeline, &self.code_group) {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(2, group, &[]);
+            pass.draw(0..12, 0..1);
+        }
+    }
+
+    fn draw_with_identity(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.identity_draws.fetch_add(1, Ordering::Relaxed);
+        if let (Some(pipeline), Some(group)) = (&self.identity_pipeline, &self.code_group) {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(2, group, &[]);
+            pass.draw(0..12, 0..1);
+        }
+    }
+}
+impl crate::contribution::FeatureLate for GeneratedContributor {}
+impl crate::contribution::FeaturePicking for GeneratedContributor {}
+impl crate::contribution::FeatureShadows for GeneratedContributor {}
+impl crate::contribution::FeatureCameras for GeneratedContributor {}
+impl crate::contribution::FeatureEffects for GeneratedContributor {}
+impl crate::contribution::FeatureQuality for GeneratedContributor {}
 impl FeatureEntry for GeneratedContributor {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
             compute: false,
         }
-    }
-
-    fn supports_forward_identity(&self) -> bool {
-        self.supports_identity
     }
 
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
@@ -302,59 +363,6 @@ impl FeatureEntry for GeneratedContributor {
         let base = self.base_code.lock().unwrap().unwrap_or(0);
         if let Some(buffer) = &self.code_buffer {
             let _ = (encoder, buffer, base);
-        }
-    }
-
-    fn collect_forward_identity_demands(
-        &self,
-        _frame: &ContributionFrame,
-        demands: &mut Vec<ForwardIdentityDemand>,
-    ) {
-        if self.supports_identity {
-            demands.push(ForwardIdentityDemand::new(vec![
-                ForwardIdentityPrimitiveKey {
-                    producer: 1,
-                    primitive: 0,
-                },
-                ForwardIdentityPrimitiveKey {
-                    producer: 1,
-                    primitive: 1,
-                },
-            ]));
-        }
-    }
-
-    fn apply_forward_identity_grants(
-        &mut self,
-        grants: &mut &[ForwardIdentityGrant],
-    ) -> Result<(), ForwardObservationRefusal> {
-        if !self.supports_identity {
-            return Ok(());
-        }
-        let grant = ForwardIdentityGrant::take_for_demand(grants, 2)?;
-        *self.base_code.lock().unwrap() = Some(grant.base_code);
-        Ok(())
-    }
-
-    fn clear_forward_identity_grants(&mut self) {
-        *self.base_code.lock().unwrap() = None;
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.ordinary_draws.fetch_add(1, Ordering::Relaxed);
-        if let (Some(pipeline), Some(group)) = (&self.ordinary_pipeline, &self.code_group) {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(2, group, &[]);
-            pass.draw(0..12, 0..1);
-        }
-    }
-
-    fn draw_with_identity(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.identity_draws.fetch_add(1, Ordering::Relaxed);
-        if let (Some(pipeline), Some(group)) = (&self.identity_pipeline, &self.code_group) {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(2, group, &[]);
-            pass.draw(0..12, 0..1);
         }
     }
 }

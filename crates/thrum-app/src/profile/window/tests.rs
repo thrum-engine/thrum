@@ -488,25 +488,7 @@ impl thrum_render::contribution::RenderFeature for SeamMember {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl thrum_render::contribution::FeatureEntry for SeamMember {
-    fn passes(&self) -> thrum_render::contribution::ContributionPasses {
-        thrum_render::contribution::ContributionPasses::default()
-    }
-    fn secondary_views_enabled(&self) -> bool {
-        self.secondary
-    }
-    fn rebuild(
-        &mut self,
-        _surface: &thrum_render::contribution::SceneSurface<'_>,
-    ) -> Result<(), thrum_render::runtime::FrameError> {
-        Ok(())
-    }
-    fn encode_upload(
-        &mut self,
-        _encoder: &mut wgpu::CommandEncoder,
-        _frame: &thrum_render::contribution::ContributionFrame,
-    ) {
-    }
+impl thrum_render::contribution::FeatureDraw for SeamMember {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,
@@ -520,10 +502,37 @@ impl thrum_render::contribution::FeatureEntry for SeamMember {
         }
     }
 }
+impl thrum_render::contribution::FeatureLate for SeamMember {}
+impl thrum_render::contribution::FeaturePicking for SeamMember {}
+impl thrum_render::contribution::FeatureShadows for SeamMember {}
+impl thrum_render::contribution::FeatureCameras for SeamMember {
+    fn secondary_views_enabled(&self) -> bool {
+        self.secondary
+    }
+}
+impl thrum_render::contribution::FeatureEffects for SeamMember {}
+impl thrum_render::contribution::FeatureQuality for SeamMember {}
+impl thrum_render::contribution::FeatureEntry for SeamMember {
+    fn passes(&self) -> thrum_render::contribution::ContributionPasses {
+        thrum_render::contribution::ContributionPasses::default()
+    }
+    fn rebuild(
+        &mut self,
+        _surface: &thrum_render::contribution::SceneSurface<'_>,
+    ) -> Result<(), thrum_render::runtime::FrameError> {
+        Ok(())
+    }
+    fn encode_upload(
+        &mut self,
+        _encoder: &mut wgpu::CommandEncoder,
+        _frame: &thrum_render::contribution::ContributionFrame,
+    ) {
+    }
+}
 
 fn assert_scene_contributions_seam() {
     use crate::profile::attribute_submission;
-    use thrum_render::contribution::{FeatureEntry as _, FeatureTable};
+    use thrum_render::contribution::{FeatureDraw as _, FeatureTable};
     use thrum_render::timing::{ContributedPass, PassOwners, TimingCategory};
 
     let list = FeatureTable::new(vec![

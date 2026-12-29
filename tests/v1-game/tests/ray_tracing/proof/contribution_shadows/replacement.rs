@@ -353,6 +353,27 @@ impl thrum_render::contribution::RenderFeature for Fault {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Fault {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.cooked.draw(pass);
+    }
+}
+impl thrum_render::contribution::FeatureLate for Fault {}
+impl thrum_render::contribution::FeaturePicking for Fault {}
+impl thrum_render::contribution::FeatureShadows for Fault {
+    fn ray_instances(&self, instances: &mut RayInstances<'_>) {
+        self.cooked.ray_instances(instances);
+    }
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        self.cooked.shadow_bounds()
+    }
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.cooked.draw_shadow(pass);
+    }
+}
+impl thrum_render::contribution::FeatureCameras for Fault {}
+impl thrum_render::contribution::FeatureEffects for Fault {}
+impl thrum_render::contribution::FeatureQuality for Fault {}
 impl FeatureEntry for Fault {
     fn supports_candidate_preparation(&self) -> bool {
         true
@@ -378,23 +399,11 @@ impl FeatureEntry for Fault {
     fn computes(&self, frame: &ContributionFrame) -> bool {
         self.cooked.computes(frame)
     }
-    fn ray_instances(&self, instances: &mut RayInstances<'_>) {
-        self.cooked.ray_instances(instances);
-    }
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        self.cooked.shadow_bounds()
-    }
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cooked.draw_shadow(pass);
-    }
     fn encode_compute(&mut self, pass: &mut wgpu::ComputePass<'_>, frame: &ContributionFrame) {
         self.cooked.encode_compute(pass, frame);
     }
     fn encode_after_compute(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.cooked.encode_after_compute(encoder);
-    }
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cooked.draw(pass);
     }
     fn submitted(&mut self, history_advanced: bool) {
         self.cooked.submitted(history_advanced);

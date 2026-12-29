@@ -1,6 +1,8 @@
 use super::{
     Completion, PassExecution, PassNames, PassTiming, SceneGpuTimings, TimingCategory, TimingError,
 };
+use crate::contribution::FeatureDraw as _;
+use crate::contribution::FeatureEffects as _;
 use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
@@ -387,17 +389,29 @@ impl crate::contribution::RenderFeature for StubContributor {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl crate::contribution::FeatureEntry for StubContributor {
-    fn passes(&self) -> crate::contribution::ContributionPasses {
-        crate::contribution::ContributionPasses::default()
-    }
-
+impl crate::contribution::FeatureDraw for StubContributor {
     fn draw_stages(&self) -> Vec<crate::contribution::SceneDrawStage> {
         self.stages.clone()
     }
 
+    fn pass_owners(&self, _pass: super::ContributedPass) -> super::PassOwners {
+        self.system
+            .map_or_else(super::PassOwners::unknown, super::PassOwners::system)
+    }
+}
+impl crate::contribution::FeatureLate for StubContributor {}
+impl crate::contribution::FeaturePicking for StubContributor {}
+impl crate::contribution::FeatureShadows for StubContributor {}
+impl crate::contribution::FeatureCameras for StubContributor {
     fn secondary_views_enabled(&self) -> bool {
         self.secondary
+    }
+}
+impl crate::contribution::FeatureEffects for StubContributor {}
+impl crate::contribution::FeatureQuality for StubContributor {}
+impl crate::contribution::FeatureEntry for StubContributor {
+    fn passes(&self) -> crate::contribution::ContributionPasses {
+        crate::contribution::ContributionPasses::default()
     }
 
     fn rebuild(
@@ -412,11 +426,6 @@ impl crate::contribution::FeatureEntry for StubContributor {
         _encoder: &mut wgpu::CommandEncoder,
         _frame: &crate::contribution::ContributionFrame,
     ) {
-    }
-
-    fn pass_owners(&self, _pass: super::ContributedPass) -> super::PassOwners {
-        self.system
-            .map_or_else(super::PassOwners::unknown, super::PassOwners::system)
     }
 }
 
@@ -730,7 +739,7 @@ fn pass_ownership_two_batches_reusing_a_pass_name_keep_distinct_submissions_owne
 #[test]
 fn pass_ownership_leaves_the_compiled_graph_unchanged_and_follows_the_recorded_scene() {
     use super::{ContributionOwners, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, ScenePassContext};
-    use crate::contribution::{FeatureEntry as _, SceneDrawStage};
+    use crate::contribution::SceneDrawStage;
     use crate::pass_key::PassKey;
 
     // A contributor that names no system, as an attached observer with nothing to draw.
@@ -929,22 +938,20 @@ impl crate::contribution::RenderFeature for EffectOnlyWater {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl crate::contribution::FeatureEntry for EffectOnlyWater {
-    fn passes(&self) -> crate::contribution::ContributionPasses {
-        crate::contribution::ContributionPasses::default()
+impl crate::contribution::FeatureDraw for EffectOnlyWater {
+    fn pass_owners(&self, pass: super::ContributedPass) -> super::PassOwners {
+        match pass {
+            super::ContributedPass::Effect(_) => super::PassOwners::system("water"),
+            _ if self.return_empty_for_fused => super::PassOwners::of::<&str>([]),
+            _ => super::PassOwners::system("water"),
+        }
     }
-    fn rebuild(
-        &mut self,
-        _surface: &crate::contribution::SceneSurface<'_>,
-    ) -> Result<(), crate::runtime::FrameError> {
-        Ok(())
-    }
-    fn encode_upload(
-        &mut self,
-        _encoder: &mut wgpu::CommandEncoder,
-        _frame: &crate::contribution::ContributionFrame,
-    ) {
-    }
+}
+impl crate::contribution::FeatureLate for EffectOnlyWater {}
+impl crate::contribution::FeaturePicking for EffectOnlyWater {}
+impl crate::contribution::FeatureShadows for EffectOnlyWater {}
+impl crate::contribution::FeatureCameras for EffectOnlyWater {}
+impl crate::contribution::FeatureEffects for EffectOnlyWater {
     fn effect_graph(&self) -> crate::contribution::EffectGraph {
         use crate::contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass};
         use crate::graph::{AccessKind, ResourceDescriptor, ResourceScope};
@@ -971,12 +978,23 @@ impl crate::contribution::FeatureEntry for EffectOnlyWater {
             ..Default::default()
         }
     }
-    fn pass_owners(&self, pass: super::ContributedPass) -> super::PassOwners {
-        match pass {
-            super::ContributedPass::Effect(_) => super::PassOwners::system("water"),
-            _ if self.return_empty_for_fused => super::PassOwners::of::<&str>([]),
-            _ => super::PassOwners::system("water"),
-        }
+}
+impl crate::contribution::FeatureQuality for EffectOnlyWater {}
+impl crate::contribution::FeatureEntry for EffectOnlyWater {
+    fn passes(&self) -> crate::contribution::ContributionPasses {
+        crate::contribution::ContributionPasses::default()
+    }
+    fn rebuild(
+        &mut self,
+        _surface: &crate::contribution::SceneSurface<'_>,
+    ) -> Result<(), crate::runtime::FrameError> {
+        Ok(())
+    }
+    fn encode_upload(
+        &mut self,
+        _encoder: &mut wgpu::CommandEncoder,
+        _frame: &crate::contribution::ContributionFrame,
+    ) {
     }
 }
 
@@ -1001,6 +1019,21 @@ impl crate::contribution::RenderFeature for ShadowCastingGround {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for ShadowCastingGround {
+    fn pass_owners(&self, _pass: super::ContributedPass) -> super::PassOwners {
+        super::PassOwners::system("ground")
+    }
+}
+impl crate::contribution::FeatureLate for ShadowCastingGround {}
+impl crate::contribution::FeaturePicking for ShadowCastingGround {}
+impl crate::contribution::FeatureShadows for ShadowCastingGround {
+    fn shadow_bounds(&self) -> Option<crate::contribution::ShadowBounds> {
+        crate::contribution::ShadowBounds::new([-1.0; 3], [1.0; 3])
+    }
+}
+impl crate::contribution::FeatureCameras for ShadowCastingGround {}
+impl crate::contribution::FeatureEffects for ShadowCastingGround {}
+impl crate::contribution::FeatureQuality for ShadowCastingGround {}
 impl crate::contribution::FeatureEntry for ShadowCastingGround {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()
@@ -1016,12 +1049,6 @@ impl crate::contribution::FeatureEntry for ShadowCastingGround {
         _encoder: &mut wgpu::CommandEncoder,
         _frame: &crate::contribution::ContributionFrame,
     ) {
-    }
-    fn shadow_bounds(&self) -> Option<crate::contribution::ShadowBounds> {
-        crate::contribution::ShadowBounds::new([-1.0; 3], [1.0; 3])
-    }
-    fn pass_owners(&self, _pass: super::ContributedPass) -> super::PassOwners {
-        super::PassOwners::system("ground")
     }
 }
 
@@ -1217,7 +1244,7 @@ fn assert_mixed_scene_contributions(
     gp: &super::PassOwners,
 ) {
     use super::{ContributionOwners, FusedPassRole, PassOwners, SKY_SYSTEM};
-    use crate::contribution::{EffectGraph, FeatureEntry as _, FeatureTable, SceneDrawStage};
+    use crate::contribution::{EffectGraph, FeatureTable, SceneDrawStage};
     use crate::pass_key::{PassKey, SecondaryStage};
 
     // PassOwners::none() and PassOwners::of([]) are non-participating union identities, distinct

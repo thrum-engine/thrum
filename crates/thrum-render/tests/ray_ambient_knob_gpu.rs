@@ -3,6 +3,7 @@
 use crate::ray_shadow_support;
 #[cfg(all(target_os = "macos", feature = "creation-counters"))]
 use crate::ray_support;
+use thrum_render::contribution::FeatureEffects as _;
 
 #[cfg(all(target_os = "macos", feature = "creation-counters"))]
 use thrum_render::capabilities::{AmbientOcclusionMethod, AmbientOcclusionRequest};
@@ -334,6 +335,19 @@ fn ambient_keeps_the_existing_forward_contributor_targets() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl thrum_render::contribution::FeatureDraw for ForwardOnly {
+
+        fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+            pass.set_pipeline(self.0.as_ref().expect("prepared"));
+            pass.draw(0..3, 0..1);
+        }
+    }
+    impl thrum_render::contribution::FeatureLate for ForwardOnly {}
+    impl thrum_render::contribution::FeaturePicking for ForwardOnly {}
+    impl thrum_render::contribution::FeatureShadows for ForwardOnly {}
+    impl thrum_render::contribution::FeatureCameras for ForwardOnly {}
+    impl thrum_render::contribution::FeatureEffects for ForwardOnly {}
+    impl thrum_render::contribution::FeatureQuality for ForwardOnly {}
     impl FeatureEntry for ForwardOnly {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()
@@ -407,11 +421,6 @@ fn ambient_keeps_the_existing_forward_contributor_targets() {
         }
 
         fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-        fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-            pass.set_pipeline(self.0.as_ref().expect("prepared"));
-            pass.draw(0..3, 0..1);
-        }
     }
 
     let Some(gpu) = metal::gate("three-target forward contribution with ambient") else { return };

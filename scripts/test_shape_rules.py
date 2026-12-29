@@ -562,6 +562,17 @@ test_role="fixtures"
         self.write(a, "use crate::run::b::Thing;")
         self.assertTrue(self.found("module-cycle", a))
 
+    def test_table_cannot_inherit_a_new_default_hook_on_either_side_of_a_quick_edit(self):
+        api = "crates/thrum-render/src/contribution.rs"
+        table = "crates/thrum-render/src/contribution/list.rs"
+        self.write(api, "pub trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} }")
+        self.write(table, "impl FeatureDraw for FeatureTable { fn draw(&self) {} /* fn pick(&self) {} */ }"
+                          "impl FeatureDraw for Probe { fn pick(&self) {} }")
+        for changed in (api, table):
+            self.assertTrue(self.found("feature-forwarding", changed))
+        self.write(table, "impl crate::contribution::FeatureDraw for FeatureTable { fn draw(&self) {} fn pick(&self) {} }")
+        self.assertEqual(self.found("feature-forwarding", table), [])
+
     def test_engine_schemas_survive_module_moves_and_have_a_single_owner(self):
         root = "crates/thrum-game/src/"
         file = root + "profile.rs"

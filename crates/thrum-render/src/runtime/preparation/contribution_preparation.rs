@@ -1,6 +1,8 @@
 //! CPU coverage of the scene attempt driver and ordered candidate routing.
 
 use super::*;
+use crate::contribution::FeatureDraw as _;
+use crate::contribution::FeatureEffects as _;
 use crate::contribution::{
     ContributionFrame, EffectCadence, EffectGraph, EffectPass, FeatureTable, SceneSurface,
 };
@@ -54,6 +56,13 @@ impl crate::contribution::RenderFeature for Legacy {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Legacy {}
+impl crate::contribution::FeatureLate for Legacy {}
+impl crate::contribution::FeaturePicking for Legacy {}
+impl crate::contribution::FeatureShadows for Legacy {}
+impl crate::contribution::FeatureCameras for Legacy {}
+impl crate::contribution::FeatureEffects for Legacy {}
+impl crate::contribution::FeatureQuality for Legacy {}
 impl FeatureEntry for Legacy {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
@@ -82,6 +91,17 @@ impl crate::contribution::RenderFeature for Member {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl crate::contribution::FeatureDraw for Member {}
+impl crate::contribution::FeatureLate for Member {}
+impl crate::contribution::FeaturePicking for Member {}
+impl crate::contribution::FeatureShadows for Member {}
+impl crate::contribution::FeatureCameras for Member {}
+impl crate::contribution::FeatureEffects for Member {
+    fn effect_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        index == 0
+    }
+}
+impl crate::contribution::FeatureQuality for Member {}
 impl FeatureEntry for Member {
     fn supports_candidate_preparation(&self) -> bool {
         true
@@ -93,9 +113,6 @@ impl FeatureEntry for Member {
         self.0.rebuild(surface)
     }
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-    fn effect_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        index == 0
-    }
 }
 
 struct Staged {

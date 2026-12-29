@@ -829,7 +829,10 @@ impl ShadowPrepared {
         environment: &wgpu::Buffer,
     ) -> Recording {
         let inputs = self.inputs();
-        let bounds = contribution.and_then(FeatureEntry::shadow_bounds);
+        let bounds = match contribution {
+            Some(feature) => feature.shadow_bounds(),
+            None => None,
+        };
         let contributed = bounds.and_then(|bounds| inputs.fit(Some(bounds)).ok());
         let contributes = contributed.is_some();
         let left_out = bounds.is_some() && !contributes;

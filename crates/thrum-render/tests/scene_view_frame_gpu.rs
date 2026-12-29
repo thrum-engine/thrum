@@ -54,17 +54,31 @@ impl thrum_render::contribution::RenderFeature for Tag {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for Tag {}
+impl thrum_render::contribution::FeatureLate for Tag {
+    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
+        self.draws.fetch_add(1, Ordering::Relaxed);
+        pass.set_pipeline(self.pipeline.as_ref().expect("tag pipeline"));
+        pass.draw(0..3, 0..1);
+    }
+}
+impl thrum_render::contribution::FeaturePicking for Tag {}
+impl thrum_render::contribution::FeatureShadows for Tag {}
+impl thrum_render::contribution::FeatureCameras for Tag {}
+impl thrum_render::contribution::FeatureEffects for Tag {
+    fn effect_graph(&self) -> EffectGraph {
+        EffectGraph {
+            after_opaque: vec![tag_pass()],
+            ..EffectGraph::default()
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for Tag {}
 impl FeatureEntry for Tag {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,
             compute: false,
-        }
-    }
-    fn effect_graph(&self) -> EffectGraph {
-        EffectGraph {
-            after_opaque: vec![tag_pass()],
-            ..EffectGraph::default()
         }
     }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
@@ -113,11 +127,6 @@ impl FeatureEntry for Tag {
         Ok(())
     }
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        self.draws.fetch_add(1, Ordering::Relaxed);
-        pass.set_pipeline(self.pipeline.as_ref().expect("tag pipeline"));
-        pass.draw(0..3, 0..1);
-    }
 }
 fn surface(device: &wgpu::Device, extent: [u32; 2]) -> wgpu::TextureView {
     device
@@ -438,7 +447,11 @@ fn worker_resize_preserves_legacy_secondary_slot_admission() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
-    impl FeatureEntry for Slot {
+    impl thrum_render::contribution::FeatureDraw for Slot {}
+    impl thrum_render::contribution::FeatureLate for Slot {}
+    impl thrum_render::contribution::FeaturePicking for Slot {}
+    impl thrum_render::contribution::FeatureShadows for Slot {}
+    impl thrum_render::contribution::FeatureCameras for Slot {
         fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
             vec![SecondaryViewSlot::new(1.0).expect("full-sized slot")]
         }
@@ -451,7 +464,10 @@ fn worker_resize_preserves_legacy_secondary_slot_admission() {
             }
             Ok(None)
         }
-
+    }
+    impl thrum_render::contribution::FeatureEffects for Slot {}
+    impl thrum_render::contribution::FeatureQuality for Slot {}
+    impl FeatureEntry for Slot {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()
         }

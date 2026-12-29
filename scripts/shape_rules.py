@@ -17,7 +17,7 @@ import sys
 import tomllib
 import device_tests
 
-from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, architecture_sites, dependency_sites, extra_test_binaries, game_names,
+from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, architecture_sites, dependency_sites, extra_test_binaries, feature_forwarding, game_names,
                             layering_sites, limit_exempt, line_of, mask, mixed_shader_operators, package_for,
                             read, rust_sites, shader_redeclarations, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches)
 
@@ -74,6 +74,7 @@ def inventory(root, only=None, known=None):
     refusals = []
     for rule, path, line in architecture_sites(root, paths, only):
         sites[rule].append((path, line))
+    sites["feature-forwarding"] = list(feature_forwarding(root, only))
     # Whether a child is test-only depends on its parent, which may be unchanged.
     if only is None or any(p.startswith(RENDER_SOURCE) and p.endswith(".rs") for p in only):
         sites["layering"] = list(layering_sites(root, paths))

@@ -6,6 +6,7 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 use thrum_render::binding;
+use thrum_render::contribution::FeatureShadows as _;
 use thrum_render::contribution::{
     CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, FeatureEntry,
     SceneShadowSurface, SceneSurface, SecondaryShadowCascade, ShadowBounds,
@@ -102,7 +103,7 @@ impl thrum_render::contribution::RenderFeature for Mover {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Mover {
+impl thrum_render::contribution::FeatureDraw for Mover {
     fn pass_owners(
         &self,
         _: thrum_render::timing::ContributedPass,
@@ -110,6 +111,49 @@ impl FeatureEntry for Mover {
         thrum_render::timing::PassOwners::system("moving block")
     }
 
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(gpu) = &self.gpu {
+            pass.set_pipeline(&gpu.main);
+            pass.set_bind_group(2, &gpu.group, &[]);
+            let vertices = if self.load.is_some() { 36 } else { 72 };
+            pass.draw(0..vertices, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for Mover {}
+impl thrum_render::contribution::FeaturePicking for Mover {}
+impl thrum_render::contribution::FeatureShadows for Mover {
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        if !self.gpu.as_ref()?.sun.any() {
+            return None;
+        }
+        let [x, y, z, side] = self.previous?.base;
+        let r = side * 0.5 * 3_f32.sqrt();
+        ShadowBounds::new([x - r, y - r, z - r], [x + r, y + r, z + r])
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let (Some(now), Some(bounds)) = (self.previous, self.shadow_bounds()) else {
+            return;
+        };
+        match self.cast {
+            Some((was, before)) => changes.moved(before.union(bounds), now.moved(&was)),
+            None => changes.replaced(bounds),
+        }
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.shadow(None, pass);
+    }
+
+    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.shadow(Some(layer), pass);
+    }
+}
+impl thrum_render::contribution::FeatureCameras for Mover {}
+impl thrum_render::contribution::FeatureEffects for Mover {}
+impl thrum_render::contribution::FeatureQuality for Mover {}
+impl FeatureEntry for Mover {
     #[cfg(not(target_arch = "wasm32"))]
     fn supports_candidate_preparation(&self) -> bool {
         true
@@ -169,44 +213,8 @@ impl FeatureEntry for Mover {
         );
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(gpu) = &self.gpu {
-            pass.set_pipeline(&gpu.main);
-            pass.set_bind_group(2, &gpu.group, &[]);
-            let vertices = if self.load.is_some() { 36 } else { 72 };
-            pass.draw(0..vertices, 0..1);
-        }
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        if !self.gpu.as_ref()?.sun.any() {
-            return None;
-        }
-        let [x, y, z, side] = self.previous?.base;
-        let r = side * 0.5 * 3_f32.sqrt();
-        ShadowBounds::new([x - r, y - r, z - r], [x + r, y + r, z + r])
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let (Some(now), Some(bounds)) = (self.previous, self.shadow_bounds()) else {
-            return;
-        };
-        match self.cast {
-            Some((was, before)) => changes.moved(before.union(bounds), now.moved(&was)),
-            None => changes.replaced(bounds),
-        }
-    }
-
     fn submitted(&mut self, _: bool) {
         self.cast = self.previous.zip(self.shadow_bounds());
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.shadow(None, pass);
-    }
-
-    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.shadow(Some(layer), pass);
     }
 }
 

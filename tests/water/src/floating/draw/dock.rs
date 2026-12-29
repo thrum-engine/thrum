@@ -99,7 +99,43 @@ impl thrum_render::contribution::RenderFeature for DockDraw {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for DockDraw {
+impl thrum_render::contribution::FeatureDraw for DockDraw {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(p) = &self.prepared {
+            pass.set_pipeline(&p.pipeline);
+            self.solid(p, pass);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for DockDraw {}
+impl thrum_render::contribution::FeaturePicking for DockDraw {}
+impl thrum_render::contribution::FeatureShadows for DockDraw {
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        ShadowBounds::new([-7.4, -2.5, -3.5], [7.4, 2.0, 0.85])
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let Some(bounds) = self.shadow_bounds() else {
+            return;
+        };
+        match self.previous {
+            Some(before) if self.cast_openings == self.openings => {
+                let [before, after] = [before, self.recorded].map(|pose| pose.to_cols_array_2d());
+                changes.moved(bounds, super::moved(&before, &after, 2.8));
+            }
+            _ => changes.replaced(bounds),
+        }
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.cast(None, pass);
+    }
+
+    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.cast(Some(layer), pass);
+    }
+}
+impl thrum_render::contribution::FeatureCameras for DockDraw {
     fn secondary_views_enabled(&self) -> bool {
         true
     }
@@ -124,6 +160,10 @@ impl FeatureEntry for DockDraw {
             self.solid(p, pass);
         }
     }
+}
+impl thrum_render::contribution::FeatureEffects for DockDraw {}
+impl thrum_render::contribution::FeatureQuality for DockDraw {}
+impl FeatureEntry for DockDraw {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -290,38 +330,6 @@ impl FeatureEntry for DockDraw {
         } else {
             self.optics.publish(&[]);
         }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(p) = &self.prepared {
-            pass.set_pipeline(&p.pipeline);
-            self.solid(p, pass);
-        }
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        ShadowBounds::new([-7.4, -2.5, -3.5], [7.4, 2.0, 0.85])
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let Some(bounds) = self.shadow_bounds() else {
-            return;
-        };
-        match self.previous {
-            Some(before) if self.cast_openings == self.openings => {
-                let [before, after] = [before, self.recorded].map(|pose| pose.to_cols_array_2d());
-                changes.moved(bounds, super::moved(&before, &after, 2.8));
-            }
-            _ => changes.replaced(bounds),
-        }
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(None, pass);
-    }
-
-    fn draw_main_shadow(&self, layer: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(Some(layer), pass);
     }
 
     fn submitted(&mut self, advanced: bool) {

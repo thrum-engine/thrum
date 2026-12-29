@@ -28,6 +28,13 @@ impl thrum_render::contribution::RenderFeature for EnvironmentContribution {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for EnvironmentContribution {}
+impl thrum_render::contribution::FeatureLate for EnvironmentContribution {}
+impl thrum_render::contribution::FeaturePicking for EnvironmentContribution {}
+impl thrum_render::contribution::FeatureShadows for EnvironmentContribution {}
+impl thrum_render::contribution::FeatureCameras for EnvironmentContribution {}
+impl thrum_render::contribution::FeatureEffects for EnvironmentContribution {}
+impl thrum_render::contribution::FeatureQuality for EnvironmentContribution {}
 impl FeatureEntry for EnvironmentContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {

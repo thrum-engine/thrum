@@ -227,13 +227,21 @@ impl thrum_render::contribution::RenderFeature for ObserveView {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for ObserveView {
+impl thrum_render::contribution::FeatureDraw for ObserveView {}
+impl thrum_render::contribution::FeatureLate for ObserveView {}
+impl thrum_render::contribution::FeaturePicking for ObserveView {}
+impl thrum_render::contribution::FeatureShadows for ObserveView {}
+impl thrum_render::contribution::FeatureCameras for ObserveView {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("slot")]
     }
     fn secondary_views_enabled(&self) -> bool {
         true
     }
+}
+impl thrum_render::contribution::FeatureEffects for ObserveView {}
+impl thrum_render::contribution::FeatureQuality for ObserveView {}
+impl FeatureEntry for ObserveView {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -250,7 +258,7 @@ impl FeatureEntry for ObserveView {
         let slot = self.prepared_slot(surface);
         Ok(ContributionCandidate::new(
             self.passes(),
-            self.effect_graph(),
+            thrum_render::contribution::FeatureEffects::effect_graph(self),
             move |owner: &mut Self| {
                 owner.accept_slot(slot);
             },

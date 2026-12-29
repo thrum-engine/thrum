@@ -67,7 +67,12 @@ impl crate::contribution::RenderFeature for Field {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Field {
+impl crate::contribution::FeatureDraw for Field {}
+impl crate::contribution::FeatureLate for Field {}
+impl crate::contribution::FeaturePicking for Field {}
+impl crate::contribution::FeatureShadows for Field {}
+impl crate::contribution::FeatureCameras for Field {}
+impl crate::contribution::FeatureEffects for Field {
     fn effect_graph(&self) -> EffectGraph {
         let access = |kind, history| EffectAccess {
             resource: 0,
@@ -110,49 +115,6 @@ impl FeatureEntry for Field {
         }
     }
 
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        if self
-            .gpu
-            .as_ref()
-            .is_none_or(|gpu| gpu.generation != surface.generation)
-        {
-            self.state.rebuild(surface.generation, 1);
-            {
-                let mut mail = self.mail.lock().expect("test field mailbox");
-                mail.generation = surface.generation;
-                mail.answers.clear();
-                mail.busy.fill(false);
-            }
-            self.gpu = Some(Gpu::new(surface));
-        }
-        Ok(())
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let step = self.state.begin(frame.time, 64, [0; 2]);
-        let (steps, reset) = match step {
-            EffectStep::Keep => (0, 0),
-            EffectStep::Reset => (0, 1),
-            EffectStep::Advance { ticks, .. } => {
-                (u32::try_from(ticks).expect("bounded field steps"), 0)
-            }
-        };
-        if let Some(gpu) = &self.gpu {
-            gpu.queue.write_buffer(
-                &gpu.frame_params,
-                0,
-                bytemuck::cast_slice(&[steps, reset, 0, 0]),
-            );
-        }
-    }
-
     fn effect_runs(&self, _: usize, frame: &ContributionFrame) -> bool {
         !frame.time.capture
             && self.state.committed().is_none_or(|time| {
@@ -172,12 +134,6 @@ impl FeatureEntry for Field {
         );
         pass.dispatch_workgroups(1, 1, 1);
         self.state.produced(0);
-    }
-
-    fn submitted(&mut self, history_advanced: bool) {
-        if history_advanced {
-            self.state.submitted();
-        }
     }
 
     fn tick_has_work(&self, _: usize) -> bool {
@@ -256,6 +212,57 @@ impl FeatureEntry for Field {
                 mail.retired_callbacks += 1;
             }
         });
+    }
+}
+impl crate::contribution::FeatureQuality for Field {}
+impl FeatureEntry for Field {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        if self
+            .gpu
+            .as_ref()
+            .is_none_or(|gpu| gpu.generation != surface.generation)
+        {
+            self.state.rebuild(surface.generation, 1);
+            {
+                let mut mail = self.mail.lock().expect("test field mailbox");
+                mail.generation = surface.generation;
+                mail.answers.clear();
+                mail.busy.fill(false);
+            }
+            self.gpu = Some(Gpu::new(surface));
+        }
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        let step = self.state.begin(frame.time, 64, [0; 2]);
+        let (steps, reset) = match step {
+            EffectStep::Keep => (0, 0),
+            EffectStep::Reset => (0, 1),
+            EffectStep::Advance { ticks, .. } => {
+                (u32::try_from(ticks).expect("bounded field steps"), 0)
+            }
+        };
+        if let Some(gpu) = &self.gpu {
+            gpu.queue.write_buffer(
+                &gpu.frame_params,
+                0,
+                bytemuck::cast_slice(&[steps, reset, 0, 0]),
+            );
+        }
+    }
+
+    fn submitted(&mut self, history_advanced: bool) {
+        if history_advanced {
+            self.state.submitted();
+        }
     }
 }
 

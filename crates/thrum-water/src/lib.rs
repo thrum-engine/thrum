@@ -1330,7 +1330,7 @@ impl thrum_render::contribution::RenderFeature for Water {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Water {
+impl thrum_render::contribution::FeatureDraw for Water {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,
@@ -1345,46 +1345,293 @@ impl FeatureEntry for Water {
             _ => PassOwners::none(),
         }
     }
-
-    fn memory(&self) -> Vec<thrum_render::memory::MemoryHeld> {
-        vec![thrum_render::memory::MemoryHeld {
-            owner: "water".into(),
-            parts: self.resource_bytes(),
-            missing: None,
-        }]
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        true
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
+}
+impl thrum_render::contribution::FeatureLate for Water {
+    fn draw_after_opaque(
         &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, thrum_render::runtime::FrameError>
-    {
-        let support = quality::Support::from_limits(&surface.limits);
-        let profile = self.effective_profile_for(support);
-        let (prepared, previous_report) = self.prepare_state(surface, profile, None)?;
-        let graph = prepared.graph();
-        let draw_targets = prepared.draw_targets();
-        Ok(thrum_render::contribution::ContributionCandidate::new(
-            self.passes(),
-            graph,
-            move |water: &mut Self| {
-                if water.quality_support != support {
-                    water.quality_support = support;
-                    water.apply_quality();
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some(p) = &self.prepared {
+            let Some(key) = p.roster.draw(index) else {
+                return;
+            };
+            let film = match key {
+                WaterDrawKey::DrawGlass => return p.glass.as_ref().expect("glass").draw(pass),
+                WaterDrawKey::LensCompare => {
+                    let under = p.underwater.as_ref().expect("lens medium pipeline");
+                    pass.set_pipeline(&under.lens_medium);
+                    pass.set_bind_group(
+                        2,
+                        p.environment
+                            .group(frame.exposure_side)
+                            .expect("exposure side"),
+                        &[],
+                    );
+                    pass.set_bind_group(3, p.render_group(), &[]);
+                    let header = p.lens_cut.as_ref().expect("prepared lens").output();
+                    pass.set_vertex_buffer(0, header.slice(8..16));
+                    pass.draw(0..3, 0..1);
+                    return;
                 }
-                water.carried = None;
-                water.install_prepared(prepared, true, previous_report);
-            },
-        )
-        .with_effect_draw_targets(draw_targets))
+                WaterDrawKey::Spray => {
+                    let crest = self.recorded_crest.active()
+                        || matches!(self.foam_source, FoamSource::Plunging);
+                    p.draw_spray(pass, frame, crest);
+                    return;
+                }
+                WaterDrawKey::Streaks => {
+                    if p.rain
+                        .as_ref()
+                        .is_some_and(|rain| rain.streak_intensity() > 0.0)
+                    {
+                        p.draw_rain_streaks(pass, frame);
+                    }
+                    return;
+                }
+                WaterDrawKey::Overlay => {
+                    if self.recorded_overlay == FieldOverlay::Queries as u32 {
+                        if let Some(markers) = &p.query_markers {
+                            markers.draw(
+                                pass,
+                                p.environment
+                                    .group(frame.exposure_side)
+                                    .expect("exposure side"),
+                            );
+                        }
+                    } else {
+                        p.draw_overlay(
+                            pass,
+                            frame,
+                            self.cache_quality.knobs()[3].value == 1,
+                            self.offshore_displacement,
+                        );
+                    }
+                    return;
+                }
+                WaterDrawKey::Sheet | WaterDrawKey::TranslucentSheet => {
+                    p.sheet.as_ref().expect("waterfall pass").draw(
+                        pass,
+                        frame,
+                        &p.environment,
+                        key == WaterDrawKey::TranslucentSheet,
+                    );
+                    return;
+                }
+                WaterDrawKey::Film => Some(p.film.as_ref().expect("film")),
+                WaterDrawKey::Surface => None,
+                WaterDrawKey::Mirror
+                | WaterDrawKey::Visibility
+                | WaterDrawKey::Gather
+                | WaterDrawKey::Shafts
+                | WaterDrawKey::LensCut
+                | WaterDrawKey::LensResolve
+                | WaterDrawKey::WetGlass
+                | WaterDrawKey::OverlayDepth => return,
+            };
+            let under = p.underwater.as_ref().filter(|_| {
+                p.gather.as_ref().is_some_and(|gather| gather.under)
+                    || p.lens_history
+                        .as_ref()
+                        .is_some_and(underwater::history::History::compares)
+            });
+            let surface = under.map_or(&p.pipeline, |pipelines| &pipelines.surface);
+            let river = under.map_or(p.river_pipeline.as_ref(), |pipelines| {
+                pipelines.river.as_ref()
+            });
+            pass.set_pipeline(film.unwrap_or(surface));
+            pass.set_bind_group(
+                2,
+                p.environment
+                    .group(frame.exposure_side)
+                    .expect("exposure side"),
+                &[],
+            );
+            let field = film
+                .and(p.standing_group())
+                .unwrap_or_else(|| p.render_group());
+            pass.set_bind_group(3, field, &[]);
+            if film.is_some() {
+                pass.draw(0..3, 0..1);
+                return;
+            }
+            let wet = under.filter(|_| p.gather.as_ref().is_some_and(|g| g.under));
+            if let Some(lens) = wet {
+                lens.draw_medium(pass, p);
+                pass.set_pipeline(surface);
+            }
+            pass.set_vertex_buffer(0, p.mesh.slice(..));
+            let mut river_active = false;
+            if let Some(indices) = &p.indices {
+                let mut drawn = 0;
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                let reduced = self.cache_quality.knobs()[3].value == 1;
+                let view = prepare::support::View::new(
+                    frame,
+                    (self.offshore_displacement[0] + self.surf_reach).next_up(),
+                );
+                for draw in &p.draws {
+                    if draw.is_river_body && !self.rivers_enabled {
+                        continue;
+                    }
+                    let triangles = draw.indices(reduced);
+                    if !triangles.is_empty()
+                        && (self.interaction.is_some()
+                            || draw.visible(frame, self.offshore_displacement))
+                    {
+                        if draw.river != river_active {
+                            let pipeline = if draw.river {
+                                river.expect("sampled river pipeline")
+                            } else {
+                                surface
+                            };
+                            pass.set_pipeline(pipeline);
+                            river_active = draw.river;
+                        }
+                        draw.draw_supported(
+                            triangles,
+                            p.map.as_ref().filter(|_| self.surf_reach == 0.0),
+                            &view,
+                            |range| {
+                                drawn += range.len();
+                                // Keep the original range order at the translucent
+                                // shore. A later ring must not mask an earlier
+                                // contact before its colour has been blended.
+                                if let Some(depth) = &p.sea_depth {
+                                    pass.set_pipeline(depth);
+                                    pass.draw_indexed(range.clone(), 0, 0..1);
+                                    pass.set_pipeline(surface);
+                                }
+                                pass.draw_indexed(range, 0, 0..1);
+                            },
+                        );
+                    }
+                }
+                p.recorded_indices.store(drawn, Ordering::Relaxed);
+            }
+            if let Some(tiles) = &p.hollow_tiles
+                && tiles.index_count() > 0
+            {
+                if river_active {
+                    pass.set_pipeline(surface);
+                }
+                pass.set_index_buffer(tiles.buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..tiles.index_count(), 0, 0..1);
+            }
+            if let Some(lens) = wet {
+                lens.draw_plumes(pass, p);
+            }
+        }
+    }
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        let Some(p) = &self.prepared else {
+            return false;
+        };
+        let Some(key) = p.roster.draw(index) else {
+            return false;
+        };
+        match key {
+            WaterDrawKey::DrawGlass | WaterDrawKey::WetGlass => {
+                p.glass.as_ref().expect("glass").runs()
+            }
+            WaterDrawKey::Overlay => self.recorded_overlay != 0,
+            WaterDrawKey::OverlayDepth => {
+                self.recorded_overlay != 0 && self.recorded_overlay != FieldOverlay::Queries as u32
+            }
+            WaterDrawKey::Visibility => p
+                .mirror_visibility
+                .as_ref()
+                .expect("mirror visibility")
+                .active(),
+            WaterDrawKey::Mirror => p.mirrors.as_ref().expect("mirrors").active(),
+            WaterDrawKey::Gather => p.gather.as_ref().expect("gather").runs(),
+            WaterDrawKey::Shafts | WaterDrawKey::LensResolve => {
+                p.gather.as_ref().is_some_and(|g| g.under)
+            }
+            WaterDrawKey::Streaks => p
+                .rain
+                .as_ref()
+                .is_some_and(|rain| rain.streak_intensity() > 0.0),
+            WaterDrawKey::LensCompare => p.lens_history.as_ref().expect("lens history").compares(),
+            WaterDrawKey::LensCut => p.lens_cut.as_ref().expect("lens cut").runs(),
+            WaterDrawKey::Sheet
+            | WaterDrawKey::TranslucentSheet
+            | WaterDrawKey::Film
+            | WaterDrawKey::Surface
+            | WaterDrawKey::Spray => true,
+        }
     }
 
+    fn encode_after_opaque(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        let Some(p) = &self.prepared else {
+            return;
+        };
+        let Some(key) = p.roster.draw(index) else {
+            return;
+        };
+        match key {
+            WaterDrawKey::WetGlass => p.glass.as_ref().expect("glass").encode(pass),
+            WaterDrawKey::Visibility => p
+                .mirror_visibility
+                .as_ref()
+                .expect("mirror visibility")
+                .encode(pass),
+            WaterDrawKey::Mirror => p.mirrors.as_ref().expect("water mirrors").encode(pass),
+            WaterDrawKey::Gather => p.gather.as_ref().expect("gather").encode(
+                pass,
+                p.environment
+                    .group(frame.exposure_side)
+                    .expect("exposure side"),
+            ),
+            WaterDrawKey::LensResolve => p
+                .lens_cut
+                .as_ref()
+                .expect("lens resolver")
+                .resolve(pass, frame.render_extent),
+            WaterDrawKey::Shafts => {
+                let quality = caustics::quality::Values::read(
+                    self.light_quality.as_ref().expect("shaft quality"),
+                );
+                p.shafts
+                    .as_ref()
+                    .expect("shaft pass")
+                    .encode(pass, frame, quality.shaft_divisor);
+            }
+            WaterDrawKey::OverlayDepth => p
+                .overlay_depth
+                .as_ref()
+                .expect("overlay depth")
+                .encode(pass, frame),
+            WaterDrawKey::LensCut => p.lens_cut.as_ref().expect("lens cut").encode(pass),
+            WaterDrawKey::Overlay
+            | WaterDrawKey::DrawGlass
+            | WaterDrawKey::Streaks
+            | WaterDrawKey::LensCompare
+            | WaterDrawKey::Sheet
+            | WaterDrawKey::TranslucentSheet
+            | WaterDrawKey::Film
+            | WaterDrawKey::Surface
+            | WaterDrawKey::Spray => {}
+        }
+    }
+    fn encode_after_opaque_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(p) = &mut self.prepared
+            && p.roster.draw(index) == Some(WaterDrawKey::Visibility)
+            && let Some(visibility) = &mut p.mirror_visibility
+        {
+            visibility.copy(encoder);
+        }
+    }
+}
+impl thrum_render::contribution::FeaturePicking for Water {}
+impl thrum_render::contribution::FeatureShadows for Water {}
+impl thrum_render::contribution::FeatureCameras for Water {
     fn secondary_view_slots(&self) -> Vec<thrum_render::contribution::SecondaryViewSlot> {
         if self.profile.scene_mirror {
             optics::mirror::slots()
@@ -1420,13 +1667,6 @@ impl FeatureEntry for Water {
             .as_ref()
             .and_then(|p| p.resize_job(Some(extent), resize_secondary)))
     }
-
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
     fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
         self.prepared.as_ref().is_some_and(|p| {
             p.overlay_depth
@@ -1437,22 +1677,169 @@ impl FeatureEntry for Water {
                     .is_some_and(|lens| lens.needs_capacity(extent))
         })
     }
-
-    fn rebuild(
-        &mut self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<(), thrum_render::runtime::FrameError> {
-        let support = quality::Support::from_limits(&surface.limits);
-        if self.quality_support != support {
-            self.quality_support = support;
-            self.apply_quality();
-        }
-        let carried = self.carried.take().map(|state| *state);
-        let reset_query = !carried.as_ref().is_some_and(prepare::Carried::has_query);
-        let (prepared, previous_report) = self.prepare_state(surface, self.profile, carried)?;
-        self.install_prepared(prepared, reset_query, previous_report);
-        Ok(())
+}
+impl thrum_render::contribution::FeatureEffects for Water {
+    fn effect_graph(&self) -> EffectGraph {
+        self.prepared
+            .as_ref()
+            .map_or_else(EffectGraph::default, prepare::Prepared::graph)
     }
+    fn effect_draw_target(
+        &self,
+        index: usize,
+    ) -> Option<&thrum_render::contribution::EffectDrawTarget> {
+        self.prepared.as_ref()?.target(index)
+    }
+    fn draw_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        if let Some(p) = &self.prepared
+            && let Some(local) = p.roster.caustic(index)
+            && let Some(caustics) = &p.caustics
+        {
+            caustics.draw(local, pass, frame, p.render_group());
+        }
+    }
+    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        let Some(p) = &self.prepared else {
+            return false;
+        };
+        let Some(key) = p.roster.effect(index) else {
+            return false;
+        };
+        match key {
+            WaterPassKey::Ambient(local) => {
+                p.ambient.as_ref().expect("ambient").pass_has_work(local)
+            }
+            WaterPassKey::Flow(_) => self.flow.as_ref().is_some_and(flow::Flow::runs),
+            WaterPassKey::Interaction => p.interaction.as_ref().expect("interaction").pending(),
+            WaterPassKey::SurfCache => true,
+            WaterPassKey::Foam => p.foam.as_ref().expect("foam").pending(),
+            WaterPassKey::Rain(_) => p.rain.as_ref().expect("rain").pending,
+            WaterPassKey::Caustics(local) => {
+                !frame.time.capture && p.caustics.as_ref().expect("caustics").runs(local)
+            }
+        }
+    }
+
+    fn encode_effect(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        let Some(p) = &self.prepared else {
+            return;
+        };
+        let Some(key) = p.roster.effect(index) else {
+            return;
+        };
+        match key {
+            WaterPassKey::Ambient(local) | WaterPassKey::Flow(local) => p
+                .ambient
+                .as_ref()
+                .expect("ambient")
+                .encode_pass(local, pass),
+            WaterPassKey::Interaction => p.interaction.as_ref().expect("interaction").encode(pass),
+            WaterPassKey::SurfCache => p.surf_cache.as_ref().expect("surf cache").encode(pass),
+            WaterPassKey::Foam => p.foam.as_ref().expect("foam").encode(pass),
+            WaterPassKey::Rain(local) => p.rain.as_ref().expect("rain").bands.encode(local, pass),
+            WaterPassKey::Caustics(local) => p
+                .caustics
+                .as_ref()
+                .expect("caustics")
+                .encode(local, pass, frame),
+        }
+    }
+    fn tick_has_work(&self, _index: usize) -> bool {
+        self.prepared
+            .as_ref()
+            .and_then(|p| p.query.as_ref())
+            .is_some_and(query::Readback::has_work)
+    }
+    fn encode_tick_upload(
+        &mut self,
+        _index: usize,
+        encoder: &mut wgpu::CommandEncoder,
+        _step: std::time::Duration,
+    ) {
+        self.flow_query_pending = None;
+        let resources_grew = if let Some(p) = &mut self.prepared
+            && let Some(query) = &mut p.query
+        {
+            let live = query.live_forcing();
+            let live = live
+                .as_ref()
+                .map(|field| field.lock().expect("live query field"));
+            let map = self.map.lock().expect("water map lock");
+            let grew = query.record(
+                &p.queue,
+                &self.spectrum,
+                &self.profile,
+                self.force_heights,
+                &map,
+                p.map.as_ref(),
+                p.interaction.as_ref(),
+                live.as_ref().and_then(|field| field.as_ref()),
+            );
+            if let Some(time) = query.flow_query_time()
+                && self
+                    .flow
+                    .as_ref()
+                    .is_some_and(|flow| flow.needs_query(time))
+                && let Some(ambient) = &mut p.ambient
+                && ambient.flow_pass_start().is_some()
+            {
+                // Tick submissions may come between any two displayed frames.
+                // Reconstruct the one field at the source frame's time before
+                // reading it, including points posted since that view was made.
+                ambient.upload_flow(&p.queue, time);
+                for index in p.roster.flow() {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("river flow bands for query"),
+                        timestamp_writes: None,
+                    });
+                    ambient.encode_pass(index, &mut pass);
+                }
+                self.flow_query_pending = Some(time);
+            }
+            grew
+        } else {
+            false
+        };
+        if resources_grew {
+            self.report.lock().expect("water report").resources = self.resource_bytes();
+        }
+    }
+    fn encode_tick(&mut self, _index: usize, pass: &mut wgpu::ComputePass<'_>) {
+        if let Some(query) = self.prepared.as_ref().and_then(|p| p.query.as_ref()) {
+            query.encode(pass);
+        }
+    }
+    fn encode_tick_readback(&mut self, _index: usize, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(query) = self.prepared.as_ref().and_then(|p| p.query.as_ref()) {
+            query.copy(encoder);
+        }
+    }
+    fn tick_submitted(&mut self, _passes: &[usize]) {
+        if let Some(time) = self.flow_query_pending.take()
+            && let Some(flow) = &mut self.flow
+        {
+            flow.submit_query(time);
+            self.report
+                .lock()
+                .expect("water report")
+                .flow_query_evaluations += 1;
+        }
+        if let Some(query) = self.prepared.as_mut().and_then(|p| p.query.as_mut()) {
+            query.submit();
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for Water {
     fn owns_sun_path(&self) -> bool {
         self.sun_path_provider().is_some()
     }
@@ -1585,10 +1972,68 @@ impl FeatureEntry for Water {
                     .map_or(QualityInvalidation::None, |flow| flow.quality.commit()),
             )
     }
-    fn effect_graph(&self) -> EffectGraph {
-        self.prepared
-            .as_ref()
-            .map_or_else(EffectGraph::default, prepare::Prepared::graph)
+}
+impl FeatureEntry for Water {
+    fn memory(&self) -> Vec<thrum_render::memory::MemoryHeld> {
+        vec![thrum_render::memory::MemoryHeld {
+            owner: "water".into(),
+            parts: self.resource_bytes(),
+            missing: None,
+        }]
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<thrum_render::contribution::ContributionCandidate, thrum_render::runtime::FrameError>
+    {
+        let support = quality::Support::from_limits(&surface.limits);
+        let profile = self.effective_profile_for(support);
+        let (prepared, previous_report) = self.prepare_state(surface, profile, None)?;
+        let graph = prepared.graph();
+        let draw_targets = prepared.draw_targets();
+        Ok(thrum_render::contribution::ContributionCandidate::new(
+            self.passes(),
+            graph,
+            move |water: &mut Self| {
+                if water.quality_support != support {
+                    water.quality_support = support;
+                    water.apply_quality();
+                }
+                water.carried = None;
+                water.install_prepared(prepared, true, previous_report);
+            },
+        )
+        .with_effect_draw_targets(draw_targets))
+    }
+
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    fn rebuild(
+        &mut self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<(), thrum_render::runtime::FrameError> {
+        let support = quality::Support::from_limits(&surface.limits);
+        if self.quality_support != support {
+            self.quality_support = support;
+            self.apply_quality();
+        }
+        let carried = self.carried.take().map(|state| *state);
+        let reset_query = !carried.as_ref().is_some_and(prepare::Carried::has_query);
+        let (prepared, previous_report) = self.prepare_state(surface, self.profile, carried)?;
+        self.install_prepared(prepared, reset_query, previous_report);
+        Ok(())
     }
     #[expect(
         clippy::too_many_lines,
@@ -2091,441 +2536,6 @@ impl FeatureEntry for Water {
         }
         p.queue
             .write_buffer(&p.parameters, 0, bytemuck::bytes_of(&parameters));
-    }
-    fn effect_draw_target(
-        &self,
-        index: usize,
-    ) -> Option<&thrum_render::contribution::EffectDrawTarget> {
-        self.prepared.as_ref()?.target(index)
-    }
-    fn draw_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some(p) = &self.prepared
-            && let Some(local) = p.roster.caustic(index)
-            && let Some(caustics) = &p.caustics
-        {
-            caustics.draw(local, pass, frame, p.render_group());
-        }
-    }
-    fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        let Some(p) = &self.prepared else {
-            return false;
-        };
-        let Some(key) = p.roster.effect(index) else {
-            return false;
-        };
-        match key {
-            WaterPassKey::Ambient(local) => {
-                p.ambient.as_ref().expect("ambient").pass_has_work(local)
-            }
-            WaterPassKey::Flow(_) => self.flow.as_ref().is_some_and(flow::Flow::runs),
-            WaterPassKey::Interaction => p.interaction.as_ref().expect("interaction").pending(),
-            WaterPassKey::SurfCache => true,
-            WaterPassKey::Foam => p.foam.as_ref().expect("foam").pending(),
-            WaterPassKey::Rain(_) => p.rain.as_ref().expect("rain").pending,
-            WaterPassKey::Caustics(local) => {
-                !frame.time.capture && p.caustics.as_ref().expect("caustics").runs(local)
-            }
-        }
-    }
-
-    fn encode_effect(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        let Some(p) = &self.prepared else {
-            return;
-        };
-        let Some(key) = p.roster.effect(index) else {
-            return;
-        };
-        match key {
-            WaterPassKey::Ambient(local) | WaterPassKey::Flow(local) => p
-                .ambient
-                .as_ref()
-                .expect("ambient")
-                .encode_pass(local, pass),
-            WaterPassKey::Interaction => p.interaction.as_ref().expect("interaction").encode(pass),
-            WaterPassKey::SurfCache => p.surf_cache.as_ref().expect("surf cache").encode(pass),
-            WaterPassKey::Foam => p.foam.as_ref().expect("foam").encode(pass),
-            WaterPassKey::Rain(local) => p.rain.as_ref().expect("rain").bands.encode(local, pass),
-            WaterPassKey::Caustics(local) => p
-                .caustics
-                .as_ref()
-                .expect("caustics")
-                .encode(local, pass, frame),
-        }
-    }
-    fn tick_has_work(&self, _index: usize) -> bool {
-        self.prepared
-            .as_ref()
-            .and_then(|p| p.query.as_ref())
-            .is_some_and(query::Readback::has_work)
-    }
-    fn encode_tick_upload(
-        &mut self,
-        _index: usize,
-        encoder: &mut wgpu::CommandEncoder,
-        _step: std::time::Duration,
-    ) {
-        self.flow_query_pending = None;
-        let resources_grew = if let Some(p) = &mut self.prepared
-            && let Some(query) = &mut p.query
-        {
-            let live = query.live_forcing();
-            let live = live
-                .as_ref()
-                .map(|field| field.lock().expect("live query field"));
-            let map = self.map.lock().expect("water map lock");
-            let grew = query.record(
-                &p.queue,
-                &self.spectrum,
-                &self.profile,
-                self.force_heights,
-                &map,
-                p.map.as_ref(),
-                p.interaction.as_ref(),
-                live.as_ref().and_then(|field| field.as_ref()),
-            );
-            if let Some(time) = query.flow_query_time()
-                && self
-                    .flow
-                    .as_ref()
-                    .is_some_and(|flow| flow.needs_query(time))
-                && let Some(ambient) = &mut p.ambient
-                && ambient.flow_pass_start().is_some()
-            {
-                // Tick submissions may come between any two displayed frames.
-                // Reconstruct the one field at the source frame's time before
-                // reading it, including points posted since that view was made.
-                ambient.upload_flow(&p.queue, time);
-                for index in p.roster.flow() {
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("river flow bands for query"),
-                        timestamp_writes: None,
-                    });
-                    ambient.encode_pass(index, &mut pass);
-                }
-                self.flow_query_pending = Some(time);
-            }
-            grew
-        } else {
-            false
-        };
-        if resources_grew {
-            self.report.lock().expect("water report").resources = self.resource_bytes();
-        }
-    }
-    fn encode_tick(&mut self, _index: usize, pass: &mut wgpu::ComputePass<'_>) {
-        if let Some(query) = self.prepared.as_ref().and_then(|p| p.query.as_ref()) {
-            query.encode(pass);
-        }
-    }
-    fn encode_tick_readback(&mut self, _index: usize, encoder: &mut wgpu::CommandEncoder) {
-        if let Some(query) = self.prepared.as_ref().and_then(|p| p.query.as_ref()) {
-            query.copy(encoder);
-        }
-    }
-    fn tick_submitted(&mut self, _passes: &[usize]) {
-        if let Some(time) = self.flow_query_pending.take()
-            && let Some(flow) = &mut self.flow
-        {
-            flow.submit_query(time);
-            self.report
-                .lock()
-                .expect("water report")
-                .flow_query_evaluations += 1;
-        }
-        if let Some(query) = self.prepared.as_mut().and_then(|p| p.query.as_mut()) {
-            query.submit();
-        }
-    }
-    fn draw_after_opaque(
-        &self,
-        index: usize,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        if let Some(p) = &self.prepared {
-            let Some(key) = p.roster.draw(index) else {
-                return;
-            };
-            let film = match key {
-                WaterDrawKey::DrawGlass => return p.glass.as_ref().expect("glass").draw(pass),
-                WaterDrawKey::LensCompare => {
-                    let under = p.underwater.as_ref().expect("lens medium pipeline");
-                    pass.set_pipeline(&under.lens_medium);
-                    pass.set_bind_group(
-                        2,
-                        p.environment
-                            .group(frame.exposure_side)
-                            .expect("exposure side"),
-                        &[],
-                    );
-                    pass.set_bind_group(3, p.render_group(), &[]);
-                    let header = p.lens_cut.as_ref().expect("prepared lens").output();
-                    pass.set_vertex_buffer(0, header.slice(8..16));
-                    pass.draw(0..3, 0..1);
-                    return;
-                }
-                WaterDrawKey::Spray => {
-                    let crest = self.recorded_crest.active()
-                        || matches!(self.foam_source, FoamSource::Plunging);
-                    p.draw_spray(pass, frame, crest);
-                    return;
-                }
-                WaterDrawKey::Streaks => {
-                    if p.rain
-                        .as_ref()
-                        .is_some_and(|rain| rain.streak_intensity() > 0.0)
-                    {
-                        p.draw_rain_streaks(pass, frame);
-                    }
-                    return;
-                }
-                WaterDrawKey::Overlay => {
-                    if self.recorded_overlay == FieldOverlay::Queries as u32 {
-                        if let Some(markers) = &p.query_markers {
-                            markers.draw(
-                                pass,
-                                p.environment
-                                    .group(frame.exposure_side)
-                                    .expect("exposure side"),
-                            );
-                        }
-                    } else {
-                        p.draw_overlay(
-                            pass,
-                            frame,
-                            self.cache_quality.knobs()[3].value == 1,
-                            self.offshore_displacement,
-                        );
-                    }
-                    return;
-                }
-                WaterDrawKey::Sheet | WaterDrawKey::TranslucentSheet => {
-                    p.sheet.as_ref().expect("waterfall pass").draw(
-                        pass,
-                        frame,
-                        &p.environment,
-                        key == WaterDrawKey::TranslucentSheet,
-                    );
-                    return;
-                }
-                WaterDrawKey::Film => Some(p.film.as_ref().expect("film")),
-                WaterDrawKey::Surface => None,
-                WaterDrawKey::Mirror
-                | WaterDrawKey::Visibility
-                | WaterDrawKey::Gather
-                | WaterDrawKey::Shafts
-                | WaterDrawKey::LensCut
-                | WaterDrawKey::LensResolve
-                | WaterDrawKey::WetGlass
-                | WaterDrawKey::OverlayDepth => return,
-            };
-            let under = p.underwater.as_ref().filter(|_| {
-                p.gather.as_ref().is_some_and(|gather| gather.under)
-                    || p.lens_history
-                        .as_ref()
-                        .is_some_and(underwater::history::History::compares)
-            });
-            let surface = under.map_or(&p.pipeline, |pipelines| &pipelines.surface);
-            let river = under.map_or(p.river_pipeline.as_ref(), |pipelines| {
-                pipelines.river.as_ref()
-            });
-            pass.set_pipeline(film.unwrap_or(surface));
-            pass.set_bind_group(
-                2,
-                p.environment
-                    .group(frame.exposure_side)
-                    .expect("exposure side"),
-                &[],
-            );
-            let field = film
-                .and(p.standing_group())
-                .unwrap_or_else(|| p.render_group());
-            pass.set_bind_group(3, field, &[]);
-            if film.is_some() {
-                pass.draw(0..3, 0..1);
-                return;
-            }
-            let wet = under.filter(|_| p.gather.as_ref().is_some_and(|g| g.under));
-            if let Some(lens) = wet {
-                lens.draw_medium(pass, p);
-                pass.set_pipeline(surface);
-            }
-            pass.set_vertex_buffer(0, p.mesh.slice(..));
-            let mut river_active = false;
-            if let Some(indices) = &p.indices {
-                let mut drawn = 0;
-                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                let reduced = self.cache_quality.knobs()[3].value == 1;
-                let view = prepare::support::View::new(
-                    frame,
-                    (self.offshore_displacement[0] + self.surf_reach).next_up(),
-                );
-                for draw in &p.draws {
-                    if draw.is_river_body && !self.rivers_enabled {
-                        continue;
-                    }
-                    let triangles = draw.indices(reduced);
-                    if !triangles.is_empty()
-                        && (self.interaction.is_some()
-                            || draw.visible(frame, self.offshore_displacement))
-                    {
-                        if draw.river != river_active {
-                            let pipeline = if draw.river {
-                                river.expect("sampled river pipeline")
-                            } else {
-                                surface
-                            };
-                            pass.set_pipeline(pipeline);
-                            river_active = draw.river;
-                        }
-                        draw.draw_supported(
-                            triangles,
-                            p.map.as_ref().filter(|_| self.surf_reach == 0.0),
-                            &view,
-                            |range| {
-                                drawn += range.len();
-                                // Keep the original range order at the translucent
-                                // shore. A later ring must not mask an earlier
-                                // contact before its colour has been blended.
-                                if let Some(depth) = &p.sea_depth {
-                                    pass.set_pipeline(depth);
-                                    pass.draw_indexed(range.clone(), 0, 0..1);
-                                    pass.set_pipeline(surface);
-                                }
-                                pass.draw_indexed(range, 0, 0..1);
-                            },
-                        );
-                    }
-                }
-                p.recorded_indices.store(drawn, Ordering::Relaxed);
-            }
-            if let Some(tiles) = &p.hollow_tiles
-                && tiles.index_count() > 0
-            {
-                if river_active {
-                    pass.set_pipeline(surface);
-                }
-                pass.set_index_buffer(tiles.buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..tiles.index_count(), 0, 0..1);
-            }
-            if let Some(lens) = wet {
-                lens.draw_plumes(pass, p);
-            }
-        }
-    }
-    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        let Some(p) = &self.prepared else {
-            return false;
-        };
-        let Some(key) = p.roster.draw(index) else {
-            return false;
-        };
-        match key {
-            WaterDrawKey::DrawGlass | WaterDrawKey::WetGlass => {
-                p.glass.as_ref().expect("glass").runs()
-            }
-            WaterDrawKey::Overlay => self.recorded_overlay != 0,
-            WaterDrawKey::OverlayDepth => {
-                self.recorded_overlay != 0 && self.recorded_overlay != FieldOverlay::Queries as u32
-            }
-            WaterDrawKey::Visibility => p
-                .mirror_visibility
-                .as_ref()
-                .expect("mirror visibility")
-                .active(),
-            WaterDrawKey::Mirror => p.mirrors.as_ref().expect("mirrors").active(),
-            WaterDrawKey::Gather => p.gather.as_ref().expect("gather").runs(),
-            WaterDrawKey::Shafts | WaterDrawKey::LensResolve => {
-                p.gather.as_ref().is_some_and(|g| g.under)
-            }
-            WaterDrawKey::Streaks => p
-                .rain
-                .as_ref()
-                .is_some_and(|rain| rain.streak_intensity() > 0.0),
-            WaterDrawKey::LensCompare => p.lens_history.as_ref().expect("lens history").compares(),
-            WaterDrawKey::LensCut => p.lens_cut.as_ref().expect("lens cut").runs(),
-            WaterDrawKey::Sheet
-            | WaterDrawKey::TranslucentSheet
-            | WaterDrawKey::Film
-            | WaterDrawKey::Surface
-            | WaterDrawKey::Spray => true,
-        }
-    }
-
-    fn encode_after_opaque(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        let Some(p) = &self.prepared else {
-            return;
-        };
-        let Some(key) = p.roster.draw(index) else {
-            return;
-        };
-        match key {
-            WaterDrawKey::WetGlass => p.glass.as_ref().expect("glass").encode(pass),
-            WaterDrawKey::Visibility => p
-                .mirror_visibility
-                .as_ref()
-                .expect("mirror visibility")
-                .encode(pass),
-            WaterDrawKey::Mirror => p.mirrors.as_ref().expect("water mirrors").encode(pass),
-            WaterDrawKey::Gather => p.gather.as_ref().expect("gather").encode(
-                pass,
-                p.environment
-                    .group(frame.exposure_side)
-                    .expect("exposure side"),
-            ),
-            WaterDrawKey::LensResolve => p
-                .lens_cut
-                .as_ref()
-                .expect("lens resolver")
-                .resolve(pass, frame.render_extent),
-            WaterDrawKey::Shafts => {
-                let quality = caustics::quality::Values::read(
-                    self.light_quality.as_ref().expect("shaft quality"),
-                );
-                p.shafts
-                    .as_ref()
-                    .expect("shaft pass")
-                    .encode(pass, frame, quality.shaft_divisor);
-            }
-            WaterDrawKey::OverlayDepth => p
-                .overlay_depth
-                .as_ref()
-                .expect("overlay depth")
-                .encode(pass, frame),
-            WaterDrawKey::LensCut => p.lens_cut.as_ref().expect("lens cut").encode(pass),
-            WaterDrawKey::Overlay
-            | WaterDrawKey::DrawGlass
-            | WaterDrawKey::Streaks
-            | WaterDrawKey::LensCompare
-            | WaterDrawKey::Sheet
-            | WaterDrawKey::TranslucentSheet
-            | WaterDrawKey::Film
-            | WaterDrawKey::Surface
-            | WaterDrawKey::Spray => {}
-        }
-    }
-    fn encode_after_opaque_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
-        if let Some(p) = &mut self.prepared
-            && p.roster.draw(index) == Some(WaterDrawKey::Visibility)
-            && let Some(visibility) = &mut p.mirror_visibility
-        {
-            visibility.copy(encoder);
-        }
     }
 
     fn submitted(&mut self, history_advanced: bool) {

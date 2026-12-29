@@ -38,6 +38,7 @@
     )
 )]
 
+use thrum_render::contribution::FeatureEffects as _;
 mod draw;
 #[cfg(not(target_arch = "wasm32"))]
 mod drawn;
@@ -1988,7 +1989,7 @@ impl thrum_render::contribution::RenderFeature for CookedAssets {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for CookedAssets {
+impl thrum_render::contribution::FeatureDraw for CookedAssets {
     fn pass_owners(
         &self,
         _: thrum_render::timing::ContributedPass,
@@ -1996,82 +1997,192 @@ impl FeatureEntry for CookedAssets {
         thrum_render::timing::PassOwners::system("cooked models")
     }
 
-    fn memory(&self) -> Vec<thrum_render::memory::MemoryHeld> {
-        let owner = "cooked models";
-        let Some((set, _)) = self.live.as_ref().and_then(|live| live.current.as_ref()) else {
-            return vec![thrum_render::memory::MemoryHeld::unknown(
-                owner,
-                "no cooked content has been drawn yet",
-            )];
+    fn draw_stages(&self) -> Vec<thrum_render::contribution::SceneDrawStage> {
+        if self.config.meshes.is_empty()
+            && self.config.skinned.is_empty()
+            && self.config.crown_impostors.is_empty()
+            && self.config.volume.is_none()
+            && self.config.rows.is_none()
+        {
+            return Vec::new();
+        }
+        vec![thrum_render::contribution::SceneDrawStage::Opaque]
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(live) = &self.live
+            && let Some(bound) = live.drawn()
+        {
+            let view_offset = live.tentative.map_or(0, |record| record.view_offset);
+            let skin_draws = live.draw_pipelines().draw(
+                bound,
+                pass,
+                live.mesh_override(),
+                view_offset,
+                !self.config.isolate_skin_draw,
+            );
+            live.skin_main_draws
+                .set(live.skin_main_draws.get() + skin_draws);
+            if let Some(copies) = &bound.instances {
+                let dry = live.draw_pipelines().draws_dry();
+                copies.draw(instances::Camera::Main { dry }, pass);
+            }
+            live.draw_pipelines().end_scene_pass(bound, pass);
+        }
+    }
+
+    fn shades(&self) -> bool {
+        let bound = self.live.as_ref().and_then(|live| live.drawn());
+        bound
+            .and_then(|bound| bound.instances.as_ref())
+            .is_some_and(|copies| copies.shades())
+    }
+
+    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let bound = self.live.as_ref().and_then(|live| live.drawn());
+        if let Some(copies) = bound.and_then(|bound| bound.instances.as_ref()) {
+            copies.draw_shaded(pass);
+        }
+    }
+}
+impl thrum_render::contribution::FeatureLate for CookedAssets {
+    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
+        if self.config.isolate_skin_draw
+            && let Some(live) = &self.live
+            && let Some(bound) = live.drawn()
+            && let Some(skin) = &live.draw_pipelines().skin
+        {
+            let draws = skin.draw(&bound.skins, pass, live.draw_pipelines().draws_dry());
+            live.skin_main_draws.set(live.skin_main_draws.get() + draws);
+        }
+    }
+}
+impl thrum_render::contribution::FeaturePicking for CookedAssets {
+    fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
+        let Some(live) = &self.live else { return };
+        let Some(bound) = live.drawn() else { return };
+        let view_offset = live.tentative.map_or(0, |record| record.view_offset);
+        let draw = live.draw_pipelines();
+        let placed = Thing::System("cooked models".into());
+        picked.thing(placed, |pass| {
+            let skins = !self.config.isolate_skin_draw;
+            draw.draw(bound, pass, live.mesh_override(), view_offset, skins);
+        });
+        if let Some(copies) = &bound.instances {
+            copies.draw_picked(draw.draws_dry(), picked);
+        }
+        draw.end_scene_pass(bound, picked.pass());
+    }
+
+    fn thing_bounds(&self, thing: &Thing) -> Option<ShadowBounds> {
+        let Thing::Piece { system, key, .. } = thing else {
+            return None;
         };
-        let mut held = thrum_render::memory::MemoryTally::default();
-        held.bytes("textures", set.texture_bytes());
-        if let Ok(stats) = self.stats.lock() {
-            held.bytes("meshes", stats.mesh_buffer_bytes);
-            held.bytes("upload staging", stats.staging_bytes);
-        }
-        vec![held.finish(
-            owner,
-            (!set.skins.is_empty()).then_some("skinned meshes and their poses are not counted"),
-        )]
+        let copies = self.live.as_ref()?.drawn()?.instances.as_ref()?;
+        (*system == COPIES)
+            .then(|| copies.copy_bounds(*key))
+            .flatten()
     }
-
-    fn quality_knobs(&self) -> Vec<QualityKnob> {
-        self.foliage_quality.knobs().to_vec()
-    }
-
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        self.foliage_quality.set(name, value)
-    }
-
-    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
-        let before = self.foliage_quality.knobs()[0].value;
-        let invalidation = self.foliage_quality.commit();
-        let after = self.foliage_quality.knobs()[0].value;
-        if after != before {
-            #[expect(clippy::cast_precision_loss, reason = "a percentage of at most 400")]
-            self.config.set_foliage_detail_scale(after as f32 / 100.0);
-        }
-        invalidation
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn supports_candidate_preparation(&self) -> bool {
-        true
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn prepare_candidate(
-        &self,
-        surface: &SceneSurface<'_>,
-    ) -> Result<thrum_render::contribution::ContributionCandidate, thrum_render::runtime::FrameError>
-    {
-        let prepared = self.stage_rebuild(surface);
-        Ok(thrum_render::contribution::ContributionCandidate::new(
-            self.passes(),
-            self.effect_graph(),
-            move |owner: &mut Self| owner.install_rebuild(prepared),
-        ))
-    }
-
+}
+impl thrum_render::contribution::FeatureShadows for CookedAssets {
     fn ray_instances(&self, instances: &mut thrum_render::contribution::RayInstances<'_>) {
         if let Some(bound) = self.live.as_ref().and_then(Live::drawn) {
             bound.ray_instances(instances);
         }
     }
 
-    fn reprepare_ready(&mut self) -> bool {
-        // Rebuilding secondary surfaces retargets the accepted material. A
-        // frame drawn with the built-in shader here would flash the fallback
-        // across the entire mesh until validation completes in the browser.
-        let Some(live) = &mut self.live else {
-            return true;
-        };
-        self.material
-            .frame_boundary(&mut live.material, (live.generation, self.epoch));
-        live.material.is_some() || !self.material.restoring()
+    fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(live) = &self.live
+            && let Some(bound) = live.drawn()
+        {
+            let view_offset = live.tentative.map_or(0, |record| record.view_offset);
+            live.draw_pipelines().draw_ambient_receivers(
+                bound,
+                pass,
+                live.mesh_override(),
+                view_offset,
+            );
+            if let Some(skin) = &live.draw_pipelines().skin {
+                skin.draw_receiver(&bound.skins, pass);
+            }
+            if let Some(copies) = &bound.instances {
+                copies.draw(instances::Camera::Receiver, pass);
+            }
+            live.draw_pipelines().end_scene_pass(bound, pass);
+        }
     }
 
+    fn shadow_bounds(&self) -> Option<ShadowBounds> {
+        let bound = self.live.as_ref()?.drawn()?;
+        bound
+            .skins
+            .iter()
+            .filter_map(|skin| skin.caster.get())
+            .chain(
+                bound
+                    .instances
+                    .as_ref()
+                    .and_then(|copies| copies.shadow_bounds()),
+            )
+            .fold(bound.shadow_bounds, |all, next| {
+                Some(all.map_or(next, |all| all.union(next)))
+            })
+    }
+
+    fn caster_changes(&self, changes: &mut CasterChanges) {
+        let Some(live) = &self.live else { return };
+        let Some(bound) = live.drawn() else { return };
+        // A publication takes over in the picture that draws it for the first time.
+        if live.tentative.is_some_and(|tentative| tentative.swap) {
+            let before = live.current.as_ref();
+            let before = before.and_then(|(_, bound)| bound.as_deref());
+            bound.published_casters(before, changes);
+        } else {
+            bound.caster_changes(changes);
+        }
+    }
+
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_sun_casters(None, pass);
+    }
+
+    fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
+        let Some(bound) = self.live.as_ref().and_then(Live::drawn) else {
+            return;
+        };
+        boxes.extend(bound.skins.iter().filter_map(|skin| skin.caster.get()));
+        if let Some(copies) = &bound.instances {
+            copies.casters_beyond_rays(boxes);
+        }
+    }
+
+    fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(live) = &self.live else { return };
+        let Some(bound) = live.drawn() else { return };
+        let pipelines = live.draw_pipelines();
+        // The scene's rays meet every rigid model where they shade its lamps.
+        if !face.beyond_rays() {
+            pipelines.draw_lamp_shadow(bound, pass, face);
+        }
+        if let Some(skin) = &pipelines.skin {
+            skin.draw_shadow(&bound.skins, pass, None, Some(face));
+        }
+        if let Some(copies) = &bound.instances {
+            copies.draw_shadow(None, Some(face), pass);
+        }
+    }
+
+    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_sun_casters(Some(cascade), pass);
+    }
+
+    fn main_shadow_drew(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.main_shadow_drew.get())
+    }
+}
+impl thrum_render::contribution::FeatureCameras for CookedAssets {
     fn secondary_views_enabled(&self) -> bool {
         !self.config.meshes.is_empty()
             || !self.config.skinned.is_empty()
@@ -2136,17 +2247,100 @@ impl FeatureEntry for CookedAssets {
             }
         }
     }
-
-    fn draw_stages(&self) -> Vec<thrum_render::contribution::SceneDrawStage> {
-        if self.config.meshes.is_empty()
-            && self.config.skinned.is_empty()
-            && self.config.crown_impostors.is_empty()
-            && self.config.volume.is_none()
-            && self.config.rows.is_none()
-        {
-            return Vec::new();
+}
+impl thrum_render::contribution::FeatureEffects for CookedAssets {
+    fn effect_graph(&self) -> thrum_render::contribution::EffectGraph {
+        use thrum_render::contribution::{
+            AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, EffectCadence, EffectGraph,
+        };
+        if !self.config.isolate_skin_draw || self.config.skinned.is_empty() {
+            return EffectGraph::default();
         }
-        vec![thrum_render::contribution::SceneDrawStage::Opaque]
+        EffectGraph {
+            after_opaque: vec![AfterOpaquePass {
+                name: skin::draw::COST_PASS.into(),
+                kind: AfterOpaqueKind::LitRender,
+                cadence: EffectCadence::EveryFrame,
+                accesses: Vec::new(),
+                depth: false,
+                write_depth: true,
+                refraction: false,
+                images: AfterOpaqueImages::None,
+            }],
+            ..EffectGraph::default()
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for CookedAssets {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
+        self.foliage_quality.knobs().to_vec()
+    }
+
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        self.foliage_quality.set(name, value)
+    }
+
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
+        let before = self.foliage_quality.knobs()[0].value;
+        let invalidation = self.foliage_quality.commit();
+        let after = self.foliage_quality.knobs()[0].value;
+        if after != before {
+            #[expect(clippy::cast_precision_loss, reason = "a percentage of at most 400")]
+            self.config.set_foliage_detail_scale(after as f32 / 100.0);
+        }
+        invalidation
+    }
+
+    fn reprepare_ready(&mut self) -> bool {
+        // Rebuilding secondary surfaces retargets the accepted material. A
+        // frame drawn with the built-in shader here would flash the fallback
+        // across the entire mesh until validation completes in the browser.
+        let Some(live) = &mut self.live else {
+            return true;
+        };
+        self.material
+            .frame_boundary(&mut live.material, (live.generation, self.epoch));
+        live.material.is_some() || !self.material.restoring()
+    }
+}
+impl FeatureEntry for CookedAssets {
+    fn memory(&self) -> Vec<thrum_render::memory::MemoryHeld> {
+        let owner = "cooked models";
+        let Some((set, _)) = self.live.as_ref().and_then(|live| live.current.as_ref()) else {
+            return vec![thrum_render::memory::MemoryHeld::unknown(
+                owner,
+                "no cooked content has been drawn yet",
+            )];
+        };
+        let mut held = thrum_render::memory::MemoryTally::default();
+        held.bytes("textures", set.texture_bytes());
+        if let Ok(stats) = self.stats.lock() {
+            held.bytes("meshes", stats.mesh_buffer_bytes);
+            held.bytes("upload staging", stats.staging_bytes);
+        }
+        vec![held.finish(
+            owner,
+            (!set.skins.is_empty()).then_some("skinned meshes and their poses are not counted"),
+        )]
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn supports_candidate_preparation(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_candidate(
+        &self,
+        surface: &SceneSurface<'_>,
+    ) -> Result<thrum_render::contribution::ContributionCandidate, thrum_render::runtime::FrameError>
+    {
+        let prepared = self.stage_rebuild(surface);
+        Ok(thrum_render::contribution::ContributionCandidate::new(
+            self.passes(),
+            self.effect_graph(),
+            move |owner: &mut Self| owner.install_rebuild(prepared),
+        ))
     }
 
     fn sprite_stage_refusal(&self) -> Option<String> {
@@ -2474,192 +2668,6 @@ impl FeatureEntry for CookedAssets {
         if let Some(tentative) = live.tentative.as_mut() {
             tentative.counted = counted;
         }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(live) = &self.live
-            && let Some(bound) = live.drawn()
-        {
-            let view_offset = live.tentative.map_or(0, |record| record.view_offset);
-            let skin_draws = live.draw_pipelines().draw(
-                bound,
-                pass,
-                live.mesh_override(),
-                view_offset,
-                !self.config.isolate_skin_draw,
-            );
-            live.skin_main_draws
-                .set(live.skin_main_draws.get() + skin_draws);
-            if let Some(copies) = &bound.instances {
-                let dry = live.draw_pipelines().draws_dry();
-                copies.draw(instances::Camera::Main { dry }, pass);
-            }
-            live.draw_pipelines().end_scene_pass(bound, pass);
-        }
-    }
-
-    fn shades(&self) -> bool {
-        let bound = self.live.as_ref().and_then(|live| live.drawn());
-        bound
-            .and_then(|bound| bound.instances.as_ref())
-            .is_some_and(|copies| copies.shades())
-    }
-
-    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let bound = self.live.as_ref().and_then(|live| live.drawn());
-        if let Some(copies) = bound.and_then(|bound| bound.instances.as_ref()) {
-            copies.draw_shaded(pass);
-        }
-    }
-
-    fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
-        let Some(live) = &self.live else { return };
-        let Some(bound) = live.drawn() else { return };
-        let view_offset = live.tentative.map_or(0, |record| record.view_offset);
-        let draw = live.draw_pipelines();
-        let placed = Thing::System("cooked models".into());
-        picked.thing(placed, |pass| {
-            let skins = !self.config.isolate_skin_draw;
-            draw.draw(bound, pass, live.mesh_override(), view_offset, skins);
-        });
-        if let Some(copies) = &bound.instances {
-            copies.draw_picked(draw.draws_dry(), picked);
-        }
-        draw.end_scene_pass(bound, picked.pass());
-    }
-
-    fn thing_bounds(&self, thing: &Thing) -> Option<ShadowBounds> {
-        let Thing::Piece { system, key, .. } = thing else {
-            return None;
-        };
-        let copies = self.live.as_ref()?.drawn()?.instances.as_ref()?;
-        (*system == COPIES)
-            .then(|| copies.copy_bounds(*key))
-            .flatten()
-    }
-
-    fn effect_graph(&self) -> thrum_render::contribution::EffectGraph {
-        use thrum_render::contribution::{
-            AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, EffectCadence, EffectGraph,
-        };
-        if !self.config.isolate_skin_draw || self.config.skinned.is_empty() {
-            return EffectGraph::default();
-        }
-        EffectGraph {
-            after_opaque: vec![AfterOpaquePass {
-                name: skin::draw::COST_PASS.into(),
-                kind: AfterOpaqueKind::LitRender,
-                cadence: EffectCadence::EveryFrame,
-                accesses: Vec::new(),
-                depth: false,
-                write_depth: true,
-                refraction: false,
-                images: AfterOpaqueImages::None,
-            }],
-            ..EffectGraph::default()
-        }
-    }
-
-    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        if self.config.isolate_skin_draw
-            && let Some(live) = &self.live
-            && let Some(bound) = live.drawn()
-            && let Some(skin) = &live.draw_pipelines().skin
-        {
-            let draws = skin.draw(&bound.skins, pass, live.draw_pipelines().draws_dry());
-            live.skin_main_draws.set(live.skin_main_draws.get() + draws);
-        }
-    }
-
-    fn draw_ambient_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(live) = &self.live
-            && let Some(bound) = live.drawn()
-        {
-            let view_offset = live.tentative.map_or(0, |record| record.view_offset);
-            live.draw_pipelines().draw_ambient_receivers(
-                bound,
-                pass,
-                live.mesh_override(),
-                view_offset,
-            );
-            if let Some(skin) = &live.draw_pipelines().skin {
-                skin.draw_receiver(&bound.skins, pass);
-            }
-            if let Some(copies) = &bound.instances {
-                copies.draw(instances::Camera::Receiver, pass);
-            }
-            live.draw_pipelines().end_scene_pass(bound, pass);
-        }
-    }
-
-    fn shadow_bounds(&self) -> Option<ShadowBounds> {
-        let bound = self.live.as_ref()?.drawn()?;
-        bound
-            .skins
-            .iter()
-            .filter_map(|skin| skin.caster.get())
-            .chain(
-                bound
-                    .instances
-                    .as_ref()
-                    .and_then(|copies| copies.shadow_bounds()),
-            )
-            .fold(bound.shadow_bounds, |all, next| {
-                Some(all.map_or(next, |all| all.union(next)))
-            })
-    }
-
-    fn caster_changes(&self, changes: &mut CasterChanges) {
-        let Some(live) = &self.live else { return };
-        let Some(bound) = live.drawn() else { return };
-        // A publication takes over in the picture that draws it for the first time.
-        if live.tentative.is_some_and(|tentative| tentative.swap) {
-            let before = live.current.as_ref();
-            let before = before.and_then(|(_, bound)| bound.as_deref());
-            bound.published_casters(before, changes);
-        } else {
-            bound.caster_changes(changes);
-        }
-    }
-
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_sun_casters(None, pass);
-    }
-
-    fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
-        let Some(bound) = self.live.as_ref().and_then(Live::drawn) else {
-            return;
-        };
-        boxes.extend(bound.skins.iter().filter_map(|skin| skin.caster.get()));
-        if let Some(copies) = &bound.instances {
-            copies.casters_beyond_rays(boxes);
-        }
-    }
-
-    fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(live) = &self.live else { return };
-        let Some(bound) = live.drawn() else { return };
-        let pipelines = live.draw_pipelines();
-        // The scene's rays meet every rigid model where they shade its lamps.
-        if !face.beyond_rays() {
-            pipelines.draw_lamp_shadow(bound, pass, face);
-        }
-        if let Some(skin) = &pipelines.skin {
-            skin.draw_shadow(&bound.skins, pass, None, Some(face));
-        }
-        if let Some(copies) = &bound.instances {
-            copies.draw_shadow(None, Some(face), pass);
-        }
-    }
-
-    fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_sun_casters(Some(cascade), pass);
-    }
-
-    fn main_shadow_drew(&self) -> bool {
-        self.live
-            .as_ref()
-            .is_some_and(|live| live.main_shadow_drew.get())
     }
 
     fn submitted(&mut self, history_advanced: bool) {

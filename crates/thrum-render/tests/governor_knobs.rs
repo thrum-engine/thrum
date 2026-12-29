@@ -69,17 +69,13 @@ impl thrum_render::contribution::RenderFeature for Effect {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Effect {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses::default()
-    }
-
-    fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
-        Ok(())
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
+impl thrum_render::contribution::FeatureDraw for Effect {}
+impl thrum_render::contribution::FeatureLate for Effect {}
+impl thrum_render::contribution::FeaturePicking for Effect {}
+impl thrum_render::contribution::FeatureShadows for Effect {}
+impl thrum_render::contribution::FeatureCameras for Effect {}
+impl thrum_render::contribution::FeatureEffects for Effect {}
+impl thrum_render::contribution::FeatureQuality for Effect {
     fn quality_knobs(&self) -> Vec<QualityKnob> {
         self.quality.knobs().to_vec()
     }
@@ -95,6 +91,17 @@ impl FeatureEntry for Effect {
         history.age_marks += u32::from(invalidation == QualityInvalidation::Age);
         invalidation
     }
+}
+impl FeatureEntry for Effect {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses::default()
+    }
+
+    fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
 }
 
 const EXTENT: [u32; 2] = [64; 2];

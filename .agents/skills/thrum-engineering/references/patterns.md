@@ -172,6 +172,9 @@ to the engine, not to a game's public library (H20).
 `module-direction` and `module-cycle` follow grouped imports and re-exports in the game and renderer. Values go from
 definition to run to session to presentation to host. Device contracts support the graph, resource pools, lighting,
 features and host in that order. Name all fields in state codecs and capability declarations (`exhaustive-owner`).
+When a feature gains a hook, implement it on `FeatureTable` too. A default belongs to an individual feature. The table
+must forward even an optional hook to the right member. `feature-forwarding` checks both sides of that change.
+
 For `engine-schema`, an engine data derive names its stable identity and its original module. For example,
 `#[thrum_schema("thrum::Vec2", "number")]` stays the same when the item moves. A game derive gets its module
 automatically. Never substitute the live column ID for `SAVED_ID` or discard the former-layout fallback.

@@ -219,6 +219,13 @@ fn low_deck_placed() {
         fn exchange_view(&mut self, (): &mut Self::ViewState) {}
     }
 
+    impl thrum_render::contribution::FeatureDraw for OverlayProbe {}
+    impl thrum_render::contribution::FeatureLate for OverlayProbe {}
+    impl thrum_render::contribution::FeaturePicking for OverlayProbe {}
+    impl thrum_render::contribution::FeatureShadows for OverlayProbe {}
+    impl thrum_render::contribution::FeatureCameras for OverlayProbe {}
+    impl thrum_render::contribution::FeatureEffects for OverlayProbe {}
+    impl thrum_render::contribution::FeatureQuality for OverlayProbe {}
     impl FeatureEntry for OverlayProbe {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()

@@ -227,7 +227,7 @@ pub(super) fn ground(solids: Option<&Solids>, still: bool) -> Option<Ground> {
 
 #[cfg(test)]
 mod tests {
-    use thrum_render::contribution::FeatureEntry as _;
+    use thrum_render::contribution::FeatureQuality as _;
 
     use super::*;
     use crate::{Game, Layer, Look, Scene};

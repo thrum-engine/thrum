@@ -92,14 +92,26 @@ impl thrum_render::contribution::RenderFeature for DepthProbe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for DepthProbe {
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: false,
-            compute: false,
-        }
+impl thrum_render::contribution::FeatureDraw for DepthProbe {}
+impl thrum_render::contribution::FeatureLate for DepthProbe {
+    fn encode_after_opaque(
+        &mut self,
+        _: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        frame: &ContributionFrame,
+    ) {
+        self.output.0.lock().expect("depth tap").projection =
+            Some(glam::Mat4::from_cols_array_2d(&frame.view_proj));
+        let (pipeline, group) = self.prepared.as_ref().expect("depth observer");
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, group, &[]);
+        pass.dispatch_workgroups(self.extent[0].div_ceil(8), self.extent[1].div_ceil(8), 1);
     }
-
+}
+impl thrum_render::contribution::FeaturePicking for DepthProbe {}
+impl thrum_render::contribution::FeatureShadows for DepthProbe {}
+impl thrum_render::contribution::FeatureCameras for DepthProbe {}
+impl thrum_render::contribution::FeatureEffects for DepthProbe {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             resources: vec![(
@@ -115,6 +127,15 @@ impl FeatureEntry for DepthProbe {
             )],
             after_opaque: vec![self.declaration()],
             ..EffectGraph::default()
+        }
+    }
+}
+impl thrum_render::contribution::FeatureQuality for DepthProbe {}
+impl FeatureEntry for DepthProbe {
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: false,
+            compute: false,
         }
     }
 
@@ -188,20 +209,6 @@ impl FeatureEntry for DepthProbe {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    fn encode_after_opaque(
-        &mut self,
-        _: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        frame: &ContributionFrame,
-    ) {
-        self.output.0.lock().expect("depth tap").projection =
-            Some(glam::Mat4::from_cols_array_2d(&frame.view_proj));
-        let (pipeline, group) = self.prepared.as_ref().expect("depth observer");
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(2, group, &[]);
-        pass.dispatch_workgroups(self.extent[0].div_ceil(8), self.extent[1].div_ceil(8), 1);
-    }
 }
 
 pub(crate) fn matrix(camera: thrum_app::sky::Camera, extent: [u32; 2]) -> glam::Mat4 {

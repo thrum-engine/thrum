@@ -169,6 +169,13 @@ impl thrum_render::contribution::RenderFeature for LentDiagnostic {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
+impl thrum_render::contribution::FeatureDraw for LentDiagnostic {}
+impl thrum_render::contribution::FeatureLate for LentDiagnostic {}
+impl thrum_render::contribution::FeaturePicking for LentDiagnostic {}
+impl thrum_render::contribution::FeatureShadows for LentDiagnostic {}
+impl thrum_render::contribution::FeatureCameras for LentDiagnostic {}
+impl thrum_render::contribution::FeatureEffects for LentDiagnostic {}
+impl thrum_render::contribution::FeatureQuality for LentDiagnostic {}
 impl FeatureEntry for LentDiagnostic {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {

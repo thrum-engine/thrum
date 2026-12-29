@@ -259,63 +259,14 @@ impl thrum_render::contribution::RenderFeature for ShadedShapes {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for ShadedShapes {
+impl thrum_render::contribution::FeatureDraw for ShadedShapes {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system(OWNER)
-    }
-
-    fn memory(&self) -> Vec<MemoryHeld> {
-        let mut tally = MemoryTally::default();
-        if let Some(held) = &self.held {
-            tally.buffer("rows", &held.rows);
-            tally.buffer("values", &held.values.buffer);
-        }
-        vec![tally.finish(OWNER, None)]
-    }
-
-    fn passes(&self) -> ContributionPasses {
-        ContributionPasses {
-            upload: true,
-            compute: false,
-        }
-    }
-
-    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.held = Held::new(surface);
-        Ok(())
     }
 
     fn place_shaded(&mut self, rows: &[ShadedRow]) {
         self.asked.clear();
         self.asked.extend_from_slice(rows);
-    }
-
-    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
-        let current = |held: &Held| held.generation == frame.generation;
-        if !self.held.as_ref().is_some_and(current) {
-            self.placed.clear();
-            return;
-        }
-        self.place(frame);
-        let Some(held) = &mut self.held else { return };
-        if self.placed.is_empty() {
-            return;
-        }
-        let bytes: &[u8] = bytemuck::cast_slice(&held.data);
-        if bytes.len() as u64 > held.rows.size() {
-            let shapes = self.placed.len().next_power_of_two();
-            [held.rows, held.firsts] = rows_buffer(&held.programs, shapes);
-            let firsts: Vec<u32> = (0..).step_by(ROWS as usize).take(shapes).collect();
-            let queue = &held.values.queue;
-            queue.write_buffer(&held.firsts, 0, bytemuck::cast_slice(&firsts));
-        }
-        held.values.queue.write_buffer(&held.rows, 0, bytes);
-        let glow = held.programs.stage.shaders.picture().glow[0];
-        if held.values.write(frame.camera, glow)
-            || !held.bindings.matches(&held.programs, &held.rows)
-        {
-            held.bindings = held.programs.bind(&held.rows, &held.values);
-        }
     }
 
     fn shades(&self) -> bool {
@@ -331,7 +282,9 @@ impl FeatureEntry for ShadedShapes {
             },
         );
     }
-
+}
+impl thrum_render::contribution::FeatureLate for ShadedShapes {}
+impl thrum_render::contribution::FeaturePicking for ShadedShapes {
     fn draw_picked(&self, picked: &mut PickPass<'_, '_>) {
         let Some(held) = &self.held else { return };
         let near = |placed: &Placed| placed.main && picked.view().reaches(placed.bounds);
@@ -351,7 +304,8 @@ impl FeatureEntry for ShadedShapes {
             });
         }
     }
-
+}
+impl thrum_render::contribution::FeatureShadows for ShadedShapes {
     fn shadow_bounds(&self) -> Option<ShadowBounds> {
         let bounds = self.casting().map(|placed| placed.bounds);
         bounds.reduce(ShadowBounds::union)
@@ -393,6 +347,59 @@ impl FeatureEntry for ShadedShapes {
 
     fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
         self.cast(face, pass);
+    }
+}
+impl thrum_render::contribution::FeatureCameras for ShadedShapes {}
+impl thrum_render::contribution::FeatureEffects for ShadedShapes {}
+impl thrum_render::contribution::FeatureQuality for ShadedShapes {}
+impl FeatureEntry for ShadedShapes {
+    fn memory(&self) -> Vec<MemoryHeld> {
+        let mut tally = MemoryTally::default();
+        if let Some(held) = &self.held {
+            tally.buffer("rows", &held.rows);
+            tally.buffer("values", &held.values.buffer);
+        }
+        vec![tally.finish(OWNER, None)]
+    }
+
+    fn passes(&self) -> ContributionPasses {
+        ContributionPasses {
+            upload: true,
+            compute: false,
+        }
+    }
+
+    fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
+        self.held = Held::new(surface);
+        Ok(())
+    }
+
+    fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
+        let current = |held: &Held| held.generation == frame.generation;
+        if !self.held.as_ref().is_some_and(current) {
+            self.placed.clear();
+            return;
+        }
+        self.place(frame);
+        let Some(held) = &mut self.held else { return };
+        if self.placed.is_empty() {
+            return;
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&held.data);
+        if bytes.len() as u64 > held.rows.size() {
+            let shapes = self.placed.len().next_power_of_two();
+            [held.rows, held.firsts] = rows_buffer(&held.programs, shapes);
+            let firsts: Vec<u32> = (0..).step_by(ROWS as usize).take(shapes).collect();
+            let queue = &held.values.queue;
+            queue.write_buffer(&held.firsts, 0, bytemuck::cast_slice(&firsts));
+        }
+        held.values.queue.write_buffer(&held.rows, 0, bytes);
+        let glow = held.programs.stage.shaders.picture().glow[0];
+        if held.values.write(frame.camera, glow)
+            || !held.bindings.matches(&held.programs, &held.rows)
+        {
+            held.bindings = held.programs.bind(&held.rows, &held.values);
+        }
     }
 
     fn submitted(&mut self, history_advanced: bool) {

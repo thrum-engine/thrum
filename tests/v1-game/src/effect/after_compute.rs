@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use thrum_render::contribution::FeatureEffects as _;
 use thrum_render::contribution::{
     AfterOpaqueKind as K, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
     EffectCadence as C, EffectGraph, EffectState, EffectStep, FeatureEntry, HistoryBinding as H,
@@ -97,7 +98,58 @@ impl thrum_render::contribution::RenderFeature for Effect {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl FeatureEntry for Effect {
+impl thrum_render::contribution::FeatureDraw for Effect {}
+impl thrum_render::contribution::FeatureLate for Effect {
+    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
+        index != 1 || self.step != EffectStep::Keep
+    }
+    fn encode_after_opaque(
+        &mut self,
+        index: usize,
+        pass: &mut wgpu::ComputePass<'_>,
+        _: &ContributionFrame,
+    ) {
+        if let Some(gpu) = &self.gpu {
+            let mut witness = self.handle.lock().expect("late witness");
+            match index {
+                0 => {
+                    pass.set_pipeline(&gpu.trace);
+                    pass.set_bind_group(2, &gpu.trace_group, &[]);
+                }
+                1 => {
+                    pass.set_pipeline(&gpu.resolve);
+                    pass.set_bind_group(
+                        2,
+                        &gpu.resolve_groups[witness.state.side(0, H::Previous)],
+                        &[],
+                    );
+                    witness.state.produced(0);
+                }
+                _ => {
+                    pass.set_pipeline(&gpu.epilogue);
+                    pass.set_bind_group(
+                        2,
+                        &gpu.epilogue_groups[witness.state.side(0, H::Result)],
+                        &[],
+                    );
+                }
+            }
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+    }
+    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
+        if let Some(gpu) = &self.gpu {
+            let witness = self.handle.lock().expect("late witness");
+            pass.set_pipeline(&gpu.render);
+            pass.set_bind_group(2, &gpu.render_groups[witness.state.side(0, H::Result)], &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+impl thrum_render::contribution::FeaturePicking for Effect {}
+impl thrum_render::contribution::FeatureShadows for Effect {}
+impl thrum_render::contribution::FeatureCameras for Effect {}
+impl thrum_render::contribution::FeatureEffects for Effect {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             tick_passes: Vec::new(),
@@ -177,6 +229,9 @@ impl FeatureEntry for Effect {
             ],
         }
     }
+}
+impl thrum_render::contribution::FeatureQuality for Effect {}
+impl FeatureEntry for Effect {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -214,51 +269,6 @@ impl FeatureEntry for Effect {
             let mut bytes = [0; 16];
             bytes[..4].copy_from_slice(&u32::from(self.step == EffectStep::Reset).to_le_bytes());
             gpu.queue.write_buffer(&gpu.params, 0, &bytes);
-        }
-    }
-    fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        index != 1 || self.step != EffectStep::Keep
-    }
-    fn encode_after_opaque(
-        &mut self,
-        index: usize,
-        pass: &mut wgpu::ComputePass<'_>,
-        _: &ContributionFrame,
-    ) {
-        if let Some(gpu) = &self.gpu {
-            let mut witness = self.handle.lock().expect("late witness");
-            match index {
-                0 => {
-                    pass.set_pipeline(&gpu.trace);
-                    pass.set_bind_group(2, &gpu.trace_group, &[]);
-                }
-                1 => {
-                    pass.set_pipeline(&gpu.resolve);
-                    pass.set_bind_group(
-                        2,
-                        &gpu.resolve_groups[witness.state.side(0, H::Previous)],
-                        &[],
-                    );
-                    witness.state.produced(0);
-                }
-                _ => {
-                    pass.set_pipeline(&gpu.epilogue);
-                    pass.set_bind_group(
-                        2,
-                        &gpu.epilogue_groups[witness.state.side(0, H::Result)],
-                        &[],
-                    );
-                }
-            }
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-    }
-    fn draw_after_opaque(&self, _: usize, pass: &mut wgpu::RenderPass<'_>, _: &ContributionFrame) {
-        if let Some(gpu) = &self.gpu {
-            let witness = self.handle.lock().expect("late witness");
-            pass.set_pipeline(&gpu.render);
-            pass.set_bind_group(2, &gpu.render_groups[witness.state.side(0, H::Result)], &[]);
-            pass.draw(0..3, 0..1);
         }
     }
     fn submitted(&mut self, advance: bool) {
