@@ -1313,7 +1313,7 @@ impl PreparedSynthetic {
                 .meshes
                 .as_ref()
                 .and_then(|meshes| meshes.updates.clone())
-                .map(|updates| mesh_rows::LiveRows::new(updates, &mut mesh_arena)),
+                .map(|updates| mesh_rows::live::LiveRows::new(updates, &mut mesh_arena)),
             mesh_arena,
             queue: queue.clone(),
             live_materials,

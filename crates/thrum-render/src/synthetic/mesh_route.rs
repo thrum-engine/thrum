@@ -20,9 +20,7 @@ use super::forward::CameraDraw;
 use super::mesh_arena::{ArenaLimits, MeshArena, MeshId};
 use super::shadow::CasterDraw;
 use super::upload::InstanceUpload;
-use super::{
-    MESH_COORDINATE_LIMIT, RenderError, SyntheticMesh, SyntheticMeshChoice, SyntheticScene,
-};
+use super::{RenderError, SyntheticMesh, SyntheticMeshChoice, SyntheticScene, mesh_rows::MeshRows};
 use crate::abi::InstanceRecord;
 use crate::hook::{Part, SurfaceShaders};
 use crate::visibility::{MemberCounts, MemberInputs, MemberShape};
@@ -56,17 +54,37 @@ pub(super) fn grounded_caster_draws<'a>(
         .filter(move |draw| !aloft.contains(&segments[draw.bucket as usize].key.mesh))
 }
 
+fn insert_rows<'a>(
+    arena: &mut MeshArena,
+    authored: usize,
+    geometry: impl Iterator<Item = &'a SyntheticMesh>,
+) -> Result<Vec<MeshId>, RenderError> {
+    geometry
+        .enumerate()
+        .map(|(index, mesh)| {
+            // An added mesh the arena had no room for keeps its place.
+            if index >= authored && mesh.indices.is_empty() {
+                return Ok(arena.insert_empty());
+            }
+            arena
+                .insert(&mesh.vertices, &mesh.indices)
+                .map_err(RenderError::Arena)
+        })
+        .collect()
+}
+
 /// Build the arena and check every slot's choice: the admitted selection
 /// names only rows the arena holds. CPU-only, before any GPU work.
 pub(super) fn admit_meshes(
     scene: &SyntheticScene,
     mut limits: ArenaLimits,
 ) -> Result<(MeshArena, Option<MeshSelection>), RenderError> {
-    let declared = scene
+    let reservation = scene
         .meshes
         .as_ref()
         .and_then(|meshes| meshes.updates.as_ref())
-        .and_then(|updates| updates.state().and_then(|state| state.binding_limit));
+        .and_then(MeshRows::reservation);
+    let declared = reservation.as_ref().and_then(|value| value.binding_limit);
     if let Some(binding) = declared {
         let selected = ArenaLimits::for_binding(binding);
         limits.vertices = limits.vertices.min(selected.vertices);
@@ -82,47 +100,28 @@ pub(super) fn admit_meshes(
     if meshes.slots.len() != scene.instances.len() {
         return Err(RenderError::MeshSlotCount);
     }
-    let current = meshes
-        .updates
-        .as_ref()
-        .and_then(|updates| updates.state().map(|state| state.current.clone()));
-    let geometry: Vec<&SyntheticMesh> = current.as_ref().map_or_else(
-        || meshes.meshes.iter().collect(),
-        |rows| rows.iter().map(AsRef::as_ref).collect(),
-    );
-    let rows = geometry
-        .iter()
-        .enumerate()
-        .map(|(index, mesh)| {
-            // An added mesh the arena had no room for keeps its place.
-            if index >= meshes.meshes.len() && mesh.indices.is_empty() {
-                return Ok(arena.insert_empty());
-            }
-            let id = arena
-                .insert(&mesh.vertices, &mesh.indices)
-                .map_err(RenderError::Arena)?;
-            let bounded = arena.row(id).is_some_and(|row| {
-                row.bounds
-                    .iter()
-                    .flatten()
-                    .all(|value| value.abs() <= MESH_COORDINATE_LIMIT)
-            });
-            if bounded {
-                Ok(id)
-            } else {
-                Err(RenderError::Arena(
-                    crate::error::ArenaError::CoordinateLimit,
-                ))
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some(updates) = &meshes.updates {
-        let shelf = updates.state().map_or([0; 2], |state| state.shelf_room());
+    let authored = meshes.meshes.len();
+    let rows = if let Some(value) = &reservation {
+        insert_rows(
+            &mut arena,
+            authored,
+            value.current.iter().map(AsRef::as_ref),
+        )?
+    } else {
+        insert_rows(&mut arena, authored, meshes.meshes.iter())?
+    };
+    if meshes.updates.is_some() {
+        let shelf = reservation
+            .as_ref()
+            .map_or([0; 2], |value| value.shelf_room);
         arena
             .enable_live(declared.is_some(), shelf)
             .map_err(RenderError::Arena)?;
     }
-    for _ in rows.len()..meshes.capacity() {
+    let capacity = reservation
+        .as_ref()
+        .map_or(authored, |value| value.capacity);
+    for _ in rows.len()..capacity {
         arena.insert_empty();
     }
     let aloft = scene
@@ -140,7 +139,9 @@ pub(super) fn admit_meshes(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(RenderError::InvalidMeshSlot)?;
-    arena.retain_geometry(current.unwrap_or_default());
+    if let Some(value) = reservation {
+        arena.retain_geometry(value.current);
+    }
     Ok((arena, Some(MeshSelection { slots, aloft })))
 }
 

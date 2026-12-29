@@ -1,6 +1,6 @@
 //! Device-local material groups for the same publication the row route draws.
 
-use super::{LiveRows, MeshRows};
+use super::{MeshRows, live::LiveRows};
 use crate::synthetic::mesh_arena::MeshId;
 
 pub(in crate::synthetic) enum RowMaterial<'a> {

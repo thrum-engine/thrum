@@ -1,6 +1,6 @@
 use super::{ArenaError, ArenaLimits, INDEX_BYTES, MeshArena, MeshId, MeshVertex, VERTEX_BYTES};
 use crate::synthetic::mesh_route::admit_meshes;
-use crate::synthetic::mesh_rows::{LiveRows, MeshRows};
+use crate::synthetic::mesh_rows::{MeshRows, live::LiveRows};
 use crate::synthetic::{SyntheticMesh, SyntheticMeshChoice, SyntheticMeshes, SyntheticScene};
 use std::sync::Arc;
 

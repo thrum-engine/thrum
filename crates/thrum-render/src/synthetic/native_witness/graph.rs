@@ -7,6 +7,9 @@ use crate::graph::{
 use crate::pass_key::PassKey;
 use crate::resources::native::NativeGraph;
 
+pub(crate) const PASS: &str = "native stateful copy/select witness";
+pub(crate) const RESET_PASS: &str = "native witness reset";
+
 pub(super) fn append(
     graph: &mut FrameGraph,
     source: &ResourceId,
@@ -19,7 +22,7 @@ pub(super) fn append(
         layers: 1,
         mips: 1,
         samples: 1,
-        format: super::SCENE_FORMAT,
+        format: crate::render_config::SCENE_FORMAT,
         usage: wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::TEXTURE_BINDING
@@ -54,7 +57,7 @@ pub(super) fn append(
         ResourceScope::Imported { initialized: true },
     )?;
     graph.declare(
-        PassKey::NativeProviderBefore(super::RESET_PASS),
+        PassKey::NativeProviderBefore(RESET_PASS),
         PassBody {
             scope: PassScope::View(1),
             pipeline: None,
@@ -66,7 +69,7 @@ pub(super) fn append(
         },
     );
     let pass = graph.declare_native(
-        PassKey::NativeProvider(super::PASS),
+        PassKey::NativeProvider(PASS),
         PassBody {
             scope: PassScope::View(1),
             pipeline: None,

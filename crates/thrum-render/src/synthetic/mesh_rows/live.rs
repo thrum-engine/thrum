@@ -4,17 +4,17 @@ use std::{collections::VecDeque, sync::Arc};
 
 use super::{
     MeshRowError, MeshRowGeometry, MeshRowStatus, MeshRows, Publication, ROW_WRITE_BYTES,
-    shelf::LiveShelf, space::Space,
+    space::Space,
 };
 use crate::synthetic::mesh_arena::{
     ArenaBuffers, ArenaLimits, MeshArena, MeshId, MeshRow, VERTEX_BYTES,
 };
-use crate::synthetic::raytrace::{MeshStructure, RayShape};
+use crate::synthetic::raytrace::{RayShape, mesh::MeshStructure};
 
-pub(super) struct Replacement {
-    pub(super) id: MeshId,
-    pub(super) geometry: MeshRowGeometry,
-    pub(super) row: MeshRow,
+struct Replacement {
+    id: MeshId,
+    geometry: MeshRowGeometry,
+    row: MeshRow,
     old: Option<MeshRow>,
     ray: Option<MeshStructure>,
     build_ray: bool,
@@ -23,7 +23,7 @@ pub(super) struct Replacement {
 
 impl Replacement {
     /// The geometry of the mesh `id`, whose first vertex and first index have these places in the arena.
-    pub(super) fn new(
+    fn new(
         id: MeshId,
         geometry: MeshRowGeometry,
         [base_vertex, first_index]: [u32; 2],
@@ -48,7 +48,7 @@ impl Replacement {
     }
 
     /// Write all of it and have its row draw it from this recording on.
-    pub(super) fn show(
+    fn show(
         &mut self,
         arena: &mut MeshArena,
         device: &wgpu::Device,
@@ -534,5 +534,78 @@ impl LiveRows {
             }
         }
         self.switching = false;
+    }
+}
+
+/// What one arena has of the shelf.
+struct LiveShelf {
+    /// The shelf's first vertex and index in the arena.
+    base: [u32; 2],
+    room: [u32; 2],
+    /// The number of the mesh that each place was last submitted with.
+    shown: Vec<u64>,
+    /// All that was put by the last submitted picture, and by this recording.
+    followed: [u64; 2],
+    /// What this recording wrote, with each one's place and number.
+    written: Vec<(usize, u64, Replacement)>,
+}
+
+impl LiveShelf {
+    /// The shelf behind the arena's own content.
+    fn new(updates: &MeshRows, base: [u32; 2]) -> Option<Self> {
+        let state = updates.state()?;
+        let shelf = state.shelf.as_ref()?;
+        Some(Self {
+            base,
+            room: shelf.room(),
+            shown: vec![0; shelf.places()],
+            followed: [0; 2],
+            written: Vec::new(),
+        })
+    }
+
+    /// The first vertex and index behind it.
+    fn end(&self) -> [u32; 2] {
+        [0, 1].map(|side| self.base[side] + self.room[side])
+    }
+
+    fn written(&self) -> impl Iterator<Item = &Replacement> {
+        self.written.iter().map(|(_, _, row)| row)
+    }
+
+    /// Write whatever was put here since the last submitted picture. One that
+    /// was recorded and not submitted is written again.
+    fn record(
+        &mut self,
+        updates: &MeshRows,
+        arena: &mut MeshArena,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(), MeshRowError> {
+        self.written.clear();
+        let state = updates.state().ok_or(MeshRowError::UnknownMesh)?;
+        let first = state.before_shelf();
+        let Some(shelf) = &state.shelf else {
+            return Ok(());
+        };
+        self.followed[1] = shelf.issued();
+        if self.followed[0] == shelf.issued() {
+            return Ok(());
+        }
+        for (place, stands) in shelf.changed(&self.shown) {
+            let at = [0, 1].map(|side| self.base[side] + stands.at[side]);
+            let id = MeshId::selected(first + place)?;
+            let mut row = Replacement::new(id, stands.geometry.clone(), at)?;
+            row.show(arena, device, queue)?;
+            self.written.push((place, stands.number, row));
+        }
+        Ok(())
+    }
+
+    fn submitted(&mut self) {
+        for (place, number, _) in self.written.drain(..) {
+            self.shown[place] = number;
+        }
+        self.followed[0] = self.followed[1];
     }
 }

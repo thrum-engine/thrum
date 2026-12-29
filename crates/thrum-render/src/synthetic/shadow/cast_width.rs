@@ -2,7 +2,7 @@
 
 use glam::DVec3;
 
-use super::super::mesh_arena::MeshVertex;
+use super::super::mesh::MeshVertex;
 
 /// A sampled interior point gives a lower bound: no ball centred there can
 /// cross the nearest triangle. Search at registration, independently of the Sun.

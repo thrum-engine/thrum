@@ -404,7 +404,7 @@ fn metal_native_witness_report_uses_the_prepared_binding_after_capture_rebind() 
         assert_eq!(host.native_witness_report(), Some(before));
         assert_eq!(
             host.native_provider_report().unwrap().pass,
-            crate::synthetic::native_witness::PASS
+            crate::synthetic::native_witness::graph::PASS
         );
         assert!(host.reject_native_provider());
         host.advance(Duration::ZERO)

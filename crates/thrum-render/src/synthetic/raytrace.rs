@@ -8,19 +8,21 @@ use crate::graph::PassBody;
 use crate::pass_key::PassKey;
 use std::sync::Mutex;
 
-use super::mesh_arena::{ArenaBuffers, MeshArena, MeshId, MeshRow, VERTEX_BYTES};
-use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::LiveRows};
+use super::mesh_arena::{MeshArena, MeshId};
+use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::live::LiveRows};
 use crate::capabilities::{DeviceContext, LampShadowMethod};
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassKind, PassScope, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
 use crate::graph_record::RecordBinding;
+use mesh::MeshStructure;
 
 pub(super) mod ambient;
 pub(crate) mod batch;
 pub(super) mod compute;
 pub(super) mod hit_radiance;
+pub(super) mod mesh;
 mod motion;
 pub(super) mod normals;
 mod placements;
@@ -153,65 +155,6 @@ pub(crate) struct RetainedRayMeshes {
     meshes: Vec<MeshStructure>,
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     probe: Option<RayBuildProbe>,
-}
-
-#[derive(Clone)]
-pub(super) struct MeshStructure {
-    pub(super) blas: wgpu::Blas,
-    size: wgpu::BlasTriangleGeometrySizeDescriptor,
-    row: MeshRow,
-    pub(super) normals: Option<RayNormals>,
-}
-
-impl MeshStructure {
-    pub(super) fn new_with_normals(
-        device: &wgpu::Device,
-        row: MeshRow,
-        normals: Option<RayNormals>,
-    ) -> Result<Self, RenderError> {
-        if row.index_count / 3 > device.limits().max_blas_primitive_count {
-            return Err(RenderError::RayPrimitiveLimit);
-        }
-        let size = wgpu::BlasTriangleGeometrySizeDescriptor {
-            vertex_format: wgpu::VertexFormat::Float32x3,
-            vertex_count: row.vertex_count,
-            index_format: Some(wgpu::IndexFormat::Uint32),
-            index_count: Some(row.index_count),
-            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
-        };
-        let blas = device.create_blas(
-            &wgpu::CreateBlasDescriptor {
-                label: Some("mesh ray structure"),
-                flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-                update_mode: wgpu::AccelerationStructureUpdateMode::Build,
-            },
-            wgpu::BlasGeometrySizeDescriptors::Triangles {
-                descriptors: vec![size.clone()],
-            },
-        );
-        Ok(Self {
-            blas,
-            size,
-            row,
-            normals,
-        })
-    }
-
-    pub(super) fn build<'a>(&'a self, buffers: &'a ArenaBuffers) -> wgpu::BlasBuildEntry<'a> {
-        wgpu::BlasBuildEntry {
-            blas: &self.blas,
-            geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
-                size: &self.size,
-                vertex_buffer: &buffers.vertices,
-                first_vertex: self.row.base_vertex,
-                vertex_stride: VERTEX_BYTES,
-                index_buffer: Some(&buffers.indices),
-                first_index: Some(self.row.first_index),
-                transform_buffer: None,
-                transform_buffer_offset: None,
-            }]),
-        }
-    }
 }
 
 pub(super) struct SceneStructure {

@@ -1,7 +1,6 @@
 //! Labelled composition diagnostic, disabled for ordinary scene rendering.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod metal;
-use super::{RenderError, SCENE_FORMAT};
 use crate::{
     capabilities::DeviceContext,
     device::PipelineDevice,
@@ -12,6 +11,7 @@ use crate::{
         TwinReason,
     },
 };
+use crate::{error::RenderError, render_config::SCENE_FORMAT};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -20,9 +20,8 @@ use std::{
     },
 };
 
-pub(crate) const PASS: &str = "native stateful copy/select witness";
-pub(crate) const RESET_PASS: &str = "native witness reset";
-mod graph;
+pub(crate) mod graph;
+use graph::PASS;
 
 /// Explicit diagnostic selection. Ordinary scenes leave this disabled.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

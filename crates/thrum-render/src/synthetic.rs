@@ -77,9 +77,11 @@ pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
 mod live_materials;
 mod look;
 use crate::device::RenderPipeline;
+mod mesh;
 mod mesh_arena;
 mod mesh_route;
 pub mod mesh_rows;
+mod mesh_selection;
 mod monitor_publish;
 mod monitor_sheet;
 pub(crate) mod native_witness;
@@ -167,11 +169,6 @@ use crate::render_config::{MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT};
 
 const VIEW_BYTES: usize = view::VIEW_BYTES;
 const VIEW_SLOTS: u32 = 2;
-const CUBE_INDICES: [u16; 36] = [
-    0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7, 8, 9, 10, 10, 9, 11, 12, 13, 14, 14, 13, 15, 16, 17, 18,
-    18, 17, 19, 20, 21, 22, 22, 21, 23,
-];
-
 /// Immutable CPU scene, converted at prepare time rather than each draw.
 #[derive(Clone, Debug)]
 #[expect(
@@ -260,70 +257,8 @@ pub struct SyntheticScene {
     carried: Vec<u32>,
 }
 
-pub use mesh_arena::MeshVertex as SyntheticVertex;
-
-/// One indexed triangle list in its local space. Triangles wind
-/// counter-clockwise seen from outside.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SyntheticMesh {
-    /// Vertices, at most the device's storage-binding limit over all meshes.
-    pub vertices: Vec<SyntheticVertex>,
-    /// Triangle-list indices into this mesh's own `vertices`.
-    pub indices: Vec<u32>,
-}
-
-/// One logical slot's mesh.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SyntheticMeshChoice {
-    /// The unit cube every scene without a selection draws.
-    Cube,
-    /// An index into [`SyntheticMeshes::meshes`].
-    Mesh(u32),
-}
-
-/// Authored meshes and each logical instance slot's choice among them.
-///
-/// The choice belongs to the slot, not to an entity: it survives short
-/// uploads, inactive slots, physical compaction and class changes, and an
-/// entity that reuses a slot draws that slot's mesh. A row overrules it by
-/// naming a mesh of its own ([`InstanceRecord::set_mesh`] and
-/// [`crate::extract::RenderRow::with_mesh`]), on any tick.
-///
-/// Preparation checks the whole selection before any GPU work and refuses it
-/// when:
-/// - `slots` does not hold exactly one choice per scene instance;
-/// - a choice names an index outside `meshes`;
-/// - a mesh has no triangles, an index count that is not a multiple of
-///   three, an index at or past its vertex count, or a non-finite value;
-/// - a mesh has a referenced coordinate beyond ±1e30 m, so its transformed
-///   bounds could not be represented;
-/// - the meshes exceed the device's vertex or index storage limits.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SyntheticMeshes {
-    /// Authored meshes, in addition to the cube.
-    pub meshes: Vec<SyntheticMesh>,
-    /// One choice per scene instance, in logical-slot order.
-    pub slots: Vec<SyntheticMeshChoice>,
-    /// Optional publication handshake for bounded live replacement of these rows.
-    pub updates: Option<mesh_rows::MeshRows>,
-}
-
-impl SyntheticMeshes {
-    /// How many meshes a row can choose among: the authored ones, and any
-    /// spare places [`mesh_rows::MeshRows::with_spare_meshes`] reserved.
-    #[must_use]
-    pub fn capacity(&self) -> usize {
-        self.updates
-            .as_ref()
-            .map_or(self.meshes.len(), mesh_rows::MeshRows::capacity)
-    }
-}
-
-/// The largest admitted mesh coordinate magnitude. Upload admits transform
-/// components up to 1e6, so a transformed bound (three basis products plus a
-/// translation, then a unit light axis) stays below 1e37, inside `f32`'s
-/// 3.4e38, through the Sun fit and containment.
-const MESH_COORDINATE_LIMIT: f32 = 1e30;
+pub use mesh::{MeshVertex as SyntheticVertex, SyntheticMesh};
+pub use mesh_selection::{SyntheticMeshChoice, SyntheticMeshes};
 
 impl SyntheticScene {
     pub(crate) fn keeps_changing(&self) -> bool {
@@ -660,7 +595,7 @@ pub struct PreparedSynthetic {
     probe_volume: Option<Box<probe_volume::ProbeVolume>>,
     /// Whether any prepared material in this scene selects the thin translucent closure.
     pub(super) translucent: bool,
-    row_updates: Option<mesh_rows::LiveRows>,
+    row_updates: Option<mesh_rows::live::LiveRows>,
     /// Scenes that select meshes draw per bucket; others keep the legacy
     /// single-pipeline route.
     bucket_route: Option<BucketRoute>,

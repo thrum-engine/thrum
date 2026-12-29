@@ -10,15 +10,15 @@ use std::{
     rc::Rc as ReaderRef,
 };
 
-use super::SyntheticMesh;
-use super::mesh_arena::{ArenaLimits, check};
+use super::mesh::SyntheticMesh;
+mod geometry;
 mod host;
-mod live;
+pub(super) mod live;
 pub(super) mod material;
 mod shelf;
 mod space;
-pub use super::mesh_arena::ArenaError as MeshRowError;
-pub(super) use live::LiveRows;
+pub use crate::error::ArenaError as MeshRowError;
+pub use geometry::MeshRowGeometry;
 
 /// Maximum geometry bytes written by the row route in one frame (1 MiB).
 pub const ROW_WRITE_BYTES: u64 = 1 << 20;
@@ -44,85 +44,6 @@ pub struct MeshRowReport {
     pub reserved_bytes: u64,
 }
 
-/// Validated, packed geometry, prepared before the render thread takes it.
-#[derive(Clone, Debug)]
-pub struct MeshRowGeometry {
-    pub(super) mesh: Arc<SyntheticMesh>,
-    pub(super) vertices: Arc<[u8]>,
-    pub(super) indices: Arc<[u8]>,
-    pub(super) bounds: [[f32; 3]; 2],
-    pub(super) cast_width: f32,
-}
-
-impl MeshRowGeometry {
-    /// Apply the arena's admission and pack one row on the caller's thread.
-    /// `max_binding` is the most bytes one of the mesh's two arrays may take on
-    /// the device: [`RenderWorld::mesh_row_binding_limit`](crate::runtime::RenderWorld::mesh_row_binding_limit).
-    /// # Errors
-    /// Returns a named admission error without changing any row.
-    pub fn new(mesh: SyntheticMesh, max_binding: u64) -> Result<Self, MeshRowError> {
-        Self::casting(mesh, max_binding, None)
-    }
-
-    /// A mesh whose [cast width](Self::cast_width) is known, as every level of
-    /// detail of one shape has the same. Measuring it takes longer than all the
-    /// rest.
-    /// # Errors
-    /// Returns a named admission error without changing any row.
-    pub fn with_cast_width(
-        mesh: SyntheticMesh,
-        max_binding: u64,
-        cast_width: f32,
-    ) -> Result<Self, MeshRowError> {
-        Self::casting(mesh, max_binding, Some(cast_width))
-    }
-
-    /// The width that says how far off the mesh still casts the Sun's shadow:
-    /// that of the largest ball it fills or holds, on its own axes.
-    pub fn cast_width(&self) -> f32 {
-        self.cast_width
-    }
-
-    fn casting(
-        mesh: SyntheticMesh,
-        max_binding: u64,
-        width: Option<f32>,
-    ) -> Result<Self, MeshRowError> {
-        let bounds = check(&mesh.vertices, &mesh.indices)?;
-        let limits = ArenaLimits::for_binding(max_binding);
-        if mesh.vertices.len() as u64 > u64::from(limits.vertices)
-            || mesh.indices.len() as u64 > u64::from(limits.indices)
-        {
-            return Err(MeshRowError::Capacity);
-        }
-        let vertices = bytemuck::cast_slice(&mesh.vertices).to_vec().into();
-        let indices = bytemuck::cast_slice(&mesh.indices).to_vec().into();
-        Ok(Self {
-            cast_width: width.unwrap_or_else(|| {
-                super::shadow::cast_width::measure(&mesh.vertices, &mesh.indices, bounds)
-            }),
-            mesh: Arc::new(mesh),
-            vertices,
-            indices,
-            bounds,
-        })
-    }
-
-    /// How many vertices and indices it has.
-    fn counts(&self) -> Result<[u32; 2], MeshRowError> {
-        let count = |many: usize| u32::try_from(many).map_err(|_| MeshRowError::Capacity);
-        Ok([
-            count(self.mesh.vertices.len())?,
-            count(self.mesh.indices.len())?,
-        ])
-    }
-
-    /// Geometry retained for initial preparation and device reconstruction.
-    pub fn mesh(&self) -> &SyntheticMesh {
-        &self.mesh
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -145,34 +66,34 @@ pub enum MeshRowStatus {
 }
 
 #[derive(Debug)]
-pub(super) struct Publication {
-    pub(super) serial: u64,
-    pub(super) generation: u64,
-    pub(super) rows: Vec<(usize, MeshRowGeometry)>,
-    pub(super) base_colours: Option<Vec<Option<wgpu::TextureView>>>,
-    pub(super) base_colour_means: Option<Vec<Option<[f32; 3]>>>,
-    pub(super) status: MeshRowStatus,
-    pub(super) offered: bool,
-    pub(super) identity: Option<RowPublicationIdentity>,
+struct Publication {
+    serial: u64,
+    generation: u64,
+    rows: Vec<(usize, MeshRowGeometry)>,
+    base_colours: Option<Vec<Option<wgpu::TextureView>>>,
+    base_colour_means: Option<Vec<Option<[f32; 3]>>>,
+    status: MeshRowStatus,
+    offered: bool,
+    identity: Option<RowPublicationIdentity>,
 }
 
 #[derive(Debug)]
-pub(super) struct State {
-    pub(super) next_publication: u64,
-    pub(super) report: MeshRowReport,
-    pub(super) binding_limit: Option<u64>,
-    pub(super) current: Vec<Arc<SyntheticMesh>>,
-    pub(super) base_colour_rows: Vec<bool>,
-    pub(super) identity: Option<RowPublicationIdentity>,
-    pub(super) pending: Option<Publication>,
+struct State {
+    next_publication: u64,
+    report: MeshRowReport,
+    binding_limit: Option<u64>,
+    current: Vec<Arc<SyntheticMesh>>,
+    base_colour_rows: Vec<bool>,
+    identity: Option<RowPublicationIdentity>,
+    pending: Option<Publication>,
     /// Places for meshes beyond `current`, taken in order.
-    pub(super) spare: usize,
+    spare: usize,
     /// A prepared arena has its rows, so `spare` can only be taken.
-    pub(super) prepared: bool,
+    prepared: bool,
     /// Meshes added and not yet submitted, in index order after `current`.
-    pub(super) added: std::collections::VecDeque<Added>,
+    added: std::collections::VecDeque<Added>,
     /// Rows whose added mesh the arena had no room for.
-    pub(super) refused: Vec<usize>,
+    refused: Vec<usize>,
     /// Meshes that come and go, in the places after all others.
     shelf: Option<shelf::Shelf>,
 }
@@ -188,17 +109,17 @@ impl State {
     }
 
     /// Vertices and indices that the arena keeps for the shelf.
-    pub(super) fn shelf_room(&self) -> [u32; 2] {
+    fn shelf_room(&self) -> [u32; 2] {
         self.shelf.as_ref().map_or([0; 2], shelf::Shelf::room)
     }
 }
 
 /// One added mesh on its way to the arena.
 #[derive(Debug)]
-pub(super) struct Added {
-    pub(super) geometry: MeshRowGeometry,
+struct Added {
+    geometry: MeshRowGeometry,
     /// The arena could not hold it; its place stays empty.
-    pub(super) refused: bool,
+    refused: bool,
 }
 
 /// Identity of the content publication shown by the row reader.
@@ -210,6 +131,14 @@ pub struct RowPublicationIdentity {
     pub generation: u64,
     /// Digest of the manifest this publication draws.
     pub manifest: [u8; 32],
+}
+
+/// A coherent preparation snapshot. The arena retains these mesh references for reconstruction.
+pub(super) struct ArenaReservation {
+    pub(super) binding_limit: Option<u64>,
+    pub(super) current: Vec<Arc<SyntheticMesh>>,
+    pub(super) capacity: usize,
+    pub(super) shelf_room: [u32; 2],
 }
 
 /// Generic row reader connected by the game to a publication owner.
@@ -225,12 +154,12 @@ impl PartialEq for MeshRows {
 
 impl MeshRows {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn state(&self) -> Option<ReaderGuard<'_, State>> {
+    fn state(&self) -> Option<ReaderGuard<'_, State>> {
         self.0.lock().ok()
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(super) fn state(&self) -> Option<ReaderGuard<'_, State>> {
+    fn state(&self) -> Option<ReaderGuard<'_, State>> {
         self.0.try_borrow_mut().ok()
     }
 
@@ -259,6 +188,16 @@ impl MeshRows {
             refused: Vec::new(),
             shelf: None,
         })))
+    }
+
+    pub(super) fn reservation(&self) -> Option<ArenaReservation> {
+        let state = self.state()?;
+        Some(ArenaReservation {
+            binding_limit: state.binding_limit,
+            current: state.current.clone(),
+            capacity: state.capacity(),
+            shelf_room: state.shelf_room(),
+        })
     }
 
     /// A copy of the meshes here now, for the scene that will draw them.
@@ -294,7 +233,7 @@ impl MeshRows {
     }
 
     /// Hold the places to those the prepared arena has.
-    pub(super) fn fix_places(&self, places: usize) {
+    fn fix_places(&self, places: usize) {
         if let Some(mut state) = self.state() {
             let shelved = state.capacity() - state.before_shelf();
             state.spare = places.saturating_sub(state.current.len() + state.added.len() + shelved);
@@ -570,6 +509,74 @@ impl MeshRows {
     pub fn discard_preparation(&self) {
         if let Some(mut state) = self.state() {
             state.pending = None;
+        }
+    }
+}
+
+impl MeshRows {
+    /// Keep `places` for meshes that come and go while the scene runs, with
+    /// room for this many vertices and indices in all of them together. The
+    /// arena reserves that room beside the rest. Set before preparation, after
+    /// [`Self::with_spare_meshes`].
+    #[must_use]
+    pub fn with_shelf(self, places: usize, vertices: u32, indices: u32) -> Self {
+        if let Some(mut state) = self.state()
+            && !state.prepared
+        {
+            state.shelf = Some(shelf::Shelf::new(places, [vertices, indices]));
+        }
+        self
+    }
+
+    /// Put a mesh on the shelf, and return the index a row names it by. The
+    /// next picture has all of it, however large it is. Unlike a mesh that is
+    /// [added](Self::add), it makes room again when it is
+    /// [taken off](Self::unshelve).
+    ///
+    /// ```
+    /// use thrum_render::synthetic::{SyntheticMesh, SyntheticVertex};
+    /// use thrum_render::synthetic::mesh_rows::{MeshRowError, MeshRowGeometry, MeshRows};
+    ///
+    /// let triangle = SyntheticMesh {
+    ///     vertices: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    ///         .map(|position| SyntheticVertex {
+    ///             position,
+    ///             normal: [0.0, 0.0, 1.0],
+    ///             uv: [0.0; 2],
+    ///             tangent: [1.0, 0.0, 0.0, 1.0],
+    ///         })
+    ///         .to_vec(),
+    ///     indices: vec![0, 1, 2],
+    /// };
+    /// let meshes = MeshRows::new(vec![triangle.clone()]).with_shelf(8, 3, 3);
+    /// let mesh = MeshRowGeometry::new(triangle, 1 << 20)?;
+    /// let index = meshes.shelve(&mesh)?;
+    /// assert_eq!(meshes.shelve(&mesh), Err(MeshRowError::Capacity));
+    /// meshes.unshelve(index);
+    /// assert_eq!(meshes.shelve(&mesh), Ok(index));
+    /// # Ok::<(), MeshRowError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Refuses a mesh that no place or no room is left for, and changes nothing.
+    pub fn shelve(&self, geometry: &MeshRowGeometry) -> Result<u32, MeshRowError> {
+        let counts = geometry.counts()?;
+        let mut state = self.state().ok_or(MeshRowError::Capacity)?;
+        let first = state.before_shelf();
+        let shelf = state.shelf.as_mut().ok_or(MeshRowError::Capacity)?;
+        shelf.insert(first, geometry, counts)
+    }
+
+    /// Take a mesh off the shelf. No row of the next picture may name it, as
+    /// another may stand there by then.
+    pub fn unshelve(&self, index: u32) {
+        let Some(mut state) = self.state() else {
+            return;
+        };
+        let first = state.before_shelf();
+        let place = (index as usize).checked_sub(first);
+        if let Some((shelf, place)) = state.shelf.as_mut().zip(place) {
+            shelf.remove(place);
         }
     }
 }

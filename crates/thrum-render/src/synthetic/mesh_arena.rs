@@ -18,114 +18,16 @@
 
 use std::ops::Range;
 
-use super::raytrace::{MeshStructure, RayShape};
+use super::mesh::{MeshVertex, SyntheticMesh, check, counts};
+use super::raytrace::{RayShape, mesh::MeshStructure};
+pub(super) mod row;
+pub(super) use row::{ArenaBuffers, MeshId, MeshRow, VERTEX_BYTES};
+use row::{INDEX_BYTES, VERTEX_STRIDE};
 
-/// One mesh vertex in local space, packed as the 48 bytes the camera and
-/// Sun caster shaders fetch.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct MeshVertex {
-    /// Local position.
-    pub position: [f32; 3],
-    /// Unit normal, transformed by the instance's normal basis.
-    pub normal: [f32; 3],
-    /// Material texture coordinate.
-    pub uv: [f32; 2],
-    /// Unit tangent and bitangent sign.
-    pub tangent: [f32; 4],
-}
-
-/// Bytes per packed vertex in the storage buffer.
-pub(super) const VERTEX_BYTES: u64 = VERTEX_STRIDE as u64;
-const VERTEX_STRIDE: usize = size_of::<crate::records::MeshVertex>();
-const INDEX_BYTES: u64 = 4;
 /// Room each live buffer keeps for meshes that grow under editing.
 const LIVE_GROWTH_BYTES: u64 = 16 << 20;
 
-impl MeshVertex {
-    fn finite(&self) -> bool {
-        self.position
-            .iter()
-            .chain(&self.normal)
-            .chain(&self.uv)
-            .chain(&self.tangent)
-            .all(|value| value.is_finite())
-    }
-
-    fn pack(&self, bytes: &mut Vec<u8>) {
-        let record: crate::records::MeshVertex = bytemuck::cast(*self);
-        bytes.extend_from_slice(bytemuck::bytes_of(&record));
-    }
-}
-
-/// A stable mesh identity.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(super) struct MeshId(u32);
-
-impl MeshId {
-    /// The outward-wound cube, always row 0.
-    pub(super) const CUBE: Self = Self(0);
-    /// The cube with each triangle's winding reversed, for the orthographic
-    /// diagnostic. It shares the cube's vertices (base vertex 0), so a draw
-    /// selects it by index-buffer offset alone, as the fixture always has.
-    pub(super) const CUBE_REVERSED: Self = Self(1);
-
-    /// Rows before the scene's own meshes.
-    const BUILT_IN: usize = 2;
-
-    pub(super) fn row(self) -> u32 {
-        self.0
-    }
-
-    /// The row at `index`, which the caller read from this arena.
-    pub(super) fn at(index: usize) -> Self {
-        Self(u32::try_from(index).unwrap_or(u32::MAX))
-    }
-
-    pub(super) fn selected(index: usize) -> Result<Self, ArenaError> {
-        u32::try_from(index)
-            .ok()
-            .and_then(|v| v.checked_add(2))
-            .map(Self)
-            .ok_or(ArenaError::UnknownMesh)
-    }
-}
-
-/// Where a mesh lives in the arena, in draw-argument terms.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct MeshRow {
-    pub(super) first_index: u32,
-    pub(super) index_count: u32,
-    pub(super) base_vertex: u32,
-    pub(super) vertex_count: u32,
-    /// Local-space minimum and maximum corners.
-    pub(super) bounds: [[f32; 3]; 2],
-    pub(super) cast_width: f32,
-}
-
-impl MeshRow {
-    fn vertices(&self) -> Range<usize> {
-        self.base_vertex as usize..(self.base_vertex + self.vertex_count) as usize
-    }
-
-    fn indices(&self) -> Range<usize> {
-        self.first_index as usize..(self.first_index + self.index_count) as usize
-    }
-
-    /// The draw's base vertex. Rows are admitted within `i32`, so this only
-    /// fails on an arena built with limits past it.
-    pub(super) fn draw_base_vertex(&self) -> Result<i32, ArenaError> {
-        i32::try_from(self.base_vertex).map_err(|_| ArenaError::Capacity)
-    }
-
-    /// This row's byte range in the index buffer.
-    pub(super) fn index_bytes(&self) -> Range<u64> {
-        let range = self.indices();
-        range.start as u64 * INDEX_BYTES..range.end as u64 * INDEX_BYTES
-    }
-}
-
-pub use crate::error::ArenaError;
+use crate::error::ArenaError;
 
 /// Vertex and index limits, in elements.
 #[derive(Clone, Copy, Debug)]
@@ -171,13 +73,6 @@ impl ArenaLimits {
     }
 }
 
-/// GPU copies of the arena. Replaced whole when the arena outgrows them.
-#[derive(Clone)]
-pub(super) struct ArenaBuffers {
-    pub(super) vertices: wgpu::Buffer,
-    pub(super) indices: wgpu::Buffer,
-}
-
 /// What an upload did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ArenaUpload {
@@ -200,7 +95,7 @@ pub(super) struct MeshArena {
     /// Each row as a shader traces it, on a device whose hardware does not.
     ray_shapes: Option<Vec<RayShape>>,
     live: bool,
-    live_geometry: Vec<std::sync::Arc<super::SyntheticMesh>>,
+    live_geometry: Vec<std::sync::Arc<SyntheticMesh>>,
 }
 
 impl MeshArena {
@@ -365,10 +260,10 @@ impl MeshArena {
         self.rows.len() - MeshId::BUILT_IN
     }
 
-    pub(super) fn retain_geometry(&mut self, geometry: Vec<std::sync::Arc<super::SyntheticMesh>>) {
+    pub(super) fn retain_geometry(&mut self, geometry: Vec<std::sync::Arc<SyntheticMesh>>) {
         self.live_geometry = geometry;
     }
-    pub(super) fn take_geometry(&mut self) -> Vec<std::sync::Arc<super::SyntheticMesh>> {
+    pub(super) fn take_geometry(&mut self) -> Vec<std::sync::Arc<SyntheticMesh>> {
         std::mem::take(&mut self.live_geometry)
     }
 
@@ -566,45 +461,10 @@ impl MeshArena {
     }
 }
 
-fn counts(vertices: &[MeshVertex], indices: &[u32]) -> Result<(u32, u32), ArenaError> {
-    Ok((
-        u32::try_from(vertices.len()).map_err(|_| ArenaError::Capacity)?,
-        u32::try_from(indices.len()).map_err(|_| ArenaError::Capacity)?,
-    ))
-}
-
-/// Check a mesh and return its local bounds.
-pub(super) fn check(vertices: &[MeshVertex], indices: &[u32]) -> Result<[[f32; 3]; 2], ArenaError> {
-    if indices.is_empty() || !indices.len().is_multiple_of(3) {
-        return Err(ArenaError::NotTriangles);
-    }
-    let (vertex_count, _) = counts(vertices, indices)?;
-    if let Some(&index) = indices.iter().find(|&&index| index >= vertex_count) {
-        return Err(ArenaError::IndexOutOfRange {
-            index,
-            vertex_count,
-        });
-    }
-    if !vertices.iter().all(MeshVertex::finite) {
-        return Err(ArenaError::NonFinite);
-    }
-    let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
-    // Only referenced vertices bound the mesh.
-    for &index in indices {
-        let position = vertices[index as usize].position;
-        if position
-            .iter()
-            .any(|value| value.abs() > super::MESH_COORDINATE_LIMIT)
-        {
-            return Err(ArenaError::CoordinateLimit);
-        }
-        for axis in 0..3 {
-            bounds[0][axis] = bounds[0][axis].min(position[axis]);
-            bounds[1][axis] = bounds[1][axis].max(position[axis]);
-        }
-    }
-    Ok(bounds)
-}
+const CUBE_INDICES: [u16; 36] = [
+    0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7, 8, 9, 10, 10, 9, 11, 12, 13, 14, 14, 13, 15, 16, 17, 18,
+    18, 17, 19, 20, 21, 22, 22, 21, 23,
+];
 
 /// The unit cube `synthetic.wgsl` evaluates from `vertex_index`: four corners
 /// per face, and the triangles of `CUBE_INDICES`.
@@ -642,10 +502,7 @@ fn cube() -> (Vec<MeshVertex>, Vec<u32>) {
             });
         }
     }
-    let indices = super::CUBE_INDICES
-        .iter()
-        .map(|&index| u32::from(index))
-        .collect();
+    let indices = CUBE_INDICES.iter().map(|&index| u32::from(index)).collect();
     (vertices, indices)
 }
 

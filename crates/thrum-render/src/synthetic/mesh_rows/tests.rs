@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{LiveRows, MeshRowError, MeshRowGeometry, MeshRowStatus, MeshRows};
+use super::{MeshRowError, MeshRowGeometry, MeshRowStatus, MeshRows, live::LiveRows};
 use crate::synthetic::mesh_arena::{ArenaLimits, MeshArena, MeshId, MeshRow};
 use crate::synthetic::mesh_route::admit_meshes;
 use crate::synthetic::{
@@ -180,4 +180,51 @@ fn packed_row_vertices_match_the_shader_storage_abi() {
     assert_eq!(std::mem::offset_of!(SyntheticVertex, normal), 12);
     assert_eq!(std::mem::offset_of!(SyntheticVertex, uv), 24);
     assert_eq!(std::mem::offset_of!(SyntheticVertex, tangent), 32);
+}
+
+#[test]
+fn shelf_changes_are_relative_to_each_submitted_picture() {
+    let reader = MeshRows::new(vec![triangle(3)]).with_shelf(1, 3, 3);
+    let mesh = MeshRowGeometry::new(triangle(3), PORTABLE).unwrap();
+    let changes = |submitted| {
+        let state = reader.state().expect("reader");
+        let shelf = state.shelf.as_ref().unwrap();
+        shelf
+            .changed(&[submitted])
+            .map(|(place, entry)| (place, entry.number, entry.at))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(changes(0), Vec::new());
+    assert_eq!(reader.shelve(&mesh), Ok(1));
+    let first = changes(0);
+    assert_eq!(first, [(0, 1, [0, 0])]);
+    // The other recording was discarded. Only the submitted reader can skip this upload.
+    assert_eq!(changes(1), Vec::new());
+    assert_eq!(changes(0), first);
+    reader.unshelve(1);
+    assert_eq!(changes(0), Vec::new());
+    assert_eq!(reader.shelve(&mesh), Ok(1));
+    assert_eq!(changes(1), [(0, 2, [0, 0])]);
+    assert_eq!(changes(0), changes(1));
+}
+
+#[test]
+fn refused_shelf_indices_return_the_reserved_vertices() {
+    let reader = MeshRows::new(vec![triangle(3)])
+        .with_spare_meshes(2)
+        .with_shelf(1, 3, 3)
+        .with_binding_limit(PORTABLE);
+    let reservation = reader.reservation().expect("reader");
+    assert_eq!(reservation.binding_limit, Some(PORTABLE));
+    assert_eq!(reservation.current.len(), 1);
+    assert_eq!(reservation.capacity, 4);
+    assert_eq!(reservation.shelf_room, [3, 3]);
+    let mut twice = triangle(3);
+    twice.indices.extend_from_within(..);
+    let too_large = MeshRowGeometry::new(twice, PORTABLE).unwrap();
+    assert_eq!(reader.shelve(&too_large), Err(MeshRowError::Capacity));
+    let fits = MeshRowGeometry::new(triangle(3), PORTABLE).unwrap();
+    assert_eq!(reader.shelve(&fits), Ok(3));
+    let state = reader.state().expect("reader");
+    assert_eq!(state.shelf.as_ref().unwrap().issued(), 1);
 }
