@@ -11,11 +11,7 @@ use thrum_core::StableId;
 
 #[cfg(feature = "dev")]
 use crate::made::Made;
-use crate::{
-    Data,
-    physics::{Rigid, check_edited},
-    save::kept::component,
-};
+use crate::{Data, physics::Change as BodyChange, save::kept::component};
 
 /// The handle for one spawned entity.
 ///
@@ -60,7 +56,10 @@ impl Entity {
 
 use thrum_core::{
     Handle,
-    sim::{Edit, EditWriter, EntityWriter, RegisteredWorldError, StructuralPermit, WorldRead},
+    sim::{
+        Edit, EditWriter, EntityWriter, RegisteredWorldError, RuleBarrier, StructuralPermit,
+        WorldRead,
+    },
 };
 
 use crate::{
@@ -284,7 +283,14 @@ impl Changes {
         columns: &[Column],
     ) -> Result {
         self.apply_family(candidate, world, bindings)?;
-        self.check(world, bindings, columns, "dev edit", &candidate.state)?;
+        self.check(
+            world,
+            bindings,
+            columns,
+            "dev edit",
+            &candidate.state,
+            &mut candidate.shapes,
+        )?;
         candidate.state.next_entity = self.next_entity;
         Ok(())
     }
@@ -792,6 +798,7 @@ impl Changes {
         columns: &[Column],
         rule: &str,
         state: &crate::runtime::State,
+        shapes: &mut ShapeEdits,
     ) -> Result {
         #[cfg(thrum_flat)]
         let _ = state;
@@ -832,14 +839,26 @@ impl Changes {
         if hangs && state.resource::<crate::doors3d::Hung>().is_none() {
             return Err(crate::doors3d::unstepped(rule));
         }
-        for (_, birth) in &self.spawns {
-            for hooks in crate::physics::bodies(columns) {
-                hooks.check_spawn(birth, &self.staging, rule)?;
+        for hooks in crate::physics::bodies(columns) {
+            for &(entity, _) in &self.spawns {
+                hooks.stage(shapes, world, bindings, entity, BodyChange::Born);
+            }
+            for (entity, change) in &self.sets {
+                hooks.stage(
+                    shapes,
+                    world,
+                    bindings,
+                    *entity,
+                    BodyChange::Component(change.column().type_id),
+                );
+            }
+            for edit in &self.family_edits {
+                if let FamilyEdit::Move(entity, _, _, _) = edit {
+                    hooks.stage(shapes, world, bindings, *entity, BodyChange::Rehung);
+                }
             }
         }
-        for hooks in crate::physics::bodies(columns) {
-            (hooks.check_edits)(self, world, bindings, rule)?;
-        }
+        shapes.name_rule(rule);
         let real_despawns = self
             .despawns
             .iter()
@@ -847,88 +866,6 @@ impl Changes {
             .count();
         if world.capacity() - self.family.len() + real_despawns < self.spawns.len() {
             return Err(capacity_error(rule));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_body_edits<B: Rigid>(
-        &mut self,
-        world: &WorldRead<'_>,
-        bindings: &Bindings,
-        rule: &str,
-    ) -> Result {
-        let body_key = Column::of::<B>().key;
-        let collider_key = Column::of::<B::Collider>().key;
-        let transform_key = Column::of::<B::Transform>().key;
-        let mut touched = Vec::new();
-        for (entity, change) in &self.sets {
-            let key = change.column().key;
-            if (key == body_key || key == collider_key)
-                && !self.despawns.contains(entity)
-                && !touched.contains(entity)
-            {
-                touched.push(*entity);
-            }
-        }
-        if touched.is_empty() {
-            return Ok(());
-        }
-        let mut reshaped = Vec::new();
-        for entity in touched {
-            let Some(handle) = world.handle(entity.stable()) else {
-                continue;
-            };
-            let existing_body = component::<B>(world, bindings, handle);
-            let existing_collider = component::<B::Collider>(world, bindings, handle);
-            let mut body = existing_body;
-            let mut body_edited = false;
-            let mut collider = existing_collider;
-            let mut at = component(world, bindings, handle).unwrap_or(B::Transform::ORIGIN);
-            for (target, change) in &self.sets {
-                if *target != entity {
-                    continue;
-                }
-                let key = change.column().key;
-                if key == body_key {
-                    body = change
-                        .value()
-                        .and_then(|v| v.downcast_ref::<Stored<B>>().map(|s| s.0));
-                    body_edited = true;
-                } else if key == collider_key {
-                    collider = change
-                        .value()
-                        .and_then(|v| v.downcast_ref::<Stored<B::Collider>>().map(|s| s.0));
-                } else if key == transform_key
-                    && let Some(next) = change
-                        .value()
-                        .and_then(|v| v.downcast_ref::<Stored<B::Transform>>().map(|s| s.0))
-                {
-                    at = next;
-                }
-            }
-            check_edited(rule, body, collider, at)?;
-            if let (Some(body), Some(collider)) = (body, collider) {
-                let updated = if body_edited {
-                    let mut shaped = body.shaped_by(collider, at);
-                    if existing_body.is_some() {
-                        shaped.mark_support_changed();
-                    }
-                    shaped
-                } else {
-                    body.reshaped_by(existing_collider, collider, at)
-                };
-                reshaped.push((entity, updated));
-            }
-        }
-        for (entity, body) in reshaped {
-            self.sets
-                .retain(|(target, change)| !(*target == entity && change.column().key == body_key));
-            let change = self
-                .pool
-                .lock()
-                .expect("structural edit pool")
-                .component(ComponentChange(Some(Stored(body))));
-            self.sets.push((entity, change));
         }
         Ok(())
     }
@@ -1137,7 +1074,6 @@ unsafe impl Param for Entities<'_> {
         }
         let world = context.world.as_ref().expect("authoritative rule").read();
         state.apply_family(context.candidate, &world, context.bindings)?;
-        state.family_edits.clear();
         context
             .candidate
             .replaced_glyphs
@@ -1148,7 +1084,9 @@ unsafe impl Param for Entities<'_> {
             context.columns,
             context.name,
             &context.candidate.state,
+            &mut context.candidate.shapes,
         )?;
+        state.family_edits.clear();
         context.candidate.state.next_entity = state.next_entity;
         Ok(())
     }
@@ -1161,6 +1099,62 @@ pub(crate) struct EditPool {
     prefab_buffers: Option<PrefabBuffers>,
     #[cfg(feature = "dev")]
     pub(crate) makers: crate::made::Makers,
+}
+
+/// Consequences of structural and direct edits in one ordered rule.
+/// Each dimension supplies a typed buffer only when it is first needed.
+#[derive(Default)]
+pub(crate) struct ShapeEdits {
+    lanes: [Option<Box<dyn ShapeLane>>; 2],
+    rule: String,
+}
+
+pub(crate) trait ShapeLane: Any + Send + Sync {
+    fn is_empty(&self) -> bool;
+    fn clear(&mut self);
+    fn settle(
+        &mut self,
+        barrier: &mut RuleBarrier<'_>,
+        bindings: &Bindings,
+        tree: &family::Tree,
+        rule: &str,
+    ) -> Result;
+}
+
+impl ShapeEdits {
+    pub(crate) fn for_dimension<L: ShapeLane + Default>(&mut self, rank: usize) -> &mut L {
+        let lane = self.lanes[rank].get_or_insert_with(|| Box::new(L::default()));
+        (lane.as_mut() as &mut dyn Any)
+            .downcast_mut()
+            .expect("one solver per dimension")
+    }
+    pub(crate) fn pending(&self) -> bool {
+        self.lanes.iter().flatten().any(|lane| !lane.is_empty())
+    }
+    pub(crate) fn name_rule(&mut self, name: &str) {
+        if self.pending() && self.rule != name {
+            name.clone_into(&mut self.rule);
+        }
+    }
+    pub(crate) fn clear(&mut self) {
+        for lane in self.lanes.iter_mut().flatten() {
+            lane.clear();
+        }
+    }
+    pub(crate) fn settle(
+        &mut self,
+        barrier: &mut RuleBarrier<'_>,
+        bindings: &Bindings,
+        tree: &family::Tree,
+    ) -> Result {
+        for lane in self.lanes.iter_mut().flatten() {
+            if !lane.is_empty() {
+                lane.settle(barrier, bindings, tree, &self.rule)?;
+                lane.clear();
+            }
+        }
+        Ok(())
+    }
 }
 
 struct PrefabBuffers {
@@ -1305,25 +1299,6 @@ impl Birth {
         }
     }
 
-    /// What is wrong with a rigid body this spawn would make, if anything. A prefab as it was
-    /// declared was checked at startup.
-    pub(crate) fn body_fault<B: Rigid>(&self, staging: &Mutex<Staging>) -> Option<String> {
-        let declared = matches!(self.value, BirthValue::Prefab(_)) && !self.overridden;
-        if declared && self.changes.is_empty() {
-            return None;
-        }
-        let body = self.get::<B>(staging);
-        let collider = self.get::<B::Collider>(staging);
-        if body.is_none() && collider.is_none() {
-            return None;
-        }
-        B::fault(
-            body,
-            collider,
-            self.get(staging).unwrap_or(B::Transform::ORIGIN),
-        )
-    }
-
     fn get<T: Component>(&self, staging: &Mutex<Staging>) -> Option<T> {
         let two = self.two.and_then(|pose| Pose::Two(pose).get());
         let three = self.three.and_then(|pose| Pose::Three(pose).get());
@@ -1358,54 +1333,22 @@ impl Birth {
         }
     }
 
-    /// Write this entity's body, if it has one. A rigid body meets its collider as it is born:
-    /// its mass, shape, place and turn are set before any rule reads it, even when it is
-    /// copied from another shaped body.
-    pub(crate) fn fill_body<B: Rigid>(
-        &self,
-        staging: &Mutex<Staging>,
-        writer: &mut EntityWriter<'_>,
-    ) -> std::result::Result<bool, RegisteredWorldError> {
-        let Some(body) = self.get::<B>(staging) else {
-            return Ok(false);
-        };
-        let Some(collider) = self.get(staging) else {
-            return Ok(false);
-        };
-        let at = self.get(staging).unwrap_or(B::Transform::ORIGIN);
-        writer.add(Stored(body.shaped_by(collider, at)))?;
-        Ok(true)
-    }
-
     pub(crate) fn fill(
         &self,
         writer: &mut EntityWriter<'_>,
         staging: &Mutex<Staging>,
     ) -> std::result::Result<(), RegisteredWorldError> {
         let poses = [self.two.map(Pose::Two), self.three.map(Pose::Three)];
-        let mut bodies = staging.lock().expect("prefab spawn staging").bodies;
-        for body in &mut bodies {
-            if let Some(hooks) = *body
-                && !(hooks.spawn)(self, staging, writer)?
-            {
-                *body = None;
-            }
-        }
-        let bodies = bodies.map(|hooks| hooks.map(|hooks| (hooks.body)()));
         let placed = |column: Column| {
-            bodies.iter().flatten().any(|body| body.key == column.key)
-                || poses
-                    .iter()
-                    .flatten()
-                    .any(|pose| pose.column().key == column.key)
+            poses
+                .iter()
+                .flatten()
+                .any(|pose| pose.column().key == column.key)
         };
         let at = |column: Column| placed(column) || self.change(column).is_some();
         match &self.value {
             BirthValue::Tuple(value)
-                if self.two.is_none()
-                    && self.three.is_none()
-                    && self.changes.is_empty()
-                    && bodies.iter().all(Option::is_none) =>
+                if self.two.is_none() && self.three.is_none() && self.changes.is_empty() =>
             {
                 value.fill(writer)?;
             }

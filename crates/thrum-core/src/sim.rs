@@ -40,10 +40,10 @@ pub use input::{ControlBinding, InputFrame, InputFrameError};
 pub use publication::{PublicationChanges, PublicationPage};
 pub use runtime::{
     ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
-    PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleColumn, RuleRows, RuleSetIdentity,
-    RuleStorage, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo,
-    StructuralPermit, TickError, TickGame, WorldImageError, WorldRead, WorldTxn, WritePermit,
-    WriteRead2,
+    PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier, RuleColumn, RuleRows,
+    RuleSetIdentity, RuleStorage, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError,
+    RuntimeUndo, StructuralPermit, TickError, TickGame, WorldImageError, WorldRead, WorldTxn,
+    WritePermit, WriteRead2,
 };
 pub use schedule::{
     Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId,

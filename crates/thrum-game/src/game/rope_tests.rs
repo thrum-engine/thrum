@@ -224,8 +224,15 @@ fn a_rule_that_changes_every_link_costs_in_proportion_to_them() -> Result {
             "change {index}: {short}, then {long}"
         );
         assert!(short <= 2 * LINKS as usize, "change {index}: {short}");
-        // Only a 2D body that a rule set going is known by its own transform.
-        assert_eq!(short == 0, index == 0, "change {index}: {short}");
+        // Changing velocity alone walks no ancestors, in either dimension.
+        if matches!(index, 0 | 2) {
+            assert_eq!([short, long], [0, 0], "velocity change {index}");
+        } else {
+            assert!(
+                short >= LINKS as usize,
+                "missing shape changes {index}: {short}"
+            );
+        }
     }
     Ok(())
 }

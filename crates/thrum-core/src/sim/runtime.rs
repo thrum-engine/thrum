@@ -544,6 +544,23 @@ pub trait TickGame {
             .map(|resources| -> &dyn crate::profile::StateEncode { resources })
     }
 
+    /// Whether this rule touched dependent values without staging a structural edit.
+    fn has_rule_edits(&self, _candidate: &Self::Candidate) -> bool {
+        false
+    }
+
+    /// Settle dependent values in the final tentative world before validating it.
+    ///
+    /// # Errors
+    /// The edited components violate a game invariant.
+    fn settle_rule_edits(
+        &self,
+        _barrier: &mut RuleBarrier<'_>,
+        _candidate: &mut Self::Candidate,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Validate a changed tentative world before the next ordered rule starts.
     /// Runs only for schedules constructed with rule boundaries and only when
     /// the callback staged an edit.
@@ -1708,14 +1725,15 @@ impl<G: TickGame> GameRuntime<G> {
                 }
                 for bound in wave {
                     let before = self.edits.len();
+                    let read = WorldRead {
+                        world: &self.world,
+                        nonce: self.nonce,
+                        system: Some(bound.id),
+                    };
                     match &bound.callback {
                         Callback::Serial(callback) => callback(
                             game,
-                            &WorldRead {
-                                world: &self.world,
-                                nonce: self.nonce,
-                                system: Some(bound.id),
-                            },
+                            &read,
                             self.executor,
                             next,
                             candidate,
@@ -1723,17 +1741,7 @@ impl<G: TickGame> GameRuntime<G> {
                         ),
                         Callback::Parallel(callback) => {
                             game.reset_parallel_output(&mut bound.output);
-                            callback(
-                                game,
-                                &WorldRead {
-                                    world: &self.world,
-                                    nonce: self.nonce,
-                                    system: Some(bound.id),
-                                },
-                                self.executor,
-                                next,
-                                &mut bound.output,
-                            )
+                            callback(game, &read, self.executor, next, &mut bound.output)
                         }
                         Callback::Direct(callback) => callback(
                             game,
@@ -1762,7 +1770,9 @@ impl<G: TickGame> GameRuntime<G> {
                         );
                     }
                     check_edit_system(&self.edits, before, bound.id)?;
-                    if self.rule_boundaries && !self.edits.is_empty() {
+                    if self.rule_boundaries
+                        && (!self.edits.is_empty() || game.has_rule_edits(candidate))
+                    {
                         ran_barrier = true;
                         apply_rule_edits(
                             &mut self.world,
@@ -1772,6 +1782,7 @@ impl<G: TickGame> GameRuntime<G> {
                             &mut self.staged_journal,
                             txn_undo,
                             self.nonce,
+                            bound.id,
                             next,
                             game,
                             candidate,
@@ -1917,6 +1928,7 @@ fn apply_rule_edits<G: TickGame>(
     journal: &mut Vec<StructuralChange>,
     undo: &mut WorldUndo,
     nonce: u64,
+    system: SystemId,
     tick: u64,
     game: &G,
     candidate: &mut G::Candidate,
@@ -1927,6 +1939,17 @@ fn apply_rule_edits<G: TickGame>(
     dirty.mark_and_clear(world, tick);
     scratch.apply(world, edits, candidate, tick, journal, Some(undo));
     edits.clear();
+    game.settle_rule_edits(
+        &mut RuleBarrier {
+            world,
+            undo,
+            dirty,
+            nonce,
+            system,
+        },
+        candidate,
+    )
+    .map_err(TickError::Game)?;
     game.after_rule_edits(
         &WorldRead {
             world,
@@ -2051,6 +2074,59 @@ impl<G: TickGame> GameRuntime<G> {
 
 mod rule_storage;
 pub use rule_storage::{RuleColumn, RuleRows, RuleStorage};
+
+/// Exclusive interval between applying an ordered rule’s structural edits
+/// and checking its invariants. No row projection can cross this interval.
+pub struct RuleBarrier<'a> {
+    world: &'a mut ColumnWorld,
+    undo: &'a mut WorldUndo,
+    dirty: &'a mut DirectDirty,
+    nonce: u64,
+    system: SystemId,
+}
+impl RuleBarrier<'_> {
+    /// The system whose edits have just been applied.
+    pub fn system_id(&self) -> SystemId {
+        self.system
+    }
+
+    /// The resulting tentative world, with the same read permissions as the rule.
+    pub fn read(&self) -> WorldRead<'_> {
+        WorldRead {
+            world: self.world,
+            nonce: self.nonce,
+            system: Some(self.system),
+        }
+    }
+
+    /// Replace a dependent value through this rule’s write permit. The original
+    /// value and its change tick participate in ordinary rollback and rewind.
+    ///
+    /// # Errors
+    /// The permit, handle, component presence or value is invalid.
+    pub fn replace<T: PartialEq + crate::profile::StateEncode + Send + Sync + 'static>(
+        &mut self,
+        permit: &WritePermit<T>,
+        handle: Handle,
+        value: T,
+    ) -> Result<(), RegisteredWorldError> {
+        if permit.nonce != self.nonce {
+            return Err(RegisteredWorldError::WrongRuntime);
+        }
+        if permit.system != self.system {
+            return Err(RegisteredWorldError::WrongSystem);
+        }
+        self.world
+            .with_index::<T, _>(permit.component, handle, |_| ())?;
+        self.world.apply_rule_column(
+            permit.component,
+            [(handle, value)],
+            self.undo,
+            self.dirty,
+            crate::profile::StateEncode::is_finite,
+        )
+    }
+}
 
 /// Checked immutable access to committed game components.
 pub struct WorldRead<'a> {

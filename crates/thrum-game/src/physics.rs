@@ -43,7 +43,7 @@ mod rigid;
 #[doc(hidden)]
 pub use rigid::Hooks;
 pub(crate) use rigid::{
-    MOVED, Moved, Rigid, SETTINGS, Seat, bodies, check_edited, refused, settle_written,
+    Change, MOVED, Moved, Rigid, SETTINGS, Seat, bodies, note_written, refused,
 };
 
 /// Stable identities at and above this are the level's pieces, so a body always comes
@@ -502,9 +502,9 @@ impl Body2d {
         self.on = None;
     }
 
-    /// Whether a fixed body's collider changed since the last step.
+    /// Whether a support changed since the last step.
     pub(crate) fn support_changed(&self) -> bool {
-        self.kind == Kind::Fixed && self.acceleration != Vec2::ZERO
+        self.kind != Kind::Dynamic && self.acceleration != Vec2::ZERO
     }
 }
 
@@ -564,23 +564,22 @@ impl Rigid for Body2d {
         }
         self.body = body;
         self.shaped = true;
-        if self.kind == Kind::Fixed {
-            self.mark_support_changed();
-        }
+        self.mark_support_changed();
         self
     }
 
-    /// Mark a fixed body's shape as changed so the next step wakes sleeping islands
+    /// Mark a support's shape as changed so the next step wakes sleeping islands
     /// previously resting on it or newly overlapped by it. Uses `acceleration`, which
-    /// fixed bodies do not otherwise use and `physics::step` clears each tick.
+    /// only dynamic bodies use for motion and `physics::step` clears each tick.
     fn mark_support_changed(&mut self) {
-        if self.kind == Kind::Fixed {
+        if self.kind != Kind::Dynamic {
             self.acceleration = vec2(1, 0);
         }
     }
 
-    fn needs_shaping(&self, old: &Self, _: Collider2d, _: Transform2d) -> bool {
+    fn needs_shaping(&self, old: &Self) -> bool {
         !self.shaped
+            || self.body.shape() != old.body.shape()
             || self.kind != old.kind
             || !self.placed.same_encoding(&old.placed)
             || !self.turned.same_encoding(&old.turned)
@@ -1422,7 +1421,14 @@ fn run(
         let mut stood = body;
         let left =
             !(at.position.same_encoding(&body2d.placed) && at.turn.same_encoding(&body2d.turned));
-        if let Some(moved) = Seat::moved(body2d.on, seat, left).filter(|_| left) {
+        let moved = Seat::moved(body2d.on, seat, left);
+        if body2d.support_changed()
+            || body2d.kind != Kind::Dynamic
+                && (resized || moved == Some(Moved::Rehung) || left && body2d.kind == Kind::Fixed)
+        {
+            contacts.contacts.moved_support(entity.stable());
+        }
+        if let Some(moved) = moved.filter(|_| left) {
             stood.position = planar(at.position);
             // The solver's own turn is nearer than one that has been through the transform.
             if body2d.kind != Kind::Dynamic || !at.turn.same_encoding(&body2d.turned) {
@@ -1451,18 +1457,12 @@ fn run(
                     body.angular = turns_to_radians(turn.0) / dt;
                     body.went = Some((body.linear, body.angular));
                 }
-                Kind::Kinematic => body = stood,
+                Kind::Kinematic | Kind::Fixed => body = stood,
                 Kind::Dynamic => {
                     stood.wake();
                     body = stood;
                 }
-                Kind::Fixed => {
-                    body = stood;
-                    contacts.contacts.moved_support(entity.stable());
-                }
             }
-        } else if body2d.support_changed() || resized && body2d.kind == Kind::Fixed {
-            contacts.contacts.moved_support(entity.stable());
         }
         if let Some(hung) = hung {
             hung.rank = Some(rank);

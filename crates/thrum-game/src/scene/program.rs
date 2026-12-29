@@ -744,7 +744,7 @@ impl Program {
                 for hooks in crate::physics::bodies(columns) {
                     let [body, collider, at] =
                         [hooks.body, hooks.collider, hooks.transform].map(|column| column());
-                    let writes = [body, collider].map(|column| {
+                    let writes = [body, collider, at].map(|column| {
                         accesses
                             .iter()
                             .any(|&(c, m)| c.key == column.key && m == AccessMode::Write)
@@ -754,10 +754,10 @@ impl Program {
                             add_access(&mut accesses, column, mode);
                         }
                     };
-                    if writes[0] {
+                    if writes[0] || writes[2] {
                         reach(collider, AccessMode::Read);
                     }
-                    if writes[1] {
+                    if writes[1] || writes[2] {
                         reach(body, AccessMode::Write);
                     }
                     if writes[0] || writes[1] {
@@ -2450,6 +2450,10 @@ fn set_phase(candidate: &mut Candidate, phase: Option<usize>) {
 }
 
 impl Authority {
+    pub(crate) fn rule_bindings(&self, id: SystemId) -> &Bindings {
+        &self.bound.0[id.0 as usize].bindings
+    }
+
     pub(crate) fn bindings(&self) -> &Bindings {
         &self.bound.0[0].bindings
     }

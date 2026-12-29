@@ -1964,3 +1964,53 @@ fn a_body_is_as_large_as_its_entity() {
     let stands = high(&game, small);
     assert!(near(stands, num(1.0), 0.02), "{stands:?}");
 }
+
+#[test]
+fn a_stationary_kinematic_floor_wakes_sleepers_when_its_support_changes() {
+    for edit in 0..3 {
+        let mut game = start_marked(|scene| {
+            scene.on_enter(|mut entities: Entities<'_>| {
+                entities.spawn((
+                    Transform2d::at(0, -0.5),
+                    Body2d::kinematic(),
+                    Collider2d::rect(8, 1),
+                    Support,
+                ));
+                entities.spawn((
+                    Transform2d::at(2, 0.5),
+                    Body2d::dynamic(),
+                    Collider2d::rect(1, 1),
+                    Upper,
+                ));
+            });
+            scene.rules(physics::step);
+        });
+        steps(&mut game, 120);
+        let floor = game.single::<With<Support>>().unwrap();
+        let top = game.single::<With<Upper>>().unwrap();
+        assert!(body(&game, top).asleep());
+        if edit == 0 {
+            game.run(move |mut entities: Entities<'_>| {
+                entities.insert(floor, Collider2d::rect(1, 1));
+            })
+            .unwrap();
+        } else {
+            game.run(move |mut poses: Query<'_, &mut Transform2d>| {
+                let pose = poses.get_mut(floor).unwrap();
+                if edit == 1 {
+                    pose.scale = num(0.1);
+                } else {
+                    pose.teleport(vec2(20, -0.5));
+                }
+            })
+            .unwrap();
+        }
+        steps(&mut game, 30);
+        assert!(
+            !body(&game, top).asleep() && at(&game, top).position.y < num(0.0),
+            "edit {edit}, y={:?}, asleep={}",
+            at(&game, top).position.y,
+            body(&game, top).asleep()
+        );
+    }
+}

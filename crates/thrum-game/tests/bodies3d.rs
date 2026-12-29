@@ -1044,3 +1044,80 @@ fn a_body_goes_and_comes_back_with_the_size_of_its_parent() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn a_hung_body_knows_its_mass_and_impulse_before_stepping() -> Result {
+    let mut game = started(|scene| scene.rules(physics3d::step));
+    let arm = game.spawn((Transform3d::at(5, 10, 0).scaled(2),))?;
+    let rock = game.spawn(ball_at(0, 0, 0))?;
+    hang(&mut game, rock, arm, Transform3d::at(0, 0, -1));
+    let free = game.spawn((
+        Transform3d::at(-5, 10, 0),
+        Body3d::dynamic(),
+        Collider3d::sphere(1),
+    ))?;
+    let mass = |game: &TestGame, who| body(game, who).mass_now();
+    assert!(
+        close(mass(&game, rock), mass(&game, free), 0.01),
+        "{:?} vs {:?}",
+        mass(&game, rock),
+        mass(&game, free)
+    );
+    game.run(move |mut bodies: Query<'_, &mut Body3d>| {
+        for entity in [rock, free] {
+            bodies.get_mut(entity).unwrap().impulse(vec3(0, 40, 0));
+        }
+    })?;
+    assert!(close(
+        body(&game, rock).velocity().y,
+        body(&game, free).velocity().y,
+        0.001
+    ));
+    game.run(move |mut poses: Query<'_, &mut Transform3d>| {
+        poses.get_mut(arm).unwrap().scale = Num::from(4);
+    })?;
+    assert!(close(mass(&game, rock), mass(&game, free) * 8, 0.1));
+    Ok(())
+}
+
+#[test]
+fn the_shape_barrier_uses_final_values_in_both_query_orders_and_rolls_back() -> Result {
+    let mut game = yard();
+    let first = game.spawn(ball_at(0, 0, 0))?;
+    let second = game.spawn(ball_at(5, 0, 0))?;
+    let full = game.spawn((
+        Transform3d::at(-5, 0, 0),
+        Body3d::dynamic(),
+        Collider3d::sphere(2),
+    ))?;
+    game.run(
+        move |mut q: Query<'_, (&mut Collider3d, &mut Transform3d)>| {
+            let (shape, at) = q.get_mut(first).unwrap();
+            *shape = Collider3d::sphere(1);
+            at.scale = Num::from(2);
+        },
+    )?;
+    game.run(
+        move |mut q: Query<'_, (&mut Transform3d, &mut Collider3d)>| {
+            let (at, shape) = q.get_mut(second).unwrap();
+            at.scale = Num::from(2);
+            *shape = Collider3d::sphere(1);
+        },
+    )?;
+    let expected = body(&game, full).mass_now();
+    assert_eq!(body(&game, first).mass_now(), expected);
+    assert_eq!(body(&game, second).mass_now(), expected);
+    let before = game.digest();
+    let error = game
+        .run(
+            move |mut q: Query<'_, &mut Transform3d>, mut entities: Entities<'_>| {
+                q.get_mut(first).unwrap().scale = Num::from(4);
+                entities.remove::<Collider3d>(second);
+            },
+        )
+        .expect_err("missing collider after the first mass is settled");
+    assert!(error.to_string().contains("T0251"), "{error}");
+    assert_eq!(game.digest(), before);
+    assert_eq!(body(&game, first).mass_now(), expected);
+    Ok(())
+}

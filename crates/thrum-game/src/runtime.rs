@@ -957,7 +957,7 @@ impl Clone for State {
 impl Candidate {
     pub(crate) fn for_program(program: &crate::scene::Program, capacity: usize) -> Self {
         let staging = if program.prefabs.is_empty() {
-            crate::prefab::staging::Staging::unused(&program.columns)
+            crate::prefab::staging::Staging::default()
         } else {
             crate::prefab::staging::Staging::new(&program.columns, capacity)
         };
@@ -1260,6 +1260,7 @@ pub(crate) type LiveDirectory = Arc<Vec<(Entity, Handle)>>;
     reason = "each flag records an independent fact about the tick being built"
 )]
 pub(crate) struct Candidate {
+    pub(crate) shapes: crate::entity::ShapeEdits,
     pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<crate::scene::RuleTrace>>,
@@ -1579,6 +1580,7 @@ impl TickGame for Authority {
         candidate.restored = None;
         candidate.save_requests.clear();
         candidate.recycle_edits();
+        candidate.shapes.clear();
         candidate.entities_valid = false;
         candidate.changed_entities.clear();
         candidate.staged_world_edits = false;
@@ -1593,6 +1595,22 @@ impl TickGame for Authority {
         candidate: &'a Candidate,
     ) -> Option<&'a dyn StateEncode> {
         Some(&candidate.state)
+    }
+
+    fn has_rule_edits(&self, candidate: &Candidate) -> bool {
+        candidate.shapes.pending()
+    }
+
+    fn settle_rule_edits(
+        &self,
+        barrier: &mut thrum_core::sim::RuleBarrier<'_>,
+        candidate: &mut Candidate,
+    ) -> Result {
+        candidate.shapes.settle(
+            barrier,
+            self.rule_bindings(barrier.system_id()),
+            &candidate.state.tree,
+        )
     }
 
     fn after_rule_edits(

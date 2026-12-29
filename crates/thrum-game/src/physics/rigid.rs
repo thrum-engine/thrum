@@ -5,21 +5,22 @@
 //! bodies it names. So a game with no 3D body links none of the 3D solver.
 use std::{
     any::{Any, TypeId},
-    sync::Mutex,
+    collections::HashMap,
 };
-
 use thrum_core::{
     Handle,
-    profile::StateEncode,
-    sim::{EntityWriter, LiveSlot, RegisteredWorldError, WorldRead},
+    sim::{RuleBarrier, WorldRead},
 };
 
 use super::Body2d;
 use crate::{
     Collider2d, Component, Data, Entity, Error, Result,
     data::Stored,
-    entity::{Birth, Changes, family::Climb},
-    prefab::{Prepared, staging::Staging},
+    entity::{
+        ShapeEdits, ShapeLane,
+        family::{Climb, Tree},
+    },
+    prefab::Prepared,
     rule::{
         access::{Bindings, Column},
         params::Context,
@@ -53,8 +54,8 @@ pub(crate) trait Rigid: Component {
     /// Whether the body has the shape of this collider.
     fn matches_collider(&self, collider: Self::Collider, at: Self::Transform) -> bool;
     /// Whether a rule put another body in the place of `old`, which has to be shaped.
-    fn needs_shaping(&self, old: &Self, collider: Self::Collider, at: Self::Transform) -> bool;
-    /// Say that a fixed body changed, so that what rests on it wakes.
+    fn needs_shaping(&self, old: &Self) -> bool;
+    /// Say that a stationary support changed, so that what rests on it wakes.
     fn mark_support_changed(&mut self);
 }
 
@@ -106,11 +107,6 @@ impl<T: Transform> Seat<T> {
     }
 }
 
-/// Bodies whose colliders a rule changed, to be written once the colliders are.
-pub(crate) type Reshaped = Box<dyn FnOnce(&mut Context<'_, '_>) -> Result>;
-/// Rows a rule wrote, each the entity's handle and the component's new value.
-pub(crate) type Written<'a> = dyn Iterator<Item = (Handle, &'a mut dyn Any)> + 'a;
-
 /// One kind of rigid body, for code that does not know its type.
 ///
 /// ```
@@ -125,17 +121,8 @@ pub struct Hooks {
     pub(crate) transform: fn() -> Column,
     remedy: &'static str,
     fault: fn(&Prepared) -> Option<String>,
-    spawn_fault: fn(&Birth, &Mutex<Staging>) -> Option<String>,
-    /// Write a new entity's body, shaped by the collider born with it, if it has both.
-    pub(crate) spawn: fn(
-        &Birth,
-        &Mutex<Staging>,
-        &mut EntityWriter<'_>,
-    ) -> std::result::Result<bool, RegisteredWorldError>,
-    pub(crate) check_edits: fn(&mut Changes, &WorldRead<'_>, &Bindings, &str) -> Result,
-    pub(crate) colliders_written:
-        fn(&Context<'_, '_>, &mut Written<'_>) -> Result<Option<Reshaped>>,
-    pub(crate) bodies_written: fn(&Context<'_, '_>, &mut Written<'_>) -> Result,
+    stage: fn(&mut ShapeEdits, &WorldRead<'_>, &Bindings, Entity, Change),
+    written: fn(&mut ShapeEdits, &WorldRead<'_>, &Bindings, Entity, Handle, TypeId, &dyn Any),
 }
 
 impl Hooks {
@@ -150,11 +137,8 @@ impl Hooks {
                 let at = prefab.get().unwrap_or(B::Transform::ORIGIN);
                 B::fault(prefab.get(), prefab.get(), at)
             },
-            spawn_fault: Birth::body_fault::<B>,
-            spawn: Birth::fill_body::<B>,
-            check_edits: Changes::check_body_edits::<B>,
-            colliders_written: colliders_written::<B>,
-            bodies_written: bodies_written::<B>,
+            stage: stage::<B>,
+            written: written::<B>,
         }
     }
 
@@ -181,16 +165,15 @@ impl Hooks {
         })
     }
 
-    /// Refuse a rule's spawn whose body cannot be made.
-    pub(crate) fn check_spawn(
+    pub(crate) fn stage(
         &self,
-        birth: &Birth,
-        staging: &Mutex<Staging>,
-        rule: &str,
-    ) -> Result {
-        (self.spawn_fault)(birth, staging).map_or(Ok(()), |fault| {
-            Err(self.refuse(rule, format!("spawned {fault}")))
-        })
+        shapes: &mut ShapeEdits,
+        world: &WorldRead<'_>,
+        bindings: &Bindings,
+        entity: Entity,
+        change: Change,
+    ) {
+        (self.stage)(shapes, world, bindings, entity, change);
     }
 }
 
@@ -224,144 +207,260 @@ pub(crate) fn bodies(columns: &[Column]) -> impl Iterator<Item = &'static Hooks>
     std::iter::once(&TWO).chain(named.filter(|hooks| hooks.collider_id != TWO.collider_id))
 }
 
-/// The bodies that take their shape from a component, in a game with these components.
-fn shaped_by<T: 'static>(columns: &[Column]) -> Option<&'static Hooks> {
-    let collider = TypeId::of::<T>();
-    #[cfg(not(thrum_flat))]
-    if collider == TypeId::of::<crate::Collider3d>() {
-        return bodies(columns).find(|hooks| hooks.collider_id == collider);
+/// The rule journals changes. Nothing in a projection reads a sibling
+/// projection's partly written geometry.
+#[derive(Clone, Copy)]
+pub(crate) enum Change {
+    Born,
+    Rehung,
+    Component(TypeId),
+}
+
+impl ShapeEdits {
+    fn lane<B: Rigid>(&mut self) -> &mut Affected<B> {
+        self.for_dimension(usize::from(
+            TypeId::of::<B::Collider>() != TypeId::of::<Collider2d>(),
+        ))
     }
-    (collider == TypeId::of::<Collider2d>())
-        .then(|| bodies(columns).find(|hooks| hooks.collider_id == collider))?
 }
 
-/// Refuse an edited body or collider that cannot be, by the rule that edited it.
-pub(crate) fn check_edited<B: Rigid>(
-    rule: &str,
-    body: Option<B>,
-    collider: Option<B::Collider>,
-    at: B::Transform,
-) -> Result {
-    B::fault(body, collider, at).map_or(Ok(()), |fault| {
-        let fault = format!("edited {fault}");
-        Err(Error::refused("T0251", rule, fault, B::REMEDY))
-    })
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Shaping {
+    #[default]
+    Existing,
+    Born,
+    Replaced,
 }
 
-/// Settle what a rule wrote to a body or a collider. A replaced body is shaped in its place in
-/// `rows`, and the bodies of changed colliders come back to be written after them.
-pub(crate) fn settle_written<'a, T: Data>(
-    context: &Context<'_, '_>,
-    rows: impl Iterator<Item = (Handle, &'a mut T)>,
-) -> Result<Option<Reshaped>> {
-    let mut rows = rows.map(|(handle, value)| -> (Handle, &mut dyn Any) { (handle, value) });
-    if let Some(hooks) = T::rigid() {
-        if !super::is_step(context.name) {
-            (hooks.bodies_written)(context, &mut rows)?;
-        }
-    } else if let Some(hooks) = shaped_by::<T>(context.columns) {
-        return (hooks.colliders_written)(context, &mut rows);
-    }
-    Ok(None)
+#[derive(Default)]
+struct ChangeSet {
+    shape: Shaping,
+    component: bool,
+    descend: bool,
+    rehung: bool,
 }
 
-fn colliders_written<B: Rigid>(
-    context: &Context<'_, '_>,
-    rows: &mut Written<'_>,
-) -> Result<Option<Reshaped>> {
-    let world = context.world.as_ref().expect("rule world").read();
-    let mut bodies: Vec<(Handle, Stored<B>)> = Vec::new();
-    let mut places = Climb::default();
-    for (handle, collider) in rows {
-        let collider = *collider
-            .downcast_ref::<B::Collider>()
-            .expect("a collider row");
-        let body = component::<B>(&world, context.bindings, handle);
-        let at = component(&world, context.bindings, handle).unwrap_or(B::Transform::ORIGIN);
-        check_edited(context.name, body, Some(collider), at)?;
-        let Some(body) = body.filter(|body| !body.matches_collider(collider, at)) else {
-            continue;
-        };
-        let at = stands(&mut places, context, &world, handle, at);
-        if !body.matches_collider(collider, at) {
-            let old = component::<B::Collider>(&world, context.bindings, handle);
-            bodies.push((handle, Stored(body.reshaped_by(old, collider, at))));
+/// Only an edited collider needs its previous geometry. Preserve first
+/// encounter order for diagnostics. Hash tables are used solely for lookup.
+struct Affected<B: Rigid> {
+    rows: Vec<(Entity, ChangeSet)>,
+    index: HashMap<Entity, usize>,
+    prior: HashMap<Entity, B::Collider>,
+    places: Climb<B::Transform>,
+    pending: Vec<Entity>,
+}
+impl<B: Rigid> Default for Affected<B> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            index: HashMap::new(),
+            prior: HashMap::new(),
+            places: Climb::default(),
+            pending: Vec::new(),
         }
     }
-    Ok((!bodies.is_empty())
-        .then(|| -> Reshaped { Box::new(|context| write_bodies(context, bodies)) }))
 }
-
-#[expect(unsafe_code, reason = "write the bodies of rows a rule was lent")]
-fn write_bodies<B: Rigid>(
-    context: &mut Context<'_, '_>,
-    bodies: Vec<(Handle, Stored<B>)>,
-) -> Result {
-    let permit = context.bindings.write::<B>();
-    // SAFETY: All loans have ended. Each handle holds a live body whose collider just changed.
-    unsafe {
-        context
-            .world
-            .as_mut()
-            .expect("rule world")
-            .apply_rule_column(permit, bodies, StateEncode::is_finite)
+impl<B: Rigid> Affected<B> {
+    fn row(&mut self, entity: Entity) -> &mut ChangeSet {
+        let i = *self.index.entry(entity).or_insert_with(|| {
+            let i = self.rows.len();
+            self.rows.push((entity, ChangeSet::default()));
+            i
+        });
+        &mut self.rows[i].1
     }
-    .map_err(|error| {
-        Error::refused(
-            "T0308",
-            crate::names::type_name::<B>(),
-            error.to_string(),
-            "Correct the rule's component value.",
-        )
-    })
+    fn moved(&mut self, entity: Entity, rehung: bool) {
+        let row = self.row(entity);
+        row.rehung |= rehung;
+        if !std::mem::replace(&mut row.descend, true) {
+            self.pending.push(entity);
+        }
+    }
+    fn resized(&mut self, entity: Entity, old: Option<B::Collider>) {
+        self.row(entity).component = true;
+        if let Some(old) = old {
+            self.prior.entry(entity).or_insert(old);
+        }
+    }
 }
 
-/// Where an entity whose own transform is `at` stands in the world. The step places and sizes a
-/// body there, so one that differs only by its parents is as the step left it. `places` holds what
-/// is worked out for the other rows of the same rule.
-fn stands<T: Transform>(
-    places: &mut Climb<T>,
-    context: &Context<'_, '_>,
+fn stage<B: Rigid>(
+    shapes: &mut ShapeEdits,
     world: &WorldRead<'_>,
-    handle: Handle,
-    at: T,
-) -> T {
-    let tree = &context.candidate.state.tree;
-    let entity = world.live_at_slot(handle.slot).map(LiveSlot::stable_id);
-    let parent = entity.and_then(|entity| tree.parent(Entity(entity.0)));
-    parent.map_or(at, |parent| {
-        let own = |entity: Entity| {
-            let handle = world.handle(entity.stable())?;
-            component::<T>(world, context.bindings, handle)
-        };
-        places.world(tree, parent, own).compose(at)
-    })
+    bindings: &Bindings,
+    entity: Entity,
+    change: Change,
+) {
+    if bindings.try_read::<B::Collider>().is_none() && bindings.try_read::<B>().is_none() {
+        return;
+    }
+    match change {
+        Change::Born => shapes.lane::<B>().row(entity).shape = Shaping::Born,
+        Change::Rehung => shapes.lane::<B>().moved(entity, true),
+        Change::Component(id) if id == TypeId::of::<B>() => {
+            shapes.lane::<B>().row(entity).shape = Shaping::Replaced;
+        }
+        Change::Component(id) if id == TypeId::of::<B::Transform>() => {
+            shapes.lane::<B>().moved(entity, false);
+        }
+        Change::Component(id) if id == TypeId::of::<B::Collider>() => {
+            let old = world
+                .handle(entity.stable())
+                .and_then(|h| component(world, bindings, h));
+            shapes.lane::<B>().resized(entity, old);
+        }
+        Change::Component(_) => {}
+    }
 }
 
-fn bodies_written<B: Rigid>(context: &Context<'_, '_>, rows: &mut Written<'_>) -> Result {
-    let world = context.world.as_ref().expect("rule world").read();
-    let mut places = Climb::default();
-    for (handle, body) in rows {
-        let body = body.downcast_mut::<B>().expect("a body row");
-        let collider = component::<B::Collider>(&world, context.bindings, handle);
-        let at = component(&world, context.bindings, handle).unwrap_or(B::Transform::ORIGIN);
-        check_edited(context.name, Some(*body), collider, at)?;
-        let Some(collider) = collider else {
-            continue;
+fn written<B: Rigid>(
+    shapes: &mut ShapeEdits,
+    world: &WorldRead<'_>,
+    bindings: &Bindings,
+    entity: Entity,
+    handle: Handle,
+    id: TypeId,
+    value: &dyn Any,
+) {
+    if id == TypeId::of::<B>() {
+        let new = value.downcast_ref::<B>().expect("body");
+        let Some(old) = component::<B>(world, bindings, handle).filter(|old| old != new) else {
+            return;
         };
-        let old = component::<B>(&world, context.bindings, handle);
-        let replaced = old.is_none_or(|old| body.needs_shaping(&old, collider, at));
-        if !replaced && body.matches_collider(collider, at) {
-            continue;
+        // A velocity or impulse does not change geometry. If a sibling
+        // projection resized the entity, that projection already named it.
+        if new.needs_shaping(&old) {
+            shapes.lane::<B>().row(entity).shape = Shaping::Replaced;
         }
-        let at = stands(&mut places, context, &world, handle, at);
-        if replaced || !body.matches_collider(collider, at) {
-            let mut shaped = body.shaped_by(collider, at);
-            if old.is_some() {
-                shaped.mark_support_changed();
-            }
-            *body = shaped;
+    } else if id == TypeId::of::<B::Collider>() {
+        let old = component::<B::Collider>(world, bindings, handle);
+        if old.as_ref() != value.downcast_ref::<B::Collider>() {
+            shapes.lane::<B>().resized(entity, old);
         }
+    } else if bindings.try_read::<B>().is_some()
+        && component::<B::Transform>(world, bindings, handle).as_ref()
+            != value.downcast_ref::<B::Transform>()
+    {
+        shapes.lane::<B>().moved(entity, false);
     }
-    Ok(())
+}
+
+/// Each mutable argument contributes only its changed rows. A solver has
+/// already written the exact solver state and must never reshape its output.
+pub(crate) fn note_written<'a, T: Data>(
+    context: &mut Context<'_, '_>,
+    rows: impl Iterator<Item = (Entity, Handle, &'a T)>,
+) {
+    if super::is_step(context.name) {
+        return;
+    }
+    let id = TypeId::of::<T>();
+    let Some(hooks) = bodies(context.columns).find(|hooks| {
+        id == hooks.collider_id || id == (hooks.body)().type_id || id == (hooks.transform)().type_id
+    }) else {
+        return;
+    };
+    let world = context.world.as_ref().expect("rule world").read();
+    let shapes = &mut context.candidate.shapes;
+    for (entity, handle, value) in rows {
+        (hooks.written)(shapes, &world, context.bindings, entity, handle, id, value);
+    }
+    shapes.name_rule(context.name);
+}
+
+impl<B: Rigid> ShapeLane for Affected<B> {
+    fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+    fn clear(&mut self) {
+        self.rows.clear();
+        self.index.clear();
+        self.pending.clear();
+        self.prior.clear();
+        self.places.clear();
+    }
+    fn settle(
+        &mut self,
+        barrier: &mut RuleBarrier<'_>,
+        bindings: &Bindings,
+        tree: &Tree,
+        rule: &str,
+    ) -> Result {
+        while let Some(parent) = self.pending.pop() {
+            for &child in tree.children(parent) {
+                self.moved(child, false);
+            }
+        }
+        for (entity, change) in &self.rows {
+            let world = barrier.read();
+            let Some(handle) = world.handle(entity.stable()) else {
+                continue;
+            };
+            let body = component::<B>(&world, bindings, handle);
+            let collider = component::<B::Collider>(&world, bindings, handle);
+            if body.is_none() && collider.is_none() {
+                continue;
+            }
+            let own = |id: Entity| {
+                component::<B::Transform>(&world, bindings, world.handle(id.stable())?)
+            };
+            let at = if tree.parent(*entity).is_none() {
+                component::<B::Transform>(&world, bindings, handle).unwrap_or(B::Transform::ORIGIN)
+            } else {
+                self.places.world(tree, *entity, own)
+            };
+            let replaced = change.shape != Shaping::Existing;
+            if !replaced
+                && !change.rehung
+                && !self.prior.contains_key(entity)
+                && let (Some(body), Some(collider)) = (body, collider)
+                && body.matches_collider(collider, at)
+            {
+                continue;
+            }
+            // An invalid own scale is diagnosed by the solver at its next step.
+            // A vanishing ancestor takes a valid shape out of play until it
+            // grows. Component edits must still make a valid body of their own.
+            if (change.component || replaced)
+                && let Some(why) = B::fault(body, collider, at)
+                && !tree.parent(*entity).is_some_and(|_| {
+                    let local = own(*entity).unwrap_or(B::Transform::ORIGIN);
+                    at.scale().abs() < local.scale().abs()
+                        && B::fault(body, collider, local).is_none()
+                })
+            {
+                let action = if change.shape == Shaping::Born {
+                    "spawned"
+                } else {
+                    "edited"
+                };
+                return Err(Error::refused(
+                    "T0251",
+                    rule,
+                    format!("{action} {why}"),
+                    B::REMEDY,
+                ));
+            }
+            let (Some(body), Some(collider)) = (body, collider) else {
+                continue;
+            };
+            let mut next = if replaced {
+                body.shaped_by(collider, at)
+            } else if self.prior.contains_key(entity) || !body.matches_collider(collider, at) {
+                body.reshaped_by(self.prior.get(entity).copied(), collider, at)
+            } else {
+                body
+            };
+            if change.shape != Shaping::Born && (change.shape == Shaping::Replaced || change.rehung)
+            {
+                next.mark_support_changed();
+            }
+            if next != body {
+                barrier
+                    .replace(bindings.write::<B>(), handle, Stored(next))
+                    .map_err(|why| Error::invalid(rule, why.to_string()))?;
+            }
+        }
+        Ok(())
+    }
 }

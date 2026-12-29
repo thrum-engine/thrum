@@ -17,7 +17,7 @@ use crate::{
         EventCursor, FrameArgument, FrameContext,
         standing::{Jumped, Showing},
     },
-    physics::settle_written,
+    physics::note_written,
 };
 
 use super::{
@@ -637,10 +637,12 @@ fn journal_component<T: Component, R>(
             }
         }
     }
-    let written = rows
-        .iter_mut()
-        .filter_map(|row| Some((row.handle, project(&mut row.data).as_mut()?)));
-    let reshaped = settle_written(context, written)?;
+    if buffers_writes::<T>() {
+        let written = rows
+            .iter_mut()
+            .filter_map(|row| Some((row.entity, row.handle, project(&mut row.data).as_ref()?)));
+        note_written(context, written);
+    }
     let writes = rows.iter_mut().filter_map(|row| {
         project(&mut row.data)
             .take()
@@ -674,7 +676,7 @@ fn journal_component<T: Component, R>(
             "Correct the rule's component value.",
         )
     })?;
-    reshaped.map_or(Ok(()), |write| write(context))
+    Ok(())
 }
 
 macro_rules! component_data {

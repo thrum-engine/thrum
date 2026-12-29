@@ -393,7 +393,7 @@ unsafe impl<T: crate::data::WritableComponent> Param for &mut T {
         {
             crate::space::path::submit(value, *entity, context.candidate);
         }
-        let (_, handle, mut value) = state.take().expect("prepared control component");
+        let (entity, handle, value) = state.take().expect("prepared control component");
         #[cfg(feature = "multiplayer")]
         if let Some(columns) = &mut context.controller {
             crate::runtime::check_value(&value)?;
@@ -401,8 +401,7 @@ unsafe impl<T: crate::data::WritableComponent> Param for &mut T {
             return Ok(());
         }
         let handle = handle.expect("live character");
-        let written = std::iter::once((handle, &mut value));
-        let reshaped = crate::physics::settle_written(context, written)?;
+        crate::physics::note_written(context, std::iter::once((entity, handle, &value)));
         let permit = context.bindings.write::<T>();
         // SAFETY: The registered control projection exclusively owns this character
         // row, and all references to the world from the rule have ended.
@@ -418,9 +417,6 @@ unsafe impl<T: crate::data::WritableComponent> Param for &mut T {
                 )
         }
         .map_err(|error| Error::invalid(context.name, error.to_string()))?;
-        if let Some(write) = reshaped {
-            write(context)?;
-        }
         Ok(())
     }
 }

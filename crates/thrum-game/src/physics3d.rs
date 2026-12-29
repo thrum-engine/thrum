@@ -552,8 +552,9 @@ impl Rigid for Body3d {
         self.shape == shape_id(&collider, at.scale)
     }
 
-    fn needs_shaping(&self, old: &Self, _: Collider3d, _: Transform3d) -> bool {
+    fn needs_shaping(&self, old: &Self) -> bool {
         self.shape == 0
+            || self.shape != old.shape
             || self.state.kind() != old.state.kind()
             || self.state.position != old.state.position
             || self.state.turn != old.state.turn
