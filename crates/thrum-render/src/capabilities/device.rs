@@ -22,9 +22,8 @@ pub enum DeviceProfile {
     /// Keep the browser's WebGPU default limits and timing features. Cooked
     /// textures stay uncompressed so Chrome's established output stays exact.
     Portable,
-    /// What a page asks for: as [`Portable`](Self::Portable), and as many images and buffers for a
-    /// shader stage as the browser offers. Chrome on a Mac has 48 images there where every browser has
-    /// 16, and the light of a sunlit lake under clouds reads more than those.
+    /// Browser WebGPU. The page and offscreen portable proofs enforce the
+    /// same limits even when the adapter advertises larger per-stage counts.
     Page,
 }
 
@@ -36,22 +35,9 @@ impl DeviceProfile {
     }
 
     fn limits_of(self, offered: &wgpu::Limits) -> wgpu::Limits {
-        let least = wgpu::Limits::default();
         match self {
             Self::Native => offered.clone(),
-            Self::Portable => least,
-            Self::Page => wgpu::Limits {
-                max_sampled_textures_per_shader_stage: least
-                    .max_sampled_textures_per_shader_stage
-                    .max(offered.max_sampled_textures_per_shader_stage),
-                max_storage_buffers_per_shader_stage: least
-                    .max_storage_buffers_per_shader_stage
-                    .max(offered.max_storage_buffers_per_shader_stage),
-                max_uniform_buffers_per_shader_stage: least
-                    .max_uniform_buffers_per_shader_stage
-                    .max(offered.max_uniform_buffers_per_shader_stage),
-                ..least
-            },
+            Self::Portable | Self::Page => crate::binding::StageBindings::portable_limits(),
         }
     }
 }

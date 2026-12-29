@@ -62,6 +62,8 @@ fn layout_and_shaders_match_table() {
             overlay: true,
             cloud: shaders::CloudVariant::GpuGround,
             sun_path: true,
+            columns_only: false,
+            view_sheet: false,
             wetness: true,
             trace_lights: true,
             ambient_enabled: true,
@@ -135,6 +137,8 @@ fn view_volume_with_all_providers_stays_within_webgpu_texture_limit() {
             overlay: true,
             cloud: CloudVariant::GpuGround,
             sun_path: true,
+            columns_only: false,
+            view_sheet: false,
             wetness: true,
             trace_lights: false,
             ambient_enabled: false,
@@ -227,8 +231,7 @@ fn view_volume_with_all_providers_stays_within_webgpu_texture_limit() {
     );
 }
 
-/// A lake under clouds asks for more images than WebGPU promises a light step. A page gives up what a
-/// player would notice least, and nothing where its browser offers more, as Chrome on a Mac does.
+/// A page gives up images in order. A native device can retain all of them.
 #[test]
 fn the_look_gives_way_where_a_device_reads_no_more_images() {
     use crate::shaders::CloudVariant;
@@ -236,7 +239,7 @@ fn the_look_gives_way_where_a_device_reads_no_more_images() {
         max_sampled_textures_per_shader_stage: 16,
         ..wgpu::Limits::default()
     };
-    let chrome = wgpu::Limits {
+    let roomy = wgpu::Limits {
         max_sampled_textures_per_shader_stage: 48,
         max_storage_buffers_per_shader_stage: 10,
         ..wgpu::Limits::default()
@@ -247,6 +250,8 @@ fn the_look_gives_way_where_a_device_reads_no_more_images() {
             overlay: true,
             cloud,
             sun_path,
+            columns_only: false,
+            view_sheet: false,
             wetness,
             trace_lights: false,
             ambient_enabled: true,
@@ -262,17 +267,17 @@ fn the_look_gives_way_where_a_device_reads_no_more_images() {
     let (clouds, clear) = (CloudVariant::GpuGround, CloudVariant::Absent);
     for (place, kept) in [
         ((clear, false, true), (true, true)),
-        ((clouds, true, false), (true, true)),
-        ((clouds, false, true), (false, true)),
+        ((clouds, true, false), (false, true)),
+        ((clouds, false, true), (false, false)),
         ((clouds, true, true), (false, false)),
     ] {
         assert_eq!(fitted(&portable, false, place), kept);
-        assert_eq!(fitted(&chrome, false, place), (true, true));
+        assert_eq!(fitted(&roomy, false, place), (true, true));
     }
     // With the probes of a new scene, a page beside a sunlit lake loses its reflections too.
     let lake = (CloudVariant::Gpu, false, true);
     assert_eq!(fitted(&portable, true, lake), (false, false));
-    assert_eq!(fitted(&chrome, true, lake), (true, true));
+    assert_eq!(fitted(&roomy, true, lake), (true, true));
 }
 
 #[test]
@@ -319,6 +324,8 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
             overlay: true,
             cloud,
             sun_path: true,
+            columns_only: false,
+            view_sheet: false,
             wetness: true,
             trace_lights: false,
             ambient_enabled: true,
@@ -329,7 +336,7 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
             reflections: false,
         };
         let (weather, light, cut) =
-            super::forward_layout(&portable, true, true, f).expect("Portable");
+            super::fit_lights(&portable, true, true, &mut { f }).expect("Portable");
         assert!(weather.cloud.present() && !weather.cloud.ground());
         assert_eq!(weather.cloud.gpu(), cloud.gpu());
         assert!(matches!(weather.charts, ChartBindings::Storage));
@@ -394,12 +401,15 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
     mirror.push(binding::uniform(6, Stages::FRAGMENT, 16));
     let mut material = binding::scene_material_entries().to_vec();
     material.push(binding::uniform(8, Stages::FRAGMENT, 16));
-    for case in 0..16 {
+    mirror.push(binding::texture(
+        7,
+        Stages::FRAGMENT,
+        wgpu::TextureSampleType::Depth,
+        wgpu::TextureViewDimension::D2Array,
+    ));
+    for case in 0..32 {
+        let view_sheet = case & 16 != 0;
         let [probes, sun_path, wetness, ground] = [1, 2, 4, 8].map(|bit| case & bit != 0);
-        if probes && sun_path && wetness {
-            // Seventeen images: a page has no wet ground beside a lake where probes light it.
-            continue;
-        }
         let mut features = super::LightFeatures {
             atmosphere: true,
             overlay: true,
@@ -409,6 +419,8 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
                 CloudVariant::Gpu
             },
             sun_path,
+            columns_only: false,
+            view_sheet,
             wetness,
             trace_lights: false,
             ambient_enabled: true,
@@ -418,23 +430,69 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
             probes,
             reflections: true,
         };
+        let request = features;
         let (weather, light, cut) =
             super::fit_lights(&page, true, true, &mut features).expect("a page");
-        if !sun_path && !wetness {
-            assert!(features.reflections, "a dry place keeps its reflections");
+        if case == 31 {
+            use crate::capabilities::LightReduction as Loss;
+            let lost = request.reductions(features);
+            assert_eq!(
+                lost,
+                [
+                    Loss::Bounce,
+                    Loss::Reflections,
+                    Loss::GroundBand,
+                    Loss::AmbientOcclusion,
+                    Loss::Caustics
+                ]
+            );
+            assert!(
+                light
+                    .iter()
+                    .any(|entry| entry.binding == crate::light_group::SUN_PATH_COLUMNS)
+            );
+            assert!(
+                light
+                    .iter()
+                    .all(|entry| entry.binding != crate::light_group::SUN_PATH_FIELD)
+            );
+            assert!(features.probes);
+            let mut last = features;
+            assert!(last.give_way());
+            assert_eq!(request.reductions(last).last(), Some(&Loss::Probes));
+            assert!(!last.give_way());
+        }
+        let mut material = material.clone();
+        if view_sheet {
+            material.push(binding::texture(
+                7,
+                Stages::FRAGMENT,
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D2Array,
+            ));
+        }
+        if !view_sheet && !sun_path && !wetness {
+            assert_eq!(
+                features.reflections,
+                !(ground && probes),
+                "Ground precedes contact shading and follows reflections"
+            );
         }
         for (lights, camera) in [(light.as_slice(), &view), (&light[..cut], &mirror)] {
             let groups = [camera.as_slice(), lights, material.as_slice()];
             let counts = StageBindings::count(groups, Stages::FRAGMENT);
             assert!(counts.fits(&page), "{case}: {counts:?}");
+            assert!(StageBindings::portable(&groups), "{case}: {counts:?}");
         }
         let mut scene = shaders::light_variants()[4];
         scene.cloud = weather.cloud;
         scene.charts = weather.charts;
         let whole = shaders::SceneVariant {
-            occlusion: Some(crate::capabilities::AmbientOcclusionMethod::ScreenSpace),
+            occlusion: features
+                .ambient_enabled
+                .then_some(crate::capabilities::AmbientOcclusionMethod::ScreenSpace),
             reflections: features.reflections,
-            probes,
+            probes: features.probes,
             ..scene
         };
         for shader in [Shader::Scene(whole), Shader::SecondaryScene(scene)] {

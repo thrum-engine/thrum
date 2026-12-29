@@ -18,6 +18,7 @@ pub(crate) const COLUMN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba3
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SunPathProvider {
     pub(crate) source: &'static str,
+    columns_source: &'static str,
     enabled: bool,
     side: u32,
     rungs: u32,
@@ -43,12 +44,21 @@ impl SunPathProvider {
     #[must_use]
     pub const fn new(source: &'static str, side: u32, rungs: u32) -> Self {
         Self {
+            columns_source: include_str!("sun_path_columns.wgsl"),
             enabled: true,
             source,
             side,
             rungs,
             refraction: None,
         }
+    }
+
+    /// Use the same ownership and wave-height calculation without sampling the
+    /// focused irradiance ladder when the material has only one image to spare.
+    #[must_use]
+    pub const fn with_columns(mut self, source: &'static str) -> Self {
+        self.columns_source = source;
+        self
     }
 
     /// Also test the segment below the surface for nearby shadow casters.
@@ -75,13 +85,18 @@ pub struct SunPathTarget {
     pub columns: wgpu::Texture,
     /// The window, Sun and current quality values.
     pub mapping: wgpu::Buffer,
+    focused: bool,
     field_view: wgpu::TextureView,
     column_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
 }
 
 impl SunPathTarget {
-    pub(crate) fn new(device: &wgpu::Device, provider: SunPathProvider) -> Result<Self, AbiError> {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        provider: SunPathProvider,
+        focused: bool,
+    ) -> Result<Self, AbiError> {
         let limits = device.limits();
         if provider.side == 0
             || provider.rungs == 0
@@ -146,6 +161,7 @@ impl SunPathTarget {
             field,
             columns,
             mapping,
+            focused,
             field_view,
             column_view,
             sampler,
@@ -157,10 +173,18 @@ impl SunPathTarget {
     }
 
     pub(crate) fn source(&self) -> &'static str {
-        self.provider.source
+        if self.focused {
+            self.provider.source
+        } else {
+            self.provider.columns_source
+        }
     }
 
-    pub(crate) fn layouts() -> [wgpu::BindGroupLayoutEntry; 4] {
+    fn reads(focused: bool, slot: u32) -> bool {
+        focused || matches!(slot, COLUMNS | MAPPING)
+    }
+
+    pub(crate) fn layouts(focused: bool) -> impl Iterator<Item = wgpu::BindGroupLayoutEntry> {
         let stage = wgpu::ShaderStages::FRAGMENT;
         [
             binding::texture(
@@ -178,9 +202,11 @@ impl SunPathTarget {
             binding::sampler(SAMPLER, stage, wgpu::SamplerBindingType::Filtering),
             binding::uniform(MAPPING, stage, MAPPING_BYTES),
         ]
+        .into_iter()
+        .filter(move |entry| Self::reads(focused, entry.binding))
     }
 
-    pub(crate) fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 4] {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = wgpu::BindGroupEntry<'_>> {
         [
             wgpu::BindGroupEntry {
                 binding: FIELD,
@@ -199,6 +225,8 @@ impl SunPathTarget {
                 resource: self.mapping.as_entire_binding(),
             },
         ]
+        .into_iter()
+        .filter(|entry| Self::reads(self.focused, entry.binding))
     }
 }
 

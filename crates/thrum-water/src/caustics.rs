@@ -88,6 +88,11 @@ const BORDER_CELLS: u32 = 16;
 // reflection and slant-path extinction leave negligible focused caustics on the bed.
 const MIN_CAUSTIC_SUN_Y: f32 = 0.12;
 const COLUMNS_PASS: &str = "water caustic columns";
+const COLUMNS_RECEIVER: &str = concat!(
+    include_str!("caustics/refraction.wgsl"),
+    include_str!("caustics/sampling.wgsl"),
+    include_str!("caustics/columns_receiver.wgsl"),
+);
 const RECEIVER: &str = concat!(
     include_str!("caustics/refraction.wgsl"),
     include_str!("caustics/sampling.wgsl"),
@@ -96,7 +101,9 @@ const RECEIVER: &str = concat!(
 
 pub(super) const fn provider() -> thrum_render::sun_path::SunPathProvider {
     // Same mean interface as water_sun_beam in refraction.wgsl.
-    thrum_render::sun_path::SunPathProvider::new(RECEIVER, SIDE, RUNGS).with_refraction(1.333)
+    thrum_render::sun_path::SunPathProvider::new(RECEIVER, SIDE, RUNGS)
+        .with_columns(COLUMNS_RECEIVER)
+        .with_refraction(1.333)
 }
 
 struct Columns {

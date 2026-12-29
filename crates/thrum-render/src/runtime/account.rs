@@ -80,6 +80,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     #[must_use]
     pub fn resolved_look(&self) -> ResolvedLook {
         ResolvedLook {
+            reductions: self
+                .prepared
+                .three_d()
+                .map_or_else(Vec::new, PreparedSynthetic::light_reductions),
             recipe: self.device_capabilities().recipe().ok(),
             reconstruction: self.reconstruction(),
             ambient_occlusion: self.ambient_occlusion_selection(),

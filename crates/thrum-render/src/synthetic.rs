@@ -578,6 +578,7 @@ pub struct PreparedSynthetic {
     taau: Option<taau::Taau>,
     cloud: Option<CloudPrepared>,
     forward_weather: forward::Weather,
+    reductions: Vec<crate::capabilities::LightReduction>,
     wetness: Option<crate::wetness::PreparedWetness>,
     sun_path: Option<crate::sun_path::SunPathTarget>,
     capabilities: DeviceCapabilities,
@@ -1386,6 +1387,10 @@ impl PreparedSynthetic {
     }
     pub(crate) fn pending_view(&self) -> Option<&SyntheticView> {
         self.pending_view.as_ref()
+    }
+
+    pub(crate) fn light_reductions(&self) -> Vec<crate::capabilities::LightReduction> {
+        self.reductions.clone()
     }
 
     pub(crate) fn supports_render_scale(&self) -> bool {

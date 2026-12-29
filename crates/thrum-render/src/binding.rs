@@ -140,6 +140,25 @@ pub struct StageBindings {
 }
 
 impl StageBindings {
+    /// Request these ceilings on every WebGPU device. This also covers
+    /// implicit pipeline layouts, where wgpu derives the entries itself.
+    #[must_use]
+    pub fn portable_limits() -> wgpu::Limits {
+        wgpu::Limits {
+            max_uniform_buffers_per_shader_stage: 12,
+            max_sampled_textures_per_shader_stage: 16,
+            max_storage_buffers_per_shader_stage: 8,
+            max_samplers_per_shader_stage: 16,
+            ..wgpu::Limits::default()
+        }
+    }
+
+    /// Reject a layout that depends on a larger adapter, even on a native host.
+    #[must_use]
+    pub fn portable(groups: &[&[wgpu::BindGroupLayoutEntry]]) -> bool {
+        Self::fit_every_stage(groups, &Self::portable_limits())
+    }
+
     /// Count what `stage` sees in `groups`, the layout entries of each bind group.
     pub fn count<'a>(
         groups: impl IntoIterator<Item = &'a [wgpu::BindGroupLayoutEntry]>,
@@ -165,7 +184,7 @@ impl StageBindings {
                 } => &mut counts.storage_buffers,
                 _ => continue,
             };
-            *slot += elements;
+            *slot = slot.saturating_add(elements);
         }
         counts
     }

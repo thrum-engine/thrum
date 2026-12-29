@@ -76,6 +76,23 @@ pub enum AmbientOcclusionMethod {
     Traced,
 }
 
+/// A visible change made to fit the complete pipeline on this device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LightReduction {
+    /// Drop the screen-space bounce.
+    Bounce,
+    /// Drop screen reflections.
+    Reflections,
+    /// Use the cloud optical-depth plane without the near-ground volume.
+    GroundBand,
+    /// Drop contact occlusion.
+    AmbientOcclusion,
+    /// Retain the water column map, with unit gain for the submerged Sun.
+    Caustics,
+    /// Drop the probe volume after all smaller options are exhausted.
+    Probes,
+}
+
 /// Ambient occlusion requested at scene preparation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum AmbientOcclusionRequest {

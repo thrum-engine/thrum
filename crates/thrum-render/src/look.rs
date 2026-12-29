@@ -291,6 +291,8 @@ impl Look {
 /// fallback. Prints as one line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedLook {
+    /// In order, which inputs the renderer omitted to fit the per-stage budgets.
+    pub reductions: Vec<crate::capabilities::LightReduction>,
     /// The recipe the scene was prepared for.
     pub recipe: Option<Recipe>,
     /// The reconstruction in use.
@@ -394,7 +396,14 @@ impl ResolvedLook {
                     AmbientOcclusionRequest::Radius { preferred, .. } => occlusion(preferred),
                 },
                 chosen: self.ambient_occlusion.method.map_or(OFF, occlusion),
-                why: self.ambient_occlusion.fallback.map(ray_reason),
+                why: if self
+                    .reductions
+                    .contains(&crate::capabilities::LightReduction::AmbientOcclusion)
+                {
+                    Some(NO_IMAGE_LEFT.to_owned())
+                } else {
+                    self.ambient_occlusion.fallback.map(ray_reason)
+                },
             },
             LookPart {
                 part: "bounced light",
@@ -482,6 +491,9 @@ impl fmt::Display for ResolvedLook {
                 Reconstruction::Reference => "reference",
             }
         )?;
+        for lost in &self.reductions {
+            write!(f, ", {lost:?} off (binding limit)")?;
+        }
         let occlusion = self.ambient_occlusion;
         match occlusion.method {
             None => f.write_str(", occlusion off")?,
@@ -611,6 +623,7 @@ mod tests {
     fn a_resolved_look_reads_as_one_line() {
         let look = Look::standard();
         let mut resolved = ResolvedLook {
+            reductions: Vec::new(),
             recipe: Some(Recipe::Portable),
             reconstruction: Reconstruction::Taau,
             ambient_occlusion: AmbientOcclusionSelection {

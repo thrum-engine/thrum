@@ -88,6 +88,7 @@ pub struct SyntheticView {
     render_scale: super::RenderScale,
     sun_shadow_profile: Option<(u32, f32)>,
     camera_effects: crate::capabilities::CameraEffects,
+    view_sheet: bool,
     picture_seconds: f32,
     hand: f32,
     lens: super::LensPicture,
@@ -130,6 +131,7 @@ impl Default for SyntheticView {
             render_scale: super::RenderScale::Native,
             sun_shadow_profile: None,
             camera_effects: crate::capabilities::CameraEffects::default(),
+            view_sheet: false,
             picture_seconds: PICTURE_SECONDS,
             hand: 0.0,
             lens: super::LensPicture::default(),
@@ -141,6 +143,18 @@ impl Default for SyntheticView {
 }
 
 impl SyntheticView {
+    /// Reserve the material array for live camera pictures. A change of this
+    /// choice needs a new prepared scene because it changes the layout.
+    #[must_use]
+    pub const fn with_view_sheet(mut self, enabled: bool) -> Self {
+        self.view_sheet = enabled;
+        self
+    }
+
+    pub(super) const fn has_view_sheet(self) -> bool {
+        self.view_sheet
+    }
+
     /// Set per-picture camera effects values after validating their ranges.
     ///
     /// # Errors
@@ -336,6 +350,7 @@ impl SyntheticView {
             render_scale: super::RenderScale::Native,
             sun_shadow_profile: None,
             camera_effects: crate::capabilities::CameraEffects::default(),
+            view_sheet: false,
             picture_seconds: PICTURE_SECONDS,
             hand: 0.0,
             lens: super::LensPicture::default(),

@@ -158,12 +158,7 @@ impl PreparedSynthetic {
         )?;
         let mut reflections = crate::capabilities::ReflectionsSelection::resolve(scene.reflections);
         let probes_enabled = global_illumination.probes();
-        let probe_structure = global_illumination.ray_provider == Some(RayProvider::Hardware);
-        let hit_radiance_selection = crate::capabilities::HitRadianceSelection::resolve(
-            scene.ray_hit_radiance || scene.view.traced_reflection() || probe_structure,
-            ray_structure_selection,
-        );
-        let ambient_selection = crate::capabilities::AmbientOcclusionSelection::resolve(
+        let mut ambient_selection = crate::capabilities::AmbientOcclusionSelection::resolve(
             scene.ambient_occlusion,
             ray_structure_selection,
         )?;
@@ -171,7 +166,6 @@ impl PreparedSynthetic {
         camera_chain.validate_effects(scene.view.camera_effects())?;
         let trace_sun = shadow_enabled && shadow_selection.sun == SunShadowMethod::Traced;
         let trace_lights = trace_sun || shadow_selection.lamps == Some(LampShadowMethod::Traced);
-        let traced_forward = trace_lights || ambient_selection.traced_radius().is_some();
         let ambient_enabled = ambient_selection.method.is_some();
         let soft_sun_enabled = trace_sun && scene.sun_penumbra;
         let gpu_clusters = (1..=cluster::GPU_MAX_SOURCES).contains(&scene.local_lights.len());
@@ -205,6 +199,8 @@ impl PreparedSynthetic {
             overlay: scene.sky_overlay,
             cloud: crate::shaders::CloudVariant::from_provider(scene.sun_optical_depth.as_ref()),
             sun_path: receiver.is_some(),
+            columns_only: false,
+            view_sheet: scene.view.has_view_sheet(),
             wetness: scene.wetness.is_some(),
             trace_lights,
             ambient_enabled,
@@ -217,12 +213,30 @@ impl PreparedSynthetic {
             probes: probes_enabled,
             reflections: reflections.screen(),
         };
+        let requested = features;
         let (forward_weather, light_entries, mapped) = fit_lights(
             limits,
             shadow_enabled,
             atmosphere_lit && !view_volume,
             &mut features,
         )?;
+        let reductions = requested.reductions(features);
+        if !features.ambient_enabled {
+            ambient_selection.method = None;
+            ambient_selection.radius = None;
+        }
+        let traced_forward = trace_lights || ambient_selection.traced_radius().is_some();
+        if probes_enabled && !features.probes {
+            global_illumination.method = None;
+            global_illumination.ray_provider = None;
+            global_illumination.fallback = Some(GlobalIlluminationFallback::NoImageLeft);
+        }
+        let probes_enabled = features.probes;
+        let probe_structure = global_illumination.ray_provider == Some(RayProvider::Hardware);
+        let hit_radiance_selection = crate::capabilities::HitRadianceSelection::resolve(
+            scene.ray_hit_radiance || scene.view.traced_reflection() || probe_structure,
+            ray_structure_selection,
+        );
         let bounce = features.bounce.is_some();
         if !bounce {
             global_illumination.give_way();
@@ -243,7 +257,9 @@ impl PreparedSynthetic {
             return Err(AbiError::DeviceLimits.into());
         }
         let sun_path = receiver
-            .map(|provider| crate::sun_path::SunPathTarget::new(device, provider))
+            .map(|provider| {
+                crate::sun_path::SunPathTarget::new(device, provider, !features.columns_only)
+            })
             .transpose()?;
         let wetness = scene
             .wetness
@@ -1261,6 +1277,7 @@ impl PreparedSynthetic {
             frame_revision: 0,
             cloud,
             forward_weather,
+            reductions,
             wetness,
             sun_path,
             directional_buffer: directional,
@@ -1431,6 +1448,8 @@ struct LightFeatures {
     overlay: bool,
     cloud: crate::shaders::CloudVariant,
     sun_path: bool,
+    columns_only: bool,
+    view_sheet: bool,
     wetness: bool,
     trace_lights: bool,
     ambient_enabled: bool,
@@ -1444,23 +1463,65 @@ struct LightFeatures {
     reflections: bool,
 }
 
-/// The light step's layout. What the picture can best do without gives way until its images and records
-/// fit one pass of this device: first the bounce of what the camera sees, and then the reflections. The
-/// probes stay, because without their light a room is dark or a sealed one is lit by the sky.
+impl LightFeatures {
+    fn reductions(self, fitted: Self) -> Vec<crate::capabilities::LightReduction> {
+        use crate::capabilities::LightReduction as Loss;
+        [
+            (
+                self.bounce.is_some() && fitted.bounce.is_none(),
+                Loss::Bounce,
+            ),
+            (self.reflections && !fitted.reflections, Loss::Reflections),
+            (
+                self.cloud.ground() && !fitted.cloud.ground(),
+                Loss::GroundBand,
+            ),
+            (
+                self.ambient_enabled && !fitted.ambient_enabled,
+                Loss::AmbientOcclusion,
+            ),
+            (self.sun_path && fitted.columns_only, Loss::Caustics),
+            (self.probes && !fitted.probes, Loss::Probes),
+        ]
+        .into_iter()
+        .filter_map(|(lost, what)| lost.then_some(what))
+        .collect()
+    }
+
+    /// The order is part of the look. Repack buffers before losing any image.
+    fn give_way(&mut self) -> bool {
+        if self.bounce.take().is_some() || std::mem::take(&mut self.reflections) {
+            return true;
+        }
+        if self.cloud.ground() {
+            self.cloud = self.cloud.without_ground();
+            return true;
+        }
+        if std::mem::take(&mut self.ambient_enabled) {
+            return true;
+        }
+        if self.sun_path && !self.columns_only {
+            self.columns_only = true;
+            return true;
+        }
+        std::mem::take(&mut self.probes)
+    }
+}
+
+/// Admit the same material for the main camera and for the mapped prefix
+/// of a secondary view. Ground ownership survives shedding the light ladder.
 fn fit_lights(
     limits: &wgpu::Limits,
     shadows: bool,
     air_shadow: bool,
     features: &mut LightFeatures,
 ) -> Result<(forward::Weather, Vec<wgpu::BindGroupLayoutEntry>, usize), RenderError> {
-    let mut laid = forward_layout(limits, shadows, air_shadow, *features);
-    if laid.is_err() && features.bounce.take().is_some() {
-        laid = forward_layout(limits, shadows, air_shadow, *features);
+    loop {
+        match forward_layout(limits, shadows, air_shadow, *features) {
+            Err(_) if features.give_way() => {}
+            result => return result,
+        }
     }
-    if laid.is_err() && std::mem::take(&mut features.reflections) {
-        laid = forward_layout(limits, shadows, air_shadow, *features);
-    }
-    laid
 }
 
 // Four material arrays and the two shadow fields are shared with cooked
@@ -1470,7 +1531,7 @@ fn forward_layout(
     limits: &wgpu::Limits,
     shadows: bool,
     air_shadow: bool,
-    mut features: LightFeatures,
+    features: LightFeatures,
 ) -> Result<(forward::Weather, Vec<wgpu::BindGroupLayoutEntry>, usize), RenderError> {
     use crate::atmosphere::overlay::{ChartBindings, LENT};
     let mut charts = ChartBindings::for_ground(features.cloud.ground());
@@ -1479,7 +1540,8 @@ fn forward_layout(
         binding::StageBindings::count([entries], wgpu::ShaderStages::FRAGMENT)
     };
     let textures = |entries: &[wgpu::BindGroupLayoutEntry], mapped: usize| {
-        let shared = 4 + u32::from(shadows) * (1 + u32::from(air_shadow));
+        let shared =
+            4 + u32::from(features.view_sheet) + u32::from(shadows) * (1 + u32::from(air_shadow));
         admit_forward_textures(limits, shared, count(entries))?;
         admit_forward_textures(
             limits,
@@ -1487,17 +1549,12 @@ fn forward_layout(
             count(&entries[..mapped]),
         )
     };
-    if features.cloud.ground() && textures(&entries, mapped).is_err() {
-        features.cloud = features.cloud.without_ground();
-        charts = ChartBindings::Uniform;
-        (entries, mapped) = light_layout_entries(features, charts);
-    }
     textures(&entries, mapped)?;
     // WebGPU gives a stage twelve uniform buffers, and one more leaves the whole page black. The view
     // and auxiliary records, the shadow and the lights take most of them. A draw brings one: a ground's
     // frame or a cooked material's clock. A plant brings two, which are left free where that takes
     // nothing else from the picture. A mirror has a clip record too, and a material's table is in storage.
-    let mut fits = |features: LightFeatures| {
+    let mut fits = || {
         [2, 1].into_iter().any(|spare| {
             let ways = [ChartBindings::Uniform, ChartBindings::Storage].into_iter();
             let ways = ways.chain((1..=LENT.len()).map(ChartBindings::Lent));
@@ -1510,15 +1567,13 @@ fn forward_layout(
                 2 + u32::from(shadows) + spare + uniforms
                     <= limits.max_uniform_buffers_per_shader_stage
                     && all.storage_buffers < limits.max_storage_buffers_per_shader_stage
+                    && all.samplers + 1 + u32::from(shadows) <= limits.max_samplers_per_shader_stage
+                    && all.storage_textures <= limits.max_storage_textures_per_shader_stage
             })
         })
     };
-    if !fits(features) {
-        let had = features.cloud;
-        features.cloud = had.without_ground();
-        if !had.ground() || !fits(features) {
-            return Err(AbiError::DeviceLimits.into());
-        }
+    if !fits() {
+        return Err(AbiError::DeviceLimits.into());
     }
     Ok((
         forward::Weather {
@@ -1538,6 +1593,8 @@ fn light_layout_entries(
         overlay,
         cloud,
         sun_path,
+        columns_only,
+        view_sheet: _,
         wetness,
         trace_lights,
         ambient_enabled,
@@ -1642,7 +1699,7 @@ fn light_layout_entries(
         ));
     }
     if sun_path {
-        light_entries.extend(crate::sun_path::SunPathTarget::layouts());
+        light_entries.extend(crate::sun_path::SunPathTarget::layouts(!columns_only));
     }
     if wetness {
         light_entries.push(crate::wetness::PreparedWetness::forward_layout());

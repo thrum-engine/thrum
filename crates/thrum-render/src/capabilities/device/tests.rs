@@ -80,7 +80,7 @@ fn texture_compression_request_bits_for_every_offer_and_option() {
 /// A page asks for all the images and buffers that its browser gives a stage, and for nothing else past
 /// WebGPU's defaults. Where the browser has only those, it is a portable request.
 #[test]
-fn a_page_asks_for_what_its_browser_offers_a_stage() {
+fn a_page_keeps_all_four_portable_ceilings_on_oversized_adapters() {
     let least = wgpu::Limits::default();
     let planned = |offered: &wgpu::Limits| {
         let recipe = DeviceRecipe {
@@ -102,7 +102,7 @@ fn a_page_asks_for_what_its_browser_offers_a_stage() {
         max_texture_dimension_2d: 16_384,
         ..chrome.clone()
     };
-    assert_eq!(planned(&larger), chrome);
+    assert_eq!(planned(&larger), least);
 }
 
 #[test]

@@ -180,3 +180,44 @@ fn stage_bindings_count_each_stage_an_entry_is_visible_in() {
     limits.max_sampled_textures_per_shader_stage = 3;
     assert!(!StageBindings::fit_every_stage(&groups, &limits));
 }
+
+#[test]
+fn the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays() {
+    use std::num::NonZeroU32;
+    use wgpu::ShaderStages as Stages;
+    for stage in [Stages::VERTEX, Stages::FRAGMENT, Stages::COMPUTE] {
+        let mut entries = [
+            uniform(0, stage, 16),
+            texture(
+                1,
+                stage,
+                wgpu::TextureSampleType::Depth,
+                wgpu::TextureViewDimension::D2,
+            ),
+            storage(2, stage, true, 16),
+            sampler(3, stage, wgpu::SamplerBindingType::Filtering),
+        ];
+        for (slot, ceiling) in entries.iter_mut().zip([12, 16, 8, 16]) {
+            slot.count = NonZeroU32::new(ceiling);
+        }
+        let expected = StageBindings {
+            uniform_buffers: 12,
+            sampled_textures: 16,
+            storage_buffers: 8,
+            samplers: 16,
+            storage_textures: 0,
+        };
+        assert_eq!(StageBindings::count([entries.as_slice()], stage), expected);
+        assert!(StageBindings::portable(&[&entries[..2], &entries[2..]]));
+        for mut added in entries {
+            added.count = None;
+            assert!(!StageBindings::portable(&[&entries, &[added]]));
+            added.visibility = Stages::VERTEX | Stages::FRAGMENT | Stages::COMPUTE;
+            added.visibility.remove(stage);
+            assert!(StageBindings::portable(&[&entries, &[added]]));
+            added.visibility |= stage;
+            added.count = NonZeroU32::new(u32::MAX);
+            assert!(!StageBindings::portable(&[&entries, &[added]]));
+        }
+    }
+}
