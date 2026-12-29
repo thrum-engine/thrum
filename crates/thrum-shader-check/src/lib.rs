@@ -216,7 +216,7 @@ impl Placed<'_> {
     /// A refusal at the function itself, for what no line of the file is to blame for.
     pub(crate) fn at_function(&self, message: impl Into<String>) -> HookError {
         let hook = self.hook;
-        let before = hook.split_once(self.function.name()).map_or("", |it| it.0);
+        let before = &hook[..scan::function_offset(hook, self.function).unwrap_or(0)];
         HookError {
             file: self.name.into(),
             line: 1 + before.matches('\n').count(),

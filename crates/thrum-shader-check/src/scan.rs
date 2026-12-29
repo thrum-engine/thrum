@@ -276,6 +276,11 @@ fn reach(tokens: &[Token<'_>], code: &str) -> Option<f32> {
     (metres.is_finite() && metres >= 0.0).then_some(metres)
 }
 
+pub(super) fn function_offset(hook: &str, function: Function) -> Option<usize> {
+    let code = without_comments(hook);
+    defines(&tokens(&code), function.name())
+}
+
 /// The function that a file draws with, from its own text.
 pub(super) fn drawn_by(hook: &str) -> Option<Function> {
     let code = without_comments(hook);

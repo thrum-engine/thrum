@@ -451,6 +451,32 @@ test_role="fixtures"
         self.write("crates/engine/src/doc.rs", 'const WGSL: &str = "x.replace(a)";\n#[cfg(test)]\nmod tests { fn t(s: &str) { s.replace("a", "b"); } }')
         self.assertEqual(self.sites("shader-text-edit"), [])
 
+    def test_shader_programs_are_modules_not_editable_templates(self):
+        path = "crates/thrum-render/src/synthetic.rs"
+        for edit in ('source.replace_range(begin..end, body)', 'source.insert_str(at, code)',
+                     'shader_source.split_once("// Decode")', 'source.split_once(HEADER)',
+                     'source.split("let irradiance =")', 'shader.strip_prefix(BINDINGS)',
+                     'source.find("fn receiver_gap(")', 'source.matches("fn shade(")'):
+            with self.subTest(edit=edit):
+                self.pair("shader-text-edit", "/* WGSL */ " + edit,
+                          '/* WGSL */ source.push_str(code); // source.split_once(HEADER)', path)
+        for probe in ('shader.contains("fn wake_at(")', 'shader_source.contains("sun_visibility(")',
+                      'source.contains("screen_position: vec4")', 'hook.contains("transmission")'):
+            with self.subTest(probe=probe):
+                self.pair("shader-sniff", probe, 'let enabled = config.clouds();',
+                          "crates/thrum-land-gpu/src/gpu.rs")
+
+    def test_program_inspection_is_scoped_to_production_shaders(self):
+        self.write("crates/thrum-game/src/controls.rs", 'let turns = source.contains("look");')
+        parent = "crates/thrum-render/src/layout.rs"
+        child = "crates/thrum-render/src/layout/reflection.rs"
+        self.write(parent, "#[cfg(test)] mod reflection;")
+        self.write(child, 'assert!(shader.contains("fn a("));')
+        self.assertEqual(self.found("shader-sniff", child), [])
+        self.assertEqual(self.sites("shader-sniff"), [])
+        self.write(parent, "mod reflection;")
+        self.assertTrue(self.found("shader-sniff", child))
+
     def test_layering_ratchets_runtime_imports_and_paths(self):
         path = "crates/thrum-render/src/runtime.rs"
         baseline = "use crate::synthetic::Existing;\n"

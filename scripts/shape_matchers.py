@@ -47,7 +47,12 @@ RULES = {
 }
 SOURCE_SUFFIXES = {".rs", ".py", ".mjs", ".js", ".sh", ".ps1", ".swift", ".c", ".h", ".cpp", ".mm", ".ts",
                    ".tsx", ".jsx", ".kt", ".wgsl", ".metal", ".html", ".in"}
-TEXT_EDIT = re.compile(r'\.\s*replacen?\s*\(')
+TEXT_EDIT = re.compile(r'\.\s*(?:replacen?|replace_range|insert_str)\s*\(')
+# A body cut at a comment, marker or identifier is just as fragile as a replacement.
+# Only inspect a named program here. Diagnostics may split a compiler's messages.
+PROGRAM = r'\b(?:[a-zA-Z0-9_]*_)?(?:source|shader|wgsl|hook|program)\b'
+PROGRAM_EDIT = re.compile(PROGRAM + r'\s*\.\s*(?:split(?:_once)?|r?find|matches|strip_(?:prefix|suffix))\s*\(')
+PROGRAM_QUERY = re.compile(PROGRAM + r'\s*\.\s*contains\s*\(\s*(?:r#*)?"')
 CODE = re.compile(r"(?i)(?:^|[^a-z0-9])(?:g[0-9]+[a-z]?|t2|a1|m[0-9]+[a-z]?)(?=$|[^a-z0-9])")
 # Raw strings, quoted strings, chars (not lifetimes) and comments. Block comments nest, so only their
 # start is matched here.
@@ -384,7 +389,7 @@ RECORD = re.compile(r"\b(?P<name>" + OWNER + r"|Self)\s*(?:<[^>{}]*>)?\s*\{")
 OWNER_IMPL = re.compile(r"\bimpl\b[^{};]*\b(?:" + OWNER + r")\b[^{};]*\{")
 BRACES = re.compile(r"[{}]")
 REST = re.compile(r"(?:\{|,)\s*(?P<rest>\.\.)(?!=)")
-RUNTIME = re.compile(r"crates/thrum-(?:game|core|render|app|animation|asset-gpu|audio|nav|npc|land|sim[23]d|dynamics3d|water|clouds)/src/")
+RUNTIME = re.compile(r"crates/thrum-(?:game|core|render|app|animation|asset-gpu|audio|nav|npc|land(?:-gpu)?|sim[23]d|dynamics3d|water|clouds)/src/")
 GLOBALS = re.compile(r"\bthread_local\s*!|\bstatic\s+(?:mut\b|(?P<name>\w+)\s*:[^=;]*(?:OnceLock|LazyLock)\s*<"
                      r"[^=;]*\b(?:Mutex|RwLock|RefCell|Cell|UnsafeCell|DashMap|Registry)\b)")
 PRESENTER = re.compile(r"(?:^|/)(?:presentation|presenters?|host/(?:extract\w*|presentation)|"
@@ -421,7 +426,26 @@ def owner_sites(code, path):
                 yield "exhaustive-owner", match.start("rest")
 
 
-def owner_rules(relative, code, comments):
+def below_test_module(root, relative):
+    """Only invoked for a potential finding. Follow module declarations up to the crate root."""
+    path = Path(relative)
+    child = path.parent if path.name == "mod.rs" else path.with_suffix("")
+    while child.parent.name != "src" and "src" in child.parent.parts:
+        for parent in (child.parent.with_suffix(".rs"), child.parent / "mod.rs"):
+            if (root / parent).is_file():
+                skip, children, _ = production(mask(text_of(root / parent), strings=True))
+                if skip or child.name in children:
+                    return True
+        child = child.parent
+    if child.parent.name == "src":
+        for name in ("lib.rs", "main.rs"):
+            parent = root / child.parent / name
+            if parent.is_file() and child.name in production(mask(text_of(parent), strings=True))[1]:
+                return True
+    return False
+
+
+def owner_rules(root, relative, code, comments):
     if not RUNTIME.match(relative) or test_file(relative):
         return
     skip, _, code = production(code)
@@ -436,9 +460,19 @@ def owner_rules(relative, code, comments):
             continue  # Declaration collection under the loader's library_set, before Game::compile.
         yield "runtime-registry", hit.start()
     if "contains" in code:
-        for hit in CONTAINS_FN.finditer(comments):
-            if code[hit.start()] == ".":
-                yield "shader-sniff", hit.start()
+        seen = set()
+        for pattern in (CONTAINS_FN, PROGRAM_QUERY):
+            for hit in pattern.finditer(comments):
+                at = comments.index(".", hit.start(), hit.end())
+                if code[at] != "." or at in seen:
+                    continue
+                # A non-shader 'source' may be an input binding or a file name.
+                if (pattern is PROGRAM_QUERY and hit[0].startswith("source.")
+                        and "wgsl" not in comments.lower() and not re.match(r'[^"\n]*[(:@]', comments[hit.end():])):
+                    continue
+                if not below_test_module(root, relative):
+                    seen.add(at)
+                    yield "shader-sniff", at
     for hit in SUPPRESSION.finditer(code):
         stop = code.find("]", hit.end())
         if hit["kind"] == "allow" or not re.search(r'\breason\s*=\s*"[^"\s]', comments[hit.end():stop]):
@@ -563,7 +597,7 @@ def rust_sites(root, relative, text, package, manifest, registry):
     """Yield (rule, byte offset) for each source site, once per rule."""
     comments = mask(text)
     code = mask(text, strings=True)
-    yield from owner_rules(relative, code, comments)
+    yield from owner_rules(root, relative, code, comments)
     for offset in shader_redeclarations(relative, comments, code):
         yield "shader-record", offset
     # Reading every signature is slow, and few files name the type at all.
@@ -627,9 +661,12 @@ def rust_sites(root, relative, text, package, manifest, registry):
         for offset in examples_apart(text):
             yield "doc-example", offset
     # Coarse on purpose: any text edit in a non-test file that mentions WGSL anywhere.
-    if not test_file(relative) and TEXT_EDIT.search(code) and "wgsl" in text.lower():
-        for match in TEXT_EDIT.finditer(without_test_modules(code)):
-            yield "shader-text-edit", match.start()
+    if not test_file(relative) and "wgsl" in text.lower():
+        for pattern in (TEXT_EDIT, PROGRAM_EDIT):
+            if pattern.search(code):
+                for match in pattern.finditer(without_test_modules(code)):
+                    if not below_test_module(root, relative):
+                        yield "shader-text-edit", match.start()
 
 
 def dependency_sites(manifest, package):

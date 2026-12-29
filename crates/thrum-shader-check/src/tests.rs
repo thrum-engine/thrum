@@ -155,3 +155,16 @@ fn reserved_names_and_stage_permissions_are_checked_without_a_device() {
         assert!(checked("bad.wgsl", source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn the_diagnostic_follows_the_declaration_past_a_mention_in_a_comment() {
+    let hook = "// fn shade_surface at the wrong line\n/* café */\n  fn shade_surface() {}";
+    let at = Placed {
+        name: "water.wgsl",
+        hook,
+        function: Function::Surface,
+        prefix: 0,
+    };
+    let error = at.at_function("wrong signature");
+    assert_eq!((error.line, error.column), (3, 6));
+}
