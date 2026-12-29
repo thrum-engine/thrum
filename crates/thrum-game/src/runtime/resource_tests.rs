@@ -67,7 +67,7 @@ fn shared_values_are_only_copied_for_writes_and_retired_slots_recycle() -> Resul
         .history_ticks(NonZeroUsize::new(512).unwrap())
         .start()?;
     changed.step_ticks(520)?;
-    let held = changed.authority.state.resources.clone();
+    let held = changed.test_state().resources.clone();
     CREATED.store(0, Relaxed);
     COPIES.store(0, Relaxed);
     changed.step_ticks(512)?;

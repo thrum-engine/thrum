@@ -301,14 +301,15 @@ impl TestMatch {
         let guest = &self.peers[peer.0];
         let game = &guest.replica.world().game;
         let code = game
+            .presentation
             .screen
             .session
             .invite
             .as_ref()
             .map(|invite| invite.code().to_owned())
             .ok_or_else(|| session_error("the peer did not find its match by code"))?;
-        let mut held = game.storage.local_profile_fixtures();
-        if let Ok(Some(stay)) = game.storage.slot_bytes(service::STAY_SLOT) {
+        let mut held = game.session.saves.storage.local_profile_fixtures();
+        if let Ok(Some(stay)) = game.session.saves.storage.slot_bytes(service::STAY_SLOT) {
             held.push((service::STAY_SLOT, stay));
         }
         let (factory, conditions) = (guest.factory, guest.conditions.clone());
@@ -348,7 +349,10 @@ impl TestMatch {
             .attempt
             .take()
             .ok_or_else(|| session_error("no machine is waiting at its lobby"))?;
-        let label = if matches!(machine.screen.session.last_ask, Some(Intent::Host)) {
+        let label = if matches!(
+            machine.presentation.screen.session.last_ask,
+            Some(Intent::Host)
+        ) {
             "Host again"
         } else {
             "Join again"
@@ -376,7 +380,7 @@ impl TestMatch {
             .fixtures
             .extend(self.shared_fixtures.iter().cloned());
         let machine = game.test()?;
-        if machine.screen.session.service.is_none() {
+        if machine.presentation.screen.session.service.is_none() {
             return Err(session_error("the game names no match service"));
         }
         Ok(machine)
@@ -402,6 +406,7 @@ impl TestMatch {
         conditions: Link,
     ) -> Result<Guest> {
         let intent = machine
+            .presentation
             .screen
             .session
             .intent
@@ -420,7 +425,7 @@ impl TestMatch {
                 .map(|(s, b)| (*s, b.as_slice()))
                 .ok_or(service::Unanswered::Unreachable),
         ) else {
-            let line = match &machine.screen.session.state {
+            let line = match &machine.presentation.screen.session.state {
                 crate::SessionState::Closed { reason } => reason.clone(),
                 _ => service::UNREADABLE.to_owned(),
             };
@@ -437,14 +442,14 @@ impl TestMatch {
             ));
         };
         self.attempt = None;
-        let mut held = machine.storage.local_profile_fixtures();
-        if let Ok(Some(stay)) = machine.storage.slot_bytes(service::STAY_SLOT) {
+        let mut held = machine.session.saves.storage.local_profile_fixtures();
+        if let Ok(Some(stay)) = machine.session.saves.storage.slot_bytes(service::STAY_SLOT) {
             held.push((service::STAY_SLOT, stay));
         }
         let mut guest = self.connect(factory, conditions, found.token, held)?;
         let game = &mut guest.replica.world_mut().game;
-        let from = &mut machine.screen.session;
-        let session = &mut game.screen.session;
+        let from = &mut machine.presentation.screen.session;
+        let session = &mut game.presentation.screen.session;
         session.invite = from.invite.take();
         session.hosted = from.hosted;
         session.last_ticket = Some(found.ticket);
@@ -455,10 +460,17 @@ impl TestMatch {
 
 /// Hand text to the lobby as a paste or an opened link does, and let it ask.
 fn drop_text(machine: &mut TestGame, text: &str) -> Result {
-    *machine.screen.session.dropped_ticket.get_mut() = Some(text.to_owned());
+    *machine.presentation.screen.session.dropped_ticket.get_mut() = Some(text.to_owned());
     // Drawing the lobby takes the dropped text and asks to join by it.
     let _ = machine.screen().has_text("Lobby");
-    if machine.screen.session.intent.get_mut().is_none() {
+    if machine
+        .presentation
+        .screen
+        .session
+        .intent
+        .get_mut()
+        .is_none()
+    {
         return Err(session_error("the lobby did not take the invite"));
     }
     Ok(())

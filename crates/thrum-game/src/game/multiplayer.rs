@@ -271,7 +271,8 @@ pub(super) enum MatchScreen {
 
 impl super::TestGame {
     pub(super) fn match_identity(&self) -> Result<thrum_core::sim::RuleSetIdentity> {
-        self.match_identity
+        self.definition
+            .match_identity
             .ok_or_else(|| Error::invalid("match", "multiplayer was not declared at startup"))
     }
 
@@ -299,8 +300,14 @@ impl super::TestGame {
     /// fn mine(game: &thrum::TestGame) -> thrum::Result<thrum::Player> { game.my_player() }
     /// ```
     pub fn my_player(&self) -> Result<crate::Player> {
-        let seat = match self.match_screen {
-            None => return Ok(self.screen.player.unwrap_or(crate::Player::FIRST)),
+        let seat = match self.session.match_screen {
+            None => {
+                return Ok(self
+                    .presentation
+                    .screen
+                    .player
+                    .unwrap_or(crate::Player::FIRST));
+            }
             Some(MatchScreen::Seated(seat)) => seat,
             Some(MatchScreen::NoWindow) => {
                 return Err(Error::invalid(
@@ -315,7 +322,9 @@ impl super::TestGame {
                 ));
             }
         };
-        self.authority
+        self.session
+            .world
+            .authority
             .state
             .roster
             .occupant(seat)
@@ -344,7 +353,7 @@ impl super::TestGame {
         all(thrum_play, any(target_arch = "wasm32", target_os = "ios"))
     ))]
     pub(super) fn match_witness(&self) -> Option<serde_json::Value> {
-        self.match_screen?;
+        self.session.match_screen?;
         let players = self.players();
         let roster = players.iter().map(|player| {
             let hero = players.character(player);
@@ -355,7 +364,7 @@ impl super::TestGame {
         }).collect::<Vec<_>>();
         Some(serde_json::json!({
             "commit_tick": self.committed_tick(), "digest": format!("{:016x}", self.digest()),
-            "scene_type": self.authority.state.scene_value.as_ref().map(|value| value.0.label()),
+            "scene_type": self.session.world.authority.state.scene_value.as_ref().map(|value| value.0.label()),
             "local_seat": self.my_player().ok().map(crate::Player::index),
             "roster": roster,
         }))
@@ -382,13 +391,13 @@ impl super::TestGame {
                 })),
                 ..crate::player::TickInputs::default()
             };
-        let has_profiles = !self.authority.program.profiles.is_empty();
+        let has_profiles = !self.definition.program.profiles.is_empty();
         if has_profiles {
             input.profile.left = events.left;
         }
         for seat in 0..thrum_network::session::SLOTS {
             let bit = 1 << seat;
-            let occupant = self.authority.state.roster.occupant(seat);
+            let occupant = self.session.world.authority.state.roster.occupant(seat);
             if let Some(occupant) = occupant {
                 let player = occupant.player;
                 if events.left & bit != 0 {
@@ -431,11 +440,12 @@ impl super::TestGame {
         {
             // Associate actions with the stay at this commit's barrier,
             // including a person replacing a bot in the same commit.
-            let mut roster = self.authority.state.roster.clone();
+            let mut roster = self.session.world.authority.state.roster.clone();
             for change in &input.roster {
                 change.preview(&mut roster);
             }
             let pausing = self
+                .definition
                 .multiplayer
                 .as_ref()
                 .map_or(Pausing::Nobody, |options| options.pausing);
@@ -470,6 +480,8 @@ impl super::TestGame {
                         if input.scene.is_none()
                             && (!resume
                                 || self
+                                    .session
+                                    .world
                                     .authority
                                     .state
                                     .resources
@@ -484,22 +496,21 @@ impl super::TestGame {
                             crate::input::frame::session::take_restore(
                                 &mut input,
                                 action,
-                                &self.authority.program,
+                                &self.definition.program,
                             );
                         }
                     } else if let Some((offer, card)) = action.admitted_reply() {
-                        if let Some(reply) =
-                            self.authority
-                                .state
-                                .offers
-                                .reply_at(entry.player, offer, card)
-                        {
+                        if let Some(reply) = self.session.world.authority.state.offers.reply_at(
+                            entry.player,
+                            offer,
+                            card,
+                        ) {
                             input.replies.push(reply);
                         }
                     } else if windowed_host
                         && seat == 0
                         && input.scene.is_none()
-                        && let Some(scene) = action.admitted_scene_request(&self.authority.program)
+                        && let Some(scene) = action.admitted_scene_request(&self.definition.program)
                     {
                         input.scene = Some(scene);
                     } else if let Some(setting) = action.admitted_shared_setting() {
@@ -516,7 +527,8 @@ impl super::TestGame {
                         }
                         #[cfg(feature = "dev")]
                         if local_seat == Some(seat)
-                            && let Some(Some(id)) = self.in_flight_setting_replies.pop_front()
+                            && let Some(Some(id)) =
+                                self.session.in_flight_setting_replies.pop_front()
                         {
                             let outcome = if allowed {
                                 Ok(())
@@ -539,7 +551,7 @@ impl super::TestGame {
                     #[cfg(feature = "dev")]
                     if let Some(edit) = action.admitted_dev_edit() {
                         let reply_id = if local_seat == Some(seat) {
-                            self.in_flight_edit_replies.pop_front()
+                            self.session.in_flight_edit_replies.pop_front()
                         } else {
                             None
                         };
@@ -556,7 +568,7 @@ impl super::TestGame {
                         } else {
                             self.prepare_recorded_edit(&edit).map(|world_edit| {
                                 input.edit = Some(world_edit);
-                                if self.recording.is_some() {
+                                if self.session.record.recording.is_some() {
                                     input.recorded_edit = Some(edit);
                                 }
                             })
@@ -572,22 +584,25 @@ impl super::TestGame {
             let Some(piece) = input.restore.take() else {
                 return Err(error);
             };
-            self.storage.fail(&piece.slot, error.to_string());
-            self.restore = None;
+            self.session
+                .saves
+                .storage
+                .fail(&piece.slot, error.to_string());
+            self.session.saves.restore = None;
             input.scene = None;
             input.cancel_restore = true;
             self.step_admitted(&input)?;
         }
-        if self.recording.is_some() {
+        if self.session.record.recording.is_some() {
             match super::recording::Input::capture(&input) {
                 Ok(recording) => self.record_commit(recording),
                 Err(error) => {
                     // An input that cannot be recorded cannot refuse a tick already committed by
                     // the world or leave the peers waiting for its set.
-                    self.recording = None;
+                    self.session.record.recording = None;
                     #[cfg(all(thrum_play, target_os = "macos"))]
-                    self.recorded_file.take();
-                    self.restart_warning = Some(error.to_string());
+                    self.session.record.recorded_file.take();
+                    self.session.restart_warning = Some(error.to_string());
                 }
             }
         }
@@ -701,7 +716,7 @@ pub(super) mod tests {
                 })
                 .test()
                 .unwrap();
-            game.authority.program.controller_rules().enabled()
+            game.definition.program.controller_rules().enabled()
         }
         assert!(alone(|scene| {
             scene.players().control(moves_using_confirmed_reads);

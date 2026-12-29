@@ -201,8 +201,8 @@ pub(super) struct Eyes {
 impl Eyes {
     /// What the game says of itself now.
     pub(super) fn read(&mut self, game: &TestGame, known: &Known) -> Reading {
-        let state = &game.authority.state;
-        let program = &game.authority.program;
+        let state = &game.session.world.authority.state;
+        let program = &game.definition.program;
         let mut parts = Vec::new();
         let place = (state.scene as u64) << 32 | state.phase.map_or(0, |phase| phase as u64 + 1);
         parts.push(self.keep((0, place), || {
@@ -257,7 +257,7 @@ impl Eyes {
     /// The player's own components, and how many there are of each kind of thing and what a few of
     /// them say.
     fn things(&mut self, game: &TestGame, known: &Known, parts: &mut Vec<Arc<[Word]>>) {
-        let columns = &game.authority.program.columns;
+        let columns = &game.definition.program.columns;
         let own = self.own.get_or_insert_with(|| {
             let columns = columns.iter().enumerate();
             columns
@@ -271,7 +271,7 @@ impl Eyes {
                 .take(64)
                 .collect()
         });
-        let world = game.runtime.read();
+        let world = game.session.world.runtime.read();
         collect_entities(&world, &mut self.entities);
         let mut kinds: BTreeMap<Kind, Vec<usize>> = BTreeMap::new();
         for (index, &(_, handle)) in self.entities.iter().enumerate() {
@@ -298,7 +298,7 @@ impl Eyes {
                     let (Some(name), true) = (own.name, kind.components & (1 << bit) != 0) else {
                         continue;
                     };
-                    let bindings = game.authority.bindings();
+                    let bindings = game.session.world.authority.bindings();
                     let read = (columns[own.column].inspect)(bindings, &world, handle, &[]);
                     let Some(Ok(fields)) = read else { continue };
                     let mut words = Vec::new();
@@ -480,7 +480,7 @@ fn kind_of(
     own: &[Own],
     handle: thrum_core::Handle,
 ) -> Kind {
-    let columns = &game.authority.program.columns;
+    let columns = &game.definition.program.columns;
     let mut components = 0;
     for (bit, own) in own.iter().enumerate() {
         if world.has_component(handle, columns[own.column].key) {
@@ -496,7 +496,7 @@ fn kind_of(
 impl TestGame {
     /// Where the level lies, if there is one.
     fn level_lies(&self) -> Option<Bounds> {
-        let state = &self.authority.state;
+        let state = &self.session.world.authority.state;
         if self.level2d().piece_count() > 0 {
             let bounds = self.level2d().bounds();
             return Some([bounds.min, bounds.max].map(|at| [at.x.float(), at.y.float(), 0.0]));
@@ -520,7 +520,7 @@ impl TestGame {
         let mut marks: Vec<_> = flat
             .map(|(mark, at)| (format!("{mark:?}"), [at.x.float(), at.y.float(), 0.0]))
             .collect();
-        if self.authority.state.space3d {
+        if self.session.world.authority.state.space3d {
             marks.extend(self.level3d().every_mark().map(|(mark, at)| {
                 (
                     format!("{mark:?}"),
@@ -532,7 +532,7 @@ impl TestGame {
     }
 
     fn name_of(&self, kind: Kind, own: &[Own]) -> String {
-        let program = &self.authority.program;
+        let program = &self.definition.program;
         let mut prefabs = program.prefabs.keys_and_names();
         if let Some((_, name)) = prefabs.find(|(key, _)| Some(*key) == kind.prefab) {
             return name.to_owned();
@@ -558,7 +558,7 @@ impl TestGame {
         match body {
             Body::Character => self.players().character(Player::FIRST),
             Body::Like(kind) => {
-                let world = self.runtime.read();
+                let world = self.session.world.runtime.read();
                 let mut like = entities.iter();
                 like.find(|(_, handle)| kind_of(self, &world, own, *handle) == *kind)
                     .map(|(entity, _)| *entity)
@@ -592,7 +592,7 @@ impl TestGame {
 
     /// Where everything is that is anywhere.
     pub(super) fn all_places(&self) -> impl Iterator<Item = [f32; 3]> {
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut entities = Vec::new();
         collect_entities(&world, &mut entities);
         entities
@@ -612,7 +612,7 @@ impl TestGame {
     /// Everything that has a place, with what kind of thing it is.
     pub(super) fn placed(&self, eyes: &Eyes) -> Vec<(Entity, Kind, [f32; 3])> {
         let own = eyes.own.as_deref().unwrap_or_default();
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut entities = Vec::new();
         collect_entities(&world, &mut entities);
         entities
@@ -626,14 +626,14 @@ impl TestGame {
 
     /// The name of something that stands at a place like this, if anything does.
     pub(super) fn somewhere_else(&self, like: impl Fn([f32; 3]) -> bool) -> Option<String> {
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut entities = Vec::new();
         collect_entities(&world, &mut entities);
         let (entity, handle) = *entities
             .iter()
             .find(|(entity, _)| self.stands_at(*entity).is_some_and(&like))?;
         let prefab = self.dev_origin(&world, handle);
-        let mut names = self.authority.program.prefabs.keys_and_names();
+        let mut names = self.definition.program.prefabs.keys_and_names();
         let name = names.find(|(key, _)| Some(*key) == prefab);
         Some(name.map_or_else(|| format!("{entity:?}"), |(_, name)| name.to_owned()))
     }

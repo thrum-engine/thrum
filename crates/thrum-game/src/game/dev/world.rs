@@ -13,16 +13,16 @@ const MOST_ENTITIES: usize = 512;
 impl TestGame {
     /// The digest, every resource, and every entity with its components.
     pub(super) fn dev_world(&self) -> Result<Value> {
-        let state = &self.authority.state;
+        let state = &self.session.world.authority.state;
         let resources: BTreeMap<_, _> = state
             .dev_resources()
             .map(|(value, _)| Ok((value.label(), value.read_field(&[])?)))
             .collect::<Result<_>>()?;
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut live = Vec::new();
         collect_entities(&world, &mut live);
         let columns = self.dev_entity_columns(&[])?;
-        let prefabs: BTreeMap<_, _> = self.authority.program.prefabs.keys_and_names().collect();
+        let prefabs: BTreeMap<_, _> = self.definition.program.prefabs.keys_and_names().collect();
         let entities: BTreeMap<_, _> = live
             .iter()
             .take(MOST_ENTITIES)

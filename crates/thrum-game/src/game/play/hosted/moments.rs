@@ -7,12 +7,13 @@ fn prepare(source: &Source, tick: u64) -> crate::Result<(TestGame, Value)> {
     let mut current = source.game.borrow_mut();
     let handoff = current.inspect_loaded(|game| current.world_at(game, tick))?;
     let entry = current
+        .session
         .dev_entry
         .ok_or_else(|| crate::Error::invalid("go", "a development entry is required"))?;
-    let set = current.authority.program.library_set;
+    let set = current.definition.program.library_set;
     let mut next = crate::library::with_set(set, entry);
     next.description.active_content =
-        Some(std::sync::Arc::clone(&current.authority.program.content));
+        Some(std::sync::Arc::clone(&current.definition.program.content));
     let (mut game, outcome) = content::start(&current, next, handoff)?;
     if let Some(why) = outcome.diagnostic {
         return Err(crate::Error::invalid("go", why));
@@ -27,6 +28,7 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
         .source()
         .game
         .borrow_mut()
+        .session
         .dev_link
         .as_mut()
         .and_then(|link| link.pending_go.take());
@@ -35,10 +37,10 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
         Ok(found) => found,
         Err(error) => return content::reply(host.source(), id, Err(error)),
     };
-    let own_pause = next.screen.tool_hold;
+    let own_pause = next.presentation.screen.tool_hold;
     content::install(host, next, None);
     let world = host.world_mut();
-    world.game.borrow_mut().screen.tool_hold = own_pause;
+    world.game.borrow_mut().presentation.screen.tool_hold = own_pause;
     if let Some(entry) = &mut world.scene_entry {
         entry.publish(&world.game.borrow_mut());
     }

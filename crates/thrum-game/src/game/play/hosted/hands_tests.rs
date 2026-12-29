@@ -105,9 +105,9 @@ impl Shown {
         let address = listener.local_addr().expect("its address");
         game.__dev_connect(address).expect("a link");
         let (tool, _) = listener.accept().expect("the game");
-        game.hosted = true;
+        game.session.hosted = true;
         let mut shown = Self {
-            display: Display::replay(&game.theme).expect("a display"),
+            display: Display::replay(&game.definition.theme).expect("a display"),
             game,
             tool: BufReader::new(tool),
             now: Duration::ZERO,
@@ -128,7 +128,12 @@ impl Shown {
             .expect("a picture");
         self.display.draw_layout(game, EXTENT, false);
         game.screen().__picture_submitted();
-        if let Some(hands) = game.dev_link.as_mut().and_then(|link| link.hands.as_mut()) {
+        if let Some(hands) = game
+            .session
+            .dev_link
+            .as_mut()
+            .and_then(|link| link.hands.as_mut())
+        {
             hands.picture_shown();
         }
         self.display.submit_layout(game, now);
@@ -175,7 +180,7 @@ impl Shown {
 }
 
 fn words(game: &TestGame) -> Vec<String> {
-    let interface = game.screen.interface.borrow();
+    let interface = game.presentation.screen.interface.borrow();
     let elements = interface.submitted.iter().flat_map(|group| &group.elements);
     let text = |element: &Element| match element {
         Element::Text(words, ..) => Some(words.text.clone()),
@@ -329,7 +334,7 @@ fn a_trace_draws_the_screen_that_the_tool_held() {
     shows(&mut shown, running, "running");
 
     // Pressing a key that turns the game's own pause on does so in the trace too.
-    shown.game.dev_entry = Some(describe);
+    shown.game.session.dev_entry = Some(describe);
     let press = |shown: &Shown, tick| shown.game.inspect_input(tick, Some("key:P"), EXTENT);
     let report = press(&shown, running).expect("a report");
     assert_eq!(report["routing"]["pause"], json!(["switch on by player 0"]));

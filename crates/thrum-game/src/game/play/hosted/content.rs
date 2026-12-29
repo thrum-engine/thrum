@@ -12,7 +12,7 @@ pub(super) fn start(
     mut next: crate::Game,
     handoff: ReloadHandoff,
 ) -> crate::Result<(TestGame, ReloadOutcome)> {
-    next.description.save_setup = running.storage.hand_on();
+    next.description.save_setup = running.session.saves.storage.hand_on();
     next.description.save_setup.options = running.options_now();
     next.start_for_reload(handoff)
 }
@@ -24,19 +24,19 @@ pub(super) fn ready(
 ) -> crate::Result<()> {
     assets.verify(game)?;
     // First, so that the recording that begins here knows of it.
-    game.screen.tool_hold = prior.screen.tool_hold;
+    game.presentation.screen.tool_hold = prior.presentation.screen.tool_hold;
     game.retain_inputs()?;
     // A structural fallback starts a new scene. Preserve the agent's pause
     // using the same recorded pause commit as an initial MCP start.
-    if game.initial_image.is_none()
-        && prior.authority.state.paused()
-        && !game.authority.state.paused()
+    if game.session.record.initial_image.is_none()
+        && prior.session.world.authority.state.paused()
+        && !game.session.world.authority.state.paused()
     {
         game.pause();
         game.step()?;
     }
-    game.hosted = true;
-    game.authority.events.clear();
+    game.session.hosted = true;
+    game.session.world.authority.events.clear();
     Ok(())
 }
 
@@ -59,9 +59,9 @@ fn keep_sound(
 ) {
     let deep = next.is_3d();
     #[cfg(not(target_arch = "wasm32"))]
-    let rains = next.has_weather();
-    let speaker = next.screen.speaker.get_mut();
-    speaker.carry_on(current.screen.speaker.get_mut());
+    let rains = next.definition.weather;
+    let speaker = next.presentation.screen.speaker.get_mut();
+    speaker.carry_on(current.presentation.screen.speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
     if speaker.output.is_none() {
         crate::sound::output::attach(
@@ -94,26 +94,32 @@ pub(super) fn replace(
     )))]
     let _ = assets;
     next.__walk_on_from(current);
-    next.dev_link = current.dev_link.take();
+    next.session.dev_link = current.session.dev_link.take();
     // It still knows what it holds.
-    next.held_before.clear();
+    next.session.held_before.clear();
     // The maker's hand is still on what it tuned.
-    next.tuned = std::mem::take(&mut current.tuned);
+    next.presentation.tuned = std::mem::take(&mut current.presentation.tuned);
     // What it draws next owes nothing to the last game's pictures.
     #[cfg(target_os = "macos")]
-    if let Some(link) = &mut next.dev_link {
+    if let Some(link) = &mut next.session.dev_link {
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
-    next.screen.tool_hold = current.screen.tool_hold;
-    next.screen.view3d_cuts += current.screen.view3d_cuts;
+    next.presentation.screen.tool_hold = current.presentation.screen.tool_hold;
+    next.presentation.screen.view3d_cuts += current.presentation.screen.view3d_cuts;
     // A world that begins again looks where its scene says, if it says so.
-    if next.committed_tick() != 0 || !next.screen.input.aimed {
-        next.screen.input.carry_looks(&current.screen.input);
+    if next.committed_tick() != 0 || !next.presentation.screen.input.aimed {
+        next.presentation
+            .screen
+            .input
+            .carry_looks(&current.presentation.screen.input);
     }
     next.carry_seats(current);
-    next.screen.input.touch.visible |= current.screen.input.touch.visible;
-    next.screen.input.device = current.screen.input.device;
-    next.storage.carry_on(&mut current.storage);
+    next.presentation.screen.input.touch.visible |= current.presentation.screen.input.touch.visible;
+    next.presentation.screen.input.device = current.presentation.screen.input.device;
+    next.session
+        .saves
+        .storage
+        .carry_on(&mut current.session.saves.storage);
     next.carry_choices(current);
     #[cfg(feature = "multiplayer")]
     {
@@ -128,7 +134,7 @@ pub(super) fn replace(
 pub(super) fn reply(source: &Source, id: u64, result: crate::Result<Value>) {
     let mut game = source.game.borrow_mut();
     let tick = game.committed_tick();
-    if let Some(link) = &mut game.dev_link {
+    if let Some(link) = &mut game.session.dev_link {
         link.send(&match result {
             Ok(value) => json!({"id":id,"tick":tick,"result":value}),
             Err(error) => crate::game::refusal(id, tick, &error),
@@ -143,9 +149,10 @@ fn prepare(source: &Source) -> crate::Result<(TestGame, ReloadOutcome)> {
     // The scenes ask it for their models and cameras as they are described again.
     crate::scenery::refresh()?;
     let entry = current
+        .session
         .dev_entry
         .ok_or_else(|| crate::Error::invalid("content", "a development entry is required"))?;
-    let candidate = crate::library::with_set(current.authority.program.library_set, entry);
+    let candidate = crate::library::with_set(current.definition.program.library_set, entry);
     let (mut game, outcome) = start(&current, candidate, handoff)?;
     ready(&mut game, &current, &source.assets.catalog)?;
     Ok((game, outcome))
@@ -156,6 +163,7 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
         .source()
         .game
         .borrow_mut()
+        .session
         .dev_link
         .as_mut()
         .and_then(|link| link.pending_content.take());
@@ -187,9 +195,12 @@ pub(super) fn install(
 ) {
     #[cfg(thrum_ui)]
     if let Some(display) = &host.source().interface {
-        display.borrow_mut().clear_for_reload(&next.theme);
+        display
+            .borrow_mut()
+            .clear_for_reload(&next.definition.theme);
     }
-    let capacity = u32::try_from(next.runtime.read().capacity()).expect("validated world capacity");
+    let capacity = u32::try_from(next.session.world.runtime.read().capacity())
+        .expect("validated world capacity");
     let device = host.device_capabilities().clone();
     let source = host.source_mut();
     if let Some(assets) = assets {

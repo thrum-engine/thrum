@@ -335,7 +335,7 @@ impl Playtest {
     /// ```
     pub fn count<E: Event>(&mut self, name: impl Into<String>) -> &mut PlaytestNumber {
         let events = Source::Events {
-            waiting: |game| game.authority.events.read::<E>().len(),
+            waiting: |game| game.session.world.authority.events.read::<E>().len(),
             before: 0,
             count: 0,
         };

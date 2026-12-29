@@ -943,14 +943,6 @@ impl Program {
         &self.names
     }
 
-    /// Whether any scene brings a resource of this type.
-    pub(crate) fn scenes_bring(&self, kind: TypeId) -> bool {
-        self.scenes
-            .iter()
-            .flat_map(|scene| &scene.resources)
-            .any(|resource| resource.id() == kind)
-    }
-
     pub(crate) fn rate(&self) -> u32 {
         self.rate
     }

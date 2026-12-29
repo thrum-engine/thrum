@@ -32,12 +32,12 @@ pub(super) fn prepare(
     game: &TestGame,
     scene: &mut SyntheticScene,
 ) -> Result<Option<(Clouds, Shade)>, GameError> {
-    if !game.has_weather() {
+    if !game.definition.weather {
         return Ok(None);
     }
     let refuse = |error: thrum_clouds::Error| FrameError::Scene(error.to_string());
     let shade = OpenSky::default()
-        .shade_with_detail(game.look.weather.tier())
+        .shade_with_detail(game.presentation.look.weather.tier())
         .map_err(refuse)?;
     scene.sky_overlay = true;
     scene.sun_optical_depth = Some(shade.provider().map_err(FrameError::Render)?);
@@ -51,7 +51,7 @@ pub(super) fn prepare(
 impl Clouds {
     /// Post the weather of the tick that a picture shows, if its scene has any.
     pub(super) fn show(&self, game: &TestGame, tick: u64) -> Result<(), FrameError> {
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let Some(weather) = state.resources.get::<Weather>() else {
             return Ok(());
         };

@@ -58,6 +58,7 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
         let request = source
             .game
             .borrow_mut()
+            .session
             .dev_link
             .as_mut()
             .and_then(|link| link.pending_shader.take());
@@ -109,8 +110,8 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
 
 fn reply(source: &Source, id: u64, result: Result<(), String>) {
     let mut game = source.game.borrow_mut();
-    let tick = game.runtime.tick();
-    if let Some(link) = &mut game.dev_link {
+    let tick = game.session.world.runtime.tick();
+    if let Some(link) = &mut game.session.dev_link {
         link.send(&match result {
             Ok(()) => {
                 serde_json::json!({"id":id,"tick":tick,"result":{"world":"kept","tick":tick}})

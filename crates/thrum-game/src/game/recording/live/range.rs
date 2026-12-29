@@ -27,7 +27,11 @@ impl TestGame {
             .checked_add(ticks.saturating_sub(1))
             .filter(|_| tick > 0 && (1..=120).contains(&ticks))
             .ok_or_else(|| invalid_tick(tick))?;
-        self.trace_live.as_ref().ok_or_else(unavailable)?;
+        self.session
+            .record
+            .trace_live
+            .as_ref()
+            .ok_or_else(unavailable)?;
         let (first, latest) = self.retained_range().ok_or_else(|| invalid_tick(tick))?;
         if tick < first || last > latest {
             return Err(invalid_tick(if tick < first { tick } else { last }));
@@ -63,7 +67,7 @@ impl TestGame {
             }
             let start =
                 json!({"tick":game.committed_tick(),"digest":format!("{:016x}",game.digest())});
-            let initial = game.authority.state.input.trace_fields();
+            let initial = game.session.world.authority.state.input.trace_fields();
             let mut budget = FIELD_BYTES;
             charge(&initial, &mut budget)?;
             let mut previous = initial.clone();
@@ -73,7 +77,7 @@ impl TestGame {
                 let entry = entries.next().ok_or_else(|| invalid_tick(last))?;
                 digests.push(format!("{:016x}", entry.digest));
                 game.replay_entry(entry, true)?;
-                let next = game.authority.state.input.trace_fields();
+                let next = game.session.world.authority.state.input.trace_fields();
                 if next != previous {
                     let change = json!({"at":at,"actions":trace::changes(&previous, &next)});
                     charge(&change, &mut budget)?;

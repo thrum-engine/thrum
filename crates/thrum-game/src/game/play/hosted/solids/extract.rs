@@ -23,7 +23,7 @@ impl Solids {
             tick: id.tick,
             timeline: page.timeline(),
         };
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let standing = game.standing(page);
         let mut held = self.retained.borrow_mut();
         let retained = &mut *held;
@@ -31,7 +31,10 @@ impl Solids {
         let new_tree = retained.tree_stamp != state.tree.stamp();
         retained.tree_stamp = state.tree.stamp();
         retained.ground[0] = retained.ground[1];
-        retained.level.shelf().follow(&game.screen.notes);
+        retained
+            .level
+            .shelf()
+            .follow(&game.presentation.screen.notes);
         retained.level.shelf().begin(state.scene_entry);
         let relaid = retained
             .level
@@ -40,7 +43,7 @@ impl Solids {
             });
         if let Some(lands) = &mut retained.lands {
             lands.follow(&state.level3d);
-            lands.ask_who_stands(game.screen.view3d.map(|view| view.eye));
+            lands.ask_who_stands(game.presentation.screen.view3d.map(|view| view.eye));
         }
         let endpoint = page.source_endpoint().map(|(id, timeline)| SourceTick {
             epoch: id.epoch.0,
@@ -65,7 +68,7 @@ impl Solids {
             && !new_tree
             && !relaid
             && retained.lands.is_none()
-            && game.screen.pending_pose_cuts.is_empty()
+            && game.presentation.screen.pending_pose_cuts.is_empty()
             && state.cuts.is_empty();
         drop(held);
 
@@ -73,7 +76,7 @@ impl Solids {
             solids: self,
             game,
             standing,
-            jumped: standing.jumped(&game.screen.pending_pose_cuts),
+            jumped: standing.jumped(&game.presentation.screen.pending_pose_cuts),
             new_tick: previous != Some(source),
         };
         let report = into.extract_adaptive(
@@ -184,7 +187,15 @@ impl Models<'_> {
         model: &Model,
         mut write: impl FnMut(u32, RenderRow),
     ) -> bool {
-        if self.game.authority.state.tree.is_disabled(entity) {
+        if self
+            .game
+            .session
+            .world
+            .authority
+            .state
+            .tree
+            .is_disabled(entity)
+        {
             return false;
         }
         let model = whole(model, retained.level.moving());
@@ -208,9 +219,10 @@ impl Models<'_> {
             let at = ends.now.position.f32();
             let reach =
                 (model.size.length() / 2 + model.off_centre().length()) * ends.now.scale.abs();
-            let near = retained.made[slot]
-                .1
-                .seen(self.game.screen.view3d, at, reach.float());
+            let near =
+                retained.made[slot]
+                    .1
+                    .seen(self.game.presentation.screen.view3d, at, reach.float());
             let mesh = retained.level.shelf().mesh(made, near, For::Tick);
             retained.made[slot] = (mesh, near);
         }

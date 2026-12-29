@@ -250,7 +250,7 @@ impl Game {
         if set {
             // A recording begun at the game's entry replays its defaults. This one starts from an
             // image of the world, which holds the settings.
-            world.initial_entry = None;
+            world.session.record.initial_entry = None;
         }
         Ok((world, hands))
     }
@@ -295,9 +295,9 @@ impl Playtest {
         hands: &mut Option<Hands>,
     ) -> std::result::Result<Option<End>, Broken> {
         if let Some(bot) = &mut self.bot {
-            let before = (world.committed_tick(), world.edits);
+            let before = (world.committed_tick(), world.session.record.edits);
             bot(world, chances).map_err(by("the bot"))?;
-            if (world.committed_tick(), world.edits) != before {
+            if (world.committed_tick(), world.session.record.edits) != before {
                 let why = Error::invalid(
                     "bot",
                     "it changed the world or stepped it. A bot only reads the game and works its controls",
@@ -475,8 +475,8 @@ fn run(
             if tick == record.from + 1 {
                 world.record_to_file(&record.file)?;
             } else if record.until.is_some_and(|last| tick == last + 1) {
-                world.recording = None;
-                world.recorded_file = None;
+                world.session.record.recording = None;
+                world.session.record.recorded_file = None;
             }
         }
         if let Some(over) = test.step(world, &mut chances, &mut hands)? {
@@ -513,7 +513,7 @@ mod tests {
             .start_play(&mut Playtest::bare(17), &Settings::new())
             .unwrap();
         assert_eq!(
-            world.runtime.crew_policy(),
+            world.session.world.runtime.crew_policy(),
             thrum_core::sim::CrewPolicy::Serial
         );
     }

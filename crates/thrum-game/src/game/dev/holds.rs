@@ -61,17 +61,17 @@ impl Held {
 impl TestGame {
     /// What the attached tool holds now.
     pub(in crate::game) fn held_by_the_tool(&self) -> Vec<Held> {
-        let held = self.dev_link.iter().flat_map(|link| &link.actions);
+        let held = self.session.dev_link.iter().flat_map(|link| &link.actions);
         held.filter_map(Held::of).collect()
     }
 
     /// Give a tool that has attached what it held in the game before this one. An action that the new code
     /// no longer has is dropped.
     pub(super) fn hold_again(&mut self) {
-        if self.dev_link.is_none() {
+        if self.session.dev_link.is_none() {
             return;
         }
-        for held in std::mem::take(&mut self.held_before) {
+        for held in std::mem::take(&mut self.session.held_before) {
             let turns = |turns| Angle::turns(num(turns));
             let action = SeatAction {
                 seat: held.player.seat(),
@@ -90,8 +90,11 @@ impl TestGame {
                 },
                 ticks: held.ticks,
             };
-            let known = self.sampler.validate_dev_control(held.player, &action);
-            if let (Ok((_, context, _)), Some(link)) = (known, &mut self.dev_link) {
+            let known = self
+                .session
+                .sampler
+                .validate_dev_control(held.player, &action);
+            if let (Ok((_, context, _)), Some(link)) = (known, &mut self.session.dev_link) {
                 link.actions.push(LinkedAction {
                     action,
                     player: held.player,

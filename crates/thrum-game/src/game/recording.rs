@@ -462,7 +462,7 @@ impl Input {
                 "invalid command budget or seat",
             ));
         }
-        let program = &game.authority.program;
+        let program = &game.definition.program;
         let commands = self
             .commands
             .into_iter()
@@ -507,6 +507,7 @@ impl Input {
                     );
                 }
                 let setting = game
+                    .definition
                     .shared_settings
                     .iter()
                     .find(|setting| setting.name == portable.name)
@@ -528,10 +529,12 @@ impl Input {
             .replies
             .into_iter()
             .map(|(RecordedPlayer(player), RecordedOffer(id), choice)| {
-                game.authority
-                    .state
-                    .offers
-                    .replay_reply(player, id, choice.schema, &choice.bytes)
+                game.session.world.authority.state.offers.replay_reply(
+                    player,
+                    id,
+                    choice.schema,
+                    &choice.bytes,
+                )
             })
             .filter_map(|taken| terms.take(taken).transpose())
             .collect::<Result<_>>()?;
@@ -790,13 +793,15 @@ impl TestGame {
     /// fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
     /// ```
     pub fn send(&mut self, command: impl Command) -> Delivery {
-        if self.screen.outbox_closed || self.pending_commands.len() == COMMAND_LIMIT {
+        if self.presentation.screen.outbox_closed
+            || self.session.pending_commands.len() == COMMAND_LIMIT
+        {
             return Delivery::Closed;
         }
         let Some(message) = Message::new(Player::FIRST, command) else {
             return Delivery::Closed;
         };
-        self.pending_commands.push(message);
+        self.session.pending_commands.push(message);
         Delivery::Queued
     }
 
@@ -812,31 +817,36 @@ impl TestGame {
     /// # Errors
     /// The rules are not checkable or the world cannot be written as an image.
     pub fn start_recording(&mut self) -> Result {
-        let rules = self.rules_digest.ok_or_else(unchecked)?;
+        let rules = self.definition.rules_digest.ok_or_else(unchecked)?;
         let digest = self.digest();
-        let at_entry = self.initial_digest == Some(digest)
-            && self.runtime.tick()
+        let at_entry = self.session.record.initial_digest == Some(digest)
+            && self.session.world.runtime.tick()
                 == self
+                    .session
+                    .record
                     .initial_image
                     .as_ref()
                     .map_or(0, |image: &super::reload::ReloadImage| image.tick);
-        let (start, image) = match (&self.initial_image, &self.initial_entry) {
+        let (start, image) = match (
+            &self.session.record.initial_image,
+            &self.session.record.initial_entry,
+        ) {
             (Some(image), _) if at_entry => (None, Some(image.clone())),
             (None, Some(start)) if at_entry => (Some(start.clone()), None),
             _ => (None, Some(self.world_image("recording")?)),
         };
-        self.screen_events.clear();
-        self.recording = Some(Recording(RecordedRun {
+        self.session.record.screen_events.clear();
+        self.session.record.recording = Some(Recording(RecordedRun {
             format: FORMAT,
             rules: rules.into(),
             start,
             image,
             ended_at_reload: false,
-            actions: self.authority.program.input.frame_layout(),
+            actions: self.definition.program.input.frame_layout(),
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
-            tool_hold: self.screen.tool_hold,
+            tool_hold: self.presentation.screen.tool_hold,
             ticks: Vec::new(),
             cut_off: false,
             sent: None,
@@ -849,16 +859,16 @@ impl TestGame {
     pub(super) fn restart_recording_after_change(&mut self) -> Result {
         #[cfg(feature = "dev")]
         {
-            self.edits += 1;
+            self.session.record.edits += 1;
         }
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
-        if self.recorded_file.is_some() {
+        if self.session.record.recorded_file.is_some() {
             return Ok(());
         }
-        let Some(recording) = &self.recording else {
+        let Some(recording) = &self.session.record.recording else {
             return Ok(());
         };
         let image = self.world_image("recording")?;
@@ -874,13 +884,13 @@ impl TestGame {
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
-            tool_hold: self.screen.tool_hold,
+            tool_hold: self.presentation.screen.tool_hold,
             ticks: Vec::new(),
             cut_off: false,
             sent: None,
         };
-        self.screen_events.clear();
-        self.recording = Some(Recording(restarted));
+        self.session.record.screen_events.clear();
+        self.session.record.recording = Some(Recording(restarted));
         Ok(())
     }
 
@@ -892,7 +902,7 @@ impl TestGame {
     /// }
     /// ```
     pub const fn finish_recording(&mut self) -> Option<Recording> {
-        self.recording.take()
+        self.session.record.recording.take()
     }
 
     /// End an active recording at a live code reload, marking it as ended at reload.
@@ -907,7 +917,7 @@ impl TestGame {
     }
 
     pub(crate) fn finish_recording_at_reload(&mut self) -> Option<Recording> {
-        let mut recording = self.recording.take()?;
+        let mut recording = self.session.record.recording.take()?;
         recording.0.ended_at_reload = true;
         Some(recording)
     }
@@ -927,35 +937,43 @@ impl TestGame {
             file,
             bytes: STREAM.len() as u64,
         };
-        stream.append(&self.recording.as_ref().expect("started recording").0)?;
-        self.recorded_file = Some(stream);
+        stream.append(
+            &self
+                .session
+                .record
+                .recording
+                .as_ref()
+                .expect("started recording")
+                .0,
+        )?;
+        self.session.record.recorded_file = Some(stream);
         Ok(())
     }
 
     /// Add a committed tick. A file that cannot take it ends there, and play goes on.
     pub(super) fn record_commit(&mut self, input: Input) {
         let entry = Committed {
-            screen_events: std::mem::take(&mut self.screen_events),
-            tick: self.runtime.tick(),
+            screen_events: std::mem::take(&mut self.session.record.screen_events),
+            tick: self.session.world.runtime.tick(),
             digest: self.digest(),
             input,
-            tool_hold: self.screen.tool_hold,
+            tool_hold: self.presentation.screen.tool_hold,
         };
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
-        if let Some(stream) = &mut self.recorded_file {
+        if let Some(stream) = &mut self.session.record.recorded_file {
             #[cfg(feature = "dev")]
-            let retained = self.trace_live.is_some();
+            let retained = self.session.record.trace_live.is_some();
             #[cfg(not(feature = "dev"))]
             let retained = false;
             if let Err(error) = stream.append(&entry) {
-                self.recorded_file = None;
+                self.session.record.recorded_file = None;
                 if !retained {
-                    self.recording = None;
+                    self.session.record.recording = None;
                 }
-                self.storage.notices.push(format!(
+                self.session.saves.storage.notices.push(format!(
                     "T0905: the recording ends before tick {}, and play goes on: {}",
                     entry.tick,
                     error.why()
@@ -967,7 +985,7 @@ impl TestGame {
         }
         #[cfg(feature = "dev")]
         let observations = entry.screen_events.len();
-        if let Some(recording) = &mut self.recording {
+        if let Some(recording) = &mut self.session.record.recording {
             recording.0.ticks.push(entry);
         }
         #[cfg(feature = "dev")]
@@ -1003,11 +1021,11 @@ impl Game {
     /// The rules are not checkable, an input is no longer compatible, or identical rules diverge.
     pub fn play_run(self, run: Recording) -> Result<TestGame> {
         let mut game = self.open_recording(run)?;
-        while game.playback.is_some() {
+        while game.session.record.playback.is_some() {
             game.replay_commit()?;
         }
         // The tool that held the clock is gone, and the switch is the game's again.
-        game.screen.tool_hold = None;
+        game.presentation.screen.tool_hold = None;
         Ok(game)
     }
 
@@ -1018,15 +1036,15 @@ impl Game {
         let last = run.ticks.last().map_or(first, |entry| entry.tick);
         let part = run.image.as_ref().and_then(|image| image.input.clone());
         let mut game = self.recording_root(run.start, run.image, compare, run.initial_digest)?;
-        game.screen.tool_hold = run.tool_hold;
+        game.presentation.screen.tool_hold = run.tool_hold;
         if run.sent.is_some() {
-            game.audience = Audience::Receiver;
+            game.session.record.audience = Audience::Receiver;
         }
-        let maps = &game.authority.program.input;
+        let maps = &game.definition.program.input;
         let carry = reading(&run.actions, part.as_ref(), maps);
         // A recording with no commit is a playback too, so a trace of its root still knows which
         // rules made it.
-        game.playback = Some(Playback {
+        game.session.record.playback = Some(Playback {
             compare,
             rules: run.rules,
             carry,
@@ -1035,7 +1053,7 @@ impl Game {
             remaining: run.ticks.into_iter().peekable(),
         });
         if run.cut_off {
-            game.storage.notices.push(format!(
+            game.session.saves.storage.notices.push(format!(
                 "T0904: the recording was cut off part way through a tick, so it plays up to tick {last}"
             ));
         }
@@ -1113,12 +1131,12 @@ pub(super) struct Playback {
 
 impl TestGame {
     pub(super) fn replay_commit(&mut self) -> Result {
-        let Some(mut replay) = self.playback.take() else {
+        let Some(mut replay) = self.session.record.playback.take() else {
             return Ok(());
         };
         if let Some(mut entry) = replay.remaining.next() {
             if let Some((carry, before)) = &mut replay.carry {
-                let maps = &self.authority.state.input;
+                let maps = &self.session.world.authority.state.input;
                 let gone = before.carry(carry, &mut entry.input.frames, maps);
                 if let Some(gone) = gone.first() {
                     return Err(Error::invalid(
@@ -1133,16 +1151,18 @@ impl TestGame {
             self.replay_entry(entry, replay.compare)?;
         }
         if replay.remaining.peek().is_some() {
-            self.playback = Some(replay);
+            self.session.record.playback = Some(replay);
         } else {
-            self.sampler.resume(&self.authority.state.input);
-            self.replay_finished = true;
+            self.session
+                .sampler
+                .resume(&self.session.world.authority.state.input);
+            self.session.record.replay_finished = true;
         }
         Ok(())
     }
 
     fn replay_entry(&mut self, entry: Committed, compare: bool) -> Result {
-        if self.runtime.tick().saturating_add(1) != entry.tick {
+        if self.session.world.runtime.tick().saturating_add(1) != entry.tick {
             return Err(Error::invalid(
                 "recording",
                 "committed ticks are not consecutive",
@@ -1150,7 +1170,7 @@ impl TestGame {
         }
         let input = entry.input.decode(self)?;
         self.step_admitted(&input)?;
-        self.screen.tool_hold = entry.tool_hold;
+        self.presentation.screen.tool_hold = entry.tool_hold;
         verify(self, compare, entry.tick, entry.digest)
     }
 
@@ -1162,7 +1182,7 @@ impl TestGame {
     /// # Ok::<(), thrum::Error>(())
     /// ```
     pub fn committed_tick(&self) -> u64 {
-        self.runtime.tick()
+        self.session.world.runtime.tick()
     }
 }
 
@@ -1249,6 +1269,8 @@ impl Hands {
         };
         let input = entry.input.decode(game)?;
         let again = game
+            .session
+            .record
             .recording
             .is_some()
             .then(|| Input::capture(&input))

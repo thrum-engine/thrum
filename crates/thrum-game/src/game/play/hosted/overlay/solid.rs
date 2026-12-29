@@ -56,10 +56,14 @@ impl Through {
     pub(super) fn of(game: &TestGame, extent: [u32; 2]) -> Self {
         let extent = extent.map(|side| side as f32);
         if game.is_3d() {
-            let view = game.screen.view3d;
+            let view = game.presentation.screen.view3d;
             return view.map_or(Self::Nothing, |view| Self::Deep { view, extent });
         }
-        let camera = game.screen.value::<Camera2d>().unwrap_or_default();
+        let camera = game
+            .presentation
+            .screen
+            .value::<Camera2d>()
+            .unwrap_or_default();
         Self::Flat {
             centre: camera.shown(),
             density: camera.bounds(extent).0,

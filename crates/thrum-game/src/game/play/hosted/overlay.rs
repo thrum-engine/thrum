@@ -68,7 +68,7 @@ impl Overlay {
     /// Begin a frame with what the tools want to see now. Returns whether the picture that they
     /// asked for can be taken of it, or has to wait for the ground to be on its way.
     pub(super) fn begin(&self, game: &mut TestGame) -> crate::Result<bool> {
-        let link = game.dev_link.as_deref();
+        let link = game.session.dev_link.as_deref();
         let wanted = link.map_or_default(Connection::shows);
         let Some(feed) = &self.feed else {
             return Ok(true);
@@ -92,9 +92,17 @@ impl Overlay {
 
     /// Show what everybody has in mind as the world stands. Returns whether the next frame draws it so.
     fn show_minds(feed: &OverlayFeed, game: &TestGame) -> bool {
-        let ground = game.authority.state.resource::<WalkersGround3d>();
+        let ground = game
+            .session
+            .world
+            .authority
+            .state
+            .resource::<WalkersGround3d>();
         let (mut mesh, mut ways) = (thrum_nav::OverlayGeometry::default(), Vec::new());
-        let around = Around::new(game.dev_things(false), &game.authority.state.tree);
+        let around = Around::new(
+            game.dev_things(false),
+            &game.session.world.authority.state.tree,
+        );
         if let Some(ground) = ground {
             mesh = ground.shown();
             ways.extend(around.things.iter().filter_map(|thing| {
@@ -141,26 +149,30 @@ impl Overlay {
 
     /// Show what is solid, and what holds and carries the bodies, each where this picture has it.
     fn show_bodies(&self, game: &TestGame, source: SourceTick, alpha: f32, extent: [u32; 2]) {
-        let wanted = game.dev_link.as_deref().map_or_default(Connection::shows);
+        let wanted = game
+            .session
+            .dev_link
+            .as_deref()
+            .map_or_default(Connection::shows);
         let mut painted = self.solid.lock().unwrap_or_else(PoisonError::into_inner);
         if !(wanted.physics || wanted.solid) {
             painted.clear();
             return;
         }
-        let Some(page) = game.runtime.latest() else {
+        let Some(page) = game.session.world.runtime.latest() else {
             return;
         };
         if page.id().tick != source.tick || page.timeline() != source.timeline {
             return;
         }
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let mut marks = Vec::new();
         let mut told = Vec::new();
         let asked = self.frames.pictures.lock().expect("dev pictures").asked();
         if wanted.physics && self.feed.is_some() {
             let seen = physics::Seen::of(game, &page, showing);
-            if let Some(view) = game.screen.view3d.filter(|_| asked) {
+            if let Some(view) = game.presentation.screen.view3d.filter(|_| asked) {
                 told.push(("physics", seen.named(view, extent)));
             }
             marks = seen.marks;

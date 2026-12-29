@@ -7,12 +7,14 @@ use std::{
 use thrum_core::{
     Handle, StableId,
     profile::{Digest, StateEncode},
-    sim::{Edit, EditWriter, SystemId, TickGame, WorldRead},
+    sim::{
+        Edit, EditWriter, GameRuntime, HistoryError, HistoryGame, SystemId, TickGame, WorldRead,
+    },
 };
 
 use crate::{
-    Data, Entity, Event, PhaseClock, Result, Tick, data::DataWriter, names::type_name,
-    time::PhaseTicks,
+    Data, Entity, Error, Event, PhaseClock, Result, Tick, data::DataWriter, names::type_name,
+    player::TickInputs, time::PhaseTicks,
 };
 
 pub(crate) mod image;
@@ -181,7 +183,7 @@ pub(crate) fn check_value(value: &dyn Value) -> Result {
     if value.is_finite() {
         Ok(())
     } else {
-        Err(crate::Error::refused(
+        Err(Error::refused(
             "T0308",
             value.label(),
             "the value contains a non-finite Num",
@@ -450,7 +452,7 @@ impl Resources {
             .0
             .iter_mut()
             .find(|slot| slot.active && slot.value.id() == value.id())
-            .ok_or_else(|| crate::Error::invalid(value.label(), "resource is not active"))?;
+            .ok_or_else(|| Error::invalid(value.label(), "resource is not active"))?;
         slot.edit(Some(value));
         Ok(())
     }
@@ -1087,7 +1089,7 @@ impl State {
             crate::error::unknown_name("active resource", name, known)
         })?;
         if values.any(|(value, _)| value.id() != found.0.id()) {
-            return Err(crate::Error::invalid(
+            return Err(Error::invalid(
                 name,
                 "ambiguous resource, use its full name",
             ));
@@ -1232,7 +1234,7 @@ pub(crate) struct Requests {
     pub(crate) level_order: u64,
     /// The ticks a blow asks the world to stand still.
     pub(crate) still: u16,
-    pub(crate) error: Option<crate::Error>,
+    pub(crate) error: Option<Error>,
 }
 
 // Rules borrow the same ordered directory. The candidate is its only owner
@@ -1474,11 +1476,53 @@ pub(crate) struct Authority {
     pub(crate) operation: Operation,
     pub(crate) program: Arc<crate::scene::Program>,
     pub(crate) bound: crate::scene::WorldBindings,
-    pub(crate) inputs: crate::player::TickInputs,
+    pub(crate) inputs: TickInputs,
+}
+
+pub(crate) fn history_error(error: HistoryError<Error>) -> Error {
+    match error {
+        HistoryError::Tick(error) => operation_result(error),
+        error => Error::refused(
+            "T0505",
+            "test history",
+            error.to_string(),
+            "Rewind within the retained interval of the current run.",
+        ),
+    }
+}
+
+impl HistoryGame for Authority {
+    type HistoryState = State;
+    type HistoryRecord = TickInputs;
+    type TickRequest = TickInputs;
+    fn history_revision(&self) -> u64 {
+        0
+    }
+    fn history_state(&self) -> &State {
+        &self.state
+    }
+    fn restore_history_state(&mut self, state: &State) {
+        self.state.clone_from(state);
+    }
+    fn new_history_record(&self) -> TickInputs {
+        TickInputs::default()
+    }
+    fn record_history_tick(&self, request: &TickInputs, record: &mut TickInputs) {
+        record.clone_from(request);
+    }
+    fn prepare_history_tick(
+        &mut self,
+        _: &GameRuntime<Self>,
+        _: u64,
+        record: &TickInputs,
+    ) -> Result {
+        self.inputs.clone_from(record);
+        Ok(())
+    }
 }
 
 impl TickGame for Authority {
-    type Error = crate::Error;
+    type Error = Error;
     type Candidate = Candidate;
     type ParallelOutput = ();
 
@@ -1727,10 +1771,10 @@ pub(crate) fn spawn_edit(
     ));
 }
 
-pub(crate) fn operation_result(error: thrum_core::sim::TickError<crate::Error>) -> crate::Error {
+pub(crate) fn operation_result(error: thrum_core::sim::TickError<Error>) -> Error {
     match error {
         thrum_core::sim::TickError::Game(error) => error,
-        error => crate::Error::refused(
+        error => Error::refused(
             "T0308",
             "world transaction",
             error.to_string(),

@@ -14,7 +14,10 @@ pub(super) struct Keys(Vec<(Key, Work, bool)>);
 
 impl Keys {
     pub(super) fn of(game: &TestGame) -> Self {
-        let tools = game.dev_key.filter(|_| game.dev_link.is_some());
+        let tools = game
+            .session
+            .dev_key
+            .filter(|_| game.session.dev_link.is_some());
         Self(tools.map_or_else(Vec::new, |tools| {
             // The key beside it, or the first when the tools have moved there. A key that the game
             // has an action on is the game's.
@@ -24,7 +27,7 @@ impl Keys {
                 (Key::F2, "Key::F2")
             };
             let mut keys = vec![(tools, Work::OpenTools, false)];
-            if !game.authority.state.input.binds(name) {
+            if !game.session.world.authority.state.input.binds(name) {
                 keys.push((keep, Work::KeepMoment, false));
             }
             keys

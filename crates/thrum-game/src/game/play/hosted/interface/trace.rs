@@ -47,7 +47,7 @@ impl Display {
         reflow: bool,
     ) -> Painted {
         game.sync_touch_bindings();
-        let interface = game.screen.interface.borrow();
+        let interface = game.presentation.screen.interface.borrow();
         let groups = if reflow {
             &interface.submitted
         } else {
@@ -55,7 +55,7 @@ impl Display {
         };
         let modal = groups.iter().any(crate::frame::ui::Group::exclusive);
         let touch = (!modal)
-            .then(|| game.screen.input.touch.overlay())
+            .then(|| game.presentation.screen.input.touch.overlay())
             .flatten();
         let mut highlight = None;
         self.enlarge(game);
@@ -64,7 +64,7 @@ impl Display {
     }
 
     pub(in crate::game) fn submit_layout(&mut self, game: &TestGame, now: Duration) {
-        self.submitted(&mut game.screen.interface.borrow_mut(), now);
+        self.submitted(&mut game.presentation.screen.interface.borrow_mut(), now);
     }
 
     pub(in crate::game) fn focus_node(&self) -> Option<u32> {
@@ -87,7 +87,7 @@ impl Display {
             Routing::Ignored => "ignored",
         };
         let key = witness.node.and_then(|id| self.submitted_keys.get(&id));
-        let interface = game.screen.interface.borrow();
+        let interface = game.presentation.screen.interface.borrow();
         let control = interface.controls().find(|c| Some(&c.id) == key);
         let modal = interface
             .submitted
@@ -117,7 +117,7 @@ impl Display {
     ) -> Result<Option<Event<thrum_app::KeyCode>>> {
         use crate::frame::ui::{Edit, TestTarget, key_id};
         let (id, edit) = {
-            let interface = game.screen.interface.borrow();
+            let interface = game.presentation.screen.interface.borrow();
             match raw {
                 Raw::Activate(id) => (*id, Edit::Press),
                 Raw::ClickLabel(label) => {
@@ -145,7 +145,7 @@ impl Display {
             ));
         };
         if edit != Edit::Press || self.out_of_sight(id) {
-            let interface = game.screen.interface.get_mut();
+            let interface = game.presentation.screen.interface.get_mut();
             interface.edits.push((id, edit));
             if let Some(routes) = &mut self.routes {
                 let control = interface.controls().find(|control| control.id == id);
@@ -178,11 +178,11 @@ impl Display {
         observe: bool,
         selected: Option<u16>,
     ) -> Result<Vec<Value>> {
-        let place = game.screen.seats.replayed.unwrap_or(0);
+        let place = game.presentation.screen.seats.replayed.unwrap_or(0);
         let pad = if observe {
             raw.pad_reading().map(|reading| {
                 PadChange::new(
-                    game.screen.input.at(place).pad.reading,
+                    game.presentation.screen.input.at(place).pad.reading,
                     reading.conditioned(),
                     selected,
                 )
@@ -198,7 +198,7 @@ impl Display {
             Raw::Down(RawContact::Touch(id), _)
             | Raw::Move(RawContact::Touch(id), _)
             | Raw::Up(RawContact::Touch(id), _)
-            | Raw::Cancel(RawContact::Touch(id)) => game.screen.input.touch.widget(id),
+            | Raw::Cancel(RawContact::Touch(id)) => game.presentation.screen.input.touch.widget(id),
             _ => None,
         };
         let held = if observe { widget(game) } else { None };
@@ -216,7 +216,7 @@ impl Display {
             }
             Raw::Pad { .. } => {
                 let reading = raw.pad_reading().expect("pad event");
-                for (intent, down) in game.screen.input.at(place).pad(reading) {
+                for (intent, down) in game.presentation.screen.input.at(place).pad(reading) {
                     if pad.as_ref().is_none_or(|p| p.follows(intent)) {
                         self.route_pad(intent, down, now, game);
                     } else {
@@ -244,7 +244,7 @@ impl Display {
                 None
             }
             Raw::Motion(delta) => {
-                game.screen.input.movement(delta);
+                game.presentation.screen.input.movement(delta);
                 None
             }
             Raw::Captured(value) => {
@@ -292,7 +292,7 @@ fn sampling(
         input::{axis_keys, button_key, stick_keys},
         touch::{is_touch_call, parse_button_label},
     };
-    let input = &game.screen.input;
+    let input = &game.presentation.screen.input;
     let key = match raw {
         Raw::Key(name, _) => Some(name.as_str()),
         Raw::Down(RawContact::Pointer(n), _) | Raw::Up(RawContact::Pointer(n), _) => {
@@ -306,34 +306,40 @@ fn sampling(
         row["widget"] = json!(widget);
         row["label"] = json!(label);
     }
-    let bindings = game.authority.state.input.trace_bindings(input, |binding| {
-        if let Some(key) = key {
-            button_key(binding) == key
-                || axis_keys(binding).is_some_and(|keys| keys.contains(&key))
-                || stick_keys(binding).is_some_and(|keys| keys.contains(&key))
-        } else if let Some(change) = pad {
-            crate::Pad::parse(binding).is_some_and(|binding| change.includes(binding))
-        } else if let Some((widget, label)) = widget {
-            match widget {
-                "Touch::button" => parse_button_label(binding) == label,
-                "Touch::stick" => {
-                    is_touch_call(binding, "stick") || is_touch_call(binding, "stick_x")
+    let bindings = game
+        .session
+        .world
+        .authority
+        .state
+        .input
+        .trace_bindings(input, |binding| {
+            if let Some(key) = key {
+                button_key(binding) == key
+                    || axis_keys(binding).is_some_and(|keys| keys.contains(&key))
+                    || stick_keys(binding).is_some_and(|keys| keys.contains(&key))
+            } else if let Some(change) = pad {
+                crate::Pad::parse(binding).is_some_and(|binding| change.includes(binding))
+            } else if let Some((widget, label)) = widget {
+                match widget {
+                    "Touch::button" => parse_button_label(binding) == label,
+                    "Touch::stick" => {
+                        is_touch_call(binding, "stick") || is_touch_call(binding, "stick_x")
+                    }
+                    _ => is_touch_call(binding, widget.trim_start_matches("Touch::")),
                 }
-                _ => is_touch_call(binding, widget.trim_start_matches("Touch::")),
+            } else {
+                let mouse = |names: &[&str]| {
+                    let name = binding.rsplit("::").next().unwrap_or_default().trim();
+                    binding.contains("Mouse") && names.iter().any(|own| name.starts_with(own))
+                };
+                match raw {
+                    Raw::Motion(_) => mouse(&["look"]),
+                    Raw::Scroll(..) => mouse(&["wheel", "WHEEL"]),
+                    Raw::Pinch(..) => mouse(&["wheel"]) || is_touch_call(binding, "pinch"),
+                    _ => false,
+                }
             }
-        } else {
-            let mouse = |names: &[&str]| {
-                let name = binding.rsplit("::").next().unwrap_or_default().trim();
-                binding.contains("Mouse") && names.iter().any(|own| name.starts_with(own))
-            };
-            match raw {
-                Raw::Motion(_) => mouse(&["look"]),
-                Raw::Scroll(..) => mouse(&["wheel", "WHEEL"]),
-                Raw::Pinch(..) => mouse(&["wheel"]) || is_touch_call(binding, "pinch"),
-                _ => false,
-            }
-        }
-    });
+        });
     let pressed =
         matches!(raw, Raw::Key(_, true) | Raw::Down(..)) || pad.is_some_and(|p| p.presses != 0);
     let read = key.is_some_and(|key| input.reads.key(key))

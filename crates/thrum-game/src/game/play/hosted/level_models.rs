@@ -69,10 +69,15 @@ fn is_mesh(terrain: &Terrain, soils: Soils) -> bool {
 impl LevelModels {
     /// The most pieces any 3D scene of a game may hold.
     pub(super) fn places_in(game: &TestGame) -> u32 {
-        let limits = game.views.iter().enumerate().filter_map(|(scene, view)| {
-            view.camera3d?;
-            Some(game.authority.program.level(scene).1)
-        });
+        let limits = game
+            .definition
+            .views
+            .iter()
+            .enumerate()
+            .filter_map(|(scene, view)| {
+                view.camera3d?;
+                Some(game.definition.program.level(scene).1)
+            });
         u32::try_from(limits.max().unwrap_or(0)).unwrap_or(u32::MAX)
     }
 
@@ -83,7 +88,7 @@ impl LevelModels {
         binding: u64,
         soils: Soils,
     ) -> Self {
-        let ground = Ground::new(&game.authority.state.level3d, binding, soils);
+        let ground = Ground::new(&game.session.world.authority.state.level3d, binding, soils);
         Self {
             shelf: Shelf::new(ground.meshes.clone(), binding, &ground.prepared),
             eased: 0,
@@ -557,7 +562,7 @@ mod tests {
         })?;
         let mut follow = |game: &TestGame, models: &mut LevelModels| {
             let mut changed = Vec::new();
-            let level = &game.authority.state.level3d;
+            let level = &game.session.world.authority.state.level3d;
             models.follow(level, &mut materials, |material| changed.push(material));
             let rows: Vec<_> = models
                 .standing()
@@ -599,7 +604,11 @@ mod tests {
             game.run(move |mut level: LevelMut3d<'_>| {
                 level.load(&hill(height).material(Color::GREEN), SOLID);
             })?;
-            models.follow(&game.authority.state.level3d, &mut materials, |_| ());
+            models.follow(
+                &game.session.world.authority.state.level3d,
+                &mut materials,
+                |_| (),
+            );
             assert_eq!(materials[0], Material::matte(Color::GREEN).into());
             let drawn = models.standing().first().and_then(|row| row.mesh);
             // Nothing has reached a device here, so the ninth has nothing to take the place of.
@@ -631,7 +640,11 @@ mod tests {
         for (soils, rows) in [(Soils::Drawn, 0), (Soils::OneColour, 1)] {
             let mut models = LevelModels::new(&game, 1, 0, 1 << 27, soils);
             models.ground.held.clear();
-            models.follow(&game.authority.state.level3d, &mut materials, |_| ());
+            models.follow(
+                &game.session.world.authority.state.level3d,
+                &mut materials,
+                |_| (),
+            );
             assert_eq!(models.standing().len(), rows);
             assert_eq!(models.take_notice().is_some(), rows == 1);
         }

@@ -118,7 +118,14 @@ fn a_picture_stays_darker_under_a_thunderhead_that_shades_a_deck() {
         });
         let mut game = game.test().unwrap();
         game.step_ticks(1).unwrap();
-        let shown = game.weather().expect("thunderhead").shown(false);
+        let shown = game
+            .session
+            .world
+            .authority
+            .state
+            .weather()
+            .expect("thunderhead")
+            .shown(false);
         OpenSky::exposure_reduction(shown.tower, shown.travel, shown.kind, shown.coverage, eye)
     };
     let under = [3000.0, 2.0, -200.0];

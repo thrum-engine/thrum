@@ -58,13 +58,13 @@ impl TestGame {
         &self,
         inspect: impl FnOnce(crate::Game) -> Result<T>,
     ) -> Result<T> {
-        let entry = self.dev_entry.ok_or_else(unavailable)?;
-        crate::library::with_set(self.authority.program.library_set, || {
+        let entry = self.session.dev_entry.ok_or_else(unavailable)?;
+        crate::library::with_set(self.definition.program.library_set, || {
             // The on-disk files or web input can contain an unaccepted edit.
             // Reuse immutable records from the loaded revision, never its world.
             let mut replay = entry();
             replay.description.active_content =
-                Some(std::sync::Arc::clone(&self.authority.program.content));
+                Some(std::sync::Arc::clone(&self.definition.program.content));
             inspect(replay)
         })
     }
@@ -74,43 +74,53 @@ impl TestGame {
     // another recording and therefore retires its predecessor's mark.
     fn rewindable(&self) -> Result<usize> {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, super::super::dev::Access::Solo)
-            || self.match_screen.is_some()
+        if !matches!(self.session.dev_access, super::super::dev::Access::Solo)
+            || self.session.match_screen.is_some()
         {
             return Err(Error::invalid("rewind", "a match cannot rewind"));
         }
         #[cfg(all(thrum_play, target_os = "macos"))]
-        if self.recorded_file.is_some() {
+        if self.session.record.recorded_file.is_some() {
             return Err(Error::invalid("rewind", "cannot rewind a live recording"));
         }
-        if self.trace_live.is_none() || self.playback.is_some() || self.replay_finished {
+        if self.session.record.trace_live.is_none()
+            || self.session.record.playback.is_some()
+            || self.session.record.replay_finished
+        {
             return Err(Error::invalid("rewind", "start a solo development game"));
         }
-        if !(self.authority.state.paused() || self.carry_waits()) || !self.inputs.pause.is_empty() {
+        if !(self.session.world.authority.state.paused() || self.carry_waits())
+            || !self.session.inputs.pause.is_empty()
+        {
             return Err(Error::invalid(
                 "rewind",
                 "pause before marking or rewinding",
             ));
         }
-        Ok(self.history_ticks.get().min(120))
+        Ok(self.session.world.history_ticks.get().min(120))
     }
 
     pub(in crate::game) fn dev_mark(&mut self) -> Result<Value> {
         let limit = self.rewindable()?;
-        if self.recording.is_none()
-            || !self.pending_commands.is_empty()
-            || !self.screen.outbox.get_mut().is_empty()
-            || !self.screen.replies.get_mut().is_empty()
-            || self.screen.requested_pause.get().is_some()
-            || self.screen.requested_scene.get_mut().is_some()
-            || self.screen.requested_restore.get_mut().is_some()
+        if self.session.record.recording.is_none()
+            || !self.session.pending_commands.is_empty()
+            || !self.presentation.screen.outbox.get_mut().is_empty()
+            || !self.presentation.screen.replies.get_mut().is_empty()
+            || self.presentation.screen.requested_pause.get().is_some()
+            || self.presentation.screen.requested_scene.get_mut().is_some()
+            || self
+                .presentation
+                .screen
+                .requested_restore
+                .get_mut()
+                .is_some()
         {
             return Err(Error::invalid(
                 "mark",
                 "finish queued screen commands and check that input retention is active",
             ));
         }
-        if self.dev_link.as_ref().is_some_and(|link| {
+        if self.session.dev_link.as_ref().is_some_and(|link| {
             !link.actions.is_empty() || !link.pending_actions.is_empty() || link.picture.is_some()
         }) {
             return Err(Error::invalid(
@@ -122,21 +132,26 @@ impl TestGame {
         let digest = self.digest();
         self.start_bodies();
         let bodies = self.copy_bodies();
-        let live = self.trace_live.as_mut().expect("checked solo session");
+        let live = self
+            .session
+            .record
+            .trace_live
+            .as_mut()
+            .expect("checked solo session");
         live.mark = Some(Mark {
             tick,
             digest,
             observations: live.history.observations,
-            tool_hold: self.screen.tool_hold,
-            seconds: self.screen.seconds_f64,
+            tool_hold: self.presentation.screen.tool_hold,
+            seconds: self.presentation.screen.seconds_f64,
             // These observations belong to the approach. The next commit
             // will take them, so retain the bounded pending prefix only.
-            pending: self.screen_events.clone(),
+            pending: self.session.record.screen_events.clone(),
             bodies,
         });
         Ok(
             json!({"mark":format!("{tick}-{digest:016x}"),"digest":format!("{digest:016x}"),"limit":limit,
-                "writes_slots": self.storage.writes_slots() || !self.captures.is_empty()}),
+                "writes_slots": self.session.saves.storage.writes_slots() || !self.definition.captures.is_empty()}),
         )
     }
 
@@ -150,6 +165,8 @@ impl TestGame {
             seconds,
             ..
         } = self
+            .session
+            .record
             .trace_live
             .as_ref()
             .and_then(|live| live.mark.as_ref())
@@ -169,25 +186,40 @@ impl TestGame {
             .filter(|&ticks| ticks <= limit)
             .ok_or_else(|| Error::invalid("rewind", "the mark is outside the rewind window"))?;
         self.rewind(span)?;
-        self.screen.tool_hold = tool_hold;
-        self.screen.set_clock(seconds);
-        let mark = self.trace_live.as_mut().and_then(|live| live.mark.take());
+        self.presentation.screen.tool_hold = tool_hold;
+        self.presentation.screen.set_clock(seconds);
+        let mark = self
+            .session
+            .record
+            .trace_live
+            .as_mut()
+            .and_then(|live| live.mark.take());
         let mark = mark.expect("checked mark");
         self.take_bodies(&mark.bodies);
-        if let Some(link) = &mut self.dev_link {
+        if let Some(link) = &mut self.session.dev_link {
             link.actions.clear();
             link.pending_actions.clear();
         }
-        self.screen.outbox.get_mut().clear();
-        self.screen.replies.get_mut().clear();
-        self.screen.requested_pause.set(None);
-        let live = self.trace_live.as_mut().expect("checked solo session");
-        self.screen_events.clone_from(&mark.pending);
+        self.presentation.screen.outbox.get_mut().clear();
+        self.presentation.screen.replies.get_mut().clear();
+        self.presentation.screen.requested_pause.set(None);
+        let live = self
+            .session
+            .record
+            .trace_live
+            .as_mut()
+            .expect("checked solo session");
+        self.session.record.screen_events.clone_from(&mark.pending);
         live.mark = Some(mark);
         // A step can rotate the live recording across this mark, and the ticks after it are on the
         // discarded branch.
         self.rewind_history(tick);
-        let live = self.trace_live.as_mut().expect("checked solo session");
+        let live = self
+            .session
+            .record
+            .trace_live
+            .as_mut()
+            .expect("checked solo session");
         live.history.observations = observations;
         live.transfer = None;
         #[cfg(all(thrum_play, target_os = "macos"))]
@@ -207,11 +239,11 @@ impl TestGame {
     /// This is distinct from a game author's TestGame::start_recording.
     /// The file writer (if requested) still receives every commit, unchanged.
     pub(in crate::game) fn retain_inputs(&mut self) -> Result {
-        if self.recording.is_none() {
+        if self.session.record.recording.is_none() {
             self.start_recording()?;
         }
         let history = self.begin_history();
-        self.trace_live = Some(Box::new(Live {
+        self.session.record.trace_live = Some(Box::new(Live {
             history,
             ..Live::default()
         }));
@@ -234,6 +266,7 @@ impl TestGame {
         let mut report =
             self.inspect_loaded(|replay| replay.trace_report(run, tick, input, viewport))?;
         if let Some(adapter) = self
+            .session
             .dev_link
             .as_ref()
             .and_then(|link| link.adapter.as_ref())
@@ -267,7 +300,12 @@ impl TestGame {
         } else {
             None
         };
-        let live = self.trace_live.as_mut().ok_or_else(unavailable)?;
+        let live = self
+            .session
+            .record
+            .trace_live
+            .as_mut()
+            .ok_or_else(unavailable)?;
         if let Some(text) = fresh {
             live.transfer = Some((tick, text));
         }
@@ -317,30 +355,78 @@ mod clock_control {
         }
 
         let clock = |game: &crate::TestGame| {
-            let mut profile = Profile::new(game.authority.program.profile_slots());
+            let mut profile = Profile::new(game.definition.program.profile_slots());
             profile.active = false;
             profile
         };
         let mut game = description().test()?;
-        game.authority.profile = Some(clock(&game));
+        game.session.world.authority.profile = Some(clock(&game));
         game.start_recording()?;
         game.step_ticks(78)?;
-        assert_eq!(game.authority.profile.as_ref().unwrap().work(), 0);
+        assert_eq!(
+            game.session
+                .world
+                .authority
+                .profile
+                .as_ref()
+                .unwrap()
+                .work(),
+            0
+        );
         let recording = game.finish_recording().unwrap();
         let mut replay = description().open_recording(recording)?;
-        replay.authority.profile = Some(clock(&replay));
-        let input = replay.playback.take().unwrap();
-        let screen = super::super::trace::Screen::new(&replay.theme, [640, 480], Assets::default());
+        replay.session.world.authority.profile = Some(clock(&replay));
+        let input = replay.session.record.playback.take().unwrap();
+        let screen = super::super::trace::Screen::new(
+            &replay.definition.theme,
+            [640, 480],
+            Assets::default(),
+        );
         let prepared = Prepared::new(&mut replay, input, screen?, 78, None, &mut |_| {}, None)?;
         assert_eq!(replay.committed_tick(), 77);
-        assert_eq!(replay.authority.profile.as_ref().unwrap().work(), 0);
+        assert_eq!(
+            replay
+                .session
+                .world
+                .authority
+                .profile
+                .as_ref()
+                .unwrap()
+                .work(),
+            0
+        );
         let (observed, _) = prepared.finish(&mut replay)?;
         assert_eq!(observed["rules"][0]["ran"], true);
-        assert_eq!(replay.authority.profile.as_ref().unwrap().work(), 0);
+        assert_eq!(
+            replay
+                .session
+                .world
+                .authority
+                .profile
+                .as_ref()
+                .unwrap()
+                .work(),
+            0
+        );
         assert_eq!(game.digest(), replay.digest());
-        game.authority.profile.as_mut().unwrap().active = true;
+        game.session
+            .world
+            .authority
+            .profile
+            .as_mut()
+            .unwrap()
+            .active = true;
         game.step()?;
-        assert_eq!(game.authority.profile.as_ref().unwrap().work(), 2);
+        assert_eq!(
+            game.session
+                .world
+                .authority
+                .profile
+                .as_ref()
+                .unwrap()
+                .work(),
+            2
+        );
         Ok(())
     }
 }
@@ -375,12 +461,18 @@ mod active_assets {
 
         let mut game = describe().test()?;
         game.retain_inputs()?;
-        game.dev_entry = Some(describe);
+        game.session.dev_entry = Some(describe);
         game.step()?;
         let root = game.digest();
         game.hold(Driving::GO);
         game.step()?;
-        game.trace_live.as_mut().unwrap().history.observations = super::history::MOST_OBSERVATIONS;
+        game.session
+            .record
+            .trace_live
+            .as_mut()
+            .unwrap()
+            .history
+            .observations = super::history::MOST_OBSERVATIONS;
         game.step_ticks(3)?;
         game.release(Driving::GO);
         game.step_ticks(2)?;
@@ -430,7 +522,7 @@ mod active_assets {
         assert_eq!(long["digests"][119], format!("{:016x}", game.digest()));
         assert!(game.inspect_range(1, 121).is_err());
         let before = game.digest();
-        let history = &mut game.trace_live.as_mut().unwrap().history;
+        let history = &mut game.session.record.trace_live.as_mut().unwrap().history;
         history.earlier[0].run.0.ticks[0].digest ^= 1;
         assert!(game.inspect_range(2, 6).is_err());
         assert_eq!(game.digest(), before);
@@ -457,7 +549,7 @@ mod active_assets {
         game.step_ticks(3)?;
         let before = game.digest();
         assert!(describe("?").test().is_err());
-        game.dev_entry = Some(|| describe("?"));
+        game.session.dev_entry = Some(|| describe("?"));
         let report = game.inspect_input(3, None, [320, 240])?;
         assert_eq!(report["digest"], format!("{before:016x}"));
         let range = game.inspect_range(1, 3)?;
@@ -490,32 +582,38 @@ mod retention {
         live.pause();
         live.step()?;
         assert!(live.dev_rewind(None).is_err());
-        live.screen.requested_pause.set(Some(false));
+        live.presentation.screen.requested_pause.set(Some(false));
         assert!(live.dev_mark().is_err());
-        live.screen.requested_pause.set(None);
+        live.presentation.screen.requested_pause.set(None);
         live.observe_input(|| crate::game::screen_events::ScreenEvent::Hover([1., 2.]));
-        live.screen.set_clock(4.5);
+        live.presentation.screen.set_clock(4.5);
         let mark = live.dev_mark()?;
         let before = live.digest();
-        live.trace_live.as_mut().unwrap().history.observations = super::history::MOST_OBSERVATIONS;
+        live.session
+            .record
+            .trace_live
+            .as_mut()
+            .unwrap()
+            .history
+            .observations = super::history::MOST_OBSERVATIONS;
         live.step_ticks(3)?;
         let after = live.digest();
-        live.screen.set_clock(4.75);
+        live.presentation.screen.set_clock(4.75);
         live.observe_input(|| crate::game::screen_events::ScreenEvent::Hover([3., 4.]));
         assert!(live.dev_rewind(Some("another mark")).is_err());
         assert_eq!(live.digest(), after);
         assert_eq!(live.dev_rewind(mark["mark"].as_str())?["rewound"], 3);
         assert_eq!(live.retained_range(), Some((1, 1)));
-        assert_eq!(live.screen_events.len(), 1);
+        assert_eq!(live.session.record.screen_events.len(), 1);
         assert_eq!(
-            live.screen_events[0].event,
+            live.session.record.screen_events[0].event,
             crate::game::screen_events::ScreenEvent::Hover([1., 2.])
         );
         assert_eq!(live.digest(), before);
         // What moves by the screen's clock is where it was, and a save leaves it there.
-        assert_eq!(live.screen.seconds_f64, 4.5);
+        assert_eq!(live.presentation.screen.seconds_f64, 4.5);
         let (next, _) = game().start_for_reload(live.take_reload_handoff()?)?;
-        assert_eq!(next.screen.seconds_f64, 4.5);
+        assert_eq!(next.presentation.screen.seconds_f64, 4.5);
         assert!(live.recording_fragment(2, 0, None).is_err());
         live.step_ticks(3)?;
         assert_eq!(live.digest(), after);
@@ -664,13 +762,23 @@ mod retention {
 
         game.step()?;
         let start = game.__take_reload_handoff()?;
-        game.trace_live
+        game.session
+            .record
+            .trace_live
             .as_mut()
             .expect("retaining")
             .history
             .observations = super::history::MOST_OBSERVATIONS;
         game.step_ticks(3)?;
-        assert_eq!(game.recording.as_ref().expect("segment").first_tick(), 4);
+        assert_eq!(
+            game.session
+                .record
+                .recording
+                .as_ref()
+                .expect("segment")
+                .first_tick(),
+            4
+        );
         let run = export(&mut game, 3, 6)?.__starting_from(&start)?;
         assert_eq!(
             run.digests().map(|(tick, _)| tick).collect::<Vec<_>>(),
@@ -734,14 +842,18 @@ mod retention {
         game.step()?;
         game.screen().picture(true)?;
         // Force the regular rotation at the next commit.
-        game.trace_live
+        game.session
+            .record
+            .trace_live
             .as_mut()
             .expect("retaining")
             .history
             .observations = super::history::MOST_OBSERVATIONS;
         game.step()?;
         assert!(
-            game.recording
+            game.session
+                .record
+                .recording
                 .as_ref()
                 .expect("new segment")
                 .starts_from_image()

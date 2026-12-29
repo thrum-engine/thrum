@@ -57,15 +57,17 @@ impl Lands {
     pub(super) fn of(game: &TestGame, cooked: Option<CookedSource>) -> Option<Self> {
         Self::needed(game).then(|| {
             let mut lands = Self {
-                executor: thrum_core::sim::Executor::for_world(game.runtime.crew_policy()),
+                executor: thrum_core::sim::Executor::for_world(
+                    game.session.world.runtime.crew_policy(),
+                ),
                 feed: Feed::default(),
                 shown: None,
                 cooked: Cooked::new(cooked),
                 trodden: Trodden::default(),
                 clear_of: None,
-                grass_percent: grass_percent_for(game.look.weather),
+                grass_percent: grass_percent_for(game.presentation.look.weather),
             };
-            lands.follow(&game.authority.state.level3d);
+            lands.follow(&game.session.world.authority.state.level3d);
             lands
         })
     }
@@ -77,9 +79,10 @@ impl Lands {
             return Self::of(game, None);
         };
         let mut lands = last.clone();
-        lands.executor = thrum_core::sim::Executor::for_world(game.runtime.crew_policy());
-        lands.grass_percent = grass_percent_for(game.look.weather);
-        lands.follow(&game.authority.state.level3d);
+        lands.executor =
+            thrum_core::sim::Executor::for_world(game.session.world.runtime.crew_policy());
+        lands.grass_percent = grass_percent_for(game.presentation.look.weather);
+        lands.follow(&game.session.world.authority.state.level3d);
         Some(lands)
     }
 
@@ -92,9 +95,13 @@ impl Lands {
 
     /// Whether a game shows any ground that this draws.
     pub(super) fn needed(game: &TestGame) -> bool {
-        let mut grounds = game.views.iter().filter_map(|view| view.ground.as_ref());
+        let mut grounds = game
+            .definition
+            .views
+            .iter()
+            .filter_map(|view| view.ground.as_ref());
         grounds.any(|ground| ground.land().is_some())
-            || game.authority.state.level3d.land().is_some()
+            || game.session.world.authority.state.level3d.land().is_some()
     }
 
     /// What draws it, for the scene to take.

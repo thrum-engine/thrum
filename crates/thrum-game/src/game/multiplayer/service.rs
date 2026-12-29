@@ -489,7 +489,7 @@ impl crate::TestGame {
         intent: &super::screen::Intent,
     ) -> Option<Asking> {
         use super::screen::Intent;
-        let (line, rule_set) = self.screen.session.service.as_ref()?;
+        let (line, rule_set) = self.presentation.screen.session.service.as_ref()?;
         let ask = match intent {
             Intent::Host => Ask::Create,
             Intent::Join(text) => Ask::Resolve(code_in(text)?),
@@ -500,7 +500,7 @@ impl crate::TestGame {
             body: ask.body(rule_set),
             ask,
         };
-        let session = &mut self.screen.session;
+        let session = &mut self.presentation.screen.session;
         session.last_ask = Some(intent.clone());
         session.last_ticket = None;
         session.invite = None;
@@ -524,19 +524,19 @@ impl crate::TestGame {
             (Answer::Resolved { ticket }, Ask::Resolve(code)) => (code.clone(), ticket, false),
             (answer, _) => {
                 let line = answer.line().unwrap_or(UNREADABLE);
-                self.screen.session.state = super::SessionState::Closed {
+                self.presentation.screen.session.state = super::SessionState::Closed {
                     reason: line.into(),
                 };
                 return None;
             }
         };
-        let (line, _) = self.screen.session.service.as_ref()?;
+        let (line, _) = self.presentation.screen.session.service.as_ref()?;
         let invite = line.invite(&code);
         let token = self
             .kept_stay()
             .filter(|stay| stay.code == code)
             .map(|stay| stay.token);
-        let session = &mut self.screen.session;
+        let session = &mut self.presentation.screen.session;
         session.invite = Some(invite);
         session.hosted = hosted;
         session.last_ask = None;
@@ -548,7 +548,9 @@ impl crate::TestGame {
 
     /// The stay this machine last kept in its storage.
     pub(in crate::game) fn kept_stay(&self) -> Option<Stay> {
-        self.storage
+        self.session
+            .saves
+            .storage
             .slot_bytes(STAY_SLOT)
             .ok()
             .flatten()
@@ -557,7 +559,7 @@ impl crate::TestGame {
 
     /// Keep the token of a stay in a match found by code, once it is issued.
     pub(in crate::game) fn keep_stay(&mut self, token: Option<PlayerToken>) {
-        let session = &self.screen.session;
+        let session = &self.presentation.screen.session;
         let (Some(token), Some(invite), Some(ticket)) =
             (token, &session.invite, &session.last_ticket)
         else {
@@ -571,7 +573,10 @@ impl crate::TestGame {
             ticket: ticket.clone(),
             token,
         };
-        self.storage.keep_bytes(STAY_SLOT, stay.encode());
-        self.screen.session.kept_token = Some(token.to_bytes());
+        self.session
+            .saves
+            .storage
+            .keep_bytes(STAY_SLOT, stay.encode());
+        self.presentation.screen.session.kept_token = Some(token.to_bytes());
     }
 }

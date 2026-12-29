@@ -13,22 +13,23 @@ impl Source {
             return game.trace_paint().cloned();
         }
         let mut interface = interface.borrow_mut();
-        if game.recording.is_some()
+        if game.session.record.recording.is_some()
             && let Some(layout) = interface.recorded_layout()
         {
             game.observe_layout(layout);
         }
         let (viewport_pts, insets_pts) = interface.touch_metrics(extent);
-        game.screen
+        game.presentation
+            .screen
             .input
             .touch
             .set_viewport(viewport_pts, insets_pts);
         game.sync_touch_bindings();
-        let draft = game.screen.interface.borrow();
+        let draft = game.presentation.screen.interface.borrow();
         #[cfg(not(thrum_flat))]
         let cover = self.assets.loading.as_ref();
         #[cfg(not(thrum_flat))]
-        let cover = cover.and_then(|loading| loading.borrow_mut().cover(&game.name));
+        let cover = cover.and_then(|loading| loading.borrow_mut().cover(&game.definition.name));
         #[cfg(not(thrum_flat))]
         let groups = cover
             .as_ref()
@@ -37,15 +38,16 @@ impl Source {
         let groups = &draft.draft[..];
         let modal = groups.iter().any(|group| group.place.exclusive());
         let touch = (!modal)
-            .then(|| game.screen.input.touch.overlay())
+            .then(|| game.presentation.screen.input.touch.overlay())
             .flatten();
         interface.enlarge(&game);
         interface.renew(&self.assets);
-        let groups = if interface.awaits_art(&self.assets, groups, game.screen.observed) {
-            &[]
-        } else {
-            groups
-        };
+        let groups =
+            if interface.awaits_art(&self.assets, groups, game.presentation.screen.observed) {
+                &[]
+            } else {
+                groups
+            };
         Some(interface.paint(extent, groups, touch.as_ref(), |_| {}))
     }
 }

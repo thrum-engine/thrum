@@ -48,19 +48,19 @@ impl TestGame {
         [alpha, dt]: [f32; 2],
         viewport: Option<[f32; 2]>,
     ) {
-        let interface = self.screen.interface.get_mut();
+        let interface = self.presentation.screen.interface.get_mut();
         if !interface.draft.iter().any(|group| group.over.is_some()) {
             interface.sighted.clear();
             return;
         }
         let mut groups = std::mem::take(&mut interface.draft);
         let before = std::mem::take(&mut interface.sighted);
-        let screen = &self.screen;
-        let state = &self.authority.state;
+        let screen = &self.presentation.screen;
+        let state = &self.session.world.authority.state;
         #[cfg(not(thrum_flat))]
         let extent = viewport.unwrap_or(DEFAULT_VIEWPORT);
         #[cfg(not(thrum_flat))]
-        let view = &self.views[state.scene];
+        let view = &self.definition.views[state.scene];
         let sight = match screen.view3d {
             #[cfg(not(thrum_flat))]
             Some(seen) if view.camera3d.is_some() => Sight::Deep {
@@ -77,7 +77,7 @@ impl TestGame {
             }
         };
         let looks = screen.looks.borrow();
-        let standing = screen.standing(state, &self.runtime, Source::Page(page));
+        let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
         let showing = standing.showing(alpha, Some(&looks));
         let mut sighted = std::collections::HashMap::new();
         // One thing may have several, and each fades by itself.
@@ -117,7 +117,7 @@ impl TestGame {
             alpha > 0.0
         });
         drop(looks);
-        let interface = self.screen.interface.get_mut();
+        let interface = self.presentation.screen.interface.get_mut();
         interface.draft = groups;
         interface.sighted = sighted;
     }
@@ -130,7 +130,7 @@ impl TestGame {
             Thing::Spot(Spot3d(Spot::At(at))) => return Some(raised(at)),
             Thing::Spot(spot @ Spot3d(Spot::On(entity, _))) => {
                 self.there(showing, entity)?;
-                let events = self.frames_events.as_ref();
+                let events = self.presentation.frames_events.as_ref();
                 return showing.spot(spot, events).map(|spot| raised(spot.at));
             }
             Thing::Entity(entity) => entity,
@@ -168,7 +168,7 @@ impl TestGame {
     }
 
     fn there(&self, showing: Showing<'_>, entity: Entity) -> Option<thrum_core::Handle> {
-        let state = &self.authority.state;
+        let state = &self.session.world.authority.state;
         let handle = showing.standing.handle(entity)?;
         (!state.tree.is_disabled(entity)).then_some(handle)
     }
@@ -295,7 +295,7 @@ mod tests {
 
     /// Where a label is, in shares of the picture, and how clear.
     fn label(game: &TestGame, words: &str) -> Option<([f32; 2], f32)> {
-        let interface = game.screen.interface.borrow();
+        let interface = game.presentation.screen.interface.borrow();
         let mut groups = interface.submitted.iter();
         let group = groups.find(|group| group.elements.iter().any(|one| one.says(words)))?;
         let seen = group.over.as_ref()?.seen;
@@ -315,7 +315,7 @@ mod tests {
             let ([x, y], _) = label(&game, "Seen through walls").expect("a label");
             // Its foot is on top of the moth's own body, where this picture shows it.
             let [across, up, deep] = game.screen().model_pose(moth).expect("a moth").position;
-            let camera = game.screen.view3d.expect("a camera");
+            let camera = game.presentation.screen.view3d.expect("a camera");
             let foot = camera.pixel([across, up + 0.5, deep], DEFAULT_VIEWPORT);
             let [right, down] = foot.expect("in the picture");
             let [wide, high] = DEFAULT_VIEWPORT;

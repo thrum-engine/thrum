@@ -181,10 +181,10 @@ fn a_turn_goes_on_under_rules_that_were_edited_since() -> Result {
     assert!(!game.is_carrying());
     // The turn is over, and the world stands on its last tick. A tool that goes on holds the clock
     // by a pause of its own.
-    assert!(game.stands_at_the_end() && !game.authority.state.paused());
+    assert!(game.stands_at_the_end() && !game.session.world.authority.state.paused());
     let ended = game.committed_tick();
     game.dev_step(1)?;
-    assert!(game.authority.state.paused());
+    assert!(game.session.world.authority.state.paused());
     assert_eq!(game.committed_tick(), ended + 2);
     assert_eq!(climbed(&game).1, 15);
     Ok(())
@@ -315,7 +315,7 @@ fn fenced(added: bool) -> Game {
 fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick() -> Result {
     let posts = |game: &TestGame| -> Vec<_> {
         let mut found = Vec::new();
-        crate::runtime::collect_entities(&game.runtime.read(), &mut found);
+        crate::runtime::collect_entities(&game.session.world.runtime.read(), &mut found);
         let height = |entity| game.get::<Post>(entity).expect("a post").0;
         let posts = found.into_iter().map(|(entity, _)| entity);
         posts.map(|entity| (entity, height(entity))).collect()
@@ -323,7 +323,7 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
     // As a tool records one: the world stands paused, and each tick is stepped.
     let mut played = fenced(false).start_for_tool(None, None)?;
     let stood = posts(&played);
-    played.screen.tool_hold = Some(false);
+    played.presentation.screen.tool_hold = Some(false);
     played.pause();
     played.step()?;
     let start = played.__take_reload_handoff()?;
@@ -344,8 +344,8 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
     assert_eq!((posts(&kept), posts(&again)), (stood.clone(), stood));
     // The player did not pause it, so their screen does not say so.
     let sees_a_pause = |game: &TestGame| {
-        let pause = game.authority.state.pause.as_ref();
-        pause.is_some_and(|pause| pause.shown(game.screen.tool_hold).is_some())
+        let pause = game.session.world.authority.state.pause.as_ref();
+        pause.is_some_and(|pause| pause.shown(game.presentation.screen.tool_hold).is_some())
     };
     let from = [kept.committed_tick(), again.committed_tick()];
     for ticks in 1..=8 {
@@ -359,6 +359,8 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
         assert_eq!(played, [ticks; 2]);
     }
     assert!(!kept.is_carrying() && !again.is_carrying());
-    assert!(kept.authority.state.paused() && again.authority.state.paused());
+    assert!(
+        kept.session.world.authority.state.paused() && again.session.world.authority.state.paused()
+    );
     Ok(())
 }

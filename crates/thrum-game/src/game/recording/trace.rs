@@ -148,8 +148,13 @@ impl Game {
             .transpose()?
             .unwrap_or_default();
         let mut game = self.open_recording(run)?;
-        let replay = game.playback.take().ok_or_else(|| invalid_tick(tick))?;
-        let screen = Screen::new(&game.theme, viewport, assets)?;
+        let replay = game
+            .session
+            .record
+            .playback
+            .take()
+            .ok_or_else(|| invalid_tick(tick))?;
+        let screen = Screen::new(&game.definition.theme, viewport, assets)?;
         let prepared = Prepared::new(&mut game, replay, screen, tick, input, &mut |_| {}, None)?;
         Ok(prepared.finish(&mut game)?.0)
     }
@@ -180,21 +185,24 @@ pub(in crate::game) struct Stopped {
 
 /// Tidy what one replayed tick leaves for the next.
 fn after_tick(game: &mut TestGame, admitted: &TickInputs) {
-    game.sampler.resume(&game.authority.state.input);
-    if !game.authority.state.paused() || admitted.time_step {
-        game.screen.input.finish_tick();
+    game.session
+        .sampler
+        .resume(&game.session.world.authority.state.input);
+    if !game.session.world.authority.state.paused() || admitted.time_step {
+        game.presentation.screen.input.finish_tick();
     }
     if game
+        .presentation
         .screen
         .outbox
         .get_mut()
         .front()
         .is_some_and(|m| admitted.frames[m.player.seat()].fresh())
     {
-        game.screen.outbox.get_mut().pop_front();
+        game.presentation.screen.outbox.get_mut().pop_front();
     }
-    game.screen.replies.get_mut().clear();
-    game.inputs.pause.clear();
+    game.presentation.screen.replies.get_mut().clear();
+    game.session.inputs.pause.clear();
 }
 
 impl Prepared {
@@ -246,7 +254,7 @@ impl Prepared {
         if !replay.compare {
             return Err(other_rules(
                 &replay.rules,
-                game.rules_digest.unwrap_or("unchecked"),
+                game.definition.rules_digest.unwrap_or("unchecked"),
             ));
         }
         let first = replay.first.max(game.committed_tick());
@@ -294,7 +302,7 @@ impl Prepared {
             }
             screen.events(game, &entry.screen_events, false, None)?;
             game.step_admitted(&admitted)?;
-            game.screen.tool_hold = entry.tool_hold;
+            game.presentation.screen.tool_hold = entry.tool_hold;
             verify(game, true, entry.tick, entry.digest)?;
             if let Some(digests) = &mut digests {
                 digests.push(reached(game));
@@ -347,7 +355,7 @@ impl Screen {
         // The trace's own picture has no screen time. In a recording with
         // pictures of its own the rig stays where the last one left it, so the
         // report shows only what the tick moved; with none, it is on target.
-        game.screen.keep_camera = self.recorded_draws;
+        game.presentation.screen.keep_camera = self.recorded_draws;
         self.draw(game, 0.0, Some(1.0))?;
         self.submit(game, true);
         Ok(())
@@ -441,8 +449,8 @@ impl Screen {
     // The test speaker and pad collect one-shot requests until read.
     // Only voices still playing are part of the before picture.
     fn clear_requests(game: &mut TestGame) {
-        drop(game.screen.speaker.get_mut().take_played());
-        crate::frame::pad::clear_pulses(&game.screen.input.remap);
+        drop(game.presentation.screen.speaker.get_mut().take_played());
+        crate::frame::pad::clear_pulses(&game.presentation.screen.input.remap);
     }
 
     fn before(&mut self, game: &mut TestGame, events: &[Observation]) -> Result<usize> {
@@ -487,10 +495,15 @@ impl Screen {
         probe: Option<&[Raw]>,
         before: &Value,
     ) -> Result<Value> {
-        game.screen.trace = Some(Box::default());
-        let own = game.screen.tool_hold;
-        let selected =
-            probe.and_then(|p| probe::select(p, recorded, game.screen.input.pad.reading.buttons));
+        game.presentation.screen.trace = Some(Box::default());
+        let own = game.presentation.screen.tool_hold;
+        let selected = probe.and_then(|p| {
+            probe::select(
+                p,
+                recorded,
+                game.presentation.screen.input.pad.reading.buttons,
+            )
+        });
         let injected = probe.is_some() && selected.is_none();
         if !injected {
             self.events(game, recorded, true, selected)?;
@@ -512,7 +525,7 @@ impl Screen {
             };
             game.replay_hands_of(0);
             for event in events {
-                let combined = probe::with_held(event, game.screen.input.pad.raw);
+                let combined = probe::with_held(event, game.presentation.screen.input.pad.raw);
                 let press = combined.as_ref().unwrap_or(event);
                 let mask = probe::pad_mask(event);
                 let routes = game.pressed_by_player(|game| {
@@ -530,6 +543,7 @@ impl Screen {
             "screen_events"
         };
         let handlers = game
+            .presentation
             .screen
             .trace
             .take()
@@ -548,7 +562,7 @@ impl Screen {
         }).collect::<Vec<_>>();
         // While a tool holds the clock, the switch that the tick admits is the tool's, and what the
         // screen asked for moved only the game's own.
-        let now = game.screen.tool_hold;
+        let now = game.presentation.screen.tool_hold;
         let tools = own.or(tool_hold).is_some();
         let asked =
             |request: &&PauseRequest| !(tools && matches!(request.ask, PauseAsk::Switch(_)));
@@ -562,22 +576,29 @@ impl Screen {
             .chain(input.pause.iter().filter(asked).copied())
             .map(PauseRequest::describe)
             .collect();
-        let previous = game.authority.state.input.trace_fields();
+        let previous = game.session.world.authority.state.input.trace_fields();
         let mut trace = Box::<RuleTrace>::default();
         trace.previous = previous;
-        game.candidate.trace = Some(trace);
+        game.session.world.candidate.trace = Some(trace);
         let tick = game.committed_tick() + 1;
         game.step_admitted(input)?;
         // A probe's own press stands instead of the one recorded.
-        game.screen.tool_hold = tool_hold.map(|on| now.filter(|_| injected).unwrap_or(on));
+        game.presentation.screen.tool_hold =
+            tool_hold.map(|on| now.filter(|_| injected).unwrap_or(on));
         if !injected {
             verify(game, true, tick, expected)?;
         }
-        let mut trace = game.candidate.trace.take().expect("rule observation");
+        let mut trace = game
+            .session
+            .world
+            .candidate
+            .trace
+            .take()
+            .expect("rule observation");
         if probe.is_some() || !self.routes.is_empty() {
             self.match_readers(&mut trace.rows);
         }
-        let waiting = game.authority.state.offers.pending_answers();
+        let waiting = game.session.world.authority.state.offers.pending_answers();
         for (row, offered) in replies.iter_mut().zip(&input.replies) {
             row["state"] = json!(if waiting.contains(offered) {
                 "waiting"
@@ -589,7 +610,7 @@ impl Screen {
         self.picture(game)?;
         let after = self.snapshot(game);
         Ok(json!({
-            "profile_work":game.authority.profile.as_ref().map_or(0,crate::dev::Profile::work),
+            "profile_work":game.session.world.authority.profile.as_ref().map_or(0,crate::dev::Profile::work),
             "tick":tick,"digest":format!("{:016x}",game.digest()),"recorded_digest":format!("{expected:016x}"),
             "routing":{"source":source,"events":self.routes,"handlers":handlers,"commands":commands,"replies":replies,
                 "pause":(!pause.is_empty()).then_some(pause),"scene":input.scene.as_ref().map(|s|s.label()),"actions":actions},
@@ -623,38 +644,41 @@ impl Screen {
     }
 
     fn inject(game: &mut TestGame, input: &mut TickInputs, prior_replies: usize) {
-        if game.screen.input.physical
+        if game.presentation.screen.input.physical
             && (input.time_step
-                || !game
-                    .authority
-                    .state
-                    .paused_after(if game.inputs.pause.is_empty() {
+                || !game.session.world.authority.state.paused_after(
+                    if game.session.inputs.pause.is_empty() {
                         &input.pause
                     } else {
-                        &game.inputs.pause
-                    }))
+                        &game.session.inputs.pause
+                    },
+                ))
         {
             let first = game.first_here();
-            game.sampler.poll_devices(first, &game.screen.input);
-            input.frames[first.seat()] = game.sampler.frames(&game.input_roster())[first.seat()];
+            game.session
+                .sampler
+                .poll_devices(first, &game.presentation.screen.input);
+            input.frames[first.seat()] =
+                game.session.sampler.frames(&game.input_roster())[first.seat()];
         }
-        if let Some(command) = game.screen.outbox.get_mut().pop_front()
+        if let Some(command) = game.presentation.screen.outbox.get_mut().pop_front()
             && input.frames[command.player.seat()].fresh()
         {
             input.commands.push(command);
         }
         input.replies.extend(
-            game.screen
+            game.presentation
+                .screen
                 .replies
                 .get_mut()
                 .iter()
                 .skip(prior_replies)
                 .cloned(),
         );
-        if !game.inputs.pause.is_empty() {
-            input.pause.clone_from(&game.inputs.pause);
+        if !game.session.inputs.pause.is_empty() {
+            input.pause.clone_from(&game.session.inputs.pause);
         }
-        if let Some(scene) = game.screen.requested_scene.get_mut().take() {
+        if let Some(scene) = game.presentation.screen.requested_scene.get_mut().take() {
             input.scene = Some(scene);
         }
     }
@@ -699,7 +723,7 @@ fn unavailable() -> Error {
 
 impl TestGame {
     pub(in crate::game) fn trace_paint(&self) -> Option<&thrum_ui::PaintList> {
-        match self.trace_session.as_ref()? {
+        match self.session.record.trace_session.as_ref()? {
             Session::Before(query) => Some(&query.screen.submitted.as_ref()?.list),
             Session::Frozen(stopped) => Some(&stopped.as_ref()?.screen.submitted.as_ref()?.list),
             Session::Waiting(_) => None,
@@ -708,7 +732,7 @@ impl TestGame {
 
     /// The display that laid out [`Self::trace_paint`].
     pub(in crate::game) fn trace_display(&self) -> Option<&Display> {
-        match self.trace_session.as_ref()? {
+        match self.session.record.trace_session.as_ref()? {
             Session::Before(query) => Some(&query.screen.display),
             Session::Frozen(stopped) => Some(&stopped.as_ref()?.screen.display),
             Session::Waiting(_) => None,
@@ -718,8 +742,11 @@ impl TestGame {
     /// Keep a private replay stopped before the first tick. Neither the host
     /// clock nor the launcher's ordinary pause command may commit it.
     pub(in crate::game) fn park_trace(&mut self, assets: Assets) {
-        self.trace_session = Some(Session::Waiting(Box::new((self.playback.take(), assets))));
-        self.replay_finished = true;
+        self.session.record.trace_session = Some(Session::Waiting(Box::new((
+            self.session.record.playback.take(),
+            assets,
+        ))));
+        self.session.record.replay_finished = true;
     }
 
     /// Replay to the tick before `tick`, telling the tool on request `id` the tick reached as it
@@ -732,13 +759,20 @@ impl TestGame {
         viewport: [u32; 2],
         digests: bool,
     ) -> Result<Value> {
-        let session = self.trace_session.replace(Session::Frozen(None));
+        let session = self
+            .session
+            .record
+            .trace_session
+            .replace(Session::Frozen(None));
         let mut computed = digests.then(|| vec![reached(self)]);
         let (replay, mut screen) = match session {
             Some(Session::Waiting(waiting)) => {
                 let (replay, assets) = *waiting;
                 let replay = replay.ok_or_else(|| invalid_tick(tick))?;
-                (replay, Screen::new(&self.theme, viewport, assets)?)
+                (
+                    replay,
+                    Screen::new(&self.definition.theme, viewport, assets)?,
+                )
             }
             Some(Session::Frozen(Some(stopped))) if stopped.rest.is_some() => {
                 let Stopped { mut screen, rest } = *stopped;
@@ -749,7 +783,7 @@ impl TestGame {
                 (replay, screen)
             }
             session => {
-                self.trace_session = session;
+                self.session.record.trace_session = session;
                 return Err(unavailable());
             }
         };
@@ -758,17 +792,17 @@ impl TestGame {
             if !replay.compare {
                 return Err(other_rules(
                     &replay.rules,
-                    self.rules_digest.unwrap_or("unchecked"),
+                    self.definition.rules_digest.unwrap_or("unchecked"),
                 ));
             }
             screen.endpoint = Some(viewport);
             screen.set_touch_metrics(self);
             screen.before(self, &[])?;
             let stopped = Stopped { screen, rest: None };
-            self.trace_session = Some(Session::Frozen(Some(Box::new(stopped))));
+            self.session.record.trace_session = Some(Session::Frozen(Some(Box::new(stopped))));
             return Ok(prepared_reply(self, computed));
         }
-        let mut link = self.dev_link.take();
+        let mut link = self.session.dev_link.take();
         let prepared = Prepared::new(
             self,
             replay,
@@ -783,20 +817,24 @@ impl TestGame {
             },
             computed.as_mut(),
         );
-        self.dev_link = link;
+        self.session.dev_link = link;
         let prepared = prepared?;
-        self.trace_session = Some(Session::Before(Box::new(prepared)));
+        self.session.record.trace_session = Some(Session::Before(Box::new(prepared)));
         Ok(prepared_reply(self, computed))
     }
 
     pub(in crate::game) fn commit_trace(&mut self) -> Result<Value> {
-        let session = self.trace_session.replace(Session::Frozen(None));
+        let session = self
+            .session
+            .record
+            .trace_session
+            .replace(Session::Frozen(None));
         let Some(Session::Before(prepared)) = session else {
-            self.trace_session = session;
+            self.session.record.trace_session = session;
             return Err(unavailable());
         };
         let (report, stopped) = prepared.finish(self)?;
-        self.trace_session = Some(Session::Frozen(Some(Box::new(stopped))));
+        self.session.record.trace_session = Some(Session::Frozen(Some(Box::new(stopped))));
         Ok(report)
     }
 }

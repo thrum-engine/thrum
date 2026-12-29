@@ -1652,7 +1652,7 @@ impl TestGame {
         sockets: &[(Handle, Entity, Socket)],
         fallen: &[(Entity, Fell)],
     ) {
-        let figures = &mut self.screen.figures;
+        let figures = &mut self.presentation.screen.figures;
         if figures.host.is_none() {
             if found.is_empty() {
                 return;
@@ -1662,7 +1662,7 @@ impl TestGame {
         let Some(mut host) = figures.host.take() else {
             return;
         };
-        let rate = self.authority.program.rate();
+        let rate = self.definition.program.rate();
         #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
         let seconds = 1.0 / rate as f32;
         let holding = self.holding(found, sockets);
@@ -1675,7 +1675,7 @@ impl TestGame {
             seconds,
             rate,
         });
-        self.screen.figures.host = Some(host);
+        self.presentation.screen.figures.host = Some(host);
     }
 
     /// What the figures hold at the tick just committed.
@@ -1684,15 +1684,17 @@ impl TestGame {
         found: &[(Handle, Entity, Figure)],
         sockets: &[(Handle, Entity, Socket)],
     ) -> Holding {
-        let page = self.runtime.latest();
-        let page = page.filter(|page| page.id().tick == self.runtime.tick());
+        let page = self.session.world.runtime.latest();
+        let page = page.filter(|page| page.id().tick == self.session.world.runtime.tick());
         let Some(page) = page.filter(|_| !sockets.is_empty()) else {
             return Holding::default();
         };
-        let state = &self.authority.state;
-        let page = self
-            .screen
-            .standing(state, &self.runtime, Source::Page(&page));
+        let state = &self.session.world.authority.state;
+        let page = self.presentation.screen.standing(
+            state,
+            &self.session.world.runtime,
+            Source::Page(&page),
+        );
         let walks = |entity: Entity| {
             let known = found.binary_search_by_key(&entity, |found| found.1);
             known.is_ok()
@@ -1709,35 +1711,45 @@ impl TestGame {
         viewport: Option<[f32; 2]>,
     ) {
         // A world that was handed over whole, as a match hands one, has had no tick here yet.
-        if self.screen.figures.sampled != Some(self.runtime.tick()) {
+        if self.presentation.screen.figures.sampled != Some(self.session.world.runtime.tick()) {
             self.sample_figures();
         }
-        let Some(mut host) = self.screen.figures.host.take() else {
+        let Some(mut host) = self.presentation.screen.figures.host.take() else {
             return;
         };
         // The renderer lends its gaits from its second picture on. Until then, and in a test, they
         // come from the store.
         #[cfg(not(target_arch = "wasm32"))]
-        host.read_gaits(&self.screen.figures.models, !self.hosted);
-        let mut turning = std::mem::take(&mut self.screen.looks.get_mut().turning);
-        let seen = self.screen.view3d.zip(viewport.map(|[_, height]| height));
+        host.read_gaits(
+            &self.presentation.screen.figures.models,
+            !self.session.hosted,
+        );
+        let mut turning = std::mem::take(&mut self.presentation.screen.looks.get_mut().turning);
+        let seen = self
+            .presentation
+            .screen
+            .view3d
+            .zip(viewport.map(|[_, height]| height));
         let picture = Picture {
             showing: self.standing_on(page).showing(alpha, None),
             dt,
             seen,
         };
         host.advance(picture, &mut turning);
-        self.screen.looks.get_mut().turning = turning;
-        let looks: std::cell::Ref<'_, Looks> = self.screen.looks.borrow();
+        self.presentation.screen.looks.get_mut().turning = turning;
+        let looks: std::cell::Ref<'_, Looks> = self.presentation.screen.looks.borrow();
         host.pose(self.standing_on(page).showing(alpha, Some(&looks)));
         drop(looks);
-        host.export(self.screen.looks.get_mut());
-        self.screen.figures.host = Some(host);
+        host.export(self.presentation.screen.looks.get_mut());
+        self.presentation.screen.figures.host = Some(host);
     }
 
     fn standing_on<'a>(&'a self, page: &'a thrum_core::sim::PublicationPage) -> Standing<'a> {
-        self.screen
-            .standing(&self.authority.state, &self.runtime, Source::Page(page))
+        self.presentation.screen.standing(
+            &self.session.world.authority.state,
+            &self.session.world.runtime,
+            Source::Page(page),
+        )
     }
 }
 

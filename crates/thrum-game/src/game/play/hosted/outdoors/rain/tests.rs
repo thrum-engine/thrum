@@ -38,7 +38,14 @@ fn nothing_is_made_for_the_rain_until_the_weather_turns_to_it() {
     let turn =
         |mut weather: crate::ResMut<'_, Weather>| weather.turn_to(Weather::storm(), seconds(20));
     game.run(turn).expect("a turn");
-    rains.follow(game.authority.state.resources.get::<Weather>());
+    rains.follow(
+        game.session
+            .world
+            .authority
+            .state
+            .resources
+            .get::<Weather>(),
+    );
     assert!(drawn(&rains), "before the first drop is down");
     for preset in [
         Weather::rainy(),

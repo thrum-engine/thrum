@@ -266,6 +266,7 @@ fn local_setting_changes_peer_screen_and_persists_without_stepping_or_recording(
     assert_eq!(
         table
             .peer(guest)
+            .presentation
             .screen
             .setting_clone::<ShownTint>()
             .unwrap_or_default()

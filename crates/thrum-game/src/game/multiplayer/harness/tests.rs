@@ -486,7 +486,7 @@ fn dropped_frames_through_unpause_do_not_revive_a_paused_press() {
     assert_eq!(table.host().resource::<Presses>().unwrap().0, 5);
     table.host().pause();
     table.step_for(seconds(0.4)).unwrap();
-    assert!(table.peer(peer).authority.state.paused());
+    assert!(table.peer(peer).session.world.authority.state.paused());
     lose_datagrams(&mut table, peer, true);
     table.peer(peer).press(Buttons::SHOOT);
     table.host().unpause();
@@ -494,7 +494,7 @@ fn dropped_frames_through_unpause_do_not_revive_a_paused_press() {
     assert_eq!(table.host().resource::<Presses>().unwrap().0, 5);
     lose_datagrams(&mut table, peer, false);
     table.step_for(seconds(0.5)).unwrap();
-    assert!(!table.peer(peer).authority.state.paused());
+    assert!(!table.peer(peer).session.world.authority.state.paused());
     lose_datagrams(&mut table, peer, true);
     table.peer(peer).press(Buttons::SHOOT);
     table.step_for(seconds(0.15)).unwrap();

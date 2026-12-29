@@ -21,7 +21,7 @@ pub(crate) struct AskedPixel {
 
 impl AskedPixel {
     pub(super) fn of(game: &SceneState<RunningGame>) -> Option<Self> {
-        let ask = game.borrow_mut().dev_link.as_mut()?.pixel.take()?;
+        let ask = game.borrow_mut().session.dev_link.as_mut()?.pixel.take()?;
         Some(Self {
             game: SceneState::clone(game),
             ask,
@@ -35,7 +35,7 @@ impl AskedPixel {
         now: Duration,
     ) -> Result<(), OffscreenError> {
         let Self { game, ask } = self;
-        let settle = settle_frames(&game.borrow_mut().look.drawn());
+        let settle = settle_frames(&game.borrow_mut().presentation.look.drawn());
         let mut heard = Instant::now();
         let mut told = |part: &str| {
             if heard.elapsed() > WORD {

@@ -41,7 +41,10 @@ impl TestGame {
         let Some(folder) = FOLDER.get() else {
             return;
         };
-        let (Some(live), Some(Recording(run))) = (&mut self.trace_live, &self.recording) else {
+        let (Some(live), Some(Recording(run))) = (
+            &mut self.session.record.trace_live,
+            &self.session.record.recording,
+        ) else {
             return;
         };
         let root = (run.initial_tick(), run.initial_digest);
@@ -107,12 +110,17 @@ impl Game {
         let mut played = crate::fault::quietly(|| again.play_run(run))?;
         let handoff = played.take_code_handoff()?;
         let (mut game, _) = self.start_for_reload(handoff)?;
-        game.screen.tool_hold = held;
+        game.presentation.screen.tool_hold = held;
         // One that drew when the program ended would end this one too.
         let drew = why["fault"]["frame_function"].as_str();
-        let names = game.frames.iter().flatten().map(|function| function.name);
-        game.screen.left_out = Some(names.filter(|name| drew == Some(name)).collect());
-        game.screen.stopped = Some(Box::new(Stopped::before(why)));
+        let names = game
+            .definition
+            .frames
+            .iter()
+            .flatten()
+            .map(|function| function.name);
+        game.presentation.screen.left_out = Some(names.filter(|name| drew == Some(name)).collect());
+        game.presentation.screen.stopped = Some(Box::new(Stopped::before(why)));
         Ok(Ok(game))
     }
 }

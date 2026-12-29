@@ -72,7 +72,7 @@ struct Placed {
 impl Wheels {
     /// The cars that a game's wheels are drawn for. Only a 3D game with bodies can have any.
     pub(super) fn cars_in(game: &TestGame, capacity: u32) -> u32 {
-        let bindings = game.authority.bindings();
+        let bindings = game.session.world.authority.bindings();
         if bindings.try_read::<Car>().is_some() {
             capacity.min(CARS)
         } else {
@@ -261,11 +261,11 @@ fn under(
     showing: Showing<'_>,
     entity: Entity,
 ) -> Option<(Car, [Placed; WHEELS as usize])> {
-    let state = &game.authority.state;
+    let state = &game.session.world.authority.state;
     if state.tree.is_disabled(entity) {
         return None;
     }
-    let handle = game.runtime.handle(entity.stable())?;
+    let handle = game.session.world.runtime.handle(entity.stable())?;
     let car = page.component::<Stored<Car>>(handle)?.0;
     let stood = showing.shown::<Transform3d>(handle, entity)?;
     if stood.hidden {
@@ -275,7 +275,7 @@ fn under(
     let before = page.previous_component::<Stored<Car>>(handle);
     let before = before.filter(|_| !showing.standing.cut(entity));
     #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
-    let dt = 1.0 / game.authority.program.rate() as f32;
+    let dt = 1.0 / game.definition.program.rate() as f32;
     // The springs work along the body, which has one scale on all its axes.
     let rolling = car.rolling(
         before.map(|before| &before.0),
@@ -551,7 +551,7 @@ mod tests {
     }
 
     fn rows(game: &TestGame, share: f32) -> Vec<RenderRow> {
-        let page = game.runtime.latest().unwrap();
+        let page = game.session.world.runtime.latest().unwrap();
         let mut wheels = Wheels::new(Wheels::cars_in(game, 256), 1000, 50);
         let mut materials = vec![Covered::from(Material::matte(Color::WHITE)); 50];
         materials.extend(wheels.materials());
@@ -615,7 +615,7 @@ mod tests {
         }
         let (game, _) = moving(&Car::four_wheels(1.5, 2.6, 0.34).wheel(Model::new(HOOP)))?;
         assert_eq!(rows(&game, 1.0).len(), 0);
-        let page = game.runtime.latest().unwrap();
+        let page = game.session.world.runtime.latest().unwrap();
         let mut keys = Vec::new();
         let showing = game.standing(&page).showing(1.0, None);
         from_assets(&game, &page, showing, |_, shown| {
@@ -638,7 +638,12 @@ mod tests {
             .test()?;
         let mut wheels = Wheels::new(Wheels::cars_in(&game, 256), 1000, 50);
         let mut told = |game: &TestGame| {
-            wheels.follow(&game.runtime.latest().unwrap(), |_| 7, &mut [], |_| ());
+            wheels.follow(
+                &game.session.world.runtime.latest().unwrap(),
+                |_| 7,
+                &mut [],
+                |_| (),
+            );
             (wheels.cars.len(), wheels.take_notice())
         };
         let car = Car::four_wheels(1.5, 2.6, 0.34);

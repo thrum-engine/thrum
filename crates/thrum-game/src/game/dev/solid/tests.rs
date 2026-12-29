@@ -16,7 +16,7 @@ fn attached(mut game: TestGame) -> (TestGame, std::net::TcpListener) {
 }
 
 fn solid(game: &TestGame) -> Solid {
-    let page = game.runtime.latest().unwrap();
+    let page = game.session.world.runtime.latest().unwrap();
     game.dev_solid(&page, game.standing(&page).showing(1.0, None))
 }
 

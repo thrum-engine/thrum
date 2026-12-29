@@ -108,7 +108,7 @@ fn a_guest_pause_preserves_the_clock_and_reads_the_queued_command_once_after_res
         memory.advance(now / 1_000);
         host.advance(now, tick);
         let world = host.world();
-        let state = &world.game.authority.state;
+        let state = &world.game.session.world.authority.state;
         let run = world.game.resource::<Run>().unwrap();
         let by = state.pause.as_ref().and_then(|pause| pause.by);
         let endpoint = world.tick();
@@ -136,11 +136,11 @@ fn a_guest_pause_preserves_the_clock_and_reads_the_queued_command_once_after_res
         }
         if tick == 90 {
             let guest = &client.world().game;
-            let pause = guest.authority.state.pause.as_ref().unwrap();
+            let pause = guest.session.world.authority.state.pause.as_ref().unwrap();
             assert_eq!(pause.by.unwrap().index(), 1);
             guest_paused = true;
             let ready = Message::new(Player::FIRST, Ready).unwrap();
-            let action = Sample::command(&ready, &guest.authority.program).unwrap();
+            let action = Sample::command(&ready, &guest.definition.program).unwrap();
             client.command(&action).unwrap();
         }
         if tick == 110 {
@@ -155,7 +155,7 @@ fn a_guest_pause_preserves_the_clock_and_reads_the_queued_command_once_after_res
     let guest = client.world();
     assert_eq!(endpoints.get(&guest.tick()), Some(&guest.digest()));
     assert_eq!(guest.game.resource::<Run>().unwrap().commands, 1);
-    let recording = host.world().game.recording.as_ref().unwrap();
+    let recording = host.world().game.session.record.recording.as_ref().unwrap();
     assert_eq!(
         recording.digests().skip(1).collect::<Vec<_>>(),
         endpoints.into_iter().collect::<Vec<_>>()
@@ -193,6 +193,8 @@ fn a_windowless_recording_replays_without_creating_a_solo_player() {
     let record = host
         .world()
         .game
+        .session
+        .record
         .recording
         .as_ref()
         .unwrap()
@@ -219,7 +221,7 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
         solo.game.step().unwrap();
         endpoints.push((solo.tick(), solo.digest()));
     }
-    let run = solo.game.recording.as_ref().unwrap();
+    let run = solo.game.session.record.recording.as_ref().unwrap();
     assert_eq!(run.digests().collect::<Vec<_>>(), endpoints);
     let mut replay = MatchWorld::new(
         game()
@@ -233,13 +235,13 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
         assert_eq!((replay.tick(), replay.digest()), (tick, digest));
         replay.game.replay_commit().unwrap();
     }
-    assert!(replay.game.replay_finished);
+    assert!(replay.game.session.record.replay_finished);
 
     let settings = Settings::default();
     let period = u64::from(settings.tick_us);
     let mut host = world(Role::Listen).host(settings, [31; 16], 0).unwrap();
     let message = Message::new(Player::FIRST, Adjust).unwrap();
-    let adjust = Sample::command(&message, &host.world().game.authority.program).unwrap();
+    let adjust = Sample::command(&message, &host.world().game.definition.program).unwrap();
     host.start(0);
     for tick in 1..=8 {
         let action = match tick {
@@ -253,7 +255,10 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
         assert!(host.take_step_error().is_none());
         assert_eq!(host.world().tick(), tick);
         let game = &host.world().game;
-        assert_eq!(game.authority.state.paused(), (2..7).contains(&tick));
+        assert_eq!(
+            game.session.world.authority.state.paused(),
+            (2..7).contains(&tick)
+        );
         assert_eq!(
             game.resource::<Adjustments>().unwrap().0,
             u32::from(tick >= 5)

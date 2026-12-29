@@ -29,8 +29,8 @@ impl World {
 impl TestGame {
     pub(super) fn keep_world(&self) -> World {
         World {
-            capture: self.runtime.capture(),
-            state: self.authority.state.clone(),
+            capture: self.session.world.runtime.capture(),
+            state: self.session.world.authority.state.clone(),
         }
     }
 
@@ -38,40 +38,53 @@ impl TestGame {
     /// [`rewind`](Self::rewind) to a tick that need not be of this game's own past, and lets go of
     /// the same things.
     pub(super) fn put_back(&mut self, world: &World) -> Result {
-        self.runtime
+        self.session
+            .world
+            .runtime
             .restore_published_twin(&world.capture)
             .map_err(|why| Error::invalid("kept world", why.to_string()))?;
-        self.authority.state.clone_from(&world.state);
-        self.authority.operation = Operation::Tick;
-        self.runtime
-            .publish_initial(&mut self.authority, &mut self.candidate);
-        self.history = RuntimeHistory::new(&self.runtime, &self.authority, self.history_ticks);
-        self.candidate
-            .discard_levels_before(self.history.oldest_tick());
-        self.pending_commands.clear();
-        self.storage.rewind(&self.authority.state, world.tick())?;
-        self.restore = None;
-        self.recording = None;
-        self.recorded_file = None;
-        self.screen.requested_restore.get_mut().take();
-        self.screen.outbox.get_mut().clear();
-        self.screen.reset_pose_cuts();
-        self.screen.drop_kicks();
-        self.authority.events.clear();
-        if let Some(events) = &mut self.frames_events {
+        self.session.world.authority.state.clone_from(&world.state);
+        self.session.world.authority.operation = Operation::Tick;
+        self.session.world.runtime.publish_initial(
+            &mut self.session.world.authority,
+            &mut self.session.world.candidate,
+        );
+        self.session.world.history = RuntimeHistory::new(
+            &self.session.world.runtime,
+            &self.session.world.authority,
+            self.session.world.history_ticks,
+        );
+        self.session
+            .world
+            .candidate
+            .discard_levels_before(self.session.world.history.oldest_tick());
+        self.session.pending_commands.clear();
+        self.session
+            .saves
+            .storage
+            .rewind(&self.session.world.authority.state, world.tick())?;
+        self.session.saves.restore = None;
+        self.session.record.recording = None;
+        self.session.record.recorded_file = None;
+        self.presentation.screen.requested_restore.get_mut().take();
+        self.presentation.screen.outbox.get_mut().clear();
+        self.presentation.screen.reset_pose_cuts();
+        self.presentation.screen.drop_kicks();
+        self.session.world.authority.events.clear();
+        if let Some(events) = &mut self.presentation.frames_events {
             *events = crate::frame::events::EventRing::default();
             let none = events.counts_through(None);
-            for callback in self.frames.iter().flatten() {
-                callback.rewind(&mut self.screen, world.tick(), &none, true);
+            for callback in self.definition.frames.iter().flatten() {
+                callback.rewind(&mut self.presentation.screen, world.tick(), &none, true);
             }
         }
-        self.inputs.roster.clear();
-        self.inputs.pause.clear();
-        self.inputs.scene = None;
-        self.inputs.settings.clear();
-        *self.screen.requested_scene.get_mut() = None;
+        self.session.inputs.roster.clear();
+        self.session.inputs.pause.clear();
+        self.session.inputs.scene = None;
+        self.session.inputs.settings.clear();
+        *self.presentation.screen.requested_scene.get_mut() = None;
         // The next scene may have the number of the last, and its screen starts anew.
-        self.input_scene = None;
+        self.session.input_scene = None;
         self.hold_on();
         self.settle_seats();
         self.sync_input_state();
@@ -81,6 +94,8 @@ impl TestGame {
     /// Hold what the last tick was given, as a test that goes on from it would. Every attempt begins
     /// so, and so does its part of a play that goes the whole way again.
     pub(super) fn hold_on(&mut self) {
-        self.sampler.resume(&self.authority.state.input);
+        self.session
+            .sampler
+            .resume(&self.session.world.authority.state.input);
     }
 }

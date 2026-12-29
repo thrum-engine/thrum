@@ -17,75 +17,91 @@ impl TestGame {
         &mut self,
         departing: Option<std::sync::Arc<thrum_core::sim::PublicationPage>>,
     ) {
-        if !matches!(self.candidate.transition, Some(Transition::Scene(..))) {
+        if !matches!(
+            self.session.world.candidate.transition,
+            Some(Transition::Scene(..))
+        ) {
             return;
         }
-        let stepped = self.history.latest_tick() == self.runtime.tick()
-            && self.history.committed_state().scene_entry == self.authority.state.scene_entry;
+        let stepped = self.session.world.history.latest_tick() == self.session.world.runtime.tick()
+            && self.session.world.history.committed_state().scene_entry
+                == self.session.world.authority.state.scene_entry;
         let left = if stepped {
-            self.history.previous_state()
+            self.session.world.history.previous_state()
         } else {
             // A change between ticks, which the history does not have yet.
-            Some(self.history.committed_state())
+            Some(self.session.world.history.committed_state())
         };
-        let tick = self.runtime.tick().checked_sub(u64::from(stepped));
-        let (Some(state), Some(tick), Some(events)) = (left, tick, &self.frames_events) else {
+        let tick = self
+            .session
+            .world
+            .runtime
+            .tick()
+            .checked_sub(u64::from(stepped));
+        let (Some(state), Some(tick), Some(events)) =
+            (left, tick, &self.presentation.frames_events)
+        else {
             return;
         };
         // A scene that no picture showed tells nobody anything.
-        if self.shown_scene != Some(state.scene_entry) {
+        if self.presentation.shown_scene != Some(state.scene_entry) {
             return;
         }
         let through = at_the_end(tick);
         #[cfg(feature = "multiplayer")]
         let ahead = {
-            let told = &mut self.screen.predicted_events;
+            let told = &mut self.presentation.screen.predicted_events;
             told.reach(through) || told.has_certain()
         };
         #[cfg(not(feature = "multiplayer"))]
         let ahead = false;
-        let callbacks = &self.frames[state.scene];
+        let callbacks = &self.definition.frames[state.scene];
         let waiting: Vec<_> = callbacks
             .iter()
             .filter(|callback| {
-                callback.reads_events && ahead || callback.waits_for(&self.screen, events, through)
+                callback.reads_events && ahead
+                    || callback.waits_for(&self.presentation.screen, events, through)
             })
             .collect();
         if waiting.is_empty() {
             return;
         }
-        let page = [departing, self.runtime.latest(), self.runtime.previous()]
-            .into_iter()
-            .flatten()
-            .find(|page| page.id().tick == tick);
+        let page = [
+            departing,
+            self.session.world.runtime.latest(),
+            self.session.world.runtime.previous(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|page| page.id().tick == tick);
         let Some(page) = page else {
             return;
         };
-        let rate = self.authority.program.rate();
+        let rate = self.definition.program.rate();
         let tick = state.shown_tick(tick, rate);
         let alpha = state.way_through(1.0);
         let picture = Picture {
             world: state,
             confirmed: None,
-            names: self.authority.program.names(),
+            names: self.definition.program.names(),
             events,
             reached: through,
-            frame: Frame::sample(tick, alpha, false, self.screen.seconds, 0.0),
-            runtime: &self.runtime,
+            frame: Frame::sample(tick, alpha, false, self.presentation.screen.seconds, 0.0),
+            runtime: &self.session.world.runtime,
             page: &page,
             alpha,
             saves: (
-                &self.storage,
-                &self.authority.program.content,
-                &self.authority.program.prefabs,
+                &self.session.saves.storage,
+                &self.definition.program.content,
+                &self.definition.program.prefabs,
             ),
             offered: Offered {
-                local: &self.local_settings,
-                shared: &self.shared_settings,
+                local: &self.presentation.local_settings,
+                shared: &self.definition.shared_settings,
                 world_is_theirs: false,
             },
         };
-        let screen = &mut self.screen;
+        let screen = &mut self.presentation.screen;
         // Where the game goes from here, and whether it waits, is no longer this scene's to ask.
         let pause = screen.requested_pause.take();
         let restore = screen.requested_restore.get_mut().take();
@@ -105,11 +121,11 @@ impl TestGame {
         finish_sound(
             screen,
             state,
-            &self.runtime,
+            &self.session.world.runtime,
             &page,
             Some(events),
             [alpha, 0.0],
-            self.hosted,
+            self.session.hosted,
         );
     }
 }

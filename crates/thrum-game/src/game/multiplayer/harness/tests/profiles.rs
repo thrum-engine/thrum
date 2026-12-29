@@ -231,7 +231,15 @@ fn a_right_guess_is_kept_in_a_game_that_saves_progress() -> Result {
     })?;
     let peer = table.join(Link::delayed(seconds(0.05)))?;
     table.step_for(seconds(2))?;
-    let retaken = |table: &mut TestMatch| table.peer(peer).screen.prediction.whole.retaken();
+    let retaken = |table: &mut TestMatch| {
+        table
+            .peer(peer)
+            .presentation
+            .screen
+            .prediction
+            .whole
+            .retaken()
+    };
     let before = retaken(&mut table);
     table.step_for(seconds(4))?;
     let times = retaken(&mut table) - before;

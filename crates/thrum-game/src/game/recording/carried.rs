@@ -127,8 +127,8 @@ impl Game {
                 None,
             ),
         };
-        game.screen.tool_hold = run.tool_hold;
-        let current = game.authority.program.input.frame_layout();
+        game.presentation.screen.tool_hold = run.tool_hold;
+        let current = game.definition.program.input.frame_layout();
         let actions = if run.actions.is_empty() {
             &current
         } else {
@@ -152,8 +152,8 @@ impl Game {
                 }
             });
         let settings: Vec<_> = settings.collect();
-        game.carried = Some(Carried {
-            started: game.runtime.tick(),
+        game.session.record.carried = Some(Carried {
+            started: game.session.world.runtime.tick(),
             entries: run.ticks,
             recorded,
             same_rules,
@@ -175,34 +175,36 @@ impl Game {
 impl TestGame {
     /// Whether a recorded turn still has inputs for the next tick.
     pub(in crate::game) fn is_carrying(&self) -> bool {
-        self.carried
+        self.session
+            .record
+            .carried
             .as_ref()
-            .is_some_and(|carried| carried.at(self.runtime.tick()).is_some())
+            .is_some_and(|carried| carried.at(self.session.world.runtime.tick()).is_some())
     }
 
     /// Whether the world stands before a tick of a recorded turn, or at its end, until a tool steps
     /// it. It takes no tick to stand there, not even one to pause in.
     pub(in crate::game) fn carry_waits(&self) -> bool {
-        let tick = self.runtime.tick();
-        self.carried.as_ref().is_some_and(|carried| {
+        let tick = self.session.world.runtime.tick();
+        self.session.record.carried.as_ref().is_some_and(|carried| {
             carried.held && (carried.at(tick).is_some() || carried.end() == tick)
         })
     }
 
     /// Whether the tick just made was made before, by the same input and with the same world.
     pub(in crate::game) fn went_as_it_did(&self) -> bool {
-        let before = self.runtime.tick().checked_sub(1);
+        let before = self.session.world.runtime.tick().checked_sub(1);
         before.is_some_and(|before| self.goes_over(before))
     }
 
     /// Whether what this game made of its last tick is known already, and what comes next too.
     pub(in crate::game) fn stands_in_the_past(&self) -> bool {
-        self.goes_over(self.runtime.tick())
+        self.goes_over(self.session.world.runtime.tick())
     }
 
     /// Whether the input after `tick` is one that was played already, under these rules.
     fn goes_over(&self, tick: u64) -> bool {
-        self.carried.as_ref().is_some_and(|carried| {
+        self.session.record.carried.as_ref().is_some_and(|carried| {
             carried.same_rules && !carried.strayed() && carried.at(tick).is_some()
         })
     }
@@ -214,15 +216,15 @@ impl TestGame {
 
     /// Stand here until a tool says otherwise, before inputs that were played already.
     pub(super) fn stand_before(&mut self, entries: Vec<Committed>) -> Result {
-        let layout = self.authority.program.input.frame_layout();
+        let layout = self.definition.program.input.frame_layout();
         let carry = Carry::between(&layout, &layout)
             .ok_or_else(|| Error::invalid("recording", "its actions do not fit an input frame"))?;
         let root = Some(Part::of(
-            &self.authority.state.input,
-            &self.authority.state.roster,
+            &self.session.world.authority.state.input,
+            &self.session.world.authority.state.roster,
         ));
-        let tick = self.runtime.tick();
-        self.carried = Some(Carried {
+        let tick = self.session.world.runtime.tick();
+        self.session.record.carried = Some(Carried {
             entries,
             started: tick,
             recorded: tick,
@@ -242,15 +244,20 @@ impl TestGame {
 
     /// What this game is still to play of a turn that these same rules made.
     pub(super) fn carried_entries(&self) -> Option<Vec<Committed>> {
-        let carried = self.carried.as_ref().filter(|carried| carried.same_rules)?;
-        let at = carried.at(self.runtime.tick())?;
+        let carried = self
+            .session
+            .record
+            .carried
+            .as_ref()
+            .filter(|carried| carried.same_rules)?;
+        let at = carried.at(self.session.world.runtime.tick())?;
         Some(carried.entries[at..].to_vec())
     }
 
     /// Leave out what is still to come of a recorded turn, and stand here if the turn did.
     pub(super) fn leave_turn(&mut self) {
-        let tick = self.runtime.tick();
-        if let Some(carried) = &mut self.carried
+        let tick = self.session.world.runtime.tick();
+        if let Some(carried) = &mut self.session.record.carried
             && let Some(at) = carried.at(tick)
         {
             carried.entries.truncate(at);
@@ -260,20 +267,25 @@ impl TestGame {
     /// Hold or let go of a recorded turn. False when there is none to play.
     pub(in crate::game) fn hold_carried(&mut self, held: bool) -> bool {
         let carrying = self.is_carrying();
-        if let Some(carried) = &mut self.carried {
+        if let Some(carried) = &mut self.session.record.carried {
             carried.held = held;
         }
         carrying
     }
 
     pub(in crate::game) fn carried_status(&self) -> Option<Value> {
-        let carried = self.carried.as_ref()?;
-        Some(carried.status(self.runtime.tick()))
+        let carried = self.session.record.carried.as_ref()?;
+        Some(carried.status(self.session.world.runtime.tick()))
     }
 
     /// Queue the starts that were edited since the turn, for its first tick to admit.
     fn start_settings_anew(&mut self) -> Result {
-        let settings = self.carried.iter().flat_map(|carried| &carried.settings);
+        let settings = self
+            .session
+            .record
+            .carried
+            .iter()
+            .flat_map(|carried| &carried.settings);
         let anew = settings.filter(|setting| setting.anew);
         let anew: Vec<_> = anew
             .map(|setting| (setting.key.clone(), setting.rules.clone()))
@@ -297,14 +309,14 @@ impl TestGame {
     /// Add the recorded turn's next inputs to what the coming tick admits. Its hands stand in for
     /// the devices of this machine, and a tool's own actions come on top.
     pub(in crate::game) fn admit_carried(&mut self) -> Result<bool> {
-        let tick = self.runtime.tick();
-        let Some(mut carried) = self.carried.take() else {
+        let tick = self.session.world.runtime.tick();
+        let Some(mut carried) = self.session.record.carried.take() else {
             return Ok(false);
         };
         let at = carried.at(tick);
         let from_the_start_again = at == Some(0) && carried.before.0 > 0;
         let admitted = at.map(|at| self.admit_recorded(&mut carried, at));
-        self.carried = Some(carried);
+        self.session.record.carried = Some(carried);
         if from_the_start_again {
             self.start_settings_anew()?;
         }
@@ -313,7 +325,7 @@ impl TestGame {
 
     fn admit_recorded(&mut self, carried: &mut Carried, at: usize) -> Result {
         let mut entry = carried.entries[at].clone();
-        let tick = self.runtime.tick() + 1;
+        let tick = self.session.world.runtime.tick() + 1;
         if carried.before.0 != at {
             // The world was rewound, so the samples before this tick are read again.
             let mut before = Before::root(carried.root.as_ref());
@@ -322,7 +334,7 @@ impl TestGame {
             }
             carried.before = (at, before);
         }
-        let maps = &self.authority.state.input;
+        let maps = &self.session.world.authority.state.input;
         let (next, before) = &mut carried.before;
         let gone = before.carry(&carried.carry, &mut entry.input.frames, maps);
         *next += 1;
@@ -338,46 +350,53 @@ impl TestGame {
         carried.leave(tick, left);
 
         // A new rule may have let go of the pause that the turn was stepped under.
-        self.inputs.time_step = input.time_step && self.authority.state.paused();
-        self.inputs.pause.extend(input.pause);
-        self.inputs.roster.extend(input.roster);
-        self.inputs.settings.extend(input.settings);
-        self.inputs.cancel_restore |= input.cancel_restore;
+        self.session.inputs.time_step =
+            input.time_step && self.session.world.authority.state.paused();
+        self.session.inputs.pause.extend(input.pause);
+        self.session.inputs.roster.extend(input.roster);
+        self.session.inputs.settings.extend(input.settings);
+        self.session.inputs.cancel_restore |= input.cancel_restore;
         #[cfg(feature = "multiplayer")]
         {
-            self.inputs.lobby_continue |= input.lobby_continue;
+            self.session.inputs.lobby_continue |= input.lobby_continue;
         }
         if input.restore.is_some() {
-            self.inputs.restore = input.restore;
+            self.session.inputs.restore = input.restore;
         }
-        let asked = self.screen.requested_scene.get_mut();
+        let asked = self.presentation.screen.requested_scene.get_mut();
         if asked.is_none() {
             *asked = input.scene;
         }
-        if input.edit.is_some() && self.inputs.edit.is_none() {
-            self.inputs.edit = input.edit;
-            self.inputs.recorded_edit = edit;
+        if input.edit.is_some() && self.session.inputs.edit.is_none() {
+            self.session.inputs.edit = input.edit;
+            self.session.inputs.recorded_edit = edit;
         }
-        self.pending_commands.extend(input.commands);
-        self.screen.replies.get_mut().extend(input.replies);
+        self.session.pending_commands.extend(input.commands);
+        self.presentation
+            .screen
+            .replies
+            .get_mut()
+            .extend(input.replies);
         let roster = self.input_roster();
         for player in Players(&roster).iter() {
-            self.sampler.stand_in(player, &frames[player.seat()])?;
+            self.session
+                .sampler
+                .stand_in(player, &frames[player.seat()])?;
         }
         Ok(())
     }
 
     /// Note where the world that a recorded input made is not the one that was recorded.
     pub(in crate::game) fn follow_carried(&mut self) {
-        let tick = self.runtime.tick();
+        let tick = self.session.world.runtime.tick();
         let at = |carried: &Carried| tick.checked_sub(1).and_then(|tick| carried.at(tick));
-        let Some(at) = self.carried.as_ref().and_then(at) else {
+        let Some(at) = self.session.record.carried.as_ref().and_then(at) else {
             return;
         };
         let digest = self.digest();
-        if let Some(carried) = &mut self.carried {
+        if let Some(carried) = &mut self.session.record.carried {
             // The screen shows the player's own pause, and not that of a tool that stepped the turn.
-            self.screen.tool_hold = carried.entries[at].tool_hold;
+            self.presentation.screen.tool_hold = carried.entries[at].tool_hold;
             if carried.entries[at].digest != digest {
                 carried.parted.get_or_insert(tick);
             } else if carried.parted.is_some_and(|parted| parted >= tick) {

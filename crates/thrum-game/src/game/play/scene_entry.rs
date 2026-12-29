@@ -16,8 +16,8 @@ impl Report {
     }
 
     pub(super) fn publish(&mut self, game: &TestGame) {
-        let state = &game.authority.state;
-        let key = (game.runtime.timeline(), state.scene_entry);
+        let state = &game.session.world.authority.state;
+        let key = (game.session.world.runtime.timeline(), state.scene_entry);
         if self.seen == Some(key) {
             return;
         }

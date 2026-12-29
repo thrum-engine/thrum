@@ -245,11 +245,10 @@ mod tests {
         let absent = game.join().unwrap();
         let read = |book: &Book| {
             let mut bytes = StateBytes::new(4096);
-            bytes.record(|digest| book.encode_entries(digest, game.authority.program.epoch));
+            bytes.record(|digest| book.encode_entries(digest, game.test_program().epoch));
             let bytes = bytes.into_bytes().unwrap();
             let mut reader = StateReader::new(&bytes, 4096).unwrap();
-            Book::read_image(&mut reader, &game.authority.program, 0, ENTRY)
-                .map(|read| read == *book)
+            Book::read_image(&mut reader, game.test_program(), 0, ENTRY).map(|read| read == *book)
         };
         let book = |entries: Vec<Active>, replies: Vec<Reply>| Book {
             next: 1,

@@ -98,8 +98,16 @@ impl Shades {
         game: &TestGame,
     ) -> Result<Self, HookError> {
         let files = Files::checked(shaders)?;
-        let graded = game.views.iter().any(|view| view.finish.grade.is_some());
-        let outlined = game.views.iter().any(|view| view.finish.outlined);
+        let graded = game
+            .definition
+            .views
+            .iter()
+            .any(|view| view.finish.grade.is_some());
+        let outlined = game
+            .definition
+            .views
+            .iter()
+            .any(|view| view.finish.outlined);
         let pictures = (graded || !files.pictures.is_empty()).then(|| {
             let (names, shaders) = files.pictures.into_iter().unzip();
             Pictures {
@@ -117,7 +125,7 @@ impl Shades {
     /// A fast reload cannot install targets or passes missing from the old scene.
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(in crate::game::play) fn supports(&self, game: &TestGame) -> bool {
-        game.views.iter().all(|view| {
+        game.definition.views.iter().all(|view| {
             (!view.finish.outlined || self.marks.is_some())
                 && (view.finish.grade.is_none() || self.pictures.is_some())
         })
@@ -133,7 +141,7 @@ impl Shades {
     /// Give the picture that the game's frame functions just drew its clocks, its values, its grade and its
     /// marks.
     pub(super) fn show(&self, game: &TestGame, solids: &Solids) {
-        let [time, scene_time] = game.screen.shader_clocks;
+        let [time, scene_time] = game.presentation.screen.shader_clocks;
         if let Some(surfaces) = &self.surfaces {
             surfaces.shared.show(SurfacePicture {
                 time,
@@ -146,10 +154,14 @@ impl Shades {
             });
         }
         if let Some(pictures) = &self.pictures {
-            let named = game.views[game.authority.state.scene].shader;
+            let named = game.definition.views[game.session.world.authority.state.scene].shader;
             let shader =
                 named.and_then(|named| pictures.names.iter().position(|name| name == named.0));
-            let grade = game.screen.value::<crate::Grade>().unwrap_or_default();
+            let grade = game
+                .presentation
+                .screen
+                .value::<crate::Grade>()
+                .unwrap_or_default();
             pictures.shared.show(PictureChange {
                 time,
                 scene_time,
@@ -221,9 +233,9 @@ impl Shades {
 
 /// Name the things that the picture's outlines go round.
 fn mark(marks: &Marks, game: &TestGame, solids: &Solids) {
-    let looks = game.screen.looks.borrow();
+    let looks = game.presentation.screen.looks.borrow();
     let marked = looks.marked.iter().filter_map(|(entity, marked)| {
-        let slot = game.runtime.handle(entity.stable())?.slot;
+        let slot = game.session.world.runtime.handle(entity.stable())?.slot;
         let mark = Mark {
             outline: marked.outline.map(|color| {
                 let [r, g, b, _] = color.0.map(crate::Num::float);
@@ -248,13 +260,15 @@ fn give<'a>(
     names: impl Iterator<Item = &'a str>,
     mut into: impl FnMut(usize, &[HookValue<'_>]),
 ) {
-    game.screen.with_value::<crate::ShaderInputs, _>(|inputs| {
-        for (shader, name) in names.enumerate() {
-            let set = inputs.into_iter().flat_map(|inputs| inputs.of(name));
-            let values: Vec<_> = set.map(HookValue::from).collect();
-            into(shader, &values);
-        }
-    });
+    game.presentation
+        .screen
+        .with_value::<crate::ShaderInputs, _>(|inputs| {
+            for (shader, name) in names.enumerate() {
+                let set = inputs.into_iter().flat_map(|inputs| inputs.of(name));
+                let values: Vec<_> = set.map(HookValue::from).collect();
+                into(shader, &values);
+            }
+        });
 }
 
 impl Surfaces {

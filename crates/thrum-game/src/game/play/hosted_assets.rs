@@ -53,11 +53,11 @@ impl AssetReader {
         };
         let props = source
             .as_ref()
-            .and_then(|_| Props::new(models, game.art.models))
+            .and_then(|_| Props::new(models, game.definition.art.models))
             .map(Solid::new);
         let assets = if let Some(source) = source {
             let mut config = CookedConfig::new(source, Vec::new());
-            config.notes.clone_from(&game.screen.notes);
+            config.notes.clone_from(&game.presentation.screen.notes);
             config.use_cache(std::sync::Arc::clone(&catalog.cache));
             config.instances = props.as_deref().map(Props::list);
             for name in &catalog.sheets {

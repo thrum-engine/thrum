@@ -155,12 +155,12 @@ impl Recording {
 impl TestGame {
     /// Whether it plays what somebody sent.
     pub(in crate::game) fn watches(&self) -> bool {
-        self.audience == Audience::Receiver
+        self.session.record.audience == Audience::Receiver
     }
 
     /// Whether a play that was sent has come to its end, and waits for whoever watches it.
     pub(in crate::game) fn watched_to_the_end(&self) -> bool {
-        self.watches() && self.replay_finished
+        self.watches() && self.session.record.replay_finished
     }
 
     /// Hand the game to whoever watched, from where the play ended.
@@ -172,14 +172,14 @@ impl TestGame {
         )
     )]
     pub(in crate::game) fn play_on(&mut self) -> Result {
-        self.audience = Audience::Maker;
-        self.replay_finished = false;
-        self.screen.tool_hold = None;
-        if self.authority.state.paused() {
+        self.session.record.audience = Audience::Maker;
+        self.session.record.replay_finished = false;
+        self.presentation.screen.tool_hold = None;
+        if self.session.world.authority.state.paused() {
             self.unpause();
         }
         #[cfg(feature = "dev")]
-        if self.dev_link.is_some() {
+        if self.session.dev_link.is_some() {
             self.retain_inputs()?;
         }
         Ok(())

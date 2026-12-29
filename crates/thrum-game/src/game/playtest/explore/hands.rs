@@ -29,7 +29,7 @@ const LONGEST: usize = 50;
 impl TestGame {
     /// Every action that rules read, in the order of its declaration.
     pub(super) fn controls(&self) -> Vec<Hands> {
-        let maps = self.authority.program.input.dev_actions();
+        let maps = self.definition.program.input.dev_actions();
         let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
         maps.as_array()
             .into_iter()
@@ -85,7 +85,7 @@ impl TestGame {
             edit,
             ticks: None,
         };
-        self.sampler.work_control(player, &action)
+        self.session.sampler.work_control(player, &action)
     }
 
     /// Do something on the game's screen, as it stands at this tick.
@@ -106,9 +106,13 @@ impl TestGame {
                 }
             }
             Shown::Point(share) => {
-                let window = self.screen.test_window.unwrap_or([1280.0, 720.0]);
+                let window = self
+                    .presentation
+                    .screen
+                    .test_window
+                    .unwrap_or([1280.0, 720.0]);
                 let at = [share[0] * window[0], share[1] * window[1]];
-                self.screen.input.pointer(at, 0.0);
+                self.presentation.screen.input.pointer(at, 0.0);
                 self.screen_key(crate::Key::MouseLeft, true);
                 self.draw(0.0)?;
                 self.submit_screen_interface();
@@ -124,7 +128,7 @@ impl TestGame {
     pub(super) fn offered_labels(&mut self) -> Result<Vec<String>> {
         self.draw(0.0)?;
         self.submit_screen_interface();
-        let interface = self.screen.interface.get_mut();
+        let interface = self.presentation.screen.interface.get_mut();
         let labels = interface.controls().filter(|control| control.enabled);
         Ok(labels.map(|control| control.label.clone()).collect())
     }

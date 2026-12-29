@@ -127,20 +127,21 @@ impl TestGame {
     pub fn __dev_connect(&mut self, address: std::net::SocketAddr) -> Result {
         let address = Address::loopback(address)?;
         // Standalone checked dev fixtures can connect without the hosted launcher.
-        if self.rules_digest.is_some()
-            && self.recording.is_none()
+        if self.definition.rules_digest.is_some()
+            && self.session.record.recording.is_none()
             && (self.committed_tick() == 0
-                || self.initial_image.is_some() && self.initial_digest == Some(self.digest()))
-            && self.playback.is_none()
-            && !self.replay_finished
+                || self.session.record.initial_image.is_some()
+                    && self.session.record.initial_digest == Some(self.digest()))
+            && self.session.record.playback.is_none()
+            && !self.session.record.replay_finished
         {
             self.retain_inputs()?;
         }
-        self.dev_link =
+        self.session.dev_link =
             Some(Box::new(Connection::open(address).map_err(|error| {
                 Error::invalid("dev link", error.to_string())
             })?));
-        if let Some(profile) = &mut self.authority.profile {
+        if let Some(profile) = &mut self.session.world.authority.profile {
             profile.active = false;
         }
         Ok(())
@@ -156,10 +157,10 @@ impl TestGame {
     #[doc(hidden)]
     pub fn __dev_pump(&mut self) -> bool {
         self.say_stopped();
-        let Some(link) = &mut self.dev_link else {
+        let Some(link) = &mut self.session.dev_link else {
             return false;
         };
-        self.screen.left_out.get_or_insert_default();
+        self.presentation.screen.left_out.get_or_insert_default();
         for Envelope { id, request } in link.receive() {
             if let Request::Picture {
                 step,
@@ -180,8 +181,8 @@ impl TestGame {
                 continue;
             }
             if let Request::CodeReload { library, pass } = request {
-                if self.hosted
-                    && let Some(link) = &mut self.dev_link
+                if self.session.hosted
+                    && let Some(link) = &mut self.session.dev_link
                     && link.pending_code_reload.is_none()
                 {
                     link.pending_code_reload = Some(dev::PendingCodeReload { id, library, pass });
@@ -191,8 +192,9 @@ impl TestGame {
                     "code reload",
                     "in-place code reload requires a running native host with no other reload in flight",
                 );
-                let response = stopped::refusal(id, self.runtime.tick(), &error);
-                self.dev_link
+                let response = stopped::refusal(id, self.session.world.runtime.tick(), &error);
+                self.session
+                    .dev_link
                     .as_mut()
                     .expect("attached tool")
                     .send(&response);
@@ -200,32 +202,43 @@ impl TestGame {
             }
             let response = match self.dev_request(id, request) {
                 Ok(Reply::Now(result)) => {
-                    json!({"id": id, "tick": self.runtime.tick(), "result": result})
+                    json!({"id": id, "tick": self.session.world.runtime.tick(), "result": result})
                 }
                 Ok(Reply::Defer) => continue,
-                Err(error) => stopped::refusal(id, self.runtime.tick(), &error),
+                Err(error) => stopped::refusal(id, self.session.world.runtime.tick(), &error),
             };
-            self.dev_link
+            self.session
+                .dev_link
                 .as_mut()
                 .expect("attached tool")
                 .send(&response);
         }
         #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
         self.answer_engine_shaders();
-        let link = self.dev_link.as_mut().expect("attached tool");
+        let link = self.session.dev_link.as_mut().expect("attached tool");
         link.flush();
         if link.closed() {
-            let link = self.dev_link.take().expect("attached tool");
-            self.screen.tool_hold = None;
+            let link = self.session.dev_link.take().expect("attached tool");
+            self.presentation.screen.tool_hold = None;
             self.hold_carried(false);
             for hold in link.actions {
-                if hold.epoch.is_some() && self.authority.state.roster.get(hold.player).is_some() {
-                    self.sampler
+                if hold.epoch.is_some()
+                    && self
+                        .session
+                        .world
+                        .authority
+                        .state
+                        .roster
+                        .get(hold.player)
+                        .is_some()
+                {
+                    self.session
+                        .sampler
                         .neutralize_dev_control(&hold, None)
                         .expect("validated dev action");
                 }
             }
-            if let Some(profile) = &mut self.authority.profile {
+            if let Some(profile) = &mut self.session.world.authority.profile {
                 profile.active = false;
             }
             return false;
@@ -239,8 +252,8 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn dev_answer(&mut self, id: u64, result: Result<Value>) {
-        let tick = self.runtime.tick();
-        if let Some(link) = &mut self.dev_link {
+        let tick = self.session.world.runtime.tick();
+        if let Some(link) = &mut self.session.dev_link {
             link.send(&match result {
                 Ok(result) => json!({"id": id, "tick": tick, "result": result}),
                 Err(error) => stopped::refusal(id, tick, &error),
@@ -252,8 +265,8 @@ impl TestGame {
     /// Say that the host still works on a request, and on which part of it.
     #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) fn dev_say(&mut self, id: u64, part: &str) {
-        let tick = self.runtime.tick();
-        if let Some(link) = &mut self.dev_link {
+        let tick = self.session.world.runtime.tick();
+        if let Some(link) = &mut self.session.dev_link {
             link.send(&json!({"id": id, "progress": {"tick": tick, "part": part}}));
             link.flush();
         }
@@ -271,7 +284,7 @@ impl TestGame {
                 format!("size is [width, height], each from 16 to {LONGEST} pixels"),
             ));
         }
-        let link = self.dev_link.as_mut();
+        let link = self.session.dev_link.as_mut();
         if link.is_some_and(|link| link.take_size(size)) {
             return Ok(());
         }
@@ -290,7 +303,7 @@ impl TestGame {
             return Ok(());
         }
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access, Access::Solo) {
             return Err(Error::invalid(
                 "dev picture",
                 "a picture can step ticks only in a solo game",
@@ -309,7 +322,7 @@ impl TestGame {
     /// captured submission is the one whose host call committed them.
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) fn run_picture_steps(&mut self, armed: Option<u64>) -> Result {
-        let Some(link) = &mut self.dev_link else {
+        let Some(link) = &mut self.session.dev_link else {
             return Ok(());
         };
         if link.walking && link.picture.is_some() {
@@ -328,7 +341,11 @@ impl TestGame {
     /// leave the walkers with in mind.
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) fn step_for_minds(&mut self) -> Result {
-        let link = self.dev_link.as_mut().filter(|link| link.picture.is_some());
+        let link = self
+            .session
+            .dev_link
+            .as_mut()
+            .filter(|link| link.picture.is_some());
         let steps = link.map_or(0, |link| std::mem::take(&mut link.picture_steps));
         self.dev_step(steps)
     }
@@ -336,7 +353,7 @@ impl TestGame {
     /// What there is in a game to draw over it, whether or not anybody asks.
     pub(super) fn layers(&self) -> dev::Layers {
         let has = |id: std::any::TypeId| {
-            let mut columns = self.authority.program.columns.iter();
+            let mut columns = self.definition.program.columns.iter();
             self.is_3d() && columns.any(|column| column.type_id == id)
         };
         let walks = has(std::any::TypeId::of::<crate::Walker3d>());
@@ -351,7 +368,11 @@ impl TestGame {
     /// Draw these over every picture from now on.
     fn dev_show(&mut self, wanted: dev::Layers) -> Result<Reply> {
         self.check_layers(wanted)?;
-        self.dev_link.as_mut().expect("attached tool").always_shows = wanted;
+        self.session
+            .dev_link
+            .as_mut()
+            .expect("attached tool")
+            .always_shows = wanted;
         Ok(Reply::Now(json!({})))
     }
 
@@ -380,34 +401,35 @@ impl TestGame {
     #[doc(hidden)]
     #[must_use]
     pub fn __dev_cost_call(&self) -> Option<dev::costs::Call> {
-        let link = self.dev_link.as_ref()?;
+        let link = self.session.dev_link.as_ref()?;
         if !link.costs.armed() {
             return None;
         }
-        let profile = self.authority.profile.as_ref()?;
+        let profile = self.session.world.authority.profile.as_ref()?;
         let (ticks, ran) = profile.take_call();
-        Some(self.authority.program.call_costs(ticks, &ran))
+        Some(self.definition.program.call_costs(ticks, &ran))
     }
 
     fn sync_profile_activity(&mut self) {
         let wanted = self
+            .session
             .dev_link
             .as_ref()
             .is_some_and(|link| !link.profiles.is_empty() || link.costs.armed());
         if wanted {
-            self.authority.time_rules();
-        } else if let Some(profile) = &mut self.authority.profile {
+            self.session.world.authority.time_rules();
+        } else if let Some(profile) = &mut self.session.world.authority.profile {
             profile.active = false;
         }
     }
 
     fn dev_frame_costs(&mut self, asked: dev::CostsAsked) -> Result<Value> {
         let gpu = asked.gpu.unwrap_or(true);
-        let link = self.dev_link.as_mut().expect("attached tool");
+        let link = self.session.dev_link.as_mut().expect("attached tool");
         match asked.operation {
             dev::CostOperation::Start => {
                 link.costs.arm(gpu);
-                if let Some(profile) = &self.authority.profile {
+                if let Some(profile) = &self.session.world.authority.profile {
                     // Rule time before this request belongs to no picture taken with costs.
                     drop(profile.take_call());
                 }
@@ -452,7 +474,7 @@ impl TestGame {
         if let (Ok(result), Some(stopped)) = (&mut result, self.stopped()) {
             result["stopped"] = stopped.told["error"].clone();
         }
-        if let Some(link) = &mut self.dev_link
+        if let Some(link) = &mut self.session.dev_link
             && link.picture == Some(id)
         {
             link.picture = None;
@@ -475,7 +497,7 @@ impl TestGame {
             }
             let response = match result {
                 Ok(result) => json!({"id": id, "tick": result["newer_tick"], "result": result}),
-                Err(error) => stopped::refusal(id, self.runtime.tick(), &error),
+                Err(error) => stopped::refusal(id, self.session.world.runtime.tick(), &error),
             };
             link.send(&response);
             link.flush();
@@ -485,7 +507,7 @@ impl TestGame {
 
     #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) fn dev_open_tools(&mut self) {
-        if let Some(link) = &mut self.dev_link {
+        if let Some(link) = &mut self.session.dev_link {
             link.send(&json!({"event": "open_tools"}));
         }
     }
@@ -495,7 +517,7 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn publish_dev_frame(&mut self, sample: &thrum_render::runtime::FrameSample) {
-        let Some(link) = &mut self.dev_link else {
+        let Some(link) = &mut self.session.dev_link else {
             return;
         };
         let rows = thrum_app::profile::completed_pass_rows(sample);
@@ -509,14 +531,14 @@ impl TestGame {
     }
 
     pub(super) fn publish_dev_tick(&mut self) {
-        let Some(link) = &self.dev_link else {
+        let Some(link) = &self.session.dev_link else {
             return;
         };
         if link.watches.is_empty() && link.profiles.is_empty() {
             return;
         }
-        let tick = self.runtime.tick();
-        let world = self.runtime.read();
+        let tick = self.session.world.runtime.tick();
+        let world = self.session.world.runtime.read();
         let mut messages: Vec<_> = link.watches.iter().map(|(id, watch)| {
             let result = world.handle(watch.entity.stable()).map_or(Ok(Value::Null), |handle| {
                 self.dev_entity_read(&world, handle, watch.entity, &watch.components, &watch.field)
@@ -528,10 +550,16 @@ impl TestGame {
         }).collect();
 
         if !link.profiles.is_empty() {
-            let profile = self.authority.profile.as_ref().expect("active profile");
-            let program = &self.authority.program;
+            let profile = self
+                .session
+                .world
+                .authority
+                .profile
+                .as_ref()
+                .expect("active profile");
+            let program = &self.definition.program;
             let (prefabs, _) = self.dev_prefab_counts(Some(profile));
-            let rules = program.profile_rows(self.authority.state.scene, profile);
+            let rules = program.profile_rows(self.session.world.authority.state.scene, profile);
             let result = json!({"rules": rules, "prefabs": prefabs});
             messages.extend(
                 link.profiles.iter().map(
@@ -539,7 +567,7 @@ impl TestGame {
                 ),
             );
         }
-        let link = self.dev_link.as_mut().expect("attached tool");
+        let link = self.session.dev_link.as_mut().expect("attached tool");
         for message in messages {
             link.send(&message);
         }
@@ -548,15 +576,15 @@ impl TestGame {
 
     pub(super) fn sample_dev_actions(&mut self, poll: bool) -> Result {
         self.hold_again();
-        let Some(link) = &mut self.dev_link else {
+        let Some(link) = &mut self.session.dev_link else {
             if poll {
                 self.poll_devices();
             }
             return Ok(());
         };
-        let first = self.screen.seats.seating.people()[0].player;
-        let screen = &self.screen.input;
-        let roster = &self.authority.state.roster;
+        let first = self.presentation.screen.seats.seating.people()[0].player;
+        let screen = &self.presentation.screen.input;
+        let roster = &self.session.world.authority.state.roster;
         link.actions.retain_mut(|hold| {
             if roster.get(hold.player).is_none() {
                 return false;
@@ -564,7 +592,8 @@ impl TestGame {
             // Sample idle when a context goes away, even without physical
             // device polling. Keys and axes need a release to re-arm.
             if hold.epoch.is_some() && !hold.eligible(screen) && !hold.action.edit.holds_still() {
-                self.sampler
+                self.session
+                    .sampler
                     .neutralize_dev_control(hold, None)
                     .expect("validated dev action");
                 hold.epoch = None;
@@ -573,15 +602,24 @@ impl TestGame {
         });
         if poll {
             if screen.speaks() {
-                self.sampler.poll_devices(first, screen);
+                self.session.sampler.poll_devices(first, screen);
             }
             for friend in &screen.friends {
                 if friend.input.speaks() {
-                    self.sampler.poll_devices(friend.player, &friend.input);
+                    self.session
+                        .sampler
+                        .poll_devices(friend.player, &friend.input);
                 }
             }
         }
-        if self.authority.state.paused_after(&self.inputs.pause) && !self.inputs.time_step {
+        if self
+            .session
+            .world
+            .authority
+            .state
+            .paused_after(&self.session.inputs.pause)
+            && !self.session.inputs.time_step
+        {
             return Ok(());
         }
         let sampled = |player| {
@@ -592,7 +630,8 @@ impl TestGame {
             if link.actions[index].action.ticks == Some(0) {
                 let hold = link.actions.swap_remove(index);
                 if hold.eligible(screen) || hold.action.edit.holds_still() {
-                    self.sampler
+                    self.session
+                        .sampler
                         .neutralize_dev_control(&hold, sampled(hold.player))?;
                 }
             }
@@ -604,7 +643,9 @@ impl TestGame {
                 hold.epoch = screen.binding_epoch(hold.context);
             }
             if hold.eligible(screen) || hold.action.edit.holds_still() {
-                self.sampler.dev_control(hold.player, &hold.action, None)?;
+                self.session
+                    .sampler
+                    .dev_control(hold.player, &hold.action, None)?;
             }
         }
         for mut pending in link.pending_actions.drain(..) {
@@ -619,14 +660,16 @@ impl TestGame {
                 if let Some(index) = previous {
                     let hold = link.actions.swap_remove(index);
                     if hold.eligible(screen) || hold.action.edit.holds_still() {
-                        self.sampler
+                        self.session
+                            .sampler
                             .neutralize_dev_control(&hold, sampled(hold.player))?;
                     }
                 } else if eligible {
                     // A release can follow a one-sample press in the same
                     // batch without a persistent hold. Keep its edge, not its down.
                     let sampled = sampled(pending.player);
-                    self.sampler
+                    self.session
+                        .sampler
                         .dev_control(pending.player, &pending.action, sampled)?;
                 }
                 continue;
@@ -636,7 +679,8 @@ impl TestGame {
                     let blocked =
                         previous.is_some_and(|index| !link.actions[index].eligible(screen));
                     if eligible && !blocked {
-                        self.sampler
+                        self.session
+                            .sampler
                             .dev_control(pending.player, &pending.action, None)?;
                     }
                     continue;
@@ -650,7 +694,8 @@ impl TestGame {
                 }
                 ActionEdit::Hold { .. } if eligible => {
                     pending.action.edit = ActionEdit::Hold { edge: true };
-                    self.sampler
+                    self.session
+                        .sampler
                         .dev_control(pending.player, &pending.action, None)?;
                     pending.action.edit = ActionEdit::Hold { edge: false };
                 }
@@ -662,7 +707,8 @@ impl TestGame {
                     // if the next sample is in a different context.
                     pending.epoch = screen.binding_epoch(pending.context);
                     if pending.epoch.is_some() {
-                        self.sampler
+                        self.session
+                            .sampler
                             .dev_control(pending.player, &pending.action, None)?;
                     }
                     if let Some(index) = previous {
@@ -685,13 +731,15 @@ impl TestGame {
                             continue;
                         }
                         if !eligible {
-                            self.sampler
+                            self.session
+                                .sampler
                                 .neutralize_dev_control(hold, sampled(hold.player))?;
                         }
                         link.actions.swap_remove(index);
                     }
                     if eligible {
-                        self.sampler
+                        self.session
+                            .sampler
                             .dev_control(pending.player, &pending.action, None)?;
                     }
                 }
@@ -712,12 +760,13 @@ impl TestGame {
         player: crate::Player,
         look: &crate::frame::aim::LiveLook,
     ) -> Option<crate::Aim> {
-        let link = self.dev_link.as_ref()?;
+        let link = self.session.dev_link.as_ref()?;
         link.actions
             .iter()
             .filter(|hold| {
                 hold.player == player
-                    && (hold.eligible(&self.screen.input) || hold.action.edit.holds_still())
+                    && (hold.eligible(&self.presentation.screen.input)
+                        || hold.action.edit.holds_still())
             })
             .find(|hold| hold.action.map == look.map && hold.action.field == look.field)
             .and_then(|hold| match hold.action.edit {
@@ -728,9 +777,9 @@ impl TestGame {
     }
 
     pub(super) fn count_dev_action_tick(&mut self) {
-        if let Some(link) = &mut self.dev_link {
+        if let Some(link) = &mut self.session.dev_link {
             for action in &mut link.actions {
-                if action.eligible(&self.screen.input)
+                if action.eligible(&self.presentation.screen.input)
                     && let Some(left) = &mut action.action.ticks
                 {
                     *left = left.saturating_sub(1);
@@ -745,13 +794,13 @@ impl TestGame {
         setting_replies: Vec<(u64, Result)>,
         edit_replies: Vec<(u64, Result)>,
     ) {
-        let Some(link) = &mut self.dev_link else {
+        let Some(link) = &mut self.session.dev_link else {
             return;
         };
         if setting_replies.is_empty() && edit_replies.is_empty() {
             return;
         }
-        let tick = self.runtime.tick();
+        let tick = self.session.world.runtime.tick();
         for (id, outcome) in setting_replies.into_iter().chain(edit_replies) {
             match outcome {
                 Ok(()) => link.send(&json!({"id": id, "tick": tick, "result": Value::Null})),
@@ -763,24 +812,24 @@ impl TestGame {
 
     #[cfg(feature = "multiplayer")]
     pub(super) fn clear_match_dev_state(&mut self) {
-        self.match_network = MatchNetworkState::default();
-        let tick = self.runtime.tick();
+        self.session.match_network = MatchNetworkState::default();
+        let tick = self.session.world.runtime.tick();
         let mut abandoned = Vec::new();
-        while let Some((_, id)) = self.pending_match_settings.pop_front() {
+        while let Some((_, id)) = self.session.pending_match_settings.pop_front() {
             abandoned.push(id);
         }
-        while let Some(id) = self.in_flight_setting_replies.pop_front() {
+        while let Some(id) = self.session.in_flight_setting_replies.pop_front() {
             if let Some(id) = id {
                 abandoned.push(id);
             }
         }
-        while let Some((_, id)) = self.pending_match_edits.pop_front() {
+        while let Some((_, id)) = self.session.pending_match_edits.pop_front() {
             abandoned.push(id);
         }
-        while let Some(id) = self.in_flight_edit_replies.pop_front() {
+        while let Some(id) = self.session.in_flight_edit_replies.pop_front() {
             abandoned.push(id);
         }
-        if let Some(link) = &mut self.dev_link
+        if let Some(link) = &mut self.session.dev_link
             && !abandoned.is_empty()
         {
             let err = Error::invalid("dev match", "left the match before the change committed");
@@ -793,8 +842,8 @@ impl TestGame {
 
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_content(&mut self, id: u64) -> Result<Reply> {
-        if self.hosted
-            && let Some(link) = &mut self.dev_link
+        if self.session.hosted
+            && let Some(link) = &mut self.session.dev_link
             && link.pending_content.is_none()
         {
             link.pending_content = Some(id);
@@ -809,8 +858,8 @@ impl TestGame {
 
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_shader(&mut self, id: u64, shaders: BTreeMap<String, String>) -> Result<Reply> {
-        if self.hosted
-            && let Some(link) = &mut self.dev_link
+        if self.session.hosted
+            && let Some(link) = &mut self.session.dev_link
             && link.pending_shader.is_none()
         {
             link.pending_shader = Some((id, shaders));
@@ -826,8 +875,8 @@ impl TestGame {
     /// Compile the saved shaders of the engine on another thread, so the game keeps running.
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn dev_reload_engine_shaders(&mut self, id: u64) -> Result<Reply> {
-        if self.hosted
-            && let Some(link) = &mut self.dev_link
+        if self.session.hosted
+            && let Some(link) = &mut self.session.dev_link
             && link.pending_engine_shaders.is_none()
         {
             let (done, outcome) = std::sync::mpsc::channel();
@@ -846,7 +895,7 @@ impl TestGame {
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn answer_engine_shaders(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let Some(link) = &mut self.dev_link else {
+        let Some(link) = &mut self.session.dev_link else {
             return;
         };
         let Some((id, outcome)) = &link.pending_engine_shaders else {
@@ -857,7 +906,8 @@ impl TestGame {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => None,
         };
-        let mut response = json!({"id": id, "tick": self.runtime.tick(), "result": Value::Null});
+        let mut response =
+            json!({"id": id, "tick": self.session.world.runtime.tick(), "result": Value::Null});
         match outcome {
             None => {}
             Some(Ok(reloaded)) => {
@@ -894,14 +944,14 @@ impl TestGame {
         let raw = serde_json::to_string(&handoff)
             .map_err(|error| Error::invalid("code reload", error.to_string()))?;
         Ok(Reply::Now(
-            json!({"handoff":raw,"paused":self.authority.state.paused(),
-                "digest":format!("{:016x}", self.digest()),"seed":self.authority.state.seed}),
+            json!({"handoff":raw,"paused":self.session.world.authority.state.paused(),
+                "digest":format!("{:016x}", self.digest()),"seed":self.session.world.authority.state.seed}),
         ))
     }
 
     /// Begin one of the attached tool's watches, under the ID of the request that asked for it.
     fn watch(&mut self, of: impl FnOnce(&mut Connection) -> &mut BTreeSet<u64>, id: u64) -> Reply {
-        of(self.dev_link.as_mut().expect("attached tool")).insert(id);
+        of(self.session.dev_link.as_mut().expect("attached tool")).insert(id);
         self.sync_profile_activity();
         Reply::Now(Value::Null)
     }
@@ -998,6 +1048,8 @@ impl TestGame {
             Request::ListenTo { sound } => self.dev_listen_to(&sound).map(Reply::Now),
             Request::WatchMinds => Ok(self.watch(|link| &mut link.minds, id)),
             Request::Resource { name, field } => self
+                .session
+                .world
                 .authority
                 .state
                 .dev_resource(&name)?
@@ -1020,7 +1072,7 @@ impl TestGame {
             } => self.watch_entity(id, &entity, components, field),
             Request::WatchProfile => Ok(self.watch(|link| &mut link.profiles, id)),
             Request::Stop { subscription } => {
-                let link = self.dev_link.as_mut().expect("attached tool");
+                let link = self.session.dev_link.as_mut().expect("attached tool");
                 link.watches.remove(&subscription);
                 link.profiles.remove(&subscription);
                 link.minds.remove(&subscription);
@@ -1054,7 +1106,7 @@ impl TestGame {
                 let owner = self.panel_edit(&key, &value)?;
                 if matches!(owner, Owner::Shared(_)) {
                     #[cfg(feature = "multiplayer")]
-                    if !matches!(self.dev_access, Access::Solo) {
+                    if !matches!(self.session.dev_access, Access::Solo) {
                         return Ok(Reply::Defer);
                     }
                     return self.commit_change().map(Reply::Now);
@@ -1104,14 +1156,20 @@ impl TestGame {
         if field.is_empty() {
             self.dev_entity_columns(&components)?;
         } else {
-            self.dev_entity_read(&self.runtime.read(), handle, entity, &components, &field)?;
+            self.dev_entity_read(
+                &self.session.world.runtime.read(),
+                handle,
+                entity,
+                &components,
+                &field,
+            )?;
         }
         let watch = EntityWatch {
             entity,
             components,
             field,
         };
-        let link = self.dev_link.as_mut().expect("attached tool");
+        let link = self.session.dev_link.as_mut().expect("attached tool");
         link.watches.insert(id, watch);
         Ok(Reply::Now(Value::Null))
     }
@@ -1124,7 +1182,7 @@ impl TestGame {
         field: &[String],
     ) -> Result<Value> {
         let (entity, handle) = self.dev_entity(entity)?;
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut read = self.dev_entity_read(&world, handle, entity, components, field)?;
         if field.is_empty() {
             read["has"] = self.dev_components(&world, handle);
@@ -1134,9 +1192,9 @@ impl TestGame {
 
     fn dev_pause(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access, Access::Solo) {
             self.check_match_pause_authority()?;
-            if !self.authority.state.paused() {
+            if !self.session.world.authority.state.paused() {
                 self.pause();
             }
             return Ok(());
@@ -1144,12 +1202,14 @@ impl TestGame {
         if self.hold_carried(true) {
             return Ok(());
         }
-        self.inputs
+        self.session
+            .inputs
             .pause
             .retain(|request| request.ask != crate::runtime::PauseAsk::Switch(false));
-        if self.screen.tool_hold.is_none() {
-            let switch = self.authority.state.pause.as_ref();
-            self.screen.tool_hold = Some(switch.is_some_and(|pause| pause.by.is_some()));
+        if self.presentation.screen.tool_hold.is_none() {
+            let switch = self.session.world.authority.state.pause.as_ref();
+            self.presentation.screen.tool_hold =
+                Some(switch.is_some_and(|pause| pause.by.is_some()));
         }
         self.keep_tool_hold()
     }
@@ -1163,9 +1223,9 @@ impl TestGame {
     )]
     pub(super) fn dev_resume(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access, Access::Solo) {
             self.check_match_pause_authority()?;
-            if self.authority.state.paused() {
+            if self.session.world.authority.state.paused() {
                 self.unpause();
             }
             return Ok(());
@@ -1174,7 +1234,9 @@ impl TestGame {
             return Ok(());
         }
         // A game that paused itself under the tool's hold stays as a player would find it.
-        if self.screen.tool_hold.take() != Some(true) && self.authority.state.paused() {
+        if self.presentation.screen.tool_hold.take() != Some(true)
+            && self.session.world.authority.state.paused()
+        {
             self.unpause();
         }
         Ok(())
@@ -1182,7 +1244,7 @@ impl TestGame {
 
     pub(super) fn dev_step(&mut self, ticks: u32) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access, Access::Solo) {
             return Err(Error::invalid(
                 "dev step",
                 "stepping ticks is not supported in a match",
@@ -1201,7 +1263,8 @@ impl TestGame {
                 continue;
             }
             self.go_on_from_the_end()?;
-            self.inputs.time_step = self.authority.state.paused() && self.inputs.pause.is_empty();
+            self.session.inputs.time_step =
+                self.session.world.authority.state.paused() && self.session.inputs.pause.is_empty();
             self.step()?;
             self.keep_tool_hold()?;
         }
@@ -1219,12 +1282,12 @@ impl TestGame {
 
     #[cfg(all(target_os = "macos", thrum_play, feature = "multiplayer"))]
     pub(crate) fn in_match(&self) -> bool {
-        !matches!(self.dev_access, Access::Solo)
+        !matches!(self.session.dev_access, Access::Solo)
     }
 
     #[cfg(feature = "multiplayer")]
     fn match_ticket(&self) -> Option<&str> {
-        match &self.screen.session.state {
+        match &self.presentation.screen.session.state {
             super::multiplayer::SessionState::Hosting { ticket, .. } => ticket.as_deref(),
             _ => None,
         }
@@ -1232,7 +1295,7 @@ impl TestGame {
 
     /// Whether sound is playing, what is, and every play that was not heard with its reason.
     fn sound_status(&self) -> Value {
-        let mut speaker = self.screen.speaker.borrow_mut();
+        let mut speaker = self.presentation.screen.speaker.borrow_mut();
         speaker.settle();
         let music = speaker.music().track;
         let unheard: Vec<_> = speaker
@@ -1267,19 +1330,22 @@ impl TestGame {
     fn dev_status_value(&self) -> Value {
         #[cfg(feature = "multiplayer")]
         let (in_match, role, windowed_host, can_edit_shared, can_edit_world, seat, ticket) = {
-            let in_match = !matches!(self.dev_access, Access::Solo);
-            let role = match self.dev_access {
+            let in_match = !matches!(self.session.dev_access, Access::Solo);
+            let role = match self.session.dev_access {
                 Access::Solo => "solo",
                 Access::MatchListenHost | Access::MatchHeadlessHost => "host",
                 Access::MatchGuest { .. } => "guest",
             };
-            let windowed_host = match self.dev_access {
+            let windowed_host = match self.session.dev_access {
                 Access::Solo | Access::MatchListenHost => true,
                 Access::MatchHeadlessHost => false,
                 Access::MatchGuest { windowed_host } => windowed_host,
             };
             let can_edit_shared = self.check_shared_setting_authority("status").is_ok();
-            let can_edit_world = matches!(self.dev_access, Access::Solo | Access::MatchListenHost);
+            let can_edit_world = matches!(
+                self.session.dev_access,
+                Access::Solo | Access::MatchListenHost
+            );
             let seat = self.my_player().ok().map(crate::Player::index);
             (
                 in_match,
@@ -1296,14 +1362,14 @@ impl TestGame {
             (false, "solo", true, true, true, Some(0usize), None::<&str>);
         let mut status = json!({
             "version": dev::VERSION,
-            "digest": (in_match || self.recording.is_some()).then(|| format!("{:016x}", self.digest())),
-            "scene": self.authority.program.dev_place(self.authority.state.scene, self.authority.state.phase),
-            "paused": self.authority.state.paused() || self.carry_waits() || self.is_stopped(),
-            "game_tick": self.authority.state.tick_number(self.runtime.tick()),
-            "tick_rate": self.authority.program.rate(),
-            "profile_work": self.authority.profile.as_ref().map_or(0, dev::Profile::work),
-            "frame_cost_work": self.dev_link.as_ref().map_or(0, |link| link.costs.work()),
-            "frame_costs": self.dev_link.as_ref().map(|link| json!({
+            "digest": (in_match || self.session.record.recording.is_some()).then(|| format!("{:016x}", self.digest())),
+            "scene": self.definition.program.dev_place(self.session.world.authority.state.scene, self.session.world.authority.state.phase),
+            "paused": self.session.world.authority.state.paused() || self.carry_waits() || self.is_stopped(),
+            "game_tick": self.session.world.authority.state.tick_number(self.session.world.runtime.tick()),
+            "tick_rate": self.definition.program.rate(),
+            "profile_work": self.session.world.authority.profile.as_ref().map_or(0, dev::Profile::work),
+            "frame_cost_work": self.session.dev_link.as_ref().map_or(0, |link| link.costs.work()),
+            "frame_costs": self.session.dev_link.as_ref().map(|link| json!({
                 "armed": link.costs.armed(),
                 "gpu": link.costs.wants_gpu(),
                 "retained": link.costs.retained(),
@@ -1319,7 +1385,7 @@ impl TestGame {
         if let Some(stopped) = self.stopped() {
             status["stopped"] = Value::Object(stopped.told.clone());
         }
-        if let Some(link) = &self.dev_link {
+        if let Some(link) = &self.session.dev_link {
             // What can be drawn over the game, and whether every picture has it.
             let (can, on) = (self.layers(), link.always_shows);
             let layers = [
@@ -1331,16 +1397,22 @@ impl TestGame {
             let listed = listed.map(|(name, _, on)| ((*name).to_owned(), Value::from(*on)));
             status["shows"] = Value::Object(listed.collect());
         }
-        if let Some(parts) = self.dev_link.as_ref().and_then(|link| link.look.as_ref()) {
-            let looks = self.screen.looks.borrow();
+        if let Some(parts) = self
+            .session
+            .dev_link
+            .as_ref()
+            .and_then(|link| link.look.as_ref())
+        {
+            let looks = self.presentation.screen.looks.borrow();
             let lamps = &looks.lamps;
             status["look"] = json!({
                 "parts": parts,
-                "lamps": {"shown": lamps.lit, "left_out": lamps.dropped, "most": self.look.lamps},
-                "rate": self.dev_link.as_ref().and_then(|link| link.rate.as_ref()),
+                "lamps": {"shown": lamps.lit, "left_out": lamps.dropped, "most": self.presentation.look.lamps},
+                "rate": self.session.dev_link.as_ref().and_then(|link| link.rate.as_ref()),
             });
         }
         if let Some(adapter) = self
+            .session
             .dev_link
             .as_ref()
             .and_then(|link| link.adapter.as_ref())
@@ -1354,7 +1426,12 @@ impl TestGame {
             }
         }
         #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
-        if let Some(stats) = self.dev_link.as_ref().and_then(|link| link.cooked.as_ref()) {
+        if let Some(stats) = self
+            .session
+            .dev_link
+            .as_ref()
+            .and_then(|link| link.cooked.as_ref())
+        {
             let stats = stats.lock().expect("cooked asset stats");
             status["assets"] = json!({"generation":stats.drawn,"manifest":stats.drawn_manifest_hash.map(|hash|hash.to_string()),
                 "device_generation":stats.drawn_device_generation,"failures":stats.failures,"error":stats.errors.last()});
@@ -1363,14 +1440,14 @@ impl TestGame {
                     "main_draws":models.main_draws,"draws":models.draws});
             }
         }
-        if self.trace_live.is_some()
-            && let Some(recording) = &self.recording
+        if self.session.record.trace_live.is_some()
+            && let Some(recording) = &self.session.record.recording
         {
             let (first, last) = self.retained_range().unzip();
             status["recording"] = json!({"root": if recording.starts_from_image(){"image"}else{"start"},
                 "first_tick":first,"latest_tick":last});
             #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
-            if self.dev_entry.is_some() {
+            if self.session.dev_entry.is_some() {
                 status["recording"]["inspect"] = json!(true);
             }
         }
@@ -1390,7 +1467,7 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         let (can_edit_shared, shared_authority, can_edit_local) = (
             self.check_shared_setting_authority("settings").is_ok(),
-            match self.dev_access {
+            match self.session.dev_access {
                 Access::Solo
                 | Access::MatchListenHost
                 | Access::MatchGuest {
@@ -1401,7 +1478,7 @@ impl TestGame {
                     windowed_host: false,
                 } => "lowest_seat",
             },
-            !matches!(self.dev_access, Access::MatchHeadlessHost),
+            !matches!(self.session.dev_access, Access::MatchHeadlessHost),
         );
         #[cfg(not(feature = "multiplayer"))]
         let (can_edit_shared, shared_authority, can_edit_local) = (true, "host", true);
@@ -1425,6 +1502,7 @@ impl TestGame {
     #[cfg(feature = "multiplayer")]
     fn check_match_pause_authority(&self) -> Result {
         let pausing = self
+            .definition
             .multiplayer
             .as_ref()
             .map_or(super::Pausing::Nobody, |options| options.pausing);
@@ -1434,7 +1512,7 @@ impl TestGame {
                 "pausing is disabled in this match",
             )),
             super::Pausing::Host => {
-                if matches!(self.dev_access, Access::MatchListenHost) {
+                if matches!(self.session.dev_access, Access::MatchListenHost) {
                     Ok(())
                 } else {
                     Err(Error::invalid(
@@ -1465,18 +1543,18 @@ impl TestGame {
         }
         #[cfg(feature = "multiplayer")]
         {
-            if matches!(self.dev_access, Access::Solo) {
+            if matches!(self.session.dev_access, Access::Solo) {
                 return Err(Error::invalid(
                     "dev network",
                     "network conditions are only available in a match",
                 ));
             }
-            let role = match self.dev_access {
+            let role = match self.session.dev_access {
                 Access::MatchListenHost | Access::MatchHeadlessHost => "host",
                 Access::MatchGuest { .. } => "guest",
                 Access::Solo => unreachable!(),
             };
-            let net = &self.match_network;
+            let net = &self.session.match_network;
             let peers: Vec<Value> = net
                 .peers
                 .iter()
@@ -1541,7 +1619,7 @@ impl TestGame {
         }
         #[cfg(feature = "multiplayer")]
         {
-            if matches!(self.dev_access, Access::Solo) {
+            if matches!(self.session.dev_access, Access::Solo) {
                 return Err(Error::invalid(
                     "dev network",
                     "network conditions are only available in a match",
@@ -1559,17 +1637,17 @@ impl TestGame {
                 loss_ppm,
                 ..thrum_transport::memory::Conditioner::default()
             };
-            self.match_network.delay_ms = delay_ms;
-            self.match_network.jitter_ms = jitter_ms;
-            self.match_network.loss_ppm = loss_ppm;
-            self.match_network.pending_recondition = Some((seat, conditioner));
+            self.session.match_network.delay_ms = delay_ms;
+            self.session.match_network.jitter_ms = jitter_ms;
+            self.session.match_network.loss_ppm = loss_ppm;
+            self.session.match_network.pending_recondition = Some((seat, conditioner));
             self.dev_network_snapshot()
         }
     }
 
     fn dev_admit_request(&mut self, id: u64, edit: DevEdit) -> Result<Reply> {
         #[cfg(feature = "multiplayer")]
-        match self.dev_access {
+        match self.session.dev_access {
             Access::Solo => {}
             Access::MatchListenHost => {
                 drop(self.prepare_recorded_edit(&edit)?);
@@ -1579,7 +1657,7 @@ impl TestGame {
                         "the dev edit exceeds the match action limit",
                     ));
                 }
-                self.pending_match_edits.push_back((edit, id));
+                self.session.pending_match_edits.push_back((edit, id));
                 return Ok(Reply::Defer);
             }
             Access::MatchHeadlessHost => {
@@ -1611,11 +1689,12 @@ impl TestGame {
     }
 
     fn dev_resource_edit(&self, name: &str, field: &[String], value: &Value) -> Result<WorldEdit> {
-        let (current, read_only) = self.authority.state.dev_resource(name)?;
+        let (current, read_only) = self.session.world.authority.state.dev_resource(name)?;
         if read_only {
             return Err(Error::invalid(name, "the running scene value is read-only"));
         }
         if self
+            .definition
             .shared_settings
             .iter()
             .any(|entry| entry.kind == current.id())
@@ -1628,7 +1707,7 @@ impl TestGame {
         let mut next = current.copy_box();
         next.edit_field(field, value)?;
         crate::runtime::check_value(next.as_ref())?;
-        self.authority
+        self.definition
             .program
             .content
             .check_value(next.as_ref(), || name.to_owned())?;
@@ -1637,7 +1716,7 @@ impl TestGame {
 
     fn queue_dev_action(&mut self, mut action: dev::SeatAction) -> Result<Value> {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access, Access::Solo) {
             let local_seat = self.my_player().map(crate::Player::seat).map_err(|_| {
                 Error::invalid("dev input", "this screen has no player seat in the match")
             })?;
@@ -1652,13 +1731,15 @@ impl TestGame {
             return Err(Error::invalid("dev input", "seat is out of range"));
         }
         let player = self
+            .session
+            .world
             .authority
             .state
             .roster
             .occupant(action.seat)
             .ok_or_else(|| Error::invalid("dev input", "no player in that seat"))?
             .player;
-        let (name, context, edit) = self.sampler.validate_dev_control(player, &action)?;
+        let (name, context, edit) = self.session.sampler.validate_dev_control(player, &action)?;
         name.clone_into(&mut action.map);
         action.edit = edit;
         if let Some(ticks) = action.ticks
@@ -1675,7 +1756,12 @@ impl TestGame {
         // would do nothing, and a hold would block the next one until its release.
         if !(matches!(edit, ActionEdit::Release) || edit.places_look())
             && action.ticks.is_none()
-            && self.authority.state.paused_after(&self.inputs.pause)
+            && self
+                .session
+                .world
+                .authority
+                .state
+                .paused_after(&self.session.inputs.pause)
         {
             return Err(Error::invalid(
                 "dev input",
@@ -1683,6 +1769,7 @@ impl TestGame {
             ));
         }
         let pending = &mut self
+            .session
             .dev_link
             .as_mut()
             .expect("attached tool")
@@ -1693,7 +1780,7 @@ impl TestGame {
                 "too many events before the next sample",
             ));
         }
-        let epoch = self.screen.input.binding_epoch(context);
+        let epoch = self.presentation.screen.input.binding_epoch(context);
         pending.push(LinkedAction {
             action,
             player,
@@ -1712,11 +1799,11 @@ impl TestGame {
                 value,
             } => {
                 let (entity, handle) = self.dev_entity(entity)?;
-                let program = &self.authority.program;
+                let program = &self.definition.program;
                 let replace = (self.dev_column(name)?.edit)(
                     &program.content,
-                    self.authority.bindings(),
-                    &self.runtime.read(),
+                    self.session.world.authority.bindings(),
+                    &self.session.world.runtime.read(),
                     handle,
                     field,
                     value,
@@ -1725,14 +1812,14 @@ impl TestGame {
             }
             DevEdit::Resource { name, field, value } => self.dev_resource_edit(name, field, value),
             DevEdit::Spawn { prefab } => Ok(WorldEdit::Spawn(
-                self.authority.program.prefabs.spawn_named(prefab)?,
+                self.definition.program.prefabs.spawn_named(prefab)?,
             )),
             DevEdit::Despawn { entity } => Ok(WorldEdit::Despawn(self.dev_entity(entity)?.0)),
         }
     }
 
     fn dev_admit(&mut self, edit: DevEdit) -> Result<Value> {
-        if self.inputs.edit.is_some() {
+        if self.session.inputs.edit.is_some() {
             return Err(Error::invalid(
                 "dev edit",
                 "an edit waits for the recorded turn's next tick; step it first",
@@ -1743,23 +1830,26 @@ impl TestGame {
         // change at the same point. A carried turn waits for its own tick.
         // Otherwise replace the paused world without sampling any devices.
         #[cfg(not(target_arch = "wasm32"))]
-        let streaming = self.recorded_file.is_some();
+        let streaming = self.session.record.recorded_file.is_some();
         #[cfg(target_arch = "wasm32")]
         let streaming = false;
-        if self.authority.state.paused() && !streaming && !self.carry_waits() && !self.is_carrying()
+        if self.session.world.authority.state.paused()
+            && !streaming
+            && !self.carry_waits()
+            && !self.is_carrying()
         {
             self.edit(crate::runtime::Operation::Edit(prepared))?;
             return Ok(Value::Null);
         }
-        self.inputs.edit = Some(prepared);
-        if self.recording.is_some() {
-            self.inputs.recorded_edit = Some(edit);
+        self.session.inputs.edit = Some(prepared);
+        if self.session.record.recording.is_some() {
+            self.session.inputs.recorded_edit = Some(edit);
         }
         self.commit_change()
     }
 
     fn dev_column(&self, name: &str) -> Result<Column> {
-        let columns = &self.authority.program.columns;
+        let columns = &self.definition.program.columns;
         let mut found = columns
             .iter()
             .copied()
@@ -1787,7 +1877,7 @@ impl TestGame {
     fn dev_entity_columns<'a>(&self, names: &'a [String]) -> Result<Vec<(&'a str, Column)>> {
         if names.is_empty() {
             Ok(self
-                .authority
+                .definition
                 .program
                 .columns
                 .iter()
@@ -1803,6 +1893,8 @@ impl TestGame {
             .map(Entity)
             .map_err(|_| Error::invalid(id, "expected a hexadecimal entity identity"))?;
         let handle = self
+            .session
+            .world
             .runtime
             .handle(entity.stable())
             .ok_or_else(|| Error::invalid(id, "entity is no longer alive"))?;
@@ -1821,11 +1913,11 @@ impl TestGame {
             Unassigned,
             Component(thrum_core::sim::ComponentKey),
         }
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let columns = self.dev_columns(components)?;
         let selection = match group {
             Group::Prefab { name } => {
-                Selection::Prefab(self.authority.program.prefabs.named(&name)?.dev_key())
+                Selection::Prefab(self.definition.program.prefabs.named(&name)?.dev_key())
             }
             Group::Unassigned => Selection::Unassigned,
             Group::Component { name } => Selection::Component(self.dev_column(&name)?.key),
@@ -1857,7 +1949,7 @@ impl TestGame {
 
     /// The components an entity has, each by the shortest name a request accepts.
     fn dev_components(&self, world: &WorldRead<'_>, handle: Handle) -> Value {
-        let columns = &self.authority.program.columns;
+        let columns = &self.definition.program.columns;
         columns
             .iter()
             .filter(|column| world.has_component(handle, column.key))
@@ -1892,8 +1984,13 @@ impl TestGame {
             ));
         };
         let column = self.dev_column(name)?;
-        (column.inspect)(self.authority.bindings(), world, handle, field)
-            .ok_or_else(|| Error::invalid(name, "entity does not have that component"))?
+        (column.inspect)(
+            self.session.world.authority.bindings(),
+            world,
+            handle,
+            field,
+        )
+        .ok_or_else(|| Error::invalid(name, "entity does not have that component"))?
     }
 
     fn dev_row(
@@ -1903,7 +2000,7 @@ impl TestGame {
         id: Entity,
         selected: &[(&str, Column)],
     ) -> Value {
-        let bindings = self.authority.bindings();
+        let bindings = self.session.world.authority.bindings();
         let fields: BTreeMap<_, _> = selected
             .iter()
             .filter_map(|(name, column)| {
@@ -1922,7 +2019,7 @@ impl TestGame {
         &self,
         profile: Option<&dev::Profile>,
     ) -> (BTreeMap<&'static str, usize>, usize) {
-        let program = &self.authority.program;
+        let program = &self.definition.program;
         let mut counts: HashMap<_, _> = program
             .prefabs
             .keys_and_names()
@@ -1933,7 +2030,7 @@ impl TestGame {
                 (key, (name, 0_usize))
             })
             .collect();
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut unassigned = 0;
         for (_, handle) in lives(&world) {
             if let Some(key) = self.dev_origin(&world, handle)
@@ -1948,13 +2045,13 @@ impl TestGame {
     }
 
     pub(super) fn dev_origin(&self, world: &WorldRead<'_>, handle: Handle) -> Option<u128> {
-        let program = &self.authority.program;
+        let program = &self.definition.program;
         if program.prefabs.is_empty() {
             return None;
         }
         world
             .with(
-                self.authority.bindings().read::<Origin>(),
+                self.session.world.authority.bindings().read::<Origin>(),
                 handle,
                 |stored| stored.0.prefab,
             )
@@ -1995,20 +2092,26 @@ mod paused_edit_tests {
             .scene(|_: &mut Scene<Evening>| {})
             .test()?;
         game.step()?;
-        let tick = game.runtime.tick();
-        let start = game.runtime.timeline();
+        let tick = game.session.world.runtime.tick();
+        let start = game.session.world.runtime.timeline();
         game.run(|mut score: crate::ResMut<'_, Score>| score.points += 7)?;
-        assert_eq!(game.runtime.tick(), tick);
-        assert_eq!(game.runtime.timeline(), start + 1);
-        assert!(game.runtime.has_current_publication());
-        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        assert_eq!(game.session.world.runtime.tick(), tick);
+        assert_eq!(game.session.world.runtime.timeline(), start + 1);
+        assert!(game.session.world.runtime.has_current_publication());
+        assert_eq!(
+            game.session.world.runtime.latest().unwrap().previous_id(),
+            None
+        );
         assert!(game.rewind(1).is_err());
         assert_eq!(game.resource::<Score>()?.points, 9);
         game.go_to(Evening)?;
-        assert_eq!(game.runtime.timeline(), start + 2);
-        assert_eq!(game.runtime.tick(), tick);
-        assert!(game.runtime.has_current_publication());
-        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        assert_eq!(game.session.world.runtime.timeline(), start + 2);
+        assert_eq!(game.session.world.runtime.tick(), tick);
+        assert!(game.session.world.runtime.has_current_publication());
+        assert_eq!(
+            game.session.world.runtime.latest().unwrap().previous_id(),
+            None
+        );
         Ok(())
     }
 
@@ -2025,14 +2128,17 @@ mod paused_edit_tests {
         let edit = super::DevEdit::Despawn {
             entity: format!("{:x}", pawn.0),
         };
-        let tick = game.runtime.tick();
-        let start = game.runtime.timeline();
+        let tick = game.session.world.runtime.tick();
+        let start = game.session.world.runtime.timeline();
         game.dev_admit(edit.clone())?;
         assert!(!game.alive(pawn));
         assert!(game.dev_admit(edit).is_err());
-        assert_eq!(game.runtime.tick(), tick);
-        assert_eq!(game.runtime.timeline(), start + 1);
-        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        assert_eq!(game.session.world.runtime.tick(), tick);
+        assert_eq!(game.session.world.runtime.timeline(), start + 1);
+        assert_eq!(
+            game.session.world.runtime.latest().unwrap().previous_id(),
+            None
+        );
         Ok(())
     }
 
@@ -2043,21 +2149,24 @@ mod paused_edit_tests {
             .scene(|_: &mut Scene| {})
             .test()?;
         game.dev_pause()?;
-        let tick = game.runtime.tick();
-        let start = game.runtime.timeline();
+        let tick = game.session.world.runtime.tick();
+        let start = game.session.world.runtime.timeline();
         let change = |field: &str| super::DevEdit::Resource {
             name: "Score".into(),
             field: vec![field.into()],
             value: 38.into(),
         };
         assert!(game.dev_admit(change("missing")).is_err());
-        assert_eq!(game.runtime.timeline(), start);
+        assert_eq!(game.session.world.runtime.timeline(), start);
         game.dev_admit(change("points"))?;
         assert_eq!(game.resource::<Score>()?.points, 38);
-        assert_eq!(game.runtime.tick(), tick);
-        assert_eq!(game.runtime.timeline(), start + 1);
-        assert!(game.runtime.has_current_publication());
-        assert_eq!(game.runtime.latest().unwrap().previous_id(), None);
+        assert_eq!(game.session.world.runtime.tick(), tick);
+        assert_eq!(game.session.world.runtime.timeline(), start + 1);
+        assert!(game.session.world.runtime.has_current_publication());
+        assert_eq!(
+            game.session.world.runtime.latest().unwrap().previous_id(),
+            None
+        );
         assert!(game.rewind(1).is_err());
         Ok(())
     }

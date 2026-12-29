@@ -73,6 +73,7 @@ fn observed(host: &Offscreen<Hosted>) -> Witness {
         .source()
         .game
         .borrow_mut()
+        .presentation
         .screen
         .value::<Witness>()
         .expect("proof frame function ran")
@@ -120,8 +121,13 @@ fn verify_picture(
     let source = host.host().source();
     let game = source.game.borrow_mut();
     let hero = game.character(Player::FIRST)?;
-    let handle = game.runtime.handle(hero.stable()).expect("live character");
-    let page = game.runtime.latest().expect("published pair");
+    let handle = game
+        .session
+        .world
+        .runtime
+        .handle(hero.stable())
+        .expect("live character");
+    let page = game.session.world.runtime.latest().expect("published pair");
     let from = super::sprite_pose(
         page.previous_component::<super::Stored<Transform2d>>(handle)
             .unwrap()
@@ -138,10 +144,11 @@ fn verify_picture(
     let tick = page.id().tick;
     assert_eq!(image.sample.tick, tick);
     let witness = game
+        .presentation
         .screen
         .value::<Witness>()
         .expect("proof frame function ran");
-    let state = &game.authority.state;
+    let state = &game.session.world.authority.state;
     let scene_tick = state.tick_number(tick).saturating_sub(state.scene_entered);
     let sampled_time = (scene_tick as f32 - 1.0 + alpha) / 10.0;
     assert!((witness.scene_seconds - sampled_time).abs() < 0.0001);
@@ -350,7 +357,7 @@ fn prove_replacement_camera(
         if (2..=7).contains(&tick) {
             let game = host.host().source().game.borrow_mut();
             let actor = game.players().character(Player::FIRST);
-            let centre = game.screen.value::<Camera2d>().unwrap().centre;
+            let centre = game.presentation.screen.value::<Camera2d>().unwrap().centre;
             match tick {
                 2 | 3 => assert_eq!((actor, centre), (Some(original), [2.5, 0.0])),
                 4 | 5 => assert_eq!((actor, centre), (None, [2.5, 0.0])),

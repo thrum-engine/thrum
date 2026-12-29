@@ -12,7 +12,7 @@ pub(super) fn go_on(game: &mut TestGame, result: Result<(), Error>) -> Result<()
         return Ok(());
     };
     #[cfg(feature = "dev")]
-    if game.dev_link.is_some() {
+    if game.session.dev_link.is_some() {
         game.stop_at(&error);
         return Ok(());
     }
@@ -25,7 +25,7 @@ pub(super) fn go_on(game: &mut TestGame, result: Result<(), Error>) -> Result<()
 pub(super) fn step_for_picture(game: &mut TestGame, armed: Option<u64>) {
     if let Err(error) = game.run_picture_steps(armed) {
         game.stop_at(&error);
-        let asked = game.dev_link.as_ref().and_then(|link| link.picture);
+        let asked = game.session.dev_link.as_ref().and_then(|link| link.picture);
         if let Some(id) = asked {
             game.publish_dev_picture(id, Err(error));
         }

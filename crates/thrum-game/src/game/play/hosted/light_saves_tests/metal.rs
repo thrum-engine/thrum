@@ -36,7 +36,7 @@ impl Stage {
         let running = &self.host.host().source().game;
         let handoff = running.borrow_mut().take_code_handoff()?;
         let (mut next, outcome) = content::start(&running.borrow_mut(), game, handoff)?;
-        next.hosted = true;
+        next.session.hosted = true;
         let kept = outcome.kept_world;
         Ok(install_program(
             self.host.host_mut(),

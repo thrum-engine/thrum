@@ -99,7 +99,8 @@ fn a_recording_that_cannot_be_written_ends_and_play_goes_on() {
     played.record_to_file(&file).unwrap();
     played.step_ticks(2).unwrap();
     // A handle that takes no writes stands in for a disk with no room.
-    played.recorded_file.as_mut().unwrap().file = std::fs::File::open(&file).unwrap();
+    played.session.record.recorded_file.as_mut().unwrap().file =
+        std::fs::File::open(&file).unwrap();
     played.step_ticks(3).unwrap();
     assert_eq!(played.committed_tick(), 5);
     let said = played.screen().diagnostics().join("\n");

@@ -410,11 +410,11 @@ pub(super) fn launch(mut game: Game) -> Result {
     if let Some(folder) = choices {
         game.use_choices_in(&folder)?;
     }
-    game.screen.input.show_touch();
+    game.presentation.screen.input.show_touch();
     // The lobby joins by what the app was opened with, as it does a pasted invite.
     #[cfg(feature = "multiplayer")]
     if let Some(join) = options.join.clone() {
-        *game.screen.session.dropped_ticket.get_mut() = Some(join);
+        *game.presentation.screen.session.dropped_ticket.get_mut() = Some(join);
     }
 
     #[cfg(feature = "dev")]
@@ -427,7 +427,7 @@ pub(super) fn launch(mut game: Game) -> Result {
 
     if let Some(warning) = reload_warning
         .as_deref()
-        .or(game.restart_warning.as_deref())
+        .or(game.session.restart_warning.as_deref())
     {
         use std::io::Write as _;
         // A simulator app's stdio never reaches `thrum run --ios`, which

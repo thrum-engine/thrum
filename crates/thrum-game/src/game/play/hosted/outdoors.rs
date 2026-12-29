@@ -123,11 +123,19 @@ fn missing(game: &TestGame) -> Result<(), String> {
         .to_string()
     };
     #[cfg(not(feature = "weather"))]
-    if game.has_weather() {
+    if game.definition.weather {
         return Err(refusal("scene.weather", "weather"));
     }
     #[cfg(not(feature = "water"))]
-    if game.authority.state.level3d.flooded().is_some() {
+    if game
+        .session
+        .world
+        .authority
+        .state
+        .level3d
+        .flooded()
+        .is_some()
+    {
         return Err(refusal("level.pour", "water"));
     }
     Ok(())
@@ -173,8 +181,8 @@ pub(super) fn prepare(
 #[cfg(feature = "weather")]
 fn prepare_rain(game: &TestGame) -> (rain::Rains, ScenePlace) {
     rain::prepare(
-        game.weather(),
-        game.authority.state.level3d.land().is_some(),
+        game.session.world.authority.state.weather(),
+        game.session.world.authority.state.level3d.land().is_some(),
     )
 }
 
@@ -186,12 +194,12 @@ fn show_rain(
     view: &thrum_render::synthetic::SyntheticView,
 ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
     let air = super::lands::air(game, source, alpha);
-    let looks = game.screen.looks.borrow();
+    let looks = game.presentation.screen.looks.borrow();
     let input = rain::Input {
-        weather: game.weather(),
-        has_land: game.authority.state.level3d.land().is_some(),
+        weather: game.session.world.authority.state.weather(),
+        has_land: game.session.world.authority.state.level3d.land().is_some(),
         air,
-        detail: game.look.weather,
+        detail: game.presentation.look.weather,
         lights: &looks.lamps.lights,
     };
     rains.over(input, view)
@@ -233,7 +241,7 @@ impl Outdoors {
             return false;
         }
         #[cfg(feature = "weather")]
-        return outside.is_some_and(|drawing| drawing.clouds.is_some() == game.has_weather());
+        return outside.is_some_and(|drawing| drawing.clouds.is_some() == game.definition.weather);
         #[cfg(not(feature = "weather"))]
         outside.is_some()
     }

@@ -98,7 +98,7 @@ impl Retained {
                     timeline,
                 })
         });
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let standing = game.standing(page);
         self.parts.0.values_mut().for_each(Climb::clear);
         let mut changed = std::mem::take(&mut self.changed);
@@ -123,7 +123,9 @@ impl Retained {
                             self.tree.is_disabled(entity) != state.tree.is_disabled(entity)
                         })
                         .filter_map(|entity| {
-                            game.runtime
+                            game.session
+                                .world
+                                .runtime
                                 .handle(entity.stable())
                                 .map(|handle| handle.slot)
                         }),
@@ -134,13 +136,15 @@ impl Retained {
                         .chain(state.tree.attached_entities())
                         .filter(|&entity| self.tree.parent(entity) != state.tree.parent(entity))
                         .filter_map(|entity| {
-                            let handle = game.runtime.handle(entity.stable())?;
+                            let handle = game.session.world.runtime.handle(entity.stable())?;
                             Some(handle.slot)
                         }),
                 );
             }
             changed.extend(self.cuts.iter().chain(&state.cuts).filter_map(|entity| {
-                game.runtime
+                game.session
+                    .world
+                    .runtime
                     .handle(entity.stable())
                     .map(|handle| handle.slot)
             }));
@@ -187,8 +191,8 @@ impl Retained {
 
     /// Add what is attached to anything that changed, and what was just attached or let go.
     fn add_attached(&mut self, page: &PublicationPage, game: &TestGame, changed: &mut Vec<u32>) {
-        let state = &game.authority.state;
-        let slot = |entity: Entity| Some(game.runtime.handle(entity.stable())?.slot);
+        let state = &game.session.world.authority.state;
+        let slot = |entity: Entity| Some(game.session.world.runtime.handle(entity.stable())?.slot);
         // A thing's last place is told by the tree of the last tick, so it also changes in the
         // tick after the tree did.
         changed.extend(self.moved.drain(..).filter_map(slot));
@@ -235,7 +239,7 @@ impl Retained {
         standing: Standing<'_>,
         slot: u32,
     ) {
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let sample = page.handle(slot).and_then(|handle| {
             let entity = Entity(page.stable_id(slot)?.0);
             page.component::<Stored<Transform2d>>(handle)?;
@@ -265,7 +269,8 @@ impl Retained {
             }
             // A picture can move what an attached shape is attached to.
             #[cfg(feature = "multiplayer")]
-            let predicted = game.my_character().ok() == Some(entity) && game.match_screen.is_some();
+            let predicted =
+                game.my_character().ok() == Some(entity) && game.session.match_screen.is_some();
             #[cfg(not(feature = "multiplayer"))]
             let predicted = false;
             if predicted || parent.is_some() {
@@ -361,7 +366,7 @@ impl Retained {
                     .copied()
                     .chain(placed)
                     .filter_map(|entity| {
-                        let handle = game.runtime.handle(entity.stable())?;
+                        let handle = game.session.world.runtime.handle(entity.stable())?;
                         self.sprites
                             .get(handle.slot as usize)
                             .copied()
@@ -449,13 +454,13 @@ impl Parts {
         parent: Option<Entity>,
         layer: i32,
     ) -> Option<Part> {
-        let tree = &game.authority.state.tree;
+        let tree = &game.session.world.authority.state.tree;
         let part = |entity: Entity, above: Option<Option<Part>>| {
             if let Some(part) = above.flatten() {
                 let depth = part.depth + 1;
                 return Some(Part { depth, ..part });
             }
-            let handle = game.runtime.handle(entity.stable())?;
+            let handle = game.session.world.runtime.handle(entity.stable())?;
             let sprite = page.component::<Stored<Sprite>>(handle);
             let drawn = sprite.is_some_and(|sprite| sprite.0.layer == layer)
                 || layer == SHAPES && page.component::<Stored<Shape2d>>(handle).is_some();
@@ -537,7 +542,7 @@ impl TileRows {
         assets: &AssetReader,
         patch: bool,
     ) {
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         #[cfg(all(test, target_os = "macos"))]
         {
             self.built = 0;
@@ -565,9 +570,9 @@ impl TileRows {
         assets: &AssetReader,
         patch: bool,
     ) {
-        let state = &game.authority.state;
-        let (set, _) = game.authority.program.level(state.scene);
-        let content = &game.authority.program.content;
+        let state = &game.session.world.authority.state;
+        let (set, _) = game.definition.program.level(state.scene);
+        let content = &game.definition.program.content;
         self.revision += 1;
         for (id, layer) in state.level.drawn_layers(set) {
             if let Some(old) = self

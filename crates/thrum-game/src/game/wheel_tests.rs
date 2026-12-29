@@ -56,13 +56,13 @@ fn a_pinch_is_the_games_where_it_changes_a_zoom() -> Result {
         .test()?;
     for (takes, before, after) in [
         {
-            let takes = wheel.screen.input.takes_pinch();
+            let takes = wheel.presentation.screen.input.takes_pinch();
             let before = wheel.screen().zoom(View::ZOOM).times();
             wheel.screen().pinch(2.0);
             (takes, before, wheel.screen().zoom(View::ZOOM).times())
         },
         {
-            let takes = fingers.screen.input.takes_pinch();
+            let takes = fingers.presentation.screen.input.takes_pinch();
             let before = fingers.screen().zoom(Fingers::ZOOM).times();
             fingers.screen().pinch(2.0);
             (takes, before, fingers.screen().zoom(Fingers::ZOOM).times())
@@ -71,12 +71,15 @@ fn a_pinch_is_the_games_where_it_changes_a_zoom() -> Result {
         assert!(takes);
         assert_eq!(after, before + before);
     }
-    assert!(!fingers.screen.input.takes_wheel(), "nothing reads a wheel");
+    assert!(
+        !fingers.presentation.screen.input.takes_wheel(),
+        "nothing reads a wheel"
+    );
     let mut shop = Game::new("Shop")
         .scene(|scene: &mut Scene| scene.each_frame(browse))
         .test()?;
-    shop.screen.input.context(SHOP);
-    assert!(!shop.screen.input.takes_pinch());
+    shop.presentation.screen.input.context(SHOP);
+    assert!(!shop.presentation.screen.input.takes_pinch());
     Ok(())
 }
 
@@ -93,8 +96,8 @@ fn the_wheel_is_the_games_where_an_action_reads_it() -> Result {
     }
     let takes = |scene: fn(&mut Scene), context| -> Result<bool> {
         let mut game = Game::new("Wheel").scene(scene).test()?;
-        game.screen.input.context(context);
-        Ok(game.screen.input.takes_wheel())
+        game.presentation.screen.input.context(context);
+        Ok(game.presentation.screen.input.takes_wheel())
     };
     let view = |scene: &mut Scene| scene.each_frame(look);
     let shop = |scene: &mut Scene| scene.each_frame(browse);

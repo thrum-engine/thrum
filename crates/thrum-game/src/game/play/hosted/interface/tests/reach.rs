@@ -56,8 +56,8 @@ impl Shown {
     /// One that has shown nothing yet.
     pub(super) fn fresh(game: Game, extent: [u32; 2], density: f64) -> Self {
         let mut game = game.test().expect("test fixture");
-        game.hosted = true;
-        let mut display = Display::new(&game.theme).expect("interface");
+        game.session.hosted = true;
+        let mut display = Display::new(&game.definition.theme).expect("interface");
         display.output(OutputMetrics {
             extent,
             density,
@@ -83,7 +83,7 @@ impl Shown {
         self.display.hold_on(self.now, &mut self.game);
         self.game.draw(seconds).expect("a picture");
         self.game.submit_screen_picture();
-        let mut interface = self.game.screen.interface.borrow_mut();
+        let mut interface = self.game.presentation.screen.interface.borrow_mut();
         self.display
             .paint(self.extent, &interface.submitted, None, |_| {});
         self.display.submitted(&mut interface, self.now);
@@ -177,6 +177,7 @@ fn a_pad_alone_goes_down_a_long_menu_and_back_with_its_line_in_sight() {
         assert_eq!(
             shown
                 .game
+                .presentation
                 .screen
                 .value::<Held>()
                 .and_then(|held| held.pressed),
@@ -265,10 +266,11 @@ fn a_finger_slides_across_and_scrolls_up_and_down() {
     );
     assert_eq!(shown.level(1), "0%");
     // What the game shows for a finger, it shows after one that only touched a menu.
-    assert_eq!(shown.game.screen.input.device, Device::Touch);
+    assert_eq!(shown.game.presentation.screen.input.device, Device::Touch);
     assert!(
         shown
             .game
+            .presentation
             .screen
             .value::<Held>()
             .and_then(|held| held.pressed)
@@ -371,7 +373,7 @@ impl Shown {
 
     pub(super) fn middle(&self, label: &str) -> [f64; 2] {
         let id = {
-            let interface = self.game.screen.interface.borrow();
+            let interface = self.game.presentation.screen.interface.borrow();
             let mut controls = interface.controls();
             controls
                 .find(|control| control.label == label)

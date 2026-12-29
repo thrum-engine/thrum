@@ -329,9 +329,9 @@ impl Display {
 
     /// Draw the interface at the size its player asks for from now on.
     pub(super) fn enlarge(&mut self, game: &TestGame) {
-        self.enlarged = game.screen.comfort().text_size.times();
-        let by_touch = game.screen.input.device == crate::Device::Touch;
-        self.writing = by_touch && game.screen.interface.borrow().typing.is_some();
+        self.enlarged = game.presentation.screen.comfort().text_size.times();
+        let by_touch = game.presentation.screen.input.device == crate::Device::Touch;
+        self.writing = by_touch && game.presentation.screen.interface.borrow().typing.is_some();
     }
 
     /// Take in the game's pictures as their sheets arrive.
@@ -815,7 +815,7 @@ impl Display {
             };
             place = whose;
         }
-        if game.recording.is_some()
+        if game.session.record.recording.is_some()
             && let Some(raw) =
                 crate::game::screen_events::ScreenEvent::from_interface(&event, super::key)
         {
@@ -889,7 +889,7 @@ impl Display {
             ..
         } = &event
         {
-            game.screen.input.device = crate::Device::Touch;
+            game.presentation.screen.input.device = crate::Device::Touch;
         }
         let Some(event) = self.reach(event, now, game) else {
             return;
@@ -928,7 +928,7 @@ impl Display {
                 self.activation = Some(node);
                 if let Some(&key) = self.submitted_keys.get(&node) {
                     let edit = released.map_or(Edit::Press, |at| self.pressed_part(key, at));
-                    let interface = game.screen.interface.get_mut();
+                    let interface = game.presentation.screen.interface.get_mut();
                     if released.is_some() && interface.is_field(key) {
                         interface.edits.push((key, Edit::Take));
                     } else if edit == Edit::Press {
@@ -939,10 +939,10 @@ impl Display {
                 }
             }
             Some(Routed::Cancelled(_)) => {
-                game.screen.interface.get_mut().close_letters();
+                game.presentation.screen.interface.get_mut().close_letters();
             }
             Some(Routed::Interrupted | Routed::Game(Event::Interrupted)) => {
-                game.screen.input.release_all();
+                game.presentation.screen.input.release_all();
             }
             Some(Routed::Game(event)) => {
                 if let Some(position) = pointer_position {
@@ -951,7 +951,7 @@ impl Display {
                         reason = "window pixels fit the SDK's f32 pointer precision"
                     )]
                     let point = position.map(|v| v as f32);
-                    game.screen.input.pointer(point, 0.0);
+                    game.presentation.screen.input.pointer(point, 0.0);
                 }
                 forward_pointer(&event, f64::from(self.scale), game);
             }
@@ -959,7 +959,7 @@ impl Display {
         }
         if self.open && self.focus != self.focused() {
             self.focus = self.focused();
-            game.screen.interface.get_mut().focus = self.focus;
+            game.presentation.screen.interface.get_mut().focus = self.focus;
         }
     }
 }
@@ -989,11 +989,11 @@ pub(super) fn forward_wheel(event: &Event<KeyCode>, game: &mut TestGame) {
     match *event {
         Event::Scroll(at, by) => {
             game.observe_input(|| crate::game::screen_events::ScreenEvent::Scroll(at, by));
-            game.screen.input.wheel(by[1]);
+            game.presentation.screen.input.wheel(by[1]);
         }
         Event::Pinch(at, times) => {
             game.observe_input(|| crate::game::screen_events::ScreenEvent::Pinch(at, times));
-            game.screen.input.pinch(times);
+            game.presentation.screen.input.pinch(times);
         }
         _ => {}
     }
@@ -1014,7 +1014,8 @@ fn forward_pointer(event: &Event<UiKey>, density: f64, game: &mut TestGame) {
         | Event::Release(Contact::Pointer(button), _)
         | Event::Cancel(Contact::Pointer(button)) => {
             if let Some(key) = super::mouse_key(usize::from(*button)) {
-                game.screen
+                game.presentation
+                    .screen
                     .input
                     .key(key, matches!(event, Event::Press { .. }));
             }
@@ -1025,20 +1026,20 @@ fn forward_pointer(event: &Event<UiKey>, density: f64, game: &mut TestGame) {
             ..
         } => {
             game.sync_touch_bindings();
-            game.screen.input.touch_down(*id, point(pos));
+            game.presentation.screen.input.touch_down(*id, point(pos));
         }
         Event::Move(Contact::Touch(id), pos) => {
-            game.screen.input.touch_move(*id, point(pos));
+            game.presentation.screen.input.touch_move(*id, point(pos));
         }
         Event::Release(Contact::Touch(id), _) => {
-            game.screen.input.touch_up(*id);
+            game.presentation.screen.input.touch_up(*id);
         }
         Event::Cancel(Contact::Touch(id)) => {
-            game.screen.input.touch_cancel(*id);
+            game.presentation.screen.input.touch_cancel(*id);
         }
         // What scrolls on the screen has had its part of it.
-        Event::Scroll(_, by) => game.screen.input.wheel(by[1]),
-        Event::Pinch(_, times) => game.screen.input.pinch(*times),
+        Event::Scroll(_, by) => game.presentation.screen.input.wheel(by[1]),
+        Event::Pinch(_, times) => game.presentation.screen.input.pinch(*times),
         _ => {}
     }
 }

@@ -101,7 +101,7 @@ pub(in crate::game) trait Fingers {
     }
     /// The control that Enter or the pad's south button works.
     fn focus(&self, game: &TestGame) -> Option<u64> {
-        game.screen.interface.borrow().focus
+        game.presentation.screen.interface.borrow().focus
     }
     /// The picture's size in pixels.
     fn extent(&self) -> Option<[u32; 2]> {
@@ -123,9 +123,9 @@ fn bare(game: &mut TestGame, event: &Raw) -> Result {
     match event {
         Raw::Key(name, down) => game.screen_key(key(name)?, *down),
         Raw::Pad { .. } => game.screen_pad(event.pad_reading().expect("a pad event")),
-        Raw::Hover(at) => game.screen.input.pointer(point(*at), 0.0),
+        Raw::Hover(at) => game.presentation.screen.input.pointer(point(*at), 0.0),
         Raw::Down(Contact::Pointer(button), at) => {
-            game.screen.input.pointer(point(*at), 0.0);
+            game.presentation.screen.input.pointer(point(*at), 0.0);
             game.screen_key(MOUSE[usize::from(*button)], true);
         }
         Raw::Up(Contact::Pointer(button), _) => {
@@ -263,8 +263,8 @@ const fn tool_pad(number: u32) -> PadId {
 impl TestGame {
     /// Whether the game itself is paused, as its player sees it.
     fn own_pause(&self) -> bool {
-        let pause = self.authority.state.pause.as_ref();
-        pause.is_some_and(|pause| pause.shown(self.screen.tool_hold).is_some())
+        let pause = self.session.world.authority.state.pause.as_ref();
+        pause.is_some_and(|pause| pause.shown(self.presentation.screen.tool_hold).is_some())
     }
 
     /// Take a press as the player's own. A tool's hold is nothing the player sees, so a press under
@@ -273,13 +273,13 @@ impl TestGame {
         &mut self,
         press: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if self.screen.tool_hold.is_none() {
+        if self.presentation.screen.tool_hold.is_none() {
             return press(self);
         }
-        let paused = !self.screen.input.accepts_play_presses();
-        self.screen.input.paused(self.own_pause());
+        let paused = !self.presentation.screen.input.accepts_play_presses();
+        self.presentation.screen.input.paused(self.own_pause());
         let done = press(self);
-        self.screen.input.paused(paused);
+        self.presentation.screen.input.paused(paused);
         done
     }
 
@@ -289,7 +289,7 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn hands_step(&self) -> bool {
-        let link = self.dev_link.as_ref();
+        let link = self.session.dev_link.as_ref();
         link.and_then(|link| link.hands.as_ref())
             .is_some_and(|hands| hands.held)
     }
@@ -304,13 +304,13 @@ impl TestGame {
         &self,
         mut pads: Vec<(PadId, PadReading)>,
     ) -> Vec<(PadId, PadReading)> {
-        if let Some(link) = &self.dev_link
+        if let Some(link) = &self.session.dev_link
             && let Some(reading) = link.pad
             && (link.hands.is_some() || pads.is_empty())
         {
             return vec![(tool_pad(1), reading)];
         }
-        pads.extend(&self.pretended);
+        pads.extend(&self.session.pretended);
         pads
     }
 
@@ -318,9 +318,9 @@ impl TestGame {
     /// pause holds the world, and admits what the screen asked for.
     fn player_tick(&mut self) -> Result {
         self.go_on_from_the_end()?;
-        let asks = !self.inputs.pause.is_empty();
+        let asks = !self.session.inputs.pause.is_empty();
         if !asks && !self.own_pause() {
-            self.inputs.time_step = self.authority.state.paused();
+            self.session.inputs.time_step = self.session.world.authority.state.paused();
             self.step()?;
         } else if asks || self.screen_waits() {
             self.step()?;
@@ -335,20 +335,20 @@ impl TestGame {
     /// a modal ends its own, but neither lets go of what a tool holds.
     pub(in crate::game) fn keep_tool_hold(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, super::Access::Solo) {
-            self.screen.tool_hold = None;
+        if !matches!(self.session.dev_access, super::Access::Solo) {
+            self.presentation.screen.tool_hold = None;
         }
-        let switch = self.authority.state.pause.as_ref();
+        let switch = self.session.world.authority.state.pause.as_ref();
         // What a recording commits is all it commits.
-        let replays = self.playback.is_some() || self.replay_finished;
+        let replays = self.session.record.playback.is_some() || self.session.record.replay_finished;
         if replays
-            || self.screen.tool_hold.is_none()
+            || self.presentation.screen.tool_hold.is_none()
             || switch.is_some_and(|pause| pause.by.is_some())
         {
             return Ok(());
         }
-        if !self.authority.state.paused() {
-            self.screen.tool_hold = Some(false);
+        if !self.session.world.authority.state.paused() {
+            self.presentation.screen.tool_hold = Some(false);
         }
         self.pause();
         self.step()
@@ -365,10 +365,10 @@ impl TestGame {
     )]
     fn pass_screen_time(&mut self) -> Result {
         #[cfg(thrum_play)]
-        if self.hosted {
+        if self.session.hosted {
             self.finish_unseen_tick()?;
             let tick = self.tick_seconds();
-            if let Some(link) = &mut self.dev_link {
+            if let Some(link) = &mut self.session.dev_link {
                 link.pending_screen_dt = tick;
             }
         }
@@ -376,7 +376,7 @@ impl TestGame {
     }
 
     fn tick_seconds(&self) -> f32 {
-        crate::Num::ratio(1, u64::from(self.authority.program.rate())).float()
+        crate::Num::ratio(1, u64::from(self.definition.program.rate())).float()
     }
 
     /// Take a tool's request to work or read the screen.
@@ -397,14 +397,14 @@ impl TestGame {
                 format!("hold for at most {MOST_TICKS} ticks at a time"),
             ));
         }
-        let link = self.dev_link.as_ref().expect("attached tool");
+        let link = self.session.dev_link.as_ref().expect("attached tool");
         if link.hands.is_some() {
             return Err(Error::invalid(
                 "dev screen",
                 "wait for the answer to the last screen request",
             ));
         }
-        let rest = self.screen.input.position.map(f64::from);
+        let rest = self.presentation.screen.input.position.map(f64::from);
         let number = hand.with_pad.unwrap_or(1);
         if number == 0 || number > 1 && !self.seats_several() {
             return Err(Error::invalid(
@@ -415,10 +415,10 @@ impl TestGame {
         }
         let pad = tool_pad(number);
         let raw = if self.seats_several() {
-            let known = self.pretended.iter().find(|(id, _)| *id == pad);
+            let known = self.session.pretended.iter().find(|(id, _)| *id == pad);
             known.map_or_else(PadReading::default, |(_, reading)| *reading)
         } else {
-            self.screen.input.pad.raw
+            self.presentation.screen.input.pad.raw
         };
         let (downs, ups) = hand.events(raw, rest)?;
         let ticks = if reads { 0 } else { ticks };
@@ -430,20 +430,20 @@ impl TestGame {
             stage: Stage::Press,
             shown: false,
             // Nobody but this request moves a game without a host.
-            held: self.screen.tool_hold.is_some() || !self.hosted,
+            held: self.presentation.screen.tool_hold.is_some() || !self.session.hosted,
             from: self.game_tick(),
             pressed: Vec::new(),
             pad,
         };
-        self.dev_link.as_mut().expect("attached tool").hands = Some(Box::new(hands));
-        if self.hosted {
+        self.session.dev_link.as_mut().expect("attached tool").hands = Some(Box::new(hands));
+        if self.session.hosted {
             return Ok(None);
         }
         // Nobody draws this game, so its pictures are made here.
         let frame = crate::seconds(f64::from(self.tick_seconds()));
         loop {
             self.screen().advance(frame)?;
-            if let Some(hands) = &mut self.dev_link.as_mut().expect("attached tool").hands {
+            if let Some(hands) = &mut self.session.dev_link.as_mut().expect("attached tool").hands {
                 hands.picture_shown();
             }
             if let Some(answer) = self.pass_hands(&mut Bare, Duration::ZERO)? {
@@ -453,7 +453,11 @@ impl TestGame {
     }
 
     fn game_tick(&self) -> u64 {
-        self.authority.state.tick_number(self.runtime.tick())
+        self.session
+            .world
+            .authority
+            .state
+            .tick_number(self.session.world.runtime.tick())
     }
 
     /// Take a request one picture further, and answer it when it is done.
@@ -463,6 +467,7 @@ impl TestGame {
     ))]
     pub(in crate::game) fn work_hands(&mut self, fingers: &mut dyn Fingers, now: Duration) {
         let Some(id) = self
+            .session
             .dev_link
             .as_ref()
             .and_then(|link| link.hands.as_ref())
@@ -479,7 +484,7 @@ impl TestGame {
 
     /// The next part of the request, whose answer comes with its last.
     fn pass_hands(&mut self, fingers: &mut dyn Fingers, now: Duration) -> Result<Option<Value>> {
-        let link = self.dev_link.as_mut().expect("attached tool");
+        let link = self.session.dev_link.as_mut().expect("attached tool");
         let Some(mut hands) = link.hands.take_if(|hands| hands.shown) else {
             return Ok(None);
         };
@@ -493,7 +498,7 @@ impl TestGame {
                 Ok(Some(answer))
             }
             Ok(false) => {
-                self.dev_link.as_mut().expect("attached tool").hands = Some(hands);
+                self.session.dev_link.as_mut().expect("attached tool").hands = Some(hands);
                 Ok(None)
             }
             Err(error) => {
@@ -528,7 +533,7 @@ impl TestGame {
                 hands.stage = Stage::Pass { until: None };
             }
             Stage::Pass { until } if !hands.held => {
-                let rate = f64::from(self.authority.program.rate());
+                let rate = f64::from(self.definition.program.rate());
                 let until =
                     until.unwrap_or(now + Duration::from_secs_f64(f64::from(hands.asked) / rate));
                 if now < until {
@@ -544,7 +549,7 @@ impl TestGame {
                 self.let_go(hands, fingers)?;
             }
             Stage::Settle(rounds) => {
-                let waits = !self.inputs.pause.is_empty() || self.screen_waits();
+                let waits = !self.session.inputs.pause.is_empty() || self.screen_waits();
                 // The first picture's frame functions read the release after they described the
                 // screen as it was. The next shows what they made of it.
                 if rounds >= SETTLING || (rounds > 0 && !waits) {
@@ -567,7 +572,7 @@ impl TestGame {
         pad: PadId,
         fingers: &mut dyn Fingers,
     ) -> Result<Option<Value>> {
-        let interface = self.screen.interface.borrow();
+        let interface = self.presentation.screen.interface.borrow();
         // `Music=40%` chooses a value for the control of that name.
         if let Raw::ChooseKey(name) = &event
             && let Some((label, value)) = name.split_once('=')
@@ -645,7 +650,7 @@ impl TestGame {
             if self.seats_several() {
                 return Ok(self.offer_pad(pad, reading, fingers));
             }
-            self.dev_link.as_mut().expect("attached tool").pad = Some(reading);
+            self.session.dev_link.as_mut().expect("attached tool").pad = Some(reading);
         }
         fingers.offer(self, &event)
     }
@@ -679,7 +684,7 @@ impl TestGame {
         if reading.buttons == 0 && !reading.pushed() {
             return None;
         }
-        let seating = &self.screen.seats.seating;
+        let seating = &self.presentation.screen.seats.seating;
         let did = match told.last() {
             Some(Told::Ask(_)) => "asked_to_join",
             Some(Told::Join(_)) => "joined",
@@ -697,7 +702,7 @@ impl TestGame {
 
     /// What the screen says: each text and control with its words, its state and its place.
     fn screen_value(&self, fingers: &dyn Fingers) -> Value {
-        let interface = self.screen.interface.borrow();
+        let interface = self.presentation.screen.interface.borrow();
         let focus = fingers.focus(self);
         let modal = interface.modal();
         let mut rows = Vec::new();
@@ -710,14 +715,14 @@ impl TestGame {
             }
         }
         let mut value = json!({
-            "scene": self.authority.program.dev_place(self.authority.state.scene, self.authority.state.phase),
+            "scene": self.definition.program.dev_place(self.session.world.authority.state.scene, self.session.world.authority.state.phase),
             "modal": interface.modal_title(),
             "paused": self.own_pause(),
             "size": fingers.extent(),
             "rows": rows,
         });
         if self.seats_several() {
-            let people = self.screen.seats.seating.people().iter();
+            let people = self.presentation.screen.seats.seating.people().iter();
             value["here"] = people
                 .map(|person| {
                     let device = match person.at {

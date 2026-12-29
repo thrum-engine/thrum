@@ -698,11 +698,14 @@ mod touch {
             });
             let (viewport, insets) = display.touch_metrics(extent);
             game.screen().touch_viewport(viewport, insets);
-            game.screen.input.touch.visible = true;
+            game.presentation.screen.input.touch.visible = true;
             let paint = |display: &mut Display, game: &TestGame| {
-                let overlay = game.screen.input.touch.overlay();
+                let overlay = game.presentation.screen.input.touch.overlay();
                 display.paint(extent, &[], overlay.as_ref(), |_| {});
-                display.submitted(&mut game.screen.interface.borrow_mut(), Duration::ZERO);
+                display.submitted(
+                    &mut game.presentation.screen.interface.borrow_mut(),
+                    Duration::ZERO,
+                );
             };
             paint(&mut display, &game);
             let middle = |display: &Display, item: usize| {
@@ -727,7 +730,13 @@ mod touch {
             let pushed = [thumb[0] + 20.0 * density, thumb[1]];
             let push = Event::Move(Contact::Touch(2), pushed);
             display.route(push, Duration::ZERO, &mut game);
-            let touch = game.screen.input.touch.overlay().expect("controls");
+            let touch = game
+                .presentation
+                .screen
+                .input
+                .touch
+                .overlay()
+                .expect("controls");
             assert!(touch.buttons[0].pressed, "density {density}: the button");
             assert_eq!(touch.stick.expect("the stick").knob, [20.0, 0.0]);
         }

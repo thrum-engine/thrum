@@ -53,8 +53,8 @@ pub(super) fn look(grown: Grown, soil: SoilAsset, far_colour: [f32; 3]) -> Grass
 
 /// Seconds of the game that a picture shows. They stand still while the rules do.
 fn seconds(game: &TestGame, source: SourceTick, alpha: f32) -> f64 {
-    let state = &game.authority.state;
-    let rate = f64::from(game.authority.program.rate().max(1));
+    let state = &game.session.world.authority.state;
+    let rate = f64::from(game.definition.program.rate().max(1));
     #[expect(clippy::cast_precision_loss, reason = "a tick count fits")]
     let ticks = state.tick_number(source.tick).saturating_sub(1) as f64;
     (ticks + f64::from(state.way_through(alpha))) / rate
@@ -63,7 +63,7 @@ fn seconds(game: &TestGame, source: SourceTick, alpha: f32) -> f64 {
 /// The air over the ground in a picture, by the scene's weather.
 pub(in super::super) fn air(game: &TestGame, source: SourceTick, alpha: f32) -> Air {
     let seconds = seconds(game, source, alpha);
-    let state = &game.authority.state;
+    let state = &game.session.world.authority.state;
     let weather = state.resources.get::<Weather>();
     let (wind, travel) = weather.map_or_else(
         || (STILL, STILL.map(|axis| f64::from(axis) * seconds)),
@@ -227,6 +227,8 @@ impl Trodden {
         alpha: f32,
     ) -> Vec<Walker> {
         let Some(page) = game
+            .session
+            .world
             .runtime
             .latest()
             .filter(|page| page.id().tick == source.tick && page.timeline() == source.timeline)
@@ -234,10 +236,10 @@ impl Trodden {
             return Vec::new();
         };
         let now = seconds(game, source, alpha);
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
-        let eye = game.screen.view3d.map(|view| view.eye);
-        let land = game.authority.state.level3d.land();
+        let eye = game.presentation.screen.view3d.map(|view| view.eye);
+        let land = game.session.world.authority.state.level3d.land();
         let ground = |at: Vec3| Some(Num(land?.land().surface(at.x.0, at.z.0)?));
         let nearest = self.nearest(eye, ground);
         let mut before = std::mem::take(&mut self.trails);
@@ -464,7 +466,7 @@ mod tests {
         let mut game = Game::new("Stall").scene(stall).test().expect("a game");
         let one = game.spawn((Transform3d::ORIGIN, *model)).expect("one");
         game.step().expect("a tick");
-        let page = game.runtime.latest().expect("a page");
+        let page = game.session.world.runtime.latest().expect("a page");
         let shown = game.shown_model(game.standing(&page).showing(1.0, None), one);
         Body::of(&shown.expect("a model"), walks)
     }

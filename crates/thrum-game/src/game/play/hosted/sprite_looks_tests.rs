@@ -338,7 +338,12 @@ fn read_motion(
 ) -> Outcome {
     let source = host.host().source();
     let game = source.game.borrow_mut();
-    let page = game.runtime.latest().ok_or("published pair")?;
+    let page = game
+        .session
+        .world
+        .runtime
+        .latest()
+        .ok_or("published pair")?;
     let mut ends = Vec::new();
     for role in [rules::MOVING, rules::FOLLOWED] {
         let entity = game
@@ -349,7 +354,12 @@ fn read_motion(
                     .is_ok_and(|value| value.0 == role)
             })
             .ok_or("mover")?;
-        let handle = game.runtime.handle(entity.stable()).ok_or("live mover")?;
+        let handle = game
+            .session
+            .world
+            .runtime
+            .handle(entity.stable())
+            .ok_or("live mover")?;
         let x = |at: Transform2d| at.position.x.float();
         let to = x(page
             .component::<Stored<Transform2d>>(handle)

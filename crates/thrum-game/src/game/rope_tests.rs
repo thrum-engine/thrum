@@ -147,7 +147,7 @@ fn costs(links: i32, hung: bool, flat: bool) -> Result<[usize; 2]> {
 
 /// Ask for every entity's two places, as the rows of a tick do.
 fn rows(game: &TestGame) {
-    let page = game.runtime.latest().expect("a page");
+    let page = game.session.world.runtime.latest().expect("a page");
     let standing = game.standing(&page);
     page.visit(|handle, _| {
         let entity = Entity(page.stable_id(handle.slot).expect("a live entity").0);

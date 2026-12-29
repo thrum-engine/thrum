@@ -13,7 +13,15 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     #[cfg(feature = "dev")]
     world.game.__dev_pump();
     let mut sample = local_controls(world, Some(0));
-    let reserve_scene = usize::from(world.game.screen.requested_scene.get_mut().is_some());
+    let reserve_scene = usize::from(
+        world
+            .game
+            .presentation
+            .screen
+            .requested_scene
+            .get_mut()
+            .is_some(),
+    );
     let budget = thrum_network::input_batch::MAX_ACTIONS
         .saturating_sub(sample.actions.len() + reserve_scene);
     sample
@@ -22,7 +30,7 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     world.game.stage_match_scene(&mut sample.actions)?;
     host.stage_local(tick, sample.axes, sample.actions)
         .map_err(link_error)?;
-    host.world_mut().game.sampler.finish();
+    host.world_mut().game.session.sampler.finish();
     Ok(())
 }
 
@@ -47,7 +55,7 @@ pub(super) fn advance_replica(
     }
     if ordered.is_empty() && replica.world().game.my_player().is_ok() {
         let game = &mut replica.world_mut().game;
-        game.screen.requested_scene.get_mut().take();
+        game.presentation.screen.requested_scene.get_mut().take();
         ordered.extend(screen_orders(
             game,
             thrum_network::input_batch::MAX_ACTIONS,
@@ -91,7 +99,7 @@ pub(super) fn advance_replica(
         let confirmed = replica.stepped();
         let authored_tick = replica.last_frame().0;
         let lead = authored_tick.saturating_sub(confirmed);
-        let net = &mut replica.world_mut().game.match_network;
+        let net = &mut replica.world_mut().game.session.match_network;
         net.ticks_ahead = lead;
         if corrected {
             net.corrections = net.corrections.saturating_add(1);
@@ -130,11 +138,18 @@ pub(super) fn advance_replica(
             reason: super::closing::closed(reason, replica.slot().is_some()).into(),
         },
         ClientState::Playing | ClientState::Behind
-            if replica.world().game.screen.session.hosted =>
+            if replica.world().game.presentation.screen.session.hosted =>
         {
             SessionState::Hosting {
                 ticket: None,
-                invite: replica.world().game.screen.session.invite.clone(),
+                invite: replica
+                    .world()
+                    .game
+                    .presentation
+                    .screen
+                    .session
+                    .invite
+                    .clone(),
                 players: replica.world().game.players().count(),
             }
         }
@@ -149,11 +164,11 @@ pub(super) fn advance_replica(
     let token = replica.token();
     let world = replica.world_mut();
     world.game.keep_stay(token);
-    world.game.screen.session.state = status;
-    world.game.screen.outbox_closed = closed;
+    world.game.presentation.screen.session.state = status;
+    world.game.presentation.screen.outbox_closed = closed;
     if closed {
-        world.game.screen.outbox.get_mut().clear();
-        world.game.pending_commands.clear();
+        world.game.presentation.screen.outbox.get_mut().clear();
+        world.game.session.pending_commands.clear();
         ordered.clear();
     }
     if let Some(view) = &view
@@ -161,15 +176,15 @@ pub(super) fn advance_replica(
         && !view.current.failed
     {
         view.current.emissions.display(
-            &mut world.game.screen.predicted_events,
-            world.game.runtime.tick(),
+            &mut world.game.presentation.screen.predicted_events,
+            world.game.session.world.runtime.tick(),
         );
     }
     if ahead {
         world.show_ahead(position);
     } else {
         world.stop_playing_ahead();
-        world.game.screen.predicted_events.reach(
+        world.game.presentation.screen.predicted_events.reach(
             view.as_ref()
                 .filter(|view| !view.current.failed)
                 .map_or(u64::MAX, |view| {
@@ -178,16 +193,17 @@ pub(super) fn advance_replica(
         );
         world
             .game
+            .presentation
             .screen
             .prediction
             .update(view.as_ref(), corrected);
     }
     if authored.is_some() {
-        world.game.sampler.finish();
+        world.game.session.sampler.finish();
     }
     let player = world.bind_local(slot.filter(|_| seated));
-    world.game.screen.player = player;
-    world.game.match_screen = Some(
+    world.game.presentation.screen.player = player;
+    world.game.session.match_screen = Some(
         slot.filter(|_| player.is_some())
             .map_or(MatchScreen::Loading, MatchScreen::Seated),
     );
@@ -204,34 +220,38 @@ pub(super) fn link_error(error: impl std::fmt::Display) -> Error {
 
 fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> {
     let mut orders = Vec::new();
-    while orders.len() < max_orders && !game.inputs.pause.is_empty() {
-        let request = game.inputs.pause.remove(0);
+    while orders.len() < max_orders && !game.session.inputs.pause.is_empty() {
+        let request = game.session.inputs.pause.remove(0);
         orders.push(Sample::pause(request.ask));
     }
-    while orders.len() < max_orders && !game.inputs.settings.is_empty() {
-        let setting = game.inputs.settings.remove(0);
-        if let Some(sample) = Sample::shared_setting(setting.as_ref(), &game.shared_settings) {
+    while orders.len() < max_orders && !game.session.inputs.settings.is_empty() {
+        let setting = game.session.inputs.settings.remove(0);
+        if let Some(sample) =
+            Sample::shared_setting(setting.as_ref(), &game.definition.shared_settings)
+        {
             orders.push(sample);
             #[cfg(feature = "dev")]
-            game.in_flight_setting_replies.push_back(None);
+            game.session.in_flight_setting_replies.push_back(None);
         }
     }
     #[cfg(feature = "dev")]
     while orders.len() < max_orders
-        && let Some((setting, id)) = game.pending_match_settings.pop_front()
+        && let Some((setting, id)) = game.session.pending_match_settings.pop_front()
     {
-        if let Some(sample) = Sample::shared_setting(setting.as_ref(), &game.shared_settings) {
+        if let Some(sample) =
+            Sample::shared_setting(setting.as_ref(), &game.definition.shared_settings)
+        {
             orders.push(sample);
-            game.in_flight_setting_replies.push_back(Some(id));
+            game.session.in_flight_setting_replies.push_back(Some(id));
         }
     }
     #[cfg(feature = "dev")]
     if orders.len() < max_orders
-        && let Some((edit, id)) = game.pending_match_edits.pop_front()
+        && let Some((edit, id)) = game.session.pending_match_edits.pop_front()
         && let Some(sample) = Sample::dev_edit(&edit)
     {
         orders.push(sample);
-        game.in_flight_edit_replies.push_back(id);
+        game.session.in_flight_edit_replies.push_back(id);
     }
     if orders.len() < max_orders {
         let mut lobby = Vec::new();
@@ -241,24 +261,25 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         }
     }
     if orders.len() < max_orders {
-        let replies = game.screen.replies.get_mut();
+        let replies = game.presentation.screen.replies.get_mut();
         if !replies.is_empty() {
             let reply = replies.remove(0);
-            if let Some(card) = game.authority.state.offers.reply_card(&reply) {
+            if let Some(card) = game.session.world.authority.state.offers.reply_card(&reply) {
                 orders.push(Sample::offer_reply(reply.key().1, card));
             }
         }
     }
     if orders.len() < max_orders {
-        let tested = (!game.pending_commands.is_empty()).then(|| game.pending_commands.remove(0));
+        let tested = (!game.session.pending_commands.is_empty())
+            .then(|| game.session.pending_commands.remove(0));
         let screen = if orders.len() + usize::from(tested.is_some()) < max_orders {
-            game.screen.outbox.get_mut().pop_front()
+            game.presentation.screen.outbox.get_mut().pop_front()
         } else {
             None
         };
         for message in tested.into_iter().chain(screen) {
             orders.push(
-                Sample::command(&message, &game.authority.program).ok_or_else(|| {
+                Sample::command(&message, &game.definition.program).ok_or_else(|| {
                     Error::invalid(
                         message.name(),
                         "the screen command is not registered or exceeds the action limit",
@@ -277,15 +298,22 @@ fn local_controls(world: &mut MatchWorld, seat: Option<usize>) -> Controls<Sampl
     };
     #[cfg(feature = "dev")]
     drop(game.sample_dev_actions(false));
-    if game.screen.input.speaks()
+    if game.presentation.screen.input.speaks()
         && let Ok(player) = game.my_player()
     {
-        if !game.authority.state.paused() {
-            game.sampler.poll_devices(player, &game.screen.input);
+        if !game.session.world.authority.state.paused() {
+            game.session
+                .sampler
+                .poll_devices(player, &game.presentation.screen.input);
         }
-        game.screen.input.finish_tick();
+        game.presentation.screen.input.finish_tick();
     }
     #[cfg(feature = "dev")]
     game.count_dev_action_tick();
-    controls(&game.sampler.frames(&game.authority.state.roster)[seat])
+    controls(
+        &game
+            .session
+            .sampler
+            .frames(&game.session.world.authority.state.roster)[seat],
+    )
 }

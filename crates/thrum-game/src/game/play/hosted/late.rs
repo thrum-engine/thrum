@@ -47,17 +47,17 @@ impl Done {
 }
 
 fn late(game: &mut TestGame) -> Option<&mut Late> {
-    game.dev_link.as_mut().map(|link| &mut link.late)
+    game.session.dev_link.as_mut().map(|link| &mut link.late)
 }
 
 /// Step the game, and remember how long the tick took.
 pub(super) fn step(game: &mut TestGame) -> crate::Result {
-    if game.dev_link.is_none() {
+    if game.session.dev_link.is_none() {
         return game.step();
     }
     let start = Instant::now();
     let stepped = game.step();
-    let tick = game.runtime.tick();
+    let tick = game.session.world.runtime.tick();
     if let Some(late) = late(game) {
         late.ticked(tick, start.elapsed());
     }
@@ -67,16 +67,20 @@ pub(super) fn step(game: &mut TestGame) -> crate::Result {
 impl World {
     /// A call of the game begins.
     pub(super) fn late_begins(&self, game: &mut TestGame, now: Duration) {
-        let Some(link) = &mut game.dev_link else {
+        let Some(link) = &mut game.session.dev_link else {
             return;
         };
         let display = !link.has_no_display();
         // Every rule is timed from the first picture on, whether or not a tool asks.
-        game.authority.time_rules();
-        let program = &game.authority.program;
+        game.session.world.authority.time_rules();
+        let program = &game.definition.program;
         let late = &mut link.late;
-        late.follow(&game.screen.notes);
-        game.candidate.notes.clone_from(&game.screen.notes);
+        late.follow(&game.presentation.screen.notes);
+        game.session
+            .world
+            .candidate
+            .notes
+            .clone_from(&game.presentation.screen.notes);
         if let Some(frames) = &self.dev_frames {
             let mut done = frames.done.lock().expect("done pictures");
             for (submission, stages) in done.stages.drain(..) {
@@ -93,18 +97,18 @@ impl World {
     /// The world has gone as far as it does for this picture. Keep what its rules did, for it and for whoever
     /// asked for the picture's costs.
     pub(super) fn late_advanced(&self, game: &mut TestGame, still: bool) {
-        let tick = game.runtime.tick();
-        let Some(link) = &mut game.dev_link else {
+        let tick = game.session.world.runtime.tick();
+        let Some(link) = &mut game.session.dev_link else {
             return;
         };
-        let Some(profile) = &game.authority.profile else {
+        let Some(profile) = &game.session.world.authority.profile else {
             return;
         };
         let (ticks, ran) = profile.take_call();
         if link.costs.armed()
             && let Some(frames) = &self.dev_frames
         {
-            let call = game.authority.program.call_costs(ticks, &ran);
+            let call = game.definition.program.call_costs(ticks, &ran);
             frames.costs.lock().expect("frame costs").call = Some(call);
         }
         link.late.advanced(tick, ran, still);
@@ -118,7 +122,7 @@ impl Source {
         if let Some(late) = late(&mut game) {
             late.arrive();
         }
-        game.screen.notes.clone()
+        game.presentation.screen.notes.clone()
     }
 
     pub(super) fn late_drew(&self, start: Instant) {

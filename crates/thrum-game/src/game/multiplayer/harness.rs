@@ -466,7 +466,14 @@ impl TestMatch {
     pub fn reconnect(&mut self, peer: Peer) -> Result {
         self.disconnect(peer);
         let guest = &self.peers[peer.0];
-        let held = guest.replica.world().game.storage.local_profile_fixtures();
+        let held = guest
+            .replica
+            .world()
+            .game
+            .session
+            .saves
+            .storage
+            .local_profile_fixtures();
         let new = self.connect(
             guest.factory,
             guest.conditions.clone(),

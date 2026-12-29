@@ -100,7 +100,7 @@ impl Table {
         let mut host = RunningGame::listen(host, identity, address, windowed).unwrap();
         let text = until("a ticket", LONG, || {
             host.advance_match(clock.elapsed()).unwrap();
-            match &host.screen.session.state {
+            match &host.presentation.screen.session.state {
                 SessionState::Hosting { ticket, .. } => ticket.clone(),
                 _ => None,
             }
@@ -146,7 +146,7 @@ impl Table {
 
     fn seated(&mut self, guest: usize) {
         self.until("the guest is seated", |table| {
-            table.guests[guest].screen.session.state == SessionState::Playing
+            table.guests[guest].presentation.screen.session.state == SessionState::Playing
                 && table.guests[guest].my_player().is_ok()
         });
     }
@@ -159,7 +159,9 @@ impl Table {
     fn told(&mut self, guest: usize) -> String {
         let mut told = String::new();
         self.until("the guest is told", |table| {
-            if let SessionState::Closed { reason } = &table.guests[guest].screen.session.state {
+            if let SessionState::Closed { reason } =
+                &table.guests[guest].presentation.screen.session.state
+            {
                 told.clone_from(reason);
             }
             !told.is_empty()
@@ -168,7 +170,7 @@ impl Table {
     }
 
     fn leaves(game: &mut RunningGame) {
-        *game.screen.session.intent.get_mut() = Some(Intent::Leave);
+        *game.presentation.screen.session.intent.get_mut() = Some(Intent::Leave);
     }
 }
 

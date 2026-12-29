@@ -177,7 +177,7 @@ fn pictures(
         let (ambient, drawn_lights, lamp, stride) = {
             let source = host.host().source();
             let game = source.game.borrow_mut();
-            let looks = game.screen.looks.borrow();
+            let looks = game.presentation.screen.looks.borrow();
             let lights = &looks.lights;
             let ambient = lights.ambient.map_or([1.0; 3], rgb);
             let drawn = lights
@@ -190,9 +190,19 @@ fn pictures(
                 .iter()
                 .find(|light| light.entity.is_some())
                 .map(|light| light.at);
-            let page = game.runtime.latest().ok_or("published pair")?;
+            let page = game
+                .session
+                .world
+                .runtime
+                .latest()
+                .ok_or("published pair")?;
             let mover = game.single::<crate::With<rules::Mover>>()?;
-            let handle = game.runtime.handle(mover.stable()).ok_or("live mover")?;
+            let handle = game
+                .session
+                .world
+                .runtime
+                .handle(mover.stable())
+                .ok_or("live mover")?;
             let x = |at: Transform2d| at.position.x.float();
             let to = x(page
                 .component::<Stored<Transform2d>>(handle)

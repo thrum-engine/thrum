@@ -100,10 +100,11 @@ impl Hosted {
             .game
             .take()
             .ok_or_else(|| GameError::Rejected("game was already prepared".into()))?;
-        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap_or(u32::MAX);
+        let capacity =
+            u32::try_from(game.session.world.runtime.read().capacity()).unwrap_or(u32::MAX);
         let game = SceneState::new(game);
         #[cfg(feature = "dev")]
-        if let Some(link) = &mut game.borrow_mut().dev_link {
+        if let Some(link) = &mut game.borrow_mut().session.dev_link {
             link.adapter = Some(adapter_told(gpu.capabilities));
         }
         #[cfg(thrum_ui)]
@@ -117,7 +118,7 @@ impl Hosted {
         };
         #[cfg(thrum_ui)]
         let interface = (self.has_interface || bare)
-            .then(|| interface::Display::new(&game.borrow_mut().theme))
+            .then(|| interface::Display::new(&game.borrow_mut().definition.theme))
             .transpose()?
             .map(|display| SceneState::new(display.read_by(&self.reader)));
         let mut world = self.world(
@@ -144,7 +145,7 @@ impl Hosted {
             0
         };
         let mut scene = shape_sprite_scene(frame_capacity);
-        scene.set_lighting(scene_lighting(&game.borrow_mut().views));
+        scene.set_lighting(scene_lighting(&game.borrow_mut().definition.views));
         self.assets.keep_shaders(&game.borrow_mut());
         scene.world_capacity = capacity
             .checked_add(sprite_capacity)
@@ -164,7 +165,7 @@ impl Hosted {
         #[cfg(not(thrum_flat))]
         world.loading.clone_from(&assets.loading);
         #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
-        if let Some(link) = &mut game.borrow_mut().dev_link {
+        if let Some(link) = &mut game.borrow_mut().session.dev_link {
             link.cooked = products.map(thrum_asset_gpu::CookedAssets::stats);
             if let Some(frames) = &self.dev_frames {
                 frames.costs.lock().expect("frame costs").lease =

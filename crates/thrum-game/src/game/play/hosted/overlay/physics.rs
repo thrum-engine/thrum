@@ -106,13 +106,13 @@ pub(super) struct Seen {
 impl Seen {
     pub(super) fn of(game: &TestGame, page: &PublicationPage, showing: Showing<'_>) -> Self {
         let mut seen = Self::default();
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let Some(left) = state.resource::<PhysicsContacts3d>() else {
             return seen;
         };
         let body = |id: StableId| {
             let entity = Entity(id.0);
-            let handle = game.runtime.handle(id)?;
+            let handle = game.session.world.runtime.handle(id)?;
             let shown = showing.shown::<Transform3d>(handle, entity)?;
             let left = showing.standing.stands::<Transform3d>(entity)?;
             (!shown.hidden && !state.tree.is_disabled(entity)).then(|| Body {

@@ -1097,30 +1097,13 @@ pub(crate) struct Shown {
     pub(crate) tower: Option<thrum_cloud_model::Tower>,
 }
 
-#[cfg(any(
-    feature = "sound",
-    all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    )
-))]
-impl crate::TestGame {
-    /// Whether any scene of the game can have weather.
-    pub(crate) fn has_weather(&self) -> bool {
-        self.authority
-            .program
-            .scenes_bring(std::any::TypeId::of::<Weather>())
-            || self.authority.state.resources.get::<Weather>().is_some()
-    }
-}
-
 #[cfg(all(
     thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
-impl crate::TestGame {
+impl crate::runtime::State {
     pub(crate) fn weather(&self) -> Option<&Weather> {
-        self.authority.state.resources.get::<Weather>()
+        self.resources.get::<Weather>()
     }
 
     /// How much of the sky is covered, and by which kind of cloud. A scene with no weather is clear.

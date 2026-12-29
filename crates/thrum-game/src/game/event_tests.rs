@@ -131,7 +131,7 @@ fn a_replay_tells_them_as_the_game_did() -> Result {
     pictures(&mut game, &[0.0, 0.5])?;
     let run = game.finish_recording().expect("four ticks");
     let mut replay = forge(&again).open_recording(run)?;
-    while replay.playback.is_some() {
+    while replay.session.record.playback.is_some() {
         replay.replay_commit()?;
         for alpha in [0.0, 0.5] {
             replay.draw_sample(1.0 / 240.0, Some(alpha), None)?;
@@ -267,7 +267,7 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             }
             let told = told.lock().unwrap().clone();
             // The new scene is not asked for a second time.
-            assert_eq!(game.authority.state.scene_entry, 2);
+            assert_eq!(game.session.world.authority.state.scene_entry, 2);
             let deaths: Vec<_> = told.iter().filter(|(_, died, ..)| *died > 0).collect();
             assert_eq!(
                 deaths,
@@ -279,7 +279,7 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             assert_eq!(waved.len(), 1, "{alphas:?}: {told:?}");
             assert_eq!(game.screen().sounds().len(), 1, "{alphas:?}");
             // Where the game goes is no longer the old scene's to say.
-            assert!(game.screen.requested_scene.get_mut().is_none());
+            assert!(game.presentation.screen.requested_scene.get_mut().is_none());
         }
     }
     Ok(())
@@ -314,7 +314,7 @@ fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
     let log = Log::default();
     let mut game = forge(&log).test()?;
     let mut others = (1..4)
-        .map(|_| Ok(forge(&log).test()?.screen))
+        .map(|_| Ok(forge(&log).test()?.presentation.screen))
         .collect::<Result<Vec<_>>>()?;
     game.press(Forge::DROP);
     for _ in 0..3 {
@@ -322,9 +322,9 @@ fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
         for alpha in [0.0, 0.5, 1.0] {
             game.draw_sample(1.0 / 240.0, Some(alpha), None)?;
             for other in &mut others {
-                std::mem::swap(&mut game.screen, other);
+                std::mem::swap(&mut game.presentation.screen, other);
                 game.draw_sample(1.0 / 240.0, Some(alpha), None)?;
-                std::mem::swap(&mut game.screen, other);
+                std::mem::swap(&mut game.presentation.screen, other);
             }
         }
     }

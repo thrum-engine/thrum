@@ -16,7 +16,7 @@ impl TestGame {
             return Err(Error::invalid("moment", why));
         }
         let tick = tick.unwrap_or_else(|| self.committed_tick());
-        let rate = self.authority.program.rate();
+        let rate = self.definition.program.rate();
         let want = tick.saturating_sub(u64::from(seconds) * u64::from(rate));
         let part = self.stretch_before(want, tick)?;
         let handoff = part.handoff().ok_or_else(|| {
@@ -31,7 +31,7 @@ impl TestGame {
             "from": part.run.initial_tick(),
             "to": tick,
             "digest": format!("{:016x}", part.run.initial_digest),
-            "seed": self.authority.state.seed,
+            "seed": self.session.world.authority.state.seed,
             "tick_rate": rate,
             "handoff": handoff,
         }))
@@ -57,7 +57,7 @@ impl TestGame {
                 return Err(invalid_tick(tick));
             }
             let ticks = u32::try_from(tick - first).unwrap_or(u32::MAX);
-            let passed = f64::from(ticks) / f64::from(self.authority.program.rate());
+            let passed = f64::from(ticks) / f64::from(self.definition.program.rate());
             handoff = game
                 .take_reload_handoff()?
                 .at_seconds(part.root.seconds + passed);
@@ -74,8 +74,11 @@ impl TestGame {
             return Err(Error::invalid(format!("tick {tick}"), why));
         }
         self.hand_history_on(next, tick)?;
-        next.storage.go_over(&next.authority.state, tick);
-        next.screen.tool_hold = tool_hold;
+        next.session
+            .saves
+            .storage
+            .go_over(&next.session.world.authority.state, tick);
+        next.presentation.screen.tool_hold = tool_hold;
         Ok(next.where_it_stands())
     }
 
@@ -84,7 +87,7 @@ impl TestGame {
         self.check_can_go()?;
         self.leave_turn();
         self.forget_ahead();
-        self.storage.play_on();
+        self.session.saves.storage.play_on();
         Ok(self.where_it_stands())
     }
 
@@ -111,17 +114,21 @@ impl TestGame {
     /// Whether this game can be sent to another tick.
     fn check_can_go(&self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.dev_access, crate::game::dev::Access::Solo) || self.match_screen.is_some()
+        if !matches!(self.session.dev_access, crate::game::dev::Access::Solo)
+            || self.session.match_screen.is_some()
         {
             let why = "a match runs on every machine in it at once, so it can't go to another tick";
             return Err(Error::invalid("go", why));
         }
         #[cfg(all(thrum_play, target_os = "macos"))]
-        if self.recorded_file.is_some() {
+        if self.session.record.recorded_file.is_some() {
             let why = "`thrum run --record <file>` writes one play from its start to its end. Open the game without it to go to another tick";
             return Err(Error::invalid("go", why));
         }
-        if self.trace_live.is_none() || self.playback.is_some() || self.replay_finished {
+        if self.session.record.trace_live.is_none()
+            || self.session.record.playback.is_some()
+            || self.session.record.replay_finished
+        {
             return Err(unavailable());
         }
         Ok(())

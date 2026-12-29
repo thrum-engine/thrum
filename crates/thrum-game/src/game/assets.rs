@@ -486,14 +486,14 @@ impl Assets {
         use thrum_shader_check::Function;
         let deep = game.is_3d();
         self.shaders.retain(|name, text| {
-            let mut scenes = game.views.iter().filter_map(|view| view.shader);
+            let mut scenes = game.definition.views.iter().filter_map(|view| view.shader);
             deep && Function::of(text) == Some(Function::Surface)
                 || scenes.any(|asset| asset.0 == name)
         });
     }
 
     pub(super) fn verify_shaders(&self, game: &TestGame) -> Result {
-        for view in &game.views {
+        for view in &game.definition.views {
             let Some(shader) = view.shader else { continue };
             let file = || format!("assets/{}.wgsl", shader.0);
             let Some(text) = self.shaders.get(shader.0) else {
@@ -528,15 +528,15 @@ impl Assets {
 
     pub(super) fn verify(&self, game: &TestGame) -> Result {
         self.verify_shaders(game)?;
-        for view in &game.views {
+        for view in &game.definition.views {
             for model in &view.models {
                 self.model(&Model::new(*model), &format!("scene {}", view.label))?;
             }
         }
-        for prefab in game.authority.program.prefabs.entries() {
+        for prefab in game.definition.program.prefabs.entries() {
             self.prefab(prefab)?;
         }
-        if let Some(page) = game.runtime.latest() {
+        if let Some(page) = game.session.world.runtime.latest() {
             let mut result = Ok(());
             page.visit(|handle, identity| {
                 if result.is_ok()
@@ -561,14 +561,14 @@ impl Assets {
             result?;
         }
         #[cfg(not(thrum_flat))]
-        for (_, drawn) in game.authority.state.level3d.drawn() {
+        for (_, drawn) in game.session.world.authority.state.level3d.drawn() {
             #[cfg(not(thrum_flat))]
             if let crate::level3d::Drawn::Model(model, _) = drawn {
                 self.model(model, "the level")?;
             }
         }
         #[cfg(not(thrum_flat))]
-        for (_, wood) in game.authority.state.level3d.woods() {
+        for (_, wood) in game.session.world.authority.state.level3d.woods() {
             self.model(wood.model(), "the level")?;
         }
         let cooked = !self.sheets.is_empty() || !self.models.is_empty();

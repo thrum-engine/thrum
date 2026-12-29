@@ -429,7 +429,12 @@ impl Player {
         let known = Arc::clone(&self.known);
         // A screen that offers nothing to press when an attempt begins mostly offers nothing until
         // the game is somewhere else, and drawing it takes longer than a tick.
-        let place = |game: &TestGame| (game.authority.state.scene, game.authority.state.phase);
+        let place = |game: &TestGame| {
+            (
+                game.session.world.authority.state.scene,
+                game.session.world.authority.state.phase,
+            )
+        };
         let mut here = place(game);
         let began = run.here.map(|here| here.state);
         let mut screen = known.screen || !self.offered(game, plan, run)?.is_empty();
@@ -746,8 +751,10 @@ impl Player {
     /// Whether what the screen shows depends on where the pointer is.
     pub(super) fn reads_pointer(&mut self, world: &World) -> Result<bool> {
         let game = self.at(world)?;
-        let scene = game.authority.state.scene;
-        let needs = game.frames[scene].iter().flat_map(|frame| &frame.needs);
+        let scene = game.session.world.authority.state.scene;
+        let needs = game.definition.frames[scene]
+            .iter()
+            .flat_map(|frame| &frame.needs);
         let mut needs = needs.map(|need| need.kind);
         let reads = needs.any(|kind| matches!(kind, crate::frame::NeedKind::Pointer));
         Ok(reads)
@@ -1016,7 +1023,7 @@ struct Bounds {
 
 impl Bounds {
     fn of(game: &TestGame, known: &Known) -> Self {
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let flat = game.level2d();
         let mut own = Self {
             low: [0.0; 3],

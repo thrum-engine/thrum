@@ -250,10 +250,10 @@ impl TestGame {
         let mut panel = Panel::default();
         let mut names = Vec::new();
         for dial in &DIALS {
-            let Some(value) = dial.read(&self.screen, &self.look) else {
+            let Some(value) = dial.read(&self.presentation.screen, &self.presentation.look) else {
                 continue;
             };
-            let turned = self.tuned.of(dial, self.dev_scene_name());
+            let turned = self.presentation.tuned.of(dial, self.dev_scene_name());
             let [low, high] = dial.reach(turned.map_or(Some(value), |turned| turned.own));
             // A frame function may have set it further still.
             let range = low.min(value)..=high.max(value);
@@ -263,7 +263,7 @@ impl TestGame {
         let mut document: Value = serde_json::from_str(&panel.controls.describe_json())
             .map_err(|error| Error::invalid("scene values", error.to_string()))?;
         document["scene"] = self.dev_scene_name().into();
-        let setters = &self.views[self.authority.state.scene].setters;
+        let setters = &self.definition.views[self.session.world.authority.state.scene].setters;
         let rows = document["controls"].as_array_mut().into_iter().flatten();
         for (row, dial) in rows.zip(names) {
             row["owner"] = "scene".into();
@@ -280,9 +280,9 @@ impl TestGame {
     }
 
     fn dev_scene_name(&self) -> &str {
-        self.authority
+        self.definition
             .program
-            .scene_label(self.authority.state.scene)
+            .scene_label(self.session.world.authority.state.scene)
     }
 
     /// Set one of them, and hold it for as long as the tool says. Another scene than the running one
@@ -298,8 +298,13 @@ impl TestGame {
         let runs = scene.as_ref().is_none_or(|scene| *scene == running);
         let scene = scene.unwrap_or(running);
         let dial = DIALS.iter().find(|dial| dial.key() == key);
-        let has =
-            |dial: &&Dial| self.is_3d() && (!runs || dial.read(&self.screen, &self.look).is_some());
+        let has = |dial: &&Dial| {
+            self.is_3d()
+                && (!runs
+                    || dial
+                        .read(&self.presentation.screen, &self.presentation.look)
+                        .is_some())
+        };
         let dial = dial.filter(has);
         let dial = dial.ok_or_else(|| {
             let known: Vec<_> = DIALS.iter().map(Dial::key).collect();
@@ -308,14 +313,14 @@ impl TestGame {
         if !value.is_finite() {
             return Err(Error::invalid(key, "expected a number"));
         }
-        let own = match self.tuned.of(dial, &scene) {
+        let own = match self.presentation.tuned.of(dial, &scene) {
             Some(turned) => turned.own,
-            None if runs => dial.read(&self.screen, &self.look),
+            None if runs => dial.read(&self.presentation.screen, &self.presentation.look),
             None => None,
         };
         let [low, high] = dial.reach(own);
         let value = value.clamp(low, high);
-        let held = &mut self.tuned.0;
+        let held = &mut self.presentation.tuned.0;
         held.retain(|turned| turned.key != key || turned.scene != scene);
         if hold {
             held.push(Turned {
@@ -326,7 +331,11 @@ impl TestGame {
             });
         }
         if runs || matches!(dial.of, Of::Exposure) {
-            dial.turn(&mut self.screen, &mut self.look, value);
+            dial.turn(
+                &mut self.presentation.screen,
+                &mut self.presentation.look,
+                value,
+            );
         }
         Ok(json!({"key": key, "value": value}))
     }
@@ -336,16 +345,16 @@ impl TestGame {
     pub(super) fn dev_made(&self, entity: Option<&str>) -> Result<Value> {
         let line = |made: Made| made.json();
         let Some(id) = entity else {
-            let lines = self.views[self.authority.state.scene].lines;
+            let lines = self.definition.views[self.session.world.authority.state.scene].lines;
             return Ok(json!({
-                "sky": line(lines.sky), "camera": line(lines.camera), "look": line(self.look_made),
+                "sky": line(lines.sky), "camera": line(lines.camera), "look": line(self.definition.look_made),
             }));
         };
         let (entity, handle) = self.dev_entity(id)?;
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let mut live = Vec::new();
         collect_entities(&world, &mut live);
-        let pool = self.candidate.edit_pool.lock();
+        let pool = self.session.world.candidate.edit_pool.lock();
         let makers = &pool.expect("structural edit pool").makers;
         let made = makers.of(entity);
         let of_line = live
@@ -355,7 +364,7 @@ impl TestGame {
         let of_prefab = live
             .iter()
             .filter(|(_, other)| prefab.is_some() && self.dev_origin(&world, *other) == prefab);
-        let mut keys = self.authority.program.prefabs.keys_and_names();
+        let mut keys = self.definition.program.prefabs.keys_and_names();
         let name = keys
             .find(|(key, _)| Some(*key) == prefab)
             .map(|(_, name)| name);

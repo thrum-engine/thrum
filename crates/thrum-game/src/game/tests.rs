@@ -1,0 +1,167 @@
+use crate::{Content, Game, LevelMut3d, Scene, Sky, Water, Weather};
+
+#[test]
+fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
+    use crate::prelude::*;
+    use std::sync::Arc;
+    fn shared<T: Send + Sync>() {}
+    #[derive(Resource)]
+    struct Meter(u32);
+    #[derive(Resource)]
+    struct Gate(bool);
+
+    fn start(open: bool) -> super::TestGame {
+        Game::new("Two worlds")
+            .resource(Meter(0))
+            .resource(Gate(open))
+            .scene(|scene: &mut Scene| {
+                scene.rules(
+                    (
+                        |mut gate: ResMut<'_, Gate>| gate.0 = false,
+                        |mut meter: ResMut<'_, Meter>| meter.0 += 1,
+                    )
+                        .when(|gate: Res<'_, Gate>| gate.0),
+                );
+            })
+            .test()
+            .unwrap()
+    }
+    shared::<crate::frame::FrameTable>();
+    shared::<crate::frame::FrameCallback>();
+    shared::<crate::rule::Invocation<()>>();
+    shared::<crate::rule::Condition>();
+    shared::<crate::rule::Rule>();
+    shared::<crate::scene::Program>();
+    shared::<super::GameDefinition>();
+
+    let mut open = start(true);
+    let definition = Arc::clone(&open.definition);
+    std::thread::scope(|scope| {
+        let other = scope.spawn(move || {
+            let mut shut = start(false);
+            shut.session.world.authority.bound =
+                definition.program.bind(&shut.session.world.runtime);
+            shut.session.world.authority.program = Arc::clone(&definition.program);
+            shut.definition = definition;
+            for _ in 0..50 {
+                shut.step().unwrap();
+                assert_eq!(shut.resource::<Meter>().unwrap().0, 0);
+                shut.rewind(1).unwrap();
+            }
+        });
+        for _ in 0..50 {
+            open.step().unwrap();
+            assert_eq!(open.resource::<Meter>().unwrap().0, 1);
+            open.rewind(1).unwrap();
+        }
+        other.join().unwrap();
+    });
+}
+
+fn face(game: &Game, weather: bool, water: bool) {
+    let face: serde_json::Value = serde_json::from_str(&game.__face()).expect("game face");
+    assert_eq!(face["is_3d"], true);
+    assert_eq!(face["uses_weather"], weather);
+    assert_eq!(face["uses_water"], water);
+}
+
+#[test]
+fn the_export_keeps_three_dimensions_when_a_rule_uses_them_without_a_camera() {
+    #[derive(crate::Resource)]
+    struct Spawn {
+        active: Option<[crate::Body3d; 2]>,
+    }
+    fn count(_: crate::Query<'_, &crate::Body3d>) {}
+    fn stands(_: crate::Space3d<'_>) {}
+    let game = Game::new("Server").scene(|scene: &mut Scene| scene.rules(stands));
+    face(&game, false, false);
+    face(
+        &Game::new("Server").scene(|scene: &mut Scene| scene.rules(count)),
+        false,
+        false,
+    );
+    face(
+        &Game::new("Server")
+            .component::<crate::Collider3d>()
+            .scene(|_: &mut Scene| {}),
+        false,
+        false,
+    );
+    face(
+        &Game::new("River").scene(|scene: &mut Scene| scene.weather(Weather::fair())),
+        true,
+        false,
+    );
+    face(
+        &Game::new("Physics")
+            .resource(Spawn { active: None })
+            .scene(|_: &mut Scene| {}),
+        false,
+        false,
+    );
+    let flat = Game::new("Sprite").scene(|scene: &mut Scene| scene.rules(crate::physics::step));
+    let answer: serde_json::Value = serde_json::from_str(&flat.__face()).expect("game face");
+    assert_eq!(answer["is_3d"], false);
+}
+
+#[test]
+fn the_face_covers_inactive_scenes_and_never_plays_a_level_to_choose_its_renderer() {
+    #[derive(Scene)]
+    struct Storm;
+    fn fill(mut level: LevelMut3d<'_>) {
+        level.pour(Water::lake((4, 2)));
+        panic!("export ran a rule");
+    }
+    let fixed = |scene: &mut Scene| scene.sky(Sky::clear().over_clouds(5.0));
+    face(&Game::new("Cloud sea").scene(fixed), false, false);
+    face(
+        &Game::new("Weather")
+            .scene(fixed)
+            .scene(|scene: &mut Scene<Storm>| {
+                scene.sky(Sky::clear());
+                scene.weather(Weather::fair());
+            }),
+        true,
+        false,
+    );
+    face(
+        &Game::new("Pond").scene(|scene: &mut Scene| {
+            fixed(scene);
+            scene.on_enter(fill);
+        }),
+        false,
+        true,
+    );
+}
+
+#[test]
+fn a_water_content_field_is_a_declaration_even_without_a_pour_call_or_content_files() {
+    #[derive(Content)]
+    enum Feature {
+        Dry,
+        Stream(Option<Vec<(Water, u32)>>),
+    }
+    let game = Game::new("Content")
+        .content::<Feature>("features")
+        .scene(|scene: &mut Scene| scene.sky(Sky::clear()));
+    face(&game, false, true);
+}
+
+impl super::TestGame {
+    pub(crate) fn test_state(&self) -> &super::State {
+        &self.session.world.authority.state
+    }
+    pub(crate) fn test_program(&self) -> &super::Program {
+        &self.definition.program
+    }
+
+    pub(crate) fn stored_paths(&self) -> usize {
+        self.session
+            .world
+            .candidate
+            .space
+            .lock()
+            .expect("motion scratch")
+            .path_count()
+    }
+}

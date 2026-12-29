@@ -64,7 +64,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     let (look, reconstruction) = solids.look();
     let limit = solids.limit();
     let mut scene = solids.scene().map_err(FrameError::Render)?;
-    if source.game.borrow_mut().has_weather() {
+    if source.game.borrow_mut().definition.weather {
         scene.rain = Some(solids.standing());
     }
     source.assets.shades.prepare(&mut scene);
@@ -161,7 +161,7 @@ fn report_rate(host: &FrameHost<World, Source>, solids: &Solids) {
         budget: frame.budget,
     });
     let rate = rate(governed, hertz);
-    if let Some(link) = &mut host.source().game.borrow_mut().dev_link {
+    if let Some(link) = &mut host.source().game.borrow_mut().session.dev_link {
         link.rate = Some(rate);
     }
 }
@@ -177,7 +177,7 @@ pub(super) fn report_look(host: &FrameHost<World, Source>) {
     let Some(parts) = solids.report(host.resolved_look()) else {
         return;
     };
-    if let Some(link) = &mut source.game.borrow_mut().dev_link {
+    if let Some(link) = &mut source.game.borrow_mut().session.dev_link {
         link.look = Some(parts);
     }
 }
@@ -188,7 +188,9 @@ impl Source {
         game: &RunningGame,
         source: SourceTick,
     ) -> Result<Arc<PublicationPage>, String> {
-        game.runtime
+        game.session
+            .world
+            .runtime
             .latest()
             .filter(|page| {
                 let id = page.id();
@@ -210,7 +212,7 @@ impl Source {
     ) -> Result<f32, String> {
         let mut game = self.game.borrow_mut();
         Self::page(&game, source)?;
-        let now = game.screen.observed;
+        let now = game.presentation.screen.observed;
         let dt = now.saturating_sub(self.clock.replace(now)).as_secs_f32();
         let extent = extent.map(|axis| axis as f32);
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
@@ -221,7 +223,7 @@ impl Source {
             .written
             .take()
         {
-            game.screen.session.ticket_copy_result = Some(written);
+            game.presentation.screen.session.ticket_copy_result = Some(written);
         }
         // A replay on a page has them from nowhere else, and needs them before it goes on.
         #[cfg(not(thrum_flat))]
@@ -233,15 +235,29 @@ impl Source {
                 .map_err(|error| error.to_string())?;
         }
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
-        if let Some(ticket) = game.screen.session.ticket_copy.get_mut().take() {
+        if let Some(ticket) = game
+            .presentation
+            .screen
+            .session
+            .ticket_copy
+            .get_mut()
+            .take()
+        {
             self.ticket_clipboard.lock().expect("ticket clipboard").copy = Some(ticket);
         }
         #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
         {
             if let Some(written) = super::super::web::take_copy_result() {
-                game.screen.session.ticket_copy_result = Some(written);
+                game.presentation.screen.session.ticket_copy_result = Some(written);
             }
-            if let Some(text) = game.screen.session.ticket_copy.get_mut().take() {
+            if let Some(text) = game
+                .presentation
+                .screen
+                .session
+                .ticket_copy
+                .get_mut()
+                .take()
+            {
                 super::super::web::copy_text(&text);
             }
         }
@@ -268,7 +284,7 @@ impl Source {
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
             let uses = |uses: Option<&UsesDraw3d>| uses.map(|uses| uses.thrown.set(drawn.thrown()));
-            game.screen.with_value::<UsesDraw3d, _>(uses);
+            game.presentation.screen.with_value::<UsesDraw3d, _>(uses);
         }
         let seconds = self
             .draw(source, alpha, extent)
@@ -291,10 +307,10 @@ impl Source {
         }
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
-            drawn.write(&game.screen, &self.assets.catalog);
+            drawn.write(&game.presentation.screen, &self.assets.catalog);
             #[cfg(target_arch = "wasm32")]
             {
-                let looks = game.screen.looks.borrow();
+                let looks = game.presentation.screen.looks.borrow();
                 let info = looks.particles.as_deref();
                 let info = info.map_or((0, 0), |p| (p.last_settle_ns, p.settled3d.len()));
                 self.last_particles.set(info);

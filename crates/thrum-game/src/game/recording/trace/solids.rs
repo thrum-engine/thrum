@@ -36,9 +36,9 @@ fn bounds(view: View, extent: [f32; 2], shown: &ShownAs) -> Option<[f32; 4]> {
 impl super::Screen {
     pub(super) fn drawn_models(&self, game: &TestGame, view: View, items: &mut Value) {
         let extent = self.extent.map(|axis| axis as f32);
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         let showing = game.committed().showing(1.0, Some(&looks));
-        let world = game.runtime.read();
+        let world = game.session.world.runtime.read();
         let mut entities = Vec::new();
         crate::runtime::collect_entities(&world, &mut entities);
         for (entity, handle) in entities {
@@ -79,7 +79,7 @@ const LISTED: usize = 32;
 
 /// What `Draw3d` drew: each burst and stream with a particle alive, the lines and the decals.
 fn drawn(game: &TestGame, view: View, extent: [f32; 2], items: &mut Value) {
-    let looks = game.screen.looks.borrow();
+    let looks = game.presentation.screen.looks.borrow();
     let groups = looks.particles.iter().flat_map(|all| &all.groups);
     let effects: Vec<_> = groups
         .filter(|group| group.alive > 0)
@@ -115,7 +115,7 @@ pub(super) fn prefab<'a>(
     handle: thrum_core::Handle,
 ) -> Option<&'a str> {
     let id = game.dev_origin(world, handle)?;
-    let prefabs = &game.authority.program.prefabs;
+    let prefabs = &game.definition.program.prefabs;
     prefabs
         .keys_and_names()
         .find_map(|(key, name)| (key == id).then_some(name))

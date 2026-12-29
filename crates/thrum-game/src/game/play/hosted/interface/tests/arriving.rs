@@ -76,13 +76,17 @@ fn game(frame: Frame) -> Game {
 }
 
 fn pressed(game: &crate::TestGame) -> [u32; 3] {
-    game.screen.value::<Pressed>().expect("a count").0
+    game.presentation
+        .screen
+        .value::<Pressed>()
+        .expect("a count")
+        .0
 }
 
 impl Shown {
     /// The name of what has the focus, which the game and what is drawn agree about.
     fn on(&self) -> Option<String> {
-        let interface = self.game.screen.interface.borrow();
+        let interface = self.game.presentation.screen.interface.borrow();
         assert_eq!(interface.focus, self.display.focused(), "one focus");
         let mut controls = interface.controls();
         controls

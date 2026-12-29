@@ -82,7 +82,11 @@ impl Shown {
     }
 
     fn me(&self) -> Me {
-        self.game.screen.value::<Me>().expect("a screen value")
+        self.game
+            .presentation
+            .screen
+            .value::<Me>()
+            .expect("a screen value")
     }
 }
 
@@ -172,7 +176,7 @@ fn a_pad_writes_from_a_sheet_of_letters() {
         shown.pad(PadIntent::Down);
     }
     let on = |shown: &Shown| {
-        let interface = shown.game.screen.interface.borrow();
+        let interface = shown.game.presentation.screen.interface.borrow();
         let mut controls = interface.controls();
         let control = controls.find(|control| Some(control.id) == interface.focus);
         control.map(|control| control.label.clone())
@@ -193,7 +197,7 @@ fn a_pad_writes_from_a_sheet_of_letters() {
 #[test]
 fn cancel_puts_the_sheet_of_letters_away_and_a_keyboard_writes_on() {
     let on_field = |shown: &Shown| {
-        let interface = shown.game.screen.interface.borrow();
+        let interface = shown.game.presentation.screen.interface.borrow();
         interface.focus.is_some_and(|id| interface.is_field(id))
     };
     let open = || {
@@ -227,7 +231,7 @@ fn a_finger_brings_up_the_systems_keyboard_and_the_field_stands_over_it() {
         shown.display = shown.display.read_by(&reader);
         let tell = |shown: &mut Shown| {
             shown.pictures(4);
-            let interface = shown.game.screen.interface.borrow();
+            let interface = shown.game.presentation.screen.interface.borrow();
             shown.display.enlarge(&shown.game);
             shown.display.tell(&interface, shown.now);
         };
@@ -266,7 +270,7 @@ fn a_finger_brings_up_the_systems_keyboard_and_the_field_stands_over_it() {
 fn hear(shown: &mut Shown, reader: &Reader) -> Option<thrum_ui::Spoken> {
     shown.now += std::time::Duration::from_secs(1);
     shown.pictures(2);
-    let interface = shown.game.screen.interface.borrow();
+    let interface = shown.game.presentation.screen.interface.borrow();
     shown.display.tell(&interface, shown.now);
     drop(interface);
     reader.take()

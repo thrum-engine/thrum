@@ -24,7 +24,7 @@ impl Hosted {
     /// listens to it.
     pub(in crate::game::play) fn keep_heard(&mut self, only: Option<&str>) -> Result<(), String> {
         if let Some(game) = &mut self.game
-            && let Some(output) = &mut game.screen.speaker.get_mut().output
+            && let Some(output) = &mut game.presentation.screen.speaker.get_mut().output
         {
             output.keep_all();
             output.only(only)?;
@@ -42,7 +42,7 @@ impl Hosted {
         #[cfg(thrum_ui)]
         let interface = self
             .has_interface
-            .then(|| interface::Display::new(&game.theme))
+            .then(|| interface::Display::new(&game.definition.theme))
             .transpose()?
             .map(SceneState::new);
         let world = World {
@@ -97,13 +97,13 @@ impl Unseen {
             // What the player's keys and mouse reach is where it was laid out.
             let mut interface = interface.borrow_mut();
             interface.enlarge(&game);
-            let draft = game.screen.interface.borrow();
+            let draft = game.presentation.screen.interface.borrow();
             drop(interface.paint(self.extent, &draft.draft, None, |_| {}));
         }
         game.screen().__picture_submitted();
         #[cfg(thrum_ui)]
         if let Some(interface) = &self.world.interface {
-            let mut shown = game.screen.interface.borrow_mut();
+            let mut shown = game.presentation.screen.interface.borrow_mut();
             interface.borrow_mut().submitted(&mut shown, now);
         }
         Ok(())
@@ -116,7 +116,7 @@ impl Unseen {
 
     /// Whether the recording that plays the game has ended.
     pub(in crate::game::play) fn is_over(&self) -> bool {
-        self.world.game.borrow_mut().replay_finished
+        self.world.game.borrow_mut().session.record.replay_finished
     }
 
     pub(in crate::game::play) fn world(&self) -> &World {

@@ -40,14 +40,14 @@ fn replayed(run: Recording) -> Result<Hosted> {
     });
     game.__listen_to(sounds.into())?;
     // Its pictures are the host's.
-    game.listening = false;
+    game.presentation.listening = false;
     Hosted::new(game, Assets::default(), None)
 }
 
 #[test]
 fn a_take_of_a_held_game_is_heard_to_its_end() -> Result {
     let mut played = game().start_for_tool(None, None)?;
-    played.screen.tool_hold = Some(false);
+    played.presentation.screen.tool_hold = Some(false);
     played.pause();
     played.step()?;
     let start = played.__take_reload_handoff()?;

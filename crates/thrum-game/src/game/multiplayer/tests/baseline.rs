@@ -169,9 +169,14 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
         windowed_host: true,
     });
     peer.game
+        .session
+        .world
         .runtime
         .set_crew_policy(thrum_core::sim::CrewPolicy::Serial);
-    peer.game.screen.set_value("replica-only screen state");
+    peer.game
+        .presentation
+        .screen
+        .set_value("replica-only screen state");
     let before = peer.digest();
     assert!(peer.restore(tick - 1, &bytes).is_err());
     assert!(peer.restore(tick, &bytes[..bytes.len() - 1]).is_err());
@@ -182,13 +187,13 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
     peer.identity = IDENTITY;
     peer.restore(tick, &bytes).unwrap();
     assert_eq!(
-        peer.game.runtime.crew_policy(),
+        peer.game.session.world.runtime.crew_policy(),
         thrum_core::sim::CrewPolicy::Serial
     );
 
     assert_eq!(peer.tick(), tick);
     assert_eq!(
-        peer.game.screen.value::<&str>(),
+        peer.game.presentation.screen.value::<&str>(),
         Some("replica-only screen state")
     );
     assert_eq!(peer.game.resource::<Age>().unwrap(), Age(11));
@@ -222,12 +227,12 @@ fn the_baseline_is_atomic_and_restores_the_wall_offer_roster_and_digest() {
 }
 
 fn assert_tile_submission(game: &crate::TestGame) {
-    let tiles = game.authority.program.level(0).0;
+    let tiles = game.definition.program.level(0).0;
     let mut submissions = Vec::new();
-    for (_, draw) in game.authority.state.level.drawn_layers(tiles) {
+    for (_, draw) in game.session.world.authority.state.level.drawn_layers(tiles) {
         draw.visit(
             tiles,
-            &game.authority.program.content,
+            &game.definition.program.content,
             |sheet, tile, at, _, _| {
                 submissions.push((sheet.to_owned(), tile.to_owned(), at));
             },
@@ -586,7 +591,7 @@ fn a_reliable_command_reaches_the_committed_world_once_over_a_conditioned_link()
             // Only the payload travels. The receiving world names the
             // sender using the sending slot and its committed stay.
             let message = crate::input::command::Message::new(Player::FIRST, SetAge(300)).unwrap();
-            let action = Sample::command(&message, &game.authority.program).unwrap();
+            let action = Sample::command(&message, &game.definition.program).unwrap();
             command_id = Some(client.command(&action).unwrap());
         }
         while let Some(result) = client.result() {

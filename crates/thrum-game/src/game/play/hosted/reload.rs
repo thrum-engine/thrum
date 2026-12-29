@@ -25,7 +25,8 @@ use crate::TestGame;
 pub(super) fn apply_pending(host: &mut FrameHost<World, Source>) -> Result<(), GameError> {
     let pending = {
         let mut game = host.source().game.borrow_mut();
-        game.dev_link
+        game.session
+            .dev_link
             .as_mut()
             .and_then(|link| link.pending_code_reload.take())
     };
@@ -108,10 +109,12 @@ pub(super) fn install_program(
     new_assets: Assets,
     kept_world: bool,
 ) -> Result<(), GameError> {
-    let new_capacity = u32::try_from(new_test_game.runtime.read().capacity()).unwrap_or(u32::MAX);
+    let new_capacity =
+        u32::try_from(new_test_game.session.world.runtime.read().capacity()).unwrap_or(u32::MAX);
     #[cfg(thrum_ui)]
     let new_has_interface = new_assets.has_pictures()
         || new_test_game
+            .definition
             .frames
             .iter()
             .flatten()
@@ -129,18 +132,18 @@ pub(super) fn install_program(
         && source.assets.pending_shader.is_none()
         && source.assets.shades.supports(&new_test_game)
         && source.assets.catalog.matches_prepared(&new_assets)
-        && scene_lighting(&source.game.borrow_mut().views) == scene_lighting(&new_test_game.views)
+        && scene_lighting(&source.game.borrow_mut().definition.views) == scene_lighting(&new_test_game.definition.views)
         && source.solids.as_ref().is_none_or(|solids| {
             solids.holds_levels_of(&new_test_game)
                 && solids.holds_lands_of(&new_test_game)
                 && solids.draws(&new_test_game)
         })
-        && source.drawn3d.is_some() == new_test_game.art.drawn.is_some()
+        && source.drawn3d.is_some() == new_test_game.definition.art.drawn.is_some()
         && (source.solids.is_none()
             || outdoors::Outdoors::draws(source.outdoors.as_ref(), &new_test_game))
         // The maps of the clouds turn with the ticks, and a save can change a paused game's sky.
-        && source.game.borrow_mut().weather() == new_test_game.weather()
-        && u32::try_from(source.game.borrow_mut().runtime.read().capacity()) == Ok(new_capacity)
+        && source.game.borrow_mut().session.world.authority.state.weather() == new_test_game.session.world.authority.state.weather()
+        && u32::try_from(source.game.borrow_mut().session.world.runtime.read().capacity()) == Ok(new_capacity)
         && new_test_game.max_particle_capacity() <= source.game.borrow_mut().max_particle_capacity()
     {
         content::install(host, new_test_game, Some(new_assets));
@@ -148,9 +151,11 @@ pub(super) fn install_program(
     }
 
     #[cfg(thrum_ui)]
-    let new_interface_display =
-        interface::Display::for_reload(Some(&new_test_game.theme), host.source().interface_output)?
-            .map(|display| SceneState::new(display.read_by(&host.source().reader)));
+    let new_interface_display = interface::Display::for_reload(
+        Some(&new_test_game.definition.theme),
+        host.source().interface_output,
+    )?
+    .map(|display| SceneState::new(display.read_by(&host.source().reader)));
     let cooked: Option<thrum_asset_gpu::CookedSource> = new_assets.store.clone().map(Into::into);
     let soils = cooked.clone();
     let sprite_capacity = if new_assets.frames.is_empty() {
@@ -167,7 +172,7 @@ pub(super) fn install_program(
         0
     };
     let mut scene = shape_sprite_scene(frame_capacity);
-    scene.set_lighting(scene_lighting(&new_test_game.views));
+    scene.set_lighting(scene_lighting(&new_test_game.definition.views));
     scene.world_capacity = new_capacity
         .checked_add(sprite_capacity)
         .and_then(|total| total.checked_add(tile_capacity))
@@ -187,7 +192,7 @@ pub(super) fn install_program(
     let (drawn, drawer) = new_test_game.prepare_drawn(contribution.as_ref()).unzip();
     let still = {
         let game = host.source().game.borrow_mut();
-        let link = game.dev_link.as_ref();
+        let link = game.session.dev_link.as_ref();
         link.is_some_and(|link| link.offscreen_extent.is_some())
     };
     let device = host.device_capabilities().clone();
@@ -202,7 +207,7 @@ pub(super) fn install_program(
             .map(thrum_asset_gpu::CookedAssets::lease);
         solids.read_assets(&new_test_game, soils, lease);
         let mut scene = solids.scene().map_err(FrameError::Render)?;
-        if new_test_game.has_weather() {
+        if new_test_game.definition.weather {
             scene.rain = Some(solids.standing());
         }
         reader.shades.prepare(&mut scene);
@@ -219,7 +224,7 @@ pub(super) fn install_program(
     {
         let mut current = source.game.borrow_mut();
         content::replace(&mut current, new_test_game, &reader.catalog);
-        if let Some(link) = current.dev_link.as_mut() {
+        if let Some(link) = current.session.dev_link.as_mut() {
             link.cooked = stats;
         }
     }

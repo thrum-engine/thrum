@@ -81,20 +81,26 @@ impl TestGame {
 
     /// The failure that the game waits at. One that was tried again and has not come back is over.
     pub(super) fn stopped(&self) -> Option<&Stopped> {
-        let stopped = self.screen.stopped.as_deref();
+        let stopped = self.presentation.screen.stopped.as_deref();
         stopped.filter(|stopped| stopped.waits)
     }
 
     /// Stay at the last tick that worked, because of this error.
     pub(in crate::game) fn stop_at(&mut self, error: &Error) {
-        self.screen.stopped = Some(Box::new(Stopped::by(error)));
+        self.presentation.screen.stopped = Some(Box::new(Stopped::by(error)));
         self.say_stopped();
     }
 
     /// Tell the maker and every tool, once.
     pub(in crate::game) fn say_stopped(&mut self) {
-        let tick = self.runtime.tick();
-        let Some(stopped) = self.screen.stopped.as_mut().filter(|now| !now.said) else {
+        let tick = self.session.world.runtime.tick();
+        let Some(stopped) = self
+            .presentation
+            .screen
+            .stopped
+            .as_mut()
+            .filter(|now| !now.said)
+        else {
             return;
         };
         stopped.said = true;
@@ -103,16 +109,16 @@ impl TestGame {
             "{message}\nThe game waits after tick {tick}. Save a correction, and it goes on from there."
         ));
         let event = json!({"event": "fault", "tick": tick, "result": stopped.told});
-        if let Some(link) = &mut self.dev_link {
+        if let Some(link) = &mut self.session.dev_link {
             link.send(&event);
         }
     }
 
     /// Run again what failed, as a tool that steps the game or a changed file asks.
     pub(in crate::game) fn try_again(&mut self) {
-        if let Some(stopped) = &mut self.screen.stopped {
+        if let Some(stopped) = &mut self.presentation.screen.stopped {
             stopped.waits = false;
-            if let Some(left_out) = &mut self.screen.left_out {
+            if let Some(left_out) = &mut self.presentation.screen.left_out {
                 left_out.clear();
             }
         }
@@ -123,14 +129,14 @@ impl TestGame {
         self.try_again();
         act(self).inspect_err(|error| {
             if error.fault().is_some() {
-                self.screen.stopped = Some(Box::new(Stopped::by(error)));
+                self.presentation.screen.stopped = Some(Box::new(Stopped::by(error)));
             }
         })
     }
 
     /// A tick of the game's rules worked, so what failed before is over. A tool may have stepped it.
     pub(in crate::game) fn worked(&mut self) {
-        self.screen.stopped = None;
+        self.presentation.screen.stopped = None;
     }
 }
 
@@ -168,7 +174,7 @@ mod tests {
         game.set_resource(Left(0))?;
         game.again(|game| game.dev_step(1))?;
         assert!(game.dev_status_value().get("stopped").is_none());
-        assert!(game.authority.state.paused());
+        assert!(game.session.world.authority.state.paused());
         Ok(())
     }
 }

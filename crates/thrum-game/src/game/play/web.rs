@@ -178,7 +178,7 @@ pub(super) fn launch(game: Game) -> Result {
                 game.test().map_err(js)?
             };
             if is_touch_viewport(&window) {
-                game.screen.input.show_touch();
+                game.presentation.screen.input.show_touch();
             }
             #[cfg(feature = "multiplayer")]
             if !live {
@@ -220,7 +220,7 @@ pub(super) fn launch(game: Game) -> Result {
                     .verify_tracks(thrum_asset::Products::Remote(&generation))
                     .map_err(js)?;
             }
-            let mut warning = reload_warning.or_else(|| game.restart_warning.clone());
+            let mut warning = reload_warning.or_else(|| game.session.restart_warning.clone());
             #[cfg(feature = "multiplayer")]
             let mut hosted = if let Some(ticket) = match_join {
                 use super::super::multiplayer::live::RunningGame;
@@ -309,7 +309,7 @@ fn join_tools(
     live: bool,
     paused: bool,
 ) -> std::result::Result<(), JsValue> {
-    if game.playback.is_some() || game.replay_finished {
+    if game.session.record.playback.is_some() || game.session.record.replay_finished {
         #[cfg(thrum_ui)]
         if paused {
             game.park_trace(super::super::assets::Assets::load(module).map_err(js)?);
@@ -319,18 +319,25 @@ fn join_tools(
     } else if !live {
         game.retain_inputs().map_err(js)?;
     }
-    if paused && !game.replay_finished {
-        let brought = game.authority.state.paused();
+    if paused && !game.session.record.replay_finished {
+        let brought = game.session.world.authority.state.paused();
         // The page before was held, and its pause came along, unless it is the player's own.
-        if !brought || !game.authority.state.holds_pause(crate::Player::FIRST) {
-            game.screen.tool_hold = Some(false);
+        if !brought
+            || !game
+                .session
+                .world
+                .authority
+                .state
+                .holds_pause(crate::Player::FIRST)
+        {
+            game.presentation.screen.tool_hold = Some(false);
         }
         if !brought {
             game.pause();
             game.step().map_err(js)?;
         }
     }
-    game.dev_link = Some(Box::new(crate::dev::Connection::browser()));
+    game.session.dev_link = Some(Box::new(crate::dev::Connection::browser()));
     Ok(())
 }
 
@@ -938,10 +945,10 @@ pub(super) fn copy_text(text: &str) {
 /// within the grace.
 #[cfg(feature = "multiplayer")]
 fn open_invite(window: &web_sys::Window, game: &mut crate::TestGame) {
-    if game.screen.session.service.is_some()
+    if game.presentation.screen.session.service.is_some()
         && let Ok(fragment) = window.location().hash()
         && super::super::multiplayer::service::code_in(&fragment).is_some()
     {
-        *game.screen.session.dropped_ticket.get_mut() = Some(fragment);
+        *game.presentation.screen.session.dropped_ticket.get_mut() = Some(fragment);
     }
 }

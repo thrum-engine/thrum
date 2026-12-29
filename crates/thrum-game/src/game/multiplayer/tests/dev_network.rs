@@ -177,6 +177,7 @@ fn real_loopback_conditioner_raises_rtt_preserves_digests_and_reports_metrics() 
         if let Some((_, next)) = replica
             .world_mut()
             .game
+            .session
             .match_network
             .pending_recondition
             .take()
@@ -188,6 +189,7 @@ fn real_loopback_conditioner_raises_rtt_preserves_digests_and_reports_metrics() 
         if let Some((_, next)) = replica
             .world_mut()
             .game
+            .session
             .match_network
             .pending_recondition
             .take()
@@ -204,7 +206,7 @@ fn real_loopback_conditioner_raises_rtt_preserves_digests_and_reports_metrics() 
         } else {
             (lost as f64 / sent as f64).clamp(0.0, 1.0)
         };
-        let net = &mut replica.world_mut().game.match_network;
+        let net = &mut replica.world_mut().game.session.match_network;
         net.rtt_ms = rtt_ms;
         net.loss_rate = loss_rate;
     };
@@ -410,6 +412,7 @@ fn real_loopback_match_for_mcp_network_tool() {
         if let Some((_, next)) = replica
             .world_mut()
             .game
+            .session
             .match_network
             .pending_recondition
             .take()
@@ -421,6 +424,7 @@ fn real_loopback_match_for_mcp_network_tool() {
         if let Some((_, next)) = replica
             .world_mut()
             .game
+            .session
             .match_network
             .pending_recondition
             .take()
@@ -437,7 +441,7 @@ fn real_loopback_match_for_mcp_network_tool() {
         } else {
             (lost as f64 / sent as f64).clamp(0.0, 1.0)
         };
-        let net = &mut replica.world_mut().game.match_network;
+        let net = &mut replica.world_mut().game.session.match_network;
         net.rtt_ms = rtt_ms;
         net.loss_rate = loss_rate;
 

@@ -88,11 +88,11 @@ pub(super) fn prepare(
         place: ScenePlace::default(),
         shown: Mutex::default(),
     };
-    if let Some(land) = game.authority.state.level3d.flooded() {
+    if let Some(land) = game.session.world.authority.state.level3d.flooded() {
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let weather = water_weather(game);
         let water = shown
-            .pour(land, weather, game.look.water)
+            .pour(land, weather, game.presentation.look.water)
             .map_err(FrameError::Scene)?;
         scene.sun_path = water.sun_path_provider().or(scene.sun_path);
         drop(shown);
@@ -120,7 +120,13 @@ fn direct_sun_visible(weather: Option<&Weather>) -> bool {
 
 /// The wind over the water in x and z, ice cover from 0 to 1, and whether direct sun reaches the bed.
 fn water_weather(game: &TestGame) -> WaterWeather {
-    let weather = game.authority.state.resources.get::<Weather>();
+    let weather = game
+        .session
+        .world
+        .authority
+        .state
+        .resources
+        .get::<Weather>();
     let direct_sun = direct_sun_visible(weather);
     weather.map_or(
         WaterWeather {
@@ -144,7 +150,7 @@ impl Lakes {
     /// Bring the water to the level and the weather of the picture.
     pub(in super::super) fn show(&self, game: &TestGame) {
         let shown = &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let land = game.authority.state.level3d.flooded();
+        let land = game.session.world.authority.state.level3d.flooded();
         let same = match (&shown.land, land) {
             (Some(shown), Some(land)) => Arc::ptr_eq(shown, land) || shown.id() == land.id(),
             (None, None) => true,
@@ -161,7 +167,7 @@ impl Lakes {
             return;
         };
         let water: Option<Box<dyn SceneContribution>> =
-            match shown.pour(land, weather, game.look.water) {
+            match shown.pour(land, weather, game.presentation.look.water) {
                 Ok(water) => Some(Box::new(water)),
                 Err(why) => {
                     shown.notice = Some(format!("the level's water cannot be drawn: {why}"));
@@ -798,7 +804,14 @@ mod tests {
                     scene.on_enter(move |mut level: LevelMut3d<'_>| poured(&mut level, which));
                 })
                 .test()?;
-            let land = game.authority.state.level3d.flooded().expect("water");
+            let land = game
+                .session
+                .world
+                .authority
+                .state
+                .level3d
+                .flooded()
+                .expect("water");
             let land = Arc::clone(land);
             let map = super::chart(&land).expect("a map");
             let lattice = land.lattice();
@@ -1005,7 +1018,14 @@ mod tests {
                 });
             })
             .test()?;
-        let land = game.authority.state.level3d.flooded().expect("water");
+        let land = game
+            .session
+            .world
+            .authority
+            .state
+            .level3d
+            .flooded()
+            .expect("water");
         let map = super::chart(land).expect("chart");
         let river = map.river(0).expect("river");
         let sample = &river.charts[0].samples[0];

@@ -256,14 +256,21 @@ impl TestGame {
     /// A copy of the figures' bodies.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn copy_bodies(&self) -> Bodies {
-        Bodies(self.screen.figures.host.as_ref().map(|host| host.copy()))
+        Bodies(
+            self.presentation
+                .screen
+                .figures
+                .host
+                .as_ref()
+                .map(|host| host.copy()),
+        )
     }
 
     /// Give the figures bodies that were copied at the tick this world stands at, so that each goes
     /// on in the same stride and what it wears in the same folds.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn take_bodies(&mut self, bodies: &Bodies) {
-        self.screen.figures.host = bodies.0.as_ref().map(|host| host.copy());
+        self.presentation.screen.figures.host = bodies.0.as_ref().map(|host| host.copy());
         self.sample_figures();
     }
 
@@ -280,8 +287,9 @@ impl TestGame {
     #[doc(hidden)]
     #[cfg(any(feature = "dev", debug_assertions))]
     pub fn __walk_on_from(&mut self, running: &Self) {
-        let taken = self.initial_image.is_some() && self.runtime.tick() == running.runtime.tick();
-        if taken && self.authority.program.rate() == running.authority.program.rate() {
+        let taken = self.session.record.initial_image.is_some()
+            && self.session.world.runtime.tick() == running.session.world.runtime.tick();
+        if taken && self.definition.program.rate() == running.definition.program.rate() {
             self.take_bodies(&running.copy_bodies());
         }
     }
@@ -297,7 +305,7 @@ impl TestGame {
 
     /// Note what every figure did at the tick just committed.
     pub(super) fn sample_figures(&mut self) {
-        self.screen.figures.sampled = Some(self.runtime.tick());
+        self.presentation.screen.figures.sampled = Some(self.session.world.runtime.tick());
         let mut found = self.all_with::<crate::Figure>();
         found.sort_unstable_by_key(|row| row.1);
         let sockets = if found.is_empty() {
@@ -323,8 +331,8 @@ impl TestGame {
 
     /// Everybody who is down or gets up again, in entity order.
     fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
-        let world = self.runtime.read();
-        let bindings = self.authority.bindings();
+        let world = self.session.world.runtime.read();
+        let bindings = self.session.world.authority.bindings();
         let column = bindings.try_read::<crate::Ragdoll>();
         let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
             return Vec::new();
@@ -343,8 +351,8 @@ impl TestGame {
 
     /// Every entity with a component as the last commit left it.
     fn all_with<C: Component>(&self) -> Vec<(thrum_core::Handle, Entity, C)> {
-        let world = self.runtime.read();
-        let bindings = self.authority.bindings();
+        let world = self.session.world.runtime.read();
+        let bindings = self.session.world.authority.bindings();
         let column = bindings.try_read::<C>();
         let Some(Ok(column)) = column.map(|permit| world.column(permit)) else {
             return Vec::new();
@@ -368,19 +376,19 @@ impl TestGame {
             let Some(model) = self.committed().read::<Model>(*handle) else {
                 continue;
             };
-            faults.extend(self.screen.figures.fault(&model));
+            faults.extend(self.presentation.screen.figures.fault(&model));
             let named = figure.does().named();
             if !named.is_empty() {
-                faults.extend(self.screen.figures.stray(&model, &named));
+                faults.extend(self.presentation.screen.figures.stray(&model, &named));
             }
         }
         for (handle, entity, ragdoll) in self.all_with::<crate::Ragdoll>() {
             let limbs = ragdoll.name();
             if found.binary_search_by_key(&entity, |row| row.1).is_err() {
-                faults.extend(self.screen.figures.nobody(limbs));
+                faults.extend(self.presentation.screen.figures.nobody(limbs));
             } else if let Some(model) = self.committed().read::<Model>(handle) {
                 let named = [("LIMBS of a Ragdoll", limbs)];
-                faults.extend(self.screen.figures.stray(&model, &named));
+                faults.extend(self.presentation.screen.figures.stray(&model, &named));
             }
         }
         for (_, entity, socket) in sockets {
@@ -389,15 +397,15 @@ impl TestGame {
             let handle = figure.and_then(|figure| standing.handle(figure));
             if let Some(model) = handle.and_then(|handle| standing.read::<Model>(handle)) {
                 let named = [("socket", socket.name)];
-                faults.extend(self.screen.figures.stray(&model, &named));
+                faults.extend(self.presentation.screen.figures.stray(&model, &named));
             }
         }
         for fault in faults {
             let line = fault.to_string();
-            if self.hosted {
+            if self.session.hosted {
                 crate::notice::say(&line);
             }
-            self.screen.diagnostics.push(line);
+            self.presentation.screen.diagnostics.push(line);
         }
     }
 }
@@ -419,7 +427,13 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn figure(&self, entity: Entity) -> Option<FigureLook> {
-        self.0.screen.figures.host.as_ref()?.look(entity)
+        self.0
+            .presentation
+            .screen
+            .figures
+            .host
+            .as_ref()?
+            .look(entity)
     }
 
     /// Read how a cloth of an entity's [`Model`] hung in the last picture. `None`
@@ -440,7 +454,13 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn cloth(&mut self, entity: Entity, part: crate::ClothPart) -> Option<ClothLook> {
-        self.0.screen.figures.host.as_mut()?.cloth(entity, part)
+        self.0
+            .presentation
+            .screen
+            .figures
+            .host
+            .as_mut()?
+            .cloth(entity, part)
     }
 }
 
@@ -449,8 +469,8 @@ mod registration {
     use crate::{__derive::link_figures, __library_load_scope, Game, Scene, TestGame};
 
     fn shows_figures(game: &mut TestGame) -> bool {
-        game.screen.figures.ensure_host();
-        game.screen.figures.host.is_some()
+        game.presentation.screen.figures.ensure_host();
+        game.presentation.screen.figures.host.is_some()
     }
 
     #[test]

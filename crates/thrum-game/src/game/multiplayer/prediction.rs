@@ -113,15 +113,15 @@ impl PredictedController<MatchWorld> for Controller {
 
     fn read(world: &MatchWorld, slot: usize) -> Option<Snapshot> {
         let game = &world.game;
-        let confirmed = &game.authority.state;
+        let confirmed = &game.session.world.authority.state;
         let occupant = confirmed.roster.occupant(slot)?;
         let entity = occupant
             .character
             .filter(|_| occupant.status == PlayerStatus::Here)?;
-        let handle = game.runtime.handle(entity.stable())?;
+        let handle = game.session.world.runtime.handle(entity.stable())?;
         let reads = world.controller_rules.as_ref()?.reads(confirmed.scene);
-        let bindings = game.authority.bindings();
-        let view = game.runtime.read();
+        let bindings = game.session.world.authority.bindings();
+        let view = game.session.world.runtime.read();
         let columns = Columns(
             reads
                 .columns
@@ -263,11 +263,16 @@ macro_rules! shown_pose {
             fn read(game: &crate::TestGame, entity: Entity) -> crate::Result<Self> {
                 game.get::<crate::$transform>(entity)?;
                 let live = "an entity with a transform is alive";
-                let handle = game.runtime.handle(entity.stable()).expect(live);
-                let whole = &game.screen.prediction.whole;
+                let handle = game
+                    .session
+                    .world
+                    .runtime
+                    .handle(entity.stable())
+                    .expect(live);
+                let whole = &game.presentation.screen.prediction.whole;
                 if whole.on()
-                    && let Some(page) = game.runtime.latest()
-                    && page.id().tick == game.runtime.tick()
+                    && let Some(page) = game.session.world.runtime.latest()
+                    && page.id().tick == game.session.world.runtime.tick()
                 {
                     // A page holds what its pictures draw, and a game can draw nothing that has a place.
                     let showing = game.standing(&page).showing(whole.alpha(), None);

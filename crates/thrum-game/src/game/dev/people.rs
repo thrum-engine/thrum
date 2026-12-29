@@ -21,7 +21,7 @@ impl TestGame {
                 "it has no Figure. Leave `entity` out for everybody who has",
             ));
         }
-        let names = self.dev_names(&self.runtime.read());
+        let names = self.dev_names(&self.session.world.runtime.read());
         let name = |who: Entity| names.get(&who).cloned().unwrap_or_default();
         let everybody = names
             .keys()
@@ -35,7 +35,7 @@ impl TestGame {
         all.truncate(MOST);
         let figures = all.into_iter().map(|who| {
             let mut row = json!({"entity": format!("{:032x}", who.0), "name": name(who)});
-            match self.screen.figures.look(who) {
+            match self.presentation.screen.figures.look(who) {
                 Some(look) => row["picture"] = picture(&look),
                 None => row["picture"] = Value::Null,
             }
@@ -43,7 +43,7 @@ impl TestGame {
         });
         let mut reply = json!({"tick": self.committed_tick(), "figures": figures.collect::<Vec<_>>(), "of": of});
         if worst > 0 {
-            let steps = self.screen.figures.worst(one, worst.min(MOST));
+            let steps = self.presentation.screen.figures.worst(one, worst.min(MOST));
             let steps = steps.into_iter().map(|step| {
                 let entity = format!("{:032x}", step.who.0);
                 json!({

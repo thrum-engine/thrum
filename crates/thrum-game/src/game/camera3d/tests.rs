@@ -35,7 +35,7 @@ fn picture(game: &mut TestGame, dt: f32, alpha: f32) -> Result<View> {
     game.publish_screen_page();
     game.draw_sample(dt, Some(alpha), Some([320.0, 180.0]))?;
     game.submit_screen_interface();
-    Ok(game.screen.view3d.expect("a view"))
+    Ok(game.presentation.screen.view3d.expect("a view"))
 }
 
 /// Two pictures in each tick, as a display of 120 Hz shows them. Returns the last.
@@ -63,8 +63,8 @@ fn alike(view: View, other: View, metres: f32, degrees: f32) {
 /// The view has all that a chase adds: it is wide, the car is nearer for its brakes, and it is seen
 /// from its side.
 fn is_chase(game: &TestGame, view: View) {
-    let state = &game.authority.state;
-    let tick = state.tick_number(game.runtime.tick());
+    let state = &game.session.world.authority.state;
+    let tick = state.tick_number(game.session.world.runtime.tick());
     let car = way(Num::ratio(tick, 60));
     let [x, _, z] = view.forward();
     let looks = (-x).atan2(-z).to_degrees();

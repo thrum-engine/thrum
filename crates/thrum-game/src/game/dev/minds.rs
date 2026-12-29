@@ -24,7 +24,10 @@ impl TestGame {
     /// What one walker, or everybody who walks or has senses, has in mind.
     pub(super) fn dev_minds(&self, entity: Option<&str>) -> Result<Value> {
         let one = entity.map(|id| self.dev_entity(id)).transpose()?;
-        let around = Around::new(self.dev_things(true), &self.authority.state.tree);
+        let around = Around::new(
+            self.dev_things(true),
+            &self.session.world.authority.state.tree,
+        );
         let thinks = |thing: &&Thing| thing.walker.is_some() || thing.senses.is_some();
         let minds = around.things.iter().filter(thinks);
         let mut minds: Vec<&Thing> = minds
@@ -46,8 +49,8 @@ impl TestGame {
 
     /// The world as it stands, for minds to be read in.
     pub(in crate::game) fn dev_stage<'a>(&'a self, around: &'a Around) -> Stage<'a, 'a> {
-        let state = &self.authority.state;
-        let rate = self.authority.program.rate();
+        let state = &self.session.world.authority.state;
+        let rate = self.definition.program.rate();
         Stage {
             around,
             tree: &state.tree,
@@ -55,20 +58,20 @@ impl TestGame {
                 .level3d
                 .view(None, crate::Num::ratio(1, u64::from(rate))),
             ground: state.resource::<WalkersGround3d>(),
-            tick: self.runtime.tick(),
+            tick: self.session.world.runtime.tick(),
             rate,
         }
     }
 
     /// Everything with a place in the scene, each with a name of its own when they are asked for.
     pub(in crate::game) fn dev_things(&self, named: bool) -> Vec<Thing> {
-        let world = self.runtime.read();
+        let world = self.session.world.runtime.read();
         let names = if named {
             self.dev_names(&world)
         } else {
             HashMap::new()
         };
-        let tree = &self.authority.state.tree;
+        let tree = &self.session.world.authority.state.tree;
         let own = |who| self.get::<Transform3d>(who).ok();
         let mut things: Vec<Thing> = lives(&world)
             .filter_map(|(who, _)| {
@@ -90,14 +93,14 @@ impl TestGame {
     /// The names that everybody has now.
     #[cfg(feature = "sound")]
     pub(in crate::game) fn dev_names_now(&self) -> HashMap<Entity, String> {
-        self.dev_names(&self.runtime.read())
+        self.dev_names(&self.session.world.runtime.read())
     }
 
     /// A short name for everybody: his prefab's, or else that of the component of the game's own that
     /// fewest others have, first of all one without fields, which says what he is. Where several share
     /// it they have numbers.
     pub(super) fn dev_names(&self, world: &WorldRead<'_>) -> HashMap<Entity, String> {
-        let program = &self.authority.program;
+        let program = &self.definition.program;
         let prefabs: HashMap<_, _> = program.prefabs.keys_and_names().collect();
         let own = program.columns.iter().filter(|column| {
             !column.name.starts_with("thrum") || column.type_id == TypeId::of::<Player>()

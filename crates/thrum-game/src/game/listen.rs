@@ -30,12 +30,12 @@ impl TestGame {
     /// # Errors
     /// The game has no sounds, or they are not cooked.
     pub fn listen(&mut self) -> Result {
-        let assets = match self.rules_module {
+        let assets = match self.definition.rules_module {
             Some(module) => super::assets::Assets::load(module)?,
             None => super::assets::Assets::default(),
         };
         let silent = assets.sounds.is_empty() && assets.tracks.is_empty();
-        if silent && self.has_weather() {
+        if silent && self.definition.weather {
             // Its rain is heard with no recording.
             return self.listen_to(Box::new(Given::named(Vec::new())), &[], &[]);
         }
@@ -82,10 +82,14 @@ impl TestGame {
         let mixer = Mixer::unheard().map_err(|why| Error::invalid("listen", why))?;
         let deep = self.is_3d();
         let mut output = Output::new(Box::new(mixer), products, sounds, tracks, deep);
-        output.begins(self.screen.seconds_f64);
+        output.begins(self.presentation.screen.seconds_f64);
         output.keep_all();
-        self.screen.speaker.get_mut().hear_through(output);
-        self.listening = true;
+        self.presentation
+            .screen
+            .speaker
+            .get_mut()
+            .hear_through(output);
+        self.presentation.listening = true;
         Ok(())
     }
 
@@ -107,12 +111,13 @@ impl TestGame {
 
     /// Show the picture after a tick of a game that is listened to.
     pub(super) fn hear_tick(&mut self) -> Result {
-        if self.listening {
-            let tick = crate::Num::ratio(1, u64::from(self.authority.program.rate()));
+        if self.presentation.listening {
+            let tick = crate::Num::ratio(1, u64::from(self.definition.program.rate()));
             // Only a tool steps a game that a tool holds.
             #[cfg(all(feature = "dev", thrum_play))]
             {
-                self.screen.speaker.get_mut().stepped = self.screen.tool_hold.is_some();
+                self.presentation.screen.speaker.get_mut().stepped =
+                    self.presentation.screen.tool_hold.is_some();
             }
             self.draw(tick.float())?;
             self.submit_screen_picture();
@@ -122,10 +127,11 @@ impl TestGame {
 
     /// What a player would have heard in the last seconds, if it is kept.
     pub(super) fn hear_last(&self, seconds: f64) -> Option<Heard> {
-        let mut speaker = self.screen.speaker.borrow_mut();
+        let mut speaker = self.presentation.screen.speaker.borrow_mut();
         let (frames, mut report) = speaker.listen(seconds)?;
         drop(speaker);
         if let Some(sounded) = self
+            .presentation
             .screen
             .sounded
             .as_ref()
@@ -157,7 +163,7 @@ impl TestGame {
         }
         // The last tick's sounds are played by the picture after it.
         self.finish_unseen_tick()?;
-        let stepped = f64::from(ticks) / f64::from(self.authority.program.rate());
+        let stepped = f64::from(ticks) / f64::from(self.definition.program.rate());
         let stepped = if ticks == 0 { 10.0 } else { stepped };
         let seconds = seconds.unwrap_or(stepped);
         if seconds.is_nan() || seconds <= 0.0 {
@@ -182,7 +188,7 @@ impl TestGame {
     /// Hear one sound by itself from now on, or all of them again.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn hear_only(&mut self, sound: Option<&str>) -> Result {
-        let output = self.screen.speaker.get_mut().output.as_mut();
+        let output = self.presentation.screen.speaker.get_mut().output.as_mut();
         let heard = output.map_or(Ok(()), |output| output.only(sound));
         heard.map_err(|why| Error::invalid("listen", why))
     }

@@ -284,7 +284,7 @@ const fn mesh_of(pool: u32) -> u32 {
 
 /// What a glow of 1 is worth in this picture: in the material table of the shapes, and in a model's own.
 pub(super) fn glow(game: &TestGame) -> [f32; 2] {
-    let light = white_in(game.screen.value::<Sky>().unwrap_or_default());
+    let light = white_in(game.presentation.screen.value::<Sky>().unwrap_or_default());
     [GLOW * light, super::props::GLOW]
 }
 
@@ -421,7 +421,12 @@ impl Solids {
     ) -> Self {
         let binding = device.limits().max_storage_buffer_binding_size;
         let pictures = Shown::new(cooked.clone(), assets.map(CookedAssets::lease));
-        let reconstruction = game.look.drawn().sampling.reconstruction(device);
+        let reconstruction = game
+            .presentation
+            .look
+            .drawn()
+            .sampling
+            .reconstruction(device);
         let lands = Lands::of(game, cooked);
         Self::of(game, capacity, reconstruction, binding, (lands, pictures))
     }
@@ -435,12 +440,17 @@ impl Solids {
         device: &DeviceCapabilities,
     ) -> Self {
         let retained = self.retained.borrow();
-        let reconstruction = game.look.drawn().sampling.reconstruction(device);
+        let reconstruction = game
+            .presentation
+            .look
+            .drawn()
+            .sampling
+            .reconstruction(device);
         let lands = Lands::again(retained.lands.as_ref(), game);
         let binding = retained.level.binding();
         let pictures = Shown::new(None, None);
         Self {
-            clouds_below: self.clouds_below.again(game.art.bank),
+            clouds_below: self.clouds_below.again(game.definition.art.bank),
             ..Self::of(game, capacity, reconstruction, binding, (lands, pictures))
         }
     }
@@ -465,7 +475,7 @@ impl Solids {
         let mut retained = self.retained.borrow_mut();
         retained.pictures.read(cooked.clone(), lease);
         if let Some(lands) = &mut retained.lands {
-            lands.read(cooked, &game.authority.state.level3d);
+            lands.read(cooked, &game.session.world.authority.state.level3d);
         }
     }
 
@@ -508,9 +518,9 @@ impl Solids {
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn draws(&self, game: &TestGame) -> bool {
         // The exposure is read for each picture.
-        self.asked.exposure(0.0) == game.look.exposure(0.0)
+        self.asked.exposure(0.0) == game.presentation.look.exposure(0.0)
             && self.lens.is_some() == glass(game).is_some()
-            && self.clouds_below.draws(game.art.bank.is_some())
+            && self.clouds_below.draws(game.definition.art.bank.is_some())
     }
 
     /// Whether the picture gives way otherwise, or on another display, than at the last call.
@@ -564,8 +574,12 @@ impl Solids {
             capacity + level.places(),
         );
         materials.extend(wheels.materials());
-        level.follow(&game.authority.state.level3d, &mut materials, |_| ());
-        if let Some(page) = game.runtime.latest() {
+        level.follow(
+            &game.session.world.authority.state.level3d,
+            &mut materials,
+            |_| (),
+        );
+        if let Some(page) = game.session.world.runtime.latest() {
             page.visit(|handle, _| {
                 if let Some(model) = page.component::<Stored<Model>>(handle)
                     && let Some(row) = materials.get_mut(handle.slot as usize)
@@ -576,17 +590,17 @@ impl Solids {
         }
         Self {
             capacity,
-            asked: game.look,
-            drawn_lamps: if game.art.drawn.is_some() {
+            asked: game.presentation.look,
+            drawn_lamps: if game.definition.art.drawn.is_some() {
                 crate::frame::draw3d::MOST_LIGHTS
             } else {
                 0
             },
-            look: game.look.drawn(),
+            look: game.presentation.look.drawn(),
             lens: glass(game),
             reconstruction,
-            weather: game.has_weather(),
-            clouds_below: CloudSea::of(game.art.bank),
+            weather: game.definition.weather,
+            clouds_below: CloudSea::of(game.definition.art.bank),
             #[cfg(feature = "dev")]
             reported: RefCell::new(None),
             #[cfg(feature = "dev")]
@@ -732,7 +746,7 @@ impl Solids {
         assets: &AssetReader,
         table: &mut [MaterialRecord],
     ) {
-        let light = white_in(game.screen.value::<Sky>().unwrap_or_default());
+        let light = white_in(game.presentation.screen.value::<Sky>().unwrap_or_default());
         let mut retained = self.retained.borrow_mut();
         let retained = &mut *retained;
         retained.level.settle();
@@ -761,9 +775,9 @@ impl Solids {
         for slot in retained.changed.drain(..).chain(retained.dressed.drain(..)) {
             table.write(slot, &retained.materials[slot as usize]);
         }
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         for (entity, dressing) in looks.models.iter() {
-            let Some(handle) = game.runtime.handle(entity.stable()) else {
+            let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
                 continue;
             };
             let Some(own) = retained.materials.get(handle.slot as usize).copied() else {
@@ -780,7 +794,7 @@ impl Solids {
             let Some(entity) = look.entity else {
                 continue;
             };
-            let Some(handle) = game.runtime.handle(entity.stable()) else {
+            let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
                 continue;
             };
             let Some(own) = retained.materials.get(handle.slot as usize).copied() else {
@@ -797,7 +811,7 @@ impl Solids {
 
     /// The lamps of the picture the game last drew, in the places the scene was prepared with.
     pub(super) fn lamps(game: &TestGame, places: &mut [SyntheticPointLight]) {
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         let mut lamps = looks.lamps.lights.iter().map(lamp);
         for place in places {
             *place = lamps.next().unwrap_or(SyntheticPointLight::DARK);
@@ -814,6 +828,8 @@ impl Solids {
         rows: &mut PictureRows<'_>,
     ) {
         let Some(page) = game
+            .session
+            .world
             .runtime
             .latest()
             .filter(|page| page.id().tick == source.tick && page.timeline() == source.timeline)
@@ -826,7 +842,7 @@ impl Solids {
             rows.place(ground.row());
         }
         let cuts = &retained.cuts;
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let place = |rows: &mut PictureRows<'_>, entity: Entity| {
             let Some(shown) = game.shown_model(showing, entity) else {
@@ -878,7 +894,7 @@ impl Solids {
             place(rows, entity);
         }
         for entity in &looks.lamps.carried {
-            if let Some(handle) = game.runtime.handle(entity.stable()) {
+            if let Some(handle) = game.session.world.runtime.handle(entity.stable()) {
                 (0..POOLS).for_each(|pool| rows.of_carrier(self.slot(pool, handle.slot)));
             }
         }
@@ -895,15 +911,17 @@ impl Solids {
         game: &TestGame,
         extent: [u32; 2],
     ) -> Result<SceneFrame, FrameError> {
-        let state = &game.authority.state;
-        let shown = game.shown_scene == Some(state.scene_entry);
-        let start = &game.views[state.scene];
+        let state = &game.session.world.authority.state;
+        let shown = game.presentation.shown_scene == Some(state.scene_entry);
+        let start = &game.definition.views[state.scene];
         let view = game
+            .presentation
             .screen
             .view3d
             .filter(|_| shown)
             .unwrap_or_else(|| start.camera3d.unwrap_or_default().view());
         let sky = game
+            .presentation
             .screen
             .value::<Sky>()
             .filter(|_| shown)
@@ -931,51 +949,82 @@ impl Solids {
             view.near,
             far,
         )?
-        .with_history_epoch(game.screen.view3d_cuts);
-        let holds = shown && game.screen.looks.borrow().models.held().next().is_some();
+        .with_history_epoch(game.presentation.screen.view3d_cuts);
+        let holds = shown
+            && game
+                .presentation
+                .screen
+                .looks
+                .borrow()
+                .models
+                .held()
+                .next()
+                .is_some();
         let seen = if holds {
             seen.with_hand(crate::frame::held::REACH)
         } else {
             seen
         };
-        let brighter =
-            game.screen
-                .with_value(|picture: Option<&crate::frame::menu::PictureOptions>| {
-                    picture.map_or(0.0, crate::frame::menu::PictureOptions::stops)
-                });
-        let lens = game.screen.value::<crate::Lens>().filter(|_| shown);
+        let brighter = game.presentation.screen.with_value(
+            |picture: Option<&crate::frame::menu::PictureOptions>| {
+                picture.map_or(0.0, crate::frame::menu::PictureOptions::stops)
+            },
+        );
+        let lens = game
+            .presentation
+            .screen
+            .value::<crate::Lens>()
+            .filter(|_| shown);
         let lens = lens.unwrap_or_default();
         #[cfg(feature = "weather")]
-        let shade = game.weather().map_or(0.0, |weather| {
-            let shown = weather.shown(game.authority.state.rules_wait());
-            thrum_clouds::OpenSky::exposure_reduction(
-                shown.tower,
-                shown.travel,
-                shown.kind,
-                shown.coverage,
-                view.eye,
-            )
-        });
+        let shade = game
+            .session
+            .world
+            .authority
+            .state
+            .weather()
+            .map_or(0.0, |weather| {
+                let shown = weather.shown(game.session.world.authority.state.rules_wait());
+                thrum_clouds::OpenSky::exposure_reduction(
+                    shown.tower,
+                    shown.travel,
+                    shown.kind,
+                    shown.coverage,
+                    view.eye,
+                )
+            });
         #[cfg(not(feature = "weather"))]
         let shade = 0.0;
-        let exposure = game.look.exposure + brighter + lens.stops() - shade;
+        let exposure = game.presentation.look.exposure + brighter + lens.stops() - shade;
         let mut seen = device_picture::meter_daylight(&seen, exposure, DARKEST_EV)?
-            .with_lens(lens.picture(view.bend, game.screen.seconds_f64))?;
+            .with_lens(lens.picture(view.bend, game.presentation.screen.seconds_f64))?;
         // By day the sky outshines every star, and a view with none does not draw their pass.
         if sky.toward_sun()[1] < 0.0 {
             seen = seen
                 .with_celestial_basis(stars(sky))?
-                .with_celestial_epoch(game.screen.view3d_cuts);
+                .with_celestial_epoch(game.presentation.screen.view3d_cuts);
         }
         self.clouds_below.show(
             &sky,
-            game.authority.state.tick_number(game.runtime.tick()),
-            game.authority.program.rate(),
+            game.session
+                .world
+                .authority
+                .state
+                .tick_number(game.session.world.runtime.tick()),
+            game.definition.program.rate(),
         );
         let snow_cover = game
+            .session
+            .world
+            .authority
+            .state
             .weather()
             .map_or(0.0, |weather| weather.snow_cover_now().float());
         let dust_haze = game
+            .session
+            .world
+            .authority
+            .state
             .weather()
             .map_or(0.0, |weather| weather.dust_now().float());
         let mut air = air(sky, start.ground.as_ref(), eye.y, snow_cover, dust_haze)?;
@@ -984,7 +1033,7 @@ impl Solids {
             air = air
                 .with_view_volume()
                 .with_overlay_exposure_adaptation()
-                .with_overlay_state(game.sky_cover());
+                .with_overlay_state(game.session.world.authority.state.sky_cover());
             seen = seen.with_overcast_adaptation()?;
         }
         Ok(SceneFrame {
@@ -1016,12 +1065,15 @@ fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<En
 
 /// What draws the lens of a game that has one in some scene.
 fn glass(game: &TestGame) -> Option<crate::frame::lens::Glass> {
-    game.views.iter().find_map(|view| Some(view.lens?.1))
+    game.definition
+        .views
+        .iter()
+        .find_map(|view| Some(view.lens?.1))
 }
 
 /// What the scene's ground is made of, where it is level to the horizon.
 fn level_ground(game: &TestGame) -> Option<Material> {
-    game.views[game.authority.state.scene]
+    game.definition.views[game.session.world.authority.state.scene]
         .ground
         .as_ref()?
         .level()
@@ -1132,7 +1184,7 @@ fn on_model(
     if material.cover.laid().is_none() || own.material.cover.laid().is_some() {
         return Covered { material, ..own };
     }
-    let page = game.runtime.latest();
+    let page = game.session.world.runtime.latest();
     let read = page.as_ref().and_then(|page| {
         let model = page.component::<Stored<Model>>(handle)?.0;
         let at = page.component::<Stored<Transform3d>>(handle)?.0;
@@ -1274,7 +1326,7 @@ mod tests {
         }
         // Somebody who waits, and has not moved since the scene began.
         game.spawn((Transform3d::at(2, 0, 4), man))?;
-        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let lands = Lands::of(&game, None);
         let solids = Solids::of(
             &game,
@@ -1288,7 +1340,11 @@ mod tests {
         let mut parted = Vec::new();
         for _ in 0..90 {
             game.step()?;
-            solids.extract(&mut rows, &game.runtime.latest().unwrap(), &game);
+            solids.extract(
+                &mut rows,
+                &game.session.world.runtime.latest().unwrap(),
+                &game,
+            );
             game.screen().picture(true)?;
             let mut retained = solids.retained.borrow_mut();
             let source = retained.source.unwrap();
@@ -1355,7 +1411,7 @@ mod tests {
         for i in 1..=30 {
             game.spawn((Transform3d::at(i, 0, 3), Model::cuboid(1, 2, 1)))?;
         }
-        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = || {
             Solids::of(
                 &game,
@@ -1374,10 +1430,16 @@ mod tests {
         let mut reordered = false;
         for ticks in [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1] {
             game.step_ticks(ticks)?;
-            let page = game.runtime.latest().unwrap();
+            let page = game.session.world.runtime.latest().unwrap();
             // Ask the other extractor for its complete walk, preserving the previous frame.
-            full.retained.borrow_mut().tree_stamp =
-                game.authority.state.tree.stamp().wrapping_add(1);
+            full.retained.borrow_mut().tree_stamp = game
+                .session
+                .world
+                .authority
+                .state
+                .tree
+                .stamp()
+                .wrapping_add(1);
             assert_eq!(
                 sparse.extract(&mut a, &page, &game),
                 full.extract(&mut b, &page, &game)
@@ -1442,7 +1504,7 @@ mod tests {
             let mount = Transform3d::at(0, 1, 0);
             entities.attach(turret).to(hull).keep_local(mount);
         })?;
-        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = Solids::of(
             &game,
             capacity,
@@ -1453,7 +1515,11 @@ mod tests {
         let rows = (capacity * POOLS + 1) as usize;
         let mut rows = RenderExtractor::new(rows, rows);
         let mut row = |game: &TestGame| {
-            solids.extract(&mut rows, &game.runtime.latest().unwrap(), game);
+            solids.extract(
+                &mut rows,
+                &game.session.world.runtime.latest().unwrap(),
+                game,
+            );
             let frame = rows.frame();
             let row = frame.ids().iter().position(|id| *id == turret.0).unwrap();
             let life = frame.generation_at_slot(frame.slots()[row] as usize);
@@ -1503,7 +1569,7 @@ mod tests {
             entities.attach(flag).to(runner).keep_local(ahead);
             flag
         })?;
-        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = Solids::of(
             &game,
             capacity,
@@ -1515,9 +1581,9 @@ mod tests {
         let mut rows = RenderExtractor::new(rows, rows);
         for ticks in [1, 1, 2, 3, 1] {
             game.step_ticks(ticks)?;
-            let page = game.runtime.latest().unwrap();
+            let page = game.session.world.runtime.latest().unwrap();
             let stands = |entity: Entity, alpha| {
-                let handle = game.runtime.handle(entity.stable()).unwrap();
+                let handle = game.session.world.runtime.handle(entity.stable()).unwrap();
                 let showing = game.standing(&page).showing(alpha, None);
                 let stood = showing.place::<Transform3d>(handle, entity).unwrap();
                 stood.pose.position
@@ -1574,7 +1640,7 @@ mod tests {
             }
         })?;
         game.step()?;
-        let page = game.runtime.latest().unwrap();
+        let page = game.session.world.runtime.latest().unwrap();
         let placed = |looks: &Looks| {
             let showing = game.standing(&page).showing(0.5, Some(looks));
             elsewhere(looks, showing, &[])
@@ -1656,7 +1722,7 @@ mod tests {
         let cart = game.spawn((Transform3d::ORIGIN, cube()))?;
         let load = game.spawn((Transform3d::at(0, 1, -2), cube()))?;
         game.set_resource(Pair(Some(cart), Some(load)))?;
-        let capacity = u32::try_from(game.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = Solids::of(
             &game,
             capacity,
@@ -1669,7 +1735,11 @@ mod tests {
         let mut last = [None; 2];
         for tick in 1..=10 {
             game.step()?;
-            solids.extract(&mut rows, &game.runtime.latest().unwrap(), &game);
+            solids.extract(
+                &mut rows,
+                &game.session.world.runtime.latest().unwrap(),
+                &game,
+            );
             let frame = rows.frame();
             for (entity, last) in [cart, load].into_iter().zip(&mut last) {
                 let row = frame.ids().iter().position(|id| *id == entity.0).unwrap();

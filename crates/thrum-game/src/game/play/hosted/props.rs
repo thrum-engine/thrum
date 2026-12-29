@@ -306,13 +306,15 @@ impl Props {
         alpha: f32,
     ) -> BTreeSet<usize> {
         let Some(page) = game
+            .session
+            .world
             .runtime
             .latest()
             .filter(|page| page.id().tick == source.tick && page.timeline() == source.timeline)
         else {
             return BTreeSet::new();
         };
-        let looks = game.screen.looks.borrow();
+        let looks = game.presentation.screen.looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let (mut list, mut joints) = self.spare.take();
         page.visit(|handle, _| {
@@ -332,7 +334,7 @@ impl Props {
             else {
                 return;
             };
-            if game.screen.figures.waits(entity) {
+            if game.presentation.screen.figures.waits(entity) {
                 return;
             }
             let own = shown.model.material;
@@ -346,7 +348,7 @@ impl Props {
                 pose: shown.pose,
                 scale: shown.scale,
                 played: shown.played,
-                figure: game.screen.figures.drawn(entity),
+                figure: game.presentation.screen.figures.drawn(entity),
                 held: shown.held,
                 key: u64::from(handle.slot),
                 life: solids.life(handle, shown.held.is_some()),
@@ -371,11 +373,11 @@ impl Props {
             };
             self.add((&mut list, &mut joints), (models, shades), &shown);
         });
-        let state = &game.authority.state;
+        let state = &game.session.world.authority.state;
         let time = (
             state.tick_number(source.tick),
             state.way_through(alpha),
-            game.authority.program.rate(),
+            game.definition.program.rate(),
         );
         for piece in pieces(&state.level3d, time) {
             self.add((&mut list, &mut joints), (models, shades), &piece);
@@ -407,7 +409,7 @@ impl Source {
             {
                 let garments = props.list.garments(index);
                 let clips = props.list.clips(index);
-                let figures = &mut game.screen.figures;
+                let figures = &mut game.presentation.screen.figures;
                 figures.take_gaits(model.id, gaits, garments, &clips);
             }
         }
@@ -501,7 +503,7 @@ mod tests {
                 scene.on_enter(build);
             })
             .test()?;
-        let level = &game.authority.state.level3d;
+        let level = &game.session.world.authority.state.level3d;
         let shown: Vec<_> = pieces(level, (30, 1.0, 60)).collect();
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].pose.position, [1.0, 2.0, 3.0]);

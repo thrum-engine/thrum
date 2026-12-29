@@ -22,10 +22,10 @@ pub(super) struct ShownAs {
 impl TestGame {
     /// The model an entity shows in a picture, or `None` when it shows none.
     pub(super) fn shown_model(&self, showing: Showing<'_>, entity: Entity) -> Option<ShownAs> {
-        if self.authority.state.tree.is_disabled(entity) {
+        if self.session.world.authority.state.tree.is_disabled(entity) {
             return None;
         }
-        let handle = self.runtime.handle(entity.stable())?;
+        let handle = self.session.world.runtime.handle(entity.stable())?;
         let model = showing.standing.read::<Model>(handle)?;
         let stood = showing.shown::<Transform3d>(handle, entity)?;
         Some(ShownAs {
@@ -46,12 +46,20 @@ impl TestGame {
         entity: Entity,
         model: &Model,
     ) -> Option<PlayedPose> {
-        let screened = showing
-            .looks
-            .and_then(|looks| looks.models.get(entity)?.pose(self.screen.seconds));
+        let screened = showing.looks.and_then(|looks| {
+            looks
+                .models
+                .get(entity)?
+                .pose(self.presentation.screen.seconds)
+        });
         screened.or_else(|| {
-            let tick = self.authority.state.tick_number(showing.standing.tick());
-            let rate = self.authority.program.rate();
+            let tick = self
+                .session
+                .world
+                .authority
+                .state
+                .tick_number(showing.standing.tick());
+            let rate = self.definition.program.rate();
             let played = model.played?;
             Some(played.pose(tick, showing.alpha, rate))
         })
@@ -83,9 +91,9 @@ impl super::TestScreen<'_> {
     pub fn model_look(&self, entity: Entity) -> Option<crate::ModelLook> {
         let model = self.0.get::<Model>(entity).ok()?;
         let at = self.0.get::<Transform3d>(entity).ok()?;
-        let looks = self.0.screen.looks.borrow();
-        let page = self.0.runtime.latest()?;
-        let alpha = self.0.screen.drawn_alpha.unwrap_or(1.0);
+        let looks = self.0.presentation.screen.looks.borrow();
+        let page = self.0.session.world.runtime.latest()?;
+        let alpha = self.0.presentation.screen.drawn_alpha.unwrap_or(1.0);
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
         let played = self.0.played_pose(showing, entity, &model);
         let mut look = looks.models.look(entity, model.material, at, played);
@@ -111,9 +119,9 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().model_pose(apple).unwrap().position, [2.0, 3.0, 0.0]);
     /// ```
     pub fn model_pose(&self, entity: Entity) -> Option<Pose3d> {
-        let page = self.0.runtime.latest()?;
-        let looks = self.0.screen.looks.borrow();
-        let alpha = self.0.screen.drawn_alpha?;
+        let page = self.0.session.world.runtime.latest()?;
+        let looks = self.0.presentation.screen.looks.borrow();
+        let alpha = self.0.presentation.screen.drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
         let shown = self.0.shown_model(showing, entity)?;
         (!shown.hidden).then_some(shown.pose)
@@ -135,11 +143,11 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().spot(muzzle), Some([2.0, 1.0, -0.5]));
     /// ```
     pub fn spot(&self, spot: impl Into<Spot3d>) -> Option<[f32; 3]> {
-        let page = self.0.runtime.latest()?;
-        let looks = self.0.screen.looks.borrow();
-        let alpha = self.0.screen.drawn_alpha?;
+        let page = self.0.session.world.runtime.latest()?;
+        let looks = self.0.presentation.screen.looks.borrow();
+        let alpha = self.0.presentation.screen.drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
-        let spotted = showing.spot(spot.into(), self.0.frames_events.as_ref())?;
+        let spotted = showing.spot(spot.into(), self.0.presentation.frames_events.as_ref())?;
         Some(spotted.at)
     }
 
@@ -157,7 +165,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().camera3d().eye(), [0.0, 2.0, 6.0]);
     /// ```
     pub fn camera3d(&self) -> crate::Camera3d {
-        self.0.screen.value().unwrap_or_default()
+        self.0.presentation.screen.value().unwrap_or_default()
     }
 
     /// Read the lens the last picture was seen through, with the flashes in it.
@@ -176,7 +184,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().lens().stops(), 3.0);
     /// ```
     pub fn lens(&self) -> crate::Lens {
-        self.0.screen.value().unwrap_or_default()
+        self.0.presentation.screen.value().unwrap_or_default()
     }
 
     /// Read the grade of the last picture, as far as it has gone over to another.
@@ -195,7 +203,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().grade(), Grade::plain().saturation(0.5).warmth(0.25));
     /// ```
     pub fn grade(&self) -> crate::Grade {
-        self.0.screen.value().unwrap_or_default()
+        self.0.presentation.screen.value().unwrap_or_default()
     }
 
     /// Read the colour of the outline that the last picture drew round an entity's model, if it drew one.
@@ -216,7 +224,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().outline(apple), Some(Color::GOLD));
     /// ```
     pub fn outline(&self, entity: Entity) -> Option<crate::Color> {
-        let looks = self.0.screen.looks.borrow();
+        let looks = self.0.presentation.screen.looks.borrow();
         looks.marked.get(&entity).and_then(|marked| marked.outline)
     }
 }

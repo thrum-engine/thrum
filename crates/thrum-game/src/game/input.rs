@@ -156,13 +156,15 @@ impl TestGame {
     /// Sample the devices of everybody who plays at this machine, which is in no match.
     pub(super) fn poll_devices(&mut self) {
         let first = self.first_here();
-        let input = &self.screen.input;
+        let input = &self.presentation.screen.input;
         if input.speaks() {
-            self.sampler.poll_devices(first, input);
+            self.session.sampler.poll_devices(first, input);
         }
         for friend in &input.friends {
             if friend.input.speaks() {
-                self.sampler.poll_devices(friend.player, &friend.input);
+                self.session
+                    .sampler
+                    .poll_devices(friend.player, &friend.input);
             }
         }
     }
@@ -176,15 +178,15 @@ impl TestGame {
     )]
     fn accepts_match_action(&self) -> bool {
         #[cfg(feature = "multiplayer")]
-        if self.match_screen.is_some() {
-            return !self.authority.state.paused();
+        if self.session.match_screen.is_some() {
+            return !self.session.world.authority.state.paused();
         }
         true
     }
 
     fn local_controls(&mut self) -> TestPlayer<'_> {
         #[cfg(feature = "multiplayer")]
-        if self.match_screen.is_some() {
+        if self.session.match_screen.is_some() {
             return match self.my_player() {
                 Ok(player) => self.player(player),
                 Err(_) => TestPlayer {
@@ -202,7 +204,7 @@ impl TestGame {
         if self.is_carrying() {
             return true;
         }
-        self.playback.is_some()
+        self.session.record.playback.is_some()
     }
 
     /// Where this screen's player looks now, ahead of the tick that will admit it. A camera reads
@@ -214,8 +216,8 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         let player = self.my_player().ok();
         #[cfg(not(feature = "multiplayer"))]
-        let player = Some(self.screen.player.unwrap_or(Player::FIRST));
-        let on_device = || look.on_device(&self.screen.input);
+        let player = Some(self.presentation.screen.player.unwrap_or(Player::FIRST));
+        let on_device = || look.on_device(&self.presentation.screen.input);
         let Some(player) = player else {
             return on_device();
         };
@@ -224,11 +226,13 @@ impl TestGame {
         #[cfg(not(feature = "dev"))]
         let linked: Option<Aim> = None;
         linked
-            .or_else(|| self.sampler.steered(player, look))
+            .or_else(|| self.session.sampler.steered(player, look))
             .or_else(|| {
-                (!self.screen.input.speaks() || self.is_playing_back())
+                (!self.presentation.screen.input.speaks() || self.is_playing_back())
                     .then(|| {
-                        self.authority
+                        self.session
+                            .world
+                            .authority
                             .state
                             .input
                             .look(player, look.map, look.field)
@@ -243,7 +247,7 @@ impl TestGame {
     /// with no look and while a menu has the player's input.
     pub(super) fn camera_turn(&self, camera: Option<&Camera3d>) -> Option<[f32; 2]> {
         let look = camera?.look?;
-        look.is_read(&self.screen.input).then(|| {
+        look.is_read(&self.presentation.screen.input).then(|| {
             let Aim { yaw, pitch } = self.live_look(&look);
             [yaw.turns_f32(), pitch.signed_turns().float()]
                 .map(|turns| turns * std::f32::consts::TAU)
@@ -264,13 +268,19 @@ impl TestGame {
     /// peer.press(Controls::JUMP);
     /// ```
     pub fn player(&mut self, player: Player) -> TestPlayer<'_> {
-        let current = if self.inputs.roster.is_empty() {
-            self.authority.state.roster.get(player).is_some()
+        let current = if self.session.inputs.roster.is_empty() {
+            self.session
+                .world
+                .authority
+                .state
+                .roster
+                .get(player)
+                .is_some()
         } else {
             self.input_roster().get(player).is_some()
         };
         TestPlayer {
-            sampler: current.then_some(&mut self.sampler),
+            sampler: current.then_some(&mut self.session.sampler),
             player,
         }
     }
