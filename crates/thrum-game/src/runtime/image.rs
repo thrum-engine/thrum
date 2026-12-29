@@ -28,7 +28,6 @@ impl super::Authority {
             limit,
             context: crate::data::ImageContext {
                 content: std::sync::Arc::clone(&self.program.content),
-                library_set: self.program.library_set,
                 record_names: std::collections::BTreeMap::new(),
                 map_names: std::collections::BTreeMap::new(),
                 offer_types: std::collections::BTreeMap::new(),
@@ -132,7 +131,6 @@ impl Resources {
         layout: &Self,
         reader: &mut StateReader<'_>,
         content: &crate::content::Catalog,
-        library_set: usize,
     ) -> Result<Self, StateDecodeError> {
         let count = layout.active().count();
         if u64::decode(reader)? != count as u64 {
@@ -151,9 +149,7 @@ impl Resources {
                 return Err(StateDecodeError::Invalid);
             }
             let owner = Some(format!("resource {}", slot.value.label()));
-            let value = slot
-                .value
-                .read_image_value(reader, content, library_set, owner)?;
+            let value = slot.value.read_image_value(reader, content, owner)?;
             active.push(ResourceSlot::shared(value, slot.local));
         }
         Ok(Self(active, layout.epoch()))
@@ -194,22 +190,17 @@ pub(crate) fn text<'a>(reader: &mut StateReader<'a>) -> Result<&'a str, StateDec
 pub(crate) type ReadValue = fn(
     &mut StateReader<'_>,
     &crate::content::Catalog,
-    usize,
     Option<String>,
 ) -> Result<super::ValueRef, StateDecodeError>;
 
 pub(crate) fn read_value<T: crate::Data>(
     reader: &mut StateReader<'_>,
     content: &crate::content::Catalog,
-    library_set: usize,
     owner: Option<String>,
 ) -> Result<super::ValueRef, StateDecodeError> {
     reader.charge_allocation(size_of::<T>())?;
     let value = T::read(&mut crate::data::DataReader::checking_for(
-        reader,
-        content,
-        library_set,
-        owner,
+        reader, content, owner,
     ))
     .map_err(|_| StateDecodeError::Invalid)?;
     Ok(std::sync::Arc::new(value))
@@ -261,12 +252,7 @@ pub(crate) fn registered(
         .image_readers
         .get(&(kind, schema))
         .ok_or(StateDecodeError::Invalid)?;
-    read(
-        reader,
-        &program.content,
-        program.library_set,
-        Some((*name).to_owned()),
-    )
+    read(reader, &program.content, Some((*name).to_owned()))
 }
 
 impl super::State {
@@ -388,7 +374,6 @@ impl super::State {
         let scene_value = Some(SceneValue((names[scene].image)(
             reader,
             &program.content,
-            program.library_set,
             Some(format!("scene {scene_label}")),
         )?));
         let scene_entered = u64::decode(reader)?;
@@ -422,8 +407,7 @@ impl super::State {
         for (_, counter) in &mut random_runs {
             *counter = u64::decode(reader)?;
         }
-        let resources =
-            Resources::read_image(&layout, reader, &program.content, program.library_set)?;
+        let resources = Resources::read_image(&layout, reader, &program.content)?;
         let tree = std::sync::Arc::new(crate::entity::family::Tree::read_image(reader, capacity)?);
         let (tiles, limit) = program.level(scene);
         let level = std::sync::Arc::new(crate::level::Recipe::read_image(
@@ -457,7 +441,6 @@ impl super::State {
                     (names.get(index).ok_or(invalid)?.image)(
                         reader,
                         &program.content,
-                        program.library_set,
                         Some(format!("scene {}", program.scene_label(index))),
                     )?,
                 ),
@@ -615,7 +598,7 @@ mod tests {
         buffer.record(|digest| world.write_image(digest));
         let image = buffer.into_bytes().unwrap();
         let mut input = StateReader::new(&image, 1_024).unwrap();
-        let restored = Resources::read_image(&layout, &mut input, &content, 0).unwrap();
+        let restored = Resources::read_image(&layout, &mut input, &content).unwrap();
         assert!(input.is_finished());
         assert_eq!(restored.get::<Speed>(), Some(&Speed(num(4.0))));
 
@@ -626,7 +609,6 @@ mod tests {
                 &missing,
                 &mut StateReader::new(&image, 1_024).unwrap(),
                 &content,
-                0,
             ),
             Err(StateDecodeError::Invalid)
         ));

@@ -72,37 +72,72 @@ impl<N: Data> Data for Prefab<N> {
     #[cfg(feature = "dev")]
     fn dev_decode(value: &crate::dev::FieldValue) -> Result<Self> {
         let name: String = crate::dev::scalar(&[], value)?;
-        declaration_for::<N>(crate::library::current(), |item| item.name == name)
-            .ok_or_else(|| Error::invalid(name, "no declared prefab with that requirement"))
+        PrefabNames::linked()
+            .named(&name)
+            .map_err(|why| Error::invalid(name, why))
     }
 
     fn read(reader: &mut DataReader<'_, '_>) -> std::result::Result<Self, InvalidData> {
         let key = u128::read(reader)?;
-        let set = reader.library_set();
-        if let Some(found) = declaration_for::<N>(set, |item| item.key == key) {
-            return Ok(found);
-        }
-        if let Some(other) = crate::library::prefabs(set)
-            .into_iter()
-            .find(|item| item.key == key)
+        if let Some(item) = reader
+            .content()
+            .and_then(|content| content.prefabs.lookup(key))
         {
-            return Err(reader.mismatched_prefab(other.name, other.requirement_name));
+            if item.requirement == Self::__requirement() {
+                return Ok(Self::__declared(item));
+            }
+            return Err(reader.mismatched_prefab(item.name, item.requirement_name));
         }
         Err(reader.missing("prefab"))
     }
 }
 
-fn declaration_for<N: Data>(
-    set: usize,
-    matches: impl Fn(&Declaration) -> bool,
-) -> Option<Prefab<N>> {
-    let declaration = crate::library::prefabs(set)
-        .into_iter()
-        .find(|item| item.requirement == N::SCHEMA_ID && matches(item))?;
-    Some(Prefab {
-        declaration,
-        need: PhantomData,
-    })
+/// An immutable directory owned by one description. The two indexes share
+/// the same ordered declaration slice, including in portable readers.
+#[derive(Default)]
+pub(crate) struct PrefabNames {
+    declarations: Vec<&'static Declaration>,
+    by_key: HashMap<u128, usize>,
+}
+
+impl PrefabNames {
+    #[cfg(any(feature = "dev", not(thrum_flat)))]
+    pub(crate) fn linked() -> Self {
+        Self::for_set(crate::library::current())
+    }
+    fn for_set(set: usize) -> Self {
+        let mut declarations = crate::library::prefabs(set);
+        declarations.sort_unstable_by_key(|item| (item.name, item.block, item.constant));
+        let by_key = declarations
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (item.key, index))
+            .collect();
+        Self {
+            declarations,
+            by_key,
+        }
+    }
+    fn lookup(&self, key: u128) -> Option<&'static Declaration> {
+        self.by_key.get(&key).map(|&index| self.declarations[index])
+    }
+    fn named<N: Data>(&self, name: &str) -> std::result::Result<Prefab<N>, String> {
+        if let Ok(index) = self
+            .declarations
+            .binary_search_by_key(&name, |value| value.name)
+        {
+            let item = self.declarations[index];
+            if item.requirement == N::SCHEMA_ID {
+                return Ok(Prefab::__declared(item));
+            }
+        }
+        let matching = self
+            .declarations
+            .iter()
+            .filter(|item| item.requirement == N::SCHEMA_ID);
+        let nearest = crate::content::nearest(name, matching.map(|item| item.name));
+        Err(crate::content::missing("prefab", name, nearest))
+    }
 }
 
 #[doc(hidden)]
@@ -227,17 +262,11 @@ macro_rules! prefabs {
 }
 
 impl<N: Data> Prefab<N> {
-    pub(crate) fn content_name(name: &str) -> std::result::Result<Self, String> {
-        let declarations = crate::library::prefabs(crate::library::current());
-        let matching = declarations
-            .iter()
-            .copied()
-            .filter(|item| item.requirement == Self::__requirement());
-        if let Some(declaration) = matching.clone().find(|item| item.name == name) {
-            return Ok(Self::__declared(declaration));
-        }
-        let nearest = crate::content::nearest(name, matching.map(|item| item.name));
-        Err(crate::content::missing("prefab", name, nearest))
+    pub(crate) fn content_name(
+        names: &PrefabNames,
+        name: &str,
+    ) -> std::result::Result<Self, String> {
+        names.named(name)
     }
 }
 
@@ -1454,12 +1483,12 @@ struct Node {
 #[derive(Default)]
 pub(crate) struct Catalog {
     roots: Vec<Arc<Prepared>>,
-    by_key: HashMap<u128, usize>,
+    pub(crate) names: Arc<PrefabNames>,
     nodes: Vec<Node>,
 }
 
 impl Catalog {
-    fn index(roots: Vec<Arc<Prepared>>) -> Self {
+    fn index(roots: Vec<Arc<Prepared>>, names: PrefabNames) -> Self {
         let mut nodes: Vec<Node> = Vec::new();
         // Addresses identify already visited shared subtrees only while constructing this catalog.
         // Neither the addresses nor hash iteration order can escape into a match or a saved game.
@@ -1493,14 +1522,9 @@ impl Catalog {
                 }
             }
         }
-        let by_key = roots
-            .iter()
-            .enumerate()
-            .map(|(index, root)| (root.key, index))
-            .collect();
         Self {
             roots,
-            by_key,
+            names: Arc::new(names),
             nodes,
         }
     }
@@ -1556,10 +1580,10 @@ impl Catalog {
         library_set: usize,
         shaped: &dyn Fn(u128) -> bool,
     ) -> Result<Self> {
-        let mut declarations = crate::library::prefabs(library_set);
-        declarations.sort_unstable_by_key(|item| (item.name, item.block, item.constant));
+        let directory = PrefabNames::for_set(library_set);
+        let declarations = &directory.declarations;
         let mut names = BTreeMap::new();
-        for &declaration in &declarations {
+        for &declaration in declarations {
             if names.insert(declaration.key, declaration).is_some() {
                 return Err(Error::refused(
                     "T0211",
@@ -1610,6 +1634,7 @@ impl Catalog {
                 .iter()
                 .map(|item| Arc::clone(&resolver.resolved[&item.key]))
                 .collect(),
+            directory,
         ))
     }
 
@@ -1658,7 +1683,8 @@ impl Catalog {
 
     pub(crate) fn spawn(&self, spec: &SpawnSpec) -> Result<Arc<Prepared>> {
         let key = spec.declaration.key;
-        self.by_key
+        self.names
+            .by_key
             .get(&key)
             .map(|&index| Arc::clone(&self.roots[index]))
             .ok_or_else(|| unknown(key))

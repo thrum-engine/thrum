@@ -513,4 +513,35 @@ mod tests {
         assert_eq!(restored.resource::<Score>()?.1, 41);
         Ok(())
     }
+
+    #[test]
+    fn a_saved_prefab_uses_its_frozen_catalog_on_a_fresh_thread() {
+        use crate::{__derive::Declaration, Prefab};
+        static COIN: Declaration = Declaration::new(
+            "coin",
+            module_path!(),
+            "COIN",
+            Prefab::<()>::__requirement(),
+        );
+        let (catalog, bytes) = crate::__library_load_scope(|| {
+            COIN.__register();
+            let coin = Prefab::<()>::__declared(&COIN);
+            let game = Game::new("Catalog")
+                .prefab(coin, ())
+                .scene(|_: &mut Scene| {})
+                .test()
+                .unwrap();
+            (
+                Arc::clone(&game.definition.program.content),
+                encode(&coin).unwrap(),
+            )
+        });
+        let decoded = std::thread::spawn(move || {
+            let value = decode::<Prefab>(&bytes, &catalog).unwrap();
+            *value.any().downcast_ref::<Prefab>().unwrap()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(decoded, Prefab::__declared(&COIN));
+    }
 }

@@ -21,6 +21,7 @@ use super::ContentField;
 pub struct ContentInput<'a> {
     text: &'a str,
     path: String,
+    pub(super) lookup: Option<&'a super::DecodeNames<'a>>,
 }
 
 /// The fields of an authored record read by the content derive.
@@ -35,6 +36,7 @@ pub struct ContentInput<'a> {
 pub struct ContentFields<'a> {
     values: Entries<'a>,
     path: String,
+    pub(super) lookup: Option<&'a super::DecodeNames<'a>>,
 }
 
 /// The representation expected by the content derive.
@@ -85,6 +87,15 @@ impl<'a> ContentInput<'a> {
         Self {
             text,
             path: String::new(),
+            lookup: None,
+        }
+    }
+
+    pub(super) fn in_catalog(text: &'a str, lookup: &'a super::DecodeNames<'a>) -> Self {
+        Self {
+            text,
+            path: String::new(),
+            lookup: Some(lookup),
         }
     }
 
@@ -92,6 +103,7 @@ impl<'a> ContentInput<'a> {
         Self {
             text,
             path: join(&self.path, suffix),
+            lookup: self.lookup,
         }
     }
 
@@ -119,6 +131,7 @@ impl<'a> ContentInput<'a> {
             T::decode(Self {
                 text: raw.get_ron(),
                 path: self.path.clone(),
+                lookup: self.lookup,
             })
         })
         .transpose()
@@ -173,6 +186,7 @@ impl<'a> ContentInput<'a> {
         Ok(ContentFields {
             values,
             path: self.path,
+            lookup: self.lookup,
         })
     }
 
@@ -193,7 +207,14 @@ impl<'a> ContentInput<'a> {
         let (index, values) =
             self.read(|decoder| decoder.deserialize_enum(name, &[], ReadVariant(variants)))?;
         let path = join(&self.path, variants[index].0);
-        Ok((index, ContentFields { values, path }))
+        Ok((
+            index,
+            ContentFields {
+                values,
+                path,
+                lookup: self.lookup,
+            },
+        ))
     }
 
     fn read<T>(
@@ -307,6 +328,7 @@ impl ContentFields<'_> {
         let value = value.ok_or_else(|| Error::invalid(&path, "missing required field"))?;
         T::decode(ContentInput {
             text: value.get_ron(),
+            lookup: self.lookup,
             path,
         })
     }

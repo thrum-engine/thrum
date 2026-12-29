@@ -50,12 +50,11 @@ pub(crate) trait Value: Any + Send + Sync {
         &self,
         reader: &mut thrum_core::profile::StateReader<'_>,
         content: &crate::content::Catalog,
-        library_set: usize,
         owner: Option<String>,
     ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError>;
     fn copy_to(&self, target: &mut dyn Value);
     fn encode_value(&self, digest: &mut Digest<'_>);
-    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128));
+    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>));
     fn equals(&self, other: &dyn Value) -> bool;
     fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool);
     #[cfg(not(thrum_flat))]
@@ -124,16 +123,12 @@ impl<T: Data> Value for T {
         &self,
         reader: &mut thrum_core::profile::StateReader<'_>,
         content: &crate::content::Catalog,
-        library_set: usize,
         owner: Option<String>,
     ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError> {
         use thrum_core::profile::StateDecodeError;
         reader.charge_allocation(size_of::<T>())?;
         let value = T::read(&mut crate::data::DataReader::checking_for(
-            reader,
-            content,
-            library_set,
-            owner,
+            reader, content, owner,
         ))
         .map_err(|_| StateDecodeError::Invalid)?;
         Ok(Arc::new(value))
@@ -165,7 +160,7 @@ impl<T: Data> Value for T {
     fn encode_value(&self, digest: &mut Digest<'_>) {
         self.write(&mut DataWriter::new(digest));
     }
-    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128)) {
+    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>)) {
         self.write(&mut DataWriter::visiting_content_ids(
             &mut Digest::default(),
             visit,

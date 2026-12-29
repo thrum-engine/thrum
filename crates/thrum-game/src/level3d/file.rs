@@ -14,7 +14,7 @@ use thrum_scenery::{Kind, Lamp, Level, LevelModel, Place, Thing, Value, Wish};
 
 use super::{Feel, Solid};
 use crate::{
-    __derive::{ContentField, ContentInput, WritableComponent},
+    __derive::{ContentField, WritableComponent},
     Camera3d, Collider3d, Data, Light3d, Mark, Model, ModelAsset, Prefab, Result, SolidLayer,
     Transform3d, Vec3,
     data::{DataWriter, names, schema_id},
@@ -248,16 +248,18 @@ impl LevelFile<'_> {
         give: impl Fn(&mut T, V) + Send + Sync + 'static,
     ) -> Self {
         let give = Arc::new(give);
+        let prefabs = Arc::clone(&self.says().prefabs);
         self.says().properties.push(Property {
             water: V::declares_water(&mut Vec::new()),
             name: name.to_owned(),
             component: crate::names::type_name::<T>(),
-            check: |value| read::<V>(value).map(|_| ()),
+            check: |value, names| read::<V>(value, names).map(drop),
             held: |prefab| prefab.get::<T>().is_some(),
             tweak: Box::new(move |value| {
-                let (give, value) = (Arc::clone(&give), value.clone());
+                let (give, value, prefabs) =
+                    (Arc::clone(&give), value.clone(), Arc::clone(&prefabs));
                 Box::new(prefab::tweak(move |own: &mut T| {
-                    if let Ok(value) = read::<V>(&value) {
+                    if let Ok(value) = read::<V>(&value, &prefabs) {
                         give(own, value);
                     }
                 }))
@@ -269,14 +271,16 @@ impl LevelFile<'_> {
 
 /// Read a property as the type that takes it. Blender writes a tick box as a number in some
 /// versions, and the name of a variant as words.
-fn read<V: ContentField>(value: &Value) -> Result<V> {
+fn read<V: ContentField>(value: &Value, prefabs: &prefab::PrefabNames) -> Result<V> {
     let mut texts = vec![ron(value)];
     match value {
         Value::Words(words) => texts.push(words.clone()),
         Value::Whole(whole @ 0..=1) => texts.push((*whole == 1).to_string()),
         _ => {}
     }
-    let mut read = texts.iter().map(|text| V::decode(ContentInput::new(text)));
+    let mut read = texts
+        .iter()
+        .map(|text| crate::content::property::<V>(text, prefabs));
     let first = read.next().expect("one text at least");
     first.or_else(|error| read.find_map(Result::ok).ok_or(error))
 }
@@ -318,7 +322,7 @@ struct Property {
     name: String,
     component: &'static str,
     /// Whether the type that takes it can read a value.
-    check: fn(&Value) -> Result,
+    check: fn(&Value, &prefab::PrefabNames) -> Result,
     /// Whether a prefab has the component.
     held: fn(&Prepared) -> bool,
     tweak: Box<dyn Fn(&Value) -> Given + Send + Sync>,
@@ -326,6 +330,7 @@ struct Property {
 
 /// What a scene says of its file.
 struct Says {
+    prefabs: Arc<prefab::PrefabNames>,
     wishes: Vec<(String, Wished)>,
     spawns: Vec<(String, Prefab)>,
     properties: Vec<Property>,
@@ -338,9 +343,6 @@ pub(crate) struct Plan {
     pub(crate) level: LevelAsset,
     layer: SolidLayer,
     pub(crate) made: Made,
-    /// The code that the scene is of, whose prefabs the file names. A program holds two of one game
-    /// when it reads its code again.
-    library: usize,
     says: Mutex<Says>,
 }
 
@@ -388,8 +390,8 @@ impl Plan {
             level,
             layer,
             made,
-            library: crate::library::current(),
             says: Mutex::new(Says {
+                prefabs: Arc::new(prefab::PrefabNames::linked()),
                 wishes: Vec::new(),
                 spawns: Vec::new(),
                 properties: Vec::new(),
@@ -409,7 +411,7 @@ impl Plan {
     }
 
     fn sorted(&self, says: &Says, level: &Level) -> Objects {
-        crate::library::with_set(self.library, || says.sorted(level, self.layer))
+        says.sorted(level, self.layer)
     }
 
     /// One number for all of that. A tick asks for it.
@@ -468,7 +470,7 @@ impl Says {
                     ron(value)
                 ));
             };
-            return Prefab::<()>::content_name(name).map(Some);
+            return Prefab::<()>::content_name(&self.prefabs, name).map(Some);
         }
         let mut spawns = self.spawns.iter().rev();
         let found = spawns.find(|(names, _)| fits(names, &thing.name));

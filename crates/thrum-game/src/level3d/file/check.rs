@@ -37,12 +37,10 @@ impl Plan {
             return true;
         }
         let level = scenery::level(self.level.name.id).unwrap_or_default();
-        crate::library::with_set(self.library, || {
-            let mut things = level.things.iter();
-            things.any(
-                |thing| matches!(says.prefab(thing), Ok(Some(own)) if own.kept_key() == prefab),
-            )
-        })
+        level
+            .things
+            .iter()
+            .any(|thing| matches!(says.prefab(thing),Ok(Some(own)) if own.kept_key()==prefab))
     }
 
     /// Whether the file can be taken as the scene asks.
@@ -58,9 +56,8 @@ impl Plan {
         };
         let says = self.says();
         for thing in &level.things {
-            let checked = self
-                .near(&says, thing, &level)
-                .and_then(|()| self.spawnable(&says, thing, prefabs));
+            let checked = Self::near(&says, thing, &level)
+                .and_then(|()| Self::spawnable(&says, thing, prefabs));
             if let Err((why, fix)) = checked {
                 let object = format!("object {:?} of level {name:?}", thing.name);
                 return Err(Error::refused("T0636", object, why, fix));
@@ -87,7 +84,7 @@ impl Plan {
     }
 
     /// Whether the rules can meet an object where it stands.
-    fn near(&self, says: &Says, thing: &Thing, level: &Level) -> Checked {
+    fn near(says: &Says, thing: &Thing, level: &Level) -> Checked {
         let wish = says.wish(thing);
         let air = matches!(
             thing.kind,
@@ -99,10 +96,7 @@ impl Plan {
                     ..
                 }
         );
-        let spawned = matches!(
-            crate::library::with_set(self.library, || says.prefab(thing)),
-            Ok(Some(_))
-        );
+        let spawned = matches!(says.prefab(thing), Ok(Some(_)));
         let met = spawned || !(air || matches!(wish, Some(Wished::LookOnly)));
         let far = level.reach(thing);
         if matches!(wish, Some(Wished::LeaveOut)) || !met || far <= FARTHEST {
@@ -118,11 +112,11 @@ impl Plan {
     }
 
     /// Whether an object can be spawned as the scene or its own property asks.
-    fn spawnable(&self, says: &Says, thing: &Thing, prefabs: &prefab::Catalog) -> Checked {
+    fn spawnable(says: &Says, thing: &Thing, prefabs: &prefab::Catalog) -> Checked {
         if matches!(says.wish(thing), Some(Wished::LeaveOut)) {
             return Ok(());
         }
-        let named = crate::library::with_set(self.library, || says.prefab(thing));
+        let named = says.prefab(thing);
         let prefab = match named {
             Ok(Some(prefab)) => prefab,
             Ok(None) => return Ok(()),
@@ -183,7 +177,7 @@ impl Plan {
             }
         }
         for thing in &level.things {
-            let named = crate::library::with_set(self.library, || says.prefab(thing));
+            let named = says.prefab(thing);
             if !matches!(named, Ok(Some(_))) {
                 continue;
             }
@@ -221,7 +215,7 @@ impl Says {
         let first = takers.next();
         let mut takers = first.into_iter().chain(takers);
         if let Some(taker) = takers.find(|taker| (taker.held)(prepared)) {
-            let Err(error) = (taker.check)(value) else {
+            let Err(error) = (taker.check)(value, &self.prefabs) else {
                 return Ok(());
             };
             return Err((

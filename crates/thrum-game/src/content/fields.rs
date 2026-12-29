@@ -1,4 +1,4 @@
-use std::{any::TypeId, collections::BTreeMap, marker::PhantomData};
+use std::{any::TypeId, collections::BTreeMap};
 
 use crate::{
     Angle, Cooldown, Error, Layer, Mark, Num, Part, PhaseClock, Result, Rot3, Seconds, Side, Text,
@@ -247,7 +247,9 @@ impl<'a> FieldCheck<'a> {
 
     fn id<T: ContentType>(&self, id: Id<T>) -> Result {
         if let Stage::Validate(catalog) = &self.stage {
-            catalog.check_key(TypeId::of::<T>(), id.key, || self.location())?;
+            catalog.check_key(TypeId::of::<T>(), id.key, id.fixture_name(), || {
+                self.location()
+            })?;
         }
         Ok(())
     }
@@ -591,50 +593,33 @@ tuple_fields!(
 impl<T: ContentType> ContentField for Id<T> {
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let name: String = input.parse()?;
-        RECORD_NAMES.with(|names| {
-            names
+        let id = Self::new(&name);
+        if let Some(lookup) = input.lookup {
+            lookup
+                .spellings
                 .borrow_mut()
-                .insert((TypeId::of::<T>(), Self::new(&name).key), name.clone())
-        });
-        Ok(Self {
-            key: Self::new(&name).key,
-            marker: PhantomData,
-        })
+                .insert((TypeId::of::<T>(), id.key), name);
+        }
+        Ok(id)
     }
     fn references(&self, check: &mut FieldCheck<'_>) -> Result {
-        RECORD_NAMES.with(|names| {
-            if let Some(name) = names.borrow().get(&(TypeId::of::<T>(), self.key))
-                && let Stage::Validate(catalog) = &check.stage
-            {
-                catalog.check_id(TypeId::of::<T>(), name, &check.location())
-            } else {
-                check.id(*self)
-            }
-        })
-    }
-}
-
-thread_local! {
-    static RECORD_NAMES: std::cell::RefCell<BTreeMap<(TypeId, u128), String>> = const {
-        std::cell::RefCell::new(BTreeMap::new())
-    };
-}
-
-pub(super) fn scope<R>(run: impl FnOnce() -> R) -> R {
-    struct Restore(BTreeMap<(TypeId, u128), String>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            RECORD_NAMES.with(|slot| slot.replace(std::mem::take(&mut self.0)));
+        if let Stage::Validate(catalog) = &check.stage
+            && let Some(name) = catalog.spellings.get(&(TypeId::of::<T>(), self.key))
+        {
+            catalog.check_id(TypeId::of::<T>(), name, &check.location())
+        } else {
+            check.id(*self)
         }
     }
-    let _restore = Restore(RECORD_NAMES.with(|names| names.replace(BTreeMap::new())));
-    run()
 }
 
 impl<N: crate::prefab::Fields + crate::Data> ContentField for crate::Prefab<N> {
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let name: String = input.parse()?;
-        Self::content_name(&name).map_err(|cause| input.error("T0603", cause))
+        let names = input
+            .lookup
+            .ok_or_else(|| input.error("T0603", "a prefab name needs a game catalog"))?;
+        Self::content_name(names.prefabs, &name).map_err(|cause| input.error("T0603", cause))
     }
 }
 

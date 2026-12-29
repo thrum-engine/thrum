@@ -56,13 +56,25 @@ pub trait ContentType: ContentField {
 /// ```
 pub struct Id<T> {
     key: u128,
+    hint: [u8; 16],
     marker: PhantomData<fn() -> T>,
 }
 
 impl<T> Id<T> {
+    fn fixture_name(&self) -> Option<&str> {
+        if self.hint == [0; 16] {
+            return None;
+        }
+        let name = std::str::from_utf8(&self.hint)
+            .ok()?
+            .trim_end_matches(char::from(0));
+        (schema_id(name, &[]) == self.key).then_some(name)
+    }
+
     const fn new(name: &str) -> Self {
         Self {
             key: schema_id(name, &[]),
+            hint: [0; 16],
             marker: PhantomData,
         }
     }
@@ -108,7 +120,7 @@ impl<T: ContentType> Data for Id<T> {
         self == other
     }
     fn write(&self, out: &mut DataWriter<'_, '_>) {
-        out.content_id(TypeId::of::<T>(), self.key);
+        out.content_id(TypeId::of::<T>(), self.key, || self.fixture_name());
         self.key.write(out);
     }
 
@@ -122,6 +134,7 @@ impl<T: ContentType> Data for Id<T> {
         let key = u128::dev_decode(value)?;
         Ok(Self {
             key,
+            hint: [0; 16],
             marker: PhantomData,
         })
     }
@@ -131,6 +144,7 @@ impl<T: ContentType> Data for Id<T> {
         input.record(TypeId::of::<T>(), key)?;
         Ok(Self {
             key,
+            hint: [0; 16],
             marker: PhantomData,
         })
     }
@@ -145,20 +159,13 @@ impl<T: ContentType> Data for Id<T> {
 /// assert_eq!(test_id::<Enemy>("bat"), test_id::<Enemy>("bat"));
 /// ```
 pub fn test_id<T: ContentType>(name: &str) -> Id<T> {
-    let id = Id::new(name);
-    test_names()
-        .entry((TypeId::of::<T>(), id.key))
-        .or_insert_with(|| name.to_owned());
+    let mut id = Id::new(name);
+    // Keep a short fixture spelling beside the test value for diagnostics.
+    // The full key remains authoritative for names of every length.
+    if let Some(target) = id.hint.get_mut(..name.len()) {
+        target.copy_from_slice(name.as_bytes());
+    }
     id
-}
-
-type TestNames = BTreeMap<(TypeId, u128), String>;
-static TEST_NAMES: LazyLock<Mutex<TestNames>> = LazyLock::new(Mutex::default);
-
-fn test_names() -> std::sync::MutexGuard<'static, TestNames> {
-    TEST_NAMES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[doc(hidden)]
@@ -407,7 +414,7 @@ trait Table: Any + Send + Sync {
     fn any(&self) -> &dyn Any;
     fn any_mut(&mut self) -> &mut dyn Any;
     fn names(&self) -> Box<dyn Iterator<Item = &str> + '_>;
-    fn has_key(&self, key: u128) -> bool;
+    fn name_of(&self, key: u128) -> Option<&str>;
     fn bind(
         &mut self,
         tiles: &mut BTreeMap<u128, crate::Tilemap>,
@@ -428,8 +435,8 @@ impl<T: ContentType> Table for Records<T> {
     fn names(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         Box::new(self.entries.iter().map(|record| record.name.as_str()))
     }
-    fn has_key(&self, key: u128) -> bool {
-        self.by_id.contains_key(&key)
+    fn name_of(&self, key: u128) -> Option<&str> {
+        Some(self.entries[*self.by_id.get(&key)?].name.as_str())
     }
 
     fn bind(
@@ -481,6 +488,10 @@ impl<T: ContentType> Table for Records<T> {
 /// let _ = thrum::__derive::ContentCatalog::default();
 /// ```
 pub struct Catalog {
+    pub(crate) prefabs: Arc<crate::prefab::PrefabNames>,
+    spellings: BTreeMap<(TypeId, u128), String>,
+    /// Keep diagnostic and validation order independent of the process's type IDs.
+    by_type: Vec<(TypeId, usize)>,
     types: Vec<(TypeId, Box<dyn Table>)>,
     pub(crate) tiles: BTreeMap<u128, crate::Tilemap>,
     pub(crate) tile_names: BTreeMap<u128, String>,
@@ -491,7 +502,32 @@ pub struct Catalog {
 #[cfg(feature = "multiplayer")]
 type MatchRecord = (&'static str, u128, String);
 
+struct DecodeNames<'a> {
+    prefabs: &'a crate::prefab::PrefabNames,
+    spellings: std::cell::RefCell<BTreeMap<(TypeId, u128), String>>,
+}
+
+#[cfg(not(thrum_flat))]
+pub(crate) fn property<T: ContentField>(
+    text: &str,
+    prefabs: &crate::prefab::PrefabNames,
+) -> Result<T> {
+    let names = DecodeNames {
+        prefabs,
+        spellings: std::cell::RefCell::default(),
+    };
+    T::decode(ContentInput::in_catalog(text, &names))
+}
+
 impl Catalog {
+    fn lookup(&self, kind: TypeId) -> Option<&dyn Table> {
+        let index = self
+            .by_type
+            .binary_search_by_key(&kind, |&(id, _)| id)
+            .ok()?;
+        Some(self.types[self.by_type[index].1].1.as_ref())
+    }
+
     #[cfg(feature = "multiplayer")]
     pub(crate) fn match_records(&self) -> &BTreeMap<MatchRecord, [u8; 32]> {
         &self.match_records
@@ -499,24 +535,20 @@ impl Catalog {
 
     #[cfg(thrum_play)]
     pub(crate) fn reference_name(&self, kind: TypeId, key: u128) -> Option<&str> {
-        self.types
-            .iter()
-            .find(|(id, _)| *id == kind)?
-            .1
-            .names()
-            .find(|name| schema_id(name, &[]) == key)
+        self.lookup(kind)?.name_of(key)
     }
 
     fn table_mut<T: ContentType>(&mut self) -> &mut Records<T> {
         let id = TypeId::of::<T>();
-        let index = self
-            .types
-            .iter()
-            .position(|(known, _)| *known == id)
-            .unwrap_or_else(|| {
+        let index = match self.by_type.binary_search_by_key(&id, |&(known, _)| known) {
+            Ok(at) => self.by_type[at].1,
+            Err(at) => {
+                let index = self.types.len();
                 self.types.push((id, Box::new(Records::<T>::default())));
-                self.types.len() - 1
-            });
+                self.by_type.insert(at, (id, index));
+                index
+            }
+        };
         self.types[index]
             .1
             .any_mut()
@@ -525,10 +557,7 @@ impl Catalog {
     }
 
     fn table<T: ContentType>(&self) -> Option<&Records<T>> {
-        self.types
-            .iter()
-            .find(|(id, _)| *id == TypeId::of::<T>())
-            .and_then(|(_, table)| table.any().downcast_ref())
+        self.lookup(TypeId::of::<T>())?.any().downcast_ref()
     }
 
     pub(crate) fn record_names(&self) -> BTreeMap<u128, String> {
@@ -550,31 +579,10 @@ impl Catalog {
         library_set: usize,
         glyphs: impl Fn(char) -> bool,
     ) -> Result<Arc<Self>> {
-        crate::library::with_set(library_set, || {
-            fields::scope(|| {
-                Self::compile_inner(
-                    sources,
-                    fixtures,
-                    embedded,
-                    initial_values,
-                    prefabs,
-                    library_set,
-                    glyphs,
-                )
-            })
-        })
-    }
-
-    fn compile_inner<'a>(
-        sources: Vec<Source>,
-        fixtures: Vec<Fixture>,
-        embedded: Option<&BTreeMap<String, String>>,
-        initial_values: impl Iterator<Item = &'a dyn crate::runtime::Value>,
-        prefabs: &crate::prefab::Catalog,
-        library_set: usize,
-        glyphs: impl Fn(char) -> bool,
-    ) -> Result<Arc<Self>> {
-        let mut result = Self::default();
+        let mut result = Self {
+            prefabs: Arc::clone(&prefabs.names),
+            ..Self::default()
+        };
         for source in sources {
             #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
             let embedded = source.trace_records.as_deref().or(embedded);
@@ -605,24 +613,16 @@ impl Catalog {
         for (_, table) in &result.types {
             table.validate_game(&result)?;
         }
+        result.spellings = BTreeMap::new();
         Ok(Arc::new(result))
     }
 
     fn check_id(&self, kind: TypeId, name: &str, source: &str) -> Result {
-        let mut names = self
-            .types
-            .iter()
-            .find(|(id, _)| *id == kind)
-            .into_iter()
-            .flat_map(|(_, table)| table.names());
-        if names.any(|found| found == name) {
+        let table = self.lookup(kind);
+        if table.and_then(|records| records.name_of(schema_id(name, &[]))) == Some(name) {
             return Ok(());
         }
-        let nearest = self
-            .types
-            .iter()
-            .find(|(id, _)| *id == kind)
-            .and_then(|(_, table)| nearest(name, table.names()));
+        let nearest = table.and_then(|records| nearest(name, records.names()));
         Err(Error::refused(
             "T0602",
             source,
@@ -632,17 +632,22 @@ impl Catalog {
     }
 
     pub(crate) fn has_record(&self, kind: TypeId, key: u128) -> bool {
-        self.types
-            .iter()
-            .any(|(id, table)| *id == kind && table.has_key(key))
+        self.lookup(kind)
+            .and_then(|records| records.name_of(key))
+            .is_some()
     }
 
-    fn check_key(&self, kind: TypeId, key: u128, source: impl FnOnce() -> String) -> Result {
+    fn check_key(
+        &self,
+        kind: TypeId,
+        key: u128,
+        fixture: Option<&str>,
+        source: impl FnOnce() -> String,
+    ) -> Result {
         if self.has_record(kind, key) {
             return Ok(());
         }
-        let names = test_names();
-        if let Some(name) = names.get(&(kind, key)) {
+        if let Some(name) = fixture {
             return self.check_id(kind, name, &source());
         }
         Err(Error::refused(
@@ -659,9 +664,9 @@ impl Catalog {
         source: impl Fn() -> String,
     ) -> Result {
         let mut result = Ok(());
-        value.visit_content_ids(&mut |kind, key| {
+        value.visit_content_ids(&mut |kind, key, fixture| {
             if result.is_ok() {
-                result = self.check_key(kind, key, &source);
+                result = self.check_key(kind, key, fixture, &source);
             }
         });
         result
@@ -916,7 +921,11 @@ fn load_record<T: ContentType>(path: &Path, text: &str, catalog: &mut Catalog) -
             )
         })?
         .to_owned();
-    let data = T::decode(ContentInput::new(text)).map_err(|error| {
+    let names = DecodeNames {
+        prefabs: &catalog.prefabs,
+        spellings: std::cell::RefCell::new(std::mem::take(&mut catalog.spellings)),
+    };
+    let data = T::decode(ContentInput::in_catalog(text, &names)).map_err(|error| {
         let (code, location, cause) = match error {
             Error::Invalid { object, cause, .. } if !object.is_empty() => {
                 ("T0601", format!("{source} field {object}"), cause)
@@ -931,6 +940,7 @@ fn load_record<T: ContentType>(path: &Path, text: &str, catalog: &mut Catalog) -
             "Correct the named field in the RON record.",
         )
     })?;
+    catalog.spellings = names.spellings.into_inner();
     // Hash the bytes this catalog loaded, not a second read of the source.
     #[cfg(feature = "multiplayer")]
     let record = (type_name::<T>(), T::SCHEMA, name.clone());

@@ -358,6 +358,8 @@ pub trait SceneType: Data {
     }
 }
 
+type VisitId<'a> = dyn FnMut(std::any::TypeId, u128, Option<&str>) + 'a;
+
 /// Canonical writer passed to a game-data derive.
 /// ```
 /// use thrum::{Data, __derive::DataWriter};
@@ -367,7 +369,7 @@ pub trait SceneType: Data {
 /// ```
 pub struct DataWriter<'a, 'storage> {
     pub(crate) digest: &'a mut Digest<'storage>,
-    content_ids: Option<&'a mut dyn FnMut(std::any::TypeId, u128)>,
+    content_ids: Option<&'a mut VisitId<'a>>,
     pub(crate) save_tick: Option<crate::Tick>,
     /// Leave out every measure, a number with a fraction or an angle, and write who and what alone. This says
     /// what an entity is called.
@@ -386,7 +388,7 @@ impl<'a, 'storage> DataWriter<'a, 'storage> {
 
     pub(crate) fn visiting_content_ids(
         digest: &'a mut Digest<'storage>,
-        visit: &'a mut dyn FnMut(std::any::TypeId, u128),
+        visit: &'a mut VisitId<'a>,
     ) -> Self {
         Self {
             digest,
@@ -396,9 +398,14 @@ impl<'a, 'storage> DataWriter<'a, 'storage> {
         }
     }
 
-    pub(crate) fn content_id(&mut self, kind: std::any::TypeId, key: u128) {
+    pub(crate) fn content_id<'s>(
+        &mut self,
+        kind: std::any::TypeId,
+        key: u128,
+        fixture: impl FnOnce() -> Option<&'s str>,
+    ) {
         if let Some(visit) = &mut self.content_ids {
-            visit(kind, key);
+            visit(kind, key, fixture());
         }
     }
 }
@@ -418,7 +425,6 @@ pub struct DataReader<'a, 'storage>(
 
 struct FieldTrace<'a> {
     content: &'a crate::content::Catalog,
-    library_set: usize,
     owner: Option<String>,
     fields: Vec<&'static str>,
     issue: Option<String>,
@@ -426,7 +432,6 @@ struct FieldTrace<'a> {
 
 pub(crate) struct ImageContext {
     pub(crate) content: std::sync::Arc<crate::content::Catalog>,
-    pub(crate) library_set: usize,
     pub(crate) record_names: std::collections::BTreeMap<u128, String>,
     pub(crate) map_names: std::collections::BTreeMap<u128, String>,
     pub(crate) offer_types: std::collections::BTreeMap<u128, String>,
@@ -461,23 +466,18 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
         reader: &'a mut StateReader<'storage>,
         content: &'a crate::content::Catalog,
     ) -> Self {
-        let set = reader
-            .given::<ImageContext>()
-            .map_or_else(crate::library::current, |ctx| ctx.library_set);
-        Self::checking_for(reader, content, set, None)
+        Self::checking_for(reader, content, None)
     }
 
     pub(crate) fn checking_for(
         reader: &'a mut StateReader<'storage>,
         content: &'a crate::content::Catalog,
-        library_set: usize,
         owner: Option<String>,
     ) -> Self {
         Self(
             reader,
             Some(FieldTrace {
                 content,
-                library_set,
                 owner,
                 fields: Vec::new(),
                 issue: None,
@@ -486,12 +486,12 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
         )
     }
 
-    pub(crate) fn library_set(&self) -> usize {
-        self.1
-            .as_ref()
-            .map(|trace| trace.library_set)
-            .or_else(|| self.0.given::<ImageContext>().map(|ctx| ctx.library_set))
-            .unwrap_or_else(crate::library::current)
+    pub(crate) fn content(&self) -> Option<&crate::content::Catalog> {
+        self.1.as_ref().map(|trace| trace.content).or_else(|| {
+            self.0
+                .given::<ImageContext>()
+                .map(|ctx| ctx.content.as_ref())
+        })
     }
 
     /// Read a named field and retain its path when resolving a saved scene.
@@ -928,12 +928,11 @@ impl<T: Data> StateDecode for Stored<T> {
     fn decode(reader: &mut StateReader<'_>) -> Result<Self, StateDecodeError> {
         let context = reader
             .given::<ImageContext>()
-            .map(|ctx| (std::sync::Arc::clone(&ctx.content), ctx.library_set));
-        if let Some((content, library_set)) = context {
+            .map(|ctx| std::sync::Arc::clone(&ctx.content));
+        if let Some(content) = context {
             let mut data_reader = DataReader::checking_for(
                 reader,
                 &content,
-                library_set,
                 Some(format!("component {}", T::SCHEMA)),
             );
             T::read(&mut data_reader)

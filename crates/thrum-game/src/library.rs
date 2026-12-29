@@ -67,7 +67,6 @@ impl Registry {
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::new()));
 
 thread_local! {
-    static CURRENT: Cell<usize> = const { Cell::new(0) };
     static LOADING: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
@@ -124,17 +123,17 @@ pub(crate) fn end_load(index: usize) {
 }
 
 pub(crate) fn current() -> usize {
-    CURRENT.with(Cell::get)
+    LOADING.with(Cell::get).unwrap_or(0)
 }
 
 pub(crate) fn with_set<R>(set: usize, run: impl FnOnce() -> R) -> R {
-    struct Guard(usize);
+    struct Guard(Option<usize>);
     impl Drop for Guard {
         fn drop(&mut self) {
-            CURRENT.with(|cell| cell.set(self.0));
+            LOADING.with(|cell| cell.set(self.0));
         }
     }
-    let previous = CURRENT.with(|cell| cell.replace(set));
+    let previous = LOADING.with(|cell| cell.replace(Some(set)));
     let _guard = Guard(previous);
     run()
 }
