@@ -143,7 +143,7 @@ impl<'t, P: PhaseType> Phase<'t, P> {
     /// The phase a picture's published world is in.
     pub(crate) fn published(
         scratch: &'t mut PhaseRequests<P>,
-        state: &crate::runtime::AuthorityState,
+        state: &crate::runtime::PublishedContext,
         names: &Names,
         tick: crate::Tick,
     ) -> Result<Self> {

@@ -401,3 +401,62 @@ fn frame_columns_resolved_depend_on_the_signature_not_the_population() -> Result
     }
     Ok(())
 }
+
+#[derive(Resource)]
+struct Hue(u32);
+
+#[test]
+fn a_frame_cannot_see_a_rule_owners_unpublished_change() -> Result {
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&samples);
+    let mut game = Game::new("Published hue")
+        .resource(Hue(1))
+        .scene(move |scene: &mut Scene| {
+            let record = Arc::clone(&record);
+            scene.each_frame(move |tint: Res<'_, Hue>| record.lock().unwrap().push(tint.0));
+        })
+        .test()?;
+    game.step()?;
+    // The writer is between the preparation of two adjacent publications.
+    game.session
+        .world
+        .authority
+        .state
+        .resources
+        .get_mut::<Hue>()
+        .unwrap()
+        .0 = 91;
+    game.screen().picture(true)?;
+    game.screen().picture(false)?;
+    assert_eq!(&*samples.lock().unwrap(), &[1, 1]);
+    Ok(())
+}
+
+#[test]
+fn detached_readers_do_not_pin_the_recycled_resource_slots() -> Result {
+    let mut game = Game::new("Published hue")
+        .resource(Hue(1))
+        .scene(|scene: &mut Scene| {
+            scene.rules(|mut tint: ResMut<'_, Hue>| tint.0 += 1);
+        })
+        .test()?;
+    let mut held = Vec::new();
+    for _ in 0..24 {
+        game.step()?;
+        let current = &game.presentation.published.current;
+        let copy = current.detach_owned();
+        assert!(!std::ptr::eq(
+            current.context.resource::<Hue>().unwrap(),
+            copy.context.resource::<Hue>().unwrap()
+        ));
+        held.push(copy);
+    }
+    for (n, held) in held.iter().enumerate() {
+        assert_eq!(held.page.id().tick, n as u64 + 1);
+        assert_eq!(
+            held.context.resource::<Hue>().unwrap().0,
+            u32::try_from(n).unwrap() + 2
+        );
+    }
+    Ok(())
+}

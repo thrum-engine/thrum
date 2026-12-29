@@ -16,7 +16,7 @@ use std::{
 use thrum_core::{
     Handle,
     profile::StateEncode as _,
-    sim::{GameRuntime, PublicationPage, PublishedColumn},
+    sim::{PublicationIndex, PublicationPage, PublishedColumn, WorldRead},
 };
 
 use crate::{
@@ -24,7 +24,7 @@ use crate::{
     data::Stored,
     entity::family::{Climb, Tree},
     rule::access::Bindings,
-    runtime::{Authority, AuthorityState},
+    runtime::{EnvironmentState, PauseState, TransformHierarchy},
     save::kept,
     transform::Transform,
     vec3,
@@ -36,10 +36,10 @@ use super::{held::Shrink, look::Looks};
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     /// A published page, which holds the tick before as well.
-    Page(&'a PublicationPage),
+    Page(&'a PublicationIndex),
     /// The committed world, with nothing before it. It can be ahead of the last page, and it has
     /// the components no picture asked a page for.
-    Committed(&'a Bindings),
+    Committed(&'a Bindings, WorldRead<'a>, u64),
 }
 
 /// Where an entity is in the world, and where a picture draws it from on its way there.
@@ -187,11 +187,38 @@ pub(crate) trait Placed: Transform {
     }
 }
 
+/// Placement needs the two attachment trees and the pause boundary.
+/// Committed tools can provide the same facts without a frame context.
+#[derive(Clone, Copy)]
+pub(crate) struct Placement<'a> {
+    pub(crate) hierarchy: &'a TransformHierarchy,
+    pub(crate) environment: &'a EnvironmentState,
+    pub(crate) pause: Option<&'a PauseState>,
+}
+
+impl<'a> Placement<'a> {
+    fn tree_before(self) -> &'a std::sync::Arc<Tree> {
+        self.hierarchy
+            .tree_before
+            .as_ref()
+            .unwrap_or(&self.hierarchy.tree)
+    }
+    fn way_through(self, alpha: f32) -> f32 {
+        if self.pause.is_some_and(|p| p.stood) {
+            1.0
+        } else {
+            alpha
+        }
+    }
+    pub(crate) fn tick_number(self, tick: u64) -> u64 {
+        self.pause.map_or(tick, |p| p.game_tick)
+    }
+}
+
 /// The world a picture is drawn from, for asking where things in it stand.
 #[derive(Clone, Copy)]
 pub(crate) struct Standing<'a> {
-    state: &'a AuthorityState,
-    runtime: &'a GameRuntime<Authority>,
+    state: Placement<'a>,
     source: Source<'a>,
     planar: Option<PublishedColumn<'a, Stored<Transform2d>>>,
     spatial: Option<PublishedColumn<'a, Stored<Transform3d>>>,
@@ -205,20 +232,18 @@ pub(crate) struct Standing<'a> {
 
 impl<'a> Standing<'a> {
     pub(crate) fn new(
-        state: &'a AuthorityState,
-        runtime: &'a GameRuntime<Authority>,
+        state: Placement<'a>,
         source: Source<'a>,
         #[cfg(feature = "multiplayer")]
         prediction: &'a crate::game::multiplayer::prediction::Presentation,
         kept: &'a Kept,
     ) -> Self {
         let page = match source {
-            Source::Page(page) => Some(page),
-            Source::Committed(_) => None,
+            Source::Page(index) => Some(index.page()),
+            Source::Committed(_, _, _) => None,
         };
         Self {
             state,
-            runtime,
             source,
             planar: page.map(PublicationPage::bind),
             spatial: page.map(PublicationPage::bind),
@@ -243,8 +268,8 @@ impl<'a> Standing<'a> {
     /// The runtime's tick these places are of.
     pub(crate) fn tick(self) -> u64 {
         match self.source {
-            Source::Page(page) => page.id().tick,
-            Source::Committed(_) => self.runtime.tick(),
+            Source::Page(index) => index.page().id().tick,
+            Source::Committed(_, _, tick) => tick,
         }
     }
 
@@ -262,23 +287,9 @@ impl<'a> Standing<'a> {
 
     /// The entity's place in the world's rows, or `None` once it is gone.
     pub(crate) fn handle(self, entity: Entity) -> Option<Handle> {
-        let handle = self.runtime.handle(entity.stable());
         match self.source {
-            // The page of a scene that the world has left still has who stood in it.
-            Source::Page(page)
-                if handle.is_none()
-                    && (page.id().tick != self.runtime.tick()
-                        || !self.runtime.has_current_publication()) =>
-            {
-                let mut stood = None;
-                page.visit(|handle, id| {
-                    if id == entity.stable() {
-                        stood = Some(handle);
-                    }
-                });
-                stood
-            }
-            _ => handle,
+            Source::Page(index) => index.handle(entity.stable()),
+            Source::Committed(_, world, _) => world.handle(entity.stable()),
         }
     }
 
@@ -293,8 +304,11 @@ impl<'a> Standing<'a> {
     /// One component of an entity at this tick.
     pub(crate) fn read<C: Component>(self, handle: Handle) -> Option<C> {
         match self.source {
-            Source::Page(page) => page.component::<Stored<C>>(handle).map(|value| value.0),
-            Source::Committed(bindings) => kept::component(&self.runtime.read(), bindings, handle),
+            Source::Page(index) => index
+                .page()
+                .component::<Stored<C>>(handle)
+                .map(|value| value.0),
+            Source::Committed(bindings, world, _) => kept::component(&world, bindings, handle),
         }
     }
 
@@ -364,7 +378,7 @@ impl<'a> Standing<'a> {
         let (Source::Page(page), Some(handle)) = (self.source, handle) else {
             return (own, Origin::OnParent(own));
         };
-        if !page.pair_valid(handle.slot) || self.state.hierarchy.cuts.contains(entity) {
+        if !page.page().pair_valid(handle.slot) || self.state.hierarchy.cuts.contains(entity) {
             return (own, Origin::OnParent(own));
         }
         let previous = T::selected(self)
@@ -392,7 +406,7 @@ impl<'a> Standing<'a> {
         let work = |entity: Entity, parent: Option<Option<T>>| {
             let handle = self
                 .handle(entity)
-                .filter(|handle| page.pair_valid(handle.slot))?;
+                .filter(|handle| page.page().pair_valid(handle.slot))?;
             if self.state.hierarchy.cuts.contains(entity) {
                 return None;
             }
@@ -421,7 +435,7 @@ impl<'a> Standing<'a> {
         let Source::Page(_) = self.source else {
             return T::ORIGIN;
         };
-        let handle = self.runtime.handle(entity.stable());
+        let handle = self.handle(entity);
         let own =
             handle.and_then(|handle| T::selected(self).and_then(|column| column.previous(handle)));
         own.map_or(T::ORIGIN, |own| own.0)
@@ -510,7 +524,7 @@ impl<'a> Standing<'a> {
         (own == entity).then_some(run)
     }
 
-    pub(crate) const fn state(self) -> &'a AuthorityState {
+    pub(crate) const fn state(self) -> Placement<'a> {
         self.state
     }
 

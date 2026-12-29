@@ -1069,8 +1069,34 @@ struct GameDefinition {
     lobby_selector: Option<multiplayer::lobby::SetupSelector>,
 }
 
+/// Two live endpoints and one reverse identity index for every local viewer.
+struct PublishedPair {
+    current: crate::runtime::PublishedWorld,
+    previous: Option<crate::runtime::PublishedWorld>,
+    slots: thrum_core::sim::PublicationIndex,
+}
+
+impl PublishedPair {
+    fn new(world: crate::runtime::PublishedWorld) -> Self {
+        Self {
+            slots: thrum_core::sim::PublicationIndex::new(Arc::clone(&world.page)),
+            previous: None,
+            current: world,
+        }
+    }
+    fn accept(&mut self, world: crate::runtime::PublishedWorld) {
+        self.slots.advance(Arc::clone(&world.page));
+        if Arc::ptr_eq(&self.current.page, &world.page) {
+            self.current = world;
+        } else {
+            self.previous = Some(std::mem::replace(&mut self.current, world));
+        }
+    }
+}
+
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 struct Presentation {
+    published: PublishedPair,
     saves: save::SaveView,
     /// What a person or an agent set of the scenes' sky, camera and look.
     #[cfg(feature = "dev")]
@@ -1477,6 +1503,9 @@ impl TestGame {
 
     fn collect_step_events(&mut self, committed: &mut CommittedTickRecord) {
         self.record_offer_notices();
+        if let Some(published) = committed.published.take() {
+            self.presentation.published.accept(published);
+        }
         #[cfg(feature = "multiplayer")]
         let ahead = self.presentation.screen.prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]

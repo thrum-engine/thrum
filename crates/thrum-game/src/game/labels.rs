@@ -11,7 +11,7 @@ use crate::{
         camera3d::{Room, View},
         shape::ShapeView,
         spot::{Spot, Spot3d},
-        standing::{Showing, Source},
+        standing::Showing,
         ui::{Over, Seen, Thing, key_id, toward},
     },
 };
@@ -42,12 +42,7 @@ struct Found {
 }
 
 impl TestGame {
-    pub(super) fn settle_labels(
-        &mut self,
-        page: &thrum_core::sim::PublicationPage,
-        [alpha, dt]: [f32; 2],
-        viewport: Option<[f32; 2]>,
-    ) {
+    pub(super) fn settle_labels(&mut self, [alpha, dt]: [f32; 2], viewport: Option<[f32; 2]>) {
         let interface = self.presentation.screen.interface.get_mut();
         if !interface.draft.iter().any(|group| group.over.is_some()) {
             interface.sighted.clear();
@@ -56,7 +51,7 @@ impl TestGame {
         let mut groups = std::mem::take(&mut interface.draft);
         let before = std::mem::take(&mut interface.sighted);
         let screen = &self.presentation.screen;
-        let state = &self.session.world.authority.state;
+        let state = &self.presentation.published.current.context;
         #[cfg(not(thrum_flat))]
         let extent = viewport.unwrap_or(DEFAULT_VIEWPORT);
         #[cfg(not(thrum_flat))]
@@ -77,7 +72,7 @@ impl TestGame {
             }
         };
         let looks = screen.looks.borrow();
-        let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
+        let standing = screen.standing(state, &self.presentation.published.slots);
         let showing = standing.showing(alpha, Some(&looks));
         let mut sighted = std::collections::HashMap::new();
         // One thing may have several, and each fades by itself.
@@ -136,8 +131,7 @@ impl TestGame {
             Thing::Entity(entity) => entity,
         };
         let handle = self.there(showing, entity)?;
-        // A page has only what pictures ask it for, and the world has every size.
-        let standing = self.committed();
+        let standing = showing.standing;
         #[cfg(not(thrum_flat))]
         if let Some(stood) = showing.shown::<Transform3d>(handle, entity) {
             let [x, y, z] = stood.pose.position;
@@ -168,7 +162,7 @@ impl TestGame {
     }
 
     fn there(&self, showing: Showing<'_>, entity: Entity) -> Option<thrum_core::Handle> {
-        let state = &self.session.world.authority.state;
+        let state = &self.presentation.published.current.context;
         let handle = showing.standing.handle(entity)?;
         (!state.hierarchy.tree.is_disabled(entity)).then_some(handle)
     }

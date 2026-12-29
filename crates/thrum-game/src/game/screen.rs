@@ -715,10 +715,41 @@ impl TestGame {
     }
 
     pub(super) fn publish_screen_page(&mut self) -> bool {
-        self.session.world.runtime.publish_current_if_available(
+        if !self.session.world.runtime.publish_current_if_available(
             &mut self.session.world.authority,
             &mut self.session.world.candidate,
-        )
+        ) {
+            return false;
+        }
+        self.observe_publication();
+        true
+    }
+
+    pub(super) fn observe_publication(&mut self) {
+        let Some(page) = self.session.world.runtime.latest() else {
+            return;
+        };
+        if !std::sync::Arc::ptr_eq(&page, &self.presentation.published.current.page) {
+            let world = self
+                .session
+                .outputs
+                .seal(&self.session.world.authority.state, page);
+            self.presentation.published.accept(world);
+        }
+    }
+
+    fn seal_picture(&mut self) {
+        self.observe_publication();
+        #[cfg(feature = "multiplayer")]
+        {
+            let confirmed = self
+                .session
+                .unconfirmed
+                .last_confirmed()
+                .and_then(|tick| self.session.world.state_at(tick));
+            self.presentation.published.current.confirmed_context =
+                confirmed.map(|state| self.session.outputs.confirmed(state));
+        }
     }
 
     /// Pass on what the frame functions asked of the pause switch, unless a tool has the switch.
@@ -775,11 +806,11 @@ impl TestGame {
     fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
         report_sprite_limit(&mut self.presentation.screen, self.session.hosted);
         self.presentation.screen.drawn_alpha = Some(alpha);
-        let state = &self.session.world.authority.state;
+        let state = &self.presentation.published.current.context;
         finish_sound(
             &mut self.presentation.screen,
             state,
-            &self.session.world.runtime,
+            &self.presentation.published.slots,
             page,
             self.presentation.frames_events.as_ref(),
             [alpha, dt],
@@ -823,7 +854,11 @@ impl TestGame {
         let _listens = self.listen_to_picture();
         let queues = self.queues_before_frame();
         self.prepare_picture_input(dt);
-        let state = &self.session.world.authority.state;
+        self.seal_picture();
+        let published = self.presentation.published.current.clone();
+        let state = &*published.context;
+        let confirmed = published.confirmed_context.as_deref();
+        let page = published.page;
         let entry = state.stage.scene_entry;
         let entering = self.presentation.shown_scene != Some(entry);
         #[cfg(not(thrum_flat))]
@@ -833,19 +868,11 @@ impl TestGame {
             self.camera_turn(self.presentation.screen.value().as_ref())
         };
         let world_is_theirs = self.changes_the_world();
-        let world = self.session.world.runtime.read();
-        #[cfg(feature = "multiplayer")]
-        let confirmed = self
-            .session
-            .unconfirmed
-            .last_confirmed()
-            .and_then(|tick| self.session.world.state_at(tick));
-        #[cfg(not(feature = "multiplayer"))]
-        let confirmed = None;
+        let world = &self.presentation.published.slots;
         let screen = &mut self.presentation.screen;
         #[cfg(feature = "multiplayer")]
         screen.prediction.draw(dt);
-        screen.looks.get_mut().fit(&world);
+        screen.looks.get_mut().fit(world);
         let effective_viewport = viewport.or(screen.test_window);
         screen.interface.get_mut().draft_viewport = effective_viewport;
         if entering {
@@ -864,12 +891,6 @@ impl TestGame {
         {
             screen.set_value(camera);
         }
-        let page = self
-            .session
-            .world
-            .runtime
-            .latest()
-            .expect("published SDK world");
         let committed = page.id().tick;
         if screen.last_page != Some((page.id(), page.timeline())) {
             screen.since_tick = 0.0;
@@ -919,8 +940,7 @@ impl TestGame {
         #[cfg(not(thrum_flat))]
         let picture3d = view.camera3d.map(|_| super::camera3d::Picture {
             state,
-            runtime: &self.session.world.runtime,
-            page: &page,
+            index: world,
             rate,
             turn,
             alpha,
@@ -936,8 +956,7 @@ impl TestGame {
         let settled = super::camera::settle_before_frame(
             screen,
             state,
-            &self.session.world.runtime,
-            &page,
+            world,
             alpha,
             dt,
             entering,
@@ -962,7 +981,7 @@ impl TestGame {
                 events: self.presentation.frames_events.as_ref().unwrap_or(&empty),
                 reached: crate::frame::events::reached(committed, behind),
                 frame,
-                runtime: &self.session.world.runtime,
+                index: world,
                 page: &page,
                 alpha,
                 saves: (
@@ -986,8 +1005,7 @@ impl TestGame {
             settled,
             &mut self.presentation.screen,
             state,
-            &self.session.world.runtime,
-            &page,
+            world,
             alpha,
             dt,
             rate,
@@ -1007,14 +1025,14 @@ impl TestGame {
         self.draw_figures(&page, alpha, tick.dt().float(), effective_viewport);
         let max_particles = self.definition.views[frame_scene].max_particles;
         #[cfg(not(thrum_flat))]
-        self.settle_drawn3d(&page, [alpha, dt], effective_viewport, max_particles);
+        self.settle_drawn3d([alpha, dt], effective_viewport, max_particles);
         settle_drawing(
             &mut self.presentation.screen,
             effective_viewport,
             (!space).then_some(max_particles),
             &self.presentation.effects,
         );
-        self.settle_labels(&page, [alpha, dt], effective_viewport);
+        self.settle_labels([alpha, dt], effective_viewport);
         self.gather_picture(&page, alpha, dt);
         let requested = self.accept_submission(dt)?;
         if let Some(queues) = queues {
@@ -2371,7 +2389,7 @@ impl TestGame {
         reason = "publish the game-maker diagnostic in the hosted game"
     )]
     fn gather_lights(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
-        let state = &self.session.world.authority.state;
+        let state = &self.presentation.published.current.context;
         let view = &self.definition.views[state.stage.scene];
         let screen = &mut self.presentation.screen;
         let ambient = screen
@@ -2380,7 +2398,7 @@ impl TestGame {
             .ambient;
         let mut lights = std::mem::take(&mut screen.looks.get_mut().lights);
         let looks = screen.looks.borrow();
-        let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
+        let standing = screen.standing(state, &self.presentation.published.slots);
         let showing = standing.showing(alpha, Some(&looks));
         let pose = |handle, entity| {
             let stood = (!state.hierarchy.tree.is_disabled(entity))
@@ -2413,7 +2431,6 @@ impl TestGame {
     #[cfg(not(thrum_flat))]
     fn settle_drawn3d(
         &mut self,
-        page: &thrum_core::sim::PublicationPage,
         [alpha, dt]: [f32; 2],
         viewport: Option<[f32; 2]>,
         most_particles: usize,
@@ -2431,15 +2448,14 @@ impl TestGame {
         if let (Some((settle, thrown, shapes)), Some(view)) = (uses, screen.view3d) {
             let looks = screen.looks.borrow();
             let standing = screen.standing(
-                &self.session.world.authority.state,
-                &self.session.world.runtime,
-                Source::Page(page),
+                &self.presentation.published.current.context,
+                &self.presentation.published.slots,
             );
             let level = self
-                .session
-                .world
-                .authority
-                .state
+                .presentation
+                .published
+                .current
+                .context
                 .environment
                 .level3d
                 .view(None, crate::Num::ZERO);
@@ -2483,14 +2499,14 @@ impl TestGame {
     )]
     #[cfg(not(thrum_flat))]
     fn gather_lamps(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
-        let state = &self.session.world.authority.state;
+        let state = &self.presentation.published.current.context;
         if self.definition.views[state.stage.scene].camera3d.is_none() {
             return;
         }
         let screen = &mut self.presentation.screen;
         let mut lamps = std::mem::take(&mut screen.looks.get_mut().lamps);
         let looks = screen.looks.borrow();
-        let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
+        let standing = screen.standing(state, &self.presentation.published.slots);
         let showing = standing.showing(alpha, Some(&looks));
         let place = |handle, entity| {
             (!state.hierarchy.tree.is_disabled(entity))
@@ -2541,12 +2557,12 @@ impl TestGame {
     /// Keep where a test's picture shows each sprite and shape.
     fn gather_sprite_poses(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         use crate::{Shape2d, Sprite, Transform2d};
-        let state = &self.session.world.authority.state;
+        let state = &self.presentation.published.current.context;
         let screen = &mut self.presentation.screen;
         let mut poses = std::mem::take(&mut screen.looks.get_mut().entity_poses);
         poses.clear();
         let looks = screen.looks.borrow();
-        let standing = screen.standing(state, &self.session.world.runtime, Source::Page(page));
+        let standing = screen.standing(state, &self.presentation.published.slots);
         let showing = standing.showing(alpha, Some(&looks));
         page.visit2::<Stored<Sprite>, Stored<Shape2d>>(|handle, stable, sprite, shape| {
             let entity = crate::Entity(stable.0);
@@ -2567,18 +2583,28 @@ impl TestGame {
         &'a self,
         page: &'a thrum_core::sim::PublicationPage,
     ) -> Standing<'a> {
-        let state = &self.session.world.authority.state;
+        let published = &self.presentation.published;
+        debug_assert!(std::ptr::eq(published.slots.page(), page));
         self.presentation
             .screen
-            .standing(state, &self.session.world.runtime, Source::Page(page))
+            .standing(&published.current.context, &published.slots)
     }
 
-    /// Where the committed world has its entities. It can be ahead of the last published page.
+    /// The committed tool view is allowed to be ahead of the displayed page.
     pub(super) fn committed(&self) -> Standing<'_> {
-        let source = Source::Committed(self.session.world.authority.bindings());
-        self.presentation.screen.standing(
-            &self.session.world.authority.state,
-            &self.session.world.runtime,
+        let world = &self.session.world;
+        let state = &world.authority.state;
+        let source = Source::Committed(
+            world.authority.bindings(),
+            world.runtime.read(),
+            world.runtime.tick(),
+        );
+        self.presentation.screen.places_from(
+            crate::frame::standing::Placement {
+                hierarchy: &state.hierarchy,
+                environment: &state.environment,
+                pause: state.pause.as_ref(),
+            },
             source,
         )
     }
@@ -2617,8 +2643,8 @@ fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::D
 /// Give the speaker what this picture's world and frame functions sound like.
 pub(super) fn finish_sound(
     screen: &mut crate::frame::ScreenState,
-    state: &crate::runtime::AuthorityState,
-    runtime: &thrum_core::sim::GameRuntime<crate::runtime::Authority>,
+    state: &crate::runtime::PublishedContext,
+    index: &thrum_core::sim::PublicationIndex,
     page: &thrum_core::sim::PublicationPage,
     events: Option<&EventRing>,
     [alpha, dt]: [f32; 2],
@@ -2634,7 +2660,7 @@ pub(super) fn finish_sound(
     let acoustics = screen
         .with_value::<crate::Acoustics, _>(|acoustics| acoustics.cloned().unwrap_or_default());
     let looks = screen.looks.borrow();
-    let standing = screen.standing(state, runtime, Source::Page(page));
+    let standing = screen.standing(state, index);
     let showing = standing.showing(alpha, Some(&looks));
     let deep = screen.heard3d.is_some();
     // Where this picture shows each entity, and through that what it is heard from.

@@ -168,7 +168,7 @@ impl<'a> Options<'a> {
             input: context.input,
             seats: context.seats,
             interface: context.interface,
-            world: &context.world.resources,
+            world: &context.world.resources.values,
             offered: context.offered,
             has_menu: context.has_menu,
             asked: context.asked_options,

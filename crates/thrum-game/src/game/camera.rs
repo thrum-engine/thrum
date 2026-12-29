@@ -12,13 +12,12 @@ use crate::{
     frame::{
         ScreenState,
         camera::{Followed, RigSnapshot, Target},
-        standing::Source,
     },
     player::PLACES,
-    runtime::{Authority, AuthorityState},
+    runtime::PublishedContext,
 };
 use smallvec::SmallVec;
-use thrum_core::sim::{GameRuntime, PublicationPage};
+use thrum_core::sim::PublicationIndex;
 
 /// What `settle_before_frame` recorded so `finish_after_frame` can re-settle if a frame function
 /// edited the rig, cut or retargeted.
@@ -29,7 +28,7 @@ pub(super) struct PictureSettle {
 }
 
 /// The characters of everybody who plays at this machine, the first player's first.
-pub(super) fn ours(screen: &ScreenState, state: &AuthorityState) -> SmallVec<[Entity; PLACES]> {
+pub(super) fn ours(screen: &ScreenState, state: &PublishedContext) -> SmallVec<[Entity; PLACES]> {
     let first = screen.player.unwrap_or(Player::FIRST);
     let friends = screen.input.friends.iter().map(|friend| friend.player);
     std::iter::once(first)
@@ -43,7 +42,7 @@ pub(super) fn ours(screen: &ScreenState, state: &AuthorityState) -> SmallVec<[En
 fn target_of(
     camera: &Camera2d,
     screen: &ScreenState,
-    state: &AuthorityState,
+    state: &PublishedContext,
 ) -> (SmallVec<[Entity; PLACES]>, bool) {
     match camera.target {
         Target::Point => (SmallVec::new(), false),
@@ -58,16 +57,11 @@ fn target_of(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "settle inputs come from the published world page and screen clock"
-)]
 fn sample_followed(
     camera: &Camera2d,
     screen: &mut ScreenState,
-    state: &AuthorityState,
-    runtime: &GameRuntime<Authority>,
-    page: &PublicationPage,
+    state: &PublishedContext,
+    index: &PublicationIndex,
     alpha: f32,
     rate: u32,
     snap: bool,
@@ -75,12 +69,12 @@ fn sample_followed(
     let (targets, mine) = target_of(camera, screen, state);
     let first = targets.first().copied();
     screen.drawn_camera_character = first.filter(|_| mine);
-    let standing = screen.standing(state, runtime, Source::Page(page));
+    let standing = screen.standing(state, index);
     // The rig settles before frame functions dress anything, so it follows the world.
     let stood = standing.showing(alpha, None);
     let mut places = SmallVec::<[_; PLACES]>::new();
     for &target in &targets {
-        let Some(handle) = runtime.handle(target.stable()) else {
+        let Some(handle) = index.handle(target.stable()) else {
             continue;
         };
         let Some(place) = stood.place::<Transform2d>(handle, target) else {
@@ -130,9 +124,8 @@ fn sample_followed(
 )]
 pub(super) fn settle_before_frame(
     screen: &mut ScreenState,
-    state: &AuthorityState,
-    runtime: &GameRuntime<Authority>,
-    page: &PublicationPage,
+    state: &PublishedContext,
+    index: &PublicationIndex,
     alpha: f32,
     dt: f32,
     snap: bool,
@@ -148,7 +141,7 @@ pub(super) fn settle_before_frame(
     let snap = std::mem::take(&mut screen.snap_camera) || snap || (dt <= 0.0 && !keep);
     let mut camera = screen.value::<Camera2d>()?;
     let pre_settle = camera.snapshot_rig();
-    let followed = sample_followed(&camera, screen, state, runtime, page, alpha, rate, snap);
+    let followed = sample_followed(&camera, screen, state, index, alpha, rate, snap);
     camera.settle_rig(viewport, followed, level, dt);
     screen.set_value(camera);
     Some(PictureSettle {
@@ -167,9 +160,8 @@ pub(super) fn settle_before_frame(
 pub(super) fn finish_after_frame(
     before: Option<PictureSettle>,
     screen: &mut ScreenState,
-    state: &AuthorityState,
-    runtime: &GameRuntime<Authority>,
-    page: &PublicationPage,
+    state: &PublishedContext,
+    index: &PublicationIndex,
     alpha: f32,
     dt: f32,
     rate: u32,
@@ -183,29 +175,18 @@ pub(super) fn finish_after_frame(
         let retargeted = camera.has_cut()
             || (!matches!(camera.target, Target::Point) && before.settled.target != camera.target);
         if retargeted {
-            let followed =
-                sample_followed(&camera, screen, state, runtime, page, alpha, rate, true);
+            let followed = sample_followed(&camera, screen, state, index, alpha, rate, true);
             camera.settle_rig(viewport, followed, level, 0.0);
         } else if Camera2d::replaced(before.settled, camera) {
             if matches!(camera.target, Target::Point) {
                 camera.apply_framing(viewport, level);
             } else {
-                let followed =
-                    sample_followed(&camera, screen, state, runtime, page, alpha, rate, true);
+                let followed = sample_followed(&camera, screen, state, index, alpha, rate, true);
                 camera.settle_rig(viewport, followed, level, 0.0);
             }
         } else if Camera2d::rig_edited(before.settled, camera) {
             camera.restore_rig(before.pre_settle);
-            let followed = sample_followed(
-                &camera,
-                screen,
-                state,
-                runtime,
-                page,
-                alpha,
-                rate,
-                before.snap,
-            );
+            let followed = sample_followed(&camera, screen, state, index, alpha, rate, before.snap);
             camera.settle_rig(viewport, followed, level, dt);
         }
     }

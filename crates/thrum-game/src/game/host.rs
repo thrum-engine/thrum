@@ -379,7 +379,8 @@ impl Game {
             }
         }
         if visible {
-            register_picture_columns(&mut registry, frame_columns, deep)?;
+            let labels = frames.iter().flatten().any(|frame| frame.uses_ui);
+            register_picture_columns(&mut registry, frame_columns, deep, labels)?;
         }
         let blueprint =
             thrum_core::sim::RuntimeBlueprint::compile(registry, systems).map_err(|why| {
@@ -803,9 +804,14 @@ impl GameDefinition {
             restart_warning,
         } = self.enter(launch, seed, history_ticks, entry)?;
         let installed_image = initial_image.is_some();
+        let mut outputs = TripOutputs::default();
+        let published = super::PublishedPair::new(outputs.seal(
+            &world.authority.state,
+            world.runtime.latest().expect("initial publication"),
+        ));
         let mut game = TestGame {
             session: RunSession {
-                outputs: TripOutputs::default(),
+                outputs,
                 #[cfg(feature = "multiplayer")]
                 unconfirmed: session::UnconfirmedGuessRing::default(),
                 mode,
@@ -885,6 +891,7 @@ impl GameDefinition {
             },
             definition: Arc::clone(self),
             presentation: Presentation {
+                published,
                 saves: save::SaveView::default(),
                 #[cfg(feature = "dev")]
                 tuned: dev::tuned::Tuned::default(),
@@ -966,6 +973,7 @@ fn register_picture_columns(
     registry: &mut thrum_core::sim::ComponentRegistry,
     frame_columns: impl IntoIterator<Item = Column>,
     deep: bool,
+    labels: bool,
 ) -> Result {
     let pose = Column::of::<crate::Transform2d>();
     (pose.publish)(registry, true)?;
@@ -986,7 +994,19 @@ fn register_picture_columns(
     ];
     #[cfg(not(thrum_flat))]
     let stepped = stepped.map(|column| (deep && registry.holds(column.key)).then_some(column));
-    let own = frame_columns.into_iter().chain(model_columns(deep));
+    // A label can stand on a body even when the frame function did
+    // not query its shape. Select existing colliders without adding
+    // anything to the authority schema.
+    let extents = [
+        (labels, Column::of::<crate::Collider2d>()),
+        #[cfg(not(thrum_flat))]
+        (labels && deep, Column::of::<crate::Collider3d>()),
+    ]
+    .map(|(needed, column)| (needed && registry.holds(column.key)).then_some(column));
+    let own = frame_columns
+        .into_iter()
+        .chain(model_columns(deep))
+        .chain(extents.into_iter().flatten());
     #[cfg(not(thrum_flat))]
     let own = own.chain(stepped.into_iter().flatten());
     for column in own.chain(flat) {

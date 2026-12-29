@@ -2129,6 +2129,7 @@ impl RuleBarrier<'_> {
 }
 
 /// Checked immutable access to committed game components.
+#[derive(Clone, Copy)]
 pub struct WorldRead<'a> {
     pub(super) world: &'a ColumnWorld,
     nonce: u64,

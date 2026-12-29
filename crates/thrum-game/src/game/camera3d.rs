@@ -10,18 +10,16 @@ use crate::{
         camera::Target,
         camera3d::{Followed, Room},
         held::Hand,
-        standing::Source,
     },
-    runtime::{Authority, AuthorityState},
+    runtime::PublishedContext,
 };
-use thrum_core::sim::{GameRuntime, PublicationPage};
+use thrum_core::sim::PublicationIndex;
 
 /// The world and clock one picture is drawn from.
 #[derive(Clone, Copy)]
 pub(super) struct Picture<'a> {
-    pub(super) state: &'a AuthorityState,
-    pub(super) runtime: &'a GameRuntime<Authority>,
-    pub(super) page: &'a PublicationPage,
+    pub(super) state: &'a PublishedContext,
+    pub(super) index: &'a PublicationIndex,
     /// The world's ticks in a second.
     pub(super) rate: u32,
     /// How far the player's look turns the camera, in radians to the left and up.
@@ -49,12 +47,12 @@ pub(super) struct Settled {
 impl Picture<'_> {
     /// The middle of several people, and how far they stand from it.
     fn between(self, people: &[Entity], screen: &ScreenState) -> Option<Followed> {
-        let standing = screen.standing(self.state, self.runtime, Source::Page(self.page));
+        let standing = screen.standing(self.state, self.index);
         let stood = standing.showing(self.alpha, None);
         let mut ends: Option<[[f32; 3]; 2]> = None;
         let mut pose = None;
         for &entity in people {
-            let Some(handle) = self.runtime.handle(entity.stable()) else {
+            let Some(handle) = self.index.handle(entity.stable()) else {
                 continue;
             };
             let Some(place) = stood.place::<Transform3d>(handle, entity) else {
@@ -97,9 +95,8 @@ impl Picture<'_> {
         if mine {
             screen.drawn_camera_character = Some(entity);
         }
-        let handle = self.runtime.handle(entity.stable())?;
-        let source = Source::Page(self.page);
-        let standing = screen.standing(self.state, self.runtime, source);
+        let handle = self.index.handle(entity.stable())?;
+        let standing = screen.standing(self.state, self.index);
         // The rig settles before frame functions dress anything, so it follows the world.
         let stood = standing.showing(self.alpha, None);
         let pose = stood.place::<Transform3d>(handle, entity)?.pose;

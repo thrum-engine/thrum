@@ -31,7 +31,7 @@ use crate::{
         camera3d::View,
         look::Looks,
         model::{Blow, ModelDressing, Solid},
-        standing::{Carried, Showing, Source, Standing},
+        standing::{Carried, Showing, Standing},
     },
     physics3d::Shown as Fell,
     vec3,
@@ -1684,17 +1684,15 @@ impl TestGame {
         found: &[(Handle, Entity, Figure)],
         sockets: &[(Handle, Entity, Socket)],
     ) -> Holding {
-        let page = self.session.world.runtime.latest();
-        let page = page.filter(|page| page.id().tick == self.session.world.runtime.tick());
-        let Some(page) = page.filter(|_| !sockets.is_empty()) else {
+        let picture = &self.presentation.published;
+        if sockets.is_empty() || picture.current.page.id().tick != self.session.world.runtime.tick()
+        {
             return Holding::default();
-        };
-        let state = &self.session.world.authority.state;
-        let page = self.presentation.screen.standing(
-            state,
-            &self.session.world.runtime,
-            Source::Page(&page),
-        );
+        }
+        let page = self
+            .presentation
+            .screen
+            .standing(&picture.current.context, &picture.slots);
         let walks = |entity: Entity| {
             let known = found.binary_search_by_key(&entity, |found| found.1);
             known.is_ok()
@@ -1731,25 +1729,17 @@ impl TestGame {
             .view3d
             .zip(viewport.map(|[_, height]| height));
         let picture = Picture {
-            showing: self.standing_on(page).showing(alpha, None),
+            showing: self.standing(page).showing(alpha, None),
             dt,
             seen,
         };
         host.advance(picture, &mut turning);
         self.presentation.screen.looks.get_mut().turning = turning;
         let looks: std::cell::Ref<'_, Looks> = self.presentation.screen.looks.borrow();
-        host.pose(self.standing_on(page).showing(alpha, Some(&looks)));
+        host.pose(self.standing(page).showing(alpha, Some(&looks)));
         drop(looks);
         host.export(self.presentation.screen.looks.get_mut());
         self.presentation.screen.figures.host = Some(host);
-    }
-
-    fn standing_on<'a>(&'a self, page: &'a thrum_core::sim::PublicationPage) -> Standing<'a> {
-        self.presentation.screen.standing(
-            &self.session.world.authority.state,
-            &self.session.world.runtime,
-            Source::Page(page),
-        )
     }
 }
 

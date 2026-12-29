@@ -83,6 +83,14 @@ impl TestGame {
         let Some(page) = page else {
             return;
         };
+        let Some(published) = std::iter::once(&self.presentation.published.current)
+            .chain(&self.presentation.published.previous)
+            .find(|held| std::sync::Arc::ptr_eq(&held.page, &page))
+        else {
+            return;
+        };
+        let state = &published.context;
+        let index = thrum_core::sim::PublicationIndex::new(std::sync::Arc::clone(&page));
         let rate = self.definition.program.rate();
         let tick = state.shown_tick(tick, rate);
         let alpha = state.way_through(1.0);
@@ -93,7 +101,7 @@ impl TestGame {
             events,
             reached: through,
             frame: Frame::sample(tick, alpha, false, self.presentation.screen.seconds, 0.0),
-            runtime: &self.session.world.runtime,
+            index: &index,
             page: &page,
             alpha,
             saves: (
@@ -127,7 +135,7 @@ impl TestGame {
         finish_sound(
             screen,
             state,
-            &self.session.world.runtime,
+            &index,
             &page,
             Some(events),
             [alpha, 0.0],

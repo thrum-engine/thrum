@@ -31,6 +31,7 @@ pub(in crate::game) struct Live {
 }
 
 struct Mark {
+    picture: crate::runtime::PublishedWorld,
     tick: u64,
     digest: u64,
     observations: usize,
@@ -148,6 +149,10 @@ impl TestGame {
         }
         let tick = self.committed_tick();
         let digest = self.digest();
+        if !self.publish_screen_page() {
+            return Err(Error::invalid("mark", "a previous picture is still in use"));
+        }
+        let picture = self.presentation.published.current.detach_owned();
         self.start_bodies();
         let bodies = self.copy_bodies();
         let live = self
@@ -157,6 +162,7 @@ impl TestGame {
             .as_mut()
             .expect("checked solo session");
         live.mark = Some(Mark {
+            picture,
             tick,
             digest,
             observations: live.history.observations,
@@ -213,6 +219,12 @@ impl TestGame {
             .as_mut()
             .and_then(|live| live.mark.take());
         let mark = mark.expect("checked mark");
+        let same_scene = mark.picture.context.stage.scene_entry
+            == self.session.world.authority.state.stage.scene_entry;
+        let mut same_entities = true;
+        mark.picture.page.visit(|handle, id| {
+            same_entities &= self.session.world.runtime.handle(id) == Some(handle);
+        });
         self.take_bodies(&mark.bodies);
         if let Some(link) = &mut self.session.dev_link {
             link.actions.clear();
@@ -254,7 +266,8 @@ impl TestGame {
             live.kept = None;
             self.keep_run();
         }
-        if self.committed_tick() != tick || self.digest() != digest {
+        if !same_scene || !same_entities || self.committed_tick() != tick || self.digest() != digest
+        {
             return Err(Error::invalid(
                 "rewind",
                 "restored world does not match the marked tick and digest",

@@ -62,7 +62,7 @@ use events::{EventCounts, EventRing, at_the_end};
 use crate::game::Stopped;
 use crate::{
     Cooldown, Data, Error, Event, Events, Res, Result, Tick, TickNumber, Timer, fault::At,
-    runtime::AuthorityState,
+    runtime::PublishedContext,
 };
 
 /// The screen's elapsed time and the game's time at the sampled picture.
@@ -366,10 +366,6 @@ pub struct FrameCallback {
     screens: Vec<MakeValue>,
     slot: usize,
     pub(crate) reads_events: bool,
-    #[cfg(all(
-        thrum_ui,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
     pub(crate) uses_ui: bool,
     pub(crate) columns: Vec<crate::rule::access::Column>,
     pub(crate) needs: Vec<Need>,
@@ -480,9 +476,9 @@ pub struct FrameContext<'a> {
     #[cfg(feature = "dev")]
     trace: Option<&'a HandlerTrace>,
     pub(crate) frame: Frame,
-    pub(crate) world: &'a AuthorityState,
+    pub(crate) world: &'a PublishedContext,
     /// What the host of a match last confirmed, where the world is played ahead of it.
-    pub(crate) confirmed: Option<&'a AuthorityState>,
+    pub(crate) confirmed: Option<&'a PublishedContext>,
     pub(crate) names: &'a crate::scene::Names,
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that this picture has reached.
@@ -522,20 +518,18 @@ pub struct FrameContext<'a> {
     pub(crate) speaker: &'a RefCell<crate::sound::Speaker>,
 }
 
-type Runtime = thrum_core::sim::GameRuntime<crate::runtime::Authority>;
-
 /// What one picture shows its frame functions of the world, and how far it has got.
 #[derive(Clone, Copy)]
 pub(crate) struct Picture<'a> {
-    pub(crate) world: &'a AuthorityState,
+    pub(crate) world: &'a PublishedContext,
     /// What the host of a match last confirmed, where the world is played ahead of it.
-    pub(crate) confirmed: Option<&'a AuthorityState>,
+    pub(crate) confirmed: Option<&'a PublishedContext>,
     pub(crate) names: &'a crate::scene::Names,
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that it has reached.
     pub(crate) reached: u64,
     pub(crate) frame: Frame,
-    pub(crate) runtime: &'a Runtime,
+    pub(crate) index: &'a thrum_core::sim::PublicationIndex,
     pub(crate) page: &'a thrum_core::sim::PublicationPage,
     pub(crate) alpha: f32,
     pub(crate) saves: (
@@ -872,7 +866,7 @@ impl<T: Data> FrameArgument for Res<'_, T> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Res<'a, T>> {
-        let confirmed = context.confirmed.and_then(AuthorityState::resource::<T>);
+        let confirmed = context.confirmed.and_then(PublishedContext::resource::<T>);
         let value = context.world.resource::<T>().ok_or_else(|| {
             Error::invalid(
                 crate::names::type_name::<T>(),
@@ -899,7 +893,7 @@ impl<T: Data> FrameArgument for Option<Res<'_, T>> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Option<Res<'a, T>>> {
-        let confirmed = context.confirmed.and_then(AuthorityState::resource::<T>);
+        let confirmed = context.confirmed.and_then(PublishedContext::resource::<T>);
         let value = context.world.resource::<T>();
         Ok(value.map(|value| Res::guessed(value, confirmed)))
     }
@@ -1183,10 +1177,6 @@ impl FrameCallback {
             needs: Vec::new(),
             slot: 0,
             reads_events: false,
-            #[cfg(all(
-                thrum_ui,
-                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-            ))]
             uses_ui: false,
             columns: Vec::new(),
             capture: Vec::new(),
@@ -1239,10 +1229,6 @@ macro_rules! functions {
                     needs,
                     slot: 0,
                     reads_events: false $(|| $p::READS_EVENTS)+,
-                    #[cfg(all(
-                        thrum_ui,
-                        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-                    ))]
                     uses_ui: false $(|| $p::USES_UI)+,
                     columns,
                     capture,
@@ -1379,13 +1365,26 @@ impl ScreenState {
     /// Where the world's entities stand on this screen.
     pub(crate) fn standing<'a>(
         &'a self,
-        world: &'a AuthorityState,
-        runtime: &'a Runtime,
+        world: &'a PublishedContext,
+        index: &'a thrum_core::sim::PublicationIndex,
+    ) -> standing::Standing<'a> {
+        self.places_from(
+            standing::Placement {
+                hierarchy: &world.hierarchy,
+                environment: &world.environment,
+                pause: world.pause.as_ref(),
+            },
+            standing::Source::Page(index),
+        )
+    }
+
+    pub(crate) fn places_from<'a>(
+        &'a self,
+        place: standing::Placement<'a>,
         source: standing::Source<'a>,
     ) -> standing::Standing<'a> {
         standing::Standing::new(
-            world,
-            runtime,
+            place,
             source,
             #[cfg(feature = "multiplayer")]
             &self.prediction,
@@ -1610,7 +1609,7 @@ impl ScreenState {
             events,
             reached,
             frame,
-            runtime,
+            index,
             page,
             alpha,
             saves,
@@ -1646,7 +1645,7 @@ impl ScreenState {
                 events,
                 reached,
                 page,
-                standing: self.standing(world, runtime, standing::Source::Page(page)),
+                standing: self.standing(world, index),
                 alpha,
                 #[cfg(feature = "multiplayer")]
                 predicted_events: &self.predicted_events,

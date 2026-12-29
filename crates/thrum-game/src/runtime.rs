@@ -1174,16 +1174,6 @@ impl AuthorityState {
             .map_or(committed, |pause| pause.game_tick)
     }
 
-    /// The game's clock as a picture of this committed tick shows it.
-    pub(crate) fn shown_tick(&self, committed: u64, rate: u32) -> Tick {
-        Tick {
-            number: crate::TickNumber(self.tick_number(committed)),
-            rate,
-            scene_entered: crate::TickNumber(self.stage.scene_entered),
-            phase_time: self.stage.phase_clock.time(rate),
-        }
-    }
-
     pub(crate) fn shared_resource<T: Data>(&self) -> Option<Arc<T>> {
         if let Some(scene) = &self.stage.scene_value
             && scene.0.id() == TypeId::of::<T>()
@@ -1902,6 +1892,170 @@ impl EmissionRange {
     }
 }
 
+/// Every non-column read made by a picture, sealed with its page. Only the
+/// producer can refresh a free context. A reader never borrows the producer.
+#[derive(Default)]
+pub(crate) struct PublishedContext {
+    pub(crate) resources: PublishedResources,
+    pub(crate) stage: SceneHeader,
+    pub(crate) players: PublishedRoster,
+    pub(crate) pause: Option<PauseState>,
+    pub(crate) hierarchy: TransformHierarchy,
+    pub(crate) environment: EnvironmentState,
+    pub(crate) offers: Arc<crate::input::offer::OfferBook>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct PublishedRoster {
+    pub(crate) roster: crate::player::Roster,
+    pub(crate) away: crate::Away,
+}
+
+#[derive(Default)]
+pub(crate) struct PublishedResources {
+    pub(crate) values: Resources,
+    scene: Option<SceneValue>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct SceneHeader {
+    pub(crate) scene: usize,
+    pub(crate) scene_entry: u64,
+    scene_entered: u64,
+    pub(crate) phase: Option<usize>,
+    phase_clock: PhaseTicks,
+}
+
+impl PublishedContext {
+    fn refresh(&mut self, state: &AuthorityState) {
+        self.resources.values.clone_from(&state.resources);
+        self.resources.scene.clone_from(&state.stage.scene_value);
+        let ScenePhaseState {
+            scene,
+            scene_entry,
+            scene_entered,
+            scene_value: _,
+            phase,
+            phase_clock,
+        } = &state.stage;
+        self.stage = SceneHeader {
+            scene: *scene,
+            scene_entry: *scene_entry,
+            scene_entered: *scene_entered,
+            phase: *phase,
+            phase_clock: *phase_clock,
+        };
+        // Input maps and pending arrivals are private to the rules.
+        self.players.roster.clone_from(&state.players.roster);
+        self.players.away = state.players.away;
+        self.pause.clone_from(&state.pause);
+        self.hierarchy.clone_from(&state.hierarchy);
+        self.environment.clone_from(&state.environment);
+        self.offers.clone_from(&state.offers);
+    }
+
+    pub(crate) fn resource<T: Data>(&self) -> Option<&T> {
+        self.resources
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.0.any().downcast_ref())
+            .or_else(|| self.resources.values.get::<T>())
+    }
+
+    pub(crate) fn paused(&self) -> bool {
+        self.pause.as_ref().is_some_and(PauseState::on)
+    }
+    pub(crate) fn rules_wait(&self) -> bool {
+        self.pause.as_ref().is_some_and(PauseState::waits)
+    }
+    pub(crate) fn way_through(&self, alpha: f32) -> f32 {
+        if self.pause.as_ref().is_some_and(|p| p.stood) {
+            1.0
+        } else {
+            alpha
+        }
+    }
+    pub(crate) fn shown_tick(&self, committed: u64, rate: u32) -> Tick {
+        Tick {
+            number: crate::TickNumber(self.pause.as_ref().map_or(committed, |p| p.game_tick)),
+            rate,
+            scene_entered: crate::TickNumber(self.stage.scene_entered),
+            phase_time: self.stage.phase_clock.time(rate),
+        }
+    }
+    pub(crate) fn clock(&self, tick: Tick) -> PhaseClock {
+        PhaseClock::capture(self.stage.phase_clock, tick.rate)
+    }
+
+    #[cfg(any(test, feature = "dev"))]
+    fn detach_owned(&self) -> Self {
+        // Recreate slots, including the scene value. Even inactive slots must
+        // never keep a writer's recyclable allocation alive.
+        let mut values = Resources::new(self.resources.values.epoch());
+        values.0.extend(
+            self.resources
+                .values
+                .active()
+                .map(|slot| ResourceSlot::shared(slot.value.copy_arc(), slot.local)),
+        );
+        Self {
+            resources: PublishedResources {
+                values,
+                scene: self
+                    .resources
+                    .scene
+                    .as_ref()
+                    .map(|value| SceneValue(value.0.copy_arc())),
+            },
+            stage: self.stage,
+            players: self.players.clone(),
+            pause: self.pause.clone(),
+            hierarchy: self.hierarchy.clone(),
+            environment: self.environment.clone(),
+            offers: Arc::clone(&self.offers),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PublishedWorld {
+    pub(crate) page: Arc<thrum_core::sim::PublicationPage>,
+    pub(crate) context: Arc<PublishedContext>,
+    pub(crate) confirmed_context: Option<Arc<PublishedContext>>,
+}
+
+impl PublishedWorld {
+    #[cfg(any(test, feature = "dev"))]
+    pub(crate) fn detach_owned(&self) -> Self {
+        Self {
+            page: Arc::new(self.page.detach_owned()),
+            context: Arc::new(self.context.detach_owned()),
+            confirmed_context: self
+                .confirmed_context
+                .as_ref()
+                .map(|c| Arc::new(c.detach_owned())),
+        }
+    }
+}
+
+/// A free context is filled in place. The number in use is bounded by the
+/// page leases, plus the optional last confirmed picture of a guest.
+#[derive(Default)]
+struct ContextPool(Vec<Arc<PublishedContext>>);
+
+impl ContextPool {
+    fn seal(&mut self, state: &AuthorityState) -> Arc<PublishedContext> {
+        let slot = if let Some(i) = self.0.iter().position(|v| Arc::strong_count(v) == 1) {
+            &mut self.0[i]
+        } else {
+            self.0.push(Arc::default());
+            self.0.last_mut().expect("a new context")
+        };
+        Arc::get_mut(slot).expect("no reader").refresh(state);
+        Arc::clone(slot)
+    }
+}
+
 /// Callers choose which durable effects an endpoint may carry. In
 /// particular a guest never takes ownership of a lazy checkpoint.
 #[derive(Clone, Copy)]
@@ -1918,7 +2072,7 @@ pub(crate) struct CommittedTickRecord {
     pub(crate) fresh_emissions: EventBuffers,
     pub(crate) save_requests: Vec<SaveRequest>,
     pub(crate) pose_cuts: Vec<Entity>,
-    pub(crate) published: Option<Arc<thrum_core::sim::PublicationPage>>,
+    pub(crate) published: Option<PublishedWorld>,
     pub(crate) entering: bool,
     pub(crate) answered: Vec<Answer>,
     pub(crate) departed: Vec<(Entity, crate::Transform3d)>,
@@ -2008,9 +2162,27 @@ impl CommittedTickRecord {
 pub(crate) struct TripOutputs {
     ready: std::collections::VecDeque<CommittedTickRecord>,
     spare: Vec<CommittedTickRecord>,
+    contexts: ContextPool,
 }
 
 impl TripOutputs {
+    pub(crate) fn seal(
+        &mut self,
+        state: &AuthorityState,
+        page: Arc<thrum_core::sim::PublicationPage>,
+    ) -> PublishedWorld {
+        PublishedWorld {
+            page,
+            context: self.contexts.seal(state),
+            confirmed_context: None,
+        }
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn confirmed(&mut self, state: &AuthorityState) -> Arc<PublishedContext> {
+        self.contexts.seal(state)
+    }
+
     pub(crate) fn pending(&self) -> usize {
         self.ready.len()
     }
@@ -2031,7 +2203,8 @@ impl TripOutputs {
         next.published = publish
             .then(|| runtime.latest())
             .flatten()
-            .filter(|page| page.id().tick == endpoint.tick());
+            .filter(|page| page.id().tick == endpoint.tick())
+            .map(|page| self.seal(state, page));
         next.digest = policy.digest.then(|| {
             runtime
                 .world_digest(state, |_, _| {})
