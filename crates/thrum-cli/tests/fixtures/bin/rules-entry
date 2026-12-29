@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ "$1" = validate ]; then
+    echo '[{"slot":4,"name":"crate::rules::move_player","reads":["input/Walk"],"writes":["component/Position"]}]'
+    exit 0
+fi
 [ "$THRUM_WARM_LAUNCH" = 1 ] && exit 0
 printf 'crate::rules\n'
 /bin/cat "$THRUM_FIXTURE"/target/checked-rules/isolated/*

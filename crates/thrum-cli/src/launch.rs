@@ -340,6 +340,7 @@ fn launch_game(
             digest,
             source,
             notes,
+            ..
         } = crate::rules::check_saved_identities(
             cargo,
             output,

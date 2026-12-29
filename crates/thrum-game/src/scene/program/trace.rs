@@ -2,7 +2,7 @@
 //! barrier, when present, supersedes that observation before the next slot.
 mod matches;
 
-use super::{AccessMode, Bindings, Candidate, Column, Slot, Step, Transition, WorldRead};
+use super::{AccessMode, Bindings, Candidate, Column, Slot, Transition, WorldRead};
 use crate::{
     rule::access::{Kind, Parameter},
     runtime::{ValueRef, collect_entities},
@@ -206,14 +206,14 @@ impl Observation {
 impl RuleTrace {
     pub(super) fn start(
         &mut self,
-        step: &Step,
+        index: usize,
         slot: &Slot,
         bindings: &Bindings,
         world: &WorldRead<'_>,
         c: &Candidate,
     ) {
         self.current = None;
-        let Some((scene, phase, rule)) = step.profile_rule() else {
+        let Some((scene, phase, rule)) = slot.step.profile_rule() else {
             return;
         };
         if scene != c.state.stage.scene {
@@ -229,7 +229,7 @@ impl RuleTrace {
             "inactive_phase"
         };
         self.rows.push(
-            json!({"rule":rule.invoke.name,"ran":false,"skip":reason,"reads":[],"changes":[]}),
+            json!({"slot":index,"rule":rule.invoke.name,"ran":false,"skip":reason,"reads":[],"changes":[]}),
         );
         let sig = &rule.invoke.signature;
         let mut item = Observation {

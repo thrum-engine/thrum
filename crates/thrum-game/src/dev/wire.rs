@@ -147,6 +147,7 @@ pub(crate) enum Request {
     ))]
     TraceCommit,
     Catalog,
+    RuleOrder,
     Census,
     /// The digest with every resource and entity, which a tool compares with another.
     World,

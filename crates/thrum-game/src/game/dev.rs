@@ -1084,6 +1084,7 @@ impl TestGame {
             }
             Request::World => self.dev_world().map(Reply::Now),
             Request::Catalog => self.dev_catalog().map(Reply::Now),
+            Request::RuleOrder => Ok(Reply::Now(json!({"rules":self.definition.rule_schedule()}))),
             Request::Settings => self.live_controls().map(Reply::Now),
             Request::WatchEntity {
                 entity,

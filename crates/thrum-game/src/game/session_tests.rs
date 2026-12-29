@@ -487,3 +487,69 @@ fn a_rejected_image_cannot_lend_its_tick_or_entities_to_fallback() -> Result {
     assert_eq!(fallback.digest(), fresh.digest());
     Ok(())
 }
+
+#[test]
+fn the_schedule_names_the_same_slot_and_permissions_as_the_tick_witness() -> Result {
+    let mut game = arena().test()?;
+    let schedule = game.definition.rule_schedule();
+    let rows = schedule.as_array().expect("schedule");
+    let scoring = rows
+        .iter()
+        .find(|row| {
+            row["name"]
+                .as_str()
+                .is_some_and(|name| name.ends_with("::score"))
+        })
+        .expect("score callback");
+    assert_eq!(scoring["stage"], "rule");
+    for (field, kind, name) in [
+        ("reads", "command/", "Mark"),
+        ("writes", "resource/", "Score"),
+    ] {
+        assert!(
+            scoring[field]
+                .as_array()
+                .expect("permissions")
+                .iter()
+                .any(|entry| entry
+                    .as_str()
+                    .is_some_and(|path| path.starts_with(kind) && path.ends_with(name))),
+            "{schedule}"
+        );
+    }
+    assert!(
+        rows.windows(2)
+            .all(|pair| pair[0]["slot"].as_u64() < pair[1]["slot"].as_u64())
+    );
+    game.start_recording()?;
+    game.step()?;
+    #[cfg(all(
+        feature = "dev",
+        thrum_ui,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    {
+        let run = game.finish_recording().expect("recorded");
+        let text = arena().trace_input(run, 1, None, [128, 128])?;
+        let marked: serde_json::Value = serde_json::from_str(&text).expect("witness");
+        let rule = marked["rules"]
+            .as_array()
+            .expect("rules")
+            .iter()
+            .find(|row| row["slot"] == scoring["slot"])
+            .expect("marked the compiled slot");
+        assert_eq!(rule["rule"], scoring["name"]);
+        assert_eq!(rule["ran"], true);
+        assert!(
+            rule["changes"]
+                .as_array()
+                .expect("writes")
+                .iter()
+                .any(|change| change["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("Score"))),
+            "{marked}"
+        );
+    }
+    Ok(())
+}

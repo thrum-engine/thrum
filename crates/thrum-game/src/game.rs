@@ -302,6 +302,12 @@ impl<G, F: FnOnce(G) -> G> GamePart<G> for F {
     }
 }
 
+impl GameDefinition {
+    fn rule_schedule(&self) -> serde_json::Value {
+        self.program.rule_schedule()
+    }
+}
+
 impl Game {
     /// Choose the key that opens the tools page in a game started by the tool.
     ///

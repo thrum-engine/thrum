@@ -1,7 +1,20 @@
-use super::Game;
+use super::{Game, TestGame};
 use crate::{Error, Result};
 
 impl Game {
+    /// Return the resolved rule slots for a successful headless check.
+    ///
+    /// # Errors
+    /// Reports the same startup failures as the playable game.
+    #[doc(hidden)]
+    pub fn __checked_schedule(self) -> Result<String> {
+        Ok(self
+            .check_for_tool()?
+            .definition
+            .rule_schedule()
+            .to_string())
+    }
+
     /// Start the game without a device for the startup checks in Cargo play.
     ///
     /// ```
@@ -11,11 +24,15 @@ impl Game {
     /// ```
     #[doc(hidden)]
     pub fn __check_play(self) -> Result {
+        self.check_for_tool().map(drop)
+    }
+
+    fn check_for_tool(self) -> Result<TestGame> {
         let mut game = self.checked_start()?;
         for line in game.idle_entities() {
             crate::notice::say(&format!("note: {line}"));
         }
-        Ok(())
+        Ok(game)
     }
 
     /// Keep what the game is at in this file, where the tool that started the program reads it.
@@ -39,7 +56,7 @@ impl Game {
 
     /// Start the game as `thrum check` does, and say what nothing in its description uses. The
     /// entities are left to the game that runs next, which says it of its own.
-    pub(super) fn checked_start(self) -> Result<super::TestGame> {
+    pub(super) fn checked_start(self) -> Result<TestGame> {
         self.checked_digest()?;
         #[cfg(feature = "multiplayer")]
         self.check_multiplayer()?;
@@ -235,7 +252,7 @@ impl Game {
         thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    pub(super) fn start_authored(self, text: &str) -> Result<super::TestGame> {
+    pub(super) fn start_authored(self, text: &str) -> Result<TestGame> {
         let value = self.authored_value(text)?;
         self.start(value, 0, super::DEFAULT_HISTORY)
     }

@@ -24,6 +24,8 @@ use crate::{
 
 use super::{Definition, Duration, Expiry, Landing, Names, SpawnCallback};
 
+mod schedule;
+
 #[cfg(feature = "multiplayer")]
 mod prediction;
 #[cfg(feature = "dev")]
@@ -87,7 +89,6 @@ struct ScenePlan {
 struct Slot {
     step: Arc<Step>,
     columns: Vec<(Column, AccessMode)>,
-    #[cfg(feature = "dev")]
     writes_structure: bool,
 }
 
@@ -787,7 +788,6 @@ impl Program {
             slots.push(Slot {
                 step: Arc::new(step),
                 columns: accesses,
-                #[cfg(feature = "dev")]
                 writes_structure,
             });
         }
@@ -2464,7 +2464,7 @@ fn dispatch(
     }
     #[cfg(feature = "dev")]
     if let Some(mut trace) = candidate.trace.take() {
-        trace.start(step, plan, &slot.bindings, &world.read(), candidate);
+        trace.start(index, plan, &slot.bindings, &world.read(), candidate);
         candidate.trace = Some(trace);
     }
     let mut call = Call {

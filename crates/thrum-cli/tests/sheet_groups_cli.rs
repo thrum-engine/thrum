@@ -285,6 +285,8 @@ fn check_within_slots_reports_slot_fill_in_text_and_json() {
     );
     let parsed: serde_json::Value = serde_json::from_str(&json_stdout).expect("parse check json");
     assert_eq!(parsed["success"].as_bool(), Some(true));
+    assert_eq!(parsed["rules"][0]["slot"], 4);
+    assert_eq!(parsed["rules"][0]["writes"][0], "component/Position");
     assert_eq!(parsed["sheet_slots"]["used"].as_u64(), Some(1));
     assert_eq!(parsed["sheet_slots"]["limit"].as_u64(), Some(7));
     let groups = parsed["sheet_slots"]["groups"]

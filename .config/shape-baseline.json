@@ -606,7 +606,7 @@
         "crates/thrum-game/src/game.rs": 25,
         "crates/thrum-game/src/game/assets.rs": 6,
         "crates/thrum-game/src/game/bindings.rs": 5,
-        "crates/thrum-game/src/game/checked.rs": 7,
+        "crates/thrum-game/src/game/checked.rs": 5,
         "crates/thrum-game/src/game/idle.rs": 3,
         "crates/thrum-game/src/game/input.rs": 12,
         "crates/thrum-game/src/game/labels.rs": 2,

@@ -428,8 +428,14 @@ impl<'a> Session<'a> {
 
     /// The running game's catalog, one section of it, or one entry of a section.
     fn catalog(&mut self, input: &Value) -> Result<Value> {
+        // The schedule can be much larger than the normal navigation reply.
+        let request = if input["section"] == "rules" {
+            "rule_order"
+        } else {
+            "catalog"
+        };
         let mut reply = self
-            .batch(vec![json!({"request": "catalog"})])?
+            .batch(vec![json!({"request": request})])?
             .pop()
             .expect("one reply");
         let name = input["name"].as_str();

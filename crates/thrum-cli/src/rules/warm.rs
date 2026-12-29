@@ -95,7 +95,7 @@ pub(crate) fn start_web<T>(
             Ok((probe, browser?))
         })
     })?;
-    let notes = super::validate_probe(
+    let (notes, _) = super::validate_probe(
         cargo,
         &candidate.built.0,
         super::text(&candidate.pass, "module")?,

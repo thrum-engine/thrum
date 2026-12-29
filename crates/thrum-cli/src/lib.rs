@@ -534,7 +534,10 @@ fn dispatch(
     prepared_game(directory, command, legacy, environment, |cargo, output| {
         if command.mode == Mode::Check {
             let rules::Checked {
-                digest, mut notes, ..
+                digest,
+                mut notes,
+                rules,
+                ..
             } = rules::check_saved_identities(cargo, output, None)?;
             notes.extend(cargo.assets.stand_ins());
             if command.json {
@@ -543,6 +546,7 @@ fn dispatch(
                     "notes": notes,
                     "success": true,
                     "sheet_slots": cargo.assets.sheet_slots_json(),
+                    "rules":rules,
                 });
                 writeln!(stdout, "{response}")?;
             } else {

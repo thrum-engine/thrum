@@ -14,9 +14,12 @@ fn main() {
     if asked.as_deref() == Some("face".as_ref()) {
         println!("{}", game.__face());
     } else if asked.is_some() {
-        if let Err(error) = game.__check_play() {
-            eprintln!("{error}");
-            std::process::exit(1);
+        match game.__checked_schedule() {
+            Ok(rules) => println!("{rules}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
         }
     } else {
         let path = game.__declared_rules_path().unwrap_or("");

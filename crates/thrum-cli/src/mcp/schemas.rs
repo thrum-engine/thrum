@@ -442,7 +442,7 @@ fn world_tools() -> Vec<(&'static str, McpEntry)> {
         ),
         tool(
             "catalog",
-            "The game's names: scenes, phases, prefabs, components with counts and fields, actions with their edits, settings with ranges.",
+            "Scenes, prefabs, fields, actions and settings. Select rules for slot order, reads and writes.",
             vec![
                 (
                     "section",
@@ -450,6 +450,7 @@ fn world_tools() -> Vec<(&'static str, McpEntry)> {
                         "Return one section.",
                         &[
                             "scenes",
+                            "rules",
                             "prefabs",
                             "components",
                             "resources",

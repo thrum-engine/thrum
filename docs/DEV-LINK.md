@@ -29,6 +29,7 @@ list of nested field names.
 | `take_over` | — | Forget what was played after this tick. The same fields as `go` |
 | `say` | `text` | Show the person a line over the game for five seconds |
 | `trace_commit` | — | On the prepared replay, observe one commit and return the input, rule and screen report. |
+| `rule_order` | — | `rules` in dispatch order with the same slot number as a marked tick, scene, conditions, reads, writes and structural permission |
 | `catalog` | — | `scene`, `scenes`, `prefabs`, `unassigned`, `components`, `resources`, `actions`, `settings`, as [the tool](../book/agent.md#find-your-way-around) returns them |
 | `world` | — | `digest`, `resources` by name, and `entities` by ID, each with its `prefab` and `components`. After 512 entities `unread` counts the rest. `experiment` compares two of them. |
 | `census` | — | `prefabs` (counts), `unassigned` |

@@ -174,6 +174,8 @@ pub(crate) struct Checked {
     pub(crate) source: String,
     /// What the game describes that nothing in it uses, a sentence each.
     pub(crate) notes: Vec<String>,
+    /// Effective slot order from this candidate, including conditional permissions.
+    pub(crate) rules: Value,
 }
 
 /// Write a check's notes where the maker reads them.
@@ -211,12 +213,13 @@ pub(crate) fn check_saved_identities(
     let expected = selection.expected.clone();
     selection.isolate(cargo, output)?;
     let probe = build_probe(cargo, output, inputs)?;
-    let notes = validate_probe(cargo, &probe, &expected, &digest)?;
+    let (notes, rules) = validate_probe(cargo, &probe, &expected, &digest)?;
     check::publish(cargo, &digest)?;
     Ok(Checked {
         digest,
         source,
         notes,
+        rules,
     })
 }
 
@@ -242,7 +245,7 @@ fn validate_probe(
     probe: &Path,
     expected: &str,
     digest: &str,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, Value)> {
     let root = Path::new(text(target(cargo.game)?, "src_path")?);
     let (result, _) = probe::run(cargo, probe, None)?;
     let (declared, compiled) = result.trim_end().split_once('\n').unwrap_or((&result, ""));
@@ -254,9 +257,10 @@ fn validate_probe(
             "checked rules do not match the compiled digest. Run thrum check again.".into(),
         );
     }
-    let (_, mut notes) = probe::run(cargo, probe, Some("validate"))?;
+    let (report, mut notes) = probe::run(cargo, probe, Some("validate"))?;
+    let rows: Vec<Value> = serde_json::from_str(&report)?;
     notes.extend(layers::notes(cargo)?);
-    Ok(notes)
+    Ok((notes, Value::Array(rows)))
 }
 
 fn validate_package(package: &Value) -> Result<()> {
