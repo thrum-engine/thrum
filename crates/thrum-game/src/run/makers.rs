@@ -1,8 +1,8 @@
-//! Source attribution follows a world's entities and level pieces across reload.
-use crate::ids::location::Made;
+//! Keep the source of each spawn across world transfers.
+use crate::ids::location::{Made, Origin};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
-    sync::{Arc, Mutex, PoisonError},
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ const GONE: usize = 4096;
 /// The line that spawned each entity.
 #[derive(Default)]
 pub(crate) struct Makers {
-    of: HashMap<Entity, Made>,
+    of: HashMap<Entity, Origin>,
     gone: VecDeque<Entity>,
 }
 
@@ -28,7 +28,7 @@ impl Makers {
 
     pub(crate) fn spawned(&mut self, entity: Entity, made: Made) {
         if made.line().is_some() {
-            self.of.insert(entity, made);
+            self.of.insert(entity, made.into());
         }
     }
 
@@ -43,12 +43,12 @@ impl Makers {
         }
     }
 
-    pub(crate) fn of(&self, entity: Entity) -> Made {
-        self.of.get(&entity).copied().unwrap_or_default()
+    pub(crate) fn of(&self, entity: Entity) -> Option<&Origin> {
+        self.of.get(&entity)
     }
 
-    fn all(&self) -> impl Iterator<Item = (Entity, Made)> + '_ {
-        self.of.iter().map(|(entity, made)| (*entity, *made))
+    fn all(&self) -> impl Iterator<Item = (Entity, &Origin)> {
+        self.of.iter().map(|(entity, made)| (*entity, made))
     }
 }
 
@@ -85,16 +85,17 @@ impl Carried {
     }
 
     /// Note what made everything that stands in a world.
-    pub(crate) fn of(
-        state: &AuthorityState,
-        makers: &Makers,
+    pub(crate) fn of<'w>(
+        state: &'w AuthorityState,
+        makers: &'w Makers,
         lives: impl Fn(Entity) -> bool,
     ) -> Self {
         let mut lines: BTreeMap<_, Of> = BTreeMap::new();
-        let mut note = |made: Made, thing: &dyn Fn(&mut Of)| {
-            let Some(key @ (file, line, before_reload)) = made.for_reload() else {
+        let mut note = |made: &'w Origin, thing: &dyn Fn(&mut Of)| {
+            let Some((file, line, before_reload)) = made.source() else {
                 return;
             };
+            let key = (file, line, before_reload);
             let of = lines.entry(key).or_insert_with(|| Of {
                 file: file.to_owned(),
                 line,
@@ -123,13 +124,21 @@ impl Carried {
             return;
         }
         let (mut flat, mut deep) = (HashMap::new(), HashMap::new());
+        let mut files = HashMap::<&str, Arc<str>>::new();
         for of in &self.0 {
-            let made = Made::from_reload(kept(&of.file), of.line, of.before_reload);
+            let file = files
+                .entry(&of.file)
+                .or_insert_with(|| Arc::from(of.file.as_str()));
+            let made = Origin::Imported {
+                file: Arc::clone(file),
+                line: of.line,
+                before_reload: of.before_reload,
+            };
             for &entity in &of.entities {
-                makers.of.insert(Entity(entity), made);
+                makers.of.insert(Entity(entity), made.clone());
             }
-            flat.extend(of.pieces.iter().map(|piece| (*piece, made)));
-            deep.extend(of.pieces3d.iter().map(|piece| (*piece, made)));
+            flat.extend(of.pieces.iter().map(|piece| (*piece, made.clone())));
+            deep.extend(of.pieces3d.iter().map(|piece| (*piece, made.clone())));
         }
         if !flat.is_empty() {
             Arc::make_mut(&mut state.environment.level).give_makers(&flat);
@@ -138,18 +147,6 @@ impl Carried {
             Arc::make_mut(&mut state.environment.level3d.recipe).give_makers(&deep);
         }
     }
-}
-
-/// A file's name for as long as the program runs, once for each file.
-fn kept(file: &str) -> &'static str {
-    static FILES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-    let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(known) = files.get(file) {
-        return known;
-    }
-    let file: &'static str = Box::leak(file.to_owned().into_boxed_str());
-    files.insert(file);
-    file
 }
 
 impl crate::runtime::Candidate {
@@ -172,6 +169,7 @@ mod tests {
 
     #[test]
     fn a_maker_is_the_callers_line_and_is_forgotten_long_after_its_entity_went() {
+        assert_eq!(size_of::<Made>(), size_of::<usize>());
         let (first, line) = (made(), line!());
         assert_eq!(first.line(), Some((file!(), line)));
         assert_eq!(first, Made::default(), "it is no part of what it is on");
@@ -179,12 +177,70 @@ mod tests {
         let mut makers = Makers::default();
         makers.spawned(Entity(1), first);
         makers.retired(Entity(1));
-        assert_eq!(makers.of(Entity(1)).line(), first.line());
+        assert_eq!(
+            makers.of(Entity(1)).and_then(super::Origin::line),
+            first.line()
+        );
         for entity in 2..=GONE as u128 + 1 {
             makers.spawned(Entity(entity), first);
             makers.retired(Entity(entity));
         }
-        assert!(makers.of(Entity(1)).line().is_none());
-        assert!(makers.of(Entity(2)).line().is_some());
+        assert!(makers.of(Entity(1)).and_then(super::Origin::line).is_none());
+        assert!(makers.of(Entity(2)).and_then(super::Origin::line).is_some());
+    }
+
+    #[test]
+    fn only_a_world_or_a_retained_origin_keeps_an_imported_file_alive() {
+        use super::{Arc, AuthorityState, Carried, Of, Origin};
+        let lines = || {
+            Carried(vec![
+                Of {
+                    file: "src/yard.rs".into(),
+                    line: 42,
+                    before_reload: true,
+                    entities: vec![1],
+                    ..Of::default()
+                },
+                Of {
+                    file: "src/yard.rs".into(),
+                    line: 44,
+                    entities: vec![2],
+                    ..Of::default()
+                },
+            ])
+        };
+        let mut state = AuthorityState::default();
+        let mut makers = Makers::default();
+        lines().give(&mut state, &mut makers);
+        let origin = makers.of(Entity(1)).unwrap().clone();
+        let Origin::Imported { file: first, .. } = &origin else {
+            panic!("imported")
+        };
+        let Origin::Imported { file: second, .. } = makers.of(Entity(2)).unwrap() else {
+            panic!("imported")
+        };
+        assert!(Arc::ptr_eq(first, second));
+        assert_eq!(origin.line(), Some(("src/yard.rs", 42)));
+        assert_eq!(
+            origin.json(),
+            Some(serde_json::json!({"file":"src/yard.rs", "line":42, "before_reload":true}))
+        );
+        #[cfg(not(thrum_flat))]
+        assert_eq!(origin.code().written(), None);
+        let handoff = Carried::of(&state, &makers, |_| true);
+        let mut fresh = Makers::default();
+        handoff.give(&mut state, &mut fresh);
+        let imported = fresh.of(Entity(1)).unwrap();
+        assert_eq!(origin.json(), imported.json());
+        let Origin::Imported { file: other, .. } = imported else {
+            panic!("imported")
+        };
+        assert!(!Arc::ptr_eq(first, other));
+        let weak = Arc::downgrade(first);
+        drop(makers);
+        assert!(weak.upgrade().is_some());
+        drop(origin);
+        assert!(weak.upgrade().is_none());
+        assert_eq!(imported.line(), Some(("src/yard.rs", 42)));
     }
 }

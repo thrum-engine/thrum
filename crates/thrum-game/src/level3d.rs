@@ -14,7 +14,7 @@ use crate::{
     Collider3d, Data, Error, Layer, Layers, LevelPiece, Light3d, Mark, Model, Move3d, Num, Result,
     SolidLayer, Swept3d, Transform3d, Vec3,
     data::DataWriter,
-    ids::location::Made,
+    ids::location::{Made, Origin},
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     runtime::Requests,
     solid_layer::Feel,
@@ -170,7 +170,7 @@ impl Solid {
 struct Piece {
     id: LevelPiece,
     solid: Solid,
-    made: Made,
+    made: Origin,
     feel: Feel,
     /// The object of a level file that it is, if a file brought it.
     from: Option<FromFile>,
@@ -313,7 +313,7 @@ impl Recipe {
             pieces[at] = became(index).map(|became| Piece {
                 id: self.pieces[at].id,
                 solid: became.solid.clone(),
-                made: became.made,
+                made: became.made.clone(),
                 feel: became.feel,
                 from: None,
             });
@@ -335,7 +335,7 @@ impl Recipe {
             level.pieces.push(Piece {
                 id: LevelPiece(level.next),
                 solid: piece.solid.clone(),
-                made: piece.made,
+                made: piece.made.clone(),
                 feel: piece.feel,
                 from: None,
             });
@@ -348,27 +348,30 @@ impl Recipe {
 
     /// The line that loaded the terrain that lies in place of the scene's ground.
     #[cfg(all(feature = "dev", thrum_play))]
-    pub(crate) fn terrain(&self) -> Option<Made> {
+    pub(crate) fn terrain(&self) -> Option<Origin> {
         let mut pieces = self.pieces.iter().rev();
-        pieces.find_map(|piece| matches!(piece.solid, Solid::Terrain(..)).then_some(piece.made))
+        pieces
+            .find_map(|piece| matches!(piece.solid, Solid::Terrain(..)).then(|| piece.made.clone()))
     }
 
     /// Every piece, with the line that added it.
     #[cfg(feature = "dev")]
-    pub(crate) fn made_by(&self) -> impl Iterator<Item = (u64, Made)> + '_ {
-        self.pieces.iter().map(|piece| (piece.id.0, piece.made))
+    pub(crate) fn made_by(&self) -> impl Iterator<Item = (u64, &Origin)> {
+        self.pieces.iter().map(|piece| (piece.id.0, &piece.made))
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn give_makers(&mut self, makers: &std::collections::HashMap<u64, Made>) {
+    pub(crate) fn give_makers(&mut self, makers: &std::collections::HashMap<u64, Origin>) {
         for piece in &mut self.pieces {
-            piece.made = makers.get(&piece.id.0).copied().unwrap_or(piece.made);
+            if let Some(origin) = makers.get(&piece.id.0) {
+                piece.made.clone_from(origin);
+            }
         }
     }
 
     /// The line that added a piece, and what the piece is.
     #[cfg(all(feature = "dev", thrum_play))]
-    pub(crate) fn piece(&self, id: u64) -> Option<(Made, Option<Drawn<'_>>)> {
+    pub(crate) fn piece(&self, id: u64) -> Option<(Origin, Option<Drawn<'_>>)> {
         let piece = self.pieces.iter().find(|piece| piece.id.0 == id)?;
         let drawn = match &piece.solid {
             Solid::Terrain(terrain, _) => Some(Drawn::Terrain(terrain)),
@@ -379,7 +382,7 @@ impl Recipe {
             | Solid::Lamp(..)
             | Solid::File(_) => None,
         };
-        Some((piece.made, drawn))
+        Some((piece.made.clone(), drawn))
     }
 
     /// What each plant of a planting looks like.
@@ -394,14 +397,14 @@ impl Recipe {
 
     /// The lake or the river at a place of its surface, and the line that poured it.
     #[cfg(all(feature = "dev", thrum_play))]
-    pub(crate) fn water_at(&self, place: [f64; 2]) -> Option<(LevelPiece, &'static str, Made)> {
+    pub(crate) fn water_at(&self, place: [f64; 2]) -> Option<(LevelPiece, &'static str, Origin)> {
         let waters = self.pieces.iter().filter_map(|piece| match &piece.solid {
             Solid::Water(water) => Some((water.away(place), piece, water.called())),
             _ => None,
         });
         waters
             .min_by(|(a, ..), (b, ..)| a.total_cmp(b))
-            .map(|(_, piece, called)| (piece.id, called, piece.made))
+            .map(|(_, piece, called)| (piece.id, called, piece.made.clone()))
     }
 
     #[cfg(feature = "dev")]
@@ -610,7 +613,7 @@ impl Built {
                     "terrain",
                     "the scene's own ground is a Terrain already".to_owned(),
                 )
-                .made_in(piece.made));
+                .made_in(piece.made.code()));
             }
             let bit = out.bit(layer)?;
             let inside = match &piece.solid {
@@ -638,7 +641,7 @@ impl Built {
                         .map_err(|error| refused("plants", error.to_string())),
                     None => build(&solid, bit, inside.as_ref()),
                 }
-                .map_err(|error| error.made_in(piece.made))?,
+                .map_err(|error| error.made_in(piece.made.code()))?,
             };
             let (min, max) = fixed.world_bounds();
             let reach = Bounds3d::new(
@@ -1948,7 +1951,7 @@ impl LevelMut3d<'_> {
         };
         recipe.next = next;
         let id = LevelPiece(next);
-        let made = Made::here();
+        let made = Origin::from(Made::here());
         recipe.pieces.push(Piece {
             id,
             solid,

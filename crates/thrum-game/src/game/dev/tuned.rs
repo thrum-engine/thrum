@@ -11,8 +11,13 @@ use serde_json::{Value, json};
 
 use super::TestGame;
 use crate::{
-    Camera3d, Error, Look, Result, Sky, dev::SceneValue, frame::ViewerScreen, ids::location::Made,
-    runtime::collect_entities, scene::Program, settings::Panel,
+    Camera3d, Error, Look, Result, Sky,
+    dev::SceneValue,
+    frame::ViewerScreen,
+    ids::location::{Made, Origin},
+    runtime::collect_entities,
+    scene::Program,
+    settings::Panel,
 };
 
 /// One number of a scene that a slider turns.
@@ -319,9 +324,10 @@ impl TestGame {
         let pool = self.session.world.candidate.edit_pool.lock();
         let makers = &pool.expect("structural edit pool").makers;
         let made = makers.of(entity);
+        let source = made.and_then(Origin::line);
         let of_line = live
             .iter()
-            .filter(|(other, _)| makers.of(*other).line() == made.line());
+            .filter(|(other, _)| makers.of(*other).and_then(Origin::line) == source);
         let prefab = self.dev_origin(&world, handle);
         let of_prefab = live
             .iter()
@@ -331,8 +337,8 @@ impl TestGame {
             .find(|(key, _)| Some(*key) == prefab)
             .map(|(_, name)| name);
         Ok(json!({
-            "made": line(made),
-            "of_line": made.line().map_or(0, |_| of_line.count()),
+            "made": made.and_then(Origin::json),
+            "of_line": source.map_or(0, |_| of_line.count()),
             "prefab": name,
             "of_prefab": of_prefab.count(),
         }))

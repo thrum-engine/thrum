@@ -275,22 +275,18 @@ impl Loans {
     }
 }
 
-/// Leave out the components that a rule gives something and nothing in the game reads, and tell the
-/// maker once of each. In the middle of making a game a thing is often on its bearer before the rule
-/// that asks for it is written. One of the SDK's own is refused, because a camera or a step is missing.
-pub(crate) fn leave_out(rule: &str, mut names: Vec<&'static str>) -> Result {
-    use std::{
-        collections::BTreeSet,
-        sync::{Mutex, PoisonError},
-    };
-    static TOLD: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
-
+/// Leave out the components that a rule gives something and nothing in the
+/// game reads. An SDK component with no reader means a camera or a step is
+/// missing. Refuse that case before noting any of the game's own components.
+pub(crate) fn leave_out(
+    rule: &str,
+    mut names: Vec<&'static str>,
+    first_time: impl FnOnce(&mut Vec<&'static str>),
+) -> Result {
     if let Some(own) = names.iter().find(|name| name.starts_with("thrum::")) {
         return Err(unregistered(rule, own));
     }
-    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
-    names.retain(|name| told.insert(name));
-    drop(told);
+    first_time(&mut names);
     if !names.is_empty() {
         crate::notice::say(&unread(rule, &names));
     }

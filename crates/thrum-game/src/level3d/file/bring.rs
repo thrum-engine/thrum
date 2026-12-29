@@ -116,7 +116,7 @@ pub(crate) fn bring_in(
         recipe.pieces.push(Piece {
             id: LevelPiece(recipe.next),
             solid: Solid::File(next),
-            made: plan.made,
+            made: plan.made.into(),
             feel: Feel::default(),
             from: None,
         });
@@ -159,7 +159,7 @@ pub(crate) fn bring_in(
             recipe.pieces.push(Piece {
                 id: LevelPiece(recipe.next),
                 solid: part.solid.clone(),
-                made: plan.made,
+                made: plan.made.into(),
                 feel: part.feel,
                 from: Some(part.from),
             });

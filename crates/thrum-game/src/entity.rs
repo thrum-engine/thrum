@@ -830,6 +830,15 @@ impl Changes {
         self.retirement.retired.contains(&entity)
     }
 
+    /// One notice per run, shared by every rule. Finish recording the
+    /// names and release the pool before writing to the tool or console.
+    fn leave_out(&self, rule: &str, unknown: Vec<&'static str>) -> Result {
+        crate::rule::access::leave_out(rule, unknown, |names| {
+            let mut pool = self.pool.lock().expect("structural edit pool");
+            names.retain(|name| pool.unread.insert(name));
+        })
+    }
+
     fn check(
         &mut self,
         world: &WorldRead<'_>,
@@ -862,7 +871,7 @@ impl Changes {
             check(change.column());
         }
         if !unknown.is_empty() {
-            crate::rule::access::leave_out(rule, unknown)?;
+            self.leave_out(rule, unknown)?;
             let known = |column: Column| columns.iter().any(|known| known.key == column.key);
             self.sets.retain(|(_, change)| known(change.column()));
         }
@@ -1137,6 +1146,7 @@ pub(crate) struct EditPool {
     pub(crate) births: Vec<Box<dyn SpawnValue>>,
     pub(crate) components: Vec<Box<dyn QueuedComponent>>,
     prefab_buffers: Option<PrefabBuffers>,
+    unread: std::collections::BTreeSet<&'static str>,
     #[cfg(feature = "dev")]
     pub(crate) makers: crate::run::makers::Makers,
 }
@@ -1946,5 +1956,34 @@ mod retirement_tests {
         );
         batch.cancel_births();
         assert!(batch.spawns.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::{Arc, Changes};
+
+    #[test]
+    fn unread_components_are_noted_once_per_world_and_only_on_accepted_edits() {
+        let first = Changes::default();
+        let same_world = Changes {
+            pool: Arc::clone(&first.pool),
+            ..Changes::default()
+        };
+        let other_world = Changes::default();
+        let error = first
+            .leave_out("fill", vec!["yard::Flag", "thrum::Body2d"])
+            .unwrap_err();
+        assert_eq!(error.code(), "T0301");
+        assert!(error.to_string().contains("physics::step"));
+        assert!(first.pool.lock().unwrap().unread.is_empty());
+        first
+            .leave_out("fill", vec!["yard::Flag", "yard::Flag"])
+            .unwrap();
+        same_world.leave_out("move", vec!["yard::Flag"]).unwrap();
+        assert_eq!(same_world.pool.lock().unwrap().unread.len(), 1);
+        assert!(other_world.pool.lock().unwrap().unread.is_empty());
+        other_world.leave_out("fill", vec!["yard::Flag"]).unwrap();
+        assert_eq!(other_world.pool.lock().unwrap().unread.len(), 1);
     }
 }

@@ -6,7 +6,7 @@ const SOLID: Layer = Layer::new("solid");
 const POST: ModelAsset = ModelAsset::new("reload/post", [-0.5, 0.0, -0.5], [0.5, 2.0, 0.5]);
 const DOT: SpriteAsset = SpriteAsset::new("reload/dot");
 
-type Lines = Vec<Option<(&'static str, u32)>>;
+type Lines = Vec<Option<(String, u32)>>;
 
 /// The line of every piece of the levels and then of every entity that a query finds.
 fn lines(game: &mut TestGame, entities: &[Entity]) -> Lines {
@@ -16,7 +16,9 @@ fn lines(game: &mut TestGame, entities: &[Entity]) -> Lines {
         .level
         .made_by()
         .chain(state.environment.level3d.recipe.made_by());
-    let mut lines: Lines = pieces.map(|(_, made)| made.line()).collect();
+    let source =
+        |made: &ids::location::Origin| made.line().map(|(file, line)| (file.to_owned(), line));
+    let mut lines: Lines = pieces.map(|(_, made)| source(made)).collect();
     let pool = game
         .session
         .world
@@ -24,7 +26,11 @@ fn lines(game: &mut TestGame, entities: &[Entity]) -> Lines {
         .edit_pool
         .lock()
         .expect("the pool");
-    lines.extend(entities.iter().map(|entity| pool.makers.of(*entity).line()));
+    lines.extend(
+        entities
+            .iter()
+            .map(|entity| pool.makers.of(*entity).and_then(source)),
+    );
     lines
 }
 

@@ -21,7 +21,7 @@ use crate::{
     data::Stored,
     dev::pointing::{Asker, By, Mark, Question},
     frame::model::Solid,
-    ids::location::Made,
+    ids::location::{Made, Origin},
     level3d::Drawn,
 };
 
@@ -640,8 +640,8 @@ fn share(value: f32) -> Value {
     json!((f64::from(value) * 100.0).round() / 100.0)
 }
 
-fn made(told: &mut Value, made: Made) {
-    if let Some(line) = made.json() {
+fn made(told: &mut Value, made: impl Into<Origin>) {
+    if let Some(line) = made.into().json() {
         told["made"] = line;
     }
 }
@@ -670,9 +670,10 @@ pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
     }
     let maker = std::iter::successors(Some(entity), |entity| tree.parent(*entity))
         .take(64)
-        .map(|entity| makers.of(entity))
-        .find(|made| made.line().is_some());
-    made(&mut told, maker.unwrap_or_default());
+        .find_map(|entity| makers.of(entity)?.json());
+    if let Some(line) = maker {
+        told["made"] = line;
+    }
     told
 }
 
@@ -798,7 +799,7 @@ fn ground(game: &TestGame, of: &Picked) -> Value {
         .level3d
         .recipe
         .terrain();
-    let line = loaded.or_else(|| view.ground.as_ref().map(|ground| ground.made));
+    let line = loaded.or_else(|| view.ground.as_ref().map(|ground| ground.made.into()));
     made(&mut told, line.unwrap_or_default());
     told
 }

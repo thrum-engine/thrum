@@ -15,7 +15,7 @@ use crate::{
     Vec2,
     content::Catalog,
     data::DataWriter,
-    ids::location::Made,
+    ids::location::{Made, Origin},
     rule::{
         looked::Looked,
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},
@@ -58,7 +58,7 @@ struct Piece {
     id: LevelPiece,
     solid: SolidPiece,
     sheet: Option<Arc<str>>,
-    made: Made,
+    made: Origin,
     feel: Feel,
 }
 
@@ -75,21 +75,23 @@ impl Recipe {
         thrum_play,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    pub(crate) fn made(&self, id: LevelPiece) -> Made {
+    pub(crate) fn made(&self, id: LevelPiece) -> Origin {
         let piece = self.pieces.iter().find(|piece| piece.id == id);
-        piece.map_or_else(Made::default, |piece| piece.made)
+        piece.map_or_else(Origin::default, |piece| piece.made.clone())
     }
 
     /// Every piece, with the line that added it.
     #[cfg(feature = "dev")]
-    pub(crate) fn made_by(&self) -> impl Iterator<Item = (u64, Made)> + '_ {
-        self.pieces.iter().map(|piece| (piece.id.0, piece.made))
+    pub(crate) fn made_by(&self) -> impl Iterator<Item = (u64, &Origin)> {
+        self.pieces.iter().map(|piece| (piece.id.0, &piece.made))
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn give_makers(&mut self, makers: &std::collections::HashMap<u64, Made>) {
+    pub(crate) fn give_makers(&mut self, makers: &std::collections::HashMap<u64, Origin>) {
         for piece in &mut self.pieces {
-            piece.made = makers.get(&piece.id.0).copied().unwrap_or(piece.made);
+            if let Some(origin) = makers.get(&piece.id.0) {
+                piece.made.clone_from(origin);
+            }
         }
     }
 
@@ -1154,7 +1156,7 @@ impl LevelMut2d<'_> {
         };
         recipe.next = next;
         let id = LevelPiece(next);
-        let made = Made::here();
+        let made = Origin::from(Made::here());
         recipe.pieces.push(Piece {
             id,
             solid,
