@@ -172,7 +172,7 @@ fn spot(ground: &GroundWork, sort: usize, place: Vec3) -> Option<Spot> {
 /// ```
 #[derive(Default)]
 pub struct WalkableLoan {
-    ground: Mutex<GroundWork>,
+    ground: Option<Mutex<GroundWork>>,
     level: <Level3d<'static> as Param>::State,
     workers: Option<Workers>,
 }
@@ -189,15 +189,16 @@ unsafe impl Param for Walkable3d<'_> {
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         let ground = context.candidate.state.resource::<WalkersGround3d>();
         let ground = ground.ok_or_else(|| super::unstepped(context.name))?;
-        *state.ground.get_mut().expect("the ground is not lent") =
-            context.candidate.derived.navigation.take(ground);
+        state.ground = Some(Mutex::new(
+            context.candidate.derived.navigation.take(ground),
+        ));
         Level3d::read(&mut state.level, context)?;
         state.workers = Some(Workers(context.executor));
         Ok(())
     }
     fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
         Walkable3d {
-            ground: &state.ground,
+            ground: state.ground.as_ref().expect("the ground was prepared"),
             level: Level3d::item(&mut state.level, context),
             workers: state.workers.expect("the workers were prepared"),
             size: None,
@@ -208,7 +209,12 @@ unsafe impl Param for Walkable3d<'_> {
         Level3d::journal(&mut state.level, context)
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        let ground = std::mem::take(state.ground.get_mut().expect("the ground is not lent"));
+        let ground = state
+            .ground
+            .take()
+            .expect("the ground was prepared")
+            .into_inner()
+            .expect("the ground is not lent");
         let state = context.candidate.derived.navigation.finish(ground);
         context.candidate.state.resources.replace(state);
         Ok(())

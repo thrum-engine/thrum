@@ -18,7 +18,7 @@ use crate::{
 use super::{
     Goal3d, Going, GroundWork, Others, Walker3d, Walkers, Workers,
     doors::{Comer, Crossed, Doors, Gates, Halt},
-    ground::{self, Ask, Barred, Leads, STEP, Wanted},
+    ground::{self, Ask, Barred, BoxParts, Leads, STEP, Wanted},
     held,
     notice::{EYES, place},
     orders::{CHOOSE, Heads, Searcher},
@@ -57,8 +57,75 @@ struct Scratch {
     walkers: Vec<Walker>,
     moved: Vec<Moved>,
     rows: Vec<Row>,
+    targets: Targets,
+    boxes: Vec<(Entity, BoxParts)>,
     /// Where the ground lets each one stand after the tick.
     places: Vec<Option<Spot>>,
+}
+
+/// The two queries are already in entity order. Keep the two columns in
+/// scratch, and search only when a different person is being followed.
+#[derive(Default)]
+struct Targets {
+    radii: Vec<(Entity, Num)>,
+    widths: Vec<(Entity, Num)>,
+    last: Option<(Entity, Target)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Walker(Num),
+    Other(Num),
+    Missing,
+}
+
+impl Target {
+    fn distance(self, radius: Num) -> Num {
+        match self {
+            Self::Walker(theirs) => (radius + theirs) * SHOULDERS + num(0.05),
+            Self::Other(theirs) => radius + theirs + PRESS + num(0.02),
+            Self::Missing => Num::ZERO,
+        }
+    }
+}
+
+impl Targets {
+    fn gather(
+        &mut self,
+        radii: impl Iterator<Item = (Entity, Num)>,
+        widths: impl Iterator<Item = (Entity, Num)>,
+    ) {
+        self.last = None;
+        self.radii.clear();
+        self.radii.extend(radii);
+        self.widths.clear();
+        self.widths.extend(widths);
+        debug_assert!(self.radii.is_sorted_by_key(|row| row.0));
+        debug_assert!(self.widths.is_sorted_by_key(|row| row.0));
+    }
+
+    /// The target and the number of column entries examined.
+    fn get(&mut self, whom: Entity) -> (Target, usize) {
+        if let Some((who, target)) = self.last
+            && who == whom
+        {
+            return (target, 0);
+        }
+        let mut probes = 0;
+        let mut lookup = |rows: &[(Entity, Num)]| {
+            let at = rows.binary_search_by_key(&whom, |row| {
+                probes += 1;
+                row.0
+            });
+            at.ok().map(|at| rows[at].1)
+        };
+        let target = lookup(&self.radii)
+            .map(Target::Walker)
+            .or_else(|| lookup(&self.widths).map(Target::Other))
+            .unwrap_or(Target::Missing);
+        self.last = Some((whom, target));
+        (target, probes)
+    }
 }
 
 /// Where a goal leads those of one sort and island.
@@ -194,7 +261,8 @@ pub(super) fn step(
     let characters: Vec<Entity> = characters.collect();
     let others = || apart(others, places, family).filter(|(who, ..)| !gates.has(*who));
     scratch.near_whom(walkers, others(), family);
-    ground.settle_boxes(level, tick, boxes(others(), &characters));
+    boxes(&mut scratch.boxes, others(), &characters);
+    ground.settle_boxes(level, tick, &scratch.boxes);
     scratch.lay_ground(ground, walkers, level, workers, tick);
     let dt = tick.dt();
     let seen = characters
@@ -237,34 +305,36 @@ type Other<'a> = (Entity, Transform3d, &'a Collider3d, Option<&'a Body3d>);
 
 /// The boxes and compounds with a body that could come to rest and be ground, by entity.
 fn boxes<'a>(
+    boxes: &mut Vec<(Entity, BoxParts)>,
     others: impl Iterator<Item = Other<'a>>,
     characters: &[Entity],
-) -> Vec<(Entity, Vec<NavSolid>)> {
-    let mut boxes: Vec<_> = others
-        .filter(|(entity, _, collider, body)| {
-            body.is_some() && !collider.is_sensor() && !characters.contains(entity)
-        })
-        .filter_map(|(entity, at, collider, _)| {
-            let solids = collider
-                .parts()
-                .iter()
-                .filter_map(|part| match part.placed(at) {
-                    thrum_sim3d::Shape::Cuboid { center, half_edges } => {
-                        Some(NavSolid { center, half_edges })
-                    }
-                    // Somebody stands on a crate of a model as on the box round it.
-                    hull @ thrum_sim3d::Shape::Hull { .. } => {
-                        let (center, half_edges) = hull.boxed();
-                        Some(NavSolid { center, half_edges })
-                    }
-                    _ => None,
-                });
-            let solids: Vec<_> = solids.collect();
-            (!solids.is_empty()).then_some((entity, solids))
-        })
-        .collect();
-    boxes.sort_by_key(|(entity, _)| *entity);
-    boxes
+) {
+    boxes.clear();
+    boxes.extend(
+        others
+            .filter(|(entity, _, collider, body)| {
+                body.is_some() && !collider.is_sensor() && !characters.contains(entity)
+            })
+            .filter_map(|(entity, at, collider, _)| {
+                let solids = collider
+                    .parts()
+                    .iter()
+                    .filter_map(|part| match part.placed(at) {
+                        thrum_sim3d::Shape::Cuboid { center, half_edges } => {
+                            Some(NavSolid { center, half_edges })
+                        }
+                        // Somebody stands on a crate of a model as on the box round it.
+                        hull @ thrum_sim3d::Shape::Hull { .. } => {
+                            let (center, half_edges) = hull.boxed();
+                            Some(NavSolid { center, half_edges })
+                        }
+                        _ => None,
+                    });
+                let solids: BoxParts = solids.collect();
+                (!solids.is_empty()).then_some((entity, solids))
+            }),
+    );
+    debug_assert!(boxes.is_sorted_by_key(|row| row.0));
 }
 
 /// Everything that is neither a walker nor ground, as walkers go round it, and what each is.
@@ -861,28 +931,22 @@ impl Scratch {
             let (low, high) = shape.bounds();
             Num((high.x - low.x).max(high.z - low.z)) / 2
         };
-        let mut widths: BTreeMap<Entity, Num> = BTreeMap::new();
-        for (who, at, collider, _) in others {
-            let parts = collider.parts().iter().map(|part| wide(part.placed(at)));
-            let whole = tree.ancestors(who).last().unwrap_or(who);
-            let width = parts.reduce(Num::max).unwrap_or(Num::ZERO);
-            if whole == who {
-                widths.insert(who, width);
+        let widths = others.filter_map(|(who, at, collider, _)| {
+            if tree.ancestors(who).last().unwrap_or(who) != who {
+                return None;
             }
-        }
-        let radii: Vec<(Entity, Num)> = walkers
+            let parts = collider.parts().iter().map(|part| wide(part.placed(at)));
+            Some((who, parts.reduce(Num::max).unwrap_or(Num::ZERO)))
+        });
+        let radii = walkers
             .iter()
             .zip(&self.rows)
-            .map(|((who, ..), row)| (who, row.radius))
-            .collect();
+            .map(|((who, ..), row)| (who, row.radius));
+        self.targets.gather(radii, widths);
         for ((_, walker, ..), row) in walkers.iter().zip(&mut self.rows) {
             let Some(whom) = sent(walker) else { continue };
-            let other = radii.iter().find(|(who, _)| *who == whom);
-            row.meets = match (other, widths.get(&whom)) {
-                (Some((_, theirs)), _) => (row.radius + *theirs) * SHOULDERS + num(0.05),
-                (_, Some(theirs)) => row.radius + *theirs + PRESS + num(0.02),
-                _ => Num::ZERO,
-            };
+            let (target, _) = self.targets.get(whom);
+            row.meets = target.distance(row.radius);
         }
     }
 
@@ -1050,7 +1114,6 @@ impl Scratch {
         dt: Num,
     ) {
         let tick = Seconds::lit(1.0) * dt;
-        let resting: Vec<NavSolid> = ground.resting().copied().collect();
         for (index, (entity, walker, at, collider, ..)) in walkers.iter_mut().enumerate() {
             let row = &self.rows[index];
             let moved = &self.moved[index];
@@ -1091,7 +1154,7 @@ impl Scratch {
             let height = if row.ticks == 0 {
                 at.position.y + from_point(place.at - spot.at).y
             } else {
-                floor(level, &filter, &resting, next, gone).unwrap_or(next.y)
+                floor(level, &filter, ground, next, gone).unwrap_or(next.y)
             };
             let rate = gone.length() * 2 + dt / 2;
             let rise = (height - at.position.y).clamp(-rate, rate);
@@ -1297,7 +1360,7 @@ fn as_seen(walker: &Walker3d, at: &Transform3d, row: &Row) -> Walker {
 fn floor(
     level: &Level3d<'_>,
     filter: &Filter,
-    resting: &[NavSolid],
+    ground: &GroundWork,
     at: Vec3,
     gone: Vec3,
 ) -> Option<Num> {
@@ -1315,12 +1378,8 @@ fn floor(
             take(from.y + down.y * hit.fraction);
         }
     });
-    for solid in resting {
-        let [low, high] = solid.bounds().map(from_point);
-        let over = at.x >= low.x && at.x <= high.x && at.z >= low.z && at.z <= high.z;
-        if over && high.y <= from.y && high.y >= from.y + down.y {
-            take(high.y);
-        }
+    if let (Some(top), _) = ground.highest_top(at, from.y + down.y, from.y) {
+        take(top);
     }
     height
 }
@@ -1413,4 +1472,95 @@ pub(super) fn no_way(ground: &GroundWork, sort: usize, goal: Vec3, place: Vec3) 
         return format!("a step of {up} m, and it climbs {climbs} m");
     }
     "nothing joins the ground there to where it stands".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Entities, Game, Ground, Layer, Scene, walkers3d};
+
+    #[test]
+    fn one_search_for_a_common_target_and_bounded_search_for_distinct_targets() {
+        let mut targets = Targets::default();
+        let prey = Entity(2_000);
+        targets.gather(
+            (0..1_000).map(|id| (Entity(id), num(0.35))),
+            std::iter::once((prey, num(0.5))),
+        );
+        let mut shared = 0;
+        for _ in 0..1_000 {
+            let (target, compared) = targets.get(prey);
+            shared += compared;
+            assert_eq!(target, Target::Other(num(0.5)));
+        }
+        assert!((1..=12).contains(&shared), "{shared} entries");
+        let mut distinct = 0;
+        for id in (0..1_000).rev() {
+            let (target, compared) = targets.get(Entity(id));
+            distinct += compared;
+            assert_eq!(target, Target::Walker(num(0.35)));
+        }
+        assert!(distinct <= 11_000, "{distinct} entries");
+        assert_eq!(targets.get(prey).0, Target::Other(num(0.5)));
+        targets.gather(std::iter::once((prey, num(0.4))), std::iter::empty());
+        assert_eq!(targets.get(prey).0, Target::Walker(num(0.4)));
+        targets.gather(std::iter::empty(), std::iter::empty());
+        assert_eq!(targets.get(prey).0, Target::Missing);
+    }
+
+    #[test]
+    fn a_close_pursuit_of_one_non_walker_keeps_its_path_through_rollback() {
+        fn spawn(mut spawn: Entities<'_>) {
+            let prey = spawn.spawn((Transform3d::at(-1, 0, -1), Collider3d::sphere(0.35)));
+            for n in 0..1_000 {
+                let mut walker = Walker3d::new();
+                walker.within(0).run_to(prey);
+                spawn.spawn((
+                    Transform3d::at(n % 32, 0, n / 32),
+                    Collider3d::capsule(0.35, 1.8).standing(),
+                    walker,
+                ));
+            }
+        }
+        let mut game = Game::new("Pursuit")
+            .max_entities(1_100)
+            .scene(|s: &mut Scene| {
+                s.ground(Ground::flat().on(Layer::new("ground")));
+                s.on_enter(spawn);
+                s.rules(walkers3d::step);
+            })
+            .test()
+            .unwrap();
+        game.step().unwrap();
+        let digest = game.digest();
+        assert_eq!(digest, 346_265_325_760_562_774);
+        game.rewind(1).unwrap();
+        assert!(game.replay_next().unwrap());
+        assert_eq!(game.digest(), digest);
+    }
+
+    #[test]
+    fn a_walker_feels_for_the_highest_reachable_floor_only_when_moving() {
+        let game = Game::new("Ledges")
+            .scene(|s: &mut Scene| s.ground(Ground::flat().on(Layer::new("ground"))))
+            .test()
+            .unwrap();
+        let level = game.level3d();
+        let mut ground = GroundWork::default();
+        let mut parts = BoxParts::new();
+        for top in [0.25, 0.125, 0.5] {
+            parts.push(NavSolid {
+                center: point(vec3(0, top - 1.0, 0)),
+                half_edges: Vector3::AXES,
+            });
+        }
+        let boxes = [(Entity(1), parts)];
+        ground.settle_boxes(&level, Tick::test(0), &boxes);
+        ground.settle_boxes(&level, Tick::test(60), &boxes);
+        let at = vec3(-1, 0, 1);
+        let feel = |at, gone| floor(&level, &ground::filter(&[None; 4]), &ground, at, gone);
+        assert_eq!(feel(at, Vec3::ZERO), None);
+        assert_eq!(feel(at, Vec3::X), Some(num(0.25)));
+        assert_eq!(feel(at - Vec3::X, Vec3::X), Some(Num::ZERO));
+    }
 }

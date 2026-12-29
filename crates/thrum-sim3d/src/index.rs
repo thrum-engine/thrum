@@ -61,6 +61,52 @@ pub struct QueryCounts {
     pub pair_tests: usize,
 }
 
+/// A rebuildable broad phase for closed boxes, including flat faces.
+///
+/// Uses the same tree as [`ColliderIndex`] but needs only the supplied
+/// bounds, so a caller need not fabricate solid shapes for zero-thickness
+/// surfaces. Equal coordinates on any axis are inclusive.
+#[derive(Default)]
+pub struct BoundsIndex {
+    boxes: Vec<Bounds>,
+    tree: Tree,
+}
+
+impl BoundsIndex {
+    /// Replace the index with finite [minimum, maximum] corner pairs.
+    /// The order of the input determines the positions passed to [`Self::visit`].
+    pub fn build(&mut self, boxes: impl Iterator<Item = [Vector3; 2]>) {
+        self.boxes.clear();
+        self.boxes
+            .extend(boxes.map(|[min, max]| Bounds { min, max }));
+        self.tree.build(self.boxes.iter().copied());
+    }
+
+    /// Visit each box intersecting the closed query once, in tree order.
+    /// The position is its original input index. The counts distinguish
+    /// tree traversal from exact comparisons against the unpadded bounds.
+    pub fn visit(
+        &self,
+        min: Vector3,
+        max: Vector3,
+        mut visit: impl FnMut(usize, [Vector3; 2]),
+    ) -> QueryCounts {
+        let query = Bounds { min, max };
+        let mut pair_tests = 0;
+        let boxes_examined = self.tree.visit(query, |position| {
+            pair_tests += 1;
+            let bounds = self.boxes[position];
+            if bounds.reaches(query) {
+                visit(position, [bounds.min, bounds.max]);
+            }
+        });
+        QueryCounts {
+            boxes_examined,
+            pair_tests,
+        }
+    }
+}
+
 /// A collider found by an overlap or a nearest query.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Neighbor {
@@ -394,4 +440,37 @@ fn sort_neighbors(out: &mut [Neighbor]) {
 
 fn neighbor_order(a: Neighbor, b: Neighbor) -> Ordering {
     compare(a.distance_squared, b.distance_squared).then(a.slot.cmp(&b.slot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::n;
+
+    #[test]
+    fn closed_faces_keep_their_input_positions_and_exclude_the_trees_margin() {
+        let mut index = BoundsIndex::default();
+        let here = Vector3::ZERO;
+        let lower = Vector3::new(n(-1), n(0), n(-1));
+        let upper = Vector3::new(n(1), n(0), n(1));
+        let edge = Vector3::new(n(0), n(0), n(1));
+        let faces = [[here, upper], [lower, edge], [lower, here]];
+        index.build(faces.into_iter());
+        let mut seen = Vec::new();
+        index.visit(edge, edge, |position, bounds| {
+            assert_eq!(bounds, faces[position]);
+            seen.push(position);
+        });
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1]);
+
+        let over = edge + Vector3::AXES[1] * SweepGap::Tolerance.units();
+        let counts = index.visit(over, over, |_, _| {
+            panic!("the margin is not part of a face")
+        });
+        assert!(counts.pair_tests > 0);
+        index.build(std::iter::empty());
+        let counts = index.visit(here, here, |_, _| panic!("stale face"));
+        assert_eq!(counts, QueryCounts::default());
+    }
 }

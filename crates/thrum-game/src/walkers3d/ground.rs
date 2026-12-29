@@ -15,7 +15,7 @@ use thrum_nav::{
     Ground, MadeTile, NavAgent, NavGate, NavLevel, NavSolid, NavTile, PolyRef, Spot, TileBuilder,
     TileId, Tree,
 };
-use thrum_sim3d::Vector3;
+use thrum_sim3d::{BoundsIndex, QueryCounts, Vector3};
 
 use crate::{
     Angle, Data, Entity, Layer, Level3d, Num, Vec3,
@@ -63,7 +63,7 @@ pub(super) struct Sort {
     /// Tiles that are made, by z and then x.
     made: Arc<BTreeSet<[i32; 2]>>,
     /// The goals with a tree, each past the same doors, and how many ways each has settled.
-    ways: BTreeMap<(Barred, PolyRef), u32>,
+    ways: Arc<BTreeMap<(Barred, PolyRef), u32>>,
 }
 
 /// A tile whose ground is no longer what it was made of. It answers as it was until it is mended.
@@ -75,14 +75,17 @@ struct Changed {
     was: Arc<[u8]>,
 }
 
+/// Most bodies are a single box. A compound can still have more.
+pub(super) type BoxParts = smallvec::SmallVec<[NavSolid; 1]>;
+
 /// A box with a body, which is ground once it has lain still for a second.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Box3d {
-    pub(super) entity: Entity,
+struct Box3d {
+    entity: Entity,
     /// The tick it was last seen to move in.
     since: u64,
     rests: bool,
-    solids: Vec<NavSolid>,
+    solids: Arc<[NavSolid]>,
 }
 
 /// A door that a walker's way can lead through, whose ground is polygons of its own.
@@ -94,16 +97,51 @@ struct Doorway {
     corners: [Vec3; 2],
 }
 
+/// The two consumers of resting solids share one list in authority order.
+/// Only the top face of each box can catch a walker. Indexing the closed
+/// faces also rejects unreachable tops of tall boxes in the broad phase.
+struct Resting {
+    solids: Vec<NavSolid>,
+    tops: BoundsIndex,
+    /// The last face at the greatest height, for a direct hit on stacked ground.
+    highest: [Vector3; 2],
+}
+
+impl Resting {
+    fn from_boxes(boxes: &[Box3d]) -> Option<Arc<Self>> {
+        let solids: Vec<_> = boxes
+            .iter()
+            .filter(|crated| crated.rests)
+            .flat_map(|crated| crated.solids.iter().copied())
+            .collect();
+        let mut highest: Option<[Vector3; 2]> = None;
+        let mut tops = BoundsIndex::default();
+        tops.build(solids.iter().map(|solid| {
+            let [mut low, high] = solid.bounds();
+            low.y = high.y;
+            if highest.is_none_or(|[_, old]| high.y >= old.y) {
+                highest = Some([low, high]);
+            }
+            [low, high]
+        }));
+        Some(Arc::new(Self {
+            solids,
+            tops,
+            highest: highest?,
+        }))
+    }
+}
+
 /// What stands on the level without being part of it.
 struct Stands {
-    solids: Vec<NavSolid>,
+    resting: Option<Arc<Resting>>,
     gates: Vec<NavGate>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct NavAuthorityState {
     sorts: Vec<Sort>,
-    boxes: Vec<Box3d>,
+    boxes: Arc<[Box3d]>,
     /// By entity.
     doors: Vec<Doorway>,
     /// Oldest first.
@@ -135,63 +173,96 @@ struct Derived {
 /// ```
 #[doc(hidden)]
 /// A snapshot refers only to the inputs and progress of deterministic work.
-/// Its Arc also serves as a per-world lease identity, never written on the wire.
+/// The lease identifies one return to one world, even if the inputs did
+/// not change. It never travels on the wire or enters equality.
 #[derive(Clone, Default)]
 pub struct WalkersGround3d {
     memory: Arc<NavAuthorityState>,
+    lease: Arc<()>,
 }
 
 #[derive(Default)]
 pub(crate) struct GroundWork {
-    memory: NavAuthorityState,
+    memory: Arc<NavAuthorityState>,
     derived: Vec<Option<Derived>>,
+    resting: Option<Arc<Resting>>,
     kept: Kept,
-    previous: std::sync::Weak<NavAuthorityState>,
+}
+
+/// Only the world owns the indexes. A weak reference to the exact source
+/// rejects a cache from a different branch even at the same tick.
+#[derive(Default)]
+struct Cached {
+    previous: std::sync::Weak<()>,
+    derived: Vec<Option<Derived>>,
+    resting: Option<Arc<Resting>>,
+    kept: Kept,
+}
+
+impl Cached {
+    fn matches(&self, source: &WalkersGround3d) -> bool {
+        self.previous.as_ptr() == Arc::as_ptr(&source.lease)
+    }
 }
 
 /// One reusable cache in a world. A loan moves out of the cell before the
 /// scheduled rule runs. No lock is held over callbacks or crew work.
 #[derive(Default)]
-pub(crate) struct NavCache(Mutex<GroundWork>);
+pub(crate) struct NavCache(Mutex<Cached>);
 
 impl NavCache {
-    fn slot(&self) -> std::sync::MutexGuard<'_, GroundWork> {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Cached> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn take(&self, source: &WalkersGround3d) -> GroundWork {
-        let mut work = std::mem::take(&mut *self.slot());
-        if !work.matches(source) {
-            work.derived.clear();
+        let mut slot = std::mem::take(&mut *self.slot());
+        if !slot.matches(source) {
+            slot.derived.clear();
+            slot.resting = Resting::from_boxes(&source.memory.boxes);
         }
-        work.memory.clone_from(&source.memory);
-        work
+        GroundWork {
+            memory: Arc::clone(&source.memory),
+            derived: slot.derived,
+            resting: slot.resting,
+            kept: slot.kept,
+        }
     }
 
-    pub(crate) fn finish(&self, mut work: GroundWork) -> WalkersGround3d {
-        let memory = Arc::new(std::mem::take(&mut work.memory));
-        work.previous = Arc::downgrade(&memory);
-        *self.slot() = work;
-        WalkersGround3d { memory }
+    pub(crate) fn finish(&self, work: GroundWork) -> WalkersGround3d {
+        let GroundWork {
+            memory,
+            derived,
+            resting,
+            kept,
+        } = work;
+        let lease = Arc::new(());
+        *self.slot() = Cached {
+            previous: Arc::downgrade(&lease),
+            derived,
+            resting,
+            kept,
+        };
+        WalkersGround3d { memory, lease }
     }
 
     /// The tools can inspect a frozen world without advancing a repair,
     /// lending the worker a live cache or replacing another world's tiles.
     pub(crate) fn snapshot(&self, source: &WalkersGround3d, level: &Level3d<'_>) -> GroundWork {
-        let slot = self.slot();
-        let derived = if slot.matches(source) {
-            slot.derived.clone()
-        } else {
-            Vec::new()
+        let cached = {
+            let slot = self.slot();
+            slot.matches(source)
+                .then(|| (slot.derived.clone(), slot.resting.clone()))
         };
-        drop(slot);
+        let (derived, resting) =
+            cached.unwrap_or_else(|| (Vec::new(), Resting::from_boxes(&source.memory.boxes)));
         let mut view = GroundWork {
-            memory: (*source.memory).clone(),
+            memory: Arc::clone(&source.memory),
             derived,
+            resting,
             kept: Kept::default(),
-            previous: std::sync::Weak::new(),
         };
         view.ready(level, None);
         view
@@ -215,10 +286,13 @@ impl NavCache {
 }
 
 impl GroundWork {
-    fn matches(&self, source: &WalkersGround3d) -> bool {
-        self.previous.as_ptr() == Arc::as_ptr(&source.memory)
+    /// Borrowing a snapshot is free of authority copies. The first edit
+    /// detaches it, still sharing the box list, tile sets and settled ways.
+    fn edit(&mut self) -> &mut NavAuthorityState {
+        Arc::make_mut(&mut self.memory)
     }
 }
+
 impl std::fmt::Debug for WalkersGround3d {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.memory.fmt(f)
@@ -425,8 +499,12 @@ impl<'a> Land<'a> {
     fn new(level: &Level3d<'a>, on: &On, stands: &'a Stands) -> Self {
         let (fixed, mask) = level.fixed(&filter(on));
         let level = NavLevel::new(fixed).on(mask);
+        let solids = stands
+            .resting
+            .as_ref()
+            .map_or(&[][..], |at| at.solids.as_slice());
         Self {
-            level: level.with_solids(&stands.solids).with_gates(&stands.gates),
+            level: level.with_solids(solids).with_gates(&stands.gates),
         }
     }
 
@@ -556,7 +634,7 @@ impl GroundWork {
             }
         };
         Stands {
-            solids: self.resting().copied().collect(),
+            resting: self.resting.clone(),
             gates: self.memory.doors.iter().map(gate).collect(),
         }
     }
@@ -603,7 +681,7 @@ impl GroundWork {
             return;
         }
         let before = self.stands();
-        let old = std::mem::take(&mut self.memory.doors);
+        let old = std::mem::take(&mut self.edit().doors);
         let mut places = Vec::new();
         let mut free: Vec<u16> = Vec::new();
         for &(entity, corners) in doors {
@@ -624,7 +702,7 @@ impl GroundWork {
                 },
                 |was| was.number,
             );
-            self.memory.doors.push(Doorway {
+            self.edit().doors.push(Doorway {
                 entity,
                 number,
                 corners,
@@ -644,10 +722,43 @@ impl GroundWork {
             .is_ok_and(|index| self.memory.boxes[index].rests)
     }
 
-    /// The solids of the boxes at rest.
-    pub(super) fn resting(&self) -> impl Iterator<Item = &NavSolid> {
-        let resting = self.memory.boxes.iter().filter(|crated| crated.rests);
-        resting.flat_map(|crated| &crated.solids)
+    /// The highest reachable face under the walker. Earlier code reduced
+    /// in input order and kept the last equal height, including signed zero.
+    pub(super) fn highest_top(
+        &self,
+        at: Vec3,
+        bottom: Num,
+        top: Num,
+    ) -> (Option<Num>, QueryCounts) {
+        let Some(resting) = &self.resting else {
+            return (None, QueryCounts::default());
+        };
+        let [lo, hi] = resting.highest;
+        if bottom.0 <= hi.y
+            && hi.y <= top.0
+            && lo.x <= at.x.0
+            && at.x.0 <= hi.x
+            && lo.z <= at.z.0
+            && at.z.0 <= hi.z
+        {
+            return (
+                Some(Num(hi.y)),
+                QueryCounts {
+                    boxes_examined: 0,
+                    pair_tests: 1,
+                },
+            );
+        }
+        let low = Vector3::new(at.x.0, bottom.0, at.z.0);
+        let high = Vector3::new(at.x.0, top.0, at.z.0);
+        let mut best: Option<(usize, Number)> = None;
+        let mut counts = resting.tops.visit(low, high, |index, [_, face]| {
+            if best.is_none_or(|(last, y)| face.y > y || face.y == y && index > last) {
+                best = Some((index, face.y));
+            }
+        });
+        counts.pair_tests += 1;
+        (best.map(|(_, y)| Num(y)), counts)
     }
 
     pub(super) fn sort(&self, index: usize) -> &Sort {
@@ -675,13 +786,13 @@ impl GroundWork {
         if self.memory.sorts.len() == SORTS {
             return None;
         }
-        self.memory.sorts.push(Sort {
+        self.edit().sorts.push(Sort {
             radius,
             height,
             on: *on,
             agent: agent(radius, height)?,
             made: Arc::default(),
-            ways: BTreeMap::new(),
+            ways: Arc::default(),
         });
         self.derived.push(None);
         Some(self.memory.sorts.len() - 1)
@@ -908,8 +1019,9 @@ impl GroundWork {
             memory,
             derived,
             kept: _,
-            previous: _,
+            resting: _,
         } = self;
+        let memory = Arc::make_mut(memory);
         for (index, sort) in memory.sorts.iter().enumerate() {
             let derived = derived[index].as_ref().expect("the ground is ready");
             let agent = sort.agent;
@@ -965,54 +1077,67 @@ impl GroundWork {
         }
     }
 
-    /// See which boxes lie still. `boxes` are those with a body, by entity.
+    /// See which boxes lie still. The input and the record are both in
+    /// entity order. Leave all the shared geometry alone on a quiet tick.
     pub(super) fn settle_boxes(
         &mut self,
         level: &Level3d<'_>,
         tick: crate::Tick,
-        boxes: Vec<(Entity, Vec<NavSolid>)>,
+        boxes: &[(Entity, BoxParts)],
     ) {
         let rests_after = crate::seconds(1).ticks(tick.rate);
         let now = tick.number().0;
-        let before = self.stands();
+        let settles =
+            |crated: &Box3d| !crated.rests && now.saturating_sub(crated.since) >= rests_after;
+        let known = &self.memory.boxes;
+        if known.len() == boxes.len()
+            && known.iter().zip(boxes).all(|(was, (entity, solids))| {
+                was.entity == *entity && !settles(was) && still(&was.solids, solids)
+            })
+        {
+            return;
+        }
+
         let mut places = Vec::new();
-        let mut old = std::mem::take(&mut self.memory.boxes)
-            .into_iter()
-            .peekable();
-        let mut leave = |crated: Box3d| {
+        let mut old = known.iter().peekable();
+        let mut leave = |crated: &Box3d| {
             if crated.rests {
                 places.extend(crated.solids.iter().map(NavSolid::bounds));
             }
         };
+        let mut next = Vec::with_capacity(boxes.len());
         let mut arrived = Vec::new();
         for (entity, solids) in boxes {
-            while let Some(gone) = old.next_if(|crated| crated.entity < entity) {
+            while let Some(gone) = old.next_if(|crated| crated.entity < *entity) {
                 leave(gone);
             }
-            let known = old.next_if(|crated| crated.entity == entity);
+            let known = old.next_if(|crated| crated.entity == *entity);
             let mut crated = match known {
-                Some(crated) if still(&crated.solids, &solids) => crated,
+                Some(crated) if still(&crated.solids, solids) => crated.clone(),
                 known => {
                     if let Some(moved) = known {
                         leave(moved);
                     }
                     Box3d {
-                        entity,
+                        entity: *entity,
                         since: now,
                         rests: false,
-                        solids,
+                        solids: Arc::from(solids.as_slice()),
                     }
                 }
             };
-            if !crated.rests && now >= crated.since + rests_after {
+            if settles(&crated) {
                 crated.rests = true;
                 arrived.extend(crated.solids.iter().map(NavSolid::bounds));
             }
-            self.memory.boxes.push(crated);
+            next.push(crated);
         }
         old.for_each(&mut leave);
         places.extend(arrived);
+        self.edit().boxes = next.into();
         if !places.is_empty() {
+            let before = self.stands();
+            self.resting = Resting::from_boxes(&self.memory.boxes);
             let after = self.stands();
             self.note((level, &before), (level, &after), &places);
         }
@@ -1036,8 +1161,8 @@ impl GroundWork {
             let left = ENTERS.saturating_sub(spent);
             let now = if level.has_file() { ARRIVES } else { ENTERS };
             entered = now >= left;
-            self.memory.entered = Some(if entered { u64::MAX } else { spent + now });
-            self.memory.saved[0] += left.min(now);
+            self.edit().entered = Some(if entered { u64::MAX } else { spent + now });
+            self.edit().saved[0] += left.min(now);
         }
         let marks: Vec<Vec3> = if entering {
             level.all_marks()
@@ -1049,16 +1174,18 @@ impl GroundWork {
             open.extend(self.open(level, sort, wanted, &marks, self.memory.saved[0] + MAKES));
         }
         if open.is_empty() {
-            self.memory.saved[0] = 0;
+            if self.memory.saved[0] != 0 {
+                self.edit().saved[0] = 0;
+            }
             return false;
         }
         if !entering {
-            self.memory.saved[0] += MAKES;
+            self.edit().saved[0] += MAKES;
         }
         open.sort_by_key(|&(ring, sort, _)| (ring, sort));
         self.pay(level, &stands, open, Some(executor));
         if entered {
-            self.memory.saved[0] = 0;
+            self.edit().saved[0] = 0;
         }
         true
     }
@@ -1125,7 +1252,7 @@ impl GroundWork {
             if cost > self.memory.saved[0] {
                 break;
             }
-            self.memory.saved[0] -= cost;
+            self.edit().saved[0] -= cost;
             paid[sort].push((tile, id));
         }
         for (sort, tiles) in paid.into_iter().enumerate() {
@@ -1135,25 +1262,28 @@ impl GroundWork {
 
     fn mend(&mut self, level: &Level3d<'_>, stands: &Stands, executor: Executor) {
         if self.memory.changed.is_empty() {
-            self.memory.saved[1] = 0;
+            if self.memory.saved[1] != 0 {
+                self.edit().saved[1] = 0;
+            }
             return;
         }
-        self.memory.saved[1] += MENDS;
-        let mut paid = vec![Vec::new(); self.memory.sorts.len()];
+        let memory = self.edit();
+        memory.saved[1] += MENDS;
+        let mut paid = vec![Vec::new(); memory.sorts.len()];
         let mut count = 0;
-        for changed in &self.memory.changed {
+        for changed in &memory.changed {
             let sort = usize::from(changed.sort);
-            let which = &self.memory.sorts[sort];
+            let which = &memory.sorts[sort];
             let land = Land::new(level, &which.on, stands);
             let (cost, id) = land.price(&which.agent, changed.tile);
-            if cost > self.memory.saved[1] {
+            if cost > memory.saved[1] {
                 break;
             }
-            self.memory.saved[1] -= cost;
+            memory.saved[1] -= cost;
             paid[sort].push((changed.tile, id));
             count += 1;
         }
-        self.memory.changed.drain(..count);
+        memory.changed.drain(..count);
         for (sort, tiles) in paid.into_iter().enumerate() {
             self.lay(level, stands, sort, &tiles, Some(executor));
         }
@@ -1188,14 +1318,14 @@ impl GroundWork {
         touched.dedup();
         for way in which.ways.keys().cloned().collect::<Vec<_>>() {
             if self.tree(sort, &way.0, way.1).touches(&touched) {
-                self.memory.sorts[sort].ways.remove(&way);
+                Arc::make_mut(&mut self.edit().sorts[sort].ways).remove(&way);
                 self.derived_mut(sort).trees.remove(&way);
             }
         }
         let derived = self.derived[sort].as_mut().expect("the ground is ready");
         derived.walled.clear();
         Arc::make_mut(&mut derived.ground).put(&made);
-        let held = Arc::make_mut(&mut self.memory.sorts[sort].made);
+        let held = Arc::make_mut(&mut Arc::make_mut(&mut self.memory).sorts[sort].made);
         for &(tile, _) in tiles {
             if held.insert(turned(tile))
                 && let Some((cover, left)) = &mut derived.cover
@@ -1238,10 +1368,10 @@ impl GroundWork {
             }
         }
         open.sort_unstable();
-        self.memory.saved[0] = ENTERS.saturating_sub(spent);
+        self.edit().saved[0] = ENTERS.saturating_sub(spent);
         self.pay(level, &stands, open, Some(executor));
-        self.memory.entered = Some(ENTERS - self.memory.saved[0]);
-        self.memory.saved[0] = 0;
+        self.edit().entered = Some(ENTERS - self.memory.saved[0]);
+        self.edit().saved[0] = 0;
     }
 
     /// The tree of a goal with as many ways settled as the world remembers.
@@ -1271,11 +1401,8 @@ impl GroundWork {
             .iter()
             .map(|goal| Arc::clone(self.tree(goal.sort, &goal.barred, goal.poly)))
             .collect();
-        for (sort, derived) in self.memory.sorts.iter_mut().zip(&mut self.derived) {
-            sort.ways.clear();
-            if let Some(derived) = derived {
-                derived.trees.clear();
-            }
+        for derived in self.derived.iter_mut().flatten() {
+            derived.trees.clear();
         }
         let mut left = SETTLES;
         let mut grown = BTreeMap::new();
@@ -1302,10 +1429,28 @@ impl GroundWork {
         }
         for (goal, tree) in goals.iter().zip(&trees) {
             let way = (goal.barred.clone(), goal.poly);
-            let ways = &mut self.memory.sorts[goal.sort].ways;
-            ways.insert(way.clone(), tree.settled());
-            let trees = &mut self.derived_mut(goal.sort).trees;
-            trees.insert(way, Arc::clone(tree));
+            self.derived_mut(goal.sort)
+                .trees
+                .insert(way, Arc::clone(tree));
+        }
+        // Both maps are ordered by (barred doors, goal). Keep the shared
+        // progress when nobody asked for a new route or grew an old one.
+        for (index, derived) in self.derived.iter().enumerate() {
+            let Some(derived) = derived else { continue };
+            let prior = &self.memory.sorts[index].ways;
+            let progress = derived
+                .trees
+                .iter()
+                .map(|(key, tree)| (key, tree.settled()));
+            if prior.len() != progress.len()
+                || !prior
+                    .iter()
+                    .map(|(key, settled)| (key, *settled))
+                    .eq(progress.clone())
+            {
+                let ways = progress.map(|(key, count)| (key.clone(), count)).collect();
+                Arc::make_mut(&mut self.memory).sorts[index].ways = Arc::new(ways);
+            }
         }
         (trees, known)
     }
@@ -1316,9 +1461,14 @@ impl GroundWork {
         now: impl Iterator<Item = (Entity, Vec3)>,
         dt: Num,
     ) -> Vec<(Entity, Vec3, Vec3)> {
-        let before = std::mem::take(&mut self.memory.players);
+        let mut now = now.peekable();
+        if self.memory.players.is_empty() && now.peek().is_none() {
+            return Vec::new();
+        }
+        let players = &mut self.edit().players;
+        let before = std::mem::take(players);
         now.map(|(entity, at)| {
-            self.memory.players.push((entity, at));
+            players.push((entity, at));
             let was = before.iter().find(|(who, _)| *who == entity);
             let step = was.map_or(Vec3::ZERO, |(_, was)| at - *was);
             // One who was put somewhere else has not run there.
@@ -1418,7 +1568,7 @@ impl NavAuthorityState {
                 run.write(writer);
             }
             count(sort.ways.len()).write(writer);
-            for ((barred, goal), settled) in &sort.ways {
+            for ((barred, goal), settled) in sort.ways.iter() {
                 count(barred.len()).write(writer);
                 for door in barred {
                     door.write(writer);
@@ -1429,12 +1579,12 @@ impl NavAuthorityState {
             }
         }
         count(boxes.len()).write(writer);
-        for crated in boxes {
+        for crated in boxes.iter() {
             crated.entity.write(writer);
             crated.since.write(writer);
             crated.rests.write(writer);
             count(crated.solids.len()).write(writer);
-            for solid in &crated.solids {
+            for solid in crated.solids.iter() {
                 from_point(solid.center).write(writer);
                 solid.half_edges.map(from_point).write(writer);
             }
@@ -1494,7 +1644,7 @@ impl NavAuthorityState {
                 on,
                 agent,
                 made: Arc::new(made),
-                ways: ways.into_iter().collect(),
+                ways: Arc::new(ways.into_iter().collect()),
             })
         })?;
         if sorts.len() > SORTS {
@@ -1510,7 +1660,8 @@ impl NavAuthorityState {
                         center: point(Vec3::read(reader)?),
                         half_edges: <[Vec3; 3]>::read(reader)?.map(point),
                     })
-                })?,
+                })?
+                .into(),
             })
         })?;
         let doors = many(reader, |reader| {
@@ -1538,7 +1689,7 @@ impl NavAuthorityState {
         })?;
         Ok(Self {
             sorts,
-            boxes,
+            boxes: boxes.into(),
             doors,
             changed,
             saved: <[u64; 2]>::read(reader)?,
@@ -1573,7 +1724,7 @@ impl Data for WalkersGround3d {
     const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
 
     fn same_encoding(&self, other: &Self) -> bool {
-        self.memory == other.memory
+        Arc::ptr_eq(&self.memory, &other.memory) || self == other
     }
 
     fn write(&self, writer: &mut DataWriter<'_, '_>) {
@@ -1583,6 +1734,7 @@ impl Data for WalkersGround3d {
     fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
         Ok(Self {
             memory: Arc::new(NavAuthorityState::read(reader)?),
+            lease: Arc::new(()),
         })
     }
 
@@ -1671,7 +1823,7 @@ mod repair_tests {
         let level = game.level3d();
         let mut old = made(&level);
         let mut restored = GroundWork {
-            memory: old.memory.clone(),
+            memory: Arc::clone(&old.memory),
             ..GroundWork::default()
         };
         for ground in [&mut old, &mut restored] {
@@ -1738,4 +1890,47 @@ mod repair_tests {
         work.ready(&level, None);
         assert_eq!(independent.finish(work), saved);
     }
+
+    #[test]
+    fn taking_a_loan_and_using_the_same_goal_do_not_copy_its_progress_or_boxes() {
+        let game = courier();
+        let level = game.level3d();
+        let cache = NavCache::default();
+        let mut work = made(&level);
+        let poly = work
+            .ground(0)
+            .toward(point(vec3(1, 0, 1)), |_| true)
+            .unwrap()
+            .poly;
+        let goal = [Leads {
+            sort: 0,
+            poly,
+            barred: Vec::new(),
+        }];
+        work.find(&goal, &[]);
+        let boxes = [(
+            Entity(7),
+            smallvec::smallvec![NavSolid {
+                center: point(vec3(50, 0, 50)),
+                half_edges: Vector3::AXES,
+            }],
+        )];
+        work.settle_boxes(&level, crate::Tick::test(0), &boxes);
+        assert_eq!(work.sort(0).ways.len(), 1);
+        let saved = cache.finish(work);
+        let mut work = cache.take(&saved);
+        assert!(Arc::ptr_eq(&work.memory, &saved.memory));
+        work.find(&goal, &[]);
+        assert!(Arc::ptr_eq(&work.memory, &saved.memory));
+        work.edit().saved[0] += 1;
+        assert!(!Arc::ptr_eq(&work.memory, &saved.memory));
+        assert!(Arc::ptr_eq(&work.sort(0).ways, &saved.memory.sorts[0].ways));
+        assert!(Arc::ptr_eq(&work.memory.boxes, &saved.memory.boxes));
+        work.find(&[], &[]);
+        assert!(work.sort(0).ways.is_empty());
+        assert_eq!(saved.memory.sorts[0].ways.len(), 1);
+    }
 }
+
+#[cfg(test)]
+mod tests;

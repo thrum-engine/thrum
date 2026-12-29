@@ -27,7 +27,8 @@ pub use fixed::{
     MeshShape, MeshSource, Piece, PieceBuilder, PrimitiveId, SourceError, TILE_CELLS,
 };
 pub use index::{
-    BuildError, Collider, ColliderIndex, IndexedHit, Neighbor, QueryCounts, RayMode, SweepMode,
+    BoundsIndex, BuildError, Collider, ColliderIndex, IndexedHit, Neighbor, QueryCounts, RayMode,
+    SweepMode,
 };
 pub use manifold::{ContactManifold, ManifoldPoint, contact_manifold, face_contact_manifold};
 pub use movement::{
