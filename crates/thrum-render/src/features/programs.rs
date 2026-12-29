@@ -11,10 +11,39 @@ use crate::{
 };
 
 impl SceneVariant {
+    /// Compile the primary pass and return the source its contributions can extend.
+    pub(crate) fn compile_primary(
+        self,
+        device: &crate::device::PipelineDevice,
+        fail_pipeline: bool,
+    ) -> (
+        String,
+        PipelineInput<wgpu::ShaderModule>,
+        &'static str,
+        crate::render_config::SceneShaderConfig,
+    ) {
+        let (source, module) = Shader::Scene(self).compile_with_source(
+            device,
+            "prepared synthetic shader ABI2",
+            fail_pipeline,
+        );
+        let source = self.contributed(Shader::Scene, source);
+        let entry = match self.shadows {
+            SunShadows::Enabled => "shadowed_fragment",
+            SunShadows::Disabled => "fragment",
+        };
+        (
+            source,
+            module,
+            entry,
+            crate::render_config::SceneShaderConfig::for_draw(self, false),
+        )
+    }
+
     fn program(self, secondary: bool, reader: &str) -> String {
         #[cfg(not(thrum_flat))]
         if secondary {
-            crate::synthetic::secondary::material_program(self, reader)
+            crate::synthetic::scene_source::secondary_program(self, reader)
         } else {
             crate::synthetic::scene_source::material_program(self, reader)
         }
@@ -22,16 +51,6 @@ impl SceneVariant {
         {
             let _ = (secondary, reader);
             crate::shaders::left_out().into_owned()
-        }
-    }
-
-    /// A composed forward source with its surfaces made by rule, where this variant has them, for the
-    /// picture or a view beside it.
-    pub(crate) fn laid(self, source: String, beside: bool) -> String {
-        if self.laid {
-            crate::synthetic::laid::compose(&source, beside)
-        } else {
-            source
         }
     }
 
@@ -114,7 +133,7 @@ impl crate::render_config::SceneShaderConfig {
 shader_catalog! {
     passes {
     Between => wgsl!("between.wgsl");
-    Exposure => crate::synthetic::exposure::SHADER;
+    Exposure => crate::synthetic::exposure::program::SHADER;
     Temporal => wgsl!("synthetic/temporal.wgsl");
     History => wgsl!("synthetic/history_gpu.wgsl");
     NativeWitness => wgsl!("synthetic/native_witness.wgsl");
@@ -133,7 +152,7 @@ shader_catalog! {
         RAY_QUERY_ENABLE,
         wgsl!("records/view_aux.wgsl"),
         crate::atmosphere::products::program::library(false),
-        crate::synthetic::HitRadianceProducts::shader_source_for(1, false),
+        crate::synthetic::raytrace::program::hit_radiance(1, false),
         wgsl!("synthetic/raytrace/view_reflection.wgsl"),
     );
     LampMaps => format!(
@@ -157,9 +176,9 @@ shader_catalog! {
         wgsl!("synthetic/lamp_shadows/faces.wgsl"),
         wgsl!("synthetic/lamp_shadows/fold.wgsl"),
     );
-    SoftSun => crate::synthetic::soft_sun_shader();
-    CombinedVisibility => crate::synthetic::combined_visibility_shader();
-    AmbientVisibility => crate::synthetic::ambient_visibility_shader();
+    SoftSun => crate::synthetic::raytrace::program::soft_sun();
+    CombinedVisibility => crate::synthetic::raytrace::program::combined_visibility();
+    AmbientVisibility => crate::synthetic::raytrace::program::ambient_visibility();
     ScreenOcclusion => concat!(
         wgsl!("synthetic/raytrace/ambient_common.wgsl"),
         wgsl!("synthetic/screen_occlusion.wgsl"),
@@ -205,28 +224,28 @@ shader_catalog! {
     DisplayGlow => display::GLOW_SHADER;
     Marks => wgsl!("synthetic/marks.wgsl");
     DisplayPattern => wgsl!("synthetic/display/capture_pattern.wgsl");
-    Stars => crate::synthetic::stars::shader_source();
+    Stars => crate::synthetic::stars::program::shader_source();
     VolumeStars => format!(
         "{}\n{}",
-        crate::synthetic::stars::shader_source(),
+        crate::synthetic::stars::program::shader_source(),
         wgsl!("synthetic/stars_volume.wgsl")
     );
     }
     products {
-    ProbeVolumeGenerate => crate::synthetic::probe_volume::step_wgsl(&[
+    ProbeVolumeGenerate => crate::synthetic::probe_volume::program::step_wgsl(&[
         wgsl!("synthetic/raytrace/batch_records.wgsl"),
         wgsl!("synthetic/probe_volume/grid.wgsl"),
         wgsl!("synthetic/probe_volume/generate.wgsl"),
     ]);
     ProbeRays => probe_rays(RayProvider::Hardware);
     ProbeRaysInCompute => probe_rays(RayProvider::Compute);
-    ProbeVolumeBlend => crate::synthetic::probe_volume::step_wgsl(&[
+    ProbeVolumeBlend => crate::synthetic::probe_volume::program::step_wgsl(&[
         wgsl!("synthetic/raytrace/batch_records.wgsl"),
         wgsl!("synthetic/probe_volume/atlas.wgsl"),
         wgsl!("synthetic/probe_volume/grid.wgsl"),
         wgsl!("synthetic/probe_volume/blend.wgsl"),
     ]);
-    ProbeVolumeWrite => crate::synthetic::probe_volume::step_wgsl(&[
+    ProbeVolumeWrite => crate::synthetic::probe_volume::program::step_wgsl(&[
         wgsl!("synthetic/probe_volume/write.wgsl"),
     ]);
     LaidGrain => crate::synthetic::laid::grain_source();
@@ -234,8 +253,8 @@ shader_catalog! {
     LaidGrainHalving => wgsl!("synthetic/laid/halve.wgsl");
     }
     @variants {
-        GroundBandExposure(variant: CloudVariant) => crate::synthetic::exposure::ground_band_source(variant);
-        WorldLightExposure(variant: CloudVariant) => crate::synthetic::exposure::world_light_source(variant);
+        GroundBandExposure(variant: CloudVariant) => crate::synthetic::exposure::program::ground_band_source(variant);
+        WorldLightExposure(variant: CloudVariant) => crate::synthetic::exposure::program::world_light_source(variant);
         Scene(variant: SceneVariant) => variant.program(false, wgsl!(@file "synthetic/forward/table.wgsl"));
         SecondaryScene(variant: SceneVariant) => variant.program(true, wgsl!(@file "synthetic/forward/table.wgsl"));
     }
@@ -301,11 +320,11 @@ fn probe_rays(provider: RayProvider) -> String {
     ray_batch_source(
         provider,
         &crate::atmosphere::products::program::library(false),
-        &crate::synthetic::HitRadianceProducts::shader_source_with_indirect(
+        &crate::synthetic::raytrace::program::hit_with_indirect(
             provider,
             1,
             false,
-            &crate::synthetic::probe_volume::hit_indirect_wgsl(3),
+            &crate::synthetic::probe_volume::program::hit_indirect_wgsl(3),
         ),
     )
 }

@@ -124,8 +124,8 @@ fn view_volume_with_all_providers_stays_within_webgpu_texture_limit() {
     use crate::{
         atmosphere::overlay::Lighting,
         capabilities::SunShadowMethod,
+        render_config::{MappedSunFilter, SunShadows},
         shaders::{AtmosphereVariant, CloudVariant},
-        synthetic::scene_source::{MappedSunFilter, SunShadows},
     };
     const WEBGPU_MAX_SAMPLED_TEXTURES: u32 = 16;
 

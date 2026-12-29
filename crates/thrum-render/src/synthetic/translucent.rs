@@ -417,7 +417,10 @@ mod tests {
         use crate::atmosphere::overlay::Lighting;
         use crate::capabilities::{AmbientOcclusionMethod, SunShadowMethod};
         use crate::shaders::{AtmosphereVariant, CloudVariant, SceneVariant};
-        use crate::synthetic::scene_source::{MappedSunFilter, SunShadows, fixtures::main_source};
+        use crate::{
+            render_config::{MappedSunFilter, SunShadows},
+            synthetic::scene_source::fixtures::main_source,
+        };
 
         let cases = [
             (
@@ -539,7 +542,10 @@ mod tests {
         use crate::atmosphere::overlay::Lighting;
         use crate::capabilities::{AmbientOcclusionMethod, SunShadowMethod};
         use crate::shaders::{AtmosphereVariant, CloudVariant, SceneVariant};
-        use crate::synthetic::scene_source::{MappedSunFilter, SunShadows, fixtures::main_source};
+        use crate::{
+            render_config::{MappedSunFilter, SunShadows},
+            synthetic::scene_source::fixtures::main_source,
+        };
 
         for cloud in [CloudVariant::Absent, CloudVariant::Gpu] {
             let base = SceneVariant {

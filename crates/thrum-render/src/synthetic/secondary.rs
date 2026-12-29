@@ -7,7 +7,6 @@ use super::{
 use crate::binding;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
-use crate::shaders::wgsl;
 use crate::{
     contribution::{
         SecondaryView, SecondaryViewError, SecondaryViewRecord, SecondaryViewRequest,
@@ -54,14 +53,6 @@ impl Stage {
             }
         }
     }
-}
-
-fn shader_source(base: &str) -> String {
-    format!(
-        "{base}\n{}\n{}",
-        SecondaryView::record_wgsl(),
-        wgsl!("synthetic/secondary.wgsl")
-    )
 }
 
 pub(crate) struct SecondarySet {
@@ -421,7 +412,7 @@ impl SecondaryPrepared {
                 .as_ref()
                 .map(crate::sun_path::SunPathTarget::source),
             shadows: prepared.shadowed().into(),
-            mapped_sun: super::scene_source::MappedSunFilter::for_secondary_view(
+            mapped_sun: crate::render_config::MappedSunFilter::for_secondary_view(
                 prepared.capabilities().adapter().backend,
             ),
             sun: crate::capabilities::SunShadowMethod::Maps,
@@ -1078,51 +1069,6 @@ impl SceneContext<'_> {
         }
         Ok(())
     }
-}
-
-pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
-    let atmosphere = variant.atmosphere.present();
-    let shadowed_air = variant.atmosphere.air_shadow();
-    let cloud = variant.cloud.present();
-    let scene = super::scene_source::secondary_with_lighting(
-        atmosphere,
-        shadowed_air,
-        variant.lighting,
-        super::scene_source::surface_source(
-            false,
-            false,
-            variant.sun_path.is_some(),
-            variant.shadows,
-        ),
-    );
-
-    let scene = super::scene_source::select_mapped_sun(scene, variant.mapped_sun);
-    let source =
-        super::scene_source::cloud_variant(shader_source(&scene), variant.cloud, variant.charts);
-    let source = crate::wetness::compose(source, variant.wetness);
-    let source = if variant.rain {
-        super::scene_source::weather_modules(source, cloud, false)
-    } else {
-        super::scene_source::dry_modules(source)
-    };
-    let source = crate::sun_path::compose(
-        source,
-        variant.sun_path,
-        variant.shadows == super::scene_source::SunShadows::Enabled,
-        false,
-        variant.charts,
-    );
-    let source = if variant.lighting == crate::atmosphere::overlay::Lighting::Clear {
-        source
-    } else {
-        variant.charts.source(&source, 1)
-    };
-    let source = super::scene_source::secondary_light(source);
-    let source = super::scene_source::surface_light(source, variant.translucent, variant.shadows);
-    let mut source = source;
-    source.push_str(reader);
-    source.push_str(super::scene_source::sheet(variant.view_sheet));
-    variant.laid(source, true)
 }
 
 #[cfg(test)]

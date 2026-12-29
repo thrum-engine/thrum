@@ -248,3 +248,40 @@ pub fn scene_material_entries() -> [wgpu::BindGroupLayoutEntry; 6] {
         ),
     ]
 }
+
+/// Bind the table and four texture classes at the slots declared by
+/// [`scene_material_entries`], with the optional in-world camera image.
+pub(crate) fn scene_material_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    table: &wgpu::Buffer,
+    views: [&wgpu::TextureView; 4],
+    sampler: &wgpu::Sampler,
+    sheet: Option<&wgpu::TextureView>,
+) -> wgpu::BindGroup {
+    let mut entries = vec![wgpu::BindGroupEntry {
+        binding: 0,
+        resource: table.as_entire_binding(),
+    }];
+    for (binding, view) in (1u32..).zip(views) {
+        entries.push(wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        });
+    }
+    entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    if let Some(view) = sheet {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::TextureView(view),
+        });
+    }
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("synthetic material classes"),
+        layout,
+        entries: &entries,
+    })
+}

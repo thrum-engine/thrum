@@ -56,11 +56,11 @@ pub(crate) fn aerial_source(grid: DepthGrid) -> String {
 }
 
 pub(crate) fn forward_resolve_source(
-    mapped_sun: crate::synthetic::scene_source::MappedSunFilter,
+    mapped_sun: crate::render_config::MappedSunFilter,
     sun: crate::capabilities::SunShadowMethod,
     cloud: CloudVariant,
 ) -> String {
-    use crate::synthetic::scene_source::MappedSunFilter;
+    use crate::render_config::MappedSunFilter;
     let terrain = if sun == crate::capabilities::SunShadowMethod::Traced {
         "fn forward_air_terrain_visibility(point: vec3<f32>, depth: f32) -> f32 {
     let direction = light.direction_to_light.xyz;

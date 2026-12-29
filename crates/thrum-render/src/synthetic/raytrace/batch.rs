@@ -92,7 +92,7 @@ impl RayBatch {
         });
 
         let provider = hit_radiance.provider();
-        let hit_source = HitRadianceProducts::shader_source_with_indirect(
+        let hit_source = super::program::hit_with_indirect(
             provider,
             1,
             hit_radiance.sun_optical_depth(),

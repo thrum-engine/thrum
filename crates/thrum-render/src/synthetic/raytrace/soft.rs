@@ -16,9 +16,8 @@ use crate::graph::{
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::SoftSunFrame;
 use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
-use crate::shaders::wgsl;
 
-const TILE: u32 = 8;
+use super::program::SOFT_TILE as TILE;
 const RAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Uint;
 const SAMPLE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 const VALUE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -295,26 +294,6 @@ impl SoftPipelines {
             sampled(slots::SOFT_SAMPLES, FRAGMENT, UINT),
         ]
     }
-}
-
-pub(crate) fn combined_shader_source() -> String {
-    format!(
-        "{}\n{}\n{}",
-        shader_source(),
-        ambient::trace_source(),
-        wgsl!("synthetic/raytrace/combined_visibility.wgsl")
-    )
-}
-
-pub(crate) fn shader_source() -> String {
-    format!(
-        "enable wgpu_ray_query;\nconst SOFT_SUN_TILE: u32 = {TILE}u;\n{}\n{}\n{}\n{}\n{}",
-        wgsl!("directional_light.wgsl"),
-        wgsl!("synthetic/raytrace/shadows.wgsl"),
-        wgsl!("synthetic/raytrace/soft_common.wgsl"),
-        wgsl!("synthetic/raytrace/visibility_receiver.wgsl"),
-        wgsl!("synthetic/raytrace/soft_visibility.wgsl"),
-    )
 }
 
 impl SoftSun {

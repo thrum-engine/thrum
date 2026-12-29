@@ -22,10 +22,9 @@ use crate::{
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
     resources::quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings},
-    shaders::wgsl,
 };
 
-const TILE: u32 = 8;
+use super::program::AMBIENT_TILE as TILE;
 const SAMPLES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 pub(in crate::synthetic) const RECEIVER_FORMAT: wgpu::TextureFormat =
     wgpu::TextureFormat::Rgba32Float;
@@ -102,23 +101,6 @@ impl Target {
             tally.texture("contact shading history", view.texture());
         }
     }
-}
-
-pub(super) fn trace_source() -> &'static str {
-    concat!(
-        wgsl!("synthetic/raytrace/ambient_common.wgsl"),
-        wgsl!("synthetic/raytrace/ambient_trace.wgsl"),
-    )
-}
-
-pub(crate) fn shader_source() -> String {
-    format!(
-        "enable wgpu_ray_query;\nconst AMBIENT_TILE: u32 = {TILE}u;\n{}\n{}\n{}\n{}",
-        wgsl!("synthetic/raytrace/shadows.wgsl"),
-        wgsl!("synthetic/raytrace/visibility_receiver.wgsl"),
-        trace_source(),
-        wgsl!("synthetic/raytrace/ambient_visibility.wgsl"),
-    )
 }
 
 impl Pipelines {

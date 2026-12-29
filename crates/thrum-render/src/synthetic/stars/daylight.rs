@@ -2,17 +2,14 @@
 
 use super::super::{DirectionalLight, Projection, SyntheticView};
 
+use super::program::{
+    ANGULAR_SIGMA_DEGREES, MAX_CENTRE_NDC, PIXEL_HALF_WIDTH, PIXEL_SIGMA, RADIUS_SIGMAS,
+};
+const ANGULAR_SIGMA: f64 = ANGULAR_SIGMA_DEGREES.to_radians();
 const BIN_SIDE: usize = 34;
 const BIN_SCALE: f64 = 16.0;
 const BIN_OFFSET: f64 = 17.0;
 const SUPPORTED_CHORD: f64 = 1.0 / (4.0 * BIN_SCALE);
-pub(super) const ANGULAR_SIGMA_DEGREES: f64 = 0.045;
-const ANGULAR_SIGMA: f64 = ANGULAR_SIGMA_DEGREES.to_radians();
-pub(super) const PIXEL_SIGMA: f64 = 0.7;
-pub(super) const MAX_CENTRE_NDC: f64 = 2.0;
-pub(super) const RADIUS_SIGMAS: f64 = 4.0;
-pub(super) const PIXEL_HALF_WIDTH: f64 = 0.5;
-
 #[derive(Clone)]
 pub(super) struct DaylightBound {
     inverse_at_one_code: f64,

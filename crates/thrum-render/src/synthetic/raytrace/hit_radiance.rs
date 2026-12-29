@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::RayMotion;
 use super::normals::RayNormals;
+use super::program;
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
 use crate::capabilities::RayProvider;
@@ -12,7 +13,6 @@ use crate::device::PipelineDevice;
 use crate::graph::{CompiledPass, GraphColorAttachment};
 use crate::records::{RayHitConfig, RayHitRecord, RayNode, RayThing};
 use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
-use crate::shaders::wgsl;
 use crate::synthetic::cluster::HIT_LAMP_LANES;
 use crate::synthetic::{RenderError, SCENE_FORMAT, SceneContext};
 
@@ -38,8 +38,6 @@ pub struct HitRadianceProducts {
 }
 
 /// The light at a hit that comes from everywhere at once, for a scene without probes.
-const OPEN_SKY: &str = "fn ray_hit_indirect_irradiance(_world_point: vec3<f32>, world_normal: vec3<f32>, _seen_from: vec3<f32>) -> vec3<f32> { return environment_diffuse(world_normal); }\n";
-
 impl HitRadianceProducts {
     /// WGSL extension directive that must appear at the top of any shader composing
     /// [`Self::shader_source`].
@@ -68,55 +66,7 @@ impl HitRadianceProducts {
     /// `sun_optical_depth` provider.
     #[must_use]
     pub fn shader_source(&self, group: u32) -> String {
-        Self::shader_source_for(group, self.sun_optical_depth)
-    }
-
-    pub(crate) fn shader_source_for(group: u32, sun_optical_depth: bool) -> String {
-        Self::shader_source_with_indirect(RayProvider::Hardware, group, sun_optical_depth, OPEN_SKY)
-    }
-
-    /// Compose `hit_radiance.wgsl` with what answers its rays and a custom
-    /// `ray_hit_indirect_irradiance(world_point, world_normal, seen_from)` helper (e.g. reading the probe
-    /// volume).
-    pub(crate) fn shader_source_with_indirect(
-        provider: RayProvider,
-        group: u32,
-        sun_optical_depth: bool,
-        indirect_helper: &str,
-    ) -> String {
-        let cloud_helper = if sun_optical_depth {
-            "fn ray_hit_cloud_factor(world_point: vec3<f32>) -> f32 { return cloud_factor(world_point); }\n"
-        } else {
-            "fn ray_hit_cloud_factor(_world_point: vec3<f32>) -> f32 { return 1.0; }\n"
-        };
-        let (rays, scene) = match provider {
-            RayProvider::Hardware => (
-                wgsl!("synthetic/raytrace/hardware.wgsl"),
-                [
-                    "var ray_hit_structure: acceleration_structure",
-                    "var<storage, read> ray_hit_records: array<RayHitRecord>",
-                    "var<storage, read> ray_hit_normals: array<u32>",
-                ],
-            ),
-            RayProvider::Compute => (
-                wgsl!("synthetic/raytrace/compute/trace.wgsl"),
-                [
-                    "var<storage, read> ray_nodes: array<RayNode>",
-                    "var<storage, read> ray_things: array<RayThing>",
-                    "var<storage, read> ray_triangles: array<array<vec4<f32>, 3>>",
-                ],
-            ),
-        };
-        let bindings: Vec<String> = scene
-            .into_iter()
-            .chain(["var<uniform> ray_hit_config: RayHitConfig"])
-            .enumerate()
-            .map(|(at, bound)| format!("@group({group}) @binding({at}) {bound};\n"))
-            .collect();
-        let bindings = bindings.concat();
-        let lamp_body = wgsl!("synthetic/lamp_shadows/body.wgsl");
-        let body = wgsl!("synthetic/raytrace/hit_radiance.wgsl");
-        format!("{cloud_helper}{indirect_helper}{bindings}{lamp_body}{body}{rays}")
+        program::hit_radiance(group, self.sun_optical_depth)
     }
 
     pub(crate) fn provider(&self) -> RayProvider {
@@ -502,6 +452,7 @@ impl TracedReflectionView {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+    use crate::shaders::wgsl;
     use std::mem::offset_of;
 
     #[test]
@@ -577,7 +528,7 @@ mod layout_tests {
             HitRadianceProducts::SHADER_ENABLE,
             wgsl!("records/view_aux.wgsl"),
             env_lib,
-            HitRadianceProducts::shader_source_for(1, false),
+            program::hit_radiance(1, false),
             wgsl!("synthetic/raytrace/view_reflection.wgsl"),
         );
         let parsed = wgpu::naga::front::wgsl::parse_str(&reflection_src)
@@ -594,12 +545,7 @@ mod layout_tests {
         let compute_src = format!(
             "{}\n{}\n{}",
             env_lib,
-            HitRadianceProducts::shader_source_with_indirect(
-                RayProvider::Compute,
-                1,
-                false,
-                OPEN_SKY,
-            ),
+            program::hit_with_indirect(RayProvider::Compute, 1, false, program::OPEN_SKY,),
             "@compute @workgroup_size(1) fn main() { _ = ray_hit_radiance_raw(vec3(0.0), vec3(0.0, -1.0, 0.0), 10.0, true); }\n",
         );
         let parsed_compute = wgpu::naga::front::wgsl::parse_str(&compute_src)

@@ -1,108 +1,24 @@
 //! Composition of the prepared scene's forward shader source, the text a
 //! [`crate::contribution::SceneSurface`] lends to contributions.
 
-use super::air_shadow;
+mod aerial;
+pub(super) mod reflection;
 use crate::atmosphere::charts::{self as overlay, Lighting};
 use crate::capabilities::{
     AmbientOcclusionMethod, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
-use crate::device::{PipelineDevice, PipelineInput};
 use crate::shaders::wgsl;
 
-pub(crate) use crate::render_config::{MappedSunFilter, SunShadows};
+use crate::render_config::{MappedSunFilter, SunShadows};
 
-impl MappedSunFilter {
-    pub(super) fn for_main_view(backend: wgpu::Backend, terrain_aperture: bool) -> Self {
-        match (backend == wgpu::Backend::BrowserWebGpu, terrain_aperture) {
-            (false, false) => Self::WideGather,
-            (true, false) => Self::WideScalar,
-            (false, true) => Self::TerrainGather,
-            (true, true) => Self::TerrainScalar,
-        }
+/// A composed forward source with its surfaces made by rule, where this variant has them, for the
+/// picture or a view beside it.
+fn laid(variant: crate::render_config::SceneVariant, source: String, beside: bool) -> String {
+    if variant.laid {
+        super::laid::compose(&source, beside)
+    } else {
+        source
     }
-
-    pub(super) fn for_secondary_view(backend: wgpu::Backend) -> Self {
-        if backend == wgpu::Backend::BrowserWebGpu {
-            Self::LocalScalar
-        } else {
-            Self::LocalGather
-        }
-    }
-}
-
-pub(super) fn camera_sheet(device: &PipelineDevice) -> PipelineInput<wgpu::ShaderModule> {
-    crate::features::programs::Shader::MonitorSheet.compile(device, "publish in-world camera")
-}
-
-/// Prepare one coherent forward source, shader module and entry selection.
-pub(super) fn prepare(
-    device: &PipelineDevice,
-    atmosphere: crate::shaders::AtmosphereVariant,
-    weather: super::forward::Weather,
-    wetness: Option<crate::render_config::FieldProgram>,
-    sun_path: Option<&'static str>,
-    shadowed: SunShadows,
-    selection: ShadowSelection,
-    mapped_sun: MappedSunFilter,
-    (soft_sun, occlusion, bounce, probes, translucent, reflections, laid, view_sheet, rain): (
-        bool,
-        Option<AmbientOcclusionMethod>,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-    ),
-    fail_pipeline: bool,
-    lighting: Option<&crate::atmosphere::AtmospherePrepared>,
-) -> (
-    String,
-    PipelineInput<wgpu::ShaderModule>,
-    &'static str,
-    crate::render_config::SceneShaderConfig,
-) {
-    let variant = crate::shaders::SceneVariant {
-        lighting: lighting.map_or(
-            Lighting::Clear,
-            crate::atmosphere::AtmospherePrepared::overlay_lighting,
-        ),
-        atmosphere,
-        cloud: weather.cloud,
-        charts: weather.charts,
-        wetness,
-        sun_path,
-        shadows: shadowed,
-        mapped_sun,
-        sun: selection.sun,
-        lamps: selection.lamps,
-        soft_sun,
-        occlusion,
-        bounce,
-        probes,
-        translucent,
-        reflections,
-        laid,
-        view_sheet,
-        rain,
-    };
-    let (source, module) = crate::features::programs::Shader::Scene(variant).compile_with_source(
-        device,
-        "prepared synthetic shader ABI2",
-        fail_pipeline,
-    );
-    let source = variant.contributed(crate::features::programs::Shader::Scene, source);
-    let entry = match shadowed {
-        SunShadows::Enabled => "shadowed_fragment",
-        SunShadows::Disabled => "fragment",
-    };
-    (
-        source,
-        module,
-        entry,
-        crate::render_config::SceneShaderConfig::for_draw(variant, false),
-    )
 }
 
 fn traced(
@@ -136,7 +52,7 @@ fn traced(
 }
 
 /// Assemble the two operations used by both ordinary and authored materials.
-pub(super) fn weather_modules(mut out: String, cloud: bool, rays: bool) -> String {
+fn weather_modules(mut out: String, cloud: bool, rays: bool) -> String {
     out.push_str(wgsl!("synthetic/forward/rain_surface.wgsl"));
     out.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
     out.push_str(wgsl!("synthetic/forward/rain.wgsl"));
@@ -254,7 +170,7 @@ fn lamp_shadowed(mut shadowed: String, method: LampShadowMethod) -> String {
 }
 
 /// Both main and secondary views consume the provider's selected mapping layout.
-pub(super) fn cloud_variant(
+fn cloud_variant(
     mut source: String,
     variant: crate::shaders::CloudVariant,
     charts: overlay::ChartBindings,
@@ -274,19 +190,14 @@ pub(super) fn cloud_variant(
     source
 }
 
-pub(super) fn dry_modules(mut out: String) -> String {
+fn dry_modules(mut out: String) -> String {
     out.push_str(wgsl!("synthetic/forward/dry_surface.wgsl"));
     out
 }
 
 /// Choose before reflection. A dead branch in an unshadowed entry would
 /// still require the Sun map bindings on WebGPU.
-pub(super) fn surface_source(
-    ambient: bool,
-    bounce: bool,
-    path: bool,
-    shadows: SunShadows,
-) -> &'static str {
+fn surface_source(ambient: bool, bounce: bool, path: bool, shadows: SunShadows) -> &'static str {
     macro_rules! surface {
         ($store:ident) => {
             match (path, shadows) {
@@ -387,7 +298,7 @@ fn compose_aerial(
     )
 }
 
-pub(super) fn secondary_with_lighting(
+fn secondary_with_lighting(
     atmosphere: bool,
     shadowed_air: bool,
     lighting: Lighting,
@@ -478,10 +389,10 @@ pub(super) fn select_mapped_sun(mut source: String, filter: MappedSunFilter) -> 
 /// and reflections consume the same sample and the same open-sky factor.
 fn indirect_light(mut source: String, recipe: crate::shaders::SceneVariant) -> String {
     if recipe.probes {
-        source.push_str(&super::probe_volume::read_wgsl(
+        source.push_str(&super::probe_volume::program::read_wgsl(
             1,
-            super::probe_volume::FORWARD_SLOTS,
-            super::probe_volume::Readers::Quad,
+            super::probe_volume::program::FORWARD_SLOTS,
+            super::probe_volume::program::Readers::Quad,
         ));
         source.push_str(wgsl!("synthetic/forward/probe_light.wgsl"));
     } else if recipe.rain {
@@ -490,7 +401,7 @@ fn indirect_light(mut source: String, recipe: crate::shaders::SceneVariant) -> S
         source.push_str(wgsl!("synthetic/forward/sky_light.wgsl"));
     }
     if recipe.reflections {
-        super::screen_reflection::compose_reflections(source, recipe.charts)
+        reflection::compose_reflections(source, recipe.charts)
     } else {
         source.push_str(wgsl!(@no_reflections));
         source
@@ -499,7 +410,7 @@ fn indirect_light(mut source: String, recipe: crate::shaders::SceneVariant) -> S
 
 /// A thin material may see the Sun from behind. Only include the lookup
 /// on paths with a bound Sun map or acceleration structure.
-pub(super) fn surface_light(mut source: String, transmission: bool, shadows: SunShadows) -> String {
+fn surface_light(mut source: String, transmission: bool, shadows: SunShadows) -> String {
     if transmission {
         source.push_str(wgsl!("synthetic/forward/thin.wgsl"));
         source.push_str(match shadows {
@@ -512,7 +423,7 @@ pub(super) fn surface_light(mut source: String, transmission: bool, shadows: Sun
     source
 }
 
-pub(super) fn secondary_light(mut source: String) -> String {
+fn secondary_light(mut source: String) -> String {
     source.push_str(wgsl!(@local_light));
     source
 }
@@ -541,7 +452,7 @@ fn compose_bounce(
 pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
     forward(variant, ForwardPass::Primary, reader)
 }
-pub(super) fn sheet(enabled: bool) -> &'static str {
+fn sheet(enabled: bool) -> &'static str {
     if enabled {
         wgsl!("synthetic/forward/sheet.wgsl")
     } else {
@@ -578,7 +489,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
     } else {
         compose_aerial(
             atmosphere,
-            &air_shadow::aerial_source(atmosphere, air_shadow, variant.lighting),
+            &aerial::aerial_source(atmosphere, air_shadow, variant.lighting),
             surface,
             variant.lighting,
             pass,
@@ -671,7 +582,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
     if variant.occlusion == Some(AmbientOcclusionMethod::Traced) {
         source.push_str(wgsl!("synthetic/raytrace/ambient_receiver.wgsl"));
     }
-    variant.laid(source, false)
+    laid(variant, source, false)
 }
 
 /// A forward source with the scene's light as operations for a draw over the finished picture, by what
@@ -716,6 +627,53 @@ fn late_far_light(at: vec3<f32>, normal: vec3<f32>, sky: vec3<f32>) -> vec3<f32>
     )
 }
 
+pub(super) fn secondary_source(base: &str) -> String {
+    format!(
+        "{base}\n{}\n{}",
+        crate::shaders::SECONDARY_RECORD,
+        wgsl!("synthetic/secondary.wgsl")
+    )
+}
+
+pub(crate) fn secondary_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
+    let atmosphere = variant.atmosphere.present();
+    let shadowed_air = variant.atmosphere.air_shadow();
+    let cloud = variant.cloud.present();
+    let scene = secondary_with_lighting(
+        atmosphere,
+        shadowed_air,
+        variant.lighting,
+        surface_source(false, false, variant.sun_path.is_some(), variant.shadows),
+    );
+
+    let scene = select_mapped_sun(scene, variant.mapped_sun);
+    let source = cloud_variant(secondary_source(&scene), variant.cloud, variant.charts);
+    let source = crate::wetness::compose(source, variant.wetness);
+    let source = if variant.rain {
+        weather_modules(source, cloud, false)
+    } else {
+        dry_modules(source)
+    };
+    let source = crate::sun_path::compose(
+        source,
+        variant.sun_path,
+        variant.shadows == SunShadows::Enabled,
+        false,
+        variant.charts,
+    );
+    let source = if variant.lighting == Lighting::Clear {
+        source
+    } else {
+        variant.charts.source(&source, 1)
+    };
+    let source = secondary_light(source);
+    let source = surface_light(source, variant.translucent, variant.shadows);
+    let mut source = source;
+    source.push_str(reader);
+    source.push_str(sheet(variant.view_sheet));
+    laid(variant, source, true)
+}
+
 #[cfg(test)]
 pub(crate) mod fixtures {
     pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
@@ -730,7 +688,7 @@ pub(crate) mod fixtures {
     }
 
     use super::{
-        Lighting, SunShadows, air_shadow, compose_aerial, dry_modules, secondary_with_lighting,
+        Lighting, SunShadows, aerial, compose_aerial, dry_modules, secondary_with_lighting,
         surface_source,
     };
     pub(in crate::synthetic) fn compose(
@@ -741,7 +699,7 @@ pub(crate) mod fixtures {
         let lighting = Lighting::Clear;
         let raw = compose_aerial(
             atmosphere,
-            &air_shadow::aerial_source(atmosphere, air_shadow, lighting),
+            &aerial::aerial_source(atmosphere, air_shadow, lighting),
             surface_source(ambient, false, false, SunShadows::Enabled),
             lighting,
             super::ForwardPass::Primary,

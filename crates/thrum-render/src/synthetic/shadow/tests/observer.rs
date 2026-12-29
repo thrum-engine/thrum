@@ -1,5 +1,5 @@
 //! Shared GPU readback for the production Sun visibility referees.
-use crate::synthetic::scene_source::{MappedSunFilter, select_mapped_sun};
+use crate::{render_config::MappedSunFilter, synthetic::scene_source::select_mapped_sun};
 use wgpu::util::DeviceExt;
 
 pub(super) const SAMPLE_FLOATS: usize = super::super::SAMPLE_BYTES / 4;
@@ -102,7 +102,7 @@ pub(super) fn mapped_sun_pipeline(
 }
 
 pub(super) fn secondary_pipeline(device: &wgpu::Device, observer: &str) -> wgpu::ComputePipeline {
-    use crate::synthetic::scene_source::{SunShadows, fixtures::secondary};
+    use crate::{render_config::SunShadows, synthetic::scene_source::fixtures::secondary};
     let mut source = secondary(false, false, false, SunShadows::Enabled);
     source.push_str(observer);
     visibility_pipeline(device, &source)

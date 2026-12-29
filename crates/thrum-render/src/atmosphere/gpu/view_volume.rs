@@ -827,8 +827,8 @@ mod tests {
             atmosphere::overlay::Lighting,
             capabilities::SunShadowMethod,
             features::programs::Shader,
+            render_config::{MappedSunFilter, SunShadows},
             shaders::{AtmosphereVariant, SceneVariant},
-            synthetic::scene_source::{MappedSunFilter, SunShadows},
         };
         for (mapped_sun, sun, caps) in [
             (

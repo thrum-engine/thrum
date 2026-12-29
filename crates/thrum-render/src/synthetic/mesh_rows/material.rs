@@ -156,7 +156,7 @@ impl RowMaterials {
     ) -> Binding {
         Binding {
             view: view.clone(),
-            group: super::super::material_group(
+            group: crate::binding::scene_material_group(
                 device,
                 layout,
                 &self.table,

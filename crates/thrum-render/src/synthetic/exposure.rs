@@ -13,56 +13,13 @@ use crate::graph::{
 };
 use crate::pass_key::PassKey;
 use crate::shader_constants::{EXPOSURE_FACES_SUN, EXPOSURE_INCIDENT, EXPOSURE_LOW_LIGHT};
-use crate::shaders::wgsl;
+pub(crate) mod program;
 use crate::timing::GpuTimings;
 
 const METER_STORAGE_FLOOR: f32 = 1.0 / 32768.0;
 
 pub(super) const SAMPLE_BYTES: u64 = size_of::<crate::records::ExposureSample>() as u64;
 pub(super) const POLICY_BYTES: u64 = size_of::<crate::records::Policy>() as u64;
-macro_rules! exposure_source {
-    ($body:expr) => {
-        concat!(
-            wgsl!("directional_light.wgsl"),
-            "\n",
-            wgsl!("environment_light.wgsl"),
-            "\n",
-            $body,
-        )
-    };
-}
-pub(crate) const SHADER: &str = concat!(
-    exposure_source!(wgsl!("synthetic/exposure.wgsl")),
-    "\nfn incident_sun_factor() -> f32 { return 1.0; }"
-);
-
-pub(crate) fn ground_band_source(variant: crate::shaders::CloudVariant) -> String {
-    incident_sun_source(exposure_source!(wgsl!("synthetic/exposure.wgsl")), variant)
-}
-
-fn incident_sun_source(body: &str, variant: crate::shaders::CloudVariant) -> String {
-    let source = format!(
-        "{}\n{}\n{}",
-        body,
-        wgsl!("records/observer.wgsl"),
-        variant.sampling_source()
-    );
-    format!(
-        "{source}\n@group(1) @binding(3) var<uniform> aerial_frame: Atmosphere;\n@group(1) @binding(4) var aerial_sampler: sampler;\nfn incident_sun_factor() -> f32 {{ return cloud_factor(aerial_frame.camera_altitude.xyz); }}"
-    )
-}
-
-pub(crate) fn world_light_source(variant: crate::shaders::CloudVariant) -> String {
-    let body = exposure_source!(wgsl!(@exposure_body
-        "                let adapted = adapt_world_light_ev(raw_ev, caught);\n                ev = adapted.x;\n                inverse = CAMERA_EXPOSURE_NORMALIZATION * exp2(ev);\n                flags = select(0u, WORLD_LIGHT_ADAPTING, adapted.y > 0.0);\n"));
-    let source = if variant.present() {
-        incident_sun_source(body, variant)
-    } else {
-        format!("{body}\nfn incident_sun_factor() -> f32 {{ return 1.0; }}")
-    };
-    format!("{source}\n{}", wgsl!("atmosphere/overlay_exposure.wgsl"))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ExposurePolicy {
     Fixed {

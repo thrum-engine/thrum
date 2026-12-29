@@ -83,15 +83,10 @@ mod monitor_sheet;
 pub(crate) mod native_witness;
 pub(crate) mod pick;
 mod preparation;
-use preparation::material_group;
 pub(crate) mod probe_volume;
 mod quality;
 pub(crate) mod raytrace;
 pub(crate) use raytrace::RetainedRayMeshes;
-pub(crate) use raytrace::ambient::shader_source as ambient_visibility_shader;
-pub(crate) use raytrace::soft::{
-    combined_shader_source as combined_visibility_shader, shader_source as soft_sun_shader,
-};
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 pub(crate) mod readback;
@@ -698,7 +693,7 @@ pub struct PreparedSynthetic {
     light: [wgpu::BindGroup; 2],
     map_light_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     materials: wgpu::BindGroup,
-    laid: Option<laid::Grains>,
+    laid: Option<laid::grains::Grains>,
     /// For a scene whose things may wear a game's own shaders.
     surfaces: Option<surfaces::Prepared>,
     marks: Option<marks::Prepared>,

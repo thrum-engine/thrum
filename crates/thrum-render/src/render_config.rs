@@ -103,6 +103,25 @@ pub(crate) enum MappedSunFilter {
     TerrainScalar,
 }
 
+impl MappedSunFilter {
+    pub(crate) fn for_main_view(backend: wgpu::Backend, terrain_aperture: bool) -> Self {
+        match (backend == wgpu::Backend::BrowserWebGpu, terrain_aperture) {
+            (false, false) => Self::WideGather,
+            (true, false) => Self::WideScalar,
+            (false, true) => Self::TerrainGather,
+            (true, true) => Self::TerrainScalar,
+        }
+    }
+
+    pub(crate) fn for_secondary_view(backend: wgpu::Backend) -> Self {
+        if backend == wgpu::Backend::BrowserWebGpu {
+            Self::LocalScalar
+        } else {
+            Self::LocalGather
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum CloudVariant {
     Absent,

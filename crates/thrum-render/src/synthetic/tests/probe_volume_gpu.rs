@@ -1016,7 +1016,7 @@ fn without_probes_a_hit_takes_the_open_skys_light(gpu: &crate::test_device::Open
         .view
         .with_display_overlay(DisplayOverlay::TracedReflection);
     let mut draw_a = Draw::new(gpu, ref_a.clone(), noon);
-    let no_probe_hit_source = HitRadianceProducts::shader_source_for(1, false);
+    let no_probe_hit_source = raytrace::program::hit_radiance(1, false);
     assert!(
         no_probe_hit_source.contains("return environment_diffuse(world_normal);"),
         "without probes the indirect light at a hit is environment_diffuse"

@@ -14,8 +14,8 @@ use super::{
     ShadowSelection, StarPrepared, SunShadowMethod, SurfaceParts, SyntheticScene, TextureClasses,
     TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes, camera_culling,
     checked_display_gain, cluster, draw_witness_usage, forward, history_gpu, mesh_arena, mesh_rows,
-    native_witness, pack_frame_lighting, packed_light_direction, raytrace, scene_source,
-    storage_buffer, taau, temporal,
+    native_witness, pack_frame_lighting, packed_light_direction, raytrace, storage_buffer, taau,
+    temporal,
 };
 use crate::abi::AbiError;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
@@ -86,6 +86,23 @@ pub(super) fn camera_atmosphere(
         air.prepare_draws(device);
     }
     Ok(Some(air))
+}
+
+impl PreparedSynthetic {
+    /// Have the pictures on the device that the surfaces of this frame are made from.
+    pub(crate) fn follow_laid(&mut self, queue: &wgpu::Queue) {
+        let Some(grains) = &mut self.laid else {
+            return;
+        };
+        let device = self.capabilities.site();
+        if grains.follow(device, queue, self.live_materials.needs_grains()) {
+            let layout = &self.surface.material_layout;
+            self.materials = grains.group(device, layout, self.live_materials.buffer());
+            if let Some(surfaces) = &self.surfaces {
+                surfaces.follow_materials(&self.materials);
+            }
+        }
+    }
 }
 
 impl PreparedSynthetic {
@@ -613,7 +630,8 @@ impl PreparedSynthetic {
             None,
         );
         let monitors = scene.view.has_view_sheet().then(|| {
-            let module = scene_source::camera_sheet(device);
+            let module = crate::features::programs::Shader::MonitorSheet
+                .compile(device, "publish in-world camera");
             let finish = device.render(&super::monitor_sheet::pipeline(&module));
             (super::monitor_sheet::Sheet::new(device), finish)
         });
@@ -760,13 +778,13 @@ impl PreparedSynthetic {
         let mut laid = scene
             .laid
             .clone()
-            .map(|pictures| super::laid::Grains::new(device, pictures, views.clone()));
+            .map(|pictures| super::laid::grains::Grains::new(device, pictures, views.clone()));
         if let Some(grains) = &mut laid {
             grains.follow(device, queue, live_materials.needs_grains());
         }
         let materials = laid.as_ref().map_or_else(
             || {
-                material_group(
+                binding::scene_material_group(
                     device,
                     &material_layout,
                     live_materials.buffer(),
@@ -819,41 +837,45 @@ impl PreparedSynthetic {
         let fail_traced_pipeline = false;
         let translucent = live_materials.translucent();
         let prepare_shader = |wetness| {
-            scene_source::prepare(
-                device,
-                if let Some(volume) = atmosphere.as_ref().and_then(|air| air.view_volume.as_ref()) {
-                    crate::shaders::AtmosphereVariant::ViewVolume(volume.grid())
+            crate::render_config::SceneVariant {
+                lighting: atmosphere.as_ref().map_or(
+                    crate::atmosphere::charts::Lighting::Clear,
+                    AtmospherePrepared::overlay_lighting,
+                ),
+                atmosphere: if let Some(volume) =
+                    atmosphere.as_ref().and_then(|air| air.view_volume.as_ref())
+                {
+                    crate::render_config::AtmosphereVariant::ViewVolume(volume.grid())
                 } else {
-                    crate::shaders::AtmosphereVariant::new(
+                    crate::render_config::AtmosphereVariant::new(
                         atmosphere.is_some(),
                         air_shadow.is_some(),
                     )
                 },
-                forward_weather,
+                cloud: forward_weather.cloud,
+                charts: forward_weather.charts,
                 wetness,
-                sun_path
+                sun_path: sun_path
                     .as_ref()
                     .map(crate::sun_path::SunPathTarget::source),
-                scene_source::SunShadows::from(shadow_enabled),
-                shadow_selection,
-                scene_source::MappedSunFilter::for_main_view(
+                shadows: crate::render_config::SunShadows::from(shadow_enabled),
+                mapped_sun: crate::render_config::MappedSunFilter::for_main_view(
                     capabilities.adapter().backend,
                     shadow_enabled,
                 ),
-                (
-                    soft_sun.is_some(),
-                    ambient_selection.method,
-                    bounce,
-                    probes_enabled,
-                    translucent,
-                    reflections_enabled,
-                    scene.laid.is_some(),
-                    scene.view.has_view_sheet(),
-                    standing.is_some(),
-                ),
-                fail_traced_pipeline,
-                atmosphere.as_ref(),
-            )
+                sun: shadow_selection.sun,
+                lamps: shadow_selection.lamps,
+                soft_sun: soft_sun.is_some(),
+                occlusion: ambient_selection.method,
+                bounce,
+                probes: probes_enabled,
+                translucent,
+                reflections: reflections_enabled,
+                laid: scene.laid.is_some(),
+                view_sheet: scene.view.has_view_sheet(),
+                rain: standing.is_some(),
+            }
+            .compile_primary(device, fail_traced_pipeline)
         };
         let (shader_source, shader, fragment_entry, shader_config) = prepare_shader(
             scene
@@ -1455,41 +1477,6 @@ fn admit_forward_textures(
         return Err(AbiError::DeviceLimits.into());
     }
     Ok(())
-}
-
-pub(super) fn material_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    table: &wgpu::Buffer,
-    views: [&wgpu::TextureView; 4],
-    sampler: &wgpu::Sampler,
-    sheet: Option<&wgpu::TextureView>,
-) -> wgpu::BindGroup {
-    let mut entries = vec![wgpu::BindGroupEntry {
-        binding: 0,
-        resource: table.as_entire_binding(),
-    }];
-    for (binding, view) in (1u32..).zip(views) {
-        entries.push(wgpu::BindGroupEntry {
-            binding,
-            resource: wgpu::BindingResource::TextureView(view),
-        });
-    }
-    entries.push(wgpu::BindGroupEntry {
-        binding: 5,
-        resource: wgpu::BindingResource::Sampler(sampler),
-    });
-    if let Some(view) = sheet {
-        entries.push(wgpu::BindGroupEntry {
-            binding: 7,
-            resource: wgpu::BindingResource::TextureView(view),
-        });
-    }
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("synthetic material classes"),
-        layout,
-        entries: &entries,
-    })
 }
 
 #[expect(

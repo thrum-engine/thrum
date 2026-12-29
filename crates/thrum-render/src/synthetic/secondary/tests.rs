@@ -52,12 +52,14 @@ pub(in crate::synthetic) fn draw_sun_probe<'a>(
 fn secondary_fragment_variants_validate_with_the_shared_shading_source() {
     for atmosphere in [false, true] {
         for air_shadow in [false, true] {
-            let source = shader_source(&crate::synthetic::scene_source::fixtures::secondary(
-                atmosphere,
-                air_shadow && atmosphere,
-                false,
-                crate::synthetic::scene_source::SunShadows::from(air_shadow && atmosphere),
-            ));
+            let source = crate::synthetic::scene_source::secondary_source(
+                &crate::synthetic::scene_source::fixtures::secondary(
+                    atmosphere,
+                    air_shadow && atmosphere,
+                    false,
+                    crate::render_config::SunShadows::from(air_shadow && atmosphere),
+                ),
+            );
             let module = wgpu::naga::front::wgsl::parse_str(&source).expect("secondary WGSL");
             wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),

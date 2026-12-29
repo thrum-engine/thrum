@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use glam::{Mat4, Vec2, Vec3};
 
 use super::SyntheticView;
-use crate::atmosphere::overlay::ChartBindings;
 use crate::device::PipelineDevice;
 use crate::error::RenderError;
 use crate::features::programs::Shader;
@@ -355,27 +354,6 @@ pub(super) fn light_layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
             count: None,
         },
     ]
-}
-
-/// The march, with the kept frame's exposure read from where the light group has it.
-fn march_source(charts: ChartBindings) -> String {
-    format!(
-        "{}{}\n@group(1) @binding({binding}) var<{space}> reflection_exposure: vec4<f32>;\n",
-        crate::shaders::wgsl!("synthetic/screen_reflection/kept.wgsl"),
-        crate::shaders::wgsl!("synthetic/screen_reflection/march.wgsl"),
-        binding = slots::REFLECTION_EXPOSURE,
-        space = charts.space(slots::REFLECTION_EXPOSURE),
-    )
-}
-
-/// Compose screen-space reflections into the forward shader's light step,
-/// inside `indirect_radiance` and `ambient_indirect`, with no occlusion loss
-/// on a reflection hit and keeping one environment evaluation.
-pub(super) fn compose_reflections(mut source: String, charts: ChartBindings) -> String {
-    source.push('\n');
-    source.push_str(&march_source(charts));
-    source.push_str(crate::shaders::wgsl!("synthetic/forward/reflected.wgsl"));
-    source
 }
 
 /// Prepared compute pipeline for keeping the view's last frame colour and depth.
@@ -956,8 +934,12 @@ mod tests {
         AmbientOcclusionMethod, ReflectionsMethod, ReflectionsRequest, ReflectionsSelection,
         SunShadowMethod,
     };
+    use crate::render_config::ChartBindings;
     use crate::shaders::{AtmosphereVariant, CloudVariant, SceneVariant};
-    use crate::synthetic::scene_source::{MappedSunFilter, SunShadows, fixtures::main_source};
+    use crate::{
+        render_config::{MappedSunFilter, SunShadows},
+        synthetic::scene_source::fixtures::main_source,
+    };
     use glam::Vec4;
 
     fn test_camera() -> Mat4 {
@@ -1391,7 +1373,7 @@ mod tests {
         let march_src = [
             "struct Eye { camera_xyz_time: vec4<f32> }\nvar<private> view: Eye;\n",
             crate::shaders::wgsl!("synthetic/forward/quad.wgsl"),
-            &march_source(ChartBindings::Uniform),
+            &crate::synthetic::scene_source::reflection::march_source(ChartBindings::Uniform),
         ]
         .concat();
         let march_mod = naga::front::wgsl::parse_str(&march_src)

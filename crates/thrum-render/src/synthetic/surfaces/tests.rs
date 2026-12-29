@@ -3,8 +3,9 @@ use crate::{
     atmosphere::overlay::{ChartBindings, Lighting},
     capabilities::{AmbientOcclusionMethod, SunShadowMethod},
     hook::{SurfaceShader, is_taken},
+    render_config::{MappedSunFilter, SunShadows},
     shaders::{AtmosphereVariant, CloudVariant, SceneVariant},
-    synthetic::scene_source::{MappedSunFilter, SunShadows, fixtures::main_source},
+    synthetic::scene_source::fixtures::main_source,
 };
 
 fn module(source: &str) -> wgpu::naga::Module {

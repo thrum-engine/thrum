@@ -3,7 +3,6 @@ use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole};
 use std::collections::BTreeSet;
 
-use crate::shaders::wgsl;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -18,16 +17,11 @@ use super::{
 };
 
 mod daylight;
+pub(crate) mod program;
 
 pub(crate) const PASS_NAME: &str = PassKey::Stars.constant_name();
 const UNIFORM_LEN: usize = size_of::<crate::records::StarView>();
 const UNIFORM_BYTES: u64 = UNIFORM_LEN as u64;
-const SHADER: &str = concat!(
-    wgsl!("atmosphere/geometry.wgsl"),
-    "\n",
-    wgsl!("synthetic/stars.wgsl")
-);
-
 #[derive(Clone)]
 pub(super) struct StarPrepared {
     catalogue: wgpu::Buffer,
@@ -439,19 +433,6 @@ impl SceneContext<'_> {
         pass.draw(0..6, 0..stars.count);
         Ok(())
     }
-}
-
-pub(crate) fn shader_source() -> String {
-    format!(
-        "const ANGULAR_SIGMA_DEGREES: f32 = {:.12};\nconst PIXEL_SIGMA: f32 = {:.12};\n\
-             const MAX_CENTRE_NDC: f32 = {:.1};\nconst RADIUS_SIGMAS: f32 = {:.1};\n\
-             const PIXEL_HALF_WIDTH: f32 = {:.1};\n{SHADER}",
-        daylight::ANGULAR_SIGMA_DEGREES,
-        daylight::PIXEL_SIGMA,
-        daylight::MAX_CENTRE_NDC,
-        daylight::RADIUS_SIGMAS,
-        daylight::PIXEL_HALF_WIDTH,
-    )
 }
 
 #[cfg(test)]

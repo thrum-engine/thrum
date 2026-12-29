@@ -10,12 +10,14 @@ fn secondary_shader_layout_is_bounded_by_the_admission_counts() {
                 if cloud && !atmosphere {
                     continue;
                 }
-                let source = shader_source(&crate::synthetic::scene_source::fixtures::secondary(
-                    atmosphere,
-                    atmosphere && shadows,
-                    cloud,
-                    crate::synthetic::scene_source::SunShadows::from(shadows),
-                ));
+                let source = crate::synthetic::scene_source::secondary_source(
+                    &crate::synthetic::scene_source::fixtures::secondary(
+                        atmosphere,
+                        atmosphere && shadows,
+                        cloud,
+                        crate::render_config::SunShadows::from(shadows),
+                    ),
+                );
                 let module = wgpu::naga::front::wgsl::parse_str(&source).expect("view shader");
                 let info = wgpu::naga::valid::Validator::new(
                     wgpu::naga::valid::ValidationFlags::all(),

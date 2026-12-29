@@ -23,6 +23,7 @@ pub(super) mod hit_radiance;
 mod motion;
 pub(super) mod normals;
 mod placements;
+pub(crate) mod program;
 pub(super) mod soft;
 mod view;
 pub(super) use batch::{RayBatch, RayBatchConfig, RayBatchRequest, RayBatchResult};

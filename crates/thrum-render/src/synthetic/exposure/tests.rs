@@ -72,7 +72,7 @@ fn policy_refuses_unrepresentable_or_reversed_ev_settings() {
 fn policy_shader_layouts_validate_without_a_device() {
     for (source, expected) in [
         (
-            SHADER,
+            program::SHADER,
             &[
                 (
                     "Policy",
