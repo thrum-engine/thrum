@@ -464,3 +464,27 @@ fn the_next_occupant_does_not_inherit_the_previous_screen_request() -> Result {
     assert!(game.scene::<Beyond>().is_ok());
     Ok(())
 }
+
+#[test]
+fn a_rejected_image_cannot_lend_its_tick_or_entities_to_fallback() -> Result {
+    fn room() -> Game {
+        Game::new("One").scene(|scene: &mut Scene| {
+            scene.on_enter(|mut entities: Entities<'_>| {
+                entities.spawn((Transform2d::ORIGIN,));
+            });
+        })
+    }
+    let fresh = room().test()?;
+    let mut previous = room().test()?;
+    previous.step_ticks(5)?;
+    // The column directory is intact. Only the SDK allocator's counter is inconsistent.
+    previous.session.world.authority.state.next_entity = 0;
+    let transfer = previous.__take_reload_handoff()?;
+    let (fallback, kept, reason, _, _) = room().__start_for_reload(&transfer)?;
+    assert!(!kept);
+    assert!(reason.is_some_and(|why| why.contains("identity counter")));
+    assert_eq!(fallback.committed_tick(), 0);
+    assert_eq!(fallback.session.world.runtime.len(), 1);
+    assert_eq!(fallback.digest(), fresh.digest());
+    Ok(())
+}

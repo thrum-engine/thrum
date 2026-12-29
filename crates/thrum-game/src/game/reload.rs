@@ -466,6 +466,7 @@ fn solid_layouts(state: &State, program: &Program) -> BTreeMap<u128, u64> {
 }
 
 fn check_layouts(
+    context: &ImageContext,
     image: &ReloadImage,
     state: &State,
     program: &Program,
@@ -479,7 +480,9 @@ fn check_layouts(
                     .level_maps
                     .get(key)
                     .map_or("unknown map", String::as_str);
-                crate::data::record_image_issue(format!("map '{name}' changed its solid layout"));
+                context
+                    .issue
+                    .get_or_init(|| format!("map '{name}' changed its solid layout"));
                 return Err(StateDecodeError::Invalid);
             }
         }
@@ -490,78 +493,29 @@ fn check_layouts(
 pub(super) fn restore_reload_image(
     runtime: &mut GameRuntime<Authority>,
     authority: &Authority,
-    capacity: usize,
     image: &ReloadImage,
 ) -> std::result::Result<State, String> {
-    let context = ImageContext {
-        content: std::sync::Arc::clone(&authority.program.content),
-        library_set: authority.program.library_set,
-        record_names: image.shape.content_records.clone(),
-        map_names: image.shape.level_maps.clone(),
-        offer_types: image.shape.offer_types.clone(),
-        issue: None,
-    };
-    let input = &authority.program.input;
-    let other_actions = image.input.as_ref().filter(|part| !part.fits(input));
-    // The game's own `max_entities` says how much room it has, so that part is no surprise of the image's.
     let limit = IMAGE_LIMIT.saturating_add(runtime.image_storage());
-    let (decoded, issue) = crate::data::with_image_context(context, || {
-        crate::library::with_set(authority.program.library_set, || {
-            runtime.restore_world_image_with(
-                RELOAD_IDENTITY,
-                &image.bytes,
-                limit,
-                |tick, reader| {
-                    if tick != image.tick {
-                        return Err(StateDecodeError::Invalid);
-                    }
-                    let state = State::read_image(
-                        reader,
-                        &authority.program,
-                        &authority.state,
-                        tick,
-                        capacity,
-                        other_actions,
-                    )?;
-                    // Reject before the runtime commits the decoded image.
-                    check_layouts(image, &state, &authority.program)?;
-                    Ok(state)
-                },
-            )
-        })
-    });
-    let state = decoded.map_err(|error| issue.unwrap_or_else(|| error.to_string()))?;
-    let world = runtime.read();
-    let cap_u32 = u32::try_from(capacity).map_err(|_| "invalid world capacity".to_owned())?;
-    let bad_entity = (0..cap_u32)
-        .filter_map(|slot| world.live_at_slot(slot))
-        .any(|slot| slot.stable_id().0 == 0 || slot.stable_id().0 > state.next_entity);
-    if bad_entity {
-        return Err("an entity exceeds the image identity counter".to_owned());
-    }
-    for entry in state.roster.iter() {
-        if entry
-            .character
-            .is_some_and(|entity| runtime.handle(entity.stable()).is_none())
-        {
-            return Err("roster character is not in the world".to_owned());
-        }
-    }
-    for entity in state
-        .tree
-        .attached_entities()
-        .chain(state.tree.hidden_entities())
-    {
-        if runtime.handle(entity.stable()).is_none()
-            || state
-                .tree
-                .parent(entity)
-                .is_some_and(|parent| runtime.handle(parent.stable()).is_none())
-        {
-            return Err("an entity family references a missing entity".to_owned());
-        }
-    }
-    Ok(state)
+    let mut incoming = authority.incoming_image(RELOAD_IDENTITY, image.tick, &image.bytes, limit);
+    incoming
+        .context
+        .record_names
+        .clone_from(&image.shape.content_records);
+    incoming
+        .context
+        .map_names
+        .clone_from(&image.shape.level_maps);
+    incoming
+        .context
+        .offer_types
+        .clone_from(&image.shape.offer_types);
+    let actions = image
+        .input
+        .as_ref()
+        .filter(|part| !part.fits(&authority.program.input));
+    incoming.restore(runtime, actions, |state, context| {
+        check_layouts(context, image, state, &authority.program)
+    })
 }
 
 impl TestGame {

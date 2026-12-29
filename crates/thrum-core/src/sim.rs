@@ -29,6 +29,7 @@ pub use clocked_world::{
     ClockedWorld, ClockedWorldError, WorldAdvance, WorldGame, WorldPublication, WorldStep,
     WorldUpdate,
 };
+pub use column_world::ImageDirectory;
 pub use column_world::{
     ChangePoint, ChangedSlots, ChunkedVisit, EntityWriter, RegisteredWorldError,
 };

@@ -193,10 +193,28 @@ impl<G: TickGame> GameRuntime<G> {
         byte_limit: usize,
         decode: impl FnOnce(u64, &mut StateReader<'_>) -> Result<R, StateDecodeError>,
     ) -> Result<R, WorldImageError> {
+        let reader = StateReader::new(bytes, byte_limit)?;
+        self.restore_world_image_checked(identity, reader, |tick, input, _| decode(tick, input))
+    }
+
+    /// Decode from an already bounded reader with its own catalogs. The callback
+    /// checks every reference against the incoming directory before installation.
+    ///
+    /// # Errors
+    /// A refusal leaves the destination unseeded, including its tick and free list.
+    pub fn restore_world_image_checked<R>(
+        &mut self,
+        identity: RuleSetIdentity,
+        mut reader: StateReader<'_>,
+        decode: impl FnOnce(
+            u64,
+            &mut StateReader<'_>,
+            crate::sim::ImageDirectory<'_>,
+        ) -> Result<R, StateDecodeError>,
+    ) -> Result<R, WorldImageError> {
         if self.initial_published || self.tick != 0 || self.world.len() != 0 {
             return Err(WorldImageError::Destination);
         }
-        let mut reader = StateReader::new(bytes, byte_limit)?;
         let encoding = match reader.read::<8>()? {
             MAGIC => Encoding::Canonical,
             RUNS => Encoding::Runs,
@@ -211,7 +229,7 @@ impl<G: TickGame> GameRuntime<G> {
         }
         let tick = u64::decode(&mut reader)?;
         let world = self.world.decode_image(&mut reader, tick, encoding)?;
-        let decoded_resources = decode(tick, &mut reader)?;
+        let decoded_resources = decode(tick, &mut reader, world.directory())?;
         if !reader.is_finished() {
             return Err(StateDecodeError::Invalid.into());
         }

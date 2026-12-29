@@ -244,3 +244,41 @@ fn runs_cannot_overflow_the_capacity_or_escape_the_decode_budget() {
         .expect("still fresh");
     assert_eq!(digest(&guest, &replica), digest(&host, &rules));
 }
+
+#[test]
+fn checking_a_directory_uses_only_the_readers_catalogs_and_can_refuse_before_install() {
+    use std::sync::Arc;
+    use thrum_core::profile::{StateDecode, StateDecodeError, StateReader};
+
+    let (authority, rules, _) = source();
+    let bytes = image(&authority, &rules);
+    let (mut restored, mut game) = runtime(2, false);
+    let mut reader = StateReader::new(&bytes, LIMIT).expect("input");
+    reader.give(Arc::new(1_u8));
+    reader.give(Arc::new(19_u32));
+    reader.give(Arc::new(2_u8));
+    let mut checked = false;
+    let refused =
+        restored.restore_world_image_checked(IDENTITY, reader, |tick, input, directory| {
+            assert_eq!(tick, 1);
+            assert_eq!(input.given::<u8>(), Some(&2));
+            assert_eq!(input.given::<u32>(), Some(&19));
+            assert!(directory.contains(StableId(45)));
+            assert!(!directory.contains(StableId(20)));
+            assert_eq!(
+                directory.identities().collect::<Vec<_>>(),
+                [StableId(45), StableId(30), StableId(40)]
+            );
+            assert_eq!(u64::decode(input)?, 18);
+            checked = true;
+            Err::<(), _>(StateDecodeError::Invalid)
+        });
+    assert!(refused.is_err());
+    assert!(checked);
+    assert_eq!(restored.tick(), 0);
+    assert!(restored.is_empty());
+    restored
+        .restore_world_image(IDENTITY, &mut game.resource, &bytes, LIMIT)
+        .expect("new attempt");
+    assert_eq!(digest(&authority, &rules), digest(&restored, &game));
+}

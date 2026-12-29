@@ -28,7 +28,7 @@ impl std::error::Error for StateDecodeError {}
 pub struct StateReader<'a> {
     bytes: &'a [u8],
     budget: usize,
-    beside: Option<Arc<dyn Any + Send + Sync>>,
+    beside: smallvec::SmallVec<[Arc<dyn Any + Send + Sync>; 2]>,
 }
 
 impl<'a> StateReader<'a> {
@@ -43,20 +43,30 @@ impl<'a> StateReader<'a> {
         Ok(Self {
             bytes,
             budget,
-            beside: None,
+            beside: smallvec::SmallVec::new(),
         })
     }
 
     /// Hand it what the bytes only name, such as the shapes of a game's models by their numbers.
     /// A codec asks for that by its type, since it may keep nothing of its own.
+    /// Replacing the catalog of one type keeps every unrelated catalog in scope.
     pub fn give(&mut self, beside: Arc<dyn Any + Send + Sync>) {
-        self.beside = Some(beside);
+        let kind = beside.as_ref().type_id();
+        if let Some(slot) = self
+            .beside
+            .iter_mut()
+            .find(|value| value.as_ref().type_id() == kind)
+        {
+            *slot = beside;
+        } else {
+            self.beside.push(beside);
+        }
     }
 
     /// What it was given, if that is a `T`.
     #[must_use]
     pub fn given<T: 'static>(&self) -> Option<&T> {
-        self.beside.as_deref()?.downcast_ref()
+        self.beside.iter().find_map(|value| value.downcast_ref())
     }
 
     /// Read a fixed-width field and advance the cursor.

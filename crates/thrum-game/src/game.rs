@@ -916,13 +916,8 @@ impl Game {
                 if let Err(reason) = image.shape.compare(&new_shape) {
                     return Err(Error::invalid("recording", reason));
                 }
-                let restored = reload::restore_reload_image(
-                    &mut runtime,
-                    &authority,
-                    capacity as usize,
-                    image,
-                )
-                .map_err(|reason| Error::invalid("recording", reason))?;
+                let restored = reload::restore_reload_image(&mut runtime, &authority, image)
+                    .map_err(|reason| Error::invalid("recording", reason))?;
                 authority.state = restored;
                 #[cfg(feature = "dev")]
                 candidate.give_makers(&mut authority.state, &image.made);
@@ -939,12 +934,7 @@ impl Game {
                     &global_resources,
                 );
                 let attempt = handoff.image.shape.compare(&new_shape).and_then(|()| {
-                    reload::restore_reload_image(
-                        &mut runtime,
-                        &authority,
-                        capacity as usize,
-                        &handoff.image,
-                    )
+                    reload::restore_reload_image(&mut runtime, &authority, &handoff.image)
                 });
                 match attempt {
                     Ok(restored) => {

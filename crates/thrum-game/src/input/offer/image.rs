@@ -94,10 +94,11 @@ fn offer(
         .image_readers
         .get(&(ValueKind::Offer, schema))
         .ok_or_else(|| {
-            if let Some(old_type) = crate::data::lookup_old_offer_type(schema) {
-                crate::data::record_image_issue(format!(
-                    "open offer of type {old_type} is not registered in the rebuilt game"
-                ));
+            if let Some(old_type) = crate::data::lookup_old_offer_type(reader, schema) {
+                crate::data::record_image_issue(
+                    reader,
+                    format!("open offer of type {old_type} is not registered in the rebuilt game"),
+                );
             }
             invalid
         })?;
@@ -124,7 +125,7 @@ fn offer(
                 .iter()
                 .find(|&&(known, _)| known == name)
                 .ok_or_else(|| {
-                    crate::data::record_image_issue(format!(
+                    crate::data::record_image_issue(reader,format!(
                         "open offer of type {offer_type_name} waits for deal function '{name}', which is gone"
                     ));
                     invalid

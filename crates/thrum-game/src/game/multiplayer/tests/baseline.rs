@@ -710,3 +710,49 @@ fn post_baseline_traffic_does_not_scale_with_700_extra_enemies() {
     assert_eq!(empty, crowded);
     println!("Gameplay traffic for 0 and 700 enemies: {empty:?} on each run");
 }
+
+#[test]
+fn a_match_restores_a_prefab_from_its_own_library_after_loading_another() -> Result {
+    use crate::__derive::Declaration;
+    #[derive(Component)]
+    struct Drop(Prefab);
+    static COIN: Declaration = Declaration::new(
+        "coin",
+        module_path!(),
+        "COIN",
+        Prefab::<()>::__requirement(),
+    );
+    let (mut host, mut guest) = crate::__library_load_scope(|| {
+        COIN.__register();
+        let coin = Prefab::<()>::__declared(&COIN);
+        let make = |role| {
+            let game = Game::new("Purse")
+                .prefab(coin, ())
+                .component::<Drop>()
+                .scene(move |scene: &mut Scene| {
+                    scene.on_enter(move |mut entities: Entities<'_>| {
+                        entities.spawn((Drop(coin),));
+                    });
+                });
+            MatchWorld::new(
+                game.test().unwrap(),
+                IDENTITY,
+                Settings::default().image_limit as usize,
+                role,
+            )
+        };
+        (
+            make(Role::Listen),
+            make(Role::Replica {
+                windowed_host: true,
+            }),
+        )
+    });
+    host.game.step()?;
+    let mut image = StateBytes::new(host.limit);
+    host.image(&mut image)?;
+    let bytes = image.into_bytes().unwrap();
+    crate::__library_load_scope(|| guest.restore(host.tick(), &bytes))?;
+    assert_eq!(host.digest(), guest.digest());
+    Ok(())
+}

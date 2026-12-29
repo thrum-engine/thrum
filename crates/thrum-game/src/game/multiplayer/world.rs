@@ -1,7 +1,7 @@
 use crate::game::SessionMode;
 use thrum_core::{
     WorldEpoch,
-    profile::{StateBytes, StateDecodeError},
+    profile::StateBytes,
     sim::{GameRuntime, InputFrame, RuleSetIdentity, RuntimeHistory},
 };
 use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
@@ -11,81 +11,9 @@ use crate::{
     Error, TestGame,
     input::frame::session::{Sample, Wire},
     player::TickInputs,
-    runtime::{Authority, Candidate, State},
+    runtime::{Candidate, State},
     save::params::ScreenSaveRole,
 };
-
-struct Baseline<'a> {
-    identity: RuleSetIdentity,
-    expected: u64,
-    bytes: &'a [u8],
-    limit: usize,
-}
-
-impl Baseline<'_> {
-    fn decode(
-        self,
-        runtime: &mut GameRuntime<Authority>,
-        authority: &Authority,
-        capacity: usize,
-    ) -> Result<State> {
-        let state = runtime
-            .restore_world_image_with(self.identity, self.bytes, self.limit, |tick, reader| {
-                if tick != self.expected {
-                    return Err(StateDecodeError::Invalid);
-                }
-                State::read_image(
-                    reader,
-                    &authority.program,
-                    &authority.state,
-                    tick,
-                    capacity,
-                    None,
-                )
-            })
-            .map_err(|why| Error::invalid("match baseline", why.to_string()))?;
-        let world = runtime.read();
-        let bad_entity = (0..u32::try_from(capacity)
-            .map_err(|_| Error::invalid("match baseline", "invalid world capacity"))?)
-            .filter_map(|slot| world.live_at_slot(slot))
-            .any(|slot| slot.stable_id().0 == 0 || slot.stable_id().0 > state.next_entity);
-        if bad_entity {
-            return Err(Error::invalid(
-                "match baseline",
-                "an entity exceeds the image identity counter",
-            ));
-        }
-        for entry in state.roster.iter() {
-            if entry
-                .character
-                .is_some_and(|entity| runtime.handle(entity.stable()).is_none())
-            {
-                return Err(Error::invalid(
-                    "match baseline",
-                    "roster character is not in the world",
-                ));
-            }
-        }
-        for entity in state
-            .tree
-            .attached_entities()
-            .chain(state.tree.hidden_entities())
-        {
-            if runtime.handle(entity.stable()).is_none()
-                || state
-                    .tree
-                    .parent(entity)
-                    .is_some_and(|parent| runtime.handle(parent.stable()).is_none())
-            {
-                return Err(Error::invalid(
-                    "match baseline",
-                    "an entity family references a missing entity",
-                ));
-            }
-        }
-        Ok(state)
-    }
-}
 
 pub(super) struct MatchWorld {
     pub(super) game: TestGame,
@@ -535,13 +463,13 @@ impl MatchWorld {
             GameRuntime::new_published_with_rule_boundaries(epoch, capacity, registry, systems)
                 .map_err(|why| Error::invalid("match baseline", why.to_string()))?;
         runtime.set_crew_policy(game.session.world.runtime.crew_policy());
-        let mut state = Baseline {
-            identity: self.identity,
-            expected: tick,
-            bytes: image,
-            limit: self.limit,
-        }
-        .decode(&mut runtime, &game.session.world.authority, capacity)?;
+        let mut state = game
+            .session
+            .world
+            .authority
+            .incoming_image(self.identity, tick, image, self.limit)
+            .restore(&mut runtime, None, |_, _| Ok(()))
+            .map_err(|why| Error::invalid("match baseline", why))?;
 
         // Change no live state until the fresh runtime and every reference
         // into it have been validated. Keep the existing compiled game,

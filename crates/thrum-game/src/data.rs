@@ -430,62 +430,26 @@ pub(crate) struct ImageContext {
     pub(crate) record_names: std::collections::BTreeMap<u128, String>,
     pub(crate) map_names: std::collections::BTreeMap<u128, String>,
     pub(crate) offer_types: std::collections::BTreeMap<u128, String>,
-    pub(crate) issue: Option<String>,
+    pub(crate) issue: std::sync::OnceLock<String>,
 }
 
-thread_local! {
-    static IMAGE_CONTEXT: std::cell::RefCell<Option<ImageContext>> = const { std::cell::RefCell::new(None) };
-}
-
-pub(crate) fn with_image_context<R>(
-    context: ImageContext,
-    run: impl FnOnce() -> R,
-) -> (R, Option<String>) {
-    struct Reset(Option<ImageContext>);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            IMAGE_CONTEXT.with(|cell| *cell.borrow_mut() = self.0.take());
-        }
+/// Every decode owns its catalogs and first diagnostic, including nested or concurrent decodes.
+pub(crate) fn record_image_issue(reader: &StateReader<'_>, message: impl Into<String>) {
+    if let Some(context) = reader.given::<ImageContext>() {
+        context.issue.get_or_init(|| message.into());
     }
-    let previous = IMAGE_CONTEXT.with(|cell| cell.borrow_mut().replace(context));
-    let _reset = Reset(previous);
-    let result = run();
-    let issue =
-        IMAGE_CONTEXT.with(|cell| cell.borrow_mut().as_mut().and_then(|ctx| ctx.issue.take()));
-    (result, issue)
 }
 
-pub(crate) fn record_image_issue(message: impl Into<String>) {
-    let message = message.into();
-    IMAGE_CONTEXT.with(|cell| {
-        if let Some(context) = cell.borrow_mut().as_mut() {
-            context.issue.get_or_insert(message);
-        }
-    });
+pub(crate) fn lookup_old_map_name(reader: &StateReader<'_>, key: u128) -> Option<String> {
+    reader.given::<ImageContext>()?.map_names.get(&key).cloned()
 }
 
-pub(crate) fn lookup_old_record_name(key: u128) -> Option<String> {
-    IMAGE_CONTEXT.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .and_then(|ctx| ctx.record_names.get(&key).cloned())
-    })
-}
-
-pub(crate) fn lookup_old_map_name(key: u128) -> Option<String> {
-    IMAGE_CONTEXT.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .and_then(|ctx| ctx.map_names.get(&key).cloned())
-    })
-}
-
-pub(crate) fn lookup_old_offer_type(schema: u128) -> Option<String> {
-    IMAGE_CONTEXT.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .and_then(|ctx| ctx.offer_types.get(&schema).cloned())
-    })
+pub(crate) fn lookup_old_offer_type(reader: &StateReader<'_>, schema: u128) -> Option<String> {
+    reader
+        .given::<ImageContext>()?
+        .offer_types
+        .get(&schema)
+        .cloned()
 }
 
 impl<'a, 'storage> DataReader<'a, 'storage> {
@@ -497,7 +461,10 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
         reader: &'a mut StateReader<'storage>,
         content: &'a crate::content::Catalog,
     ) -> Self {
-        Self::checking_for(reader, content, crate::library::current(), None)
+        let set = reader
+            .given::<ImageContext>()
+            .map_or_else(crate::library::current, |ctx| ctx.library_set);
+        Self::checking_for(reader, content, set, None)
     }
 
     pub(crate) fn checking_for(
@@ -522,7 +489,9 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
     pub(crate) fn library_set(&self) -> usize {
         self.1
             .as_ref()
-            .map_or_else(crate::library::current, |trace| trace.library_set)
+            .map(|trace| trace.library_set)
+            .or_else(|| self.0.given::<ImageContext>().map(|ctx| ctx.library_set))
+            .unwrap_or_else(crate::library::current)
     }
 
     /// Read a named field and retain its path when resolving a saved scene.
@@ -572,7 +541,7 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
             } else {
                 format!("a {kind} named by field {field} is gone")
             };
-            record_image_issue(message.clone());
+            record_image_issue(self.0, message.clone());
             trace.issue.get_or_insert(message);
         }
         InvalidData
@@ -588,7 +557,7 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
             } else {
                 format!("prefab '{name}' now requires {now_requires}, held by field {field}")
             };
-            record_image_issue(message.clone());
+            record_image_issue(self.0, message.clone());
             trace.issue.get_or_insert(message);
         }
         InvalidData
@@ -600,7 +569,11 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
             .as_ref()
             .is_some_and(|trace| !trace.content.has_record(kind, key))
         {
-            if let Some(name) = lookup_old_record_name(key) {
+            if let Some(name) = self
+                .0
+                .given::<ImageContext>()
+                .and_then(|ctx| ctx.record_names.get(&key).cloned())
+            {
                 if let Some(trace) = &mut self.1 {
                     let field = Self::format_field(trace);
                     let message = if let Some(owner) = &trace.owner {
@@ -608,7 +581,7 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
                     } else {
                         format!("content record '{name}' is gone, held by field {field}")
                     };
-                    record_image_issue(message.clone());
+                    record_image_issue(self.0, message.clone());
                     trace.issue.get_or_insert(message);
                 }
                 return Err(InvalidData);
@@ -953,11 +926,9 @@ impl<T: Data> StateEncode for Stored<T> {
 
 impl<T: Data> StateDecode for Stored<T> {
     fn decode(reader: &mut StateReader<'_>) -> Result<Self, StateDecodeError> {
-        let context = IMAGE_CONTEXT.with(|cell| {
-            cell.borrow()
-                .as_ref()
-                .map(|ctx| (std::sync::Arc::clone(&ctx.content), ctx.library_set))
-        });
+        let context = reader
+            .given::<ImageContext>()
+            .map(|ctx| (std::sync::Arc::clone(&ctx.content), ctx.library_set));
         if let Some((content, library_set)) = context {
             let mut data_reader = DataReader::checking_for(
                 reader,

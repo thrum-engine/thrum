@@ -15,6 +15,30 @@ pub(in crate::sim) struct DecodedWorld {
     change_ticks: Vec<u64>,
 }
 
+/// Read-only identities from a decoded image, before its columns have been installed.
+/// The view cannot escape the decoder or produce a handle into the destination.
+#[derive(Clone, Copy)]
+pub struct ImageDirectory<'a>(&'a DecodedWorld);
+
+impl ImageDirectory<'_> {
+    /// Test a reference against the incoming world, including a non-dense slot.
+    #[must_use]
+    pub fn contains(self, id: StableId) -> bool {
+        self.0.ids.get(id).is_some()
+    }
+
+    /// The stable identities in slot order.
+    pub fn identities(&self) -> impl Iterator<Item = StableId> + '_ {
+        self.0.slots.iter().filter_map(|slot| slot.stable)
+    }
+}
+
+impl DecodedWorld {
+    pub(in crate::sim) const fn directory(&self) -> ImageDirectory<'_> {
+        ImageDirectory(self)
+    }
+}
+
 fn charge<T>(reader: &mut StateReader<'_>, count: usize) -> Result<(), DecodeError> {
     reader.charge_allocation(
         count

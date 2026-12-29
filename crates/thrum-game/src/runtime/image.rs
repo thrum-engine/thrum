@@ -2,6 +2,120 @@ use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, St
 
 use super::{ResourceSlot, Resources};
 
+/// The candidate directory, installed only once all SDK references are sound.
+pub(crate) struct ImageInput<'a> {
+    authority: &'a super::Authority,
+    pub(crate) context: crate::data::ImageContext,
+    expected: u64,
+    identity: thrum_core::sim::RuleSetIdentity,
+    bytes: &'a [u8],
+    limit: usize,
+}
+
+impl super::Authority {
+    pub(crate) fn incoming_image<'a>(
+        &'a self,
+        identity: thrum_core::sim::RuleSetIdentity,
+        expected: u64,
+        bytes: &'a [u8],
+        limit: usize,
+    ) -> ImageInput<'a> {
+        ImageInput {
+            authority: self,
+            expected,
+            identity,
+            bytes,
+            limit,
+            context: crate::data::ImageContext {
+                content: std::sync::Arc::clone(&self.program.content),
+                library_set: self.program.library_set,
+                record_names: std::collections::BTreeMap::new(),
+                map_names: std::collections::BTreeMap::new(),
+                offer_types: std::collections::BTreeMap::new(),
+                issue: std::sync::OnceLock::new(),
+            },
+        }
+    }
+}
+
+impl ImageInput<'_> {
+    pub(crate) fn restore(
+        self,
+        runtime: &mut thrum_core::sim::GameRuntime<super::Authority>,
+        other_actions: Option<&crate::input::frame::carry::Part>,
+        validate: impl FnOnce(&super::State, &crate::data::ImageContext) -> Result<(), StateDecodeError>,
+    ) -> Result<super::State, String> {
+        let capacity = runtime.read().capacity();
+        let authority = self.authority;
+        let mut reader = StateReader::new(self.bytes, self.limit).map_err(|why| why.to_string())?;
+        let context = std::sync::Arc::new(self.context);
+        let catalog = std::sync::Arc::clone(&context);
+        reader.give(catalog);
+        let installed =
+            runtime.restore_world_image_checked(self.identity, reader, |tick, input, directory| {
+                if tick != self.expected {
+                    return Err(StateDecodeError::Invalid);
+                }
+                let state = super::State::read_image(
+                    input,
+                    &authority.program,
+                    &authority.state,
+                    tick,
+                    capacity,
+                    other_actions,
+                )?;
+                validate(&state, &context)?;
+                state.check_directory(directory).map_err(|why| {
+                    context.issue.get_or_init(|| why.to_owned());
+                    StateDecodeError::Invalid
+                })?;
+                Ok(state)
+            });
+        installed.map_err(|why| {
+            context
+                .issue
+                .get()
+                .cloned()
+                .unwrap_or_else(|| why.to_string())
+        })
+    }
+}
+
+impl super::State {
+    fn check_directory(
+        &self,
+        directory: thrum_core::sim::ImageDirectory<'_>,
+    ) -> Result<(), &'static str> {
+        if directory
+            .identities()
+            .any(|id| id.0 == 0 || id.0 > self.next_entity)
+        {
+            return Err("an entity exceeds the image identity counter");
+        }
+        if self.roster.iter().any(|seat| {
+            seat.character
+                .is_some_and(|entity| !directory.contains(entity.stable()))
+        }) {
+            return Err("roster character is not in the world");
+        }
+        for entity in self
+            .tree
+            .attached_entities()
+            .chain(self.tree.hidden_entities())
+        {
+            if !directory.contains(entity.stable())
+                || self
+                    .tree
+                    .parent(entity)
+                    .is_some_and(|parent| !directory.contains(parent.stable()))
+            {
+                return Err("an entity family references a missing entity");
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Resources {
     /// The receiving program registers the same ordered providers when it
     /// starts. Names need not be cloned or resolved from untrusted input.

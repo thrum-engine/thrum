@@ -91,12 +91,16 @@ impl Recipe {
                     Some(read_sheet(&mut input)?)
                 }
                 SolidPiece::Map(key, _) => {
-                    if let Some(map_name) = crate::data::lookup_old_map_name(key) {
-                        crate::data::record_image_issue(format!(
-                            "map '{map_name}' in the level recipe is gone"
-                        ));
+                    if let Some(map_name) = crate::data::lookup_old_map_name(input.0, key) {
+                        crate::data::record_image_issue(
+                            input.0,
+                            format!("map '{map_name}' in the level recipe is gone"),
+                        );
                     } else {
-                        crate::data::record_image_issue("a map in the level recipe is gone");
+                        crate::data::record_image_issue(
+                            input.0,
+                            "a map in the level recipe is gone",
+                        );
                     }
                     return Err(StateDecodeError::Invalid);
                 }

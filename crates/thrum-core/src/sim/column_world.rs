@@ -5,6 +5,7 @@ mod changes;
 #[cfg(test)]
 mod digest_tests;
 mod image;
+pub use image::ImageDirectory;
 mod runs;
 pub(super) use runs::Encoding;
 
