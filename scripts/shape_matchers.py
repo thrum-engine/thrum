@@ -475,6 +475,36 @@ def below_test_module(root, relative):
     return False
 
 
+def registry_hits(root, relative, code):
+    for hit in GLOBALS.finditer(code):
+        if relative == "crates/thrum-game/src/library.rs" and hit["name"] == "REGISTRY":
+            continue  # Declaration collection under the loader's library_set, before Game::compile.
+        if below_test_module(root, relative):
+            return
+        yield hit.start()
+
+
+def unchanged_registries(root, paths, changed):
+    """Removing cfg(test) in a parent can expose an untouched subtree of mutable state."""
+    parents = tuple({f"{child_dir(Path(name))}/" for name in changed
+                     if name.endswith(".rs") and RUNTIME.match(name)})
+    if not parents:
+        return
+    for name in paths:
+        if name in changed or not name.startswith(parents) or not name.endswith(".rs") or test_file(name):
+            continue
+        path = root / name
+        if path.is_symlink():
+            continue
+        text = text_of(path)
+        if "thread_local" not in text and "static" not in text:
+            continue
+        skip, _, code = production(mask(text, strings=True))
+        if not skip:
+            for offset in registry_hits(root, name, code):
+                yield name, line_of(text, offset)
+
+
 def owner_rules(root, relative, code, comments):
     if not RUNTIME.match(relative) or test_file(relative):
         return
@@ -485,13 +515,8 @@ def owner_rules(root, relative, code, comments):
     if PRESENTER.search(relative):
         for m in GAME_REF.finditer(code):
             yield "live-authority", m.start()
-    for hit in GLOBALS.finditer(code):
-        if relative == "crates/thrum-game/src/library.rs" and hit["name"] == "REGISTRY":
-            continue  # Declaration collection under the loader's library_set, before Game::compile.
-        # Test fixtures can live in an out-of-line child whose own file has
-        # no cfg. An unchanged parent determines whether it can ship.
-        if not below_test_module(root, relative):
-            yield "runtime-registry", hit.start()
+    for offset in registry_hits(root, relative, code):
+        yield "runtime-registry", offset
     if "contains" in code:
         seen = set()
         for pattern in (CONTAINS_FN, PROGRAM_QUERY):

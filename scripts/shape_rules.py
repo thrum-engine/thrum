@@ -19,7 +19,7 @@ import device_tests
 
 from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, architecture_sites, dependency_sites, extra_test_binaries, feature_forwarding, game_names,
                             layering_sites, limit_exempt, line_of, mask, mixed_shader_operators, package_for,
-                            read, rust_sites, shader_redeclarations, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches)
+                            read, rust_sites, shader_redeclarations, test_edge_sites, test_flags, text_of, unchanged_registries, uncalled_scripts, unrun_benches)
 
 BASELINE = ".config/shape-baseline.json"
 PATTERNS = ".agents/skills/thrum-engineering/references/patterns.md"
@@ -87,6 +87,7 @@ def inventory(root, only=None, known=None):
     affected = manifests
     if only is not None:
         only = set(only)
+        sites["runtime-registry"].extend(unchanged_registries(root, everything, only))
         owners = {parent for name in only if name.endswith((".rs", "Cargo.toml")) for parent in Path(name).parents}
         affected = {folder: manifest for folder, manifest in manifests.items() if folder in owners}
         paths = [path for path in paths if path in only]

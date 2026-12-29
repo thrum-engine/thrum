@@ -640,6 +640,23 @@ test_role="fixtures"
         self.assertEqual(shapes.inventory(self.root, [path])[1]["runtime-registry"], [(path, 1)])
         self.assertFalse(shapes.inventory(self.root, [base + "runtime/mock/support.rs"])[1]["runtime-registry"])
 
+    def test_a_registry_cannot_enter_production_by_changing_only_its_parent(self):
+        for crate in ("render", "game", "audio"):
+            root = f"crates/thrum-{crate}/src/"
+            child = root + "room/watch/id.rs"
+            self.write(root + "lib.rs", "mod room;")
+            self.write(root + "room.rs", "#[cfg(test)] mod watch;")
+            self.write(root + "room/watch/mod.rs", "mod id;")
+            self.write(child, "thread_local! { static FLAG: Cell<bool> = Cell::new(false); }")
+            def found(*names):
+                return shapes.inventory(self.root, [root + name for name in names])[1]["runtime-registry"]
+
+            self.assertFalse(found("room.rs"))
+            self.write(root + "room.rs", "mod watch;")
+            for changed in [("room.rs",), ("lib.rs",), ("room/watch/mod.rs", child)]:
+                self.assertEqual(found(*changed), [(child, 1)])
+            self.assertFalse(found("other.rs"))
+
     def test_runtime_registries_and_shader_sniffing(self):
         for snippet in ("thread_local! { static S: Cell<u32> = 0; }",
                         "static S: std::sync::OnceLock<Mutex<Map>> = OnceLock::new();",
