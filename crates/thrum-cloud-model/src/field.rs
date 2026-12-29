@@ -126,6 +126,10 @@ pub struct Field {
     pub(super) seed: u32,
     profile: Profile,
     types: Vec<Type>,
+    // Derived only on the first CPU query. A renderer checking its configuration
+    // needs neither cache. Neither one participates in weather identity.
+    pub(super) texels: crate::noise::ShapeTexels,
+    neighbourhoods: puff::Neighbourhoods,
 }
 
 impl Field {
@@ -176,6 +180,8 @@ impl Field {
             seed,
             profile,
             types,
+            texels: crate::noise::ShapeTexels::default(),
+            neighbourhoods: puff::Neighbourhoods::default(),
         })
     }
 

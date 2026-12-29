@@ -18,7 +18,7 @@ pub use shape::{HeapedCell, HeapedShape, HeapedSphere};
 
 use super::billow::plume_edge_density;
 use crate::{Density, Field, HeapedForm, State, Type};
-use std::cell::RefCell;
+use std::sync::{OnceLock, PoisonError, RwLock, RwLockWriteGuard};
 
 /// One sphere of an evolved heaped cell, for presentation products.
 #[derive(Clone, Copy, Debug)]
@@ -84,10 +84,6 @@ fn interior(radius: f64, distance_squared: f64) -> f64 {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
-    seed: u32,
-    pitch: f64,
-    period: f64,
-    depth: [f64; 2],
     fade: f64,
     site: [i64; 2],
     time: f64,
@@ -103,11 +99,44 @@ struct CachedClusters {
 // The coarsest game map crosses about ninety sites per row. Let the scan
 // retain that row of neighbourhoods for the next row in the same sites.
 const CACHE_SLOTS: u16 = 256;
-thread_local! {
-    // A ray or vertical integration repeatedly visits the same neighbourhood.
-    // Only the immutable result of the weather function is cached.
-    static CLUSTERS: RefCell<[Option<CachedClusters>; CACHE_SLOTS as usize]> =
-        const { RefCell::new([const { None }; CACHE_SLOTS as usize]) };
+type Slot = RwLock<Option<CachedClusters>>;
+
+#[derive(Default)]
+pub(super) struct Neighbourhoods(OnceLock<Box<[Slot]>>);
+
+impl Neighbourhoods {
+    fn evaluate<R>(
+        &self,
+        key: Key,
+        build: impl FnOnce() -> Vec<Cluster>,
+        evaluate: impl FnOnce(&[Cluster]) -> R,
+    ) -> R {
+        let slot = usize::try_from(
+            key.site[0]
+                .wrapping_add(17_i64.wrapping_mul(key.site[1]))
+                .rem_euclid(i64::from(CACHE_SLOTS)),
+        )
+        .expect("nonnegative cache slot");
+        let lanes = self
+            .0
+            .get_or_init(|| (0..CACHE_SLOTS).map(|_| RwLock::new(None)).collect());
+        let lane = &lanes[slot];
+        let read = lane.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = read.as_ref().filter(|cached| cached.key == key) {
+            return evaluate(&cached.clusters);
+        }
+        drop(read);
+        // Another ray may have filled the same site while this reader waited.
+        let mut write = lane.write().unwrap_or_else(PoisonError::into_inner);
+        if write.as_ref().is_none_or(|cached| cached.key != key) {
+            *write = Some(CachedClusters {
+                key,
+                clusters: build(),
+            });
+        }
+        let read = RwLockWriteGuard::downgrade(write);
+        evaluate(&read.as_ref().expect("populated cache entry").clusters)
+    }
 }
 
 impl Field {
@@ -144,40 +173,22 @@ impl Field {
         if coverage <= 0.0 || share <= 0.0 {
             return evaluate(&[]);
         }
-        // The heaped type supplies mature geometry. Type changes move the
-        // same spheres vertically by changing the cell share.
-        let depth = self.types[self.types.len() - 1].depth;
         let site = air.map(|axis| (axis / self.profile.pitch).floor() as i64);
         let key = Key {
-            seed: self.seed,
-            pitch: self.profile.pitch,
-            period: self.profile.period,
-            depth,
             fade,
             site,
             time,
             coverage,
             share,
         };
-        let slot = usize::try_from(
-            site[0]
-                .wrapping_add(17_i64.wrapping_mul(site[1]))
-                .rem_euclid(i64::from(CACHE_SLOTS)),
-        )
-        .expect("nonnegative cache slot");
-        CLUSTERS.with_borrow_mut(|cache| {
-            let entry = &mut cache[slot];
-            if entry.as_ref().is_none_or(|cached| cached.key != key) {
-                *entry = Some(CachedClusters {
-                    key,
-                    clusters: self.clusters(key),
-                });
-            }
-            evaluate(&entry.as_ref().expect("populated cache entry").clusters)
-        })
+        self.neighbourhoods
+            .evaluate(key, || self.clusters(key), evaluate)
     }
 
     fn clusters(&self, key: Key) -> Vec<Cluster> {
+        // This cache belongs to one field. Its seed, pitch, period and mature
+        // geometry cannot change, so the key needs only the varying inputs.
+        let depth = self.types[self.types.len() - 1].depth;
         let mut clusters = Vec::new();
         for dx in -1..=1 {
             for dz in -1..=1 {
@@ -190,7 +201,7 @@ impl Field {
                     key.share,
                     |cell, age, strength| {
                         clusters.push(Cluster {
-                            shape: self.shape(cell, key.depth, key.fade),
+                            shape: self.shape(cell, depth, key.fade),
                             cell: HeapedCell {
                                 cell,
                                 age,

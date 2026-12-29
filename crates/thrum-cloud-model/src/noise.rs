@@ -1,6 +1,9 @@
 //! Mip-zero reference for the GPU's two repeat-sampled, unorm8 volumes.
 use crate::Field;
-use std::cell::Cell;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 
 /// Period in metres of the shape volume.
 pub const SHAPE_PERIOD: f64 = 6400.0;
@@ -14,12 +17,50 @@ pub const SHAPE_SIZE: u32 = 128;
 pub const DETAIL_SIZE: u32 = 64;
 
 const SHAPE_CACHE_SIZE: usize = 1024;
-thread_local! {
-    // Rays repeatedly interpolate the same neighbouring texels. Cache only
-    // immutable hash results, keyed by both seed and wrapped texel index.
-    static SHAPE_TEXELS: [Cell<(u64, [f64; 4])>; SHAPE_CACHE_SIZE] =
-        const { [const { Cell::new((u64::MAX, [0.0; 4])) }; SHAPE_CACHE_SIZE] };
+const _: () = assert!(SHAPE_SIZE.pow(3) < u32::MAX);
+
+#[derive(Default)]
+pub(crate) struct ShapeTexels(OnceLock<Box<[AtomicU64; SHAPE_CACHE_SIZE]>>);
+
+impl ShapeTexels {
+    fn lookup(&self, texel: [u32; 3], fill: impl FnOnce() -> [f64; 4]) -> [f64; 4] {
+        let [x, y, z] = texel;
+        let index = u64::from((z * SHAPE_SIZE + y) * SHAPE_SIZE + x);
+        let hash = (index ^ (index >> 17)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let at = usize::try_from(hash >> (u64::BITS - SHAPE_CACHE_SIZE.ilog2()))
+            .expect("bounded cache slot");
+        let slots = self
+            .0
+            .get_or_init(|| Box::new([const { AtomicU64::new(0) }; SHAPE_CACHE_SIZE]));
+        // A field fixes the seed. One word holds both the wrapped texel index
+        // (plus one for the empty sentinel) and the four bytes sampled by the GPU.
+        // A racing replacement can cost a miss but never mix another texel's bytes.
+        let key = index + 1;
+        let word = slots[at].load(Ordering::Relaxed);
+        let bytes = if word >> 32 == key {
+            let [a, b, c, d, ..] = word.to_le_bytes();
+            [a, b, c, d]
+        } else {
+            let bytes = fill().map(unorm);
+            let word = (key << 32) | u64::from(u32::from_le_bytes(bytes));
+            slots[at].store(word, Ordering::Relaxed);
+            bytes
+        };
+        bytes.map(|sample| f64::from(sample) / 255.0)
+    }
 }
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "volume channels are in 0..=1 and rounded to the nearest byte"
+)]
+fn unorm(value: f64) -> u8 {
+    (value * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests;
 
 impl Field {
     pub(crate) fn bank_shape(&self, point: [f64; 3], height: f64, deck: f64) -> f64 {
@@ -56,19 +97,8 @@ impl Field {
 
     /// The four channels of the shape volume: the sum of its octaves, then each octave.
     fn shape_volume(&self, point: [f64; 3]) -> [f64; 4] {
-        SHAPE_TEXELS.with(|cache| {
-            volume(point, SHAPE_PERIOD, SHAPE_SIZE, |texel, uv| {
-                let width = u64::from(SHAPE_SIZE);
-                let [x, y, z] = texel.map(u64::from);
-                let index = (z * width + y) * width + x;
-                let key = (u64::from(self.seed) << 32) | index;
-                let hash = (key ^ (key >> 17)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-                let at = usize::try_from(hash >> (u64::BITS - SHAPE_CACHE_SIZE.ilog2()))
-                    .expect("bounded cache slot");
-                let (previous, value) = cache[at].get();
-                if previous == key {
-                    return value;
-                }
+        volume(point, SHAPE_PERIOD, SHAPE_SIZE, |texel, uv| {
+            self.texels.lookup(texel, || {
                 let octaves = [
                     self.billow(uv, 8, 50),
                     self.billow(uv, 20, 53),
@@ -77,9 +107,7 @@ impl Field {
                 let sum = 0.55 * octaves[0] + 0.30 * octaves[1] + 0.15 * octaves[2];
                 let [broad, middle, fine] =
                     octaves.map(|octave| ((octave - 0.15) / 0.68).clamp(0.0, 1.0));
-                let value = [((sum - 0.22) / 0.56).clamp(0.0, 1.0), broad, middle, fine];
-                cache[at].set((key, value));
-                value
+                [((sum - 0.22) / 0.56).clamp(0.0, 1.0), broad, middle, fine]
             })
         })
     }
@@ -91,7 +119,7 @@ impl Field {
                 let [x, y, z] = std::array::from_fn(|i| (site[i] + offset[i]).rem_euclid(32));
                 [self.random(x, y, z, 41)]
             });
-            [value]
+            [f64::from(unorm(value)) / 255.0]
         })[0]
     }
 
@@ -134,7 +162,7 @@ fn volume<const N: usize>(
         let wrapped =
             std::array::from_fn(|i| (site[i] + offset[i]).rem_euclid(i64::from(size)) as u32);
         let uv = wrapped.map(|x| (f64::from(x) + 0.5) / size_f);
-        texel(wrapped, uv).map(|value| (value * 255.0).round() / 255.0)
+        texel(wrapped, uv)
     })
 }
 

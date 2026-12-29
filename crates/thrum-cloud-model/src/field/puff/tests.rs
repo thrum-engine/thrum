@@ -42,3 +42,53 @@ fn shape_extent_fits_each_mature_cell() {
         }
     }
 }
+
+#[test]
+fn simultaneous_rays_share_geometry_but_a_new_time_site_or_shape_rebuilds_it() {
+    use super::{Key, Neighbourhoods};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cache = Neighbourhoods::default();
+    let fills = AtomicUsize::new(0);
+    let sample = |key| {
+        cache.evaluate(
+            key,
+            || {
+                fills.fetch_add(1, Ordering::Relaxed);
+                Vec::new()
+            },
+            |clusters| assert!(clusters.is_empty()),
+        );
+    };
+    let key = Key {
+        site: [-1, 0],
+        time: 12.0,
+        coverage: 0.6,
+        share: 0.5,
+        fade: 150.0,
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| sample(key));
+        }
+    });
+    assert_eq!(fills.load(Ordering::Relaxed), 1);
+    for changed in [
+        Key { time: 13.0, ..key },
+        Key {
+            coverage: 0.5,
+            ..key
+        },
+        Key { share: 0.9, ..key },
+        Key { fade: 160.0, ..key },
+        Key {
+            site: [255, 0],
+            ..key
+        },
+    ] {
+        sample(changed);
+        sample(changed);
+        sample(key);
+    }
+    assert_eq!(fills.load(Ordering::Relaxed), 11);
+}
