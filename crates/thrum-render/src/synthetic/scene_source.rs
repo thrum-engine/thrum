@@ -108,36 +108,13 @@ fn traced(
 ) -> String {
     let sun = shadowed == SunShadows::Enabled && selection.sun == SunShadowMethod::Traced;
     if sun {
-        let start = source.find("fn sun_visibility(").expect("Sun operation");
-        let end = start
-            + source[start..]
-                .find("// Within a few degrees")
-                .expect("end of Sun operation");
-        let hard = wgsl!("synthetic/raytrace/sun.wgsl");
+        source.push_str(wgsl!("synthetic/raytrace/sun.wgsl"));
         if soft_sun {
-            source.replace_range(
-                start..end,
-                &format!(
-                    "{hard}\n{}\n{}",
-                    wgsl!("synthetic/raytrace/soft_common.wgsl"),
-                    wgsl!("synthetic/raytrace/soft_forward.wgsl")
-                ),
-            );
+            source.push_str(wgsl!("synthetic/raytrace/soft_common.wgsl"));
+            source.push_str(wgsl!("synthetic/raytrace/soft_forward.wgsl"));
         } else {
-            source.replace_range(start..end, &format!("{hard}\nconst SUN_SEARCH_HAS_SLOPES: bool = false;\nfn sun_visibility(input: VertexOutput, receiver: ShadowReceiver) -> f32 {{ return hard_sun_visibility(input, receiver); }}\n"));
+            source.push_str("\nconst SUN_SEARCH_HAS_SLOPES: bool = false;\nfn sun_visibility(input: VertexOutput, receiver: ShadowReceiver) -> f32 { return hard_sun_visibility(input, receiver); }\n");
         }
-        source = source.replace(
-            "dpdx(input.world_position),\n        dpdy(input.world_position),normalize(input.normal)",
-            "dpdx(input.shadow_surface.xyz),\n        dpdy(input.shadow_surface.xyz),normalize(input.normal)",
-        );
-        source = source.replace(
-            "@location(6) current_clip: vec4<f32>,",
-            "@location(6) current_clip: vec4<f32>,\n    @location(7) shadow_surface: vec4<f32>,",
-        );
-        source = source.replace(
-            "output.uv = vertex.b.zw;",
-            "output.shadow_surface = shadow_tangent_surface(model, local, output.normal);\n    output.uv = vertex.b.zw;",
-        );
     }
     if let Some(method) = selection.lamps {
         source = lamp_shadowed(&source, method);
@@ -292,47 +269,21 @@ fn lamp_shadowed(source: &str, method: LampShadowMethod) -> String {
 
 /// Both main and secondary views consume the provider's selected mapping layout.
 pub(super) fn cloud_variant(
-    source: String,
+    mut source: String,
     variant: crate::shaders::CloudVariant,
     charts: overlay::ChartBindings,
 ) -> String {
-    if variant.gpu() || variant.ground() {
-        source.replace(
-            crate::atmosphere::CLOUD_SHADER_SOURCE,
-            &variant.forward_source(charts),
-        )
+    if variant.present() {
+        if variant.gpu() || variant.ground() {
+            source.push_str(&variant.forward_source(charts));
+        } else {
+            source.push_str(crate::atmosphere::CLOUD_SHADER_SOURCE);
+        }
+        source.push_str("\nfn scene_cloud(point: vec3f) -> f32 { return cloud_factor(point); }\n");
     } else {
-        source
+        source.push_str(wgsl!("synthetic/forward/clear_sky.wgsl"));
     }
-}
-
-fn apply_providers(source: String, cloud: bool, shadowed: SunShadows) -> String {
-    // Resource reflection precedes backend constant folding. A false argument
-    // to shade() must not make an unshadowed entry require absent Sun bindings.
-    let source = if shadowed == SunShadows::Enabled {
-        source
-    } else {
-        // The decision to look for a shadow reads snow cover from the same
-        // uniforms. Leave out the decision along with the lookup.
-        source.replace(
-            wgsl!(@bytes "synthetic/forward/default_sun.wgsl"),
-            "    var sun_factor = 1.0;\n    let submerged = false;\n",
-        )
-    };
-    if !cloud {
-        return source;
-    }
-    let direct = "cached_sun_irradiance*sun_factor";
-    // Ground that clouds do not shade looks plausible, so a line that no longer fits is an error.
-    assert!(
-        source.contains(direct),
-        "the light step has no place for the clouds' shade"
-    );
-    let shaded = source.replace(
-        direct,
-        "cached_sun_irradiance*sun_factor*cloud_factor(input.world_position)",
-    );
-    format!("{shaded}\n{}", crate::atmosphere::CLOUD_SHADER_SOURCE)
+    source
 }
 
 pub(super) fn dry_modules(mut out: String) -> String {
@@ -340,20 +291,29 @@ pub(super) fn dry_modules(mut out: String) -> String {
     out
 }
 
-pub(super) fn surface_source(ambient: bool, sun_path: Option<SunShadows>) -> &'static str {
-    match (ambient, sun_path) {
-        (false, None) => {
-            wgsl!(@opaque_forward dry, wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), colour)
-        }
-        (true, None) => wgsl!(@ambient_opaque_forward),
-        (false, Some(SunShadows::Disabled)) => wgsl!(@sun_path_opaque_forward
-            wgsl!(@bytes "synthetic/forward/water_sun_unshadowed.wgsl"), default),
-        (false, Some(SunShadows::Enabled)) => wgsl!(@sun_path_opaque_forward
-            wgsl!(@bytes "synthetic/forward/water_sun.wgsl"), default),
-        (true, Some(SunShadows::Disabled)) => wgsl!(@sun_path_opaque_forward
-            wgsl!(@bytes "synthetic/forward/water_sun_unshadowed.wgsl"), ambient),
-        (true, Some(SunShadows::Enabled)) => wgsl!(@sun_path_opaque_forward
-            wgsl!(@bytes "synthetic/forward/water_sun.wgsl"), ambient),
+/// Choose before reflection. A dead branch in an unshadowed entry would
+/// still require the Sun map bindings on WebGPU.
+pub(super) fn surface_source(
+    ambient: bool,
+    bounce: bool,
+    path: bool,
+    shadows: SunShadows,
+) -> &'static str {
+    macro_rules! surface {
+        ($store:ident) => {
+            match (path, shadows) {
+                (false, SunShadows::Disabled) => wgsl!(@opaque_forward dry, wgsl!(@bytes "synthetic/forward/no_sun_map.wgsl"), $store),
+                (false, SunShadows::Enabled) => wgsl!(@opaque_forward dry, wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), $store),
+                (true, SunShadows::Disabled) => wgsl!(@opaque_forward wet, wgsl!(@bytes "synthetic/forward/water_sun_unshadowed.wgsl"), $store),
+                (true, SunShadows::Enabled) => wgsl!(@opaque_forward wet, wgsl!(@bytes "synthetic/forward/water_sun.wgsl"), $store),
+            }
+        };
+    }
+    match (ambient, bounce) {
+        (false, false) => surface!(colour),
+        (true, false) => surface!(ambient),
+        (false, true) => surface!(lit),
+        (true, true) => surface!(contact),
     }
 }
 
@@ -388,7 +348,13 @@ fn compose_aerial(
     surface: &str,
     lighting: Lighting,
     pass: ForwardPass,
+    traced_sun: bool,
 ) -> String {
+    let geometry = if traced_sun {
+        wgsl!(@drawn "    @location(7) shadow_surface: vec4<f32>,\n")
+    } else {
+        concat!(wgsl!(@drawn ""), wgsl!("synthetic/forward/mapped.wgsl"))
+    };
     let environment = if atmosphere {
         format!(
             "{}\n{}\n{}",
@@ -400,7 +366,7 @@ fn compose_aerial(
         String::new()
     };
     format!(
-        "{}{}\n{}\n{}\n{}",
+        "{}{}\n{geometry}\n{}\n{}\n{}",
         concat!(
             wgsl!("atmosphere/storage.wgsl"),
             "\n",
@@ -423,8 +389,6 @@ fn compose_aerial(
 pub(super) fn secondary_with_lighting(
     atmosphere: bool,
     shadowed_air: bool,
-    cloud: bool,
-    shadows: SunShadows,
     lighting: Lighting,
     surface: &str,
 ) -> String {
@@ -468,95 +432,44 @@ pub(super) fn secondary_with_lighting(
     } else {
         aerial
     };
-    apply_providers(
-        compose_aerial(atmosphere, aerial, surface, lighting, ForwardPass::Mirror),
-        cloud,
-        shadows,
+    compose_aerial(
+        atmosphere,
+        aerial,
+        surface,
+        lighting,
+        ForwardPass::Mirror,
+        false,
     )
 }
 
 /// Each opaque draw consumes the same prepared source.
 pub(super) fn select_mapped_sun(mut source: String, filter: MappedSunFilter) -> String {
-    let scalar = matches!(
-        filter,
-        MappedSunFilter::LocalScalar | MappedSunFilter::WideScalar | MappedSunFilter::TerrainScalar
-    );
-    if scalar {
-        let start = source.find("fn receiver_gap(").expect("mapped Sun filter");
-        let end = start
-            + source[start..]
-                .find("\n// The first layer owns the projection")
-                .expect("mapped Sun filter end");
-        source.replace_range(
-            start..end,
-            wgsl!(@bytes "synthetic/forward/scalar_mapped_sun.wgsl"),
-        );
-    }
-    if matches!(
-        filter,
-        MappedSunFilter::WideGather
-            | MappedSunFilter::WideScalar
-            | MappedSunFilter::TerrainGather
-            | MappedSunFilter::TerrainScalar
-    ) {
-        if scalar {
-            let contact = source
-                .find("// For the minimum footprint")
-                .expect("mapped Sun contact filter");
-            source.insert_str(
-                contact,
-                wgsl!(@bytes "synthetic/forward/wide_mapped_sun_scalar.wgsl"),
-            );
+    use MappedSunFilter::{
+        LocalGather, LocalScalar, TerrainGather, TerrainScalar, WideGather, WideScalar,
+    };
+    source.push_str(match filter {
+        LocalGather | WideGather | TerrainGather => {
+            wgsl!("synthetic/forward/gather_mapped_sun.wgsl")
         }
-        let (helpers, tail) = wgsl!(@bytes "synthetic/forward/wide_mapped_sun.wgsl")
-            .split_once("// thrum-wide-mapped-sun: cascade tail\n")
-            .expect("wide mapped Sun cascade tail");
-        let cascade = source
-            .find("fn cascade_visibility(")
-            .expect("mapped Sun cascade");
-        let start = cascade
-            + source[cascade..]
-                .find("    let far =")
-                .expect("remote search");
-        let end = start + source[start..].find("\n}").expect("mapped Sun cascade end");
-        source.replace_range(start..end, tail.trim_end());
-        source.insert_str(cascade, helpers);
+        LocalScalar | WideScalar | TerrainScalar => {
+            wgsl!("synthetic/forward/scalar_mapped_sun.wgsl")
+        }
+    });
+    if matches!(filter, WideScalar | TerrainScalar) {
+        source.push_str(wgsl!("synthetic/forward/wide_mapped_sun_scalar.wgsl"));
     }
-    if matches!(
-        filter,
-        MappedSunFilter::TerrainGather | MappedSunFilter::TerrainScalar
-    ) {
-        source = terrain_aperture(source);
-    }
-    source
-}
-
-/// Leave the ordinary shader text and its contact path intact. Only the
-/// selected distant path and terrain horizon get the wider support, on both
-/// depth lookup recipes. The depth bands still partition physical distances.
-fn terrain_aperture(mut source: String) -> String {
-    source.push_str(wgsl!(@bytes "synthetic/forward/terrain_aperture.wgsl"));
-    for (stock, candidate) in [
-        (
-            "let solar_radius = atan(SUN_TAN_RADIUS);",
-            "let solar_radius = atan(SUN_TAN_RADIUS * terrain_shadow_aperture());",
-        ),
-        (
-            "SUN_SEARCH_TEXELS, MAX_WIDE_PENUMBRA_TEXELS);",
-            "SUN_SEARCH_TEXELS, MAX_WIDE_PENUMBRA_TEXELS * terrain_shadow_aperture());",
-        ),
-        (
-            "min(radius, support)",
-            "min(distant_terrain_footprint(radius), support)",
-        ),
-        (
-            "gap_bound * SUN_TAN_RADIUS / remote.texel_metres);",
-            "distant_terrain_footprint(gap_bound * SUN_TAN_RADIUS / remote.texel_metres));",
-        ),
-    ] {
-        let start = source.find(stock).expect("mapped terrain filter hook");
-        source.replace_range(start..start + stock.len(), candidate);
-    }
+    source.push_str(match filter {
+        LocalGather | LocalScalar => wgsl!("synthetic/forward/local_mapped_sun.wgsl"),
+        WideGather | WideScalar | TerrainGather | TerrainScalar => {
+            wgsl!("synthetic/forward/wide_mapped_sun.wgsl")
+        }
+    });
+    source.push_str(match filter {
+        TerrainGather | TerrainScalar => wgsl!("synthetic/forward/terrain_aperture.wgsl"),
+        LocalGather | LocalScalar | WideGather | WideScalar => {
+            wgsl!("synthetic/forward/flat_aperture.wgsl")
+        }
+    });
     source
 }
 
@@ -687,25 +600,14 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
     let atmosphere = variant.atmosphere.present();
     let air_shadow = variant.atmosphere.air_shadow();
     let ambient = variant.occlusion.is_some();
-    let path = variant.sun_path.map(|_| variant.shadows);
-    let surface = if variant.bounce {
-        macro_rules! bounced {
-            ($store:ident) => {
-                match path {
-                    None => wgsl!(@opaque_forward dry, wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), $store),
-                    Some(SunShadows::Disabled) => wgsl!(@opaque_forward wet, wgsl!(@bytes "synthetic/forward/water_sun_unshadowed.wgsl"), $store),
-                    Some(SunShadows::Enabled) => wgsl!(@opaque_forward wet, wgsl!(@bytes "synthetic/forward/water_sun.wgsl"), $store),
-                }
-            };
-        }
-        if ambient {
-            bounced!(contact)
-        } else {
-            bounced!(lit)
-        }
-    } else {
-        surface_source(ambient, path)
-    };
+    let traced_sun =
+        variant.sun == SunShadowMethod::Traced && variant.shadows == SunShadows::Enabled;
+    let surface = surface_source(
+        ambient,
+        variant.bounce,
+        variant.sun_path.is_some(),
+        variant.shadows,
+    );
     let source = if let crate::shaders::AtmosphereVariant::ViewVolume(grid) = variant.atmosphere {
         let resolve = if variant.shadows == SunShadows::Enabled {
             crate::atmosphere::gpu::view_volume::forward_resolve_source(
@@ -720,7 +622,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
             "{}{resolve}",
             crate::atmosphere::gpu::view_volume::aerial_source(grid),
         );
-        compose_aerial(true, &aerial, surface, variant.lighting, pass)
+        compose_aerial(true, &aerial, surface, variant.lighting, pass, traced_sun)
     } else {
         compose_aerial(
             atmosphere,
@@ -728,10 +630,10 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
             surface,
             variant.lighting,
             pass,
+            traced_sun,
         )
     };
     let source = select_mapped_sun(source, variant.mapped_sun);
-    let source = apply_providers(source, variant.cloud.present(), variant.shadows);
     let source = if ambient {
         let (closure, transmission) = if atmosphere {
             (
@@ -838,8 +740,6 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
         // (the default `Look::standard()` path on RT hardware even when Sun shadows use maps or
         // the Sun is below the horizon), expose `shadows.wgsl` so lightning shafts and storm-sky
         // aperture fill use hardware ray queries instead of falling back to the rain heightmap.
-        let traced_sun =
-            variant.sun == SunShadowMethod::Traced && variant.shadows == SunShadows::Enabled;
         let traced_lamps = variant.lamps == Some(LampShadowMethod::Traced);
         let source = if traced_lamps && !traced_sun {
             let enable = "enable wgpu_ray_query;\n";
@@ -914,10 +814,17 @@ pub(super) mod fixtures {
         let raw = compose_aerial(
             atmosphere,
             &air_shadow::aerial_source(atmosphere, air_shadow, lighting),
-            surface_source(ambient, None),
+            surface_source(ambient, false, false, SunShadows::Enabled),
             lighting,
             super::ForwardPass::Primary,
+            false,
         );
+        let raw = super::cloud_variant(
+            raw,
+            crate::shaders::CloudVariant::Absent,
+            super::overlay::ChartBindings::Uniform,
+        );
+        let raw = super::select_mapped_sun(raw, super::MappedSunFilter::LocalGather);
         dry_modules(crate::wetness::compose(raw, None))
     }
 
@@ -932,18 +839,23 @@ pub(super) mod fixtures {
         let raw = secondary_with_lighting(
             atmosphere,
             shadowed_air,
-            cloud,
-            shadows,
             Lighting::Clear,
-            surface_source(false, None),
+            surface_source(false, false, false, shadows),
         );
+        let variant = if cloud {
+            crate::shaders::CloudVariant::Sampled
+        } else {
+            crate::shaders::CloudVariant::Absent
+        };
+        let raw = super::cloud_variant(raw, variant, super::overlay::ChartBindings::Uniform);
+        let raw = super::select_mapped_sun(raw, super::MappedSunFilter::LocalGather);
         dry_modules(crate::wetness::compose(raw, None))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SunShadows, apply_providers, fixtures::compose};
+    use super::{SunShadows, fixtures::compose};
     use crate::contribution::{HookPointError, material_hook_point};
 
     #[test]
@@ -987,17 +899,17 @@ mod tests {
 
     #[test]
     fn terrain_aperture_is_a_prepared_distant_filter_on_both_recipes() {
-        use super::{MappedSunFilter, select_mapped_sun};
+        use super::MappedSunFilter;
         use wgpu::naga;
 
         for backend in [wgpu::Backend::Metal, wgpu::Backend::BrowserWebGpu] {
-            let source = compose(true, true, false);
-            let stock = select_mapped_sun(
-                source.clone(),
-                MappedSunFilter::for_main_view(backend, false),
-            );
-            assert!(!stock.contains("fn terrain_shadow_aperture("));
-            let selected = select_mapped_sun(source, MappedSunFilter::for_main_view(backend, true));
+            let mut recipe = crate::shaders::light_variants()[0];
+            recipe.mapped_sun = MappedSunFilter::for_main_view(backend, false);
+            let stock = super::main_source(recipe);
+            assert!(stock.contains("fn terrain_shadow_aperture() -> f32 { return 1.0; }"));
+            recipe.mapped_sun = MappedSunFilter::for_main_view(backend, true);
+            let selected = super::main_source(recipe);
+            assert!(selected.contains("let texel_angle = 0.5 * shadows.horizon.w"));
             assert!(selected.contains("atan(SUN_TAN_RADIUS * terrain_shadow_aperture())"));
             assert!(selected.contains("min(distant_terrain_footprint(radius), support)"));
             assert!(
@@ -1029,12 +941,15 @@ mod tests {
                 let shadows = SunShadows::from(shadows);
                 let selection =
                     ShadowSelection::resolve(sun, lamps, RayStructureSelection::Enabled);
-                let source = super::traced(
-                    apply_providers(compose(true, true, false), false, shadows),
-                    shadows,
-                    selection,
-                    sun == SunShadowMethod::Traced,
-                );
+                let mut recipe = crate::shaders::light_variants()[0];
+                recipe.lighting = super::Lighting::Clear;
+                recipe.cloud = crate::shaders::CloudVariant::Absent;
+                recipe.atmosphere = crate::shaders::AtmosphereVariant::Shadowed;
+                recipe.shadows = shadows;
+                recipe.sun = selection.sun;
+                recipe.lamps = selection.lamps;
+                recipe.soft_sun = sun == SunShadowMethod::Traced;
+                let source = super::main_source(recipe);
                 let module = naga::front::wgsl::parse_str(&source)
                     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
                 naga::valid::Validator::new(
@@ -1052,11 +967,13 @@ mod tests {
         use wgpu::naga;
         for atmosphere in [false, true] {
             for shadowed in [false, true] {
-                let source = apply_providers(
-                    compose(atmosphere, atmosphere && shadowed, false),
-                    false,
-                    SunShadows::from(shadowed),
-                );
+                let mut recipe = crate::shaders::light_variants()[0];
+                recipe.lighting = super::Lighting::Clear;
+                recipe.cloud = crate::shaders::CloudVariant::Absent;
+                recipe.atmosphere =
+                    crate::shaders::AtmosphereVariant::new(atmosphere, atmosphere && shadowed);
+                recipe.shadows = SunShadows::from(shadowed);
+                let source = super::main_source(recipe);
                 let module = naga::front::wgsl::parse_str(&source).expect("WGSL");
                 let info = naga::valid::Validator::new(
                     naga::valid::ValidationFlags::all(),

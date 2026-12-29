@@ -5,7 +5,7 @@ const MAX_WIDE_PENUMBRA_TEXELS: f32 = 64.0;
 // Leave space for bilinear taps and retain the standard guard at the fringe.
 fn far_penumbra_support(receiver: CascadeReceiver, size: f32) -> f32 {
     let edge = min(receiver.uv, 1.0 - receiver.uv) * size;
-    return clamp(min(edge.x, edge.y) - 1.0, SUN_SEARCH_TEXELS, MAX_WIDE_PENUMBRA_TEXELS);
+    return clamp(min(edge.x, edge.y) - 1.0, SUN_SEARCH_TEXELS, MAX_WIDE_PENUMBRA_TEXELS * terrain_shadow_aperture());
 }
 
 // Largest blocker radius that can earn weight at a distant tap. Reverse Z
@@ -46,7 +46,7 @@ fn distant_visibility(layer: u32, receiver: CascadeReceiver, size: f32, support:
         let taps = select(8u, 24u, band == 2u);
         var band_coverage = 0.0;
         for (var tap = 0u; tap < taps; tap++) {
-            let pixel = centre + SHADOW_DISK[tap * 32u / taps] * min(radius, support);
+            let pixel = centre + SHADOW_DISK[tap * 32u / taps] * min(distant_terrain_footprint(radius), support);
             let gaps = caster_cell_gaps(layer, receiver, floor(pixel), size, vec2(0.0));
             if all(gaps <= vec4(lower)) { continue; }
             let f = fract(pixel);
@@ -61,12 +61,14 @@ fn distant_visibility(layer: u32, receiver: CascadeReceiver, size: f32, support:
     return clamp(1.0 - coverage, 0.0, 1.0);
 }
 
-// thrum-wide-mapped-sun: cascade tail
+fn distant_cascade(index: u32, receiver: ShadowReceiver, local: CascadeReceiver, size: f32,
+    search_layer: u32, remote: CascadeReceiver, gap_bound: f32, split: f32, near: BlockerSearch,
+    near_filtered: f32) -> f32 {
     var search_radius = 0.0;
     if search_layer + 1u == u32(shadows.profile.x) {
         // Each pixel has a support of its own here.
         sun_shares = false;
-        search_radius = min(far_penumbra_support(remote, size), gap_bound * SUN_TAN_RADIUS / remote.texel_metres);
+        search_radius = min(far_penumbra_support(remote, size), distant_terrain_footprint(gap_bound * SUN_TAN_RADIUS / remote.texel_metres));
     }
     // A short hit can determine a contact penumbra without deciding
     // the footprint of a ridge kilometres behind it. Past the last
@@ -92,3 +94,4 @@ fn distant_visibility(layer: u32, receiver: CascadeReceiver, size: f32, support:
         if wide_mix >= 1.0 { break; }
     }
     return banded;
+}

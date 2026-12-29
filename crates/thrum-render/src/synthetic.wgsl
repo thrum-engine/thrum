@@ -70,7 +70,7 @@ fn vertex_at(vertex_index: u32, slot: u32) -> VertexOutput {
     let world_delta = (prior.current - model) * vec4(local, 1.0);
     output.clip_delta = select(vec4(0.0),
         camera_delta * world + view.previous_view_proj * world_delta, valid);
-    return output;
+    return scene_vertex(output, model, local);
 }
 fn direct_brdf(base: vec3<f32>, metalness: f32, roughness: f32, n: vec3<f32>,
                l: vec3<f32>, v: vec3<f32>, irradiance: vec3<f32>, h: vec3<f32>, fresnel_power: f32) -> vec3<f32> {
@@ -292,113 +292,6 @@ fn cascade_receiver(index: u32, receiver: ShadowReceiver, size: f32) -> CascadeR
         CascadeReceiver(uv, p.z, gradient, bias, epsilon, metrics.z, metrics.y, tolerance, 1e30), size);
 }
 
-fn receiver_gap(receiver: CascadeReceiver, texel: vec2<f32>, size: f32,
-    phase: vec2<f32>, depth: f32) -> f32 {
-    if depth <= 0.0 || depth <= receiver.depth + receiver.epsilon { return 0.0; }
-    let uv = (texel + 0.5 + phase) / size;
-    let delta = uv - receiver.uv;
-    let gap = depth - receiver.depth - min(dot(receiver.gradient, delta), receiver.highest);
-    let tolerance = receiver.epsilon + receiver.tolerance_per_uv * length(delta);
-    if gap <= max(receiver.bias, tolerance) { return 0.0; }
-    return gap / receiver.metres_to_depth;
-}
-
-fn caster_gap(index: u32, receiver: CascadeReceiver, texel: vec2<i32>, size: f32,
-    phase: vec2<f32>) -> f32 {
-    let depth = textureLoad(shadow_maps, texel, i32(index), 0);
-    return receiver_gap(receiver, vec2<f32>(texel), size, phase, depth);
-}
-
-// The Sun's dedicated sampler clamps to the edge of the map. A gather on the rim therefore
-// repeats the edge texels, just as clamping the two ends of the cell does for the receiver plane.
-// Gather order is bottom-left, bottom-right, top-right, top-left. Work in raster order throughout.
-fn caster_cell_gaps(layer: u32, receiver: CascadeReceiver, first: vec2<f32>, size: f32,
-    phase: vec2<f32>) -> vec4<f32> {
-    let depths = textureGather(shadow_maps, shadow_filter_sampler, (first + 1.0) / size, i32(layer)).wzxy;
-    let above = depths > vec4(max(0.0, receiver.depth + receiver.epsilon));
-    if !any(above) { return vec4(0.0); }
-
-    // The four receiver_gap comparisons use only two coordinates along each axis.
-    let extent = vec2(size - 1.0);
-    let lo = clamp(first, vec2(0.0), extent);
-    let hi = clamp(first + 1.0, vec2(0.0), extent);
-    let a = (lo + 0.5 + phase) / size - receiver.uv;
-    let b = (hi + 0.5 + phase) / size - receiver.uv;
-    let x = vec4(a.x, b.x, a.x, b.x);
-    let y = vec4(a.y, a.y, b.y, b.y);
-    let rise = receiver.gradient.x * x + receiver.gradient.y * y;
-    let gap = depths - receiver.depth - min(rise, vec4(receiver.highest));
-    let tolerance = receiver.epsilon + receiver.tolerance_per_uv * sqrt(x * x + y * y);
-    let blocked = above & (gap > max(vec4(receiver.bias), tolerance));
-    return select(vec4(0.0), gap / receiver.metres_to_depth, blocked);
-}
-
-fn filter_cell(layer: u32, receiver: CascadeReceiver, first: vec2<f32>, size: f32,
-    lower: f32, upper: f32, phase: vec2<f32>) -> vec4<f32> {
-    let gaps = caster_cell_gaps(layer, receiver, first, size, phase);
-    let lit = select(gaps > vec4(upper), vec4(true), gaps <= vec4(lower));
-    return select(vec4(0.0), vec4(1.0), lit);
-}
-
-// For the minimum footprint each map texel is integrated once. Fractional
-// footprint coverage keeps the ramp continuous across the snapped raster.
-fn contact_filter(layer: u32, receiver: CascadeReceiver, size: f32, lower: f32, upper: f32,
-    phase: vec2<f32>) -> f32 {
-    let centre = receiver.uv * size - phase;
-    let lo = centre - SUN_MIN_FILTER_RADIUS;
-    let hi = centre + SUN_MIN_FILTER_RADIUS;
-    let first = floor(lo);
-    var lit = 0.0;
-    for (var y = 0u; y < 4u; y += 2u) {
-        let row = first + vec2(0.0, f32(y));
-        let left = filter_cell(layer, receiver, row, size, lower, upper, phase);
-        let right = filter_cell(layer, receiver, row + vec2(2.0, 0.0), size, lower, upper, phase);
-        let weight_x = max(vec4(0.0),
-            min(vec4(hi.x), first.x + vec4(1.0, 2.0, 3.0, 4.0)) -
-            max(vec4(lo.x), first.x + vec4(0.0, 1.0, 2.0, 3.0)));
-        let weight_y = max(vec2(0.0),
-            min(vec2(hi.y), row.y + vec2(1.0, 2.0)) - max(vec2(lo.y), row.y + vec2(0.0, 1.0)));
-        // Accumulate in the original raster order.
-        let top = (weight_x * weight_y.x) * vec4(left.xy, right.xy);
-        let bottom = (weight_x * weight_y.y) * vec4(left.zw, right.zw);
-        lit += top.x;
-        lit += top.y;
-        lit += top.z;
-        lit += top.w;
-        lit += bottom.x;
-        lit += bottom.y;
-        lit += bottom.z;
-        lit += bottom.w;
-    }
-    let width = 2.0 * SUN_MIN_FILTER_RADIUS;
-    return lit / (width * width);
-}
-
-fn filter_outline(layer: u32, receiver: CascadeReceiver, size: f32, radius: f32,
-    lower: f32, upper: f32, phase: vec2<f32>) -> f32 {
-    if radius <= SUN_MIN_FILTER_RADIUS {
-        return contact_filter(layer, receiver, size, lower, upper, phase);
-    }
-    var visible = 0.0;
-    // Nine bilinear taps spread the minimum footprint over neighbouring texels.
-    for (var tap = 0u; tap < 9u; tap++) {
-        let offset = select(SHADOW_DISK[(tap * 4u + 1u) % 32u], vec2(0.0), tap == 0u);
-        let pixel = receiver.uv * size + offset * radius - phase - 0.5;
-        let first = floor(pixel);
-        let blend = fract(pixel);
-        let lit = filter_cell(layer, receiver, first, size, lower, upper, phase);
-        let inverse = 1.0 - blend;
-        let weights = vec4(inverse.x * inverse.y, blend.x * inverse.y,
-                           inverse.x * blend.y, blend.x * blend.y);
-        let coverage = weights * lit;
-        visible += coverage.x;
-        visible += coverage.y;
-        visible += coverage.z;
-        visible += coverage.w;
-    }
-    return visible / 9.0;
-}
-
 // The first layer owns the projection and blocker search. Integrate each
 // shifted outline in that same coordinate system before averaging coverage.
 fn filtered_shadow(index: u32, receiver: CascadeReceiver, size: f32, radius: f32,
@@ -572,9 +465,8 @@ fn cascade_visibility(index: u32, receiver: ShadowReceiver) -> f32 {
     if sun_shares { dark = !quad_any(!dark); }
     if dark || search_layer == index { return near_filtered; }
     let remote = cascade_receiver(search_layer, receiver, size);
-    let far = nearest_blocker(search_layer, remote, size,
-        min(SUN_SEARCH_TEXELS, gap_bound * SUN_TAN_RADIUS / remote.texel_metres), split, NO_BLOCKER);
-    return min(near_filtered, remote_visibility(index, receiver, local, size, split, NO_BLOCKER, far.nearest, near));
+    return distant_cascade(index, receiver, local, size,
+        search_layer, remote, gap_bound, split, near, near_filtered);
 }
 
 const HORIZON_STEPS: u32 = 96u;
@@ -596,7 +488,7 @@ fn horizon_visibility(receiver: ShadowReceiver) -> f32 {
     if horizon.x <= 0.0 || flat < 1e-4 { return 1.0; }
     let azimuth = l.xz/flat;
     let sun_elevation = atan2(l.y,flat);
-    let solar_radius = atan(SUN_TAN_RADIUS);
+    let solar_radius = atan(SUN_TAN_RADIUS * terrain_shadow_aperture());
     // Horizons below the lower limb leave the disk whole; above the upper limb
     // they hide it. Both bounds end the march early without changing the result.
     let lower_limb = tan(sun_elevation-solar_radius);
@@ -652,12 +544,6 @@ fn mapped_sun_visibility(eye: vec3<f32>, receiver: ShadowReceiver) -> f32 {
     let horizon = horizon_visibility(receiver);
     return mix(select(visibility, min(visibility, horizon), low), horizon, choice.fade);
 }
-
-fn sun_visibility(_input: VertexOutput, receiver: ShadowReceiver) -> f32 {
-    return mapped_sun_visibility(view.camera_xyz_time.xyz, receiver);
-}
-// Whether the search works out slopes of its own, so that every pixel of a quad has to enter it.
-const SUN_SEARCH_HAS_SLOPES: bool = false;
 
 // Within a few degrees of the horizon, rays that clip a distant crest cross a
 // wedge of terrain whose faces are nearly edge-on to the light; a depth map

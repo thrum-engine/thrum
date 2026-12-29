@@ -91,7 +91,7 @@ impl SurfaceStage {
         text.push_str(wgsl!(@file "records/view_aux.wgsl"));
         text.push_str(wgsl!(@file "records/mesh_vertex.wgsl"));
         text.push_str(wgsl!(@file "records/material.wgsl"));
-        text.push_str(wgsl!(@file "synthetic/drawn.wgsl"));
+        text.push_str(wgsl!(@drawn ""));
         text.push_str(if camera {
             "@group(0) @binding(0) var<uniform> view: ViewRecord;\n\
              @group(0) @binding(1) var<uniform> view_aux: ViewAuxRecord;\n"

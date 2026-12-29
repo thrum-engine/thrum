@@ -231,7 +231,7 @@ fn extract_hook_enclosing_fn(source: &str, hook_start: usize) -> String {
 ///
 /// Two hook-bearing scene sources with the same `SceneSeamKey` and no declaration collisions
 /// expose identical extensions, `@group(2)` bindings, hook call-site, referenced structs,
-/// uniforms, function signatures and `cooked_vertex_source` branch to `cooked_scene` and
+/// uniforms, function signatures and tangent-plane varying to `cooked_scene` and
 /// `combine`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct SceneSeamKey {
@@ -422,12 +422,12 @@ fn validate_class(
             assert!(!text.contains(name), "{}: {name}", label("unhooked"));
         }
     };
-    let foliage = crate::draw::cooked_vertex_source(scene);
-    unhooked(&crate::draw::foliage::forward_source(scene, &foliage));
+    let foliage = crate::records::COOKED_SHADER;
+    unhooked(&crate::draw::foliage::forward_source(scene, foliage));
     for detail in [false, true] {
         let composed = cooked_scene(scene, detail, *secondary, false);
         unhooked(&composed);
-        unhooked(&crate::draw::cooked_vertex_source(&composed));
+        unhooked(crate::records::COOKED_SHADER);
         for (hook_name, source) in hooks {
             let combined = combine(&composed, source).expect("one hook point");
             check(

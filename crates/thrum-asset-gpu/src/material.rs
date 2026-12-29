@@ -619,7 +619,7 @@ fn combine(
         &scene_source[point.end..]
     );
     text.push('\n');
-    text.push_str(&crate::draw::cooked_vertex_source(scene_source));
+    text.push_str(crate::records::COOKED_SHADER);
     text.push('\n');
     text.push_str(include_str!("material.wgsl"));
     let hook_offset = text.len();
@@ -729,7 +729,7 @@ fn combine_foliage(
         &scene_source[point.end..]
     );
     text.push('\n');
-    text.push_str(&crate::draw::cooked_vertex_source(scene_source));
+    text.push_str(crate::records::COOKED_SHADER);
     text.push('\n');
     text.push_str(crate::draw::foliage::WIND);
     text.push('\n');

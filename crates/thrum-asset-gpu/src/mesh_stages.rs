@@ -309,23 +309,20 @@ impl Layout {
         #[cfg(not(feature = "draw-probe"))]
         let _ = config;
         #[cfg(feature = "draw-probe")]
-        let (primitive, shader) = match config.mesh_stage_shadow_fault {
+        let (primitive, ignore_placement) = match config.mesh_stage_shadow_fault {
             Some(crate::draw_probe::ShadowFault::CullBackFaces) => (
                 wgpu::PrimitiveState {
                     cull_mode: Some(wgpu::Face::Back),
                     ..primitive
                 },
-                shader,
+                false,
             ),
-            Some(crate::draw_probe::ShadowFault::IdentityPlacement) => (
-                primitive,
-                shader.replace(
-                    "caster_position(mesh_position(vertex), mesh_placement.model)",
-                    "light_view_projection * vec4<f32>(mesh_position(vertex), 1.0)",
-                ),
-            ),
-            None => (primitive, shader),
+            Some(crate::draw_probe::ShadowFault::IdentityPlacement) => (primitive, true),
+            None => (primitive, false),
         };
+        #[cfg(not(feature = "draw-probe"))]
+        let ignore_placement = false;
+        let shader = format!("{shader}\nconst IGNORE_PLACEMENT: bool = {ignore_placement};\n");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cooked mesh-stage Sun casters"),
             source: wgpu::ShaderSource::Wgsl(shader.into()),

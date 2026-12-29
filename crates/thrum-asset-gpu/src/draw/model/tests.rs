@@ -29,8 +29,8 @@ fn validate(name: &str, source: &str) {
 pub(crate) fn validate_scene(name: &str, scene: &str, secondary: bool, turn: usize) {
     let skinned = SKINS[turn % SKINS.len()];
     let vertex = match skinned {
-        None => crate::draw::cooked_vertex_source(scene),
-        Some((textured, preskinned)) => skin::vertex_source(scene, textured, preskinned),
+        None => crate::records::COOKED_SHADER.to_owned(),
+        Some((textured, preskinned)) => skin::vertex_source(textured, preskinned),
     };
     let entries = if secondary { SECONDARY } else { FORWARD };
     validate(

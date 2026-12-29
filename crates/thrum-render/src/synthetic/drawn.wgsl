@@ -17,4 +17,3 @@ struct VertexOutput {
     // Contributed foliage's coverage interval [lo, hi) of the steady screen noise
     // (`plant_dissolve.wgsl`); read only when `scene_plant_dissolve` is set.
     @location(8) @interpolate(flat) plant_cover: vec2<f32>,
-}

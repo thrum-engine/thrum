@@ -44,7 +44,7 @@ fn cooked_vertex_at(camera: ViewRecord, position: vec3<f32>, normal_oct: vec2<f3
     output.history_valid = select(0u, 1u, valid);
     output.clip_delta = select(vec4(0.0),
         (camera.previous_view_proj - camera.unjittered_view_proj) * world, valid);
-    return output;
+    return scene_vertex(output, model, position);
 }
 
 struct CookedVolume {
@@ -123,7 +123,7 @@ fn cooked_box_exit(origin: vec3<f32>, direction: vec3<f32>) -> vec2<f32> {
         let sigma = density * extinction;
         // In-scattered radiance per unit extinction: Sun irradiance through the light march times
         // the isotropic phase, plus sky radiance.
-        let source = light.irradiance.rgb * exp(-optical) * isotropic + ambient;
+        let source = light.irradiance.rgb * scene_cloud((cooked_volume.model * vec4(p, 1.0)).xyz) * exp(-optical) * isotropic + ambient;
         let step_transmittance = exp(-sigma * dt);
         // Single scattering, albedo one, no multiple scattering: a diagnostic content consumer
         // that reads darker than a real cloud, not a sky or cloud renderer.

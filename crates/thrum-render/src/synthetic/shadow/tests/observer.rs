@@ -86,7 +86,7 @@ pub(super) fn mapped_sun_pipeline(
             "\n",
             include_str!("../../../environment_light.wgsl"),
             "\n",
-            crate::shaders::wgsl!("synthetic.wgsl"),
+            crate::shaders::wgsl!(@raw_surface),
             "\n",
             include_str!("../../../synthetic_plain.wgsl")
         ),

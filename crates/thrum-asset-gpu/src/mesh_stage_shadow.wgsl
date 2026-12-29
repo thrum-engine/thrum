@@ -34,7 +34,11 @@ fn shadow_mesh(@builtin(workgroup_id) group: vec3<u32>) {
     shadow_output.primitive_count = meshlet.triangle_count;
     for (var i = 0u; i < meshlet.vertex_count; i++) {
         let vertex = cooked_meshlet_vertices[meshlet.vertex_offset + i] * 3u;
-        shadow_output.vertices[i].position = caster_position(mesh_position(vertex), mesh_placement.model);
+        if IGNORE_PLACEMENT {
+            shadow_output.vertices[i].position = light_view_projection * vec4<f32>(mesh_position(vertex), 1.0);
+        } else {
+            shadow_output.vertices[i].position = caster_position(mesh_position(vertex), mesh_placement.model);
+        }
     }
     for (var i = 0u; i < meshlet.triangle_count; i++) {
         shadow_output.primitives[i].indices = mesh_triangle(meshlet.triangle_offset + i * 3u);

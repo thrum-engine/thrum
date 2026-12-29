@@ -30,8 +30,8 @@ fn unshadowed_receiver(input: VertexOutput) -> ShadowReceiver {
 }
 
 fn forward_shadow_receiver(input: VertexOutput) -> ShadowReceiver {
-    return ShadowReceiver(input.world_position,dpdx(input.world_position),
-        dpdy(input.world_position),normalize(input.normal));
+    return ShadowReceiver(input.world_position,dpdx(shadow_position(input)),
+        dpdy(shadow_position(input)),normalize(input.normal));
 }
 
 fn opaque_fragment_output(input: VertexOutput, colour: vec4<f32>) -> OpaqueFragmentOutput {

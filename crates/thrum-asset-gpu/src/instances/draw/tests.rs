@@ -24,7 +24,7 @@ fn the_shaders_compile_on_each_scene_and_as_casters() {
         } else {
             model::FORWARD
         };
-        let vertex = forward_source(&scene);
+        let vertex = forward_source();
         validate(
             name,
             &format!("{scene}\n{vertex}\n{}\n{entries}", model::SURFACE),

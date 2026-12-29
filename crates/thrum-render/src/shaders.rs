@@ -132,24 +132,33 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!(@file "atmosphere/storage.wgsl"),
         )
     };
+    (@drawn $plane:literal) => {
+        concat!(
+            "\n// thrum-wgsl-source: synthetic/drawn.wgsl\n",
+            $crate::shaders::wgsl!(@bytes "synthetic/drawn.wgsl"),
+            $plane,
+            "}\n// thrum-wgsl-end\n"
+        )
+    };
     ("synthetic.wgsl") => {
         concat!(
+            $crate::shaders::wgsl!(@raw_surface),
+            $crate::shaders::wgsl!(@file "synthetic/forward/gather_mapped_sun.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/local_mapped_sun.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/flat_aperture.wgsl")
+        )
+    };
+    (@raw_surface) => {
+        concat!(
             $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
+            $crate::shaders::wgsl!(@drawn ""),
+            $crate::shaders::wgsl!(@file "synthetic/forward/mapped.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/clear_sky.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/height.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/no_field.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/dry_surface.wgsl"),
             $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), colour)
         )
-    };
-    (@ambient_opaque_forward) => {
-        $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"),
-            ambient)
-    };
-    (@sun_path_opaque_forward $sun:expr, default) => {
-        $crate::shaders::wgsl!(@opaque_forward wet, $sun, colour)
-    };
-    (@sun_path_opaque_forward $sun:expr, ambient) => {
-        $crate::shaders::wgsl!(@opaque_forward wet, $sun, ambient)
     };
     (@opaque_indirect colour) => { $crate::shaders::wgsl!(@indirect colour, "") };
     (@opaque_indirect ambient) => { $crate::shaders::wgsl!(@indirect ambient, "") };
@@ -200,7 +209,6 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!(@file "records/cluster_head.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/plant_dissolve.wgsl"),
             $crate::shaders::wgsl!(@file "records/material.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/drawn.wgsl"),
             "\n// thrum-wgsl-source: synthetic.wgsl\n",
             $crate::shaders::wgsl!(@bytes "synthetic.wgsl"),
             $crate::shaders::wgsl!(@bytes "synthetic/forward/material_surface.wgsl"),

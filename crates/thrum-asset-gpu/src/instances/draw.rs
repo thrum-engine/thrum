@@ -69,8 +69,8 @@ pub(crate) const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLay
 };
 
 /// WGSL of the shaded vertices, after a scene source.
-fn forward_source(scene: &str) -> String {
-    let cooked = crate::draw::cooked_vertex_source(scene);
+fn forward_source() -> String {
+    let cooked = crate::records::COOKED_SHADER;
     format!("{cooked}\nconst LIVE_GROUP: u32 = 3u;\n{LIVE}\n{FORWARD}")
 }
 
@@ -248,7 +248,7 @@ fn models(
             material: surface.material_layout,
         },
         &Vertices {
-            source: &forward_source,
+            source: &forward_source(),
             entry,
             buffers,
         },

@@ -113,7 +113,7 @@ impl Look {
 /// The vertex stage in front of the model fragments.
 pub(crate) struct Vertices<'a> {
     /// WGSL that follows a scene source and defines `entry`.
-    pub(crate) source: &'a dyn Fn(&str) -> String,
+    pub(crate) source: &'a str,
     pub(crate) entry: &'static str,
     pub(crate) buffers: Vec<Option<wgpu::VertexBufferLayout<'static>>>,
 }
@@ -343,7 +343,7 @@ impl ModelPipelines {
         casters: &CasterVertices,
     ) -> Self {
         let module = |scene: &str, entries: &str| {
-            let vertex = (vertices.source)(scene);
+            let vertex = vertices.source;
             Module::new(device, format!("{scene}\n{vertex}\n{SURFACE}\n{entries}"))
         };
         let main = module(surfaces.main.text, FORWARD);
@@ -812,7 +812,7 @@ pub(super) fn rigid(surface: &SceneSurface<'_>, target: &Target) -> ModelPipelin
             material: &target.rigid_material,
         },
         &Vertices {
-            source: &super::cooked_vertex_source,
+            source: crate::records::COOKED_SHADER,
             entry: "cooked_vertex",
             buffers: vec![positions.clone(), attributes.clone(), instances.clone()],
         },

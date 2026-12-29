@@ -1083,10 +1083,13 @@ pub(crate) fn composed_source(variant: crate::shaders::SceneVariant) -> String {
     let scene = super::scene_source::secondary_with_lighting(
         atmosphere,
         shadowed_air,
-        cloud,
-        variant.shadows,
         variant.lighting,
-        super::scene_source::surface_source(false, variant.sun_path.map(|_| variant.shadows)),
+        super::scene_source::surface_source(
+            false,
+            false,
+            variant.sun_path.is_some(),
+            variant.shadows,
+        ),
     );
 
     let scene = super::scene_source::select_mapped_sun(scene, variant.mapped_sun);

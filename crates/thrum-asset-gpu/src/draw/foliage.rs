@@ -14,7 +14,7 @@ use thrum_render::{
 };
 use wgpu::util::DeviceExt;
 
-use super::{Pipelines as CookedPipelines, caster_depth, cooked_vertex_source};
+use super::{Pipelines as CookedPipelines, caster_depth};
 use crate::foliage::{
     Cover, FoliageDetailBand, FoliageInstance, FoliageViewDraws, PlantColours, PlantTier,
     RadialView, TierIndex, TierSource, wind_displacement_bound,
@@ -472,8 +472,7 @@ impl Pipelines {
         } else {
             surface.shader_source.into()
         };
-        let cooked = cooked_vertex_source(&main_scene);
-        let source = forward_source(&main_scene, &cooked);
+        let source = forward_source(&main_scene, crate::records::COOKED_SHADER);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("foliage forward"),
             source: wgpu::ShaderSource::Wgsl(source.as_str().into()),
@@ -526,8 +525,7 @@ impl Pipelines {
                 } else {
                     view.shader_source.into()
                 };
-                let sec_cooked = cooked_vertex_source(&sec_scene);
-                let sec_source = forward_source(&sec_scene, &sec_cooked);
+                let sec_source = forward_source(&sec_scene, crate::records::COOKED_SHADER);
                 let sec_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("foliage secondary"),
                     source: wgpu::ShaderSource::Wgsl(sec_source.into()),

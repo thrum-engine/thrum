@@ -575,7 +575,7 @@ impl Pipelines {
         fallback: &mut Option<String>,
     ) -> Self {
         let device = surface.device;
-        let cooked = cooked_source(&target.scene_source, surface.sun_optical_depth);
+        let cooked = crate::records::COOKED_SHADER;
         let source = format!("{}\n{cooked}", target.scene_source);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cooked scene entries"),
@@ -591,7 +591,7 @@ impl Pipelines {
             })
         };
         let secondary_source = target.secondary_source.as_ref().map(|source| {
-            let cooked = cooked_source(source, surface.sun_optical_depth);
+            let cooked = crate::records::COOKED_SHADER;
             format!("{source}\n{cooked}")
         });
         let mut mesh = target.meshes(&module, secondary_source.as_deref());
@@ -608,7 +608,7 @@ impl Pipelines {
             }
         }
         mesh.dry = target.dry_source.as_deref().map(|source| {
-            let cooked = cooked_source(source, surface.sun_optical_depth);
+            let cooked = crate::records::COOKED_SHADER;
             target.dry_mesh(&format!("{source}\n{cooked}"))
         });
         let volume_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2044,42 +2044,6 @@ pub(crate) fn caster_depth(surface: &SceneShadowSurface<'_>) -> wgpu::DepthStenc
         depth_compare: Some(wgpu::CompareFunction::Greater),
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
-    }
-}
-
-pub(crate) fn cooked_vertex_source(scene: &str) -> String {
-    let source = include_str!("cooked.wgsl");
-    if scene.contains("fn shadow_tangent_surface(") {
-        return source.replace(
-            "    output.uv = uv;",
-            "    output.shadow_surface = shadow_tangent_surface(model, position, output.normal);\n    output.uv = uv;",
-        );
-    }
-    source.into()
-}
-
-/// The cooked entries for `scene`; with `cloud`, the volume's Sun term is also
-/// multiplied by the scene's cloud factor.
-///
-/// # Panics
-/// Panics if the cloud-factor variant's replacement does not match exactly once
-/// in `cooked.wgsl`, which would silently draw volumes without cloud shadow.
-fn cooked_source(scene: &str, cloud: bool) -> String {
-    const SUN_TERM: &str = "light.irradiance.rgb * exp(-optical)";
-    let source = cooked_vertex_source(scene);
-    if cloud {
-        assert_eq!(
-            source.matches(SUN_TERM).count(),
-            1,
-            "the cooked volume's Sun term for the cloud-factor variant"
-        );
-        source.replacen(
-            SUN_TERM,
-            "light.irradiance.rgb * cloud_factor((cooked_volume.model * vec4(p, 1.0)).xyz) * exp(-optical)",
-            1,
-        )
-    } else {
-        source
     }
 }
 

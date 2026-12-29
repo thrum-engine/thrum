@@ -283,7 +283,7 @@ fn foliage_colour_replaces_the_scenes_only_use_of_the_material_index() {
 fn foliage_colour_shaders_validate_and_multiply_after_the_material_read() {
     for (name, secondary) in [("Scene", false), ("SecondaryScene", true)] {
         let scene = thrum_render::composed_source(name);
-        let forward = forward_source(&scene, &crate::draw::cooked_vertex_source(&scene));
+        let forward = forward_source(&scene, crate::records::COOKED_SHADER);
         assert!(forward.contains(&format!("return plant_coloured({BATCH_MATERIAL}, input);")));
         assert!(!forward.contains("materials[input.material]"));
         let mut far = format!("{scene}\n{}", super::impostor::IMPOSTOR_WGSL);

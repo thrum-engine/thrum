@@ -888,7 +888,6 @@
     "shader-sniff": {
       "version": 1,
       "files": {
-        "crates/thrum-asset-gpu/src/draw.rs": 1,
         "crates/thrum-asset-gpu/src/material.rs": 2,
         "crates/thrum-render/src/shaders.rs": 1,
         "crates/thrum-render/src/synthetic/translucent.rs": 2,
@@ -898,12 +897,10 @@
     "shader-text-edit": {
       "version": 1,
       "files": {
-        "crates/thrum-asset-gpu/src/draw.rs": 2,
         "crates/thrum-asset-gpu/src/material.rs": 3,
-        "crates/thrum-asset-gpu/src/mesh_stages.rs": 1,
         "crates/thrum-render/src/atmosphere/products.rs": 2,
         "crates/thrum-render/src/shaders.rs": 1,
-        "crates/thrum-render/src/synthetic/scene_source.rs": 7,
+        "crates/thrum-render/src/synthetic/scene_source.rs": 1,
         "crates/thrum-water/src/foam/gpu.rs": 2,
         "tests/mirror/src/pool.rs": 1
       }

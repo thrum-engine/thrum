@@ -46,3 +46,13 @@ fn hard_sun_visibility(input: VertexOutput, receiver: ShadowReceiver) -> f32 {
     let after_crossing = bitcast<f32>(bitcast<u32>(crossing.t) + 1u);
     return select(1.0, 0.0, shadow_ray_blocked_from(inside, direction, after_crossing, 1e30));
 }
+
+// Derivatives of the tangent plane stay continuous at a curved silhouette.
+fn scene_vertex(plain: VertexOutput, model: mat4x4f, local: vec3f) -> VertexOutput {
+    var output = plain;
+    output.shadow_surface = shadow_tangent_surface(model, local, plain.normal);
+    return output;
+}
+fn shadow_position(input: VertexOutput) -> vec3f {
+    return input.shadow_surface.xyz;
+}

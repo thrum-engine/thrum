@@ -345,7 +345,7 @@ impl Pipelines {
                     material: surface.material_layout,
                 },
                 &Vertices {
-                    source: &|scene| vertex_source(scene, textured, preskinned),
+                    source: &vertex_source(textured, preskinned),
                     entry: "skin_forward",
                     buffers: vec![Some(vertex_buffer(preskinned))],
                 },
@@ -596,7 +596,7 @@ fn vertex_buffer(preskinned: bool) -> wgpu::VertexBufferLayout<'static> {
 }
 
 /// The skinned vertex entry that follows a scene source.
-pub(crate) fn vertex_source(scene: &str, textured: bool, preskinned: bool) -> String {
+pub(crate) fn vertex_source(textured: bool, preskinned: bool) -> String {
     let forward = if textured {
         far::shader(false)
     } else if preskinned {
@@ -604,10 +604,7 @@ pub(crate) fn vertex_source(scene: &str, textured: bool, preskinned: bool) -> St
     } else {
         FORWARD.to_owned()
     };
-    format!(
-        "{}\n{DEFORM}\n{forward}",
-        crate::draw::cooked_vertex_source(scene)
-    )
+    format!("{}\n{DEFORM}\n{forward}", crate::records::COOKED_SHADER)
 }
 
 pub(crate) fn caster_source(textured: bool, preskinned: bool) -> String {
@@ -641,7 +638,7 @@ fn forward(
     source: &str,
     fragment_entry: &str,
 ) -> thrum_render::runtime::RenderPipeline {
-    let source = format!("{source}\n{}", vertex_source(source, textured, preskinned));
+    let source = format!("{source}\n{}", vertex_source(textured, preskinned));
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(LABEL),
         source: wgpu::ShaderSource::Wgsl(source.into()),
