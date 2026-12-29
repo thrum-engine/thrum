@@ -115,13 +115,7 @@ fn evaluate_weather_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, met
         let strike_at = environment_light.weather.weather_flash.xyz;
         let to_bolt_xz = strike_at.xz - at.xz;
         let horiz_dist = max(length(to_bolt_xz), 1.0);
-        let sky_rgb = select(
-            light.ambient_irradiance.rgb,
-            environment_light.horizontal_irradiance.rgb,
-            environment_light.horizontal_irradiance.w != 0.0,
-        );
-        let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
-        let day_share = smoothstep(2.0, 600.0, sky_lux);
+        let day_share = flash_day_share(environment_light.horizontal_irradiance, light.ambient_irradiance.rgb);
         // Aim nocturnal ground-strike rays toward the lower trunk (~19 deg elevation for 25..45 m
         // bolts) so shafts clear window sills and tabletops cleanly to paint crisp mullion bars
         // across foreground oak floors and opposite walls, while blending back to ~21 deg in

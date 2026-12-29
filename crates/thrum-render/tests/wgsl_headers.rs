@@ -88,6 +88,12 @@ fn observe() {
     matrix(entity.previous);
     for(var i=0u;i<3u;i++){vector(entity.normal[i]);}
     vector(bitcast<vec4f>(entity.ids));
+    vector(vec4f(
+        flash_day_share(vec4f(0), vec3f(1000)),
+        flash_day_share(vec4f(1000,1000,1000,0), vec3f(0)),
+        flash_day_share(vec4f(0,0,0,1), vec3f(1000)),
+        flash_day_share(vec4f(1000,1000,1000,1), vec3f(0))));
+
 }
 ";
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -122,6 +128,7 @@ fn observe() {
             }),
         );
     }
+    expected.extend([1.0_f32, 0.0, 0.0, 1.0].map(f32::to_bits));
     buffers.push(device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: u64::try_from(expected.len() * 4).unwrap(),

@@ -338,13 +338,7 @@ const fn grass_weather_bridge(has_rain: bool) -> &'static str {
             let ice_open = mix(0.55, 1.0, open);
             var flash_lux = 0.0;
             if flash > 0.001 {
-                let sky_rgb = select(
-                    environment_light.horizontal_irradiance.rgb,
-                    light.ambient_irradiance.rgb,
-                    environment_light.horizontal_irradiance.w == 0.0,
-                );
-                let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
-                let day_share = smoothstep(2.0, 600.0, sky_lux);
+                let day_share = flash_day_share(environment_light.horizontal_irradiance, light.ambient_irradiance.rgb);
                 let flash_key = mix(0.00028, 1.0, day_share);
                 let to_bolt = environment_light.weather.weather_flash.xyz - at;
                 let dist2 = dot(to_bolt, to_bolt);

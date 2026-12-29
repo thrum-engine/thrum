@@ -20,3 +20,10 @@ struct EnvironmentLight {
     sky_diffuse: array<vec4<f32>,9>,
     weather: WeatherFrame,
 }
+
+// Flash photometry follows daylight even when the scene supplies only constant ambient light.
+// Zero in w means no sky product. A valid black sky must stay black.
+fn flash_day_share(horizontal:vec4f, ambient:vec3f) -> f32 {
+    let source = select(ambient, horizontal.rgb, horizontal.w != 0.0);
+    return smoothstep(2.0, 600.0, dot(source, vec3(0.2126, 0.7152, 0.0722)));
+}

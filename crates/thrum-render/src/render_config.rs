@@ -1,7 +1,7 @@
 //! Scene target formats, pipeline revision and exposure scale shared by renderer features.
 
 /// Scene pipeline source revision.
-pub const SYNTHETIC_REVISION: u64 = 20;
+pub const SYNTHETIC_REVISION: u64 = 21;
 /// Portable reversed-Z opaque depth.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Explicit shader sRGB encoding after exposure, tone and gamut mapping.
