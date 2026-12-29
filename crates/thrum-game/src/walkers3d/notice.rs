@@ -372,6 +372,45 @@ fn placed(who: Entity, senses: &Senses3d, at: &Transform3d) -> Result<Senses3d> 
     Ok(senses)
 }
 
+/// Keep exactly the ordered prefix that can be used in one tick. The last
+/// field of every key is an input position, so even ties have a total order.
+fn prefix<T: Ord>(items: &mut Vec<T>, count: usize) {
+    if items.len() > count {
+        items.select_nth_unstable(count);
+        items.truncate(count);
+    }
+    items.sort_unstable();
+}
+
+fn waiting(minds: &mut [Mind], tick: Tick, every: u64) -> Vec<(Option<u64>, usize)> {
+    let now = tick.number().0;
+    let mut due = Vec::new();
+    for (index, mind) in minds.iter_mut().enumerate() {
+        // Whoever sees 0 metres far needs no look to see nobody.
+        if mind.senses.reach <= 0 || mind.down {
+            mind.senses.see(&[], tick);
+            continue;
+        }
+        // A tick that is still to come is from before a save was loaded.
+        let last = mind.senses.looked.filter(|&when| when <= now);
+        if last.is_none_or(|when| now - when >= every) {
+            due.push((last, index));
+        }
+    }
+    prefix(&mut due, LOOKS);
+    due
+}
+
+fn watched_layers(minds: &[Mind], due: &[(Option<u64>, usize)]) -> smallvec::SmallVec<[Layer; 4]> {
+    let mut layers = smallvec::SmallVec::new();
+    for &(_, index) in due {
+        layers.extend(minds[index].senses.of.into_iter().flatten());
+    }
+    layers.sort_unstable();
+    layers.dedup();
+    layers
+}
+
 /// Have those who have waited longest look round.
 fn look(
     minds: &mut [Mind],
@@ -383,31 +422,12 @@ fn look(
     let tree = family.tree();
     let now = tick.number().0;
     let every = EVERY.ticks(tick.rate).max(1);
-    // Whoever sees 0 metres far needs no look to see nobody.
-    let blind = |mind: &Mind| mind.senses.reach <= 0 || mind.down;
-    for mind in minds.iter_mut().filter(|mind| blind(mind)) {
-        mind.senses.see(&[], tick);
-    }
-    let mut due: Vec<(Option<u64>, usize)> = minds
-        .iter()
-        .enumerate()
-        .filter(|(_, mind)| !blind(mind))
-        .filter(|(_, mind)| {
-            let looked = mind.senses.looked;
-            // A tick that is still to come is from before a save was loaded.
-            looked.is_none_or(|looked| looked > now || now - looked >= every)
-        })
-        .map(|(index, mind)| (mind.senses.looked.filter(|&looked| looked <= now), index))
-        .collect();
-    due.sort_unstable();
-    due.truncate(LOOKS);
+    let due = waiting(minds, tick, every);
     if due.is_empty() {
         return;
     }
-    let watched = |collider: &Collider3d| {
-        let mut watchers = due.iter().map(|&(_, index)| &minds[index].senses);
-        watchers.any(|senses| senses.of.contains(&Some(collider.layer())))
-    };
+    let layers = watched_layers(minds, &due);
+    let watched = |collider: &Collider3d| layers.binary_search(&collider.layer()).is_ok();
     let people = walkers.iter();
     let people = people.map(|(who, _, at, collider, ..)| (who, at, collider));
     let people = people.filter(|(_, _, collider)| watched(collider));
@@ -421,6 +441,8 @@ fn look(
         Body::new(tree, who, &place(family, who, own), collider)
     }));
     let mut solids: Option<Vec<Hides>> = None;
+    let mut near = Vec::new();
+    let mut seen = Vec::new();
     let mut left = LOOKS;
     for (last, index) in due {
         if left == 0 {
@@ -429,7 +451,7 @@ fn look(
         let Mind {
             watcher, senses, ..
         } = &mut minds[index];
-        let near = candidates(watcher, senses, &bodies);
+        candidates(watcher, senses, &bodies, &mut near);
         left = left.saturating_sub(near.len().max(1));
         let hides = match &solids {
             _ if near.is_empty() => &[][..],
@@ -441,9 +463,13 @@ fn look(
                 solids.insert(Hides::of(tree, others))
             }
         };
-        let seen = near.into_iter();
-        let seen = seen.filter(|body| watcher.views(senses, body, hides, level) == View::Seen);
-        let seen: Vec<Body> = seen.copied().collect();
+        seen.clear();
+        for &(.., position) in &near {
+            let body = &bodies[position];
+            if watcher.views(senses, body, hides, level) == View::Seen {
+                seen.push(*body);
+            }
+        }
         senses.see(&seen, tick);
         // Those who begin in one tick are spread over the ticks from their second look on.
         let spread = index as u64 % every;
@@ -456,25 +482,26 @@ fn look(
 }
 
 /// The bodies that are worth a ray: whom he sees already, and the nearest that he could see.
-fn candidates<'a>(watcher: &Watcher, senses: &Senses3d, bodies: &'a [Body]) -> Vec<&'a Body> {
-    let near = bodies.iter().filter(|body| {
-        body.who != watcher.who
-            && senses.watches(body)
-            && body.feet.distance(senses.at) <= senses.reach + 3
-    });
-    let known = |body: &Body| {
-        let mut seen = senses.known.iter().flatten();
-        seen.any(|known| known.who == Some(body.who) && known.how == How::Seen)
-    };
-    let mut near: Vec<_> = near
-        .map(|body| (!known(body), body.feet.distance(senses.at), body.who, body))
-        .collect();
-    near.sort_by(|one, two| {
-        let by = |it: &(bool, Num, Entity, &Body)| (it.0, it.1.0.to_bits(), it.2);
-        by(one).cmp(&by(two))
-    });
-    near.truncate(LOOKS_AT);
-    near.into_iter().map(|(.., body)| body).collect()
+fn candidates(
+    watcher: &Watcher,
+    senses: &Senses3d,
+    bodies: &[Body],
+    near: &mut Vec<(bool, u32, Entity, usize)>,
+) {
+    near.clear();
+    let reach = senses.reach + 3;
+    for (index, body) in bodies.iter().enumerate() {
+        if body.who == watcher.who || !senses.watches(body) {
+            continue;
+        }
+        let distance = body.feet.distance(senses.at);
+        if distance <= reach {
+            let mut seen = senses.known.iter().flatten();
+            let known = seen.any(|known| known.who == Some(body.who) && known.how == How::Seen);
+            near.push((!known, distance.0.to_bits(), body.who, index));
+        }
+    }
+    prefix(near, LOOKS_AT);
 }
 
 impl Mind {
