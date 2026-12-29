@@ -38,30 +38,21 @@ pub async fn open_device<G: Game>(
     game: &G,
 ) -> Result<thrum_render::capabilities::OpenedDevice, thrum_render::capabilities::HardwareLaunchError>
 {
-    open_metal(game.hardware_requests(), game.prefer_apple_tile_with()).await
+    open_metal(&game.host_app()).await
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) async fn open_metal(
-    hardware: &[thrum_render::capabilities::HardwareRequest],
-    prefer_apple_tile_with: &[thrum_render::capabilities::HardwareFeature],
+    app: &crate::HostApp,
 ) -> Result<thrum_render::capabilities::OpenedDevice, thrum_render::capabilities::HardwareLaunchError>
 {
-    use thrum_render::capabilities::{DeviceRecipe, Recipe, metal_instance};
-
+    use thrum_render::capabilities::{DeviceProfile, FIRST_DEVICE_GENERATION, metal_instance};
     let instance = metal_instance();
-    let mut opened = DeviceRecipe {
-        hardware,
-        ..DeviceRecipe::default()
-    }
-    .open(&instance, None)
-    .await?;
-    if prefer_apple_tile_with
-        .iter()
-        .any(|&feature| opened.capabilities.hardware_enabled(feature))
-    {
-        opened.capabilities = opened.capabilities.with_preferred_recipe(Recipe::AppleTile);
-    }
+    let mut opened = app
+        .recipe(DeviceProfile::Native, FIRST_DEVICE_GENERATION, None, false)
+        .open(&instance, None)
+        .await?;
+    opened.capabilities = app.resolve(opened.capabilities);
     Ok(opened)
 }
 
@@ -559,7 +550,7 @@ impl<G: Game> Offscreen<G> {
         #[cfg(live_shaders)]
         if let Some(opened) = crate::engine_shaders::remake(
             &mut self.host,
-            self.game.hardware_requests(),
+            || self.game.host_app(),
             Some(SurfaceProfile {
                 format: self.format,
                 extent: self.extent,

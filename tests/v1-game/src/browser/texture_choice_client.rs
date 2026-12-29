@@ -185,6 +185,15 @@ struct ChoiceGame {
 }
 
 impl Game for ChoiceGame {
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::ThreeD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        }
+    }
+
     type World = StillWorld;
     type Scene = Overhead;
     type Edits = NoEdits;

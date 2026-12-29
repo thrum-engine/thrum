@@ -2109,18 +2109,19 @@ impl SkyGame {
 
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 impl Game for SkyGame {
+    fn host_app(&self) -> crate::HostApp {
+        crate::HostApp {
+            scene: thrum_render::runtime::SceneKind::ThreeD,
+            hardware: self.look.hardware_requests().to_vec(),
+            prefer_apple_tile_with: self.look.prefer_apple_tile_with().to_vec(),
+            supports_edr: false,
+        }
+    }
+
     type World = StillWorld;
     type Scene = SkyScene;
     type Edits = SkyEdits;
     type Readback = ();
-
-    fn hardware_requests(&self) -> &[thrum_render::capabilities::HardwareRequest] {
-        self.look.hardware_requests()
-    }
-
-    fn prefer_apple_tile_with(&self) -> &[thrum_render::capabilities::HardwareFeature] {
-        self.look.prefer_apple_tile_with()
-    }
 
     fn observe_frame(&mut self, sample: &thrum_render::runtime::FrameSample) {
         self.ambient_observer.completed(sample);

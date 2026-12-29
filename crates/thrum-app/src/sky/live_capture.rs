@@ -170,7 +170,7 @@ impl Live {
         );
         let remade = crate::engine_shaders::remake(
             host,
-            Game::hardware_requests(&self.game),
+            || Game::host_app(&self.game),
             self.still.frame_config().surface,
         )
         .map_err(|error| error.to_string())?;

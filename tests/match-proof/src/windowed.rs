@@ -45,6 +45,15 @@ impl WindowMatch {
 }
 
 impl Game for WindowMatch {
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::TwoD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        }
+    }
+
     type World = DrivenWorld<Driver>;
     type Scene = CrowdScene;
     type Edits = NoEdits;

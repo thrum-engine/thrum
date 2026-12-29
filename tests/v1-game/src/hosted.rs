@@ -113,20 +113,28 @@ pub(crate) trait RuntimeSetup {
 }
 
 impl<T: RuntimeSetup> Game for HostedGame<T> {
+    fn host_app(&self) -> thrum_app::HostApp {
+        #[cfg(target_os = "macos")]
+        let app = thrum_app::HostApp {
+            scene: self.0.mac_scene_kind(),
+            hardware: self.0.hardware_requests().to_vec(),
+            prefer_apple_tile_with: self.0.prefer_apple_tile_with().to_vec(),
+            supports_edr: self.0.supports_edr(),
+        };
+        #[cfg(not(target_os = "macos"))]
+        let app = thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::ThreeD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        };
+        app
+    }
+
     type World = GameWorld;
     type Scene = GameScene;
     type Edits = ControlEdits;
     type Readback = Readback;
-
-    #[cfg(target_os = "macos")]
-    fn hardware_requests(&self) -> &[thrum_render::capabilities::HardwareRequest] {
-        self.0.hardware_requests()
-    }
-
-    #[cfg(target_os = "macos")]
-    fn prefer_apple_tile_with(&self) -> &[thrum_render::capabilities::HardwareFeature] {
-        self.0.prefer_apple_tile_with()
-    }
 
     #[cfg(target_os = "macos")]
     fn window_device_fault(&self) -> Option<thrum_app::WindowDeviceFault> {
@@ -136,16 +144,6 @@ impl<T: RuntimeSetup> Game for HostedGame<T> {
     #[cfg(target_os = "macos")]
     fn selection_report(&self) -> Option<String> {
         self.0.selection_report()
-    }
-
-    #[cfg(target_os = "macos")]
-    fn mac_scene_kind(&self) -> thrum_render::runtime::SceneKind {
-        self.0.mac_scene_kind()
-    }
-
-    #[cfg(target_os = "macos")]
-    fn supports_edr(&self) -> bool {
-        self.0.supports_edr()
     }
 
     #[cfg(all(target_os = "macos", feature = "proving"))]

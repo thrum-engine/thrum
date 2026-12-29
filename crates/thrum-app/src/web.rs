@@ -353,14 +353,20 @@ where
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(WebHostError::Surface)?,
     );
-    let recovery =
-        recovery::Recovery::new(instance.clone(), Rc::clone(&surface), generation, options);
+    let recovery = recovery::Recovery::new(
+        instance.clone(),
+        Rc::clone(&surface),
+        generation,
+        options,
+        game.host_app(),
+    );
     let gpu = recovery::open_canvas_device(
         &instance,
         &surface,
         [canvas.width().max(1), canvas.height().max(1)],
         generation,
         recovery.options(),
+        &recovery.app,
     )
     .await?;
     let profiles = ProfileState::opened(DeviceProfiles::of(&gpu.capabilities));

@@ -49,12 +49,18 @@ impl<G: MobileGame> Shell<G> {
     /// Let the system's reader find the game in this window, which is not shown yet.
     #[expect(unsafe_code, reason = "the reader asks the window's own view")]
     pub(super) fn listen(&mut self, window: &Window) {
-        // A scene that comes back has a new view, and the reader begins again.
-        self.voice = Voice::default();
+        let previous = std::mem::take(&mut self.voice);
         let handle = window.window_handle().map(|handle| handle.as_raw());
         if let Ok(RawWindowHandle::UiKit(handle)) = handle {
             // SAFETY: The view is the new window's, which the reader keeps.
-            let reader = unsafe { Reader::new(handle.ui_view.as_ptr(), self.options.title) };
+            let mut reader = unsafe { Reader::new(handle.ui_view.as_ptr(), self.options.title) };
+            if let Some(old) = previous.reader {
+                reader.carry_from(&old);
+                if previous.writing.is_some() {
+                    window.set_ime_allowed(true);
+                }
+                self.voice.writing = previous.writing;
+            }
             self.voice.reader = Some(reader);
         }
     }

@@ -15,9 +15,7 @@ use std::{
 use thrum_asset_gpu::AwaitDrawnError;
 #[cfg(target_os = "macos")]
 use thrum_render::{
-    capabilities::{
-        DeviceContext, HardwareFeature, HardwareLaunchError, HardwareRequest, OpenedDevice,
-    },
+    capabilities::{DeviceContext, HardwareLaunchError, OpenedDevice},
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameConfig, RenderWorld, SurfaceOutput},
     synthetic::OUTPUT_FORMAT,
@@ -437,7 +435,13 @@ fn reload(name: &str, game: &mut SkyGame, host: &mut Host, still: &Still) -> Res
 #[cfg(target_os = "macos")]
 pub async fn headless_device()
 -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
-    open_headless(&[], &[]).await
+    open_headless(&crate::HostApp {
+        scene: thrum_render::runtime::SceneKind::ThreeD,
+        hardware: Vec::new(),
+        prefer_apple_tile_with: Vec::new(),
+        supports_edr: false,
+    })
+    .await
 }
 
 /// Open the headless Metal device for `game`: [`headless_device`], plus the optional ray
@@ -451,20 +455,19 @@ pub async fn headless_device_for(
     game: &SkyGame,
 ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
     use crate::Game;
-    open_headless(game.hardware_requests(), game.prefer_apple_tile_with()).await
+    open_headless(&game.host_app()).await
 }
 
 #[cfg(target_os = "macos")]
 async fn open_headless(
-    hardware: &[HardwareRequest],
-    prefer_apple_tile_with: &[HardwareFeature],
+    app: &crate::HostApp,
 ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
     let OpenedDevice {
         device,
         queue,
         capabilities,
         ..
-    } = crate::offscreen::open_metal(hardware, prefer_apple_tile_with)
+    } = crate::offscreen::open_metal(app)
         .await
         .map_err(|error| match error {
             HardwareLaunchError::Adapter(error) => HeadlessDeviceError::Adapter(error),

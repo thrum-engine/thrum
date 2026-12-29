@@ -75,6 +75,9 @@ pub type MobileHost<G> = RenderWorld<<G as MobileGame>::World, <G as MobileGame>
 
 /// Game code called by the shared iOS shell. UIKit and drawable ownership stay in the shell.
 pub trait MobileGame: Sized + Send + 'static {
+    /// The same declaration used by window, browser and offscreen shells.
+    fn host_app(&self) -> crate::HostApp;
+
     /// Simulation world read by the frame runtime.
     type World: FrameWorld + Send + 'static;
     /// Scene source that turns publications into render data.

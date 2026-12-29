@@ -120,6 +120,16 @@ struct SdkInput {
 }
 
 impl MobileGame for SdkMobile {
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::Game::host_app(
+            self.hosted
+                .lock()
+                .expect("iOS host declaration")
+                .as_ref()
+                .expect("declare before prepare"),
+        )
+    }
+
     type World = World;
     type Scene = Source;
     type Presentation = SdkPresentation;

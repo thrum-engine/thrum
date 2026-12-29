@@ -234,9 +234,13 @@ impl CrowdStatus {
 }
 
 impl Game for CrowdStatus {
-    #[cfg(target_os = "macos")]
-    fn mac_scene_kind(&self) -> thrum_render::runtime::SceneKind {
-        thrum_render::runtime::SceneKind::TwoD
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::TwoD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        }
     }
 
     type World = CrowdWorld;

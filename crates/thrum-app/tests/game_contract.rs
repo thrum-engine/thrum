@@ -57,6 +57,10 @@ fn game_receives_portable_keys_frame_edits_and_offscreen_readback() {
     }
 
     impl Game for GameProbe {
+        fn host_app(&self) -> thrum_app::HostApp {
+            self.sky.host_app()
+        }
+
         type World = StillWorld;
         type Scene = SkyScene;
         type Edits = ProbeEdits;

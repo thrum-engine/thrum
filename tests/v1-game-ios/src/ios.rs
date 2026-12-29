@@ -66,6 +66,15 @@ pub(super) struct Presentation {
 }
 
 impl MobileGame for V1 {
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::ThreeD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        }
+    }
+
     type World = GameWorld;
     type Scene = GameScene;
     type Presentation = Presentation;

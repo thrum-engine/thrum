@@ -147,11 +147,15 @@ func thrumIOSAttachView(_ rawView: UnsafeMutableRawPointer) {
 // squeezes a landscape drawable into the still-portrait animating bounds. At
 // rest the drawable matches the bounds, so this changes nothing there.
 @_cdecl("thrum_ios_fit_layer")
-func thrumIOSFitLayer(_ rawView: UnsafeMutableRawPointer) -> Int32 {
+func thrumIOSFitLayer(_ rawView: UnsafeMutableRawPointer, _ extended: Int32) -> Int32 {
     let view = Unmanaged<UIView>.fromOpaque(rawView).takeUnretainedValue()
     var count: Int32 = 0
     for layer in view.layer.sublayers ?? [] where layer is CAMetalLayer {
         layer.contentsGravity = .resizeAspect
+        if let metal = layer as? CAMetalLayer, #available(iOS 16.0, *) {
+            metal.wantsExtendedDynamicRangeContent = extended != 0
+            metal.colorspace = extended == 0 ? nil : CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        }
         count += 1
     }
     return count

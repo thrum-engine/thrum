@@ -877,7 +877,7 @@ impl<G: WindowGame + 'static> App<G> {
         );
         self.window_mode = Some(window_mode::WindowMode::attach(window)?);
         self.window = Some(Arc::clone(window));
-        self.scene_kind = self.game.mac_scene_kind();
+        self.scene_kind = self.game.host_app().scene;
         self.refresh_monitor_period();
         self.sample_output()
     }
@@ -1016,7 +1016,7 @@ impl<G: WindowGame + 'static> App<G> {
                 .create_surface(Arc::clone(&window))
                 .map_err(|error| format!("surface: {error}"))?,
         );
-        if self.game.supports_edr()
+        if self.game.host_app().supports_edr
             && self.extent_capture.is_none()
             && (self.transition_proof.is_none()
                 || self.display_options.is_some()
@@ -1034,8 +1034,7 @@ impl<G: WindowGame + 'static> App<G> {
         let recipe = WindowDevice {
             instance,
             surface,
-            hardware: self.game.hardware_requests().to_vec(),
-            prefer_apple_tile_with: self.game.prefer_apple_tile_with().to_vec(),
+            app: self.game.host_app(),
             device_fault: self.game.window_device_fault(),
             #[cfg(native_pinned_metal)]
             metal_preparation: self.config.metal_preparation.clone(),

@@ -44,6 +44,8 @@ pub mod frame;
 #[cfg(feature = "dev-link")]
 pub mod frame_costs;
 mod game;
+mod host;
+pub use host::HostApp;
 #[cfg(all(feature = "gamepad", target_os = "macos"))]
 pub mod gamepad;
 #[cfg(any(target_os = "macos", target_os = "ios", target_arch = "wasm32"))]

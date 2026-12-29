@@ -15,8 +15,8 @@ use super::{MobileGame, MobileHost, MobileOptions, MobilePrepared, SceneRequest}
 use crate::Gpu as PrepareGpu;
 use thrum_render::{
     capabilities::{
-        DeviceRecipe, DeviceWatch, FIRST_DEVICE_GENERATION, OpenedDevice, PREFERRED_SDR_FORMAT,
-        configure_surface, sdr_surface_format,
+        DeviceProfile, DeviceWatch, FIRST_DEVICE_GENERATION, OpenedDevice, PREFERRED_SDR_FORMAT,
+        configure_surface,
     },
     frame::{FrameWorker, TargetLeadStatus, display_target_lead},
     present::SurfaceProfile,
@@ -274,6 +274,7 @@ struct Gpu<G: MobileGame> {
 }
 
 struct Owner<G: MobileGame> {
+    app: crate::HostApp,
     game: G,
     capture: super::capture::Recorder,
     lease: Arc<Lease>,
@@ -315,6 +316,7 @@ pub(super) fn start<G: MobileGame>(
         recover_held,
     } = wakes;
     let mut owner = Owner {
+        app: game.host_app(),
         game,
         capture: super::capture::Recorder::default(),
         lease,
@@ -457,23 +459,25 @@ impl<G: MobileGame> Owner<G> {
             queue,
             capabilities,
             watch,
-        } = pollster::block_on(DeviceRecipe::default().open_with_wake(
-            instance,
-            None,
-            move |generation| {
-                wake(generation);
-            },
-        ))
+        } = pollster::block_on(
+            self.app
+                .recipe(DeviceProfile::Native, FIRST_DEVICE_GENERATION, None, false)
+                .open_with_wake(instance, None, move |generation| {
+                    wake(generation);
+                }),
+        )
         .map_err(|error| error.to_string())?;
+        let capabilities = self.app.resolve(capabilities);
         // Adapter selection cannot hold the revocable surface lease while the
         // request runs. Check the live format offer when the lease is current.
         let format = self
             .lease
             .section(epoch, |leased| {
-                sdr_surface_format(&leased.surface.get_capabilities(&adapter).formats)
+                self.app
+                    .format(&leased.surface.get_capabilities(&adapter).formats)
             })
             .unwrap_or(Some(PREFERRED_SDR_FORMAT))
-            .ok_or("no supported iOS SDR surface format")?;
+            .ok_or("no supported iOS surface format")?;
         let extent = [extent[0].max(1), extent[1].max(1)];
         let prepared = pollster::block_on(self.game.prepare(
             PrepareGpu {
@@ -652,11 +656,9 @@ impl<G: MobileGame> Owner<G> {
             capabilities,
             watch,
         } = pollster::block_on(
-            DeviceRecipe {
-                generation,
-                ..Default::default()
-            }
-            .open_with_wake(&instance, None, move |generation| wake(generation)),
+            self.app
+                .recipe(DeviceProfile::Native, generation, None, false)
+                .open_with_wake(&instance, None, move |generation| wake(generation)),
         )
         .map_err(|error| RecoverFault::Failed(error.to_string()))?;
         if watch.is_lost() {
@@ -666,6 +668,7 @@ impl<G: MobileGame> Owner<G> {
         if extent.contains(&0) {
             return Err(RecoverFault::Deferred);
         }
+        let capabilities = self.app.resolve(capabilities);
         let mut prepared = pollster::block_on(inputs.prepare(
             &capabilities,
             &queue,
@@ -793,6 +796,7 @@ impl<G: MobileGame> Owner<G> {
         let bits = u32::try_from(self.signals.headroom.load(Ordering::Acquire)).unwrap_or_default();
         reply.platform.headroom = f32::from_bits(bits).max(1.0);
         reply.platform.format = Some(gpu.format);
+        gpu.host.set_display_headroom(reply.platform.headroom);
         let usable = !request.extent.contains(&0);
         let ready = if !request.platform.present || !usable {
             reply.platform.status = SurfaceStatus::Denied;

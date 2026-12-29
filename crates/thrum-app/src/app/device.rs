@@ -9,8 +9,7 @@ use super::{display::Headroom, output_scale::OutputRequest};
 use crate::WindowDeviceFault;
 
 use thrum_render::capabilities::{
-    DeviceContext, DeviceRecipe, DeviceRestriction, DeviceWatch, HardwareFeature, HardwareRequest,
-    OpenedDevice, Recipe, sdr_surface_config,
+    DeviceContext, DeviceProfile, DeviceRestriction, DeviceWatch, OpenedDevice, sdr_surface_config,
 };
 use winit::event_loop::EventLoopProxy;
 
@@ -19,8 +18,7 @@ use super::UserEvent;
 pub(super) struct WindowDevice {
     pub(super) instance: wgpu::Instance,
     pub(super) surface: Arc<wgpu::Surface<'static>>,
-    pub(super) hardware: Vec<HardwareRequest>,
-    pub(super) prefer_apple_tile_with: Vec<HardwareFeature>,
+    pub(super) app: crate::HostApp,
     pub(super) device_fault: Option<WindowDeviceFault>,
     #[cfg(native_pinned_metal)]
     pub(super) metal_preparation: Option<thrum_render::capabilities::metallib::Preparation>,
@@ -70,12 +68,12 @@ impl WindowDevice {
                     ..Default::default()
                 }
             });
-        let recipe = DeviceRecipe {
+        let recipe = self.app.recipe(
+            DeviceProfile::Native,
             generation,
-            restriction: restriction.as_ref(),
-            hardware: &self.hardware,
-            ..Default::default()
-        };
+            restriction.as_ref(),
+            false,
+        );
         let OpenedDevice {
             adapter,
             device,
@@ -111,13 +109,7 @@ impl WindowDevice {
         if self.device_fault == Some(WindowDeviceFault::HideAppleTileFacts) {
             capabilities = capabilities.without_apple_tile_facts();
         }
-        if self
-            .prefer_apple_tile_with
-            .iter()
-            .any(|&feature| capabilities.hardware_enabled(feature))
-        {
-            capabilities = capabilities.with_preferred_recipe(Recipe::AppleTile);
-        }
+        capabilities = self.app.resolve(capabilities);
         #[cfg(native_pinned_metal)]
         capabilities.set_metal_preparation(self.metal_preparation.clone());
         let config = sdr_surface_config(&self.surface, &adapter, output.extent())

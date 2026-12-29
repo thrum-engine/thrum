@@ -179,14 +179,13 @@ struct FocusOnOpen;
 pub(super) struct Hosted {
     game: Option<RunningGame>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
-    hardware: Vec<thrum_render::capabilities::HardwareRequest>,
+    app: thrum_app::HostApp,
     /// Draw at the picture's own size whatever it costs, where nobody plays to feel the rate.
     #[cfg(target_os = "macos")]
     offscreen: bool,
     /// Draw all of a picture before it is taken, with nothing that would come a moment later.
     #[cfg(target_os = "macos")]
     still: bool,
-    prefer_apple_tile_with: &'static [thrum_render::capabilities::HardwareFeature],
     assets: Assets,
     cooked: Option<CookedSource>,
     input: SharedInput,
@@ -362,8 +361,16 @@ impl Hosted {
             thrum_render::look::Look::reference()
         };
         Ok(Self {
-            hardware: hardware(&look),
-            prefer_apple_tile_with: look.prefer_apple_tile_with(),
+            app: thrum_app::HostApp {
+                scene: if game.is_3d() {
+                    thrum_render::runtime::SceneKind::ThreeD
+                } else {
+                    thrum_render::runtime::SceneKind::TwoD
+                },
+                hardware: hardware(&look),
+                prefer_apple_tile_with: look.prefer_apple_tile_with().to_vec(),
+                supports_edr: true,
+            },
             #[cfg(target_os = "macos")]
             offscreen: false,
             #[cfg(target_os = "macos")]
@@ -558,27 +565,14 @@ impl Edits for ScreenEdits {
 }
 
 impl Game for Hosted {
+    fn host_app(&self) -> thrum_app::HostApp {
+        self.app.clone()
+    }
+
     type World = World;
     type Scene = Source;
     type Edits = ScreenEdits;
     type Readback = Readback;
-
-    fn hardware_requests(&self) -> &[thrum_render::capabilities::HardwareRequest] {
-        &self.hardware
-    }
-
-    fn prefer_apple_tile_with(&self) -> &[thrum_render::capabilities::HardwareFeature] {
-        self.prefer_apple_tile_with
-    }
-
-    #[cfg(target_os = "macos")]
-    fn mac_scene_kind(&self) -> thrum_render::runtime::SceneKind {
-        if matches!(&self.game, Some(game) if game.is_3d()) {
-            thrum_render::runtime::SceneKind::ThreeD
-        } else {
-            thrum_render::runtime::SceneKind::TwoD
-        }
-    }
 
     #[cfg(target_os = "macos")]
     fn inline_world(

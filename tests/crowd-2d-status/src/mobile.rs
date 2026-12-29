@@ -48,6 +48,15 @@ pub struct MobileInput {
 }
 
 impl MobileGame for MobileCrowd {
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::TwoD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        }
+    }
+
     type World = CrowdWorld;
     type Scene = StatusScene;
     type Presentation = Arc<Mutex<[f64; 2]>>;

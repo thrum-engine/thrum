@@ -187,16 +187,8 @@ pub trait Game {
     /// A small value read on the render owner after each job and observed on the main thread.
     type Readback: Send + 'static;
 
-    /// Explicit launch hardware preferences and requirements, retained on device recovery.
-    fn hardware_requests(&self) -> &[thrum_render::capabilities::HardwareRequest] {
-        &[]
-    }
-
-    /// Hardware features that, when enabled on an opened device, state a host preference
-    /// for the Apple tile recipe when no explicit recipe is named.
-    fn prefer_apple_tile_with(&self) -> &[thrum_render::capabilities::HardwareFeature] {
-        &[]
-    }
+    /// One declaration for the first device, retries and recovery.
+    fn host_app(&self) -> crate::HostApp;
 
     /// Explicit diagnostic fault injected into the Mac window's device open path.
     #[cfg(target_os = "macos")]
@@ -209,18 +201,6 @@ pub trait Game {
     #[cfg(target_os = "macos")]
     fn selection_report(&self) -> Option<String> {
         None
-    }
-
-    /// Scene kind selected before the Mac window prepares its surface.
-    #[cfg(target_os = "macos")]
-    fn mac_scene_kind(&self) -> thrum_render::runtime::SceneKind {
-        thrum_render::runtime::SceneKind::ThreeD
-    }
-
-    /// Declare EDR support to receive a float surface on an eligible display.
-    /// A 2D game makes the same declaration as a 3D game. Return `true` to opt in.
-    fn supports_edr(&self) -> bool {
-        false
     }
 
     /// Prepare the runtime on the shell's first device. `world_advanced` wakes the shell when

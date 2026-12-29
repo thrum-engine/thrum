@@ -188,7 +188,7 @@ extern "C" fn thrum_ios_shell_command(code: i32) {
 unsafe extern "C" {
     fn thrum_ios_attach_view(view: *mut std::ffi::c_void);
     fn thrum_ios_detach_view(view: *mut std::ffi::c_void);
-    fn thrum_ios_fit_layer(view: *mut std::ffi::c_void) -> i32;
+    fn thrum_ios_fit_layer(view: *mut std::ffi::c_void, extended: i32) -> i32;
     fn thrum_ios_live_detached_windows() -> i32;
     fn thrum_ios_start_display_link() -> i32;
     fn thrum_ios_stop_display_link();
@@ -238,7 +238,7 @@ fn attach_to_scene(window: &Window) -> Result<(), String> {
     unsafe_code,
     reason = "the live main-thread Winit window owns this UIView for the call"
 )]
-fn fit_layer(window: &Window) -> Result<i32, String> {
+fn fit_layer(window: &Window, extended: bool) -> Result<i32, String> {
     let handle = window
         .window_handle()
         .map_err(|error| format!("iOS window handle: {error}"))?;
@@ -247,7 +247,7 @@ fn fit_layer(window: &Window) -> Result<i32, String> {
     };
     // SAFETY: Winit owns `window` and its UIView across this synchronous call
     // on UIKit's main thread; Swift does not retain the pointer.
-    Ok(unsafe { thrum_ios_fit_layer(view.ui_view.as_ptr()) })
+    Ok(unsafe { thrum_ios_fit_layer(view.ui_view.as_ptr(), i32::from(extended)) })
 }
 
 /// Close a window whose surface is gone: hide it, take it out of the scene
@@ -291,6 +291,7 @@ enum State {
 struct Shell<G: MobileGame> {
     options: MobileOptions,
     game: Option<G>,
+    surface_format: Option<wgpu::TextureFormat>,
     route: bool,
     instance: wgpu::Instance,
     lease: Arc<Lease>,
@@ -350,6 +351,7 @@ impl<G: MobileGame> Shell<G> {
             route: options.witness.is_some(),
             options,
             game: Some(game),
+            surface_format: None,
             instance: thrum_render::capabilities::metal_instance(),
             lease: Arc::new(Lease::new()),
             signals: Arc::new(Signals::default()),
@@ -413,11 +415,13 @@ impl<G: MobileGame> Shell<G> {
                 .instance
                 .create_surface(Arc::clone(&window))
                 .map_err(|error| format!("iOS surface: {error}"))?;
-            if fit_layer(&window)? != 1 {
+            if fit_layer(
+                &window,
+                self.surface_format == Some(wgpu::TextureFormat::Rgba16Float),
+            )? != 1
+            {
                 return Err("iOS surface did not add one Metal layer".into());
             }
-            #[cfg(feature = "interface")]
-            self.listen(&window);
             (window, surface)
         };
         let epoch = match self.lease.try_install(surface) {
@@ -428,6 +432,8 @@ impl<G: MobileGame> Shell<G> {
                 return Ok(None);
             }
         };
+        #[cfg(feature = "interface")]
+        self.listen(&window);
         attach_to_scene(&window)?;
         if self.hidden {
             window.set_visible(false);
@@ -903,6 +909,12 @@ impl<G: MobileGame> Shell<G> {
                 self.witness.prepare_thread = thread.unwrap_or_default();
                 self.witness.adapter = prepared.adapter;
                 self.witness.format = format!("{:?}", prepared.format);
+                self.surface_format = Some(prepared.format);
+                if let Some(window) = &self.window
+                    && fit_layer(window, prepared.format == wgpu::TextureFormat::Rgba16Float)? != 1
+                {
+                    return Err("iOS prepared surface has no Metal layer".into());
+                }
                 self.install(prepared.scene)?;
                 self.witness.device_generation = self.device_generation;
                 if self.state == State::Starting {

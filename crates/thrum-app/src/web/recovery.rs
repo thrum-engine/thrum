@@ -11,7 +11,7 @@ use crate::surface::{SurfaceAction, surface_action};
 
 use thrum_render::{
     capabilities::{
-        DeviceContext, DeviceProfile, DeviceRecipe, DeviceRestriction, DeviceWatch, OpenedDevice,
+        DeviceContext, DeviceProfile, DeviceRestriction, DeviceWatch, OpenedDevice,
         configure_surface, sdr_surface_config,
     },
     present::SurfaceProfile,
@@ -45,6 +45,7 @@ pub(super) async fn open_canvas_device(
     extent: [u32; 2],
     generation: u64,
     options: DeviceOptions,
+    app: &crate::HostApp,
 ) -> Result<GraphicsDevice, WebHostError> {
     let DeviceOptions {
         compressed_textures,
@@ -61,23 +62,23 @@ pub(super) async fn open_canvas_device(
         queue,
         capabilities,
         watch: fault,
-    } = DeviceRecipe {
-        profile: DeviceProfile::Page,
-        generation,
-        restriction: (!remove_features.is_empty()).then_some(&restriction),
-        compressed_textures,
-        ..Default::default()
-    }
-    .open(instance, Some(surface))
-    .await
-    .map_err(WebHostError::Device)?;
+    } = app
+        .recipe(
+            DeviceProfile::Page,
+            generation,
+            (!remove_features.is_empty()).then_some(&restriction),
+            compressed_textures,
+        )
+        .open(instance, Some(surface))
+        .await
+        .map_err(WebHostError::Device)?;
     let config =
         sdr_surface_config(surface, &adapter, extent).ok_or(WebHostError::CanvasConfiguration)?;
     let name = capabilities.adapter().name.clone();
     Ok(GraphicsDevice {
         device,
         queue,
-        capabilities,
+        capabilities: app.resolve(capabilities),
         fault,
         config,
         adapter_name: if name.is_empty() {
@@ -103,8 +104,9 @@ impl Replacement {
         extent: [u32; 2],
         generation: u64,
         options: DeviceOptions,
+        app: &crate::HostApp,
     ) -> Result<Box<Self>, String> {
-        let gpu = open_canvas_device(instance, surface, extent, generation, options)
+        let gpu = open_canvas_device(instance, surface, extent, generation, options, app)
             .await
             .map_err(|error| error.to_string())?;
         let surface = SurfaceProfile {
@@ -197,6 +199,7 @@ impl Replacement {
 type Mailbox = Rc<RefCell<Option<Result<Box<Replacement>, String>>>>;
 
 pub(super) struct Recovery {
+    pub(super) app: crate::HostApp,
     instance: wgpu::Instance,
     surface: Rc<wgpu::Surface<'static>>,
     pending: Option<Mailbox>,
@@ -218,8 +221,10 @@ impl Recovery {
         surface: Rc<wgpu::Surface<'static>>,
         generation: u64,
         options: DeviceOptions,
+        app: crate::HostApp,
     ) -> Self {
         Self {
+            app,
             instance,
             surface,
             pending: None,
@@ -275,10 +280,12 @@ impl Recovery {
         self.error = None;
         self.pending = Some(pending);
         let options = self.options();
+        let app = self.app.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let result =
-                Replacement::prepare(&instance, &surface, inputs, extent, generation, options)
-                    .await;
+            let result = Replacement::prepare(
+                &instance, &surface, inputs, extent, generation, options, &app,
+            )
+            .await;
             if let Some(destination) = destination.upgrade() {
                 *destination.borrow_mut() = Some(result);
             }

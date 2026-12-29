@@ -803,22 +803,22 @@ fn ambient_occlusion_asks_for_ray_queries_and_apple_tile_only_when_traced() {
         },
     ] {
         let game = with(request);
-        assert_eq!(game.hardware_requests(), []);
-        assert_eq!(game.prefer_apple_tile_with(), []);
+        assert_eq!(game.host_app().hardware.as_slice(), []);
+        assert_eq!(game.host_app().prefer_apple_tile_with.as_slice(), []);
     }
     let traced = with(AmbientOcclusionRequest::Radius {
         metres: 0.5,
         preferred: AmbientOcclusionMethod::Traced,
     });
     assert_eq!(
-        traced.hardware_requests(),
+        traced.host_app().hardware.as_slice(),
         &[HardwareRequest {
             feature: HardwareFeature::RayQuery,
             required: false,
         }]
     );
     assert_eq!(
-        traced.prefer_apple_tile_with(),
+        traced.host_app().prefer_apple_tile_with.as_slice(),
         &[HardwareFeature::RayQuery]
     );
 }

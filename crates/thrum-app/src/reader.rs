@@ -26,23 +26,63 @@ struct Shared {
     /// Whether a reader listens, once it has begun or stopped.
     listens: Option<bool>,
     asks: Vec<ActionRequest>,
+    latest: Option<Arc<Description>>,
+}
+
+struct Description {
+    title: Arc<str>,
+    screen: Spoken,
+    scale: [f64; 2],
+}
+
+impl Description {
+    fn update(&self) -> TreeUpdate {
+        tree(&self.title, &self.screen, self.scale)
+    }
+}
+
+impl Shared {
+    fn remember(
+        &mut self,
+        title: &Arc<str>,
+        screen: &Spoken,
+        scale: [f64; 2],
+    ) -> Option<Arc<Description>> {
+        if self.latest.as_ref().is_some_and(|prior| {
+            prior.screen == *screen
+                && prior.scale.map(f64::to_bits) == scale.map(f64::to_bits)
+                && prior.title == *title
+        }) {
+            return None;
+        }
+        let current = Arc::new(Description {
+            title: Arc::clone(title),
+            screen: screen.clone(),
+            scale,
+        });
+        self.latest = Some(Arc::clone(&current));
+        Some(current)
+    }
 }
 
 /// The reader's side of one window.
 pub(crate) struct Reader {
     adapter: SubclassingAdapter,
     shared: Arc<Mutex<Shared>>,
-    title: String,
-    heard: Option<Spoken>,
+    title: Arc<str>,
 }
 
 struct Ears(Arc<Mutex<Shared>>);
 
 impl ActivationHandler for Ears {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.0.lock().expect("screen reader").listens = Some(true);
-        // The game describes its screen with its next picture.
-        None
+        let latest = {
+            let mut reader = self.0.lock().expect("screen reader");
+            reader.listens = Some(true);
+            reader.latest.clone()
+        };
+        // A reactivated adapter may be showing a screen that never moves.
+        latest.map(|description| description.update())
     }
 }
 
@@ -77,8 +117,7 @@ impl Reader {
         Self {
             adapter,
             shared,
-            title: title.to_owned(),
-            heard: None,
+            title: Arc::from(title),
         }
     }
 
@@ -89,12 +128,32 @@ impl Reader {
 
     /// Say what is on the screen now. `scale` takes a pixel of the picture to one of the window.
     pub(crate) fn hear(&mut self, spoken: &Spoken, scale: [f64; 2]) {
-        let title = &self.title;
-        let events = self.adapter.update_if_active(|| tree(title, spoken, scale));
+        let Some(description) =
+            self.shared
+                .lock()
+                .expect("screen reader")
+                .remember(&self.title, spoken, scale)
+        else {
+            return;
+        };
+        let events = self.adapter.update_if_active(|| description.update());
         if let Some(events) = events {
             events.raise();
         }
-        self.heard = Some(spoken.clone());
+    }
+
+    /// The new UIView has its own adapter. Preserve a quiet screen across a surface replacement.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn carry_from(&mut self, previous: &Self) {
+        let latest = previous
+            .shared
+            .lock()
+            .expect("screen reader")
+            .latest
+            .clone();
+        if let Some(description) = latest {
+            self.hear(&description.screen, description.scale);
+        }
     }
 
     /// Whether the window has the keyboard.
@@ -107,8 +166,11 @@ impl Reader {
 
     /// What the reader asks of the screen since the last call.
     pub(crate) fn asks(&self) -> Vec<Ask> {
-        let asked = std::mem::take(&mut self.shared.lock().expect("screen reader").asks);
-        let part = |id: u64| self.heard.as_ref().and_then(|heard| heard.part(id));
+        let (asked, latest) = {
+            let mut shared = self.shared.lock().expect("screen reader");
+            (std::mem::take(&mut shared.asks), shared.latest.clone())
+        };
+        let part = |id: u64| latest.as_ref().and_then(|heard| heard.screen.part(id));
         asked
             .into_iter()
             .filter_map(|request| ask(&request, part(request.target_node.0)))
@@ -245,6 +307,27 @@ fn node(part: &SpokenPart, scale: [f64; 2]) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reactivation_gets_the_last_tree_without_demanding_another_frame() {
+        let mut ears = Ears(Arc::default());
+        let title = Arc::from("Menu");
+        let screen = Spoken::default();
+        assert!(ears.request_initial_tree().is_none());
+        let mut shared = ears.0.lock().unwrap();
+        assert!(shared.remember(&title, &screen, [1.; 2]).is_some());
+        assert!(shared.remember(&title, &screen, [1.; 2]).is_none());
+        assert!(shared.remember(&title, &screen, [2.; 2]).is_some());
+        drop(shared);
+        assert!(ears.request_initial_tree().is_some());
+        assert!(
+            ears.0
+                .lock()
+                .unwrap()
+                .remember(&title, &screen, [2.; 2])
+                .is_none()
+        );
+    }
 
     fn part(id: u64, role: SpokenRole, words: &str) -> SpokenPart {
         SpokenPart {

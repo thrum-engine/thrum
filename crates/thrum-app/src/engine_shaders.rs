@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::LazyLock};
 
 use thrum_render::{
-    capabilities::{DeviceRecipe, HardwareRequest, OpenedDevice},
+    capabilities::{DeviceProfile, OpenedDevice},
     live_shaders,
     present::SurfaceProfile,
     runtime::{FrameError, FrameWorld, RenderWorld, SceneSource},
@@ -78,7 +78,7 @@ pub(crate) fn reload(name: &str) -> String {
 /// The device could not be opened, or the scene not prepared on it. The host keeps the old one.
 pub(crate) fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
     host: &mut RenderWorld<W, V>,
-    hardware: &[HardwareRequest],
+    declare: impl FnOnce() -> crate::HostApp,
     surface: Option<SurfaceProfile>,
 ) -> Result<Option<OpenedDevice>, FrameError> {
     if !live_shaders::take_remake() {
@@ -87,14 +87,11 @@ pub(crate) fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
     let current = host.device_capabilities();
     let generation = current.generation() + 1;
     let preferred = current.recipe().ok();
+    let app = declare();
     let open = || {
         pollster::block_on(
-            DeviceRecipe {
-                generation,
-                hardware,
-                ..DeviceRecipe::default()
-            }
-            .open(&INSTANCE, None),
+            app.recipe(DeviceProfile::Native, generation, None, false)
+                .open(&INSTANCE, None),
         )
         .map_err(|error| {
             FrameError::DeviceLost(format!("no device for the saved shaders: {error}"))
