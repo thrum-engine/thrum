@@ -157,9 +157,14 @@ impl SceneSource<SourceTick> for LiveSource {
         Policy::default().frame(source, alpha, extent, lighting)
     }
 
-    fn sample_materials(&self, _: SourceTick, _: f32, materials: &mut [MaterialRecord]) {
+    fn sample_material_rows(
+        &self,
+        _: SourceTick,
+        _: f32,
+        mut materials: crate::runtime::MaterialRows<'_>,
+    ) {
         for &(row, material) in &self.materials {
-            materials[row] = material;
+            *materials.get_mut(row).expect("prepared slot") = material;
         }
     }
 
@@ -297,8 +302,16 @@ async fn a_running_scene_draws_what_a_prepared_one_does(caps: &DeviceContext, qu
         ..glow
     };
     let before = live.capture_pixels().expect("before the broken material");
-    live.continuous_source_mut().materials = vec![(1, broken)];
+    // A picture can first restore the previous dress and then add its own.
+    // Validate the final value once, and restore the last valid GPU row on refusal.
+    live.continuous_source_mut().materials = vec![(1, MaterialRecord::default()), (1, broken)];
     assert_eq!(live.capture_pixels().expect("broken material"), before);
+    live.continuous_source_mut().materials.clear();
+    assert_eq!(live.capture_pixels().expect("after refusal"), before);
+    live.continuous_source_mut().materials = vec![(1, MaterialRecord::default())];
+    assert_ne!(live.capture_pixels().expect("undressed"), before);
+    live.continuous_source_mut().materials = vec![(1, glow)];
+    assert_eq!(live.capture_pixels().expect("restored"), before);
     live.continuous_source_mut().row = None;
     assert_eq!(live.capture_pixels().expect("released"), alone);
 }

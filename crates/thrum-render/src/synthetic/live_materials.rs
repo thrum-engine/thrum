@@ -7,18 +7,25 @@
 use crate::abi::{MATERIAL_BYTES, MaterialRecord, TextureClasses};
 
 use super::{PreparedSynthetic, RenderError, storage_buffer};
+use crate::resources::materials::{MaterialChanges, MaterialRows};
+
+/// Grain textures are made on the first laid surface and retained thereafter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Patterns {
+    Disabled,
+    Available,
+    Used,
+}
 
 pub(super) struct LiveMaterials {
     buffer: wgpu::Buffer,
     /// What the GPU table holds after the writes queued so far.
     uploaded: Vec<MaterialRecord>,
-    /// Reused list of the rows one update changes.
-    changed: Vec<usize>,
+    changes: MaterialChanges,
+    patterns: Patterns,
     classes: TextureClasses,
     /// The shaders were composed with light passing through surfaces.
     translucent: bool,
-    /// The shaders were composed with surfaces made by rule.
-    laid: bool,
     view_sheet: bool,
 }
 
@@ -32,8 +39,16 @@ impl LiveMaterials {
         view_sheet: bool,
     ) -> Result<Box<Self>, RenderError> {
         let mut bytes = Vec::with_capacity(size_of_val(materials));
+        let mut patterns = if laid {
+            Patterns::Available
+        } else {
+            Patterns::Disabled
+        };
         for material in materials {
             bytes.extend_from_slice(&pack(material, &classes, laid, view_sheet)?);
+            if material.flags[0] & MaterialRecord::LAID != 0 {
+                patterns = Patterns::Used;
+            }
         }
         Ok(Box::new(Self {
             buffer: storage_buffer(
@@ -44,10 +59,10 @@ impl LiveMaterials {
                 size_of_val(materials) as u64,
             ),
             uploaded: materials.to_vec(),
-            changed: Vec::with_capacity(materials.len()),
+            changes: MaterialChanges::new(materials.len()),
+            patterns,
             translucent: materials.iter().any(transmits),
             classes,
-            laid,
             view_sheet,
         }))
     }
@@ -56,9 +71,8 @@ impl LiveMaterials {
         &self.buffer
     }
 
-    /// The rows as the GPU holds them.
-    pub(super) fn rows(&self) -> &[MaterialRecord] {
-        &self.uploaded
+    pub(super) fn needs_grains(&self) -> bool {
+        self.patterns == Patterns::Used
     }
 
     pub(super) fn translucent(&self) -> bool {
@@ -93,27 +107,35 @@ impl LiveMaterials {
         &mut self,
         queue: &wgpu::Queue,
         materials: &mut [MaterialRecord],
+        recover: bool,
+        sample: impl FnOnce(MaterialRows<'_>),
     ) -> Result<usize, RenderError> {
         if materials.len() != self.uploaded.len() {
             return Err(RenderError::MaterialTableCapacity);
         }
         let mut refused = 0;
-        self.changed.clear();
-        for (row, (material, held)) in materials.iter_mut().zip(&mut self.uploaded).enumerate() {
-            if material == held {
-                continue;
-            }
-            if pack(material, &self.classes, self.laid, self.view_sheet).is_err()
-                || (transmits(material) && !self.translucent)
-            {
-                *material = *held;
-                refused += 1;
-            } else {
+        let laid = self.patterns != Patterns::Disabled;
+        let changed = self
+            .changes
+            .collect(materials, recover, sample, |row, material| {
+                let held = &mut self.uploaded[row];
+                if material == held {
+                    return false;
+                }
+                if pack(material, &self.classes, laid, self.view_sheet).is_err()
+                    || (transmits(material) && !self.translucent)
+                {
+                    *material = *held;
+                    refused += 1;
+                    return false;
+                }
+                if material.flags[0] & MaterialRecord::LAID != 0 {
+                    self.patterns = Patterns::Used;
+                }
                 *held = *material;
-                self.changed.push(row);
-            }
-        }
-        for run in self.changed.chunk_by(|row, next| row + 1 == *next) {
+                true
+            });
+        for run in changed.chunk_by(|row, next| row + 1 == *next) {
             let rows = run[0]..run[0] + run.len();
             queue.write_buffer(
                 &self.buffer,
@@ -199,8 +221,11 @@ impl PreparedSynthetic {
         &mut self,
         queue: &wgpu::Queue,
         materials: &mut [MaterialRecord],
+        recover: bool,
+        sample: impl FnOnce(MaterialRows<'_>),
     ) -> Result<usize, RenderError> {
-        self.live_materials.update(queue, materials)
+        self.live_materials
+            .update(queue, materials, recover, sample)
     }
 }
 

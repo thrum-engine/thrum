@@ -399,7 +399,7 @@ impl Grains {
         &mut self,
         device: &PipelineDevice,
         queue: &wgpu::Queue,
-        materials: &[MaterialRecord],
+        needs_grains: bool,
     ) -> bool {
         let mut new = false;
         if let Some((asked, maker)) = self.pictures.newer(self.shown) {
@@ -407,7 +407,7 @@ impl Grains {
             self.shown = asked;
             new = true;
         }
-        if self.made.is_none() && materials.iter().any(sound) {
+        if self.made.is_none() && needs_grains {
             self.made = Some(make(device, queue));
             new = true;
         }
@@ -447,7 +447,7 @@ impl super::PreparedSynthetic {
             return;
         };
         let device = self.capabilities.site();
-        if grains.follow(device, queue, self.live_materials.rows()) {
+        if grains.follow(device, queue, self.live_materials.needs_grains()) {
             let layout = &self.surface.material_layout;
             self.materials = grains.group(device, layout, self.live_materials.buffer());
             if let Some(surfaces) = &self.surfaces {

@@ -66,6 +66,7 @@ mod picture_part;
 pub use crate::device::PipelineInput;
 pub use crate::monitor::TemporalMode;
 pub use crate::present::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
+pub use crate::resources::materials::MaterialRows;
 pub use governor::GovernorFrame;
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
@@ -290,6 +291,13 @@ pub trait SceneSource<P> {
         _alpha: f32,
         _materials: &mut [crate::abi::MaterialRecord],
     ) {
+    }
+
+    /// Sample just the material rows this picture touches. A source that
+    /// keeps its own changes can override this in place of [`Self::sample_materials`].
+    /// The default checks the whole slice after calling that method.
+    fn sample_material_rows(&self, source: SourceTick, alpha: f32, rows: MaterialRows<'_>) {
+        self.sample_materials(source, alpha, rows.into_slice());
     }
 
     /// Place rows for this picture alone, after [`Self::frame`] has settled the

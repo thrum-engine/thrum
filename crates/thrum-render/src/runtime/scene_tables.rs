@@ -18,11 +18,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         source: SourceTick,
         alpha: f32,
     ) -> Result<usize, FrameError> {
-        self.source
-            .sample_materials(source, alpha, &mut self.scene.materials);
         let refused = self.prepared.three_d_mut().map_or(Ok(0), |prepared| {
             prepared
-                .upload_materials(&self.queue, &mut self.scene.materials)
+                .upload_materials(
+                    &self.queue,
+                    &mut self.scene.materials,
+                    self.upload_reset_pending,
+                    |rows| self.source.sample_material_rows(source, alpha, rows),
+                )
                 .map_err(|error| FrameError::gpu("material update", error))
         })?;
         if let Some(prepared) = self.prepared.three_d_mut() {

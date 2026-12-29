@@ -759,7 +759,7 @@ impl PreparedSynthetic {
             .clone()
             .map(|pictures| super::laid::Grains::new(device, pictures, views.clone()));
         if let Some(grains) = &mut laid {
-            grains.follow(device, queue, live_materials.rows());
+            grains.follow(device, queue, live_materials.needs_grains());
         }
         let materials = laid.as_ref().map_or_else(
             || {

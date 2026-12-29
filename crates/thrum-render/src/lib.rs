@@ -64,6 +64,7 @@ mod records;
 #[doc(hidden)]
 pub mod registry_audit;
 pub mod render_config;
+mod resources;
 pub mod runtime;
 mod shader_constants;
 mod shaders;
