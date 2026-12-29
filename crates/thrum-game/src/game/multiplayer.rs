@@ -385,11 +385,11 @@ impl super::TestGame {
     ) -> Result {
         use crate::player::RosterChange;
         let mut input =
-            crate::player::TickInputs {
+            crate::run::input::TickInputs {
                 frames: Box::new(frames.each_ref().map(|frame| {
                     crate::input::frame::session::admitted(frame.axes, &frame.actions)
                 })),
-                ..crate::player::TickInputs::default()
+                ..crate::run::input::TickInputs::default()
             };
         let has_profiles = !self.definition.program().profiles.is_empty();
         if has_profiles {
@@ -620,7 +620,7 @@ impl super::TestGame {
     /// A recorder cannot veto a confirmation that has already gone to peers.
     fn record_match_input(
         &mut self,
-        input: &crate::player::TickInputs,
+        input: &crate::run::input::TickInputs,
     ) -> Option<super::recording::Input> {
         self.session.record().recording.as_ref()?;
         match super::recording::Input::capture(input) {

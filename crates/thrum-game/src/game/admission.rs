@@ -2,11 +2,7 @@
 //! the queues and produce output warnings.
 
 use super::{CommitPolicy, StepReport, TestGame, recording};
-use crate::{
-    Error, Result,
-    input::command::Message,
-    player::{Roster, TickInputs},
-};
+use crate::{Error, Result, input::command::Message, player::Roster, run::input::TickInputs};
 use std::collections::VecDeque;
 use thrum_core::noted::Work;
 

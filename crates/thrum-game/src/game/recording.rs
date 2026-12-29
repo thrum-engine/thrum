@@ -13,7 +13,8 @@ use crate::{
             carry::{Before, Carry, Layout, Part},
         },
     },
-    player::{AdmittedInput, RosterChange, SEAT_COUNT, TickInputs},
+    player::{RosterChange, SEAT_COUNT},
+    run::input::{AdmittedInput, TickInputs},
     runtime::{AuthorityState, Value, ValueRef},
 };
 

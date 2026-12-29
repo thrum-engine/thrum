@@ -305,7 +305,7 @@ impl Program {
                 }
                 controls.push((phase, rule.invoke.name, rule.invoke.signature.clone()));
             }
-            let changes_players = crate::player::mutates_roster(&rule.invoke.signature);
+            let changes_players = rule.invoke.signature.mutates_roster();
             main.push(Step::Main(scene, phase, rule));
             if changes_players {
                 main.extend(Self::spawn_steps(scene, spawn, SpawnAt::Tick));
@@ -334,7 +334,7 @@ impl Program {
         at: SpawnAt,
     ) {
         for rule in rules {
-            let changes_players = crate::player::mutates_roster(&rule.invoke.signature);
+            let changes_players = rule.invoke.signature.mutates_roster();
             steps.push(step(rule));
             if changes_players {
                 steps.extend(Self::spawn_steps(scene, spawn, at));
@@ -619,7 +619,7 @@ impl Program {
             matches!(step, Step::Spawn(..))
                 || step
                     .signatures()
-                    .any(|(_, signature)| crate::player::mutates_roster(signature))
+                    .any(|(_, signature)| signature.mutates_roster())
         }) {
             add(Column::of::<crate::Player>());
         }
@@ -735,7 +735,7 @@ impl Program {
                 || step.signatures().any(|(_, signature)| {
                     contains_entities(signature)
                         || crate::level::edits(signature)
-                        || crate::player::mutates_roster(signature)
+                        || signature.mutates_roster()
                 });
             let mut accesses = Vec::new();
             if writes_structure {
@@ -2268,7 +2268,7 @@ impl Program {
                 let operation = &authority.operation;
                 let active = match operation {
                     Operation::Tick => !candidate.state.rules_wait(),
-                    Operation::Manual(rule) => crate::player::mutates_roster(&rule.signature),
+                    Operation::Manual(rule) => rule.signature.mutates_roster(),
                     _ => false,
                 };
                 active.then_some(Landing::Rules)

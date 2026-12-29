@@ -16,7 +16,7 @@ use crate::{
     Component, Entity, Error, TestGame, Transform2d, Transform3d,
     frame::events::{moment_of, moments, reached},
     input::frame::session::{Sample, admitted},
-    player::{AdmittedInput, TickInputs},
+    run::input::{AdmittedInput, TickInputs},
     runtime::{CommitPolicy, CommittedTickRecord, Transition},
     transform::Places,
 };

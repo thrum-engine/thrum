@@ -243,7 +243,7 @@ fn make_one(
 
 #[test]
 fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Result {
-    use crate::{player::AdmittedInput, runtime::CommitPolicy};
+    use crate::{run::input::AdmittedInput, runtime::CommitPolicy};
     let mut game = Game::new("One trip")
         .max_entities(2)
         .save(|| Score(0))

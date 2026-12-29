@@ -135,7 +135,7 @@ impl Sample {
 }
 
 pub(crate) fn take_restore(
-    input: &mut crate::player::TickInputs,
+    input: &mut crate::run::input::TickInputs,
     action: &Sample,
     program: &Program,
 ) {

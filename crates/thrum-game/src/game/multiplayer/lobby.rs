@@ -609,7 +609,7 @@ impl TestGame {
         &self,
         ready: bool,
         player: crate::Player,
-        input: &mut crate::player::TickInputs,
+        input: &mut crate::run::input::TickInputs,
     ) {
         if !self.in_scene::<Lobby>() {
             return;
@@ -745,7 +745,7 @@ impl TestGame {
     pub(super) fn lobby_destination(
         &self,
         player: crate::Player,
-        input: &crate::player::TickInputs,
+        input: &crate::run::input::TickInputs,
     ) -> Option<ValueRef> {
         if !self.controls_lobby(player) {
             return None;

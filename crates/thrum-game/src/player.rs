@@ -1087,213 +1087,7 @@ impl RosterChange {
             }
         }
     }
-
-    pub(crate) fn apply(
-        self,
-        roster: &mut Roster,
-        events: &mut crate::runtime::EventBuffers,
-        tick: TickNumber,
-        away: Away,
-        mut waiting_joins: Option<&mut Vec<Player>>,
-    ) -> Option<Entity> {
-        match self {
-            Self::Join { seat, bot } => {
-                let replaced = roster.occupant(seat);
-                let retired = replaced.and_then(|old| {
-                    Self::Leave(old.player).apply(
-                        roster,
-                        events,
-                        tick,
-                        away,
-                        waiting_joins.as_deref_mut(),
-                    )
-                });
-                let player = roster.enter(seat, bot);
-                if let Some(waiting) = waiting_joins {
-                    waiting.push(player);
-                } else {
-                    events.extend(std::iter::once(PlayerJoined { player }));
-                }
-                retired
-            }
-            Self::Leave(player) => {
-                let old = roster.leave(player)?;
-                if let Some(waiting) = waiting_joins {
-                    waiting.retain(|&waiting_player| waiting_player != player);
-                }
-                events.extend(std::iter::once(PlayerLeft {
-                    player,
-                    name: old.name,
-                }));
-                old.character
-            }
-            Self::Away(player) => {
-                let entry = roster.get_mut(player)?;
-                if entry.status != PlayerStatus::Here {
-                    return None;
-                }
-                entry.status = PlayerStatus::Away { since: tick };
-                events.extend(std::iter::once(PlayerAway { player }));
-                (away == Away::Remove)
-                    .then(|| entry.character.take())
-                    .flatten()
-            }
-            Self::Back(player) => {
-                let entry = roster.get_mut(player)?;
-                if matches!(entry.status, PlayerStatus::Away { .. }) {
-                    entry.status = PlayerStatus::Here;
-                    entry.spawn_pending |= away == Away::Remove && entry.character.is_none();
-                    events.extend(std::iter::once(PlayerBack { player }));
-                }
-                None
-            }
-        }
-    }
 }
-
-#[derive(Default)]
-pub(crate) struct TickInputs {
-    pub(crate) settings: Vec<crate::runtime::ValueRef>,
-    #[cfg(feature = "dev")]
-    pub(crate) edit: Option<crate::runtime::WorldEdit>,
-    #[cfg(feature = "dev")]
-    pub(crate) recorded_edit: Option<crate::game::recording::DevEdit>,
-    #[cfg(feature = "dev")]
-    pub(crate) time_step: bool,
-    /// Pause requests in the order admitted, each applied to the record as it stands.
-    pub(crate) pause: Vec<crate::runtime::PauseRequest>,
-    pub(crate) scene: Option<crate::runtime::ValueRef>,
-    pub(crate) restore: Option<crate::game::save::Piece>,
-    pub(crate) cancel_restore: bool,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) lobby_continue: bool,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) profile: crate::game::save::profile::Input,
-    pub(crate) commands: Vec<crate::input::command::Message>,
-    pub(crate) replies: Vec<crate::input::offer::Reply>,
-    pub(crate) roster: Vec<RosterChange>,
-    pub(crate) frames: Box<[crate::input::frame::OfferedFrame; SEAT_COUNT]>,
-}
-
-pub(crate) struct AdmittedInput<'a>(&'a TickInputs);
-
-impl<'a> AdmittedInput<'a> {
-    pub(crate) fn check(input: &'a TickInputs) -> crate::Result<Self> {
-        if input.pause.len() > TickInputs::MAX_PAUSES
-            || input.commands.len() > TickInputs::MAX_COMMANDS
-        {
-            return Err(crate::Error::invalid(
-                "tick input",
-                "too many pause or command requests for one tick",
-            ));
-        }
-        // OfferedFrame already bounds each encoded action to ACTION_BYTES.
-        Ok(Self(input))
-    }
-
-    pub(crate) fn value(self) -> &'a TickInputs {
-        self.0
-    }
-}
-
-impl TickInputs {
-    pub(crate) const MAX_PAUSES: usize = 4 * SEAT_COUNT;
-    pub(crate) const MAX_COMMANDS: usize = 8 * SEAT_COUNT;
-
-    /// Whether it has something for the rules that run in a pause.
-    pub(crate) fn admits_in_a_pause(&self) -> bool {
-        !self.pause.is_empty()
-            || self.scene.is_some()
-            || !self.commands.is_empty()
-            || !self.replies.is_empty()
-            || !self.roster.is_empty()
-            || self.admits_settings_or_edit()
-    }
-
-    pub(crate) fn admits_settings_or_edit(&self) -> bool {
-        #[cfg(feature = "dev")]
-        if self.edit.is_some() {
-            return true;
-        }
-        !self.settings.is_empty()
-    }
-}
-
-impl Clone for TickInputs {
-    fn clone(&self) -> Self {
-        Self {
-            settings: self.settings.clone(),
-            #[cfg(feature = "dev")]
-            edit: self.edit.clone(),
-            #[cfg(feature = "dev")]
-            recorded_edit: self.recorded_edit.clone(),
-            #[cfg(feature = "dev")]
-            time_step: self.time_step,
-            pause: self.pause.clone(),
-            scene: self.scene.clone(),
-            restore: self.restore.clone(),
-            cancel_restore: self.cancel_restore,
-            #[cfg(feature = "multiplayer")]
-            lobby_continue: self.lobby_continue,
-            #[cfg(feature = "multiplayer")]
-            profile: self.profile.clone(),
-            commands: self.commands.clone(),
-            replies: self.replies.clone(),
-            roster: self.roster.clone(),
-            frames: self.frames.clone(),
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        self.pause.clone_from(&source.pause);
-        self.settings.clone_from(&source.settings);
-        #[cfg(feature = "dev")]
-        {
-            self.edit.clone_from(&source.edit);
-            self.recorded_edit.clone_from(&source.recorded_edit);
-            self.time_step = source.time_step;
-        }
-        self.scene.clone_from(&source.scene);
-        self.restore.clone_from(&source.restore);
-        self.cancel_restore = source.cancel_restore;
-        #[cfg(feature = "multiplayer")]
-        {
-            self.lobby_continue = source.lobby_continue;
-            self.profile.clone_from(&source.profile);
-        }
-        self.commands.clone_from(&source.commands);
-        self.replies.clone_from(&source.replies);
-        self.roster.clone_from(&source.roster);
-        self.frames.copy_from_slice(source.frames.as_slice());
-    }
-}
-
-use crate::rule::params::{Param, ParameterList, ReadContext, ReadOnly};
-
-// SAFETY: This adapter only copies the roster into its own invocation scratch.
-#[expect(unsafe_code, reason = "trusted SDK roster adapter")]
-unsafe impl Param for Players<'_> {
-    type State = Roster;
-    type Item<'t> = Players<'t>;
-
-    fn describe(_: &str, list: &mut ParameterList) {
-        #[cfg(not(feature = "multiplayer"))]
-        let _ = list;
-        #[cfg(feature = "multiplayer")]
-        list.confirmed_only("Players");
-    }
-
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> crate::Result {
-        state.clone_from(&context.candidate.state.players.roster);
-        Ok(())
-    }
-
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Players<'t> {
-        Players(state)
-    }
-}
-
-impl ReadOnly for Players<'_> {}
 
 /// Change the roster or the character a player controls.
 ///
@@ -1452,7 +1246,7 @@ pub struct RosterWrites {
     roster: Roster,
     reserved_seats: [bool; SEAT_COUNT],
     seat_limit: Option<usize>,
-    live: Option<crate::runtime::LiveDirectory>,
+    live: Option<crate::ids::LiveDirectory>,
     commands: Vec<PlayerEdit>,
 }
 
@@ -1463,49 +1257,27 @@ pub(crate) enum PlayerEdit {
     Possess(Player, Entity),
 }
 
-// SAFETY: This writer only lends its own commands and roster scratch.
-#[expect(unsafe_code, reason = "trusted SDK roster writer")]
-unsafe impl Param for PlayersMut<'_> {
-    type State = RosterWrites;
-    type Item<'t> = PlayersMut<'t>;
-
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<RosterWrites>(name);
+impl RosterWrites {
+    pub(crate) fn prepare(
+        &mut self,
+        roster: &Roster,
+        reserved: [bool; SEAT_COUNT],
+        limit: Option<usize>,
+        live: &crate::ids::LiveDirectory,
+    ) {
+        self.roster.clone_from(roster);
+        self.reserved_seats = reserved;
+        self.seat_limit = limit;
+        self.live = Some(std::sync::Arc::clone(live));
+        self.commands.clear();
     }
-
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> crate::Result {
-        state
-            .roster
-            .clone_from(&context.candidate.state.players.roster);
-        state.reserved_seats = context.candidate.reserved_seats;
-        state.seat_limit = context.candidate.seat_limit;
-        state.live = Some(std::sync::Arc::clone(context.entities));
-        state.commands.clear();
-        Ok(())
+    pub(crate) fn writer(&mut self) -> PlayersMut<'_> {
+        PlayersMut(self)
     }
-
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> PlayersMut<'t> {
-        PlayersMut(state)
+    pub(crate) fn end_loan(&mut self) {
+        self.live = None;
     }
-
-    fn journal(state: &mut Self::State, _: &mut crate::__derive::Context<'_, '_>) -> crate::Result {
-        state.live = None;
-        Ok(())
+    pub(crate) fn commit_to(&mut self, output: &mut Vec<PlayerEdit>) {
+        output.append(&mut self.commands);
     }
-
-    fn write(
-        state: &mut Self::State,
-        context: &mut crate::__derive::Context<'_, '_>,
-    ) -> crate::Result {
-        context.candidate.player_edits.append(&mut state.commands);
-        Ok(())
-    }
-}
-
-pub(crate) fn mutates_roster(signature: &crate::rule::access::Signature) -> bool {
-    signature.0.iter().any(|parameter| {
-        matches!(parameter,
-        crate::rule::access::Parameter::Exclusive(_, access)
-        if access.id == std::any::TypeId::of::<RosterWrites>())
-    })
 }

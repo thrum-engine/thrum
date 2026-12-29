@@ -12,13 +12,14 @@ use crate::{
     Scene, SceneType, Seconds, Spawn,
     frame::events::Keep,
     names::type_name,
-    player::{AdmittedInput, FIRST_SEATS, Roster, RosterChange, SEAT_COUNT, TickInputs},
+    player::{FIRST_SEATS, Roster, RosterChange, SEAT_COUNT},
     prefab::{Authored, Fields},
     rule::{
         Invocation, ReadContextParts, RuleFunction, RuleOrigin, RuleShape,
         access::{Bindings, Column},
         params::Context,
     },
+    run::input::{AdmittedInput, TickInputs},
     runtime::{
         Authority, AuthorityState, CommitPolicy, CommittedTickRecord, EventBuffers, Operation,
         Transition, ValueRef,

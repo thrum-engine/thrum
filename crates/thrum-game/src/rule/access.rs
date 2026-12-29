@@ -463,6 +463,12 @@ pub(crate) struct Signature(
 );
 
 impl Signature {
+    pub(crate) fn mutates_roster(&self) -> bool {
+        self.0.iter().any(|parameter| {
+            matches!(parameter, Parameter::Exclusive(_, access) if access.id == TypeId::of::<crate::player::RosterWrites>())
+        })
+    }
+
     pub(crate) fn random_parameter(&self) -> Option<&str> {
         self.0.iter().find_map(|parameter| {
             if let Parameter::Random(name) = parameter {
@@ -525,7 +531,7 @@ impl Signature {
             )
         }) || crate::level::edits(self)
             || crate::entity::contains_entities(self)
-            || crate::player::mutates_roster(self)
+            || self.mutates_roster()
     }
 
     pub(crate) fn checks_entity_overlap(&self) -> bool {

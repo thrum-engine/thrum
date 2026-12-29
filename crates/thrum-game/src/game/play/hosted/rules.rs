@@ -10,7 +10,7 @@ use thrum_render::frame::{FrameWorker, SendFault};
 use crate::{
     Error, Result,
     game::{TestGame, WorldRun, admission::Admission},
-    player::{AdmittedInput, TickInputs},
+    run::input::{AdmittedInput, TickInputs},
     runtime::{CommitPolicy, TripOutputs},
 };
 

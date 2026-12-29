@@ -16,7 +16,8 @@ use crate::{
     Data, Entity, Error, Event, PhaseClock, Result, Tick,
     data::DataWriter,
     names::registered,
-    player::{FIRST_SEATS, SEAT_COUNT, TickInputs},
+    player::{FIRST_SEATS, SEAT_COUNT},
+    run::input::TickInputs,
     save::params::SaveRequest,
     time::PhaseTicks,
 };
@@ -1322,7 +1323,7 @@ pub(crate) struct Requests {
 
 // Rules borrow the same ordered directory. The candidate is its only owner
 // again before a barrier edits it, so the backing buffer stays reusable.
-pub(crate) type LiveDirectory = Arc<Vec<(Entity, Handle)>>;
+pub(crate) use crate::ids::LiveDirectory;
 
 /// Acceleration owned by a single world alongside its candidate. It
 /// follows neither the authority into history nor a picture to a viewer.

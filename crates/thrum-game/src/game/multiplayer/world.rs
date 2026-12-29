@@ -10,7 +10,7 @@ use super::Result;
 use crate::{
     Error, TestGame,
     input::frame::session::{Sample, Wire},
-    player::TickInputs,
+    run::input::TickInputs,
     runtime::AuthorityState,
     save::params::ScreenSaveRole,
 };

@@ -3,8 +3,9 @@
 
 use crate::{
     Result,
-    player::{AdmittedInput, RosterChange, TickInputs},
+    player::RosterChange,
     rule::RuleNames,
+    run::input::{AdmittedInput, TickInputs},
     runtime::{
         Authority, AuthorityState, Candidate, CommitPolicy, Operation, TripOutputs, history_error,
         operation_result,
@@ -13,8 +14,10 @@ use crate::{
 use std::num::NonZeroUsize;
 use thrum_core::sim::{GameRuntime, RuntimeHistory};
 
+pub(crate) mod input;
 #[cfg(feature = "dev")]
 pub(crate) mod makers;
+mod roster;
 
 /// One deterministic world. A history always belongs to the runtime and permissions that produced it.
 pub(crate) struct WorldRun {

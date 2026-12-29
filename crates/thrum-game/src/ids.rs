@@ -205,3 +205,6 @@ impl AuthoredField {
         }
     }
 }
+
+/// Live handles in entity order for a loan at a rule barrier.
+pub(crate) type LiveDirectory = std::sync::Arc<Vec<(entity::Entity, thrum_core::Handle)>>;

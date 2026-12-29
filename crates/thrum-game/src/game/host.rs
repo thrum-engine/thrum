@@ -8,7 +8,7 @@ use super::{Multiplayer, multiplayer};
 use crate::{
     Error, Result,
     frame::events::{EventRing, Keep},
-    player::TickInputs,
+    run::input::TickInputs,
     runtime::{
         Authority, AuthorityState, Candidate, EventBuffers, Operation, ValueRef, operation_result,
     },

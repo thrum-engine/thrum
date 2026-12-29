@@ -142,7 +142,7 @@ use super::{
     RecordingState, SaveCoordinator, WorldRun, idle, input, recording, reload, save, seat,
 };
 use crate::{
-    player::TickInputs,
+    run::input::TickInputs,
     runtime::{EventBuffers, TripOutputs},
 };
 /// Scene entry has committed. Neither the screen nor a live connection has been installed.
@@ -440,7 +440,7 @@ impl RunSession {
 impl RunSession {
     pub(super) fn advance(
         &mut self,
-        input: crate::player::AdmittedInput<'_>,
+        input: crate::run::input::AdmittedInput<'_>,
         publish: bool,
         policy: crate::runtime::CommitPolicy,
     ) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
@@ -453,7 +453,7 @@ impl RunSession {
         &mut self,
         policy: crate::runtime::CommitPolicy,
     ) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
-        let input = crate::player::AdmittedInput::check(&self.controls.inputs)?;
+        let input = crate::run::input::AdmittedInput::check(&self.controls.inputs)?;
         self.world
             .attached_mut()
             .advance(input, true, policy, &mut self.outputs)

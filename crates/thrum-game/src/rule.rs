@@ -10,6 +10,7 @@ use crate::{Error, Result, Seconds, names::type_name};
 pub(crate) mod access;
 pub(crate) mod looked;
 pub(crate) mod params;
+mod players;
 pub(crate) mod query;
 #[cfg(not(thrum_flat))]
 pub(crate) mod workers;

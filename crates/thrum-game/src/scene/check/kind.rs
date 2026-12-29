@@ -134,8 +134,8 @@ fn steps(scene: &Definition) -> Result {
 ///
 /// The caller says it after the program compiles, whose refusals of the same line come first.
 pub(crate) fn characters(scene: &Definition) -> Result {
-    let given =
-        scene.player_spawn.is_some() || super::signatures(scene).any(crate::player::mutates_roster);
+    let given = scene.player_spawn.is_some()
+        || super::signatures(scene).any(crate::rule::access::Signature::mutates_roster);
     if given {
         return Ok(());
     }
