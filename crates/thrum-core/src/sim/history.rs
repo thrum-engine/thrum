@@ -315,12 +315,6 @@ impl<S: Clone, R> RuntimeHistory<S, R> {
                 return Err((HistoryError::Tick(error), record));
             }
         };
-        let mut state = self
-            .spare_states
-            .pop()
-            .unwrap_or_else(|| self.committed_state.clone());
-        state.clone_from(&self.committed_state);
-        self.committed_state.clone_from(game.history_state());
         if self.undos.len() == self.window.get() {
             self.spare_undos
                 .push(self.undos.pop_front().expect("full undo window"));
@@ -330,8 +324,18 @@ impl<S: Clone, R> RuntimeHistory<S, R> {
                 .push(self.records.pop_front().expect("paired record window"));
             self.oldest_tick += 1;
         }
+        // The committed endpoint already owns the exact state that precedes
+        // this tick. Recycle the evicted slot for its successor only on success.
+        let current = game.history_state();
+        let next_state = if let Some(mut slot) = self.spare_states.pop() {
+            slot.clone_from(current);
+            slot
+        } else {
+            current.clone()
+        };
+        let prior = std::mem::replace(&mut self.committed_state, next_state);
         self.undos.push_back(undo);
-        self.states.push_back(state);
+        self.states.push_back(prior);
         self.records.push_back(record);
         self.endpoint = runtime.endpoint();
         Ok(tick)
@@ -445,7 +449,9 @@ impl<S: Clone, R> RuntimeHistory<S, R> {
             .rewind_many(&mut contiguous[start..])
             .map_err(HistoryError::Runtime)?;
         game.restore_history_state(&self.states[start]);
-        self.committed_state.clone_from(&self.states[start]);
+        // Every slot from start onward is about to be retired. Take the
+        // restored endpoint and send the displaced value to the spare list.
+        std::mem::swap(&mut self.committed_state, &mut self.states[start]);
         self.endpoint = runtime.endpoint();
         for _ in 0..count {
             let undo = self.undos.pop_back().expect("retained undo");

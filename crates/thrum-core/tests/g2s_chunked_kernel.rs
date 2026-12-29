@@ -74,7 +74,24 @@ impl Probe {
 }
 
 #[derive(Default)]
+struct HistoryProbe {
+    tick: u64,
+    copies: std::sync::Arc<AtomicUsize>,
+}
+
+impl Clone for HistoryProbe {
+    fn clone(&self) -> Self {
+        self.copies.fetch_add(1, Ordering::Relaxed);
+        Self {
+            tick: self.tick,
+            copies: std::sync::Arc::clone(&self.copies),
+        }
+    }
+}
+
+#[derive(Default)]
 struct Rules {
+    probe_state: HistoryProbe,
     refuse_slot: Option<u32>,
     panic_apply: bool,
     /// Rows the kernel leaves unchanged (`Ok(false)`): every fifth slot.
@@ -169,13 +186,14 @@ impl TickGame for Rules {
     ) {
     }
 
-    fn apply(&mut self, _world: &WorldRead<'_>, _tick: u64, _candidate: &Candidate) {
+    fn apply(&mut self, _world: &WorldRead<'_>, tick: u64, _candidate: &Candidate) {
         assert!(!self.panic_apply, "game apply panicked after commit");
+        self.probe_state.tick = tick;
     }
 }
 
 impl HistoryGame for Rules {
-    type HistoryState = ();
+    type HistoryState = HistoryProbe;
     type HistoryRecord = ();
     type TickRequest = ();
 
@@ -183,11 +201,13 @@ impl HistoryGame for Rules {
         0
     }
 
-    fn history_state(&self) -> &() {
-        &()
+    fn history_state(&self) -> &HistoryProbe {
+        &self.probe_state
     }
 
-    fn restore_history_state(&mut self, (): &()) {}
+    fn restore_history_state(&mut self, state: &HistoryProbe) {
+        self.probe_state.tick = state.tick;
+    }
 
     fn new_history_record(&self) {}
 
@@ -316,6 +336,65 @@ impl Fixture {
     fn step(&mut self) -> Result<u64, TickError<Refused>> {
         self.runtime.step(&mut self.rules, &mut self.candidate)
     }
+}
+
+#[test]
+fn history_moves_the_committed_state_and_copies_only_the_new_endpoint() {
+    let Fixture {
+        mut runtime,
+        mut rules,
+        mut candidate,
+        handles,
+        ..
+    } = fixture(ExecutionMode::Serial);
+    let mut history =
+        RuntimeHistory::new(&runtime, &rules, NonZeroUsize::new(3).expect("three ticks"));
+    let counter = std::sync::Arc::clone(&rules.probe_state.copies);
+    let copies = || counter.swap(0, Ordering::Relaxed);
+    copies();
+    let mut work = Vec::new();
+    for tick in 1..=8 {
+        assert_eq!(
+            history.step(&mut runtime, &mut rules, &mut candidate, &()),
+            Ok(tick)
+        );
+        work.push(copies());
+        assert_eq!(history.committed_state().tick, tick);
+        assert_eq!(history.previous_state().expect("previous").tick, tick - 1);
+    }
+    assert_eq!(work, [1; 8]);
+    assert_eq!(history.oldest_tick(), 5);
+    rules.refuse_slot = Some(handles[1].slot);
+    assert!(
+        history
+            .step(&mut runtime, &mut rules, &mut candidate, &())
+            .is_err()
+    );
+    assert_eq!(copies(), 0);
+    assert_eq!(history.state_behind(3).expect("still retained").tick, 5);
+    history.rewind(&mut runtime, &mut rules, 3).expect("rewind");
+    assert_eq!(copies(), 0);
+    assert_eq!(history.committed_state().tick, 5);
+    assert!(
+        history
+            .replay_next(&mut runtime, &mut rules, &mut candidate)
+            .is_err()
+    );
+    assert_eq!(rules.history_state().tick, 5);
+    assert_eq!(copies(), 1, "the attempted replay needs a rollback point");
+    rules.refuse_slot = None;
+    for tick in 6..=8 {
+        assert_eq!(
+            history.replay_next(&mut runtime, &mut rules, &mut candidate),
+            Ok(true)
+        );
+        assert_eq!(copies(), 2, "one attempt and one committed endpoint");
+        assert_eq!(history.committed_state().tick, tick);
+    }
+    assert_eq!(
+        history.replay_next(&mut runtime, &mut rules, &mut candidate),
+        Ok(false)
+    );
 }
 
 #[test]
