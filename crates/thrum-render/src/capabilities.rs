@@ -978,7 +978,12 @@ impl DeviceContext {
         {
             return available;
         }
-        (512_u64 * 1024 * 1024).saturating_sub(accounted)
+        // Without an OS reading, cap both flights together. On a
+        // smaller adapter each gets at most one maximum-size buffer.
+        let two_flights = self.limits().max_buffer_size.saturating_mul(2);
+        (512_u64 * 1024 * 1024)
+            .min(two_flights)
+            .saturating_sub(accounted)
     }
 
     /// Device generation used by pipelines and submissions.

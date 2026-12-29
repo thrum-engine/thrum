@@ -245,7 +245,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.pending_receiver = None;
         }
         self.repreparation = next.repreparation;
-        self.left_out = next.left_out;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.left_out = next.left_out;
+        }
         self.reset_replacement_history();
         self.resize_drawable_capture();
     }
