@@ -579,8 +579,9 @@ fn run_world<T: WorldTask>(
     notify: &ExitNotify<'_, T::Page, T::Control, impl Fn()>,
 ) -> Result<(), WorldLaneFault> {
     let mut applied_controls = 0;
+    let mut policy = super::FrameThread::default();
     loop {
-        super::frame_threads::starting();
+        policy.starting();
         let (control, sequence, request) = {
             let mut state = shared.state.lock().map_err(|_| WorldLaneFault::Poisoned)?;
             if state.shutdown {

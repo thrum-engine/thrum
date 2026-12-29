@@ -6,29 +6,40 @@
 //! 10 ms at the class macOS gives the main thread. So the render thread, the world thread
 //! and the query workers ask for that class while somebody can see the window.
 
-use std::{
-    cell::Cell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::offscreen::thread_policy::{INTERACTIVE, class, set_class};
 
-static ON_SHOW: AtomicBool = AtomicBool::new(false);
+/// Workers may serve more than one visible window in this process.
+static VISIBLE: AtomicUsize = AtomicUsize::new(0);
 
-thread_local! {
-    /// The class this thread had before it was raised.
-    static BEFORE: Cell<Option<u32>> = const { Cell::new(None) };
+#[derive(Default)]
+pub(super) struct Visibility(bool);
+
+impl Visibility {
+    pub(super) fn on_show(&mut self, shown: bool) {
+        if self.0 != shown {
+            self.0 = shown;
+            if shown {
+                VISIBLE.fetch_add(1, Ordering::Relaxed);
+            } else {
+                VISIBLE.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
-/// Have the threads that start in `thrum-core` follow the window too.
+impl Drop for Visibility {
+    fn drop(&mut self) {
+        self.on_show(false);
+    }
+}
+
 pub(super) fn install() {
-    thrum_core::sim::before_frame_work(follow);
-}
-
-/// Say whether somebody can see the window. Each frame thread follows before its next
-/// frame, tick or share of a query.
-pub(super) fn on_show(shown: bool) {
-    ON_SHOW.store(shown, Ordering::Relaxed);
+    thrum_core::sim::before_frame_work(|| {
+        let mut before = None;
+        Box::new(move || follow(&mut before))
+    });
 }
 
 /// Raise or lower the calling thread if the window's choice changed since it last looked.
@@ -36,16 +47,16 @@ pub(super) fn on_show(shown: bool) {
     clippy::print_stderr,
     reason = "a slower window than the player should have is worth one line in the terminal"
 )]
-pub(super) fn follow() {
-    let wanted = match (ON_SHOW.load(Ordering::Relaxed), BEFORE.get()) {
+fn follow(before: &mut Option<u32>) {
+    let wanted = match (VISIBLE.load(Ordering::Relaxed) != 0, *before) {
         (true, None) => {
             // Remembered even when macOS refuses, so a refused thread asks once.
-            BEFORE.set(Some(class()));
+            *before = Some(class());
             INTERACTIVE
         }
-        (false, Some(before)) => {
-            BEFORE.set(None);
-            before
+        (false, Some(previous)) => {
+            *before = None;
+            previous
         }
         _ => return,
     };
@@ -61,19 +72,28 @@ mod tests {
     #[test]
     fn a_frame_thread_is_raised_while_the_window_is_on_show() {
         std::thread::spawn(|| {
+            install();
+            let mut worker = thrum_core::sim::FrameThread::default();
+            let mut first = Visibility::default();
+            let mut second = Visibility::default();
             let started = class();
-            follow();
+            worker.starting();
             assert_eq!(class(), started, "nothing is on show yet");
-            on_show(true);
-            follow();
+            first.on_show(true);
+            first.on_show(true);
+            second.on_show(true);
+            worker.starting();
             assert_eq!(class(), INTERACTIVE);
-            on_show(false);
+            first.on_show(false);
+            worker.starting();
+            assert_eq!(class(), INTERACTIVE, "the second window is still visible");
+            drop(second);
             assert_eq!(
                 class(),
                 INTERACTIVE,
                 "only the thread itself changes its class"
             );
-            follow();
+            worker.starting();
             assert_eq!(class(), started);
         })
         .join()

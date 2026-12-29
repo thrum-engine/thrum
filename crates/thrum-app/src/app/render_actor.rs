@@ -311,10 +311,11 @@ pub(super) fn start<G: Game<World: Send, Scene: Send> + 'static>(
         frame_budget: config.frame_budget,
         wake: wake.clone(),
     };
+    let mut policy = thrum_core::sim::FrameThread::default();
     FrameWorker::start(
         config.render_thread,
         move |job| {
-            super::frame_class::follow();
+            policy.starting();
             actor.work(job)
         },
         move || {

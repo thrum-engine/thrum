@@ -29,7 +29,6 @@ struct Return {
 
 fn execute(mut trip: Trip) -> Return {
     let start = Instant::now();
-    thrum_core::sim::starting_frame_work();
     let result = AdmittedInput::check(&trip.input).and_then(|input| {
         trip.world
             .advance(input, true, trip.policy, &mut trip.outputs)
@@ -49,8 +48,16 @@ pub(super) struct RulesWorker {
 
 impl RulesWorker {
     pub(super) fn open() -> std::io::Result<Self> {
+        let mut policy = thrum_core::sim::FrameThread::default();
         Ok(Self {
-            lane: FrameWorker::start("thrum-rules", execute, || {})?,
+            lane: FrameWorker::start(
+                "thrum-rules",
+                move |trip| {
+                    policy.starting();
+                    execute(trip)
+                },
+                || {},
+            )?,
             input: Some(Box::default()),
             pending: None,
         })

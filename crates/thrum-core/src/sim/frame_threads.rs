@@ -1,23 +1,32 @@
-//! A hook on the threads the next picture or tick waits for.
-//!
-//! An operating system lets a thread set only its own urgency, and these threads start
-//! here. So the window, which knows whether anybody can see a picture, leaves a function
-//! for them to run.
+//! A platform may supply a scheduling policy before the first window.
+//! Only the constructor is shared. Each worker keeps its own policy and
+//! can restore its own scheduling class when the window is hidden.
 
 use std::sync::OnceLock;
 
-static HOOK: OnceLock<fn()> = OnceLock::new();
+type Policy = Box<dyn FnMut() + Send>;
+static INSTALL: OnceLock<fn() -> Policy> = OnceLock::new();
 
-/// Run `hook` on the world thread as it starts each turn, and on a query worker as it
-/// starts its share of a query. The first hook a program leaves stays.
-pub fn before_frame_work(hook: fn()) {
-    let _ = HOOK.set(hook);
+/// Supply the constructor for each native worker's scheduling policy.
+/// The first installation lasts until process exit.
+pub fn before_frame_work(new: fn() -> Policy) {
+    let _ = INSTALL.set(new);
 }
 
-/// Apply the current frame scheduling policy on the native thread taking up work.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn starting() {
-    if let Some(hook) = HOOK.get() {
-        hook();
+/// Scheduling policy owned by a single native worker loop.
+#[derive(Default)]
+pub struct FrameThread {
+    policy: Option<Policy>,
+}
+
+impl FrameThread {
+    /// Apply the policy on the worker itself. A crew can predate the first window.
+    pub fn starting(&mut self) {
+        if self.policy.is_none() {
+            self.policy = INSTALL.get().map(|new| new());
+        }
+        if let Some(apply) = &mut self.policy {
+            apply();
+        }
     }
 }

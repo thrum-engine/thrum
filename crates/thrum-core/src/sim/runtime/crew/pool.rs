@@ -173,6 +173,7 @@ impl Pool {
     }
 
     fn help(&self, place: usize) {
+        let mut policy = crate::sim::FrameThread::default();
         let mut answered = 0;
         loop {
             let mut calls = lock(&self.calls);
@@ -197,7 +198,7 @@ impl Pool {
                     .unwrap_or_else(PoisonError::into_inner);
             };
             drop(calls);
-            crate::sim::frame_threads::starting();
+            policy.starting();
             let mut looks = 0;
             while loan.open.0.load(Ordering::Acquire) == answered {
                 if let Some(share) = loan.take(place + 1) {

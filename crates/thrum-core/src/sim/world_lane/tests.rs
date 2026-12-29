@@ -122,8 +122,12 @@ static HOOKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
     let _reservation = crate::sim::runtime::crew::tests::reserve();
     crate::sim::before_frame_work(|| {
-        let name = thread::current().name().unwrap_or_default().to_owned();
-        HOOKED.lock().expect("hooked").push(name);
+        let worker = thread::current().id();
+        Box::new(move || {
+            assert_eq!(worker, thread::current().id());
+            let name = thread::current().name().unwrap_or_default().to_owned();
+            HOOKED.lock().expect("hooked").push(name);
+        })
     });
     let (steps, requests) = mpsc::channel();
     let origin = Instant::now();

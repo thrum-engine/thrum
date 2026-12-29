@@ -14,6 +14,7 @@ mod frame_class;
 mod interface;
 #[cfg(feature = "interface")]
 mod interface_script;
+mod occlusion;
 #[cfg(feature = "interface")]
 pub use interface_script::InterfaceScript;
 mod output_scale;
@@ -119,15 +120,11 @@ enum UserEvent {
     FilesSaved,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum WindowVisibility {
-    Visible,
-    Occluded,
-    OccludedDuringModeChange,
-}
+use occlusion::WindowVisibility;
 
 struct App<G: Game> {
     placement: background::Placement,
+    frame_visibility: frame_class::Visibility,
     extent_capture: Option<WindowExtentCapture>,
     transition_proof: Option<WindowTransitionProof>,
     config: Config,
@@ -374,46 +371,6 @@ impl<G: WindowGame + 'static> App<G> {
         Ok(())
     }
 
-    fn observe_occlusion(&mut self, occluded: bool) -> Result<(), String> {
-        self.sample_output()?;
-        if self.presented == 0 {
-            self.first_submission
-                .visibility(!occluded, self.origin.elapsed(), self.display_tick);
-        }
-        let held = self.output_mode.held();
-        if occluded {
-            if self.window_visibility != WindowVisibility::Visible {
-                return Ok(());
-            }
-            self.window_occlusions += 1;
-            self.window_visibility = if held {
-                WindowVisibility::OccludedDuringModeChange
-            } else {
-                WindowVisibility::Occluded
-            };
-            if held {
-                // AppKit moves the window between Spaces. The drawable can
-                // become temporarily unavailable while its configuration stays valid.
-                return Ok(());
-            }
-            self.show_to_frame_threads(false);
-        } else {
-            self.show_to_frame_threads(true);
-            let previous =
-                std::mem::replace(&mut self.window_visibility, WindowVisibility::Visible);
-            if held || previous != WindowVisibility::Occluded {
-                return Ok(());
-            }
-        }
-        self.invalidate_surface()
-    }
-
-    /// An unattended window takes nothing from the owner's own work, so its threads keep
-    /// the class they started at.
-    fn show_to_frame_threads(&self, shown: bool) {
-        frame_class::on_show(shown && self.placement.unattended().is_none());
-    }
-
     fn toggle_for_proof(&mut self, request: OutputRequest) {
         if !self
             .transition_proof
@@ -472,6 +429,7 @@ impl<G: WindowGame + 'static> App<G> {
         let reserved = target_frames.unwrap_or(RETAINED_PROFILES / 8);
         Self {
             placement: background::Placement::default(),
+            frame_visibility: frame_class::Visibility::default(),
             extent_capture: None,
             transition_proof: None,
             config,
