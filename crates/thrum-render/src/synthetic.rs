@@ -2376,6 +2376,7 @@ impl OffscreenTarget {
             capture_source,
             compiled,
             ForwardObservationSelection::default(),
+            None,
         )
     }
 
@@ -2390,8 +2391,13 @@ impl OffscreenTarget {
         capture_source: CaptureSource,
         compiled: scene_graph::CompiledScene,
         observation_selection: ForwardObservationSelection,
+        mut flight: Option<&mut crate::graph::ViewGraphSlot>,
     ) -> Result<Self, RenderError> {
-        if !prepared.capabilities.matches(device) {
+        if !prepared.capabilities.matches(device)
+            || flight
+                .as_ref()
+                .is_some_and(|slot| !slot.belongs_to(prepared.capabilities.key()))
+        {
             return Err(RenderError::StaleTarget);
         }
         let recipe = prepared
@@ -2399,8 +2405,14 @@ impl OffscreenTarget {
             .recipe()
             .map_err(RenderError::Recipe)?;
         target_allocation::started();
-        let day_depth =
-            compiled.prepare_day_depth(device, recipe, width, height, observation_selection.depth);
+        let day_depth = compiled.prepare_day_depth(
+            device,
+            recipe,
+            width,
+            height,
+            observation_selection.depth,
+            flight.as_deref_mut(),
+        );
         let scene_graph::CompiledScene {
             day,
             night,
@@ -2415,6 +2427,7 @@ impl OffscreenTarget {
             prepared.interface_inputs.as_ref().map(|_| &ids.output),
             observation_selection.depth.then_some(&ids.depth),
             observation_selection.identity.then_some(&ids.reactive),
+            flight,
         );
         let texture_view = |id: &ResourceId| {
             textures

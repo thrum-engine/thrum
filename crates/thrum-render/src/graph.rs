@@ -6,6 +6,9 @@
 //! Exact-compatible, nonoverlapping transient texture lifetimes share a
 //! physical allocation retained by the target until its GPU work completes.
 
+mod scratch;
+pub(crate) use scratch::{IN_FLIGHT, ViewGraphSlot};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -1010,7 +1013,7 @@ impl GraphTextures {
         recipe: crate::capabilities::Recipe,
         srgb: Option<&ResourceId>,
     ) -> Self {
-        Self::with_options(device, graph, recipe, srgb, None, None)
+        Self::with_options(device, graph, recipe, srgb, None, None, None)
     }
 
     pub(crate) fn with_options(
@@ -1020,6 +1023,7 @@ impl GraphTextures {
         srgb: Option<&ResourceId>,
         copyable_stored_depth: Option<&ResourceId>,
         stored_reactive: Option<&ResourceId>,
+        flight: Option<&mut ViewGraphSlot>,
     ) -> Self {
         let slot_of = |resource: Option<&ResourceId>| {
             resource.and_then(|resource| {
@@ -1033,7 +1037,7 @@ impl GraphTextures {
         let srgb_slot = slot_of(srgb);
         let depth_copy_slot = slot_of(copyable_stored_depth);
         let reactive_stored_slot = slot_of(stored_reactive);
-        let mut slots: Vec<Option<wgpu::Texture>> =
+        let mut descriptors: Vec<Option<wgpu::TextureDescriptor<'static>>> =
             (0..graph.transient_slots).map(|_| None).collect();
         let mut resource_slots = vec![None; graph.resources.len()];
         for lifetime in &graph.lifetimes {
@@ -1054,7 +1058,7 @@ impl GraphTextures {
             else {
                 continue;
             };
-            if slots[slot].is_none() {
+            if descriptors[slot].is_none() {
                 let forced_stored_copy = depth_copy_slot == Some(slot);
                 let forced_stored = forced_stored_copy || reactive_stored_slot == Some(slot);
                 // Every resource sharing this allocation must admit transient storage.
@@ -1073,7 +1077,7 @@ impl GraphTextures {
                 } else {
                     usage
                 };
-                slots[slot] = Some(device.create_texture(&wgpu::TextureDescriptor {
+                descriptors[slot] = Some(wgpu::TextureDescriptor {
                     label: Some("thrum graph transient"),
                     size: wgpu::Extent3d {
                         width,
@@ -1096,9 +1100,13 @@ impl GraphTextures {
                     } else {
                         &[]
                     },
-                }));
+                });
             }
         }
+        let slots = match flight {
+            Some(flight) => flight.prepare(device, descriptors),
+            None => ViewGraphSlot::allocate(device, &descriptors),
+        };
         Self {
             owner: Arc::clone(&graph.owner),
             slots,

@@ -354,6 +354,7 @@ thrum-render	synthetic::stars::tests::optics::resolved_night_footprints_keep_the
 thrum-render	synthetic::surfaces::tests::kept_surface_bits_and_shadow_plane_survive_the_device	workspace, feature:thrum-render:creation-counters
 thrum-render	synthetic::taau::tests::taau_depth_reprojection_rejects_mixed_surfaces_on_metal	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::taau::tests::taau_prepares_and_resets_on_real_metal	feature:thrum-render:creation-counters, workspace
+thrum-render	synthetic::target_storage::tests::four_panes_have_two_distinct_flights_of_scratch	workspace
 thrum-render	synthetic::target_storage::tests::metal_recipe_replacement_retains_old_target_and_exact_channels	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::temporal::tests::metal_history_key_uses_output_grid_across_render_extent_changes	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::temporal::tests::metal_sky_and_star_reactive_edit_then_steady_w4_w5	feature:thrum-render:creation-counters, workspace

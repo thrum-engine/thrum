@@ -28,6 +28,7 @@ impl CompiledScene {
         width: u32,
         height: u32,
         armed_observation_depth: bool,
+        flight: Option<&mut crate::graph::ViewGraphSlot>,
     ) -> Option<(wgpu::Texture, wgpu::TextureView)> {
         // A sampled night depth or armed observation depth and a discard-only day depth
         // are unique resident allocations. No stored twin is allocated solely for a force override.
@@ -40,7 +41,7 @@ impl CompiledScene {
             &self.ids.depth,
         )
         .then(|| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
+            let descriptor = wgpu::TextureDescriptor {
                 label: Some("graph-qualified day depth"),
                 size: wgpu::Extent3d {
                     width,
@@ -54,7 +55,11 @@ impl CompiledScene {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
                 view_formats: &[],
-            });
+            };
+            let texture = match flight {
+                Some(flight) => flight.day_depth(device, descriptor),
+                None => device.create_texture(&descriptor),
+            };
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (texture, view)
         })

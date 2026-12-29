@@ -107,7 +107,7 @@ pub use visual::{PreparedVisual, VisualPrepareInputs};
 pub use world::FrameWorld;
 
 pub(crate) const GPU_WAIT: Duration = Duration::from_secs(10);
-const IN_FLIGHT: usize = 2;
+use crate::graph::IN_FLIGHT;
 // A native governor can have one detached timing report per render slot.
 // Released browser targets can also have one stored report per render slot.
 const COMPLETED_REPORTS: usize = 2 * IN_FLIGHT;

@@ -109,3 +109,118 @@ fn metal_recipe_replacement_retains_old_target_and_exact_channels() {
         }
     });
 }
+
+#[test]
+fn four_panes_have_two_distinct_flights_of_scratch() {
+    pollster::block_on(async {
+        let Some(crate::test_device::Opened {
+            gpu, device, queue, ..
+        }) = crate::test_device::open(
+            "four panes",
+            Some(wgpu::Backend::Metal),
+            crate::capabilities::DeviceProfile::Portable,
+            &crate::synthetic::tests::support::NO_FEATURES,
+        )
+        else {
+            return;
+        };
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1)
+            .with_recipe_override("apple-tile")
+            .unwrap();
+        let scene = SyntheticScene::grid(1).unwrap();
+        let prepared =
+            PreparedSynthetic::prepare_with_capabilities(
+                &capabilities,
+                &queue,
+                &scene,
+                crate::synthetic::FrameLighting::Diagnostic(
+                    crate::synthetic::SyntheticLight::default(),
+                ),
+                1.0,
+            )
+            .await
+            .unwrap();
+        let mut held = crate::memory::MemoryTally::default();
+        let mut ids = Vec::new();
+        let mut ring = crate::graph::ViewGraphSlot::ring(capabilities.key());
+        let mut retained = Vec::new();
+        let mut expected = Vec::new();
+        for pane in 0..4 {
+            for (slot, flight) in ring.iter_mut().enumerate() {
+                let inputs = prepared.target_inputs();
+                let compiled = inputs
+                    .compile_graph(320, 180, CaptureSource::Sdr, None)
+                    .unwrap();
+                let target = OffscreenTarget::from_compiled_graph_with_observation(
+                    &device,
+                    &inputs,
+                    [320, 180],
+                    CaptureSource::Sdr,
+                    compiled,
+                    crate::synthetic::ForwardObservationSelection::default(),
+                    Some(flight),
+                )
+                .unwrap();
+                let depth = target.textures.texture(&target.ids.depth).unwrap();
+                assert_eq!(
+                    crate::test_device::metal_storage_mode(depth),
+                    Some("Memoryless")
+                );
+                let allocated: Vec<_> = target.textures.allocated().cloned().collect();
+                if pane == 0 {
+                    expected.push(allocated);
+                } else {
+                    assert_eq!(allocated, expected[slot]);
+                }
+                for texture in target.textures.allocated() {
+                    held.texture("graph", texture);
+                }
+                let output = target.textures.texture(&target.ids.output).unwrap();
+                if !ids.contains(output) {
+                    ids.push(output.clone());
+                }
+                retained.push(target);
+            }
+        }
+        let bytes = held.finish("four panes", None).bytes();
+        eprintln!(
+            "four 320x180 panes retained {bytes} backed transient bytes, {} output textures",
+            ids.len()
+        );
+        assert_eq!(ids.len(), 2);
+        for a in &expected[0] {
+            assert!(!expected[1].contains(a));
+        }
+        let mut full = crate::memory::MemoryTally::default();
+        for _ in 0..2 {
+            let target = OffscreenTarget::new(&device, &prepared, 640, 360).unwrap();
+            for texture in target.textures.allocated() {
+                full.texture("graph", texture);
+            }
+        }
+        let full_bytes = full.finish("one pane", None).bytes();
+        eprintln!("one full window retained {full_bytes} backed transient bytes");
+        assert!(2 * bytes <= full_bytes);
+        let inputs = prepared.target_inputs();
+        let compiled = inputs
+            .compile_graph(321, 180, CaptureSource::Sdr, None)
+            .unwrap();
+        let odd = OffscreenTarget::from_compiled_graph_with_observation(
+            &device,
+            &inputs,
+            [321, 180],
+            CaptureSource::Sdr,
+            compiled,
+            crate::synthetic::ForwardObservationSelection::default(),
+            Some(&mut ring[0]),
+        )
+        .unwrap();
+        assert!(!ids.contains(odd.textures.texture(&odd.ids.output).unwrap()));
+        assert!(
+            retained[0]
+                .textures
+                .texture(&retained[2].ids.output)
+                .is_none()
+        );
+    });
+}

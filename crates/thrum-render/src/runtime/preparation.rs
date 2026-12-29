@@ -942,9 +942,23 @@ impl TargetPreparation {
         cancel: Option<&AtomicBool>,
         capture_limits: Option<CaptureLimits>,
     ) -> Result<Vec<FrameSlot>, FrameError> {
+        let mut ring = crate::graph::ViewGraphSlot::ring(self.capabilities.key());
+        self.prepare_view(queue, extent, source, cancel, capture_limits, &mut ring)
+    }
+
+    /// The caller orders all panes of this world before moving on to the next flight.
+    pub(super) fn prepare_view(
+        &self,
+        queue: &wgpu::Queue,
+        extent: [u32; 2],
+        source: CaptureSource,
+        cancel: Option<&AtomicBool>,
+        capture_limits: Option<CaptureLimits>,
+        ring: &mut [crate::graph::ViewGraphSlot; IN_FLIGHT],
+    ) -> Result<Vec<FrameSlot>, FrameError> {
         let capabilities = &self.capabilities;
         let mut targets: Vec<(FrameTarget, _, u32)> = Vec::with_capacity(IN_FLIGHT);
-        for _ in 0..IN_FLIGHT {
+        for flight in ring {
             if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
                 return Err(FrameError::InvalidState("target preparation cancelled"));
             }
@@ -973,6 +987,7 @@ impl TargetPreparation {
                         source,
                         compiled,
                         observed,
+                        Some(flight),
                     )
                     .map_err(|error| FrameError::gpu("scene target", error))?;
                     if let Some((first, _, _)) = targets.first() {

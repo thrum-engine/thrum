@@ -686,6 +686,7 @@ impl OffscreenTarget {
             capture_source,
             compiled,
             selection,
+            None,
         )?;
         Ok((target, selection))
     }
