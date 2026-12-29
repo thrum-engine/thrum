@@ -1126,6 +1126,12 @@ struct PublishedView<'a> {
     presentation: &'a Presentation,
 }
 
+impl<'a> PublishedView<'a> {
+    fn state(self) -> &'a crate::runtime::PublishedContext {
+        &self.presentation.published.current.context
+    }
+}
+
 impl TestGame {
     fn published_view(&self) -> PublishedView<'_> {
         PublishedView {
@@ -1171,10 +1177,6 @@ impl TestGame {
 impl<'a> PublishedView<'a> {
     fn page(self) -> &'a thrum_core::sim::PublicationPage {
         self.presentation.published.slots.page()
-    }
-
-    fn state(self) -> &'a crate::runtime::PublishedContext {
-        &self.presentation.published.current.context
     }
 
     fn tick(self) -> u64 {
