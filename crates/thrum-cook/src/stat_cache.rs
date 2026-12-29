@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
-use thrum_asset::ContentHash;
+use thrum_asset::{ContentHash, Head};
 
 /// Window inside which an unchanged stamp is not trusted.
 pub const RACY_WINDOW_NS: i128 = 1_000_000_000;
@@ -54,6 +54,15 @@ pub struct ScanCounts {
 pub struct StatCache {
     entries: HashMap<PathBuf, Entry>,
     revision: u64,
+    receipt: Option<CookReceipt>,
+}
+
+/// Part of the very same atomic write as the scanned entries. A successful
+/// receipt has no authority of its own. Only the exact HEAD can validate it.
+#[derive(Debug)]
+struct CookReceipt {
+    head: Option<Head>,
+    refused: String,
 }
 
 impl StatCache {
@@ -239,15 +248,44 @@ impl StatCache {
     /// # Errors
     /// I/O failure.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        Self::write_entries(path, &self.entries)
+        Self::write_entries(path, &self.entries, None)
     }
 
-    /// Save current scan entries outside the explicitly preserved part of the old snapshot.
-    pub(crate) fn save_preserving(
+    /// Outcome of the **persisted** scan for this exact publication. A
+    /// scan in progress, an old unpaired cache or a different HEAD gives no answer.
+    pub fn outcome(&self, head: Option<Head>) -> Option<Result<(), &str>> {
+        let receipt = self.receipt.as_ref()?;
+        if self.revision != 0 || head != receipt.head {
+            return None;
+        }
+        if receipt.refused.is_empty() {
+            head.map(|_| Ok(()))
+        } else {
+            Some(Err(&receipt.refused))
+        }
+    }
+
+    /// Save the scan and its outcome together under the CAS turn. Legacy
+    /// grid entries keep their old stamps until they can be recooked.
+    pub(crate) fn save_cook(
         &self,
         path: &Path,
+        head: Option<Head>,
+        failures: &[(String, String)],
+        preserving: bool,
         preserve: impl Fn(&Path) -> bool,
     ) -> std::io::Result<()> {
+        let receipt = CookReceipt {
+            head,
+            refused: failures
+                .iter()
+                .map(|(asset, why)| format!("{asset}: {why}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        if !preserving {
+            return Self::write_entries(path, &self.entries, Some(&receipt));
+        }
         let mut saved = Self::load(path).entries;
         saved.retain(|relative, _| preserve(relative));
         saved.extend(
@@ -256,10 +294,14 @@ impl StatCache {
                 .filter(|(relative, _)| !preserve(relative))
                 .map(|(relative, entry)| (relative.clone(), *entry)),
         );
-        Self::write_entries(path, &saved)
+        Self::write_entries(path, &saved, Some(&receipt))
     }
 
-    fn write_entries(path: &Path, entries: &HashMap<PathBuf, Entry>) -> std::io::Result<()> {
+    fn write_entries(
+        path: &Path,
+        entries: &HashMap<PathBuf, Entry>,
+        receipt: Option<&CookReceipt>,
+    ) -> std::io::Result<()> {
         let mut out = Vec::with_capacity(16 + entries.len() * 96);
         out.extend_from_slice(FILE_MAGIC);
         out.extend_from_slice(&FILE_FORMAT.to_le_bytes());
@@ -278,6 +320,12 @@ impl StatCache {
             out.extend_from_slice(&entry.stamp.inode.to_le_bytes());
             out.extend_from_slice(&entry.hashed_ns.to_le_bytes());
             out.extend_from_slice(entry.hash.as_bytes());
+        }
+        if let Some(receipt) = receipt {
+            out.extend_from_slice(&receipt.head.map_or([0; 64], |head| head.encode()));
+            out.extend_from_slice(receipt.refused.as_bytes());
+            let check = blake3::hash(&out);
+            out.extend_from_slice(check.as_bytes());
         }
         let temporary = path.with_extension("tmp");
         crate::fs::create(&temporary)?.write_all(&out)?;
@@ -312,9 +360,31 @@ fn decode(bytes: &[u8]) -> Option<StatCache> {
             },
         );
     }
-    (reader.at == bytes.len()).then_some(StatCache {
+    let receipt = if reader.at == bytes.len() {
+        // Original caches still accelerate a scan. They never certify one.
+        None
+    } else {
+        let bytes = reader.take(64)?;
+        let head = if bytes == [0; 64] {
+            None
+        } else {
+            Some(Head::decode(bytes).ok()?)
+        };
+        let (payload, check) = reader
+            .bytes
+            .split_at_checked(reader.bytes.len().checked_sub(32)?)?;
+        if blake3::hash(payload).as_bytes() != check {
+            return None;
+        }
+        let refused = std::str::from_utf8(payload.get(reader.at..)?)
+            .ok()?
+            .to_owned();
+        Some(CookReceipt { head, refused })
+    };
+    Some(StatCache {
         entries,
         revision: 0,
+        receipt,
     })
 }
 

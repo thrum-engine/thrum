@@ -853,21 +853,23 @@ impl Cooker {
         // A refusal must leave HEAD alone. Keep the legacy snapshot across unrelated publishes
         // and reopens, so newly scanned PNGs cannot become candidates for an older private grid.
         let stat_path = self.config.store.join("stat-cache.bin");
-        if self.legacy_grid_candidates.is_empty() {
-            self.stat.save(&stat_path)?;
-        } else {
-            self.stat.save_preserving(&stat_path, |path| {
+        failed.sort();
+        failed.dedup();
+        self.stat.save_cook(
+            &stat_path,
+            self.published_head,
+            &failed,
+            !self.legacy_grid_candidates.is_empty(),
+            |path| {
                 (font::is_description(path) || sheet::is_png(path))
                     && path
                         .parent()
                         .is_some_and(|folder| self.legacy_grid_candidates.contains_key(folder))
-            })?;
-        }
+            },
+        )?;
         report.publish_time = start.elapsed();
         report.animations.sort_by(|a, b| a.asset.cmp(&b.asset));
         report.notes.sort();
-        failed.sort();
-        failed.dedup();
         report.failed = failed;
         report.refused = refused
             .into_iter()

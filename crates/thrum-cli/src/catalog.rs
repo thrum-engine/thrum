@@ -525,7 +525,7 @@ impl Assets {
                     Some(permit)
                 };
                 let result = watch_when(&mut cooker, &source, &stopping, admit, |event| {
-                    admission.completed(event);
+                    admission.completed();
                     match &event.report {
                         Ok(report) => {
                             if let Some(head) = report.published.or(report.followed) {
@@ -546,6 +546,7 @@ impl Assets {
                 }
             })?;
         Ok(AssetWatch {
+            store: AssetStore::new(self.output.join("store")),
             server,
             progress,
             stop,
@@ -555,6 +556,7 @@ impl Assets {
 }
 
 pub(crate) struct AssetWatch {
+    store: AssetStore,
     server: Option<DevServer>,
     progress: Arc<promotion::Progress>,
     stop: Arc<AtomicBool>,
