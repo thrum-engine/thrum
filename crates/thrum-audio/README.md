@@ -27,6 +27,10 @@ It requires the workspace Rust toolchain with `wasm32-unknown-unknown` installed
 and Node. The command prints the artifact path, SHA-256, import list and digest for each pull size.
 The artifact is `target/wasm32-unknown-unknown/release/thrum_audio.wasm`.
 
+The page and worklet bind their own mix and proof handles once with `audioContext(instance.exports)`
+from `web/port.mjs`. Use the resulting functions for the lifetime of that instance. All of their
+storage lives in its private WebAssembly memory.
+
 For the frame-addressed proof, the host writes one sound and three tracks to
 `audio_product_buffer` in that order, then passes their four lengths to `audio_product_lengths`.
 Together the fixtures can occupy up to 16,384 bytes. Call `audio_reference_prepare`, then

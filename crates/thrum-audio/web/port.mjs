@@ -6,6 +6,21 @@ export const defaults = Object.freeze({
 export const portSettings = Object.freeze({ pieceBytes: 32 * 1024, messages: 3 });
 export const maxPieceBytes = 256 * 1024;
 
+/** Bind each opaque Rust owner once, before the first audio pull. Nothing in
+ * the import-free module outlives its instance or needs a host destructor. */
+export function audioContext(wasm, { mix = true, proof = true } = {}) {
+    const webOwner = mix ? wasm.audio_web_context() : undefined;
+    const proofOwner = proof ? wasm.audio_proof_context() : undefined;
+    const bound = { memory: wasm.memory };
+    for (const [name, call] of Object.entries(wasm)) {
+        if (!name.startsWith('audio_') || name.endsWith('_context')) continue;
+        const owner = name.startsWith('audio_web_') ? webOwner : proofOwner;
+        if (owner === undefined) continue;
+        bound[name] = name === 'audio_web_row_words' ? call : call.bind(undefined, owner);
+    }
+    return bound;
+}
+
 export function initMix(wasm, worklet, config) {
     const { oneShots, emitters, commands, outcomes, sounds, rampFrames, glideStep, knee, emitterMargin, musicLayers } = config;
     const spatial = config.spatial;

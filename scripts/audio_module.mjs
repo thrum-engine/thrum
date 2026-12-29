@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { audioContext } from '../crates/thrum-audio/web/port.mjs';
 
 const [, , path, fixtures, mode, pullSize] = process.argv;
 const module = await WebAssembly.compile(await readFile(path));
@@ -8,7 +9,7 @@ if (imports.length !== 0) {
     throw new Error(`the audio module imports ${JSON.stringify(imports)}`);
 }
 
-const exports = (await WebAssembly.instantiate(module)).exports;
+const exports = audioContext((await WebAssembly.instantiate(module)).exports, { mix: false });
 const products = await Promise.all(
     ['effect.sound', 'track-a.music', 'track-b.music', 'track-c.music']
         .map(name => readFile(join(fixtures, name))),

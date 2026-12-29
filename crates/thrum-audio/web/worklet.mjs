@@ -1,4 +1,4 @@
-import { initMix, maxPieceBytes, rowBuffer, rows, wireFloat } from './port.mjs';
+import { audioContext, initMix, maxPieceBytes, rowBuffer, rows, wireFloat } from './port.mjs';
 
 class ThrumSoundOutput extends AudioWorkletProcessor {
     constructor({ processorOptions: options }) {
@@ -17,7 +17,7 @@ class ThrumSoundOutput extends AudioWorkletProcessor {
 
         try {
             const module = new WebAssembly.Module(options.moduleBytes);
-            this.wasm = new WebAssembly.Instance(module).exports;
+            this.wasm = audioContext(new WebAssembly.Instance(module).exports, { proof: Boolean(options.tapFrames) });
             if (!initMix(this.wasm, true, options.config)) {
                 throw new Error('invalid mix configuration');
             }
@@ -40,7 +40,7 @@ class ThrumSoundOutput extends AudioWorkletProcessor {
         this.memory = wasm.memory.buffer;
         this.bytes = new Uint8Array(this.memory, wasm.audio_web_bytes(), maxPieceBytes);
         this.samples = new Float32Array(this.memory, wasm.audio_web_samples(), 8192);
-        this.referenceSamples = new Float32Array(this.memory, wasm.audio_output_samples(), 8192);
+        this.referenceSamples = this.tap ? new Float32Array(this.memory, wasm.audio_output_samples(), 8192) : null;
     }
 
     receive(message) {

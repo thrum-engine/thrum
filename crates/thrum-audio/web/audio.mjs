@@ -1,4 +1,4 @@
-import { defaults, dependency, fates, initMix, maxPieceBytes, portSettings, rows, soundColumn } from './port.mjs';
+import { audioContext, defaults, dependency, fates, initMix, maxPieceBytes, portSettings, rows, soundColumn } from './port.mjs';
 
 /** A browser sound-output setup or operation failure. */
 export class AudioOutputError extends Error {
@@ -52,7 +52,7 @@ export class AudioHandle {
         const bytes = new Uint8Array(moduleBytes).slice();
         const module = await WebAssembly.compile(bytes);
         if (WebAssembly.Module.imports(module).length) throw new AudioHandleError('mix module has imports');
-        const { exports: wasm } = await WebAssembly.instantiate(module);
+        const wasm = audioContext((await WebAssembly.instantiate(module)).exports, { proof: false });
         const options = { ...defaults, ...config };
         for (const key of ['oneShots', 'emitters', 'commands', 'outcomes', 'sounds', 'rampFrames', 'musicLayers']) {
             const minimum = ['commands', 'outcomes', 'rampFrames', 'musicLayers'].includes(key) ? 1 : 0;

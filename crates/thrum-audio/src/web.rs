@@ -53,12 +53,26 @@ struct Web {
     audience: [(Listener, Option<crate::Echo>); 4],
 }
 
-thread_local! {
-    static WEB: RefCell<Option<Web>> = const { RefCell::new(None) };
+// An interrupted borrow leaves this connection stopped. A different page
+// or worklet in the same Wasm memory owns a different borrow flag.
+#[derive(Default)]
+struct Context(RefCell<Option<Web>>);
+
+impl Context {
+    fn with_web<T>(&self, f: impl FnOnce(&mut Web) -> T) -> T {
+        f(self
+            .0
+            .borrow_mut()
+            .as_mut()
+            .expect("audio connection was initialized"))
+    }
 }
 
-fn with_web<T>(f: impl FnOnce(&mut Web) -> T) -> T {
-    WEB.with_borrow_mut(|web| f(web.as_mut().expect("audio connection was initialized")))
+// SAFETY: The caller binds this opaque handle only to this instance's web
+// exports. It lives with the instance, which has no host imports or resources.
+#[unsafe(no_mangle)]
+extern "C" fn audio_web_context() -> Box<Context> {
+    Box::default()
 }
 
 impl Receiver {
@@ -154,6 +168,7 @@ impl Web {
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_init(
+    context: &Context,
     worklet: bool,
     one_shots: usize,
     emitters: usize,
@@ -208,39 +223,37 @@ extern "C" fn audio_web_init(
         return false;
     };
     let slots = handle.web_sound_capacity();
-    WEB.with_borrow_mut(|web| {
-        *web = Some(Web {
-            connection: Connection {
-                handle,
-                mix,
-                commands,
-                outcomes,
-                emitters: config.emitters,
-            },
-            receiver: worklet.then(|| Receiver {
-                samples: Samples::new(slots * 2),
-                slots: BTreeMap::new(),
-                sounds: BTreeMap::new(),
-                retired: Vec::with_capacity(slots),
-                tracks: Tracks::new(sounds + commands * 2 + 20),
-                music_layers,
-                music: BTreeMap::new(),
-                retired_music: Vec::new(),
-                snapshot: Snapshot::new(config.emitters),
-                phases: Vec::with_capacity(config.emitters),
-            }),
-            rows: vec![
-                [0; WORDS];
-                (commands + config.emitters + CONTROLS)
-                    .max(config.emitters + MUSIC_CHECKPOINT_ROWS)
-                    .max(outcomes)
-                    + 1
-            ],
-            bytes: vec![0; MAX_PIECE],
-            output: vec![0.0; 8192].into_boxed_slice(),
-            settings: [0.0; 8],
-            audience: [(Listener::default(), None); 4],
-        });
+    *context.0.borrow_mut() = Some(Web {
+        connection: Connection {
+            handle,
+            mix,
+            commands,
+            outcomes,
+            emitters: config.emitters,
+        },
+        receiver: worklet.then(|| Receiver {
+            samples: Samples::new(slots * 2),
+            slots: BTreeMap::new(),
+            sounds: BTreeMap::new(),
+            retired: Vec::with_capacity(slots),
+            tracks: Tracks::new(sounds + commands * 2 + 20),
+            music_layers,
+            music: BTreeMap::new(),
+            retired_music: Vec::new(),
+            snapshot: Snapshot::new(config.emitters),
+            phases: Vec::with_capacity(config.emitters),
+        }),
+        rows: vec![
+            [0; WORDS];
+            (commands + config.emitters + CONTROLS)
+                .max(config.emitters + MUSIC_CHECKPOINT_ROWS)
+                .max(outcomes)
+                + 1
+        ],
+        bytes: vec![0; MAX_PIECE],
+        output: vec![0.0; 8192].into_boxed_slice(),
+        settings: [0.0; 8],
+        audience: [(Listener::default(), None); 4],
     });
     true
 }
@@ -251,23 +264,23 @@ extern "C" fn audio_web_row_words() -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_rows() -> *mut Row {
-    with_web(|web| web.rows.as_mut_ptr())
+extern "C" fn audio_web_rows(context: &Context) -> *mut Row {
+    context.with_web(|web| web.rows.as_mut_ptr())
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_settings() -> *mut f32 {
-    with_web(|web| web.settings.as_mut_ptr())
+extern "C" fn audio_web_settings(context: &Context) -> *mut f32 {
+    context.with_web(|web| web.settings.as_mut_ptr())
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_bytes() -> *mut u8 {
-    with_web(|web| web.bytes.as_mut_ptr())
+extern "C" fn audio_web_bytes(context: &Context) -> *mut u8 {
+    context.with_web(|web| web.bytes.as_mut_ptr())
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_reserve(size: usize) -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_page_reserve(context: &Context, size: usize) -> bool {
+    context.with_web(|web| {
         if size > web.bytes.len() {
             if web.bytes.try_reserve_exact(size - web.bytes.len()).is_err() {
                 return false;
@@ -279,8 +292,8 @@ extern "C" fn audio_web_page_reserve(size: usize) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_sound(size: usize, replace: u64) -> u64 {
-    with_web(|web| {
+extern "C" fn audio_web_page_sound(context: &Context, size: usize, replace: u64) -> u64 {
+    context.with_web(|web| {
         let bytes = &web.bytes[..size];
         let handle = &mut web.connection.handle;
         if replace == 0 {
@@ -294,8 +307,8 @@ extern "C" fn audio_web_page_sound(size: usize, replace: u64) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_sound_slot(sound: u64) -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_page_sound_slot(context: &Context, sound: u64) -> usize {
+    context.with_web(|web| {
         web.connection
             .handle
             .web_sound_slot(SoundId(sound))
@@ -304,13 +317,13 @@ extern "C" fn audio_web_page_sound_slot(sound: u64) -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_remove(sound: u64) -> bool {
-    with_web(|web| web.connection.handle.remove_sound(SoundId(sound)).is_ok())
+extern "C" fn audio_web_page_remove(context: &Context, sound: u64) -> bool {
+    context.with_web(|web| web.connection.handle.remove_sound(SoundId(sound)).is_ok())
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_music(size: usize) -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_page_music(context: &Context, size: usize) -> usize {
+    context.with_web(|web| {
         web.connection
             .handle
             .add_music(&web.bytes[..size])
@@ -319,8 +332,8 @@ extern "C" fn audio_web_page_music(size: usize) -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_replace_music(track: usize, size: usize) -> u32 {
-    with_web(|web| {
+extern "C" fn audio_web_page_replace_music(context: &Context, track: usize, size: usize) -> u32 {
+    context.with_web(|web| {
         let Some(id) = track.checked_sub(1).map(MusicId) else {
             return 1;
         };
@@ -333,8 +346,8 @@ extern "C" fn audio_web_page_replace_music(track: usize, size: usize) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_music_version(track: usize) -> u32 {
-    with_web(|web| {
+extern "C" fn audio_web_page_music_version(context: &Context, track: usize) -> u32 {
+    context.with_web(|web| {
         let Some((id, (key, slot, header))) = track.checked_sub(1).map(MusicId).and_then(|id| {
             web.connection
                 .handle
@@ -360,16 +373,17 @@ extern "C" fn audio_web_page_music_version(track: usize) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_music_pinned(slot: usize, key: u32) -> bool {
-    with_web(|web| web.connection.handle.web_music_pinned(slot, key))
+extern "C" fn audio_web_page_music_pinned(context: &Context, slot: usize, key: u32) -> bool {
+    context.with_web(|web| web.connection.handle.web_music_pinned(slot, key))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_page_open_progressive_music(
+    context: &Context,
     header_len: usize,
     block_capacity: usize,
 ) -> usize {
-    with_web(|web| {
+    context.with_web(|web| {
         web.connection
             .handle
             .open_progressive_music(&web.bytes[..header_len], block_capacity)
@@ -378,8 +392,12 @@ extern "C" fn audio_web_page_open_progressive_music(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_feed_music_block(track: usize, length: usize) -> u32 {
-    with_web(|web| {
+extern "C" fn audio_web_page_feed_music_block(
+    context: &Context,
+    track: usize,
+    length: usize,
+) -> u32 {
+    context.with_web(|web| {
         let Some(id) = track.checked_sub(1).map(MusicId) else {
             return 0;
         };
@@ -397,8 +415,8 @@ extern "C" fn audio_web_page_feed_music_block(track: usize, length: usize) -> u3
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_progressive_status(track: usize) -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_page_progressive_status(context: &Context, track: usize) -> bool {
+    context.with_web(|web| {
         let Some(id) = track.checked_sub(1).map(MusicId) else {
             return false;
         };
@@ -422,8 +440,8 @@ extern "C" fn audio_web_page_progressive_status(track: usize) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_progressive_advance(track: usize, consumed: usize) {
-    with_web(|web| {
+extern "C" fn audio_web_page_progressive_advance(context: &Context, track: usize, consumed: usize) {
+    context.with_web(|web| {
         if let Some(id) = track.checked_sub(1).map(MusicId) {
             web.connection.handle.web_progressive_advance(id, consumed);
         }
@@ -432,6 +450,7 @@ extern "C" fn audio_web_page_progressive_advance(track: usize, consumed: usize) 
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_play(
+    context: &Context,
     sound: u64,
     event: u64,
     tick: u64,
@@ -441,7 +460,7 @@ extern "C" fn audio_web_play(
     priority: i32,
     has_priority: bool,
 ) -> u64 {
-    with_web(|web| {
+    context.with_web(|web| {
         let settings = web.settings();
         let play = Play {
             sound: SoundId(sound),
@@ -465,13 +484,18 @@ extern "C" fn audio_web_play(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_stop_play(number: u64) -> bool {
-    with_web(|web| web.connection.handle.stop_play(PlayNumber(number)))
+extern "C" fn audio_web_stop_play(context: &Context, number: u64) -> bool {
+    context.with_web(|web| web.connection.handle.stop_play(PlayNumber(number)))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_emitter(sound: u64, priority: i32, has_priority: bool) -> u64 {
-    with_web(|web| {
+extern "C" fn audio_web_emitter(
+    context: &Context,
+    sound: u64,
+    priority: i32,
+    has_priority: bool,
+) -> u64 {
+    context.with_web(|web| {
         let settings = web.settings();
         let result = if has_priority {
             web.connection
@@ -490,8 +514,13 @@ extern "C" fn audio_web_emitter(sound: u64, priority: i32, has_priority: bool) -
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_set_emitter_priority(slot: usize, id: u64, priority: i32) {
-    with_web(|web| {
+extern "C" fn audio_web_set_emitter_priority(
+    context: &Context,
+    slot: usize,
+    id: u64,
+    priority: i32,
+) {
+    context.with_web(|web| {
         web.connection
             .handle
             .set_emitter_priority(EmitterId(slot, id), priority);
@@ -499,8 +528,8 @@ extern "C" fn audio_web_set_emitter_priority(slot: usize, id: u64, priority: i32
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_set_emitter(slot: usize, id: u64) {
-    with_web(|web| {
+extern "C" fn audio_web_set_emitter(context: &Context, slot: usize, id: u64) {
+    context.with_web(|web| {
         let settings = web.settings();
         web.connection
             .handle
@@ -510,8 +539,8 @@ extern "C" fn audio_web_set_emitter(slot: usize, id: u64) {
 
 /// Say the echo in the settings: size, answers, wash, tail, treble and ragged.
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_echo(some: bool) {
-    with_web(|web| {
+extern "C" fn audio_web_echo(context: &Context, some: bool) {
+    context.with_web(|web| {
         let [size, answers, wash, tail, treble, ragged, ..] = web.settings;
         web.connection.handle.set_echo(some.then_some(crate::Echo {
             size,
@@ -525,8 +554,8 @@ extern "C" fn audio_web_echo(some: bool) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_hold_emitter(slot: usize, id: u64, held: bool) {
-    with_web(|web| {
+extern "C" fn audio_web_hold_emitter(context: &Context, slot: usize, id: u64, held: bool) {
+    context.with_web(|web| {
         web.connection
             .handle
             .hold_emitter(EmitterId(slot, id), held);
@@ -534,19 +563,20 @@ extern "C" fn audio_web_hold_emitter(slot: usize, id: u64, held: bool) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_end_emitter(slot: usize, id: u64) {
-    with_web(|web| web.connection.handle.end_emitter(EmitterId(slot, id)));
+extern "C" fn audio_web_end_emitter(context: &Context, slot: usize, id: u64) {
+    context.with_web(|web| web.connection.handle.end_emitter(EmitterId(slot, id)));
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_emitter_limit(limit: usize) {
-    with_web(|web| web.connection.handle.set_emitter_limit(limit));
+extern "C" fn audio_web_emitter_limit(context: &Context, limit: usize) {
+    context.with_web(|web| web.connection.handle.set_emitter_limit(limit));
 }
 
 // The page stages rows in order. Only the complete set crosses the
 // command queue, so no voice can observe half an audience.
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_stage_listener(
+    context: &Context,
     seat: usize,
     size: f32,
     answers: f32,
@@ -555,7 +585,7 @@ extern "C" fn audio_web_stage_listener(
     treble: f32,
     ragged: f32,
 ) {
-    with_web(|web| {
+    context.with_web(|web| {
         let ear = web.listener();
         if let Some(row) = web.audience.get_mut(seat) {
             let echo = (size != 0.0).then_some(crate::Echo {
@@ -572,8 +602,8 @@ extern "C" fn audio_web_stage_listener(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_listeners(count: usize) -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_listeners(context: &Context, count: usize) -> bool {
+    context.with_web(|web| {
         web.audience
             .get(..count)
             .is_some_and(|rows| web.connection.handle.set_listeners(rows))
@@ -581,16 +611,22 @@ extern "C" fn audio_web_listeners(count: usize) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_listener() {
-    with_web(|web| {
+extern "C" fn audio_web_listener(context: &Context) {
+    context.with_web(|web| {
         let listener = web.listener();
         web.connection.handle.set_listener(listener);
     });
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_listener_oriented(fx: f32, fy: f32, fz: f32, teleport: bool) {
-    with_web(|web| {
+extern "C" fn audio_web_listener_oriented(
+    context: &Context,
+    fx: f32,
+    fy: f32,
+    fz: f32,
+    teleport: bool,
+) {
+    context.with_web(|web| {
         let listener = web.listener();
         if teleport {
             web.connection
@@ -606,13 +642,14 @@ extern "C" fn audio_web_listener_oriented(fx: f32, fy: f32, fz: f32, teleport: b
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_select_listener(
+    context: &Context,
     id: u64,
     fx: f32,
     fy: f32,
     fz: f32,
     view_only: bool,
 ) -> bool {
-    with_web(|web| {
+    context.with_web(|web| {
         let listener = web.listener();
         if view_only {
             web.connection
@@ -628,8 +665,8 @@ extern "C" fn audio_web_select_listener(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_teleport_emitter(slot: usize, id: u64) {
-    with_web(|web| {
+extern "C" fn audio_web_teleport_emitter(context: &Context, slot: usize, id: u64) {
+    context.with_web(|web| {
         let settings = web.settings();
         web.connection
             .handle
@@ -638,8 +675,8 @@ extern "C" fn audio_web_teleport_emitter(slot: usize, id: u64) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_spatial_mode(headphones: bool) -> u32 {
-    with_web(|web| {
+extern "C" fn audio_web_spatial_mode(context: &Context, headphones: bool) -> u32 {
+    context.with_web(|web| {
         let mode = web.connection.handle.set_spatial_mode(if headphones {
             SpatialMode::Headphones
         } else {
@@ -662,13 +699,13 @@ extern "C" fn audio_web_spatial_mode(headphones: bool) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_update_dt(dt: f32) {
-    with_web(|web| web.connection.handle.update_with_dt(dt));
+extern "C" fn audio_web_update_dt(context: &Context, dt: f32) {
+    context.with_web(|web| web.connection.handle.update_with_dt(dt));
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_volumes() {
-    with_web(|web| {
+extern "C" fn audio_web_volumes(context: &Context) {
+    context.with_web(|web| {
         let [master, music, effects, ..] = web.settings;
         web.connection.handle.set_volumes(Volumes {
             master,
@@ -679,8 +716,8 @@ extern "C" fn audio_web_volumes() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_buses(attack: f32, release: f32) {
-    with_web(|web| {
+extern "C" fn audio_web_buses(context: &Context, attack: f32, release: f32) {
+    context.with_web(|web| {
         let [speech, s, effects, e, music, m, floor, _] = web.settings;
         let bus = |gain, a| crate::Bus {
             gain,
@@ -700,8 +737,13 @@ extern "C" fn audio_web_buses(attack: f32, release: f32) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_say_music(track: usize, fade_seconds: f64, layers: usize) -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_say_music(
+    context: &Context,
+    track: usize,
+    fade_seconds: f64,
+    layers: usize,
+) -> bool {
+    context.with_web(|web| {
         web.connection
             .handle
             .say_music_layers(
@@ -714,18 +756,18 @@ extern "C" fn audio_web_say_music(track: usize, fade_seconds: f64, layers: usize
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_update() {
-    with_web(|web| web.connection.handle.update());
+extern "C" fn audio_web_update(context: &Context) {
+    context.with_web(|web| web.connection.handle.update());
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_obligations(count: usize) {
-    with_web(|web| web.connection.handle.web_credit(count));
+extern "C" fn audio_web_page_obligations(context: &Context, count: usize) {
+    context.with_web(|web| web.connection.handle.web_credit(count));
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_start(epoch: u64) {
-    with_web(|web| {
+extern "C" fn audio_web_page_start(context: &Context, epoch: u64) {
+    context.with_web(|web| {
         let connection = &mut web.connection;
         connection.handle.web_start(epoch);
         connection.mix.web_release_snapshot_music();
@@ -733,16 +775,16 @@ extern "C" fn audio_web_page_start(epoch: u64) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_stop(epoch: u64) {
-    with_web(|web| {
+extern "C" fn audio_web_page_stop(context: &Context, epoch: u64) {
+    context.with_web(|web| {
         let connection = &mut web.connection;
         connection.handle.web_stop(&mut connection.mix, epoch);
     });
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_snapshot() -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_page_snapshot(context: &Context) -> usize {
+    context.with_web(|web| {
         let requested = web.connection.mix.web_snapshot();
         let rows = &mut web.rows;
         let revision = requested.revision;
@@ -778,13 +820,13 @@ extern "C" fn audio_web_page_snapshot() -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_sound_pinned(slot: usize) -> bool {
-    with_web(|web| web.connection.handle.web_sound_pinned(slot))
+extern "C" fn audio_web_page_sound_pinned(context: &Context, slot: usize) -> bool {
+    context.with_web(|web| web.connection.handle.web_sound_pinned(slot))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_peek() -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_page_peek(context: &Context) -> bool {
+    context.with_web(|web| {
         let Some(command) = web.connection.mix.web_peek() else {
             return false;
         };
@@ -794,8 +836,8 @@ extern "C" fn audio_web_page_peek() -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_pop() {
-    with_web(|web| {
+extern "C" fn audio_web_page_pop(context: &Context) {
+    context.with_web(|web| {
         assert!(
             web.connection.mix.web_pop().is_some(),
             "the page consumed a visible command"
@@ -804,8 +846,8 @@ extern "C" fn audio_web_page_pop() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_receive(count: usize) {
-    with_web(|web| {
+extern "C" fn audio_web_page_receive(context: &Context, count: usize) {
+    context.with_web(|web| {
         web.connection
             .handle
             .web_publish_record(&wire::read_record(web.rows[0]));
@@ -816,8 +858,8 @@ extern "C" fn audio_web_page_receive(count: usize) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_expire() {
-    with_web(|web| {
+extern "C" fn audio_web_page_expire(context: &Context) {
+    context.with_web(|web| {
         web.connection
             .handle
             .web_expire(wire::read_outcome(&web.rows[0][12..]));
@@ -825,8 +867,8 @@ extern "C" fn audio_web_page_expire() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_page_record() {
-    with_web(|web| {
+extern "C" fn audio_web_page_record(context: &Context) {
+    context.with_web(|web| {
         let record = web.connection.handle.record();
         web.rows[0] = wire::record(record);
         web.rows[1][..8].copy_from_slice(&[
@@ -845,8 +887,8 @@ extern "C" fn audio_web_page_record() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_outcomes() -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_outcomes(context: &Context) -> usize {
+    context.with_web(|web| {
         let mut count = 0;
         let rows = &mut web.rows;
         web.connection.handle.read_outcomes(|outcome| {
@@ -859,13 +901,14 @@ extern "C" fn audio_web_outcomes() -> usize {
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_worklet_sound(
+    context: &Context,
     key: usize,
     length: usize,
     total: usize,
     first: bool,
     last: bool,
 ) -> bool {
-    with_web(|web| {
+    context.with_web(|web| {
         let receiver = web.receiver.as_mut().expect("worklet instance");
         if first {
             let mut bytes = Vec::new();
@@ -896,8 +939,8 @@ extern "C" fn audio_web_worklet_sound(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_release(key: u32, music: bool) {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_release(context: &Context, key: u32, music: bool) {
+    context.with_web(|web| {
         let receiver = web.target();
         if music {
             if let Some((slot, _)) = receiver.music.remove(&key) {
@@ -910,8 +953,8 @@ extern "C" fn audio_web_worklet_release(key: u32, music: bool) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_released() -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_released(context: &Context) -> usize {
+    context.with_web(|web| {
         let receiver = web.receiver.as_mut().expect("worklet instance");
         let keys = web.rows.as_flattened_mut();
         let mut released = 0;
@@ -939,11 +982,12 @@ extern "C" fn audio_web_worklet_released() -> usize {
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_worklet_open_progressive_music(
+    context: &Context,
     key: u32,
     header_len: usize,
     block_capacity: usize,
 ) -> bool {
-    with_web(|web| {
+    context.with_web(|web| {
         let bytes = &web.bytes[..header_len];
         let receiver = web.receiver.as_mut().expect("worklet instance");
         if receiver.music.contains_key(&key) {
@@ -971,11 +1015,12 @@ extern "C" fn audio_web_worklet_open_progressive_music(
 
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_worklet_feed_music_block(
+    context: &Context,
     key: u32,
     start_frame: u32,
     length: usize,
 ) -> bool {
-    with_web(|web| {
+    context.with_web(|web| {
         let bytes = &web.bytes[..length];
         let receiver = web.receiver.as_mut().expect("worklet instance");
         let Some(&(slot, _)) = receiver.music.get(&key) else {
@@ -989,8 +1034,8 @@ extern "C" fn audio_web_worklet_feed_music_block(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_progressive_consumed() -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_progressive_consumed(context: &Context) -> usize {
+    context.with_web(|web| {
         let receiver = web.receiver.as_mut().expect("worklet instance");
         let words = web.rows.as_flattened_mut();
         let mut count = 0;
@@ -1009,8 +1054,13 @@ extern "C" fn audio_web_worklet_progressive_consumed() -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_music(key: u32, length: usize, first: bool) -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_music(
+    context: &Context,
+    key: u32,
+    length: usize,
+    first: bool,
+) -> bool {
+    context.with_web(|web| {
         let bytes = &web.bytes[..length];
         let receiver = web.receiver.as_mut().expect("worklet instance");
         if first {
@@ -1038,8 +1088,13 @@ extern "C" fn audio_web_worklet_music(key: u32, length: usize, first: bool) -> b
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_frame(commands: usize, snapshot: usize, epoch: u64) {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_frame(
+    context: &Context,
+    commands: usize,
+    snapshot: usize,
+    epoch: u64,
+) {
+    context.with_web(|web| {
         let receiver = web.receiver.as_mut().expect("worklet instance");
         let connection = &mut web.connection;
         assert!(commands <= connection.commands - connection.mix.web_pending());
@@ -1062,13 +1117,13 @@ extern "C" fn audio_web_worklet_frame(commands: usize, snapshot: usize, epoch: u
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_stop(epoch: u64) {
-    with_web(|web| web.connection.mix.web_stop(epoch));
+extern "C" fn audio_web_worklet_stop(context: &Context, epoch: u64) {
+    context.with_web(|web| web.connection.mix.web_stop(epoch));
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_seed_record() {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_seed_record(context: &Context) {
+    context.with_web(|web| {
         web.connection
             .mix
             .web_seed_record(wire::read_record(web.rows[0]));
@@ -1076,8 +1131,8 @@ extern "C" fn audio_web_worklet_seed_record() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_checkpoint() -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_checkpoint(context: &Context) -> usize {
+    context.with_web(|web| {
         let mix = &web.connection.mix;
         wire::write_music_checkpoint(
             mix.web_music_checkpoint(),
@@ -1099,8 +1154,8 @@ extern "C" fn audio_web_worklet_checkpoint() -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_restore(count: usize) {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_restore(context: &Context, count: usize) {
+    context.with_web(|web| {
         let receiver = web.receiver.as_mut().expect("worklet instance");
         assert!(
             count >= MUSIC_CHECKPOINT_ROWS
@@ -1122,13 +1177,13 @@ extern "C" fn audio_web_worklet_restore(count: usize) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_pending() -> usize {
-    with_web(|web| web.connection.mix.web_pending())
+extern "C" fn audio_web_worklet_pending(context: &Context) -> usize {
+    context.with_web(|web| web.connection.mix.web_pending())
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_reply() -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_reply(context: &Context) -> usize {
+    context.with_web(|web| {
         let mut count = 0;
         let mut record = web.connection.mix.web_record();
         let rows = &mut web.rows[1..=web.connection.outcomes];
@@ -1143,13 +1198,13 @@ extern "C" fn audio_web_worklet_reply() -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_observe(play: u64) {
-    with_web(|web| web.connection.mix.web_observe(PlayNumber(play)));
+extern "C" fn audio_web_worklet_observe(context: &Context, play: u64) {
+    context.with_web(|web| web.connection.mix.web_observe(PlayNumber(play)));
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_worklet_observed() -> bool {
-    with_web(|web| {
+extern "C" fn audio_web_worklet_observed(context: &Context) -> bool {
+    context.with_web(|web| {
         let Some((frame, pitch, limit)) = web.connection.mix.web_observed() else {
             return false;
         };
@@ -1163,8 +1218,8 @@ extern "C" fn audio_web_worklet_observed() -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_pull(frames: usize) -> usize {
-    with_web(|web| {
+extern "C" fn audio_web_pull(context: &Context, frames: usize) -> usize {
+    context.with_web(|web| {
         let written = frames.min(web.output.len() / 2);
         web.connection.mix.pull(&mut web.output[..written * 2]);
         written
@@ -1172,6 +1227,6 @@ extern "C" fn audio_web_pull(frames: usize) -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn audio_web_samples() -> *const f32 {
-    with_web(|web| web.output.as_ptr())
+extern "C" fn audio_web_samples(context: &Context) -> *const f32 {
+    context.with_web(|web| web.output.as_ptr())
 }

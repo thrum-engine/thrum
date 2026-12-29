@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MessageChannel } from 'node:worker_threads';
+import { audioContext, defaults, initMix } from '../crates/thrum-audio/web/port.mjs';
 
 const [, , path, fixtures] = process.argv;
 const module = await readFile(path);
@@ -13,10 +14,43 @@ const effect = await readFile(join(fixtures, 'effect.sound'));
 let page;
 const instantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async compiled => {
-    const instance = await instantiate(compiled);
-    page = instance.exports;
-    return instance;
+    const { exports: raw } = await instantiate(compiled);
+    return { exports: {
+        ...raw,
+        audio_web_context() {
+            const owner = raw.audio_web_context();
+            page = { audio_web_page_sound: raw.audio_web_page_sound.bind(undefined, owner) };
+            return owner;
+        },
+    } };
 };
+
+// Two owners deliberately share a Wasm instance and its linear memory in this test.
+// Production gives the page and the worklet a separate instance each.
+{
+    const raw = (await instantiate(await WebAssembly.compile(module))).exports;
+    const a = audioContext(raw);
+    const b = audioContext(raw);
+    assert(initMix(a, false, defaults));
+    assert(initMix(b, false, defaults));
+    assert.notEqual(a.audio_web_bytes(), b.audio_web_bytes());
+    assert.notEqual(a.audio_product_buffer(), b.audio_product_buffer());
+    assert.notEqual(a.audio_output_samples(), b.audio_output_samples());
+    assert(a.audio_web_page_reserve(effect.length));
+    new Uint8Array(a.memory.buffer, a.audio_web_bytes(), effect.length).set(effect);
+    const sound = a.audio_web_page_sound(effect.length, 0n);
+    assert(sound > 0n);
+    assert(a.audio_web_page_sound_slot(sound) > 0);
+    assert.equal(b.audio_web_page_sound_slot(sound), 0);
+    a.audio_turning_prepare();
+    assert.equal(a.audio_turning_pull(128), 128);
+    assert.equal(b.audio_turning_pull(128), 0);
+    assert.throws(() => a.audio_web_page_sound(99999999, 0n), WebAssembly.RuntimeError);
+    assert.throws(() => a.audio_web_bytes(), WebAssembly.RuntimeError);
+    assert(b.audio_web_page_reserve(effect.length));
+    new Uint8Array(b.memory.buffer, b.audio_web_bytes(), effect.length).set(effect);
+    assert(b.audio_web_page_sound(effect.length, 0n) > 0n);
+}
 
 let Processor, workletPort, node;
 Object.assign(globalThis, {
@@ -143,6 +177,21 @@ for (const [name, call] of Object.entries(calls)) {
     await closed(handle, /worklet operation rejected/);
     await handle.open();
     await until('the loop again', () => { handle.update(); return node.peak() > 0.01; });
+}
+
+{
+    // Only a silenced worklet needs the diagnostic buffers. Its tap gets real
+    // samples and its connected output still receives silence.
+    const handle = await AudioHandle.create(module);
+    const output = await handle.open({ mode: 'silenced', reference: true, tapFrames: 4096 });
+    const tracks = await Promise.all(['track-a.music', 'track-b.music', 'track-c.music']
+        .map(name => readFile(join(fixtures, name))));
+    await output.prepareReference([effect, ...tracks]);
+    assert.equal(node.peak(32), 0);
+    const { samples } = await output.tap();
+    assert.equal(samples.length, 8192);
+    assert(samples.some(value => Math.abs(value) > 0.001));
+    await output.close();
 }
 
 {

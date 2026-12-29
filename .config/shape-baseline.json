@@ -745,8 +745,6 @@
     "runtime-registry": {
       "version": 1,
       "files": {
-        "crates/thrum-audio/src/module.rs": 1,
-        "crates/thrum-audio/src/web.rs": 1,
         "crates/thrum-game/src/bin/dev_link/fixture.rs": 1,
         "crates/thrum-game/src/dev/seen.rs": 1,
         "crates/thrum-game/src/fault/dev.rs": 2,
