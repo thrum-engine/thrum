@@ -58,7 +58,7 @@ const CLIMB: Label = Label::new("climb");
 
 type Matrix = [[f32; 4]; 4];
 
-/// What a screen asks of its figures. Only [`install`] names the type behind it, so a game whose
+/// What a screen asks of its figures. Only [`LINK`] names the type behind it, so a game whose
 /// catalog has no model with gaits holds none of its code.
 pub(super) trait Host: Send {
     /// The same bodies, for a game whose committed world is the one these stand in. Its next
@@ -79,6 +79,12 @@ pub(super) trait Host: Send {
     /// Say where the last picture has every hand and what is on its way into one, and give the feet
     /// that came down since the one before.
     fn export(&mut self, looks: &mut Looks);
+    /// Avoid preparing a rig again while this viewer has the same one.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")),
+        expect(dead_code, reason = "a window's renderer holds the gaits")
+    )]
+    fn has_gaits(&self, model: u128, gaits: &Arc<Locomotion>) -> bool;
     /// Take what a model was cooked with from the renderer, which holds it already.
     #[cfg_attr(
         not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")),
@@ -1366,11 +1372,14 @@ impl Host for People {
         }
     }
 
+    fn has_gaits(&self, model: u128, gaits: &Arc<Locomotion>) -> bool {
+        self.lent
+            .get(&model)
+            .is_some_and(|last| Arc::ptr_eq(last, gaits))
+    }
+
     fn gaits(&mut self, model: u128, cooked: Cooked) {
-        let lent = self.lent.insert(model, Arc::clone(&cooked.gaits));
-        if lent.is_some_and(|last| Arc::ptr_eq(&last, &cooked.gaits)) {
-            return;
-        }
+        self.lent.insert(model, Arc::clone(&cooked.gaits));
         // When the renderer first has them depends on the machine. What was read from the store
         // until then is the same, and a body that walks with it goes on.
         if self.gaits.get(&model).is_none_or(|own| !own.same(&cooked)) {

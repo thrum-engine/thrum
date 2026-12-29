@@ -1963,3 +1963,10 @@ impl CallbackDraft {
         }
     }
 }
+
+#[cfg(not(thrum_flat))]
+impl AsMut<crate::game::figures::Figures> for ViewerScreen {
+    fn as_mut(&mut self) -> &mut crate::game::figures::Figures {
+        &mut self.figures
+    }
+}

@@ -228,14 +228,20 @@ impl Source {
         {
             game.session.connection.ticket_copy_result = Some(written);
         }
-        // A replay on a page has them from nowhere else, and needs them before it goes on.
-        #[cfg(not(thrum_flat))]
-        self.lend_gaits(&mut game);
-        if !game.frozen_trace() {
+        if game.frozen_trace() {
+            // A replay on a page needs the rigs before it can continue.
+            #[cfg(not(thrum_flat))]
+            self.lend_gaits(&mut game.presentation.viewers);
+        } else {
             #[cfg(feature = "dev")]
             let dt = game.picture_dt(dt, extent);
-            game.draw_sample(dt, Some(alpha), Some(extent))
-                .map_err(|error| error.to_string())?;
+            game.draw_sample_with(dt, Some(alpha), Some(extent), |viewers| {
+                #[cfg(not(thrum_flat))]
+                self.lend_gaits(viewers);
+                #[cfg(thrum_flat)]
+                let _ = viewers;
+            })
+            .map_err(|error| error.to_string())?;
         }
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
         if let Some(ticket) = game.presentation.viewers[0]

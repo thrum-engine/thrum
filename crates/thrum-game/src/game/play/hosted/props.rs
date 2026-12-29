@@ -14,7 +14,7 @@ use thrum_render::extract::SourceTick;
 
 use super::{Source, shades::Surfaces, solids::Solids};
 use crate::{
-    Entity, Model, ModelClip, Num, Pose3d, TestGame,
+    Entity, Model, ModelClip, Num, Pose3d,
     data::Stored,
     frame::{
         held::Shrink,
@@ -405,20 +405,20 @@ impl Props {
 
 impl Source {
     /// Give the figures the gaits and the cloths that the renderer holds.
-    pub(super) fn lend_gaits(&self, game: &mut TestGame) {
+    pub(super) fn lend_gaits(&self, viewers: &mut [impl AsMut<figures::Figures>]) {
         let Some(props) = &self.assets.props else {
             return;
         };
-        for (index, model) in self.assets.catalog.models.iter().enumerate() {
-            if model.no_figure.is_none()
-                && let Some(gaits) = props.list.gaits(index)
-            {
-                let garments = props.list.garments(index);
-                let clips = props.list.clips(index);
-                let figures = &mut game.presentation.viewers[0].figures;
-                figures.take_gaits(model.id, gaits, garments, &clips);
+        props.list.visit_rigs(|index, gaits, garments, clips| {
+            let Some(model) = self.assets.catalog.models.get(index) else {
+                return;
+            };
+            if model.no_figure.is_none() {
+                for viewer in &mut *viewers {
+                    viewer.as_mut().take_gaits(model.id, gaits, garments, clips);
+                }
             }
-        }
+        });
     }
 
     /// Show the picture's models.

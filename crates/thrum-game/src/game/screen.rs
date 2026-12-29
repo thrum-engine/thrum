@@ -867,6 +867,18 @@ impl TestGame {
         sample_alpha: Option<f32>,
         viewport: Option<[f32; 2]>,
     ) -> Result<f32> {
+        self.draw_sample_with(dt, sample_alpha, viewport, |_| {})
+    }
+
+    /// The seat list must be final before the host lends cooked rigs,
+    /// including the first frame a new player can see.
+    pub(super) fn draw_sample_with(
+        &mut self,
+        dt: f32,
+        sample_alpha: Option<f32>,
+        viewport: Option<[f32; 2]>,
+        lend: impl FnOnce(&mut [crate::frame::ViewerScreen]),
+    ) -> Result<f32> {
         self.observe_input(|| Raw::Draw {
             dt,
             alpha: sample_alpha,
@@ -878,7 +890,7 @@ impl TestGame {
         let queues = self.queues_before_frame();
         self.prepare_picture_input(dt);
         self.seal_picture();
-        let alpha = self.draw_viewers(dt, sample_alpha, viewport)?;
+        let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
         // What the menu changed about the world goes to its next tick.
         self.session.inputs.settings = std::mem::take(
             self.presentation.viewers[0]

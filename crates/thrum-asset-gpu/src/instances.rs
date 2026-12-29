@@ -331,6 +331,33 @@ impl ModelInstances {
         (copies, joints)
     }
 
+    /// Lend a single, consistent CPU rig for each walking model in the
+    /// current publication. The callback runs outside the residency lock.
+    /// No copying of clips, cloth or mesh records on a warm picture.
+    pub fn visit_rigs(
+        &self,
+        mut visit: impl FnMut(
+            usize,
+            &Arc<thrum_animation::Locomotion>,
+            &[Arc<thrum_animation::cloth::Garment>],
+            &[Arc<thrum_asset::animation::Clip>],
+        ),
+    ) {
+        let Some(loans) = self
+            .shared
+            .publication()
+            .as_ref()
+            .map(|set| Arc::clone(&set.loans))
+        else {
+            return;
+        };
+        for (index, rig) in loans.iter().enumerate() {
+            if let Some(gaits) = &rig.gaits {
+                visit(index, gaits, &rig.garments, &rig.clips);
+            }
+        }
+    }
+
     /// The gaits `model` was cooked with, once it is resident. A model saved again brings new
     /// ones, for the skeleton that is then drawn.
     #[must_use]

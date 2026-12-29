@@ -139,18 +139,21 @@ impl Figures {
     pub(super) fn take_gaits(
         &mut self,
         model: u128,
-        gaits: std::sync::Arc<thrum_animation::Locomotion>,
-        garments: Vec<std::sync::Arc<thrum_animation::cloth::Garment>>,
+        gaits: &std::sync::Arc<thrum_animation::Locomotion>,
+        garments: &[std::sync::Arc<thrum_animation::cloth::Garment>],
         clips: &[std::sync::Arc<thrum_asset::animation::Clip>],
     ) {
         self.ensure_host();
         if let Some(host) = &mut self.host {
+            if host.has_gaits(model, gaits) {
+                return;
+            }
             let names = self.models.clips.get(&model).map_or(&[][..], Vec::as_slice);
-            let able = acting::Able::new(model, &gaits, names, clips);
+            let able = acting::Able::new(model, gaits, names, clips);
             let cooked = host::Cooked {
                 tailor: self.models.tailor,
-                gaits,
-                garments,
+                gaits: std::sync::Arc::clone(gaits),
+                garments: garments.to_vec(),
                 able: std::sync::Arc::new(able),
             };
             host.gaits(model, cooked);

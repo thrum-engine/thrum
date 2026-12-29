@@ -5,7 +5,7 @@
 //! A picture draws every point between its places at the last two ticks.
 //!
 //! The kernel is code that a game without cloth does not carry: the generated asset catalog names
-//! [`install`] when a model has some, and a body reaches it through [`Clothes`].
+//! [`LINK`] when a model has some, and a body reaches it through [`Clothes`].
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};

@@ -6,7 +6,7 @@ use crate::frame::{ViewRect, ViewerScreen, input::Friend};
 
 impl Presentation {
     /// Transfer the window devices and pending queues to the next active
-    /// player. Keep that player's camera, event cursors, focus and Screen<T>.
+    /// player. Keep that player's camera, event cursors, focus and `Screen<T>`.
     pub(super) fn pass_window(&mut self, next: crate::Player) {
         let Some(at) = self.viewers.iter().position(|v| v.player == Some(next)) else {
             return;
@@ -121,8 +121,10 @@ impl TestGame {
         dt: f32,
         sample_alpha: Option<f32>,
         viewport: Option<[f32; 2]>,
+        lend: impl FnOnce(&mut [ViewerScreen]),
     ) -> crate::Result<f32> {
         self.presentation.seat_viewers(&self.definition);
+        lend(&mut self.presentation.viewers);
         let friends = self.presentation.release_hands();
         let drawn = self.visit_viewers(dt, sample_alpha, viewport);
         self.presentation.return_hands(friends);
