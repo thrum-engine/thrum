@@ -137,3 +137,49 @@ fn a_process_that_exits_waits_for_its_writes() {
     assert!(status.success());
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 32 * 1024 * 1024);
 }
+
+#[test]
+fn a_backup_requested_during_io_belongs_to_the_next_write() {
+    for already in [false, true] {
+        let folder = Scratch::new("overlapping-save");
+        let slot = folder.join("current.save");
+        std::fs::write(&slot, "original").unwrap();
+        let disk = Disk::default();
+        let first = already.then(|| disk.keep_aside(&slot, Aside::Unreadable));
+        disk.state().running = true;
+        super::in_flight::begin();
+        disk.write(slot.clone(), b"one".as_slice());
+        let mut next = None;
+        disk.0.drain_with(|path, bytes, aside| {
+            if bytes == b"one" {
+                next = Some(disk.keep_aside(path, Aside::Unreadable));
+                disk.write(path.to_owned(), b"two".as_slice());
+            }
+            replace(path, bytes, aside)
+        });
+        assert_eq!(text(&slot), "two");
+        assert_eq!(text(&next.unwrap()), "one");
+        if let Some(first) = first {
+            assert_eq!(text(&first), "original");
+        }
+        assert!(disk.state().aside.is_empty());
+    }
+}
+
+#[test]
+fn a_failed_write_leaves_its_backup_pending() {
+    let folder = Scratch::new("retry-backup");
+    let slot = folder.join("current.save");
+    std::fs::write(&slot, "safe").unwrap();
+    let disk = Disk::default();
+    let kept = disk.keep_aside(&slot, Aside::Unreadable);
+    disk.state().running = true;
+    super::in_flight::begin();
+    disk.write(slot.clone(), b"no".as_slice());
+    disk.0
+        .drain_with(|_, _, _| Err(std::io::Error::other("no room")));
+    disk.write(slot.clone(), b"new".as_slice());
+    drop(disk);
+    assert_eq!(text(&slot), "new");
+    assert_eq!(text(&kept), "safe");
+}

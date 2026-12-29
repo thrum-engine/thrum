@@ -361,6 +361,17 @@ impl<N: Data + Fields> Kept<N> {
     }
 
     #[doc(hidden)]
+    /// Include these entities in the whole save's parent check.
+    ///
+    /// ```
+    /// let mut family = Vec::new();
+    /// thrum::Kept::<()>::none().__links(&mut family);
+    /// ```
+    pub fn __links(&self, out: &mut Vec<(u32, Option<u32>)>) {
+        out.extend(self.rows.iter().map(|row| (row.key, row.parent)));
+    }
+
+    #[doc(hidden)]
     /// Stage this field’s entities for scene entry.
     /// ```
     /// let mut next = thrum::__derive::Respawn::default();
@@ -634,64 +645,228 @@ struct SpawnRow {
     fields: Vec<Box<dyn crate::prefab::Field>>,
 }
 
+/// Resolve one graph across all Kept fields. An omitted parent leaves the saved world pose
+/// in force. Walk with an explicit stack so a long chain cannot exhaust the call stack.
+fn spawn_order(rows: &[(u32, Option<u32>)]) -> Result<Vec<usize>> {
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    enum Visit {
+        New,
+        OnPath,
+        Done,
+    }
+    let mut keys = BTreeMap::new();
+    for (index, &(key, _)) in rows.iter().enumerate() {
+        if keys.insert(key, index).is_some() {
+            return Err(Error::invalid(
+                "kept entities",
+                "an entity is kept in more than one field",
+            ));
+        }
+    }
+    let mut order = Vec::with_capacity(rows.len());
+    let mut path = Vec::new();
+    let mut visiting = vec![Visit::New; rows.len()];
+    for index in 0..rows.len() {
+        let mut next = index;
+        while visiting[next] != Visit::Done {
+            if visiting[next] == Visit::OnPath {
+                return Err(Error::invalid(
+                    "kept entities",
+                    "kept parent chain contains a cycle",
+                ));
+            }
+            visiting[next] = Visit::OnPath;
+            path.push(next);
+            let Some(&parent) = rows[next].1.and_then(|key| keys.get(&key)) else {
+                break;
+            };
+            next = parent;
+        }
+        while let Some(done) = path.pop() {
+            visiting[done] = Visit::Done;
+            order.push(done);
+        }
+    }
+    Ok(order)
+}
+
 impl Respawn {
+    #[doc(hidden)]
+    /// Validate every field together before admitting a checkpoint.
+    ///
+    /// ```
+    /// thrum::__derive::Respawn::__check(&[(2, Some(1)), (1, None)]).unwrap();
+    /// ```
+    pub fn __check(links: &[(u32, Option<u32>)]) -> Result {
+        spawn_order(links).map(drop)
+    }
+
     pub(crate) fn run(self, changes: &mut crate::entity::Changes) -> Result {
         let catalog = Arc::clone(&changes.prefabs);
         let mut names = BTreeSet::new();
         for name in &self.names {
             names.insert(catalog.named(name)?.key());
         }
-        let mut keys = BTreeMap::new();
-        for (index, row) in self.rows.iter().enumerate() {
-            if keys.insert(row.key, index).is_some() {
-                return Err(Error::invalid(
-                    &row.name,
-                    "an entity is kept in more than one field",
-                ));
-            }
-        }
+        let links = self
+            .rows
+            .iter()
+            .map(|row| (row.key, row.parent))
+            .collect::<Vec<_>>();
+        let order = spawn_order(&links)?;
         changes.retire_kept(&names);
         let mut spawned = BTreeMap::new();
-        let mut visiting = BTreeSet::new();
-        for index in 0..self.rows.len() {
-            let mut next = index;
-            let mut path = Vec::new();
-            while !spawned.contains_key(&self.rows[next].key) {
-                let row = &self.rows[next];
-                if !visiting.insert(next) {
-                    return Err(Error::invalid(
-                        &row.name,
-                        "kept parent chain contains a cycle",
-                    ));
-                }
-                path.push(next);
-                let Some(&parent) = row.parent.and_then(|parent| keys.get(&parent)) else {
-                    break;
-                };
-                next = parent;
+        for index in order {
+            let row = &self.rows[index];
+            let parent = row.parent.and_then(|parent| spawned.get(&parent)).copied();
+            let mut prefab: Prepared = (*catalog.named(&row.name)?).clone();
+            for field in &row.fields {
+                SpawnPatches::set(&mut prefab, field.as_ref())?;
             }
-            while let Some(next) = path.pop() {
-                visiting.remove(&next);
-                let row = &self.rows[next];
-                let parent = row.parent.and_then(|parent| spawned.get(&parent)).copied();
-                let mut prefab: Prepared = (*catalog.named(&row.name)?).clone();
-                for field in &row.fields {
-                    SpawnPatches::set(&mut prefab, field.as_ref())?;
+            if parent.is_none()
+                && let Some((two, three)) = row.position
+            {
+                if let Some(two) = two {
+                    SpawnPatches::set(&mut prefab, &crate::data::Stored(two))?;
                 }
-                if parent.is_none()
-                    && let Some((two, three)) = row.position
-                {
-                    if let Some(two) = two {
-                        SpawnPatches::set(&mut prefab, &crate::data::Stored(two))?;
-                    }
-                    if let Some(three) = three {
-                        SpawnPatches::set(&mut prefab, &crate::data::Stored(three))?;
-                    }
+                if let Some(three) = three {
+                    SpawnPatches::set(&mut prefab, &crate::data::Stored(three))?;
                 }
-                let entity = changes.spawn_kept(&Arc::new(prefab), parent, row.disabled)?;
-                spawned.insert(row.key, entity);
             }
+            let entity = changes.spawn_kept(&Arc::new(prefab), parent, row.disabled)?;
+            spawned.insert(row.key, entity);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kept, KeptRow};
+    use crate::prelude::*;
+
+    #[derive(Save)]
+    #[save(max_kib = 1)]
+    struct Mini {
+        coins: Kept<()>,
+    }
+
+    fn compact() -> Mini {
+        Mini {
+            coins: Kept {
+                names: vec!["coin".to_owned()],
+                rows: (0..80)
+                    .map(|key| KeptRow {
+                        name: 0,
+                        key,
+                        parent: None,
+                        disabled: false,
+                        position: None,
+                        value: (),
+                    })
+                    .collect(),
+                error: None,
+            },
+        }
+    }
+
+    #[test]
+    fn compact_captures_must_fit_the_readers_allocation_budget() -> Result {
+        let payload = crate::save::SlotBytes::encode(&compact())?;
+        assert_eq!(payload.0.len() - crate::save::HEADER_BYTES, 896);
+        let mut game = Game::new("Kept budget")
+            .save(compact)
+            .scene(|scene: &mut Scene| {
+                scene.rules(|mut saving: Saving<'_>| saving.request::<Mini>(Slot::AUTO));
+            })
+            .test_setup()
+            .with_save(
+                Slot::AUTO,
+                Mini {
+                    coins: Kept::none(),
+                },
+            )
+            .start()?;
+        let initial = game.save_bytes(Slot::AUTO)?;
+        game.step()?;
+        let status = game.save_status(Slot::AUTO);
+        assert!(
+            matches!(&status, SaveStatus::Failed(why) if why.contains("too many kept entities")),
+            "{status:?}"
+        );
+        assert_eq!(game.save_bytes(Slot::AUTO)?, initial);
+        Ok(())
+    }
+    #[derive(Save)]
+    struct Collection {
+        first: Kept<()>,
+        second: Kept<()>,
+    }
+
+    fn item(key: u32, parent: Option<u32>) -> Kept<()> {
+        Kept {
+            names: vec!["coin".to_string()],
+            rows: vec![KeptRow {
+                key,
+                parent,
+                name: 0,
+                disabled: false,
+                position: None,
+                value: (),
+            }],
+            error: None,
+        }
+    }
+
+    #[test]
+    fn only_a_respawnable_family_can_replace_an_openable_slot() -> Result {
+        use crate::__derive::Declaration;
+        static COIN: Declaration = Declaration::new(
+            "coin",
+            module_path!(),
+            "COIN",
+            Prefab::<()>::__requirement(),
+        );
+        crate::__library_load_scope(|| {
+            COIN.__register();
+            for (duplicate, expected) in [(true, "more than one field"), (false, "cycle")] {
+                let mut game = Game::new("Links")
+                    .prefab(Prefab::<()>::__declared(&COIN), ())
+                    .save(move || Collection {
+                        first: item(7, Some(3)),
+                        second: if duplicate {
+                            item(7, None)
+                        } else {
+                            item(3, Some(7))
+                        },
+                    })
+                    .scene(|scene: &mut Scene| {
+                        scene.rules(|mut saving: Saving<'_>| {
+                            saving.request::<Collection>(Slot::AUTO);
+                        });
+                    })
+                    .test_setup()
+                    .with_save(
+                        Slot::AUTO,
+                        Collection {
+                            first: item(7, Some(3)),
+                            second: item(3, Some(29)),
+                        },
+                    )
+                    .start()?;
+                let initial = game.save_bytes(Slot::AUTO)?;
+                assert!(matches!(
+                    game.slot::<Collection>(Slot::AUTO),
+                    Loaded::Ready(_)
+                ));
+                game.step()?;
+                let status = game.save_status(Slot::AUTO);
+                assert!(
+                    matches!(&status,SaveStatus::Failed(why) if why.contains(expected)),
+                    "{status:?}"
+                );
+                assert_eq!(game.save_bytes(Slot::AUTO)?, initial);
+            }
+            Ok(())
+        })
     }
 }

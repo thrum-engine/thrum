@@ -581,6 +581,12 @@ impl Game {
         }
         crate::scene::check::kind::scenes(&scenes, look.is_some())?;
         crate::scene::check::unread::accepted(&scenes)?;
+        save::check_progress(
+            &persisted,
+            resources
+                .iter()
+                .chain(scenes.iter().flat_map(|(_, scene)| &scene.resources)),
+        )?;
         let characters = scenes
             .iter()
             .try_for_each(|(_, scene)| crate::scene::check::kind::characters(scene));

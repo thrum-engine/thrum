@@ -34,6 +34,8 @@ struct State {
     writing: Option<(PathBuf, Arc<[u8]>)>,
     /// Files to move out of the way of their next write, and where to.
     aside: BTreeMap<PathBuf, PathBuf>,
+    /// Reserved by the generation the writer took. The next request must get a new name.
+    reserved: Option<PathBuf>,
     completed: Vec<(PathBuf, std::io::Result<()>)>,
     running: bool,
 }
@@ -101,7 +103,7 @@ impl Disk {
         if let Some(kept) = state.aside.get(path) {
             return kept.clone();
         }
-        let kept = free_name(path, why.word());
+        let kept = available(path, why.word(), state.reserved.as_deref());
         state.aside.insert(path.to_owned(), kept.clone());
         kept
     }
@@ -134,16 +136,28 @@ impl Shared {
     }
 
     fn drain(&self) {
+        self.drain_with(replace);
+    }
+
+    fn drain_with(
+        &self,
+        mut write: impl FnMut(&Path, &[u8], Option<&Path>) -> std::io::Result<()>,
+    ) {
         let mut state = self.state();
         while let Some((path, bytes)) = state.waiting.pop_first() {
             state.writing = Some((path.clone(), Arc::clone(&bytes)));
-            let aside = state.aside.get(&path).cloned();
+            // Move the entire request out. An older completion never clears a newer generation.
+            let aside = state.aside.remove(&path);
+            state.reserved.clone_from(&aside);
             drop(state);
-            let result = replace(&path, &bytes, aside.as_deref());
+            let result = write(&path, &bytes, aside.as_deref());
             state = self.state();
             state.writing = None;
-            if result.is_ok() {
-                state.aside.remove(&path);
+            state.reserved = None;
+            if result.is_err()
+                && let Some(request) = aside
+            {
+                state.aside.entry(path.clone()).or_insert(request);
             }
             if !state.waiting.contains_key(&path) {
                 state.completed.push((path, result));
@@ -198,6 +212,8 @@ fn keep(path: &Path, aside: &Path) -> std::io::Result<Option<PathBuf>> {
         Ok(()) => Ok(Some(aside)),
         // Nothing to keep: the file went away after it was read.
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // Never rename over a backup another writer just committed.
+        Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => Err(why),
         // A folder, or a volume without links.
         Err(_) => std::fs::rename(path, &aside).map(|()| Some(aside)),
     }
@@ -215,6 +231,10 @@ fn put_back(kept: &Path, path: &Path) {
 
 /// `best.save` is kept as `best.unreadable.save`, or `best.unreadable-2.save` when that name is taken.
 fn free_name(path: &Path, word: &str) -> PathBuf {
+    available(path, word, None)
+}
+
+fn available(path: &Path, word: &str, reserved: Option<&Path>) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let kind = path.extension().unwrap_or_default().to_string_lossy();
     (1..=u32::MAX)
@@ -226,7 +246,7 @@ fn free_name(path: &Path, word: &str) -> PathBuf {
             };
             path.with_file_name(format!("{stem}.{word}{count}.{kind}"))
         })
-        .find(|name| name.symlink_metadata().is_err())
+        .find(|name| Some(name.as_path()) != reserved && name.symlink_metadata().is_err())
         .expect("an unused file name")
 }
 

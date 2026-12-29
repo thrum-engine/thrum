@@ -113,6 +113,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
         let mut write = TokenStream::new();
         let mut read = Vec::new();
         let mut check = TokenStream::new();
+        let mut links = TokenStream::new();
         let mut columns = TokenStream::new();
         let mut kept = TokenStream::new();
         for (field, member) in fields.iter().zip(&members) {
@@ -122,6 +123,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 former.push(quote!(<#ty>::__FORMER_LAYOUT));
                 write.extend(quote!(self.#member.__write(stringify!(#member), writer)?;));
                 read.push(quote!(<#ty>::__read(stringify!(#member), reader)?));
+                links.extend(quote!(self.#member.__links(&mut family);));
                 check.extend(quote!(self.#member.__check(stringify!(#member), check)?;));
                 columns.extend(quote!(<#ty>::__columns(columns);));
                 kept.extend(quote!(self.#member.__prepare(stringify!(#member), out)?;));
@@ -146,7 +148,12 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
             ],
             quote!({ #write Ok(()) }),
             quote!(Ok(#decoded)),
-            quote!({ #check Ok(()) }),
+            quote!({
+                #check
+                let mut family=::std::vec::Vec::new();
+                #links
+                ::thrum::__derive::Respawn::__check(&family)
+            }),
             quote!(fn __kept_columns(columns: &mut Vec<::thrum::__derive::Column>) { #columns }),
             quote!(fn __kept(&self, out: &mut ::thrum::__derive::Respawn) -> ::thrum::Result { #kept Ok(()) }),
         ))

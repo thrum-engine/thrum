@@ -48,13 +48,40 @@ pub(super) struct Persisted {
     /// Put the value of the player on this machine into their solo world.
     #[cfg(all(feature = "multiplayer", thrum_play))]
     bring: Bring,
-    encode: fn(&dyn Value) -> Result<SlotBytes>,
+    encode: fn(&dyn Value, &crate::content::Catalog) -> Result<SlotBytes>,
     matches: fn(&SlotBytes, &crate::content::Catalog) -> bool,
     is_former: fn(&SlotBytes) -> bool,
     #[cfg(feature = "multiplayer")]
     profile: Option<profile::Spec>,
     #[cfg(feature = "multiplayer")]
     layout: u128,
+}
+
+/// Validate all scenes before opening any slot, including scenes entered only after startup.
+pub(super) fn check_progress<'a>(
+    persisted: &[Persisted],
+    resources: impl Iterator<Item = &'a ValueRef>,
+) -> Result {
+    if persisted.is_empty() {
+        return Ok(());
+    }
+    let mut names = BTreeSet::new();
+    let mut kinds = BTreeSet::new();
+    let declared = resources.map(|value| value.id()).collect::<BTreeSet<_>>();
+    for entry in persisted {
+        entry.slot.check()?;
+        if !names.insert(entry.slot.name().to_ascii_lowercase())
+            || !kinds.insert(entry.kind)
+            || declared.contains(&entry.kind)
+            || declared.contains(&entry.saves)
+        {
+            return Err(Error::invalid(
+                entry.name,
+                "duplicate saved slot or world resource",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Persisted {
@@ -102,8 +129,13 @@ impl Persisted {
                     }
                 }
             },
-            encode: |value| {
-                SlotBytes::encode(value.any().downcast_ref::<T>().expect("typed progress"))
+            encode: |value, content| {
+                SlotBytes::checked(
+                    value.any().downcast_ref::<T>().expect("typed progress"),
+                    content,
+                    None,
+                    crate::Tick::test(0),
+                )
             },
             matches: |bytes, content| matches!(bytes.read::<T>(content), Loaded::Ready(_)),
             is_former: SlotBytes::is_former::<T>,
@@ -188,6 +220,7 @@ pub(super) type StartingValues = BTreeMap<String, SlotBytes>;
 
 #[derive(Default)]
 pub(crate) struct Storage {
+    content: Arc<crate::content::Catalog>,
     backend: Backend,
     fixtures: BTreeMap<String, SlotBytes>,
     status: BTreeMap<String, SaveStatus>,
@@ -222,9 +255,10 @@ impl Setup {
         persisted: Vec<Persisted>,
         shared: &[crate::settings::Shared],
         state: &mut State,
-        content: &crate::content::Catalog,
+        content: &Arc<crate::content::Catalog>,
     ) -> Result<Storage> {
         let mut storage = Storage {
+            content: Arc::clone(content),
             backend: self.backend,
             fixtures: self.held,
             persisted,
@@ -273,19 +307,13 @@ impl Setup {
             slot.check()?;
             storage.fixtures.insert(slot.name().into(), bytes);
         }
-        let mut kinds = Vec::new();
         for entry in &storage.persisted {
-            entry.slot.check()?;
-            if storage.starting.contains_key(entry.slot.name())
-                || kinds.contains(&entry.kind)
-                || state.resources.types().contains(&entry.kind)
-            {
+            if state.resources.types().contains(&entry.kind) {
                 return Err(Error::invalid(
                     entry.name,
                     "duplicate saved slot or world resource",
                 ));
             }
-            kinds.push(entry.kind);
             let held = storage.slot_bytes(entry.slot);
             let (value, input, unread) =
                 (entry.initial)(held.as_ref().ok().and_then(Option::as_ref), content, state);
@@ -416,6 +444,21 @@ impl Storage {
         self.fixtures.insert(slot.name().to_owned(), bytes);
     }
 
+    fn checkpoint(&self, slot: Slot) -> Result {
+        slot.check()?;
+        if self
+            .persisted
+            .iter()
+            .any(|entry| entry.slot.name().eq_ignore_ascii_case(slot.name()))
+        {
+            return Err(Error::invalid(
+                slot.name(),
+                "this slot belongs to saved progress",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn slot_bytes(&self, slot: Slot) -> Result<Option<SlotBytes>> {
         slot.check()?;
         if let Some(bytes) = self.fixtures.get(slot.name()) {
@@ -541,7 +584,7 @@ impl Storage {
             let entry = &self.persisted[index];
             let failed = self.status.get(entry.slot.name()).cloned();
             let slot = entry.slot;
-            if self.write(slot, (entry.encode)(value), tick) {
+            if self.write(slot, (entry.encode)(value, &self.content), tick) {
                 self.observed[index] = Some(value.copy_box());
                 self.again.remove(&index);
                 // A failure stays on show until a write succeeds, not only until the next is tried.
@@ -859,7 +902,12 @@ pub(super) struct Capture {
 
 struct Captured {
     value: RestoredValue,
-    encode: fn(&RestoredValue, crate::Tick) -> Result<SlotBytes>,
+    encode: fn(
+        &RestoredValue,
+        &crate::content::Catalog,
+        &crate::prefab::Catalog,
+        crate::Tick,
+    ) -> Result<SlotBytes>,
 }
 
 #[derive(Clone, Copy)]
@@ -934,9 +982,11 @@ impl Capture {
                     let value = captured(context, parts)?;
                     Ok(Captured {
                         value: Arc::new(value),
-                        encode: |value, tick| {
-                            SlotBytes::encode_at(
+                        encode: |value, content, prefabs, tick| {
+                            SlotBytes::checked(
                                 value.downcast_ref::<T>().expect("typed save"),
+                                content,
+                                Some(prefabs),
                                 tick,
                             )
                         },
@@ -1187,6 +1237,13 @@ impl TestGame {
         let tick = self.session.world.runtime.tick();
         let clock = self.save_tick();
         for request in requests {
+            if let Err(why) = self.session.saves.storage.checkpoint(request.slot) {
+                self.session
+                    .saves
+                    .storage
+                    .fail(request.slot.name(), why.to_string());
+                continue;
+            }
             let condition = self
                 .definition
                 .captures
@@ -1196,9 +1253,22 @@ impl TestGame {
             if condition.is_some_and(|f| !self.invoke_save(f).unwrap_or(false)) {
                 continue;
             }
-            let bytes = self
+            let encoded = self
                 .capture_for(request.kind, request.name)
-                .and_then(|captured| (captured.encode)(&captured.value, clock));
+                .and_then(|captured| {
+                    let program = &self.definition.program;
+                    (captured.encode)(&captured.value, &program.content, &program.prefabs, clock)
+                });
+            let bytes = match encoded {
+                Ok(bytes) => bytes,
+                Err(why) => {
+                    self.session
+                        .saves
+                        .storage
+                        .fail(request.slot.name(), why.to_string());
+                    continue;
+                }
+            };
             // Any save type of the game may hold the slot: only what none of them can read is kept.
             let (captures, program) = (&self.definition.captures, &self.definition.program);
             self.session.saves.storage.look_at(request.slot, |held| {
@@ -1218,7 +1288,10 @@ impl TestGame {
                         if any { Ok(()) } else { Err(why) }
                     })
             });
-            self.session.saves.storage.write(request.slot, bytes, tick);
+            self.session
+                .saves
+                .storage
+                .write(request.slot, Ok(bytes), tick);
         }
     }
 }
@@ -1355,7 +1428,10 @@ impl TestGame {
         if let Some(request) = self.presentation.screen.requested_restore.get_mut().take()
             && let Some(scene) = self.presentation.screen.requested_scene.get_mut().take()
         {
-            let bytes = self.session.saves.storage.slot_bytes(request.save.slot);
+            let storage = &self.session.saves.storage;
+            let bytes = storage
+                .checkpoint(request.save.slot)
+                .and_then(|()| storage.slot_bytes(request.save.slot));
             self.queue_restore(scene, request.save, bytes);
         }
         let budget = (thrum_transport::DATAGRAM_LIMIT - 96)
@@ -1469,7 +1545,10 @@ impl TestGame {
         let scene = self.presentation.screen.requested_scene.get_mut().take();
         let request = self.presentation.screen.requested_restore.get_mut().take();
         if let (Some(scene), Some(request)) = (scene.as_ref(), request) {
-            let bytes = self.session.saves.storage.slot_bytes(request.save.slot);
+            let storage = &self.session.saves.storage;
+            let bytes = storage
+                .checkpoint(request.save.slot)
+                .and_then(|()| storage.slot_bytes(request.save.slot));
             self.queue_restore(Arc::clone(scene), request.save, bytes);
             self.session.inputs.scene = None;
         } else {

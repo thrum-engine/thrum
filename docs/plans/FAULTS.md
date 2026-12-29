@@ -16,22 +16,6 @@ Paths that begin with `game/` or `frame/` are in `crates/thrum-game/src/`.
 The [review findings at `822bd8f`](FAULTS/822bd8f/README.md) include a searchable catalogue of reports to
 check against today's code. One change may settle more than one report.
 
-## Saved games
-
-- A save can replace a good checkpoint with one the same game refuses to open. In
-  `crates/thrum-game/tests/save_profile.rs`, advancing from 99 to 102 crosses the validator's limit of 100.
-  The writer checks the byte limit, but the validator runs only on reading (`crates/thrum-game/src/save.rs`,
-  `SlotBytes::encode_at` and `read_at`). Try opening the replacement before giving up the old slot. Read.
-- A capture of 80 unparented `Kept<()>` rows sharing the name `coin` fits in a 1 KiB slot at 896 bytes.
-  Reading them needs more than the 4 KiB allocation allowance (`crates/thrum-game/src/save/kept.rs`).
-  Check that every accepted capture can be opened within the reader's limits. Read.
-- A write already in progress can clear a newer request to keep a backup. In
-  `crates/thrum-game/src/save/disk.rs`, `Shared::drain` drops the lock while it writes, then clears the
-  request for that path even when it did not use it. Request the backup while the first write is waiting. Read.
-- In two browser tabs the same backup name can be chosen from different snapshots. The second tab's
-  `slots.put` can replace the first tab's only copy of an unreadable save. Reserve an unused name inside
-  the transaction that makes the backup (`crates/thrum-game/src/save/browser.rs`). Read.
-
 ## Light and sky
 
 - On an M3 Max, `./dev pictures doorway gunsmoke template-first-person clearing` differs from six references

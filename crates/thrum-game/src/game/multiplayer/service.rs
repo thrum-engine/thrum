@@ -238,7 +238,7 @@ impl std::fmt::Debug for Stay {
     }
 }
 
-pub(crate) const STAY_SLOT: crate::Slot = crate::Slot::new("thrum-match-stay");
+pub(crate) const STAY_SLOT: crate::Slot = crate::Slot::RECONNECT;
 
 impl Stay {
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -457,8 +457,16 @@ impl crate::TestGame {
             .saves
             .storage
             .slot_bytes(STAY_SLOT)
-            .ok()
-            .flatten()
+            .ok()?
+            // Older builds used a public name. Only read it as a migration source.
+            .or_else(|| {
+                self.session
+                    .saves
+                    .storage
+                    .slot_bytes(crate::Slot::new("thrum-match-stay"))
+                    .ok()
+                    .flatten()
+            })
             .and_then(|bytes| Stay::decode(&bytes.0))
     }
 

@@ -241,3 +241,104 @@ fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Re
     assert_eq!(run.outputs.pending(), 0);
     Ok(())
 }
+
+#[derive(Save, Default)]
+#[save(validate=verify_high)]
+struct High(u32);
+
+fn verify_high(value: &High) -> Result {
+    if value.0 > 100 {
+        return Err(Error::invalid("high", "at most 100"));
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_progress_change_leaves_the_last_openable_value() -> Result {
+    fn raise(mut ranks: ResMut<'_, PerPlayer<High>>) {
+        ranks.get_mut(Player::FIRST).unwrap().0 += 3;
+    }
+    let mut game = Game::new("Bound")
+        .profile::<High>(SLOT)
+        .scene(|scene: &mut Scene| scene.rules(raise))
+        .test_setup()
+        .with_profile(High(96))
+        .start()?;
+    game.step()?;
+    let before = game.save_bytes(SLOT)?.unwrap();
+    game.step()?;
+    assert_eq!(game.profile::<High>(Player::FIRST)?.0, 102);
+    assert_eq!(game.save_bytes(SLOT)?.unwrap(), before);
+    assert_eq!(game.slot::<High>(SLOT), Loaded::Ready(High(99)));
+    assert!(matches!(game.save_status(SLOT), SaveStatus::Failed(_)));
+    Ok(())
+}
+
+#[test]
+fn progress_owns_its_whole_portable_slot_and_resource() {
+    let bad = Game::new("Duplicate")
+        .saved::<Score>(SLOT)
+        .profile::<High>(Slot::new("Points"))
+        .scene(|_: &mut Scene| {})
+        .test();
+    assert!(
+        bad.is_err(),
+        "slot names share a case-insensitive namespace"
+    );
+    let shadow = Game::new("Shadow")
+        .saved::<Score>(SLOT)
+        .scene(|scene: &mut Scene| scene.resource(Score(7)))
+        .test();
+    assert!(
+        shadow.is_err(),
+        "a scene cannot replace persistent progress"
+    );
+    let profile = Game::new("Profile")
+        .profile::<High>(SLOT)
+        .scene(|scene: &mut Scene| scene.resource(PerPlayer::<High>::default()))
+        .test();
+    assert!(profile.is_err(), "a scene cannot replace a player profile");
+}
+
+#[test]
+fn checkpoints_cannot_replace_progress_even_with_different_case() -> Result {
+    for slot in [SLOT, Slot::new("Points")] {
+        let mut game = Game::new("Separate")
+            .saved::<Score>(SLOT)
+            .save(|| High(88))
+            .scene(move |scene: &mut Scene| {
+                scene.rules(move |mut saving: Saving<'_>| saving.request::<High>(slot));
+            })
+            .test_setup()
+            .with_saved(Score(44))
+            .start()?;
+        game.step()?;
+        assert_eq!(game.slot::<Score>(SLOT), Loaded::Ready(Score(44)));
+        assert!(matches!(game.save_status(slot), SaveStatus::Failed(_)));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "multiplayer")]
+#[test]
+fn a_reconnect_stay_cannot_occupy_a_public_slot() -> Result {
+    use crate::game::multiplayer::service::STAY_SLOT;
+    let slot = Slot::new("thrum-match-stay");
+    let mut game = Game::new("Public")
+        .saved::<Score>(slot)
+        .scene(|_: &mut Scene| {})
+        .test_setup()
+        .with_saved(Score(6))
+        .start()?;
+    game.session
+        .saves
+        .storage
+        .keep_bytes(STAY_SLOT, b"stay".to_vec());
+    assert_eq!(game.slot::<Score>(slot), Loaded::Ready(Score(6)));
+    assert_eq!(
+        game.session.saves.storage.slot_bytes(STAY_SLOT)?.unwrap().0,
+        b"stay"
+    );
+    assert!(Slot::new(STAY_SLOT.name()).check().is_err());
+    Ok(())
+}

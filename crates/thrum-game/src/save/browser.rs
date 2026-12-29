@@ -46,8 +46,9 @@ export async function readSlots(name) {
 export async function writeSlot(name, slot, bytes, aside) {
     const db = await open(name);
     try {
-        await new Promise((ok, fail) => {
+        return await new Promise((ok, fail) => {
             const tx = db.transaction('slots', 'readwrite');
+            let saved;
             const slots = tx.objectStore('slots');
             const write = () => bytes === null ? slots.delete(slot) : slots.put(bytes, slot);
             if (aside === undefined) write();
@@ -55,11 +56,26 @@ export async function writeSlot(name, slot, bytes, aside) {
                 // The old value takes its other name in the transaction that replaces it.
                 const old = slots.get(slot);
                 old.onsuccess = () => {
-                    if (old.result !== undefined) slots.put(old.result, aside);
-                    write();
+                    if (old.result === undefined) { write(); return; }
+                    // Each tab has a different cache. Reserve the actual name in this transaction.
+                    const base = aside.replace(/-[0-9]+$/, '');
+                    let suffix = 1;
+                    function reserve(name) {
+                        const taken = slots.getKey(name);
+                        taken.onsuccess = () => {
+                            if (taken.result !== undefined) {
+                                reserve(base + '-' + (++suffix));
+                                return;
+                            }
+                            slots.add(old.result, name);
+                            saved = [name, old.result];
+                            write();
+                        };
+                    }
+                    reserve(aside);
                 };
             }
-            tx.oncomplete = ok;
+            tx.oncomplete = () => ok(saved);
             tx.onabort = tx.onerror = () => fail(tx.error || new Error('slot write aborted'));
         });
     } finally { db.close(); }
@@ -89,6 +105,14 @@ struct State {
     writing: bool,
 }
 
+fn stored(pair: &Array) -> Option<SlotBytes> {
+    pair.get(1)
+        .dyn_into::<Uint8Array>()
+        .ok()
+        .filter(|bytes| bytes.length() as usize <= super::MAX_PAYLOAD + super::HEADER_BYTES)
+        .map(|bytes| SlotBytes(bytes.to_vec()))
+}
+
 impl Browser {
     pub(crate) async fn open(game: String) -> crate::Result<Self> {
         let values = JsFuture::from(read_slots(&game))
@@ -101,12 +125,7 @@ impl Browser {
                 .get(0)
                 .as_string()
                 .ok_or_else(|| Error::invalid("save storage", "invalid slot name"))?;
-            let bytes = pair
-                .get(1)
-                .dyn_into::<Uint8Array>()
-                .ok()
-                .filter(|bytes| bytes.length() as usize <= super::MAX_PAYLOAD + super::HEADER_BYTES)
-                .map(|bytes| SlotBytes(bytes.to_vec()));
+            let bytes = stored(&pair);
             state.slots.insert(name, bytes);
         }
         Ok(Self {
@@ -175,7 +194,8 @@ impl Browser {
                     state.writing = false;
                     return;
                 };
-                let aside = state.aside.get(&next.0).cloned();
+                // The in-flight write owns this generation. Later requests stay pending.
+                let aside = state.aside.remove(&next.0);
                 (next, aside)
             };
             let ((slot, bytes), aside) = next;
@@ -187,17 +207,20 @@ impl Browser {
                 .map_err(|value| error(&value));
             let mut state = self.state.lock().expect("browser slots");
             let later = state.waiting.contains_key(&slot);
-            if result.is_ok() {
-                if let Some(aside) = aside {
-                    state.aside.remove(&slot);
-                    let old = state.slots.remove(&slot);
-                    state.slots.insert(aside, old.flatten());
+            if let Ok(kept) = &result {
+                if Array::is_array(kept) {
+                    let pair = Array::from(kept);
+                    if let Some(name) = pair.get(0).as_string() {
+                        state.slots.insert(name, stored(&pair));
+                    }
                 }
                 if let Some(bytes) = bytes {
                     state.slots.insert(slot.clone(), Some(bytes));
                 } else {
                     state.slots.remove(&slot);
                 }
+            } else if let Some(request) = aside {
+                state.aside.entry(slot.clone()).or_insert(request);
             }
             if !later {
                 let result = result.map(drop).map_err(|error| error.to_string());

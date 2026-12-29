@@ -25,7 +25,7 @@ use crate::{
 /// assert_ne!(Slot::new("best"), Slot::AUTO);
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Slot(&'static str);
+pub struct Slot(&'static str, bool);
 
 impl Slot {
     /// The default run slot.
@@ -33,7 +33,10 @@ impl Slot {
     /// ```
     /// assert_eq!(thrum::Slot::AUTO, thrum::Slot::new("auto"));
     /// ```
-    pub const AUTO: Self = Self("auto");
+    pub const AUTO: Self = Self::new("auto");
+    /// A private filename outside the alphabet available to game slots.
+    #[cfg(feature = "multiplayer")]
+    pub(crate) const RECONNECT: Self = Self("thrum.match.stay", true);
 
     /// Name a slot using one portable file-name segment.
     ///
@@ -41,7 +44,7 @@ impl Slot {
     /// let _slot = thrum::Slot::new("progress");
     /// ```
     pub const fn new(name: &'static str) -> Self {
-        Self(name)
+        Self(name, false)
     }
 
     pub(crate) const fn name(self) -> &'static str {
@@ -49,6 +52,9 @@ impl Slot {
     }
 
     pub(crate) fn check(self) -> Result {
+        if self.1 {
+            return Ok(());
+        }
         if self.0.is_empty()
             || self.0.len() > 64
             || !self
@@ -243,6 +249,24 @@ impl SlotBytes {
         }) {
             Ok(value) => Loaded::Ready(value),
             Err(error) => Loaded::Failed(error.why()),
+        }
+    }
+
+    /// Admit the exact bytes with the same limits, catalogs and validator as a later load.
+    pub(crate) fn checked<T: SaveType>(
+        value: &T,
+        content: &crate::content::Catalog,
+        prefabs: Option<&crate::prefab::Catalog>,
+        tick: crate::Tick,
+    ) -> Result<Self> {
+        let encoded = Self::encode_at(value, tick)?;
+        match encoded.read_at::<T>(content, prefabs, tick) {
+            Loaded::Ready(_) => Ok(encoded),
+            Loaded::Failed(why) => Err(Error::invalid(crate::names::type_name::<T>(), why)),
+            _ => Err(Error::invalid(
+                crate::names::type_name::<T>(),
+                "the new save cannot be opened",
+            )),
         }
     }
 
