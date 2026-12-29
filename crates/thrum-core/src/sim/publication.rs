@@ -11,6 +11,7 @@ use super::{
     column_world::{ColumnWorld, WorldUndo},
     dense_directory::DenseDirectory,
     live_words::LiveWords,
+    snapshot_ring::{WordIndex, word_slots},
 };
 
 mod index;
@@ -40,7 +41,10 @@ pub(super) struct WarmColumnCapture<'a> {
     pair_valid: &'a [u64],
     final_undo: Option<&'a WorldUndo>,
     scratch: &'a mut [u64],
+    work: &'a mut WordIndex,
+    #[cfg(not(target_arch = "wasm32"))]
     endpoint: &'a mut [u64],
+    #[cfg(not(target_arch = "wasm32"))]
     pair: &'a mut [u64],
     changed: &'a mut ChangedColumn,
     /// Split the warm row loop into page-row chunks on the world's crew.
@@ -52,6 +56,19 @@ pub(super) struct WarmColumnCapture<'a> {
 }
 
 impl WarmColumnCapture<'_> {
+    /// The current and source overlays can name logical slots whose endpoint
+    /// no longer moves. They share the ordered scan with both dirty unions.
+    fn add_priors(&mut self, slots: impl Iterator<Item = u32>) {
+        for slot in slots {
+            let word = slot as usize / 64;
+            if self.scratch[word] == 0 {
+                self.work.mark(word);
+            }
+            self.scratch[word] |= 1 << (slot % 64);
+        }
+        self.work.order();
+    }
+
     /// Each page, the outbound union, and the previous-value overlay have
     /// independent lifetimes. An absent word in any of them contributes no bits.
     fn word(&self, index: usize) -> (u64, u64) {
@@ -107,7 +124,6 @@ pub(super) trait ErasedPublicationColumn: Send + Sync {
     );
     fn reset_previous(&mut self, slots: &[u32], directory: Option<&DenseDirectory>);
     fn clear_previous_overrides(&mut self);
-    fn prior_slots(&self) -> &[u32];
     fn is_temporal(&self) -> bool;
     fn apply_previous(
         &mut self,
@@ -116,16 +132,12 @@ pub(super) trait ErasedPublicationColumn: Send + Sync {
         seen_words: &mut [u64],
         directory: Option<&DenseDirectory>,
     );
-    fn diff(
+    fn mark_present(
         &self,
-        baseline: &dyn ErasedPublicationColumn,
-        candidates: &[u64],
         dirty: &mut [u64],
-        temporal_pair: bool,
-        identities: Option<&[u64]>,
-        directories: (Option<&DenseDirectory>, Option<&DenseDirectory>),
+        work: &mut WordIndex,
+        directory: Option<&DenseDirectory>,
     );
-    fn mark_present(&self, dirty: &mut [u64], directory: Option<&DenseDirectory>);
     fn swap_rows(&mut self, row: usize, other: usize);
     fn reserved_bytes(&self) -> usize;
 }
@@ -139,7 +151,7 @@ pub(super) struct PublicationColumn<T> {
     previous: Option<Vec<Option<T>>>,
     // Overrides address physical rows; candidates and undo identities stay logical.
     override_words: Vec<u64>,
-    override_high_word: usize,
+    override_index: WordIndex,
     prior_slots: Vec<u32>,
     snapshot: fn(&T) -> T,
     nested_bytes: fn(&T) -> usize,
@@ -158,7 +170,7 @@ impl<T> PublicationColumn<T> {
             current: Vec::new(),
             capacity,
             previous: temporal.then(Vec::new),
-            override_high_word: 0,
+            override_index: WordIndex::new(if temporal { capacity.div_ceil(64) } else { 0 }),
             override_words: if temporal {
                 vec![0; capacity.div_ceil(64)]
             } else {
@@ -218,11 +230,10 @@ impl<T> PublicationColumn<T> {
 
     fn clear_previous_overrides(&mut self) {
         if let Some(previous) = &mut self.previous {
-            let overrides =
-                &mut self.override_words[..std::mem::take(&mut self.override_high_word)];
-            if std::mem::needs_drop::<T>() {
-                for (word, &overrides) in overrides.iter().enumerate() {
-                    let mut bits = overrides;
+            self.override_index.order();
+            for word in self.override_index.indices() {
+                let mut bits = std::mem::take(&mut self.override_words[word]);
+                if std::mem::needs_drop::<T>() {
                     while bits != 0 {
                         let row = word * 64 + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
@@ -231,7 +242,7 @@ impl<T> PublicationColumn<T> {
                 }
             }
             self.prior_slots.clear();
-            overrides.fill(0);
+            self.override_index.clear();
         }
     }
 
@@ -244,8 +255,10 @@ impl<T> PublicationColumn<T> {
         if let Some(previous) = &mut self.previous {
             let index = row;
             previous[index] = prior.map(self.snapshot);
+            if self.override_words[index / 64] == 0 {
+                self.override_index.mark(index / 64);
+            }
             self.override_words[index / 64] |= 1 << (index % 64);
-            self.override_high_word = self.override_high_word.max(index / 64 + 1);
             self.prior_slots.push(slot);
         }
     }
@@ -267,9 +280,13 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
     /// dispatch: below one chunk's worth, the serial word loop is cheaper
     /// than a pool trip.
     #[cfg(not(target_arch = "wasm32"))]
-    fn parallel_worthwhile(capture: &WarmColumnCapture<'_>) -> bool {
+    fn parallel_worthwhile(capture: &mut WarmColumnCapture<'_>) -> bool {
         let mut candidates = 0;
-        for word in 0..capture.scratch.len() {
+        for word in capture.work.indices() {
+            #[cfg(debug_assertions)]
+            {
+                capture.changed.words_scanned += 1;
+            }
             candidates += capture.word(word).1.count_ones() as usize;
             if candidates >= CAPTURE_CHUNK_ROWS {
                 return true;
@@ -313,7 +330,11 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
         for list in work.iter_mut() {
             list.clear();
         }
-        for word in 0..capture.scratch.len() {
+        for word in capture.work.indices() {
+            #[cfg(debug_assertions)]
+            {
+                capture.changed.words_scanned += 1;
+            }
             let (refresh, mut candidates) = capture.word(word);
             while candidates != 0 {
                 let bit = candidates.trailing_zeros() as usize;
@@ -410,18 +431,17 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
                     run(*chunk, current, &mut [], &mut [], list);
                 }),
         }
-        let words = capture.scratch.len();
-        capture.scratch.fill(0);
         let WarmColumnCapture {
             endpoint,
             pair,
             changed,
             ..
         } = capture;
-        let endpoint = &mut endpoint[..words];
-        let pair = &mut pair[..words];
-        endpoint.fill(0);
-        pair.fill(0);
+        for word in capture.work.indices() {
+            capture.scratch[word] = 0;
+            endpoint[word] = 0;
+            pair[word] = 0;
+        }
         for list in &*work {
             for &(slot, _, flags) in list {
                 let (word, mask) = (slot as usize / 64, 1_u64 << (slot % 64));
@@ -433,8 +453,10 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
                 }
             }
         }
-        changed.slots.extend(dirty_slots(endpoint, endpoint, rows));
-        changed.temporal.extend(dirty_slots(pair, pair, rows));
+        for word in capture.work.indices() {
+            changed.slots.extend(word_slots(word, endpoint[word]));
+            changed.temporal.extend(word_slots(word, pair[word]));
+        }
     }
 }
 
@@ -491,29 +513,27 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
         } else {
             self.clear_previous_overrides();
         }
-        let world = capture.world.column_at::<T>(capture.component);
         let temporal = self.supports_previous();
-        let mut words = capture.page_words.len().max(capture.outbound_words.len());
-        if temporal {
-            for &slot in self.prior_slots.iter().chain(&source.prior_slots) {
-                let index = slot as usize / 64;
-                capture.scratch[index] |= 1 << (slot % 64);
-                words = words.max(index + 1);
-            }
+        capture.add_priors(self.prior_slots.iter().chain(&source.prior_slots).copied());
+        if capture.work.is_empty() {
+            return false;
         }
-        capture.scratch = &mut capture.scratch[..words];
+        let world = capture.world.column_at::<T>(capture.component);
         #[cfg(not(target_arch = "wasm32"))]
         if capture.executor.mode() != super::ExecutionMode::Serial
             && self.capacity > CAPTURE_CHUNK_ROWS
-            && Self::parallel_worthwhile(&capture)
+            && capture.work.may_cover(CAPTURE_CHUNK_ROWS)
+            && Self::parallel_worthwhile(&mut capture)
         {
             self.capture_warm_parallel(capture, source, world, temporal);
             return true;
         }
-        for word in 0..capture.scratch.len() {
+        for word in capture.work.indices() {
+            #[cfg(debug_assertions)]
+            {
+                capture.changed.words_scanned += 1;
+            }
             let (refresh, mut candidates) = capture.word(word);
-            let mut endpoint = 0;
-            let mut pair = 0;
             while candidates != 0 {
                 let bit = candidates.trailing_zeros() as usize;
                 let mask = 1_u64 << bit;
@@ -550,19 +570,15 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
                     || (current.is_some() && capture.identities[word] & mask != 0);
                 let slot = u32::try_from(index).expect("validated slot address");
                 if current_changed {
-                    endpoint |= mask;
                     capture.changed.slots.push(slot);
                 }
                 if temporal
                     && (current_changed
                         || self.previous_at(page_row) != source.previous_at(source_row))
                 {
-                    pair |= mask;
                     capture.changed.temporal.push(slot);
                 }
             }
-            capture.endpoint[word] = endpoint;
-            capture.pair[word] = pair;
             capture.scratch[word] = 0;
         }
         false
@@ -600,10 +616,6 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
         Self::clear_previous_overrides(self);
     }
 
-    fn prior_slots(&self) -> &[u32] {
-        &self.prior_slots
-    }
-
     fn is_temporal(&self) -> bool {
         self.previous.is_some()
     }
@@ -625,49 +637,18 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
         }
     }
 
-    fn diff(
+    fn mark_present(
         &self,
-        baseline: &dyn ErasedPublicationColumn,
-        candidates: &[u64],
         dirty: &mut [u64],
-        temporal_pair: bool,
-        identities: Option<&[u64]>,
-        directories: (Option<&DenseDirectory>, Option<&DenseDirectory>),
+        work: &mut WordIndex,
+        directory: Option<&DenseDirectory>,
     ) {
-        let baseline = baseline
-            .as_any()
-            .downcast_ref::<Self>()
-            .expect("publication registry schema");
-        if temporal_pair && !(self.supports_previous() && baseline.supports_previous()) {
-            return;
-        }
-        for (word, &candidates) in candidates.iter().enumerate() {
-            let mut remaining = candidates;
-            while remaining != 0 {
-                let bit = remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                let index = word * 64 + bit;
-                if index >= self.capacity {
-                    continue;
-                }
-                let row = row_of(directories.0, index);
-                let baseline_row = row_of(directories.1, index);
-                if self.row(row) != baseline.row(baseline_row)
-                    || (temporal_pair
-                        && self.previous_at(row) != baseline.previous_at(baseline_row))
-                    || (self.row(row).is_some()
-                        && identities.is_some_and(|words| words[word] & (1 << bit) != 0))
-                {
-                    dirty[word] |= 1_u64 << bit;
-                }
-            }
-        }
-    }
-
-    fn mark_present(&self, dirty: &mut [u64], directory: Option<&DenseDirectory>) {
         for (row, value) in self.current.iter().enumerate() {
             if value.is_some() {
                 let slot = directory.map_or(row, |directory| directory.slot_at(row));
+                if dirty[slot / 64] == 0 {
+                    work.mark(slot / 64);
+                }
                 dirty[slot / 64] |= 1 << (slot % 64);
             }
         }
@@ -693,6 +674,7 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
             + values_bytes(&self.current)
             + self.previous.as_ref().map_or(0, values_bytes)
             + self.override_words.capacity() * size_of::<u64>()
+            + self.override_index.reserved_bytes()
             + self.prior_slots.capacity() * size_of::<u32>()
             + self.chunk_work.capacity() * size_of::<ChunkWork>()
             + self
@@ -764,14 +746,14 @@ impl PublicationColumns {
         }
     }
 
-    fn reconcile_layout(&mut self, world: &ColumnWorld, component: &[u64], structural: &[u64]) {
+    fn reconcile_layout(&mut self, world: &ColumnWorld, slots: impl Iterator<Item = u32>) {
         // Only current rows move. Final-tick preimages rebuild the adjacent pair
         // after this page's independent directory has reached current membership.
         self.clear_previous_overrides();
         let Some(directory) = &mut self.directory else {
             return;
         };
-        for slot in dirty_slots(component, structural, self.capacity) {
+        for slot in slots {
             if let Some(swap) = directory.transition(slot as usize, world.active_at_slot(slot)) {
                 for column in &mut self.selected {
                     column.values.swap_rows(swap.row, swap.boundary_row);
@@ -857,32 +839,6 @@ impl PublicationColumns {
     }
 }
 
-/// Reusable per-component page differences. Structural identity and generation
-/// differences are owned by the runtime and are separate from these values.
-struct PublicationDiff {
-    columns: Vec<(ComponentKey, Vec<u64>)>,
-}
-
-impl PublicationDiff {
-    /// Allocate bitsets once for the selected page schema and slot capacity.
-    fn new(columns: &PublicationColumns) -> Self {
-        Self {
-            columns: columns
-                .selected
-                .iter()
-                .map(|column| (column.key, vec![0; columns.capacity.div_ceil(64)]))
-                .collect(),
-        }
-    }
-
-    /// Clear the prior publication's changes while retaining every allocation.
-    fn clear(&mut self) {
-        for (_, words) in &mut self.columns {
-            words.fill(0);
-        }
-    }
-}
-
 fn row_of(directory: Option<&DenseDirectory>, slot: usize) -> usize {
     directory.map_or(slot, |directory| directory.row_of(slot))
 }
@@ -895,31 +851,13 @@ fn same_layout(left: Option<&DenseDirectory>, right: Option<&DenseDirectory>) ->
     }
 }
 
-fn dirty_slots<'a>(
-    component: &'a [u64],
-    structural: &'a [u64],
-    capacity: usize,
-) -> impl Iterator<Item = u32> + 'a {
-    component.iter().zip(structural).enumerate().flat_map(
-        move |(word, (&component, &structural))| {
-            let mut remaining = component | structural;
-            std::iter::from_fn(move || {
-                if remaining == 0 {
-                    return None;
-                }
-                let index = word * 64 + remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                (index < capacity).then(|| u32::try_from(index).expect("validated slot address"))
-            })
-        },
-    )
-}
-
 #[derive(Clone)]
 struct ChangedColumn {
     key: ComponentKey,
     slots: Vec<u32>,
     temporal: Vec<u32>,
+    #[cfg(debug_assertions)]
+    words_scanned: usize,
 }
 
 /// Exact endpoint and temporal-pair changes against the last published page.
@@ -961,6 +899,10 @@ impl PublicationChanges {
         for column in &mut self.columns {
             column.slots.clear();
             column.temporal.clear();
+            #[cfg(debug_assertions)]
+            {
+                column.words_scanned = 0;
+            }
         }
     }
 }
@@ -980,9 +922,14 @@ pub struct PublicationPage {
     pair_valid: Vec<u64>,
     identities: Vec<u64>,
     scratch_words: Vec<u64>,
+    work: WordIndex,
     candidates: Vec<u32>,
-    endpoint: PublicationDiff,
-    pair: PublicationDiff,
+    // Columns run one at a time. Only the parallel row chunks need to
+    // assemble their results into per-word masks before ordering the slots.
+    #[cfg(not(target_arch = "wasm32"))]
+    endpoint: Vec<u64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pair: Vec<u64>,
     dirty: PublicationChanges,
     events: Vec<StructuralChange>,
     live: usize,
@@ -1064,14 +1011,14 @@ impl PublicationPage {
     /// Allocate all page and scratch storage before the world begins ticking.
     pub fn new(registry: &ComponentRegistry, epoch: WorldEpoch, capacity: usize) -> Self {
         let columns = PublicationColumns::new(registry, capacity);
-        let endpoint = PublicationDiff::new(&columns);
-        let pair = PublicationDiff::new(&columns);
         let dirty = PublicationChanges {
             columns: columns
                 .selected
                 .iter()
                 .map(|column| ChangedColumn {
                     key: column.key,
+                    #[cfg(debug_assertions)]
+                    words_scanned: 0,
                     slots: Vec::with_capacity(capacity),
                     temporal: Vec::with_capacity(if column.values.is_temporal() {
                         capacity
@@ -1086,8 +1033,10 @@ impl PublicationPage {
         Self {
             lineage: std::sync::Arc::new(()),
             columns,
-            endpoint,
-            pair,
+            #[cfg(not(target_arch = "wasm32"))]
+            endpoint: vec![0; words],
+            #[cfg(not(target_arch = "wasm32"))]
+            pair: vec![0; words],
             dirty,
             id: SnapshotId { epoch, tick: 0 },
             timeline: 0,
@@ -1098,6 +1047,7 @@ impl PublicationPage {
             pair_valid: vec![0; words],
             identities: vec![0; words],
             scratch_words: vec![0; words],
+            work: WordIndex::new(words),
             candidates: Vec::with_capacity(capacity),
             events: Vec::with_capacity(capacity.saturating_mul(2)),
             live: 0,
@@ -1311,24 +1261,29 @@ impl PublicationPage {
             timeline,
             final_undo,
             final_events,
-            executor,
+            executor: _,
         } = capture;
-        let prior_live_words = self.live_words.words().len();
         if cold {
             self.columns.capture(world);
             for slot in 0..self.ids.len() {
                 self.refresh_identity(world, u32::try_from(slot).expect("validated capacity"));
             }
+            self.pair_valid.copy_from_slice(self.live_words.full());
         } else {
             if let Some(component) = world.activity_component() {
-                self.columns.reconcile_layout(
-                    world,
-                    page_dirty.component_words(component),
-                    page_dirty.structural_words(),
-                );
+                self.columns
+                    .reconcile_layout(world, page_dirty.component_slots(component));
+            }
+            // Restore the pair bits suppressed for the last capture of this page.
+            // Every other identity still agrees with live membership until refresh.
+            for &slot in &self.candidates {
+                let word = slot as usize / 64;
+                self.pair_valid[word] = self.live_words.full()[word];
             }
             for slot in page_dirty.structural_slots() {
                 self.refresh_identity(world, slot);
+                let word = slot as usize / 64;
+                self.pair_valid[word] = self.live_words.full()[word];
             }
         }
         self.previous_id = final_undo
@@ -1337,23 +1292,24 @@ impl PublicationPage {
                 epoch: self.id.epoch,
                 tick,
             });
-        let words = prior_live_words.max(self.live_words.words().len());
-        self.pair_valid[..words].copy_from_slice(&self.live_words.full()[..words]);
         self.candidates.clear();
-        let mut events_end = 0;
         for event in final_events {
             let slot = match event {
                 StructuralChange::Spawn(handle) | StructuralChange::Despawn(handle) => handle.slot,
             };
             let word = slot as usize / 64;
             self.pair_valid[word] &= !(1 << (slot % 64));
+            self.work.mark(word);
             self.scratch_words[word] |= 1 << (slot % 64);
-            events_end = events_end.max(word + 1);
         }
-        let events = &mut self.scratch_words[..events_end];
-        self.candidates
-            .extend(dirty_slots(events, events, self.ids.len()));
-        events.fill(0);
+        self.work.order();
+        for word in self.work.indices() {
+            self.candidates.extend(word_slots(
+                word,
+                std::mem::take(&mut self.scratch_words[word]),
+            ));
+        }
+        self.work.clear();
         self.id.tick = tick;
         self.timeline = timeline;
         self.baseline = source.is_none();
@@ -1390,39 +1346,8 @@ impl PublicationPage {
                 }
             }
         }
-        if let Some(source) = source.filter(|_| !cold) {
-            let page_matches_world =
-                same_layout(self.columns.directory.as_ref(), world.directory());
-            let page_matches_source = same_layout(
-                self.columns.directory.as_ref(),
-                source.columns.directory.as_ref(),
-            );
-            for (index, column) in self.columns.selected.iter_mut().enumerate() {
-                let baseline = &source.columns.selected[index];
-                assert_eq!(column.key, baseline.key, "publication schema");
-                self.parallel_columns +=
-                    usize::from(column.values.capture_warm(WarmColumnCapture {
-                        world,
-                        component: column.component,
-                        source: baseline.values.as_ref(),
-                        directory: self.columns.directory.as_ref(),
-                        source_directory: source.columns.directory.as_ref(),
-                        page_matches_world,
-                        page_matches_source,
-                        page_words: page_dirty.component_words(column.component),
-                        page_structural: page_dirty.structural_words(),
-                        outbound_words: outbound_dirty.component_words(column.component),
-                        outbound_structural: outbound_dirty.structural_words(),
-                        identities: &self.identities,
-                        pair_valid: &self.pair_valid,
-                        final_undo,
-                        scratch: &mut self.scratch_words,
-                        endpoint: &mut self.endpoint.columns[index].1,
-                        pair: &mut self.pair.columns[index].1,
-                        changed: &mut self.dirty.columns[index],
-                        executor,
-                    }));
-            }
+        if let Some(source) = source {
+            self.compare_source(world, source, capture);
         } else {
             if !cold {
                 for index in 0..self.columns.selected.len() {
@@ -1440,101 +1365,91 @@ impl PublicationPage {
                 self.columns.apply_previous(undo, &mut self.scratch_words);
             }
             self.columns.reset_previous(&self.candidates);
-            self.endpoint.clear();
-            self.pair.clear();
-            if let Some(source) = source {
-                self.compare_source(source, outbound_dirty);
-            } else {
-                for (index, column) in self.columns.selected.iter().enumerate() {
-                    column.values.mark_present(
-                        &mut self.endpoint.columns[index].1,
-                        self.columns.directory.as_ref(),
-                    );
-                    if column.values.is_temporal() {
-                        column.values.mark_present(
-                            &mut self.pair.columns[index].1,
-                            self.columns.directory.as_ref(),
-                        );
-                    }
+            // The first endpoint reports every present value, in logical
+            // order even when the dense directory uses a different row order.
+            for (column, changed) in self.columns.selected.iter().zip(&mut self.dirty.columns) {
+                column.values.mark_present(
+                    &mut self.scratch_words,
+                    &mut self.work,
+                    self.columns.directory.as_ref(),
+                );
+                self.work.order();
+                for word in self.work.indices() {
+                    let bits = std::mem::take(&mut self.scratch_words[word]);
+                    changed.slots.extend(word_slots(word, bits));
+                }
+                self.work.clear();
+                if column.values.is_temporal() {
+                    changed.temporal.extend_from_slice(&changed.slots);
                 }
             }
-            self.collect_changes();
         }
         self.initialized = true;
     }
 
-    fn compare_source(&mut self, source: &Self, outbound_dirty: DirtyPage<'_>) {
-        for (index, column) in self.columns.selected.iter().enumerate() {
+    fn compare_source(
+        &mut self,
+        world: &ColumnWorld,
+        source: &Self,
+        capture: PublicationCapture<'_>,
+    ) {
+        let page_matches_world = same_layout(self.columns.directory.as_ref(), world.directory());
+        let page_matches_source = same_layout(
+            self.columns.directory.as_ref(),
+            source.columns.directory.as_ref(),
+        );
+        let outbound = capture.outbound_dirty;
+        for (index, column) in self.columns.selected.iter_mut().enumerate() {
             let baseline = &source.columns.selected[index];
             assert_eq!(column.key, baseline.key, "publication schema");
-            for (word, (&component, &structural)) in self.scratch_words.iter_mut().zip(
-                outbound_dirty
-                    .component_words(column.component)
-                    .iter()
-                    .zip(outbound_dirty.structural_words()),
-            ) {
-                *word = component | structural;
-            }
-            let mut end = outbound_dirty.structural_words().len();
-            for &slot in column
-                .values
-                .prior_slots()
-                .iter()
-                .chain(baseline.values.prior_slots())
-            {
-                let word = slot as usize / 64;
-                self.scratch_words[word] |= 1 << (slot % 64);
-                end = end.max(word + 1);
-            }
-            let candidates = &mut self.scratch_words[..end];
-            column.values.diff(
-                baseline.values.as_ref(),
-                candidates,
-                &mut self.endpoint.columns[index].1,
-                false,
-                Some(&self.identities),
+            // A cold payload already copied all current rows. Its endpoint
+            // differences still depend only on outbound changes and priors.
+            let (page_words, page_structural, executor) = if capture.cold {
+                (&[][..], &[][..], Executor::serial())
+            } else {
+                let page = capture.page_dirty;
+                page.include_component(column.component, &mut self.work);
                 (
-                    self.columns.directory.as_ref(),
-                    source.columns.directory.as_ref(),
-                ),
-            );
-            column.values.diff(
-                baseline.values.as_ref(),
-                candidates,
-                &mut self.pair.columns[index].1,
-                true,
-                Some(&self.identities),
-                (
-                    self.columns.directory.as_ref(),
-                    source.columns.directory.as_ref(),
-                ),
-            );
-            candidates.fill(0);
-        }
-    }
-
-    fn collect_changes(&mut self) {
-        for (index, column) in self.dirty.columns.iter_mut().enumerate() {
-            let words = &self.endpoint.columns[index].1;
-            column
-                .slots
-                .extend(dirty_slots(words, words, self.ids.len()));
-            let words = &self.pair.columns[index].1;
-            column
-                .temporal
-                .extend(dirty_slots(words, words, self.ids.len()));
+                    page.component_words(column.component),
+                    page.structural_words(),
+                    capture.executor,
+                )
+            };
+            outbound.include_component(column.component, &mut self.work);
+            self.parallel_columns += usize::from(column.values.capture_warm(WarmColumnCapture {
+                world,
+                component: column.component,
+                source: baseline.values.as_ref(),
+                directory: self.columns.directory.as_ref(),
+                source_directory: source.columns.directory.as_ref(),
+                page_matches_world,
+                page_matches_source,
+                page_words,
+                page_structural,
+                outbound_words: outbound.component_words(column.component),
+                outbound_structural: outbound.structural_words(),
+                identities: &self.identities,
+                pair_valid: &self.pair_valid,
+                final_undo: capture.final_undo,
+                scratch: &mut self.scratch_words,
+                work: &mut self.work,
+                #[cfg(not(target_arch = "wasm32"))]
+                endpoint: &mut self.endpoint,
+                #[cfg(not(target_arch = "wasm32"))]
+                pair: &mut self.pair,
+                changed: &mut self.dirty.columns[index],
+                executor,
+            }));
+            self.work.clear();
         }
     }
 
     /// Page storage and reusable scratch retained by the runtime.
     pub fn reserved_bytes(&self) -> usize {
-        let column_words = self
-            .endpoint
-            .columns
-            .iter()
-            .chain(&self.pair.columns)
-            .map(|(_, words)| words.capacity() * size_of::<u64>())
-            .sum::<usize>();
+        #[cfg(not(target_arch = "wasm32"))]
+        let column_words = (self.endpoint.capacity() + self.pair.capacity()) * size_of::<u64>();
+        #[cfg(target_arch = "wasm32")]
+        let column_words = 0;
         let changes = self
             .dirty
             .columns
@@ -1549,12 +1464,11 @@ impl PublicationPage {
                 + self.identities.capacity()
                 + self.scratch_words.capacity())
                 * size_of::<u64>()
+            + self.work.reserved_bytes()
             + self.candidates.capacity() * size_of::<u32>()
             + self.events.capacity() * size_of::<StructuralChange>()
             + self.dirty.structural.capacity() * size_of::<u32>()
             + self.dirty.columns.capacity() * size_of::<ChangedColumn>()
-            + (self.endpoint.columns.capacity() + self.pair.columns.capacity())
-                * size_of::<(ComponentKey, Vec<u64>)>()
             + column_words
             + changes
     }

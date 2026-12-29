@@ -752,3 +752,102 @@ fn live_words_scanned_after_spike_follow_each_page_even_while_an_old_page_is_hel
     assert_eq!(page.component::<u32>(next), Some(&6));
     assert_eq!(page.live_words.words().len(), 65);
 }
+
+#[test]
+fn one_high_slot_scans_only_its_column_and_temporal_override() {
+    const HIGH: u32 = 65_536;
+    let (mut world, mut pages) = fixture(HIGH as usize + 1);
+    for id in 2..=HIGH {
+        world
+            .spawn(StableId(u128::from(id)), |entity| {
+                if id == HIGH {
+                    entity.add(5_u32)?;
+                }
+                Ok(())
+            })
+            .expect("high slot");
+    }
+    for tick in 0..4 {
+        publish(&mut pages, &world, tick, 0, None, &[]);
+    }
+    let old = pages.latest().unwrap();
+    let high = old.handle(HIGH).unwrap();
+    let mut undo = world.empty_undo();
+    let before = world.replace_prevalidated(0, HIGH, 8_u32);
+    undo.record_component(0, HIGH, 3, Some(before));
+    pages.accumulate_component(0, HIGH);
+    pages.merge_changes();
+    publish_in(&mut pages, &world, (4, 0), Some(&undo), &[], true);
+    let page = pages.latest().unwrap();
+    #[cfg(debug_assertions)]
+    let scans = |page: &PublicationPage| {
+        page.dirty
+            .columns
+            .iter()
+            .map(|column| column.words_scanned)
+            .collect::<Vec<_>>()
+    };
+
+    #[cfg(debug_assertions)]
+    assert_eq!(scans(&page), [1, 0]);
+    assert_eq!(page.previous_component::<u32>(high), Some(&5));
+    assert_eq!(page.component::<u32>(high), Some(&8));
+    assert_eq!(page.dirty().component::<u32>(), [HIGH]);
+    assert_eq!(page.dirty().temporal::<u32>(), [HIGH]);
+    assert_eq!(old.component::<u32>(high), Some(&5));
+    drop(page);
+    let empty = world.empty_undo();
+    for tick in 5..=10 {
+        publish(&mut pages, &world, tick, 0, Some(&empty), &[]);
+        let page = pages.latest().unwrap();
+        assert_eq!(page.previous_component::<u32>(high), Some(&8));
+        assert_eq!(page.dirty().component::<u32>(), []);
+        assert_eq!(
+            page.dirty().temporal::<u32>(),
+            if tick == 5 { &[HIGH][..] } else { &[] }
+        );
+        #[cfg(debug_assertions)]
+        if tick == 5 {
+            assert_eq!(scans(&page), [1, 0]);
+        }
+        #[cfg(debug_assertions)]
+        if tick >= 8 {
+            assert_eq!(scans(&page), [0, 0]);
+        }
+    }
+    drop(old);
+    world.despawn(high).unwrap();
+    let next = world
+        .spawn(StableId(80_000), |entity| {
+            entity.add(8_u32)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(next.slot, HIGH);
+    assert_ne!(high.generation, next.generation);
+    pages.accumulate_structural(HIGH);
+    pages.merge_changes();
+    let events = [
+        StructuralChange::Despawn(high),
+        StructuralChange::Spawn(next),
+    ];
+    publish(&mut pages, &world, 11, 0, Some(&empty), &events);
+    let recycled = pages.latest().unwrap();
+    assert_eq!(recycled.structural_events(), &events);
+    assert_eq!(recycled.component::<u32>(high), None);
+    assert_eq!(recycled.component::<u32>(next), Some(&8));
+    assert_eq!(recycled.previous_component::<u32>(next), None);
+    #[cfg(debug_assertions)]
+    assert_eq!(scans(&recycled), [1, 1]);
+    drop(recycled);
+    for tick in 12..=17 {
+        publish(&mut pages, &world, tick, 0, Some(&empty), &[]);
+        let page = pages.latest().unwrap();
+        assert_eq!(page.previous_component::<u32>(next), Some(&8));
+        assert_eq!(page.dirty().structural(), []);
+        #[cfg(debug_assertions)]
+        if tick >= 15 {
+            assert_eq!(scans(&page), [0, 0]);
+        }
+    }
+}

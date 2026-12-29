@@ -64,7 +64,14 @@ impl<T> TypedUndo<T> {
         seen_words: &mut [u64],
         mut visit: impl FnMut(u32, Option<&T>),
     ) {
-        debug_assert!(seen_words.iter().all(|&word| word == 0));
+        // Verify every word this column will read before the first mark.
+        debug_assert!(if self.rows.len() < seen_words.len() {
+            self.rows
+                .iter()
+                .all(|(slot, _)| seen_words[*slot as usize / 64] == 0)
+        } else {
+            seen_words.iter().all(|&word| word == 0)
+        });
         for (slot, prior) in &self.rows {
             let word = &mut seen_words[*slot as usize / 64];
             let bit = 1_u64 << (*slot % 64);
@@ -217,14 +224,15 @@ mod tests {
         undo.push_component(3, Some(20), 2);
         undo.push_component(5, None, 0);
         undo.push_component(3, Some(30), 3);
-        let mut seen = [0_u64; 1];
+        undo.push_component(65_536, Some(41), 4);
+        let mut seen = [0_u64; 1_025];
         for _ in 0..2 {
             let mut preimages = Vec::new();
             undo.visit_first_preimages(&mut seen, |slot, prior| {
                 preimages.push((slot, prior.copied()));
             });
-            assert_eq!(preimages, [(3, Some(10)), (5, None)]);
-            assert_eq!(seen, [0]);
+            assert_eq!(preimages, [(3, Some(10)), (5, None), (65_536, Some(41))]);
+            assert_eq!(seen, [0; 1_025]);
         }
     }
 }

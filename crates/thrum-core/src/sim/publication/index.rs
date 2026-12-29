@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use super::{
-    ErasedPublicationColumn, PublicationColumn, PublicationColumns, PublicationDiff,
-    PublicationPage, SelectedColumn, StructuralChange,
+    ErasedPublicationColumn, PublicationColumn, PublicationColumns, PublicationPage,
+    SelectedColumn, StructuralChange,
 };
 use crate::{Handle, StableId, sim::column_world::IdIndex};
 
@@ -83,7 +83,7 @@ impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
             capacity: self.capacity,
             previous: self.previous.as_ref().map(copy),
             override_words: self.override_words.clone(),
-            override_high_word: self.override_high_word,
+            override_index: super::WordIndex::default(),
             prior_slots: self.prior_slots.clone(),
             snapshot: self.snapshot,
             nested_bytes: self.nested_bytes,
@@ -124,13 +124,12 @@ impl PublicationPage {
             pair_valid: self.pair_valid.clone(),
             identities: Vec::new(),
             scratch_words: Vec::new(),
+            work: super::WordIndex::default(),
             candidates: Vec::new(),
-            endpoint: PublicationDiff {
-                columns: Vec::new(),
-            },
-            pair: PublicationDiff {
-                columns: Vec::new(),
-            },
+            #[cfg(not(target_arch = "wasm32"))]
+            endpoint: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pair: Vec::new(),
             dirty: self.dirty.clone(),
             events: self.events.clone(),
             live: self.live,

@@ -1,5 +1,5 @@
 use super::super::column_world::ColumnWorld;
-use super::{PublicationColumn, PublicationColumns, PublicationDiff};
+use super::{PublicationColumn, PublicationColumns, SelectedColumn};
 use crate::{
     StableId, WorldEpoch,
     sim::{ComponentKey, ComponentRegistry, ComponentSchemaId, RegistrationError},
@@ -17,6 +17,32 @@ impl<T> PublicationColumn<T> {
 
     pub(super) fn current_values(&self) -> Vec<Option<&T>> {
         (0..self.capacity).map(|row| self.row(row)).collect()
+    }
+}
+
+/// Reusable per-component page differences. Structural identity and generation
+/// differences are owned by the runtime and are separate from these values.
+struct PublicationDiff {
+    columns: Vec<(ComponentKey, Vec<u64>)>,
+}
+
+impl PublicationDiff {
+    /// Allocate bitsets once for the selected page schema and slot capacity.
+    fn new(columns: &PublicationColumns) -> Self {
+        Self {
+            columns: columns
+                .selected
+                .iter()
+                .map(|column| (column.key, vec![0; columns.capacity.div_ceil(64)]))
+                .collect(),
+        }
+    }
+
+    /// Clear the prior publication's changes while retaining every allocation.
+    fn clear(&mut self) {
+        for (_, words) in &mut self.columns {
+            words.fill(0);
+        }
     }
 }
 
@@ -47,6 +73,56 @@ fn refresh(page: &mut PublicationColumns, world: &ColumnWorld, slots: &[u32]) {
     }
 }
 
+// Independently compare every indicated fixture row. Neither the masks built
+// by the optimized capture nor its prior-slot list determines this answer.
+fn dense_diff(
+    column: &SelectedColumn,
+    baseline: &SelectedColumn,
+    candidates: &[u64],
+    dirty: &mut [u64],
+    pair: bool,
+    identities: Option<&[u64]>,
+) {
+    fn differs<T: PartialEq + 'static>(
+        column: &SelectedColumn,
+        baseline: &SelectedColumn,
+        index: usize,
+        pair: bool,
+        identity: bool,
+    ) -> bool {
+        let current = column
+            .values
+            .as_any()
+            .downcast_ref::<PublicationColumn<T>>()
+            .unwrap();
+        let old = baseline
+            .values
+            .as_any()
+            .downcast_ref::<PublicationColumn<T>>()
+            .unwrap();
+        current.row(index) != old.row(index)
+            || (pair && current.previous_at(index) != old.previous_at(index))
+            || (identity && current.row(index).is_some())
+    }
+    if pair && !column.values.is_temporal() {
+        return;
+    }
+    let changed = match column.component {
+        0 => differs::<u32>,
+        1 => differs::<u64>,
+        2 => differs::<Vec<u8>>,
+        _ => unreachable!("fixture schema"),
+    };
+    for slot in 0..candidates.len() * 64 {
+        let word = slot / 64;
+        let bit = 1 << (slot % 64);
+        let identity = identities.is_some_and(|ids| ids[word] & bit != 0);
+        if candidates[word] & bit != 0 && changed(column, baseline, slot, pair, identity) {
+            dirty[word] |= bit;
+        }
+    }
+}
+
 fn diff_into(
     page: &PublicationColumns,
     baseline: &PublicationColumns,
@@ -64,14 +140,7 @@ fn diff_into(
         .zip(&baseline.selected)
         .zip(&mut output.columns)
     {
-        column.values.diff(
-            baseline.values.as_ref(),
-            &candidates,
-            words,
-            pair,
-            None,
-            (None, None),
-        );
+        dense_diff(column, baseline, &candidates, words, pair, None);
     }
 }
 
@@ -412,43 +481,38 @@ fn fused_capture_matches_separate_refresh_and_exact_pair_oracle() {
     let pair_valid = [u64::MAX, !(1 << 2)];
     for index in 0..page.selected.len() {
         let mut changed = super::ChangedColumn {
+            #[cfg(debug_assertions)]
+            words_scanned: 0,
             key: page.selected[index].key,
             slots: Vec::with_capacity(128),
             temporal: Vec::with_capacity(128),
         };
-        let mut endpoint = [0; 2];
-        let mut pair = [0; 2];
-        let mut candidates = [
-            pending[index][0] | outbound[index][0],
-            pending[index][1] | outbound[index][1] | structural[1],
-        ];
-        for &slot in source.selected[index]
-            .values
-            .prior_slots()
-            .iter()
-            .chain(reference.selected[index].values.prior_slots())
-        {
-            candidates[slot as usize / 64] |= 1 << (slot % 64);
-        }
+
         let mut expected_endpoint = [0; 2];
         let mut expected_pair = [0; 2];
-        reference.selected[index].values.diff(
-            source.selected[index].values.as_ref(),
-            &candidates,
+        dense_diff(
+            &reference.selected[index],
+            &source.selected[index],
+            &[u64::MAX; 2],
             &mut expected_endpoint,
             false,
             Some(&structural),
-            (None, None),
         );
-        reference.selected[index].values.diff(
-            source.selected[index].values.as_ref(),
-            &candidates,
+        dense_diff(
+            &reference.selected[index],
+            &source.selected[index],
+            &[u64::MAX; 2],
             &mut expected_pair,
             true,
             Some(&structural),
-            (None, None),
         );
         let component = page.selected[index].component;
+        let mut work = super::WordIndex::new(2);
+        for word in 0..2 {
+            if pending[index][word] | outbound[index][word] | structural[word] != 0 {
+                work.mark(word);
+            }
+        }
         page.selected[index]
             .values
             .capture_warm(super::WarmColumnCapture {
@@ -467,21 +531,21 @@ fn fused_capture_matches_separate_refresh_and_exact_pair_oracle() {
                 pair_valid: &pair_valid,
                 final_undo: Some(&final_undo),
                 scratch: &mut [0; 2],
-                endpoint: &mut endpoint,
-                pair: &mut pair,
+                work: &mut work,
+                #[cfg(not(target_arch = "wasm32"))]
+                endpoint: &mut [0; 2],
+                #[cfg(not(target_arch = "wasm32"))]
+                pair: &mut [0; 2],
                 changed: &mut changed,
                 executor: crate::sim::Executor::serial(),
             });
-        assert_eq!(endpoint, expected_endpoint);
-        assert_eq!(pair, expected_pair);
-        assert_eq!(
-            changed.slots,
-            super::dirty_slots(&endpoint, &endpoint, 128).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            changed.temporal,
-            super::dirty_slots(&pair, &pair, 128).collect::<Vec<_>>()
-        );
+        let slots = |words: [u64; 2]| {
+            (0..128_u32)
+                .filter(|&slot| words[slot as usize / 64] & (1 << (slot % 64)) != 0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(changed.slots, slots(expected_endpoint));
+        assert_eq!(changed.temporal, slots(expected_pair));
     }
     assert_eq!(
         page.column::<u32>()

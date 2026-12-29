@@ -25,75 +25,245 @@ fn reusable<T>(page: &Arc<T>) -> bool {
     Arc::strong_count(page) == 1 && Arc::weak_count(page) == 0
 }
 
+/// One bit per dirty data word. A block covers 4,096 slots. Register a block
+/// only on its first mark, then order just those blocks before a logical scan.
+/// The fixed-capacity masks support constant-time repeated marks and unions.
+#[derive(Default)]
+pub(super) struct WordIndex {
+    masks: Vec<u64>,
+    blocks: Vec<usize>,
+}
+
+impl WordIndex {
+    pub(super) fn new(words: usize) -> Self {
+        let blocks = words.div_ceil(64);
+        Self {
+            masks: vec![0; blocks],
+            blocks: Vec::with_capacity(blocks),
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    #[inline]
+    fn include(&mut self, block: usize, bits: u64) -> bool {
+        let mask = &mut self.masks[block];
+        let first = *mask == 0 && self.blocks.is_empty();
+        if *mask == 0 {
+            self.blocks.push(block);
+        }
+        *mask |= bits;
+        first
+    }
+
+    #[inline]
+    pub(super) fn mark(&mut self, word: usize) -> bool {
+        self.include(word / 64, 1 << (word % 64))
+    }
+
+    /// The parallel preflight can skip the payload entirely if even completely
+    /// full words would not be enough to dispatch a chunk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn may_cover(&self, slots: usize) -> bool {
+        let needed = slots.div_ceil(64);
+        self.blocks.len() >= needed
+            || self
+                .blocks
+                .iter()
+                .map(|&block| self.masks[block].count_ones() as usize)
+                .sum::<usize>()
+                >= needed
+    }
+
+    fn merge(&mut self, source: &Self) {
+        for &block in &source.blocks {
+            self.include(block, source.masks[block]);
+        }
+    }
+
+    pub(super) fn order(&mut self) {
+        self.blocks.sort_unstable();
+    }
+
+    pub(super) fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.blocks.iter().flat_map(|&block| {
+            let mut mask = self.masks[block];
+            std::iter::from_fn(move || {
+                if mask == 0 {
+                    return None;
+                }
+                let word = block * 64 + mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                Some(word)
+            })
+        })
+    }
+
+    /// Dense blocks travel together. A partially dirty block visits each
+    /// indicated word directly, without scanning or filling its holes.
+    fn runs(&self, mut visit: impl FnMut(std::ops::Range<usize>)) -> usize {
+        let mut count = 0;
+        let mut blocks = self.blocks.iter().copied().peekable();
+        while let Some(block) = blocks.next() {
+            let mut mask = self.masks[block];
+            let base = block * 64;
+            if mask == u64::MAX {
+                let mut end = block + 1;
+                while blocks
+                    .next_if(|&b| b == end && self.masks[b] == u64::MAX)
+                    .is_some()
+                {
+                    end += 1;
+                }
+                visit(base..end * 64);
+                count += end * 64 - base;
+            } else {
+                count += mask.count_ones() as usize;
+                while mask != 0 {
+                    let word = base + mask.trailing_zeros() as usize;
+                    visit(word..word + 1);
+                    mask &= mask - 1;
+                }
+            }
+        }
+        count
+    }
+
+    pub(super) fn clear(&mut self) {
+        for block in self.blocks.drain(..) {
+            self.masks[block] = 0;
+        }
+    }
+
+    pub(super) fn reserved_bytes(&self) -> usize {
+        self.masks.capacity() * size_of::<u64>() + self.blocks.capacity() * size_of::<usize>()
+    }
+}
+
+struct DirtyWords {
+    words: Vec<u64>,
+    touched: WordIndex,
+}
+
+impl DirtyWords {
+    fn new(words: usize) -> Self {
+        Self {
+            words: vec![0; words],
+            touched: WordIndex::new(words),
+        }
+    }
+
+    #[inline]
+    fn mark(&mut self, word: usize, bit: u64) -> bool {
+        let first = self.words[word] == 0 && self.touched.mark(word);
+        self.words[word] |= bit;
+        first
+    }
+
+    fn merge(&mut self, source: &Self) -> usize {
+        self.touched.merge(&source.touched);
+        source.touched.runs(|range| {
+            let destination = &mut self.words[range.clone()];
+            for (word, &bits) in destination.iter_mut().zip(&source.words[range]) {
+                *word |= bits;
+            }
+        })
+    }
+
+    fn clear(&mut self) -> usize {
+        let count = self.touched.runs(|range| self.words[range].fill(0));
+        self.touched.clear();
+        count
+    }
+
+    fn reserved_bytes(&self) -> usize {
+        self.words.capacity() * size_of::<u64>() + self.touched.reserved_bytes()
+    }
+}
+
 struct DirtyUnion {
     /// Each lease has its own pending window. Clearing outbound work never
     /// shortens a held page's history.
     dirty_high_word: usize,
-
-    components: Vec<Vec<u64>>,
-    structural: Vec<u64>,
+    components: Vec<DirtyWords>,
+    changed: Vec<usize>,
+    structural: DirtyWords,
+    all: WordIndex,
 }
 
 impl DirtyUnion {
     fn new(capacity: usize, component_count: usize) -> Self {
+        let words = capacity.div_ceil(64);
         Self {
             dirty_high_word: 0,
-
-            components: vec![vec![0; capacity.div_ceil(64)]; component_count],
-            structural: vec![0; capacity.div_ceil(64)],
+            components: (0..component_count)
+                .map(|_| DirtyWords::new(words))
+                .collect(),
+            changed: Vec::with_capacity(component_count),
+            structural: DirtyWords::new(words),
+            all: WordIndex::new(words),
         }
     }
 
-    fn view(&self) -> DirtyPage<'_> {
-        DirtyPage {
-            components: &self.components,
-            structural: &self.structural[..self.dirty_high_word],
+    fn view(&mut self) -> DirtyPage<'_> {
+        self.structural.touched.order();
+        self.all.merge(&self.structural.touched);
+        for &component in &self.changed {
+            self.components[component].touched.order();
+            self.all.merge(&self.components[component].touched);
         }
+        self.all.order();
+        DirtyPage { union: self }
     }
 
+    #[inline]
     fn mark_component(&mut self, component: usize, word: usize, bit: u64) {
-        self.components[component][word] |= bit;
+        if self.components[component].mark(word, bit) {
+            self.changed.push(component);
+        }
         self.dirty_high_word = self.dirty_high_word.max(word + 1);
     }
 
     fn mark_structural(&mut self, word: usize, bit: u64) {
-        self.structural[word] |= bit;
+        self.structural.mark(word, bit);
         self.dirty_high_word = self.dirty_high_word.max(word + 1);
     }
 
     fn clear(&mut self) -> usize {
-        let used = std::mem::take(&mut self.dirty_high_word);
-        if used == 0 {
-            return 0;
+        self.dirty_high_word = 0;
+        self.all.clear();
+        let mut count = self.structural.clear();
+        for component in self.changed.drain(..) {
+            count += self.components[component].clear();
         }
-        for words in &mut self.components {
-            words[..used].fill(0);
-        }
-        self.structural[..used].fill(0);
-        (self.components.len() + 1) * used
+        count
     }
 
-    fn merge(&mut self, source: &Self) {
-        let used = source.dirty_high_word;
-        if used == 0 {
-            return;
-        }
-        self.dirty_high_word = self.dirty_high_word.max(used);
-        for (destination, source) in self.components.iter_mut().zip(&source.components) {
-            for (destination, &source) in destination[..used].iter_mut().zip(source) {
-                *destination |= source;
+    fn merge(&mut self, source: &Self) -> usize {
+        self.dirty_high_word = self.dirty_high_word.max(source.dirty_high_word);
+        let mut count = self.structural.merge(&source.structural);
+        for &component in &source.changed {
+            let column = &mut self.components[component];
+            if column.touched.is_empty() {
+                self.changed.push(component);
             }
+            count += column.merge(&source.components[component]);
         }
-        for (destination, &source) in self.structural[..used].iter_mut().zip(&source.structural) {
-            *destination |= source;
-        }
+        count
     }
 
     fn reserved_bytes(&self) -> usize {
-        self.components.capacity() * size_of::<Vec<u64>>()
-            + (self.components.iter().map(Vec::capacity).sum::<usize>()
-                + self.structural.capacity())
-                * size_of::<u64>()
+        self.components.capacity() * size_of::<DirtyWords>()
+            + self
+                .components
+                .iter()
+                .map(DirtyWords::reserved_bytes)
+                .sum::<usize>()
+            + self.changed.capacity() * size_of::<usize>()
+            + self.structural.reserved_bytes()
+            + self.all.reserved_bytes()
     }
 }
 
@@ -102,7 +272,7 @@ struct PageChanges {
     captured: bool,
 }
 
-fn word_slots(index: usize, mut word: u64) -> impl Iterator<Item = u32> {
+pub(super) fn word_slots(index: usize, mut word: u64) -> impl Iterator<Item = u32> {
     std::iter::from_fn(move || {
         if word == 0 {
             return None;
@@ -119,14 +289,13 @@ fn word_slots(index: usize, mut word: u64) -> impl Iterator<Item = u32> {
 /// structural words have equal lengths. Other unions may have different lengths.
 #[derive(Clone, Copy)]
 pub struct DirtyPage<'a> {
-    components: &'a [Vec<u64>],
-    structural: &'a [u64],
+    union: &'a DirtyUnion,
 }
 
 impl<'a> DirtyPage<'a> {
     /// Number of registered components represented by this dirty view.
     pub fn component_count(self) -> usize {
-        self.components.len()
+        self.union.components.len()
     }
 
     /// Component-only bitset, excluding structural changes.
@@ -135,12 +304,19 @@ impl<'a> DirtyPage<'a> {
     ///
     /// `component` must be less than `component_count()`.
     pub fn component_words(self, component: usize) -> &'a [u64] {
-        &self.components[component][..self.structural.len()]
+        &self.union.components[component].words[..self.union.dirty_high_word]
     }
 
     /// Structural membership and identity bitset.
     pub fn structural_words(self) -> &'a [u64] {
-        self.structural
+        &self.union.structural.words[..self.union.dirty_high_word]
+    }
+
+    /// Add just this column's work to a reusable index. A structural change
+    /// refreshes every column even when it has no component-specific changes.
+    pub(super) fn include_component(self, component: usize, index: &mut WordIndex) {
+        index.merge(&self.union.components[component].touched);
+        index.merge(&self.union.structural.touched);
     }
 
     /// Selected component's changed slots, including structural changes that
@@ -150,35 +326,50 @@ impl<'a> DirtyPage<'a> {
     ///
     /// `component` must be less than `component_count()`.
     pub fn component_slots(self, component: usize) -> impl Iterator<Item = u32> + 'a {
-        self.component_words(component)
-            .iter()
-            .zip(self.structural)
-            .enumerate()
-            .flat_map(|(index, (&component, &structural))| {
-                word_slots(index, component | structural)
-            })
+        let words = self.component_words(component);
+        let structural = self.structural_words();
+        let mut own = self.union.components[component]
+            .touched
+            .indices()
+            .peekable();
+        let mut common = self.union.structural.touched.indices().peekable();
+        std::iter::from_fn(move || {
+            // Merge the two ordered lists, yielding a shared word only once.
+            match (own.peek(), common.peek()) {
+                (Some(left), Some(right)) if left == right => {
+                    common.next();
+                    own.next()
+                }
+                (Some(left), Some(right)) if left < right => own.next(),
+                (_, Some(_)) => common.next(),
+                _ => own.next(),
+            }
+        })
+        .flat_map(move |index| word_slots(index, words[index] | structural[index]))
     }
 
     /// Slots whose membership or entity identity changed.
     pub fn structural_slots(self) -> impl Iterator<Item = u32> + 'a {
-        self.structural
-            .iter()
-            .enumerate()
-            .flat_map(|(index, &word)| word_slots(index, word))
+        let structural = self.structural_words();
+        self.union
+            .structural
+            .touched
+            .indices()
+            .flat_map(move |index| word_slots(index, structural[index]))
     }
 
     /// Union of all component and structural changes, in ascending slot order.
     pub fn slots(self) -> impl Iterator<Item = u32> + 'a {
-        self.structural
-            .iter()
-            .enumerate()
-            .flat_map(move |(index, &structural)| {
-                let union = self
-                    .components
-                    .iter()
-                    .fold(structural, |word, component| word | component[index]);
-                word_slots(index, union)
-            })
+        let union = self.union;
+        union.all.indices().flat_map(move |index| {
+            let bits = union
+                .changed
+                .iter()
+                .fold(union.structural.words[index], |bits, &component| {
+                    bits | union.components[component].words[index]
+                });
+            word_slots(index, bits)
+        })
     }
 }
 
@@ -204,6 +395,7 @@ pub struct SnapshotRing<T> {
     scratch: DirtyUnion,
     capacity: usize,
     words_cleared: usize,
+    words_merged: usize,
     cursor: usize,
     latest: Option<Arc<T>>,
     previous: Option<Arc<T>>,
@@ -238,6 +430,7 @@ impl<T> SnapshotRing<T> {
             scratch: DirtyUnion::new(capacity, component_count),
             capacity,
             words_cleared: 0,
+            words_merged: 0,
             cursor: 0,
             latest: None,
             previous: None,
@@ -293,6 +486,7 @@ impl<T> SnapshotRing<T> {
     /// # Panics
     ///
     /// `slot` and `component` must be within their construction capacities.
+    #[inline]
     pub fn accumulate_component(&mut self, component: usize, slot: u32) {
         let (word, bit) = self.slot_bit(slot);
         self.scratch.mark_component(component, word, bit);
@@ -309,13 +503,17 @@ impl<T> SnapshotRing<T> {
     }
 
     /// Merge accumulated changes into outbound and every page's sidecar with
-    /// sequential word loops, then clear scratch for the next operation. This
+    /// contiguous runs of touched words, then clear scratch. This
     /// never mutates leased payloads or allocates. Immediate `mark_component` and
     /// `mark_structural` changes remain in their unions.
     pub fn merge_changes(&mut self) {
-        self.outbound.merge(&self.scratch);
+        self.words_merged = self
+            .words_merged
+            .saturating_add(self.outbound.merge(&self.scratch));
         for page in &mut self.changes {
-            page.dirty.merge(&self.scratch);
+            self.words_merged = self
+                .words_merged
+                .saturating_add(page.dirty.merge(&self.scratch));
         }
         self.words_cleared = self.words_cleared.saturating_add(self.scratch.clear());
     }
@@ -330,6 +528,12 @@ impl<T> SnapshotRing<T> {
     /// outbound and page unions since this ring was constructed.
     pub fn dirty_union_words_cleared(&self) -> usize {
         self.words_cleared
+    }
+
+    /// Component and structural words ORed into page and outbound unions
+    /// since this ring was constructed, excluding immediate per-slot marks.
+    pub fn dirty_union_words_merged(&self) -> usize {
+        self.words_merged
     }
 
     /// Whether an unleased page exists for the next complete publication.
@@ -464,6 +668,103 @@ mod tests {
     }
 
     #[test]
+    fn one_high_slot_touches_one_word_in_each_union() {
+        use super::PublicationLane::{Inline, Worker};
+        for lane in [Inline, Worker] {
+            let mut ring = SnapshotRing::for_lane(65_537, 32, lane, || ());
+            let bytes = ring.reserved_bytes(|()| 0);
+            ring.accumulate_component(31, 65_536);
+            ring.accumulate_component(31, 65_536);
+            ring.merge_changes();
+            ring.capture(|(), _, page, outbound, _| {
+                for dirty in [page, outbound] {
+                    assert_eq!(dirty.structural_words().len(), 1_025);
+                    assert_eq!(dirty.component_slots(31).collect::<Vec<_>>(), [65_536]);
+                    assert!(dirty.component_slots(30).next().is_none());
+                }
+            })
+            .unwrap();
+            assert_eq!(ring.reserved_bytes(|()| 0), bytes);
+            assert_eq!(ring.dirty_union_words_merged(), lane.pages() + 1);
+            assert_eq!(ring.dirty_union_words_cleared(), 3);
+        }
+    }
+
+    #[test]
+    fn descending_batches_and_gaps_match_dense_words_across_recycled_pages() {
+        use std::collections::BTreeSet;
+
+        const LAST: u32 = 65_536;
+        let mut ring = SnapshotRing::new(LAST as usize + 1, 3, || 0_usize);
+        let mut writes = Vec::new();
+        let mut outbound_start = 0;
+        let mut held = None;
+        for tick in 0..24 {
+            for (component, slot) in [(0, LAST), (1, 63), (2, 64), (3, 4095), (1, 4096)] {
+                if (tick + component) % 4 != 0 {
+                    continue;
+                }
+                if component == 3 {
+                    ring.accumulate_structural(slot);
+                } else {
+                    ring.accumulate_component(component, slot);
+                }
+                writes.push((component, slot));
+            }
+            if tick == 2 || tick == 12 {
+                for slot in (0..=LAST).rev().step_by(64) {
+                    let component = usize::from(slot % 128 == 0);
+                    ring.accumulate_component(component, slot);
+                    writes.push((component, slot));
+                }
+                for slot in (0..=LAST).step_by(64) {
+                    ring.accumulate_component(2, slot);
+                    writes.push((2, slot));
+                }
+            }
+            ring.merge_changes();
+            if tick % 5 == 3 {
+                continue;
+            }
+            if tick == 14 {
+                drop(held.take());
+            }
+            ring.capture(|start, _, pending, outbound, _| {
+                for (dirty, first) in [(pending, *start), (outbound, outbound_start)] {
+                    let expected = |component: Option<usize>| {
+                        writes[first..]
+                            .iter()
+                            .filter(|&&(key, _)| {
+                                key == 3 || component.is_none_or(|key2| key == key2)
+                            })
+                            .map(|&(_, slot)| slot)
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                    };
+                    for component in 0..3 {
+                        assert_eq!(
+                            dirty.component_slots(component).collect::<Vec<_>>(),
+                            expected(Some(component))
+                        );
+                    }
+                    assert_eq!(
+                        dirty.structural_slots().collect::<Vec<_>>(),
+                        expected(Some(3))
+                    );
+                    assert_eq!(dirty.slots().collect::<Vec<_>>(), expected(None));
+                }
+                *start = writes.len();
+            })
+            .unwrap();
+            outbound_start = writes.len();
+            if tick == 1 {
+                held = ring.latest();
+            }
+        }
+    }
+
+    #[test]
     fn dirty_union_words_cleared_after_spike_belong_to_one_union() {
         let mut ring = SnapshotRing::new(65_537, 2, || 0_u64);
         ring.mark_component(1, 65_536);
@@ -482,9 +783,9 @@ mod tests {
             assert_eq!(outbound.structural_words().len(), 2);
         })
         .unwrap();
-        // The two old pages and the first outbound each cleared 1,025 words
-        // per mask, then scratch and the second outbound each cleared two.
-        assert_eq!(ring.dirty_union_words_cleared(), 3 * (3 * 1_025 + 2 * 2));
+        // Two component words on the first capture. The second clears
+        // structural scratch, structural outbound and both marks on its page.
+        assert_eq!(ring.dirty_union_words_cleared(), 6);
         assert_eq!(ring.scratch.view().structural_words(), &[]);
         assert_eq!(ring.outbound.view().component_words(0), &[]);
         for _ in 0..5 {
@@ -500,8 +801,8 @@ mod tests {
         ring.accumulate_component(0, 0);
         ring.merge_changes();
         ring.capture(|_, _, _, _, _| {}).unwrap();
-        // One word for each of three masks in each of three unions.
-        assert_eq!(ring.dirty_union_words_cleared() - before, 9);
+        // Only the marked column of scratch, outbound and this page.
+        assert_eq!(ring.dirty_union_words_cleared() - before, 3);
         drop(held);
         ring.capture(|_, _, _, outbound, _| assert_eq!(outbound.structural_words(), &[]))
             .unwrap();
