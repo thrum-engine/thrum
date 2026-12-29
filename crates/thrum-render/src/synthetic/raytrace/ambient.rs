@@ -1,12 +1,11 @@
 //! Radius-bounded ambient visibility published after submission.
 use crate::light_group as slots;
+use crate::synthetic::forward::cache::HistoryLights;
 use std::{collections::BTreeSet, sync::Arc};
 
-use super::{
-    super::{
-        OffscreenTarget, PreparedSynthetic, SceneContext, SyntheticTargetInputs, SyntheticView,
-    },
-    soft::{SoftTarget, descriptor, history_views, sampled, view_entry, write},
+use crate::synthetic::history_images::{descriptor, history_views, sampled, view_entry, write};
+use crate::synthetic::{
+    OffscreenTarget, PreparedSynthetic, SceneContext, SyntheticTargetInputs, SyntheticView,
 };
 use crate::{
     binding,
@@ -76,8 +75,6 @@ struct History {
     filtered: [wgpu::TextureView; 2],
 }
 
-type LightGroups = [[wgpu::BindGroup; 2]; 2];
-
 pub(in crate::synthetic) struct AmbientPasses {
     pub trace: Option<usize>,
     pub filter: usize,
@@ -89,7 +86,7 @@ pub(in crate::synthetic) struct Target {
     uniform: wgpu::Buffer,
     depth: wgpu::BindGroup,
     groups: [[wgpu::BindGroup; 2]; 2],
-    lights: crate::synthetic::forward::cache::LightCache<LightGroups>,
+    lights: HistoryLights,
 }
 
 impl Target {
@@ -375,33 +372,8 @@ pub(in crate::synthetic) fn light_bindings<'a>(
 }
 
 impl Target {
-    pub(in crate::synthetic) fn light_group<'a>(
-        &self,
-        tlas: &wgpu::Tlas,
-        scene: &PreparedSynthetic,
-        soft: Option<&SoftTarget>,
-        history: usize,
-        exposure: usize,
-        bounce: impl Fn(usize) -> Option<crate::synthetic::screen_occlusion::BounceInputs<'a>>,
-        reflections: Option<&crate::synthetic::screen_reflection::Target>,
-    ) -> Result<wgpu::BindGroup, RenderError> {
-        self.lights.group(
-            scene.light_key(Some(tlas)),
-            || {
-                Ok(std::array::from_fn(|side| {
-                    scene
-                        .create_ray_light_groups(
-                            tlas,
-                            soft.map(|soft| (soft, side)),
-                            Some((self, side)),
-                            bounce(side),
-                            reflections,
-                        )
-                        .expect("prepared ambient lights")
-                }))
-            },
-            |groups| &groups[history][exposure],
-        )
+    pub(in crate::synthetic) fn lights(&self) -> &HistoryLights {
+        &self.lights
     }
 }
 
@@ -437,7 +409,7 @@ impl SyntheticTargetInputs {
             uniform,
             depth,
             groups,
-            lights: crate::synthetic::forward::cache::LightCache::new(),
+            lights: HistoryLights::new(),
         })
     }
 
@@ -531,6 +503,8 @@ impl OffscreenTarget {
             .zip(self.ambient_receiver_view.as_ref())
         {
             target.history.clone_from(&first.history);
+            // Lighting and compute both sampled the old image pair.
+            target.lights.invalidate();
             target.groups = pipelines.bind_inputs(
                 &self.device,
                 &target.uniform,

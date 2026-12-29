@@ -1,5 +1,6 @@
 //! Submitted soft Sun visibility for the opaque forward pass.
 use crate::light_group as slots;
+use crate::synthetic::forward::cache::HistoryLights;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -11,23 +12,17 @@ use crate::binding;
 use crate::device::PipelineDevice;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphTextures, PassBody, PassScope, PipelineKey,
-    ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
+    ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::SoftSunFrame;
 use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
+use crate::synthetic::history_images::{descriptor, history_views, sampled, view_entry, write};
 
 use super::program::SOFT_TILE as TILE;
 const RAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Uint;
 const SAMPLE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 const VALUE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const USES: wgpu::TextureUsages =
-    wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::STORAGE_BINDING);
-const PROBE_COPY: wgpu::TextureUsages = if cfg!(feature = "creation-counters") {
-    wgpu::TextureUsages::COPY_SRC.union(wgpu::TextureUsages::COPY_DST)
-} else {
-    wgpu::TextureUsages::empty()
-};
 const FRAME_BYTES: u64 = size_of::<SoftSunFrame>() as u64;
 const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
 const UINT: wgpu::TextureSampleType = wgpu::TextureSampleType::Uint;
@@ -83,7 +78,7 @@ pub(in crate::synthetic) struct SoftTarget {
     rays: wgpu::TextureView,
     tiles: wgpu::TextureView,
     groups: [[wgpu::BindGroup; 2]; 4],
-    lights: crate::synthetic::forward::cache::LightCache<[[wgpu::BindGroup; 2]; 2]>,
+    lights: HistoryLights,
 }
 
 impl SoftTarget {
@@ -99,37 +94,6 @@ struct SoftHistory {
     identity: Arc<()>,
     values: [wgpu::TextureView; 2],
     samples: [wgpu::TextureView; 2],
-}
-
-pub(in crate::synthetic) fn sampled(
-    slot: u32,
-    stage: wgpu::ShaderStages,
-    ty: wgpu::TextureSampleType,
-) -> wgpu::BindGroupLayoutEntry {
-    binding::texture(slot, stage, ty, wgpu::TextureViewDimension::D2)
-}
-
-pub(in crate::synthetic) fn write(
-    slot: u32,
-    format: wgpu::TextureFormat,
-) -> wgpu::BindGroupLayoutEntry {
-    binding::storage_texture(
-        slot,
-        COMPUTE,
-        wgpu::StorageTextureAccess::WriteOnly,
-        format,
-        wgpu::TextureViewDimension::D2,
-    )
-}
-
-pub(in crate::synthetic) fn view_entry(
-    slot: u32,
-    view: &wgpu::TextureView,
-) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding: slot,
-        resource: wgpu::BindingResource::TextureView(view),
-    }
 }
 
 impl SoftPipelines {
@@ -498,68 +462,9 @@ impl SoftTarget {
         ]
     }
 
-    pub(in crate::synthetic) fn light_group(
-        &self,
-        tlas: &wgpu::Tlas,
-        scene: &PreparedSynthetic,
-        history: usize,
-        exposure: usize,
-        reflections: Option<&crate::synthetic::screen_reflection::Target>,
-    ) -> Result<wgpu::BindGroup, RenderError> {
-        self.lights.group(
-            scene.light_key(Some(tlas)),
-            || {
-                Ok(std::array::from_fn(|side| {
-                    scene
-                        .create_ray_light_groups(tlas, Some((self, side)), None, None, reflections)
-                        .expect("traced Sun lights")
-                }))
-            },
-            |groups| &groups[history][exposure],
-        )
+    pub(in crate::synthetic) fn lights(&self) -> &HistoryLights {
+        &self.lights
     }
-}
-
-pub(in crate::synthetic) fn descriptor(
-    [width, height]: [u32; 2],
-    format: wgpu::TextureFormat,
-) -> ResourceDescriptor {
-    ResourceDescriptor::Texture {
-        dimension: TextureKind::D2,
-        width,
-        height,
-        layers: 1,
-        mips: 1,
-        samples: 1,
-        format,
-        usage: USES | PROBE_COPY,
-    }
-}
-
-pub(in crate::synthetic) fn history_views(
-    device: &wgpu::Device,
-    label: &str,
-    [width, height]: [u32; 2],
-    format: wgpu::TextureFormat,
-) -> [wgpu::TextureView; 2] {
-    std::array::from_fn(|_| {
-        device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: USES | PROBE_COPY,
-                view_formats: &[],
-            })
-            .create_view(&wgpu::TextureViewDescriptor::default())
-    })
 }
 
 impl SyntheticTargetInputs {
@@ -607,7 +512,7 @@ impl SyntheticTargetInputs {
             rays,
             tiles,
             groups,
-            lights: crate::synthetic::forward::cache::LightCache::new(),
+            lights: HistoryLights::new(),
         }))
     }
 
@@ -732,7 +637,7 @@ impl super::super::OffscreenTarget {
                 &self.motion_view,
                 &prepared.directional_buffer,
             );
-            target.lights = crate::synthetic::forward::cache::LightCache::new();
+            target.lights.invalidate();
         }
     }
 

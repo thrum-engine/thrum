@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use super::mesh_arena::{MeshArena, MeshId};
 use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::live::LiveRows};
-use crate::capabilities::{DeviceContext, LampShadowMethod};
+use crate::capabilities::DeviceContext;
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassKind, PassScope, ResourceDescriptor,
     ResourceId, ResourceScope,
@@ -186,6 +186,19 @@ struct SceneInstances {
 }
 
 impl SceneStructure {
+    /// Hold the recording lock while selecting and, on a cache miss, building a
+    /// light group. A replacement must wait until the group owns its TLAS binding.
+    pub(super) fn with_tlas(
+        &self,
+        bind: impl FnOnce(&wgpu::Tlas) -> Result<wgpu::BindGroup, RenderError>,
+    ) -> Result<wgpu::BindGroup, RenderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| RenderError::GraphPassMismatch)?;
+        bind(&state.tlas)
+    }
+
     fn new(
         capabilities: &DeviceContext,
         slots: u32,
@@ -568,65 +581,6 @@ fn transform(row: &crate::abi::InstanceRecord, alpha: f32) -> [f32; 12] {
 }
 
 impl PreparedSynthetic {
-    pub(super) fn uses_shadow_rays(&self) -> bool {
-        (self.sun_shadows && !self.surface_uses_cascades())
-            || self.shadow_selection.lamps == Some(LampShadowMethod::Traced)
-    }
-
-    fn create_ray_light_groups(
-        &self,
-        tlas: &wgpu::Tlas,
-        soft: Option<(&soft::SoftTarget, usize)>,
-        ambient: Option<(&ambient::Target, usize)>,
-        bounce: Option<super::screen_occlusion::BounceInputs<'_>>,
-        reflections: Option<&super::screen_reflection::Target>,
-    ) -> Option<[wgpu::BindGroup; 2]> {
-        (self.uses_shadow_rays() || ambient.is_some()).then(|| {
-            self.create_ambient_light_groups(
-                self.uses_shadow_rays().then_some(tlas),
-                soft,
-                ambient.map(|(target, side)| target.light_inputs(side)),
-                bounce,
-                reflections,
-            )
-        })
-    }
-
-    pub(super) fn create_ambient_light_groups(
-        &self,
-        structure: Option<&wgpu::Tlas>,
-        soft: Option<(&soft::SoftTarget, usize)>,
-        ambient: Option<(&wgpu::Buffer, &wgpu::TextureView)>,
-        bounce: Option<super::screen_occlusion::BounceInputs<'_>>,
-        reflections: Option<&super::screen_reflection::Target>,
-    ) -> [wgpu::BindGroup; 2] {
-        super::forward::LightBindings {
-            directional: &self.directional_buffer,
-            environment_light: &self.environment_light,
-            local: &self.local_light_buffer,
-            heads: &self.cluster_head_buffer,
-            indices: &self.cluster_index_buffer,
-            atmosphere: self.atmosphere.as_ref(),
-            cloud: self.cloud.as_ref(),
-            weather: self.forward_weather,
-            wetness: self.wetness.as_ref(),
-            sun_path: self.sun_path.as_ref(),
-            aerial: None,
-            probes: self.probe_volume.as_deref(),
-            reflections,
-        }
-        .bind(
-            self.capabilities.device(),
-            &self.surface.light_layout,
-            &self.exposure.samples,
-            structure,
-            self.lamp_shadows.as_ref(),
-            soft,
-            ambient,
-            bounce,
-        )
-    }
-
     pub(super) fn ray_hit_radiance_group(&self) -> Result<wgpu::BindGroup, RenderError> {
         if let Some(tree) = &self.ray_tree {
             return tree.group().ok_or(RenderError::GraphPassMismatch);
@@ -691,93 +645,6 @@ impl PreparedSynthetic {
             .clone())
     }
 
-    pub(super) fn ray_light_group(
-        &self,
-        side: usize,
-        target: &super::OffscreenTarget,
-    ) -> Result<wgpu::BindGroup, RenderError> {
-        let reflections = target.screen_reflection.as_ref();
-        // A pass that serves the bounce alone leaves traced occlusion its own groups.
-        let screen = target
-            .screen_occlusion
-            .as_ref()
-            .filter(|screen| screen.contact() || target.ambient.is_none());
-        if let Some(screen) = screen
-            && !self.uses_shadow_rays()
-        {
-            return screen.light_group(self, None, None, reflections, side);
-        }
-        if let Some(reflections) = reflections
-            && !self.uses_shadow_rays()
-            && target.ambient.is_none()
-            && target.soft_sun.is_none()
-        {
-            return reflections.light_group(self, None, side);
-        }
-        if self.ray_structure.is_none()
-            && (self.lamp_shadows.is_some() || self.probe_volume.is_some())
-        {
-            return self.fixed_light_group(None, side);
-        }
-        let bounce = |history: usize| {
-            target
-                .screen_occlusion
-                .as_ref()
-                .and_then(|screen| screen.bounce_inputs(history))
-        };
-        let state = self
-            .ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
-        let tlas = &state.tlas;
-        if let Some(screen) = screen {
-            return screen.light_group(
-                self,
-                Some(tlas),
-                target.soft_sun.as_ref(),
-                reflections,
-                side,
-            );
-        }
-        if let Some(ambient) = &target.ambient {
-            return ambient.light_group(
-                tlas,
-                self,
-                target.soft_sun.as_ref(),
-                1 - self.history.write_side(),
-                side,
-                bounce,
-                reflections,
-            );
-        }
-        if let Some(soft) = &target.soft_sun {
-            return soft.light_group(tlas, self, 1 - self.history.write_side(), side, reflections);
-        }
-        if let Some(reflections) = reflections {
-            return reflections.light_group(self, Some(tlas), side);
-        }
-        self.fixed_light_group(Some(tlas), side)
-    }
-
-    fn fixed_light_group(
-        &self,
-        tlas: Option<&wgpu::Tlas>,
-        side: usize,
-    ) -> Result<wgpu::BindGroup, RenderError> {
-        self.still_light_groups.group(
-            self.light_key(tlas),
-            || match tlas {
-                None => Ok(self.create_ambient_light_groups(None, None, None, None, None)),
-                Some(tlas) => self
-                    .create_ray_light_groups(tlas, None, None, None, None)
-                    .ok_or(RenderError::GraphPassMismatch),
-            },
-            |groups| &groups[side],
-        )
-    }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn retained_ray_meshes(&self) -> Option<RetainedRayMeshes> {
         self.ray_structure.as_ref()?;

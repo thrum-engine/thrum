@@ -326,7 +326,7 @@ impl PreparedSynthetic {
         let reach = self
             .surfaces
             .as_ref()
-            .and_then(|surface| surface.stage.shaders.reach(row.material() as usize));
+            .and_then(|surface| surface.stage().shaders.reach(row.material() as usize));
         match reach {
             Some(by) => bounds.expanded([by; 3]),
             None => Some(bounds),

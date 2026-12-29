@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
 
-use super::SyntheticView;
+use super::{SyntheticView, recording::PassRecording};
 use crate::device::PipelineDevice;
 use crate::error::RenderError;
 use crate::features::programs::Shader;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
-    ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
+    Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
+    ResourceId, ResourceScope, TextureKind,
 };
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole, stages::COPY_PASS};
@@ -804,24 +804,13 @@ impl Target {
         })
     }
 
-    pub(super) fn light_group(
+    pub(super) fn lights(
         &self,
-        scene: &super::PreparedSynthetic,
-        tlas: Option<&wgpu::Tlas>,
-        side: usize,
-    ) -> Result<wgpu::BindGroup, RenderError> {
-        self.lights.group(
-            scene.light_key(tlas),
-            || Ok(scene.create_ambient_light_groups(tlas, None, None, None, Some(self))),
-            |groups| &groups[side],
-        )
+    ) -> &crate::synthetic::forward::cache::LightCache<[wgpu::BindGroup; 2]> {
+        &self.lights
     }
 
     /// Borrow the kept frame's colour-and-depth view (one copy a view, lent to any caller).
-    #[expect(
-        dead_code,
-        reason = "lending seam reserved for future reflection consumers"
-    )]
     pub(crate) fn kept_image(&self) -> &wgpu::TextureView {
         &self.image_view
     }
@@ -834,7 +823,7 @@ impl Target {
             },
             wgpu::BindGroupEntry {
                 binding: slots::REFLECTION_IMAGE,
-                resource: wgpu::BindingResource::TextureView(&self.image_view),
+                resource: wgpu::BindingResource::TextureView(self.kept_image()),
             },
             wgpu::BindGroupEntry {
                 binding: slots::REFLECTION_EXPOSURE,
@@ -844,71 +833,48 @@ impl Target {
     }
 }
 
-impl super::PreparedSynthetic {
-    /// Screen-space reflections selected by this prepared scene: what was asked
-    /// and what it resolved to.
-    #[must_use]
-    pub fn reflections_selection(&self) -> crate::capabilities::ReflectionsSelection {
-        self.reflections
-    }
-}
-
-impl super::OffscreenTarget {
-    /// Share the view's one kept reflection frame across in-flight frame slots.
-    pub(super) fn share_screen_reflection_history(
+impl Target {
+    pub(super) fn share_history(
         &mut self,
-        inputs: &super::SyntheticTargetInputs,
         first: &Self,
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        sources: [&wgpu::TextureView; 3],
+        exposure_buffers: &[wgpu::Buffer; 2],
     ) {
-        if let Some(((target, first), pipelines)) = self
-            .screen_reflection
-            .as_mut()
-            .zip(first.screen_reflection.as_ref())
-            .zip(inputs.screen_reflection.as_ref())
-        {
-            target.identity = Arc::clone(&first.identity);
-            target.image_texture = first.image_texture.clone();
-            target.image_view = first.image_view.clone();
-            target.exposure = first.exposure.clone();
-            target.copy_groups = Target::build_copy_groups(
-                &self.device,
-                pipelines,
-                [&self.scene_view, &self.depth, &self.motion_view],
-                &inputs.exposure_samples,
-                &target.image_view,
-                &target.exposure,
-                &target.frame,
-            );
-            target.lights.invalidate();
-        }
+        self.identity = Arc::clone(&first.identity);
+        self.image_texture = first.image_texture.clone();
+        self.image_view = first.image_view.clone();
+        self.exposure = first.exposure.clone();
+        self.copy_groups = Target::build_copy_groups(
+            device,
+            pipelines,
+            sources,
+            exposure_buffers,
+            &self.image_view,
+            &self.exposure,
+            &self.frame,
+        );
+        self.lights.invalidate();
     }
 }
 
-impl super::SceneContext<'_> {
-    pub(super) fn screen_reflection_copy(
-        &mut self,
-        compiled: &CompiledPass,
+impl ScreenReflection {
+    pub(super) fn copy(
+        &self,
+        target: &Target,
+        exposure: usize,
+        drawn: [u32; 2],
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let Some(reflections) = self.prepared.screen_reflection.as_ref() else {
-            return Err(RenderError::GraphPassMismatch);
-        };
-        let Some(target) = self.target.screen_reflection.as_ref() else {
-            return Err(RenderError::GraphPassMismatch);
-        };
         // A pass without work has no timestamps on Metal. Do not open it.
-        if reflections.pending.is_none() {
+        if self.pending.is_none() {
             return Ok(());
         }
-        let mut pass = compiled
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        pass.set_pipeline(&reflections.pipelines.copy);
-        pass.set_bind_group(0, &target.copy_groups[self.exposure_side], &[]);
-        pass.dispatch_workgroups(
-            self.target.drawn[0].div_ceil(BLOCK),
-            self.target.drawn[1].div_ceil(BLOCK),
-            1,
-        );
+        let mut pass = recording.compute()?;
+        pass.set_pipeline(&self.pipelines.copy);
+        pass.set_bind_group(0, &target.copy_groups[exposure], &[]);
+        pass.dispatch_workgroups(drawn[0].div_ceil(BLOCK), drawn[1].div_ceil(BLOCK), 1);
         Ok(())
     }
 }

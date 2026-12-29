@@ -10,23 +10,21 @@
 //! once more.
 
 mod stage;
-use crate::features::rays::RAY_MASK_CAST_SHADOW;
 pub use stage::{MADE_FORMAT, ShadedRow, SharedGroup, SurfaceStage};
 
-use super::{
-    CompiledPass, DEPTH_FORMAT, GraphColorAttachment, GraphDepthAttachment, GraphTextures,
-    MOTION_FORMAT, OffscreenTarget, PreparedSynthetic, REACTIVE_FORMAT, RenderError, SCENE_FORMAT,
-    SceneContext, buckets::PipelineClass,
-};
+use super::recording::PassRecording;
 use crate::{
     binding,
     device::{PipelineDevice, PipelineInput, RenderPipeline},
+    error::RenderError,
     graph::{
         Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
         ResourceId, ResourceScope, TextureKind,
     },
-    hook::{Part, SurfaceShaders},
+    graph::{GraphColorAttachment, GraphDepthAttachment, GraphTextures},
+    hook::SurfaceShaders,
     pass_key::{PassKey, PipelineRole},
+    render_config::{DEPTH_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT},
     shaders::wgsl,
 };
 
@@ -54,8 +52,8 @@ pub(super) struct Lighting {
 }
 
 pub(super) struct Prepared {
-    pub(super) stage: SurfaceStage,
-    pub(super) lighting: Lighting,
+    stage: SurfaceStage,
+    lighting: Lighting,
 }
 
 /// The views of one target's images.
@@ -75,6 +73,29 @@ pub(crate) fn lit_source(forward: &str, in_shadow: bool) -> String {
 }
 
 impl Prepared {
+    pub(super) fn stage(&self) -> &SurfaceStage {
+        &self.stage
+    }
+
+    pub(super) fn lighting(&self) -> &Lighting {
+        &self.lighting
+    }
+
+    pub(super) fn bind_pipeline(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        dry_material: bool,
+    ) -> Result<(), RenderError> {
+        let [wet, dry] = &self.lighting.pipelines;
+        let pipeline = dry
+            .as_ref()
+            .filter(|_| dry_material)
+            .or(wet.as_ref())
+            .ok_or(RenderError::GraphPassMismatch)?;
+        pass.set_pipeline(pipeline);
+        Ok(())
+    }
+
     /// `forward` and `dry` are the scene's own shaders, and `groups` its view and its light.
     pub(super) fn new(
         device: &PipelineDevice,
@@ -264,73 +285,12 @@ pub(super) fn append_graph(
     Ok(resources)
 }
 
-impl PreparedSynthetic {
-    /// Take in what the things of this picture wear, before its rows are laid out.
-    pub(super) fn follow_surfaces(&mut self, queue: &wgpu::Queue) {
-        if let Some(surfaces) = &self.surfaces {
-            surfaces.show(queue);
-            if let Some(route) = &mut self.bucket_route {
-                route.follow_parts(&surfaces.stage.shaders);
-            }
-        }
-    }
-
-    /// What rays meet of a row that would answer to `mask`. A shadow with holes, or of a shape that moves
-    /// its points, is drawn round the lamps instead of traced.
-    pub(super) fn met_by_rays(&self, row: &crate::abi::InstanceRecord, mask: u8) -> u8 {
-        let part = self.bucket_route.as_ref().map(|route| route.part_of(row));
-        if part == Some(Part::Shaped) {
-            mask & !RAY_MASK_CAST_SHADOW
-        } else {
-            mask
-        }
-    }
-
-    /// The scene's rows that a contribution draws in the scene's place, as they stand in this picture.
-    pub(super) fn shaded_rows(&self) -> Vec<ShadedRow> {
-        let (Some(surfaces), Some(route)) = (&self.surfaces, &self.bucket_route) else {
-            return Vec::new();
-        };
-        if !route.has_shaded() {
-            return Vec::new();
-        }
-        let alpha = self.history.presentation_alpha();
-        let rows = self.instance_upload.active_rows();
-        rows.filter(|(_, row)| route.part_of(row) != Part::Plain)
-            .filter_map(|(slot, row)| {
-                let mesh = self.mesh_arena.row(route.mesh_for_slot(slot))?;
-                let (indices, base_vertex) = route.range_for_slot(slot);
-                Some(ShadedRow {
-                    slot,
-                    life: row.generation(),
-                    material: row.material(),
-                    worn: surfaces.stage.shaders.worn(row.material() as usize)?,
-                    transform: row.presented(alpha),
-                    casts_shadow: row.casts_shadow(),
-                    two_sided: PipelineClass::of(row) != PipelineClass::Ordinary,
-                    mesh_box: mesh.bounds,
-                    indices,
-                    base_vertex,
-                })
-            })
-            .collect()
-    }
-}
-
-impl SceneContext<'_> {
-    pub(super) fn shaded_surfaces(&mut self, compiled: &CompiledPass) -> Result<(), RenderError> {
-        let Some(contribution) = self.contribution.as_deref() else {
-            return Ok(());
-        };
-        if !contribution.shades() {
-            return Ok(());
-        }
-        let (ids, target) = self
-            .graph_ids
-            .surfaces
-            .as_ref()
-            .zip(self.target.surfaces.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
+impl Target {
+    pub(super) fn begin<'a>(
+        &self,
+        ids: &Resources,
+        recording: PassRecording<'a>,
+    ) -> Result<wgpu::RenderPass<'a>, RenderError> {
         let colour = |resource, view| {
             Some(GraphColorAttachment {
                 resource,
@@ -339,67 +299,24 @@ impl SceneContext<'_> {
                 clear: wgpu::Color::TRANSPARENT,
             })
         };
-        let mut pass = compiled
-            .begin_render(
-                self.encoder,
-                [
-                    colour(&ids.made, &target.views[0]),
-                    colour(&ids.motion, &target.views[1]),
-                ],
-                Some(GraphDepthAttachment {
-                    resource: &ids.depth,
-                    range: 0..1,
-                    view: &target.views[2],
-                    clear: 0.0,
-                    renewed: false,
-                }),
-                self.generation,
-                self.timings.as_deref_mut(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        self.target.set_drawn_viewport(&mut pass);
-        self.prepared
-            .bind_view(&mut pass, self.target, &self.target.view_bind_group);
-        contribution.draw_shaded(&mut pass);
-        Ok(())
+        recording.render(
+            [
+                colour(&ids.made, &self.views[0]),
+                colour(&ids.motion, &self.views[1]),
+            ],
+            Some(GraphDepthAttachment {
+                resource: &ids.depth,
+                range: 0..1,
+                view: &self.views[2],
+                clear: 0.0,
+                renewed: false,
+            }),
+        )
     }
-}
 
-impl PreparedSynthetic {
-    /// Light what the pass before kept, in the forward pass or, `picked`, in a pick of its picture.
-    pub(super) fn light_shaded(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        target: &OffscreenTarget,
-        view_group: &wgpu::BindGroup,
-        exposure_side: usize,
-        picked: bool,
-    ) -> Result<(), RenderError> {
-        let (Some(surfaces), Some(kept)) = (&self.surfaces, &target.surfaces) else {
-            return Ok(());
-        };
-        let [wet, dry] = &surfaces.lighting.pipelines;
-        let pipeline = dry.as_ref().filter(|_| self.draws_dry_material());
-        let pipeline = pipeline
-            .or(wet.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        pass.set_pipeline(pipeline);
-        self.bind_view(pass, target, view_group);
-        self.bind_forward_lighting(pass, target, exposure_side)?;
-        pass.set_bind_group(2, &kept.groups[usize::from(picked)], &[]);
+    pub(super) fn light(&self, pass: &mut wgpu::RenderPass<'_>, picked: bool) {
+        pass.set_bind_group(2, &self.groups[usize::from(picked)], &[]);
         pass.draw(0..3, 0..1);
-        Ok(())
-    }
-
-    fn bind_view(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        target: &OffscreenTarget,
-        group: &wgpu::BindGroup,
-    ) {
-        let offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
-        let bound = if self.bucket_route.is_some() { 2 } else { 1 };
-        pass.set_bind_group(0, group, &[offset, 0][..bound]);
     }
 }
 

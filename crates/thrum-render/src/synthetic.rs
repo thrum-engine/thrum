@@ -96,12 +96,14 @@ pub(crate) use raytrace::RetainedRayMeshes;
 pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 mod readback;
 pub use crate::render_config::scale::RenderScale;
+mod history_images;
 mod recording;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
 mod scene;
 mod scene_graph;
 pub(crate) mod scene_source;
+mod screen;
 mod screen_occlusion;
 /// Number of frames used to settle screen-space ambient occlusion.
 pub const SCREEN_OCCLUSION_SETTLE_FRAMES: u32 = screen_occlusion::SETTLE;
@@ -109,6 +111,7 @@ mod marking;
 pub mod marks;
 pub mod screen_reflection;
 pub(crate) mod secondary;
+mod shading;
 mod shadow;
 mod shadow_pool;
 pub(crate) mod stars;
@@ -179,7 +182,7 @@ fn packed_light_direction(data: &DirectionalLight) -> Vec3 {
     glam::Vec4::from_array(data.direction_to_light).truncate()
 }
 
-use forward::cache::{LightCache, LightKey};
+use forward::cache::LightCache;
 
 #[cfg(feature = "creation-counters")]
 impl LightListProbe {
@@ -210,16 +213,6 @@ impl PreparedSynthetic {
     ) -> Result<usize, RenderError> {
         self.live_materials
             .update(queue, materials, recover, sample)
-    }
-}
-
-impl PreparedSynthetic {
-    fn light_key<'a>(&'a self, tlas: Option<&'a wgpu::Tlas>) -> LightKey<'a> {
-        LightKey {
-            tlas,
-            exposure: &self.exposure.samples[0],
-            volume: self.probe_volume.as_ref().map(|probes| probes.record()),
-        }
     }
 }
 
@@ -2181,14 +2174,21 @@ impl OffscreenTarget {
             ambient_receiver_view.as_ref(),
             [width, height],
         );
-        let screen_occlusion = prepared.prepare_screen_occlusion(
-            device,
-            &textures,
-            ids.screen_occlusion.as_ref(),
-            [&depth, &motion_view],
-            &scene_view,
-            [width, height],
-        )?;
+        let screen_occlusion = prepared
+            .screen_occlusion
+            .as_ref()
+            .zip(ids.screen_occlusion.as_ref())
+            .map(|(pipelines, ids)| {
+                pipelines.target(
+                    device,
+                    &textures,
+                    ids,
+                    [&depth, &motion_view, &scene_view],
+                    &prepared.exposure_samples,
+                    [width, height],
+                )
+            })
+            .transpose()?;
         let screen_reflection = prepared.screen_reflection.as_ref().map(|pipelines| {
             screen_reflection::Target::new(
                 device,

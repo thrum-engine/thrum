@@ -142,6 +142,33 @@ impl<'a> Draw<'a> {
         self.readback.try_collect(generation).unwrap().unwrap()
     }
 
+    fn assert_light_group_follows_history(&mut self) {
+        // Keep the eye, TLAS and exposure fixed. Only the submitted image pair changes.
+        let group = |target: &OffscreenTarget| self.prepared.ray_light_group(0, target).unwrap();
+        let kept = group(&self.target);
+        assert_eq!(kept, group(&self.target), "same history reuses its group");
+        let first = OffscreenTarget::with_capture_source(
+            &self.gpu.device,
+            &self.prepared,
+            EXTENT,
+            EXTENT,
+            CaptureSource::Sdr,
+        )
+        .unwrap();
+        self.target
+            .share_view_history(&self.prepared.target_inputs(), &first);
+        let rebound = group(&self.target);
+        assert_ne!(
+            kept, rebound,
+            "old light group still samples the previous image pair"
+        );
+        assert_eq!(
+            rebound,
+            group(&self.target),
+            "shared history reuses its group"
+        );
+    }
+
     fn settled(&mut self) -> Vec<u8> {
         for _ in 0..SCREEN_OCCLUSION_SETTLE_FRAMES {
             self.frame(false);
@@ -497,6 +524,7 @@ fn screen_occlusion_gpu_traced_history_reads_full_and_half_at_the_same_contact_w
             )) <= 1
         );
     }
+    traced.assert_light_group_follows_history();
 }
 
 #[test]
@@ -562,6 +590,7 @@ fn screen_occlusion_gpu_history_publishes_only_on_submit_and_clears_by_settle_le
         )) <= 1
     );
 
+    draw.assert_light_group_follows_history();
     let fresh = portable("screen-space history on a replaced device").unwrap();
     assert_eq!(Draw::new(&fresh, scene, sky_light()).frame(true), reference);
 }

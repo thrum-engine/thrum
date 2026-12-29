@@ -7,6 +7,7 @@ pub(super) mod bindings;
 pub(super) use bindings::{CameraDraw, Weather, view_entries};
 pub(super) mod cache;
 mod light;
+mod lighting;
 use super::{
     CompiledPass, FeatureEntry, GpuTimings, GraphColorAttachment, GraphDepthAttachment,
     OffscreenTarget, PreparedSynthetic, Projection, RenderError, TargetResources,
@@ -205,6 +206,19 @@ impl PreparedSynthetic {
         pass.ok_or(RenderError::GraphPassMismatch)
     }
 
+    /// Shaded and ordinary camera draws start at the same view. The bucket
+    /// route sets its second dynamic offset for each segment as it draws.
+    pub(super) fn bind_view(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: &OffscreenTarget,
+        group: &wgpu::BindGroup,
+    ) {
+        let offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
+        let bound = if self.bucket_route.is_some() { 2 } else { 1 };
+        pass.set_bind_group(0, group, &[offset, 0][..bound]);
+    }
+
     /// Bind groups 0, 1, 2 and 3 matching the forward opaque pass.
     fn bind_forward_groups(
         &self,
@@ -213,10 +227,7 @@ impl PreparedSynthetic {
         view_group: &wgpu::BindGroup,
         exposure_side: usize,
     ) -> Result<(), RenderError> {
-        let view_offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
-        let offsets = [view_offset, 0];
-        let bound = if self.bucket_route.is_some() { 2 } else { 1 };
-        pass.set_bind_group(0, view_group, &offsets[..bound]);
+        self.bind_view(pass, target, view_group);
         self.bind_forward_lighting(pass, target, exposure_side)?;
         pass.set_bind_group(2, &self.materials, &[]);
         pass.set_bind_group(3, self.history.read_group(), &[]);
@@ -250,11 +261,7 @@ impl PreparedSynthetic {
             CameraDraw::Forward => &self.pipeline_two_sided,
         };
         pass.set_pipeline(pipeline);
-        let view_offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
-        // The bucket route binds each bucket's segment offset as it draws.
-        let offsets = [view_offset, 0];
-        let bound = if self.bucket_route.is_some() { 2 } else { 1 };
-        pass.set_bind_group(0, view_group, &offsets[..bound]);
+        self.bind_view(pass, target, view_group);
         if draw == CameraDraw::Depth {
             pass.set_bind_group(1, &self.light[exposure_side], &[]);
         } else {

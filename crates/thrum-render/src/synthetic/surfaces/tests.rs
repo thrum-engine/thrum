@@ -1,4 +1,5 @@
 use super::*;
+use crate::synthetic::PreparedSynthetic;
 use crate::{
     atmosphere::overlay::{ChartBindings, Lighting},
     capabilities::{AmbientOcclusionMethod, SunShadowMethod},
@@ -156,7 +157,7 @@ fn sample_kept(@builtin(global_invocation_id) index: vec3<u32>) {
 
 impl PreparedSynthetic {
     pub(crate) fn assert_shaded_arena(&self) {
-        let stage = &self.surfaces.as_ref().expect("material shaders").stage;
+        let stage = self.surfaces.as_ref().expect("material shaders").stage();
         let active = self.mesh_arena.buffers().expect("mesh buffers");
         let [vertices, indices] = stage.mesh();
         assert_eq!(vertices, active.vertices);

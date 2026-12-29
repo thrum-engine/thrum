@@ -54,10 +54,30 @@ impl<T> LightCache<T> {
         let entry = cached.as_ref().expect("prepared light groups");
         Ok(select(&entry.groups).clone())
     }
+}
+impl<T> LightCache<T> {
+    /// Swapping a target's history also retires every group that bound the old textures.
+    pub(in crate::synthetic) fn invalidate(&mut self) {
+        *self = Self::new();
+    }
+}
 
-    pub(in crate::synthetic) fn invalidate(&self) {
-        if let Ok(mut cached) = self.0.lock() {
-            *cached = None;
-        }
+pub(in crate::synthetic) type HistoryLights = LightCache<[[wgpu::BindGroup; 2]; 2]>;
+
+impl HistoryLights {
+    /// Each side of the submitted image pair can be seen with either exposure buffer.
+    /// Publish the four groups together only after preparing both histories.
+    pub(in crate::synthetic) fn for_history(
+        &self,
+        key: LightKey<'_>,
+        history: usize,
+        exposure: usize,
+        build: impl Fn(usize) -> Result<[wgpu::BindGroup; 2], RenderError>,
+    ) -> Result<wgpu::BindGroup, RenderError> {
+        self.group(
+            key,
+            || Ok([build(0)?, build(1)?]),
+            |groups| &groups[history][exposure],
+        )
     }
 }

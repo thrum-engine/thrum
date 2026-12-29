@@ -2,17 +2,19 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
-    OffscreenTarget, PreparedSynthetic, SceneContext, SyntheticTargetInputs, SyntheticView,
-    raytrace::soft::{descriptor, history_views, sampled, view_entry, write},
+    SyntheticView,
+    history_images::{descriptor, history_views, sampled, view_entry, write},
+    recording::PassRecording,
 };
+use crate::synthetic::forward::cache::HistoryLights;
 use crate::{
     binding,
     device::PipelineDevice,
     error::RenderError,
     features::programs::Shader,
     graph::{
-        Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
-        ResourceDescriptor, ResourceId, ResourceScope,
+        Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
+        ResourceId, ResourceScope,
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
@@ -98,8 +100,6 @@ pub(super) struct Resources {
     bounce: Option<[ResourceId; 2]>,
 }
 
-type LightGroups = [[wgpu::BindGroup; 2]; 2];
-
 pub(super) struct Target {
     history: History,
     frame: wgpu::Buffer,
@@ -112,7 +112,7 @@ pub(super) struct Target {
     resolve: [wgpu::BindGroup; 2],
     bounce: Option<BounceTarget>,
     contact: bool,
-    lights: crate::synthetic::forward::cache::LightCache<LightGroups>,
+    lights: HistoryLights,
 }
 
 struct BounceTarget {
@@ -462,7 +462,7 @@ impl Resources {
 }
 
 impl Target {
-    pub(super) fn new(
+    fn new(
         device: &wgpu::Device,
         pipelines: &Pipelines,
         extent: [u32; 2],
@@ -579,7 +579,7 @@ impl Target {
             resolve,
             bounce,
             contact: pipelines.contact,
-            lights: crate::synthetic::forward::cache::LightCache::new(),
+            lights: HistoryLights::new(),
         }
     }
 
@@ -592,6 +592,18 @@ impl Target {
                 &bounce.history.values[side],
             )
         })
+    }
+
+    pub(super) fn lights(&self) -> &HistoryLights {
+        &self.lights
+    }
+
+    pub(super) fn contact_inputs(
+        &self,
+        side: usize,
+    ) -> Option<(&wgpu::Buffer, &wgpu::TextureView)> {
+        self.contact
+            .then(|| (&self.frame, &self.history.values[side]))
     }
 
     /// Whether this pass supplies the scene's ambient occlusion.
@@ -625,39 +637,13 @@ impl Target {
             })
         })
     }
-
-    pub(super) fn light_group(
-        &self,
-        scene: &PreparedSynthetic,
-        tlas: Option<&wgpu::Tlas>,
-        soft: Option<&super::raytrace::soft::SoftTarget>,
-        reflections: Option<&super::screen_reflection::Target>,
-        opacity_side: usize,
-    ) -> Result<wgpu::BindGroup, RenderError> {
-        self.lights.group(
-            scene.light_key(tlas),
-            || {
-                Ok(std::array::from_fn(|side| {
-                    scene.create_ambient_light_groups(
-                        tlas,
-                        soft.map(|soft| (soft, side)),
-                        self.contact
-                            .then(|| (&self.frame, &self.history.values[side])),
-                        self.bounce_inputs(side),
-                        reflections,
-                    )
-                }))
-            },
-            |groups| &groups[1 - scene.history.write_side()][opacity_side],
-        )
-    }
 }
 
 /// The bounce's frame, where the light step has no occlusion frame of this
 /// pass, and the history it reads.
 pub(super) type BounceInputs<'a> = (Option<&'a wgpu::Buffer>, &'a wgpu::TextureView);
 
-pub(super) struct BounceSource<'a> {
+struct BounceSource<'a> {
     scene: &'a wgpu::TextureView,
     exposure: &'a [wgpu::Buffer; 2],
 }
@@ -724,128 +710,100 @@ pub(super) fn bounce_light_bindings(
     entries
 }
 
-impl SyntheticTargetInputs {
-    pub(super) fn prepare_screen_occlusion(
+impl Pipelines {
+    pub(super) fn target(
         &self,
         device: &wgpu::Device,
         textures: &crate::graph::GraphTextures,
-        resources: Option<&Resources>,
-        source: [&wgpu::TextureView; 2],
-        scene: &wgpu::TextureView,
+        ids: &Resources,
+        [depth, motion, scene]: [&wgpu::TextureView; 3],
+        exposure: &[wgpu::Buffer; 2],
         extent: [u32; 2],
-    ) -> Result<Option<Target>, RenderError> {
-        self.screen_occlusion
-            .as_ref()
-            .zip(resources)
-            .map(|(pipelines, ids)| {
-                let surfaces = textures
-                    .texture(&ids.surfaces)
-                    .ok_or(RenderError::GraphPassMismatch)?;
-                let gathered = textures
-                    .texture(&ids.gathered)
-                    .ok_or(RenderError::GraphPassMismatch)?;
-                let bounce = ids.bounce.is_some().then_some(BounceSource {
-                    scene,
-                    exposure: &self.exposure_samples,
-                });
-                Ok(Target::new(
-                    device,
-                    pipelines,
-                    extent,
-                    source,
-                    surfaces,
-                    &gathered.create_view(&wgpu::TextureViewDescriptor::default()),
-                    bounce.as_ref(),
-                ))
-            })
-            .transpose()
+    ) -> Result<Target, RenderError> {
+        let surfaces = textures
+            .texture(&ids.surfaces)
+            .ok_or(RenderError::GraphPassMismatch)?;
+        let gathered = textures
+            .texture(&ids.gathered)
+            .ok_or(RenderError::GraphPassMismatch)?;
+        let bounce = ids
+            .bounce
+            .is_some()
+            .then_some(BounceSource { scene, exposure });
+        Ok(Target::new(
+            device,
+            self,
+            extent,
+            [depth, motion],
+            surfaces,
+            &gathered.create_view(&wgpu::TextureViewDescriptor::default()),
+            bounce.as_ref(),
+        ))
     }
 }
 
-impl OffscreenTarget {
-    pub(super) fn share_screen_occlusion_history(
+impl Target {
+    pub(super) fn share_history(
         &mut self,
-        inputs: &SyntheticTargetInputs,
         first: &Self,
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        motion: &wgpu::TextureView,
     ) {
-        if let Some(((target, first), pipelines)) = self
-            .screen_occlusion
-            .as_mut()
-            .zip(first.screen_occlusion.as_ref())
-            .zip(inputs.screen_occlusion.as_ref())
-        {
-            target.history.clone_from(&first.history);
-            target.resolve = Target::resolve_groups(
-                &self.device,
+        self.history.clone_from(&first.history);
+        self.resolve = Target::resolve_groups(
+            device,
+            pipelines,
+            &self.frame,
+            &self.found,
+            motion,
+            &self.history,
+        );
+        if let Some((bounce, first)) = self.bounce.as_mut().zip(first.bounce.as_ref()) {
+            bounce.history.clone_from(&first.history);
+            bounce.resolve = BounceTarget::resolve_groups(
+                device,
                 pipelines,
-                &target.frame,
-                &target.found,
-                &self.motion_view,
-                &target.history,
+                &self.frame,
+                &self.found,
+                motion,
+                [&self.history, &bounce.history],
             );
-            if let Some((bounce, first)) = target.bounce.as_mut().zip(first.bounce.as_ref()) {
-                bounce.history.clone_from(&first.history);
-                bounce.resolve = BounceTarget::resolve_groups(
-                    &self.device,
-                    pipelines,
-                    &target.frame,
-                    &target.found,
-                    &self.motion_view,
-                    [&target.history, &bounce.history],
-                );
-            }
-            // Light groups bind the history views; rebuild them for the shared pair.
-            target.lights.invalidate();
         }
+        // Light groups bind the history views; rebuild them for the shared pair.
+        self.lights.invalidate();
     }
 }
 
-impl PreparedSynthetic {
-    /// Requested and prepared global illumination, with any fallback reason (LIGHTING).
-    pub fn global_illumination_selection(
+impl ScreenOcclusion {
+    pub(super) fn encode(
         &self,
-    ) -> crate::capabilities::GlobalIlluminationSelection {
-        self.global_illumination
-    }
-}
-
-impl SceneContext<'_> {
-    pub(super) fn screen_occlusion(
-        &mut self,
+        target: &Target,
         stage: Stage,
-        compiled: &CompiledPass,
+        read: usize,
+        exposure: usize,
+        drawn: [u32; 2],
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let (prepared, target) = self
-            .prepared
-            .screen_occlusion
-            .as_ref()
-            .zip(self.target.screen_occlusion.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let mut pass = compiled
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let read = 1 - self.prepared.history.write_side();
-        let mut extent = self.target.drawn.map(|axis| axis.div_ceil(2));
+        let mut pass = recording.compute()?;
+        let mut extent = drawn.map(|axis| axis.div_ceil(2));
         let (pipeline, group) = match stage {
-            Stage::Depth => (&prepared.pipelines.stages[0], &target.depth),
+            Stage::Depth => (&self.pipelines.stages[0], &target.depth),
             Stage::Mip(level) => {
                 extent = extent.map(|axis| (axis >> level).max(1));
-                (
-                    &prepared.pipelines.stages[1],
-                    &target.mips[level as usize - 1],
-                )
+                (&self.pipelines.stages[1], &target.mips[level as usize - 1])
             }
             Stage::Gather => {
                 // Every second place of a row looks around.
                 extent[0] = extent[0].div_ceil(2);
                 (
-                    &prepared.pipelines.stages[2],
-                    &target.gather[self.exposure_side.min(target.gather.len() - 1)],
+                    &self.pipelines.stages[2],
+                    &target.gather[exposure.min(target.gather.len() - 1)],
                 )
             }
-            Stage::Resolve => (&prepared.pipelines.stages[3], &target.resolve[read]),
+            Stage::Resolve => (&self.pipelines.stages[3], &target.resolve[read]),
             Stage::BounceResolve => (
-                &prepared
+                &self
                     .pipelines
                     .bounce
                     .as_ref()
@@ -873,9 +831,8 @@ mod tests {
         /// The occlusion and bounce history sides the next light step reads.
         pub(in crate::synthetic) fn latest(
             &self,
-            scene: &PreparedSynthetic,
+            side: usize,
         ) -> (&wgpu::Texture, Option<&wgpu::Texture>) {
-            let side = 1 - scene.history.write_side();
             (
                 self.history.values[side].texture(),
                 self.bounce

@@ -190,7 +190,7 @@ impl<'a> Draw<'a> {
 
     fn occlusion_history(&self) -> Vec<u8> {
         let screen = self.target.screen_occlusion.as_ref().unwrap();
-        self.texture_bytes(screen.latest(&self.prepared).0)
+        self.texture_bytes(screen.latest(1 - self.prepared.history.write_side()).0)
     }
 }
 

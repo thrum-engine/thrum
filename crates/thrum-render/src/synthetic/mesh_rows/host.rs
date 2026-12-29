@@ -144,7 +144,9 @@ impl PreparedSynthetic {
             &arena.vertices,
         );
         if let Some(surfaces) = &self.surfaces {
-            surfaces.stage.inherit_mesh(&arena.vertices, &arena.indices);
+            surfaces
+                .stage()
+                .inherit_mesh(&arena.vertices, &arena.indices);
         }
         Ok(true)
     }

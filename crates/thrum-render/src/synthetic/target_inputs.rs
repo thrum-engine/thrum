@@ -162,7 +162,7 @@ impl PreparedSynthetic {
             surfaces: self
                 .surfaces
                 .as_ref()
-                .map(|surfaces| surfaces.lighting.clone()),
+                .map(|surfaces| surfaces.lighting().clone()),
             marks: self.marks.clone(),
             caster_culling: self
                 .caster_culling
