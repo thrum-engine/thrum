@@ -1,7 +1,7 @@
 //! The polygons people walk on, joined across tiles: where a point stands, and where a step along
 //! the ground ends.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use thrum_core::profile::Number;
 use thrum_sim3d::Vector3;
@@ -58,6 +58,34 @@ pub struct Around {
 impl Around {
     fn has(&self, point: Vector3) -> bool {
         flat_distance_squared(point, self.middle) <= self.within
+    }
+}
+
+/// Flood membership by tile and blocks of 64 polygons. A small flood need not
+/// clear a bit for every polygon on the ground.
+struct Visited {
+    words: BTreeMap<PolyRef, u64>,
+}
+
+impl Visited {
+    fn new(start: PolyRef) -> Self {
+        let mut visited = Self {
+            words: BTreeMap::new(),
+        };
+        visited.insert(start);
+        visited
+    }
+
+    fn insert(&mut self, poly: PolyRef) -> bool {
+        let first = PolyRef {
+            poly: poly.poly & !63,
+            ..poly
+        };
+        let bit = 1 << (poly.poly & 63);
+        let word = self.words.entry(first).or_default();
+        let new = *word & bit == 0;
+        *word |= bit;
+        new
     }
 }
 
@@ -188,34 +216,35 @@ impl Part {
             .all(|edge| cross2(edge.a, edge.b, at) >= Number::ZERO)
     }
 
-    /// The polygon's corners.
-    fn corners(&self, poly: usize) -> Vec<Vector3> {
+    /// The number of corners and a way to read them from the tile.
+    fn corners(&self, poly: usize) -> (usize, impl Fn(usize) -> Vector3 + '_) {
         let polygon = &self.loaded.tile.polygons[poly];
-        crate::mesh::corners(&self.loaded, polygon).collect()
+        (usize::from(polygon.count), |index| {
+            self.loaded.world[usize::from(polygon.vertices[index])]
+        })
     }
 
     /// A point of a polygon for three numbers from zero up to one, all as likely.
     fn random(&self, poly: usize, [pick, along, across]: [Number; 3]) -> Vector3 {
-        let corners = self.corners(poly);
-        let area = |i: usize| cross2(corners[0], corners[i - 1], corners[i]).abs();
-        let total = (2..corners.len()).fold(Number::ZERO, |sum, i| sum + area(i));
+        let (count, corner) = self.corners(poly);
+        let area = |i: usize| cross2(corner(0), corner(i - 1), corner(i)).abs();
+        let total = (2..count).fold(Number::ZERO, |sum, i| sum + area(i));
         let mut left = pick * total;
         let mut i = 2;
-        while i + 1 < corners.len() && left >= area(i) {
+        while i + 1 < count && left >= area(i) {
             left = left - area(i);
             i += 1;
         }
         let along = along.sqrt();
         let [u, v] = [along * (Number::ONE - across), along * across];
-        corners[0] + (corners[i - 1] - corners[0]) * u + (corners[i] - corners[0]) * v
+        corner(0) + (corner(i - 1) - corner(0)) * u + (corner(i) - corner(0)) * v
     }
 
     /// The polygon's height at a point over it.
     fn height(&self, poly: usize, at: Vector3) -> Number {
-        let polygon = &self.loaded.tile.polygons[poly];
-        let corner = |index: usize| self.loaded.world[usize::from(polygon.vertices[index])];
+        let (count, corner) = self.corners(poly);
         let mut best = (Number::ZERO, corner(0).y);
-        for i in 1..usize::from(polygon.count) - 1 {
+        for i in 1..count - 1 {
             let (a, b, c) = (corner(0), corner(i), corner(i + 1));
             let area = cross2(a, b, c);
             if area == Number::ZERO {
@@ -249,6 +278,9 @@ fn touches(edge: &Edge, at: Vector3) -> bool {
     flat_distance_squared(on, at) < near
 }
 
+/// Part indices in tile order, first by X and then by Z.
+type TileRows = BTreeMap<i32, BTreeMap<i32, usize>>;
+
 /// The ground of one nav agent as far as its tiles are made: where a point stands, what is joined to
 /// what, and where a step ends. It holds no state of its own. The same tiles give the same answers.
 #[derive(Clone)]
@@ -261,8 +293,8 @@ pub struct Ground {
     islands: Vec<u32>,
     /// Where each part's polygons begin in `islands`.
     firsts: Vec<u32>,
-    /// The lowest and highest tile either way.
-    reach: Option<[[i32; 2]; 2]>,
+    /// Search only tiles that are here. The order of parts still decides island numbers.
+    rows: Arc<TileRows>,
 }
 
 impl Ground {
@@ -275,7 +307,7 @@ impl Ground {
             parts: Vec::new(),
             islands: Vec::new(),
             firsts: Vec::new(),
-            reach: None,
+            rows: Arc::default(),
         }
     }
 
@@ -286,6 +318,41 @@ impl Ground {
 
     pub(crate) fn part(&self, tile: [i32; 2]) -> Option<&Part> {
         self.at.get(tile).map(|index| &*self.parts[index])
+    }
+
+    /// Search loaded parts in X, Z order, including both ends, until an exact hit.
+    fn search_parts(
+        &self,
+        low: [i32; 2],
+        high: [i32; 2],
+        mut hit: impl FnMut([i32; 2], usize) -> bool,
+    ) {
+        if low[0] > high[0] || low[1] > high[1] {
+            return;
+        }
+        // Most steps cover at most the four tiles at a corner. Their exact
+        // lookups cost less than opening the two ordered ranges.
+        if high[0].abs_diff(low[0]) <= 1 && high[1].abs_diff(low[1]) <= 1 {
+            for x in low[0]..=high[0] {
+                for z in low[1]..=high[1] {
+                    let tile = [x, z];
+                    if let Some(index) = self.at.get(tile)
+                        && hit(tile, index)
+                    {
+                        return;
+                    }
+                }
+            }
+        } else {
+            for (&x, row) in self.rows.range(low[0]..=high[0]) {
+                for (&z, &index) in row.range(low[1]..=high[1]) {
+                    let tile = [x, z];
+                    if hit(tile, index) {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// The tile made at a place on the grid.
@@ -306,16 +373,16 @@ impl Ground {
             if let Some(index) = self.at.get(coord) {
                 self.parts[index] = part;
             } else {
-                self.at.put(coord, self.parts.len());
+                let index = self.parts.len();
+                self.at.put(coord, index);
+                Arc::make_mut(&mut self.rows)
+                    .entry(coord[0])
+                    .or_default()
+                    .insert(coord[1], index);
                 self.parts.push(part);
             }
             touched.push(coord);
             touched.extend((0..4).map(|side| beside(coord, side)));
-            let [low, high] = self.reach.unwrap_or([coord; 2]);
-            self.reach = Some([
-                [low[0].min(coord[0]), low[1].min(coord[1])],
-                [high[0].max(coord[0]), high[1].max(coord[1])],
-            ]);
         }
         touched.sort_unstable();
         touched.dedup();
@@ -442,13 +509,20 @@ impl Ground {
     /// this ground has walled up, all those on every side of that. `open` is the same ground with those
     /// gates open, and they are in ascending order.
     pub fn islands_at(&self, open: &Self, poly: PolyRef, gates: &[u16]) -> Vec<u32> {
+        let shut = |poly| {
+            open.gate(poly)
+                .is_some_and(|gate| gates.binary_search(&gate).is_ok())
+        };
+        if !shut(poly) {
+            return self.island(poly).into_iter().collect();
+        }
         let mut islands = Vec::new();
-        let mut seen = vec![poly];
+        let mut queue = vec![poly];
+        let mut seen = Visited::new(poly);
         let mut next = 0;
-        while let Some(&poly) = seen.get(next) {
+        while let Some(&poly) = queue.get(next) {
             next += 1;
-            let shut = |gate: u16| gates.binary_search(&gate).is_ok();
-            if !open.gate(poly).is_some_and(shut) {
+            if !shut(poly) {
                 islands.extend(self.island(poly));
                 continue;
             }
@@ -458,8 +532,8 @@ impl Ground {
                 .iter()
                 .filter_map(|edge| Self::past(poly.tile, edge.to))
             {
-                if !seen.contains(&beyond) {
-                    seen.push(beyond);
+                if seen.insert(beyond) {
+                    queue.push(beyond);
                 }
             }
         }
@@ -557,52 +631,50 @@ impl Ground {
         steepness: Number,
         keep: impl Fn(u32) -> bool,
     ) -> Option<Spot> {
-        let [first, last] = self.reach?;
         let climbed = |up: Number| (up.abs() - self.agent.step_height).max(Number::ZERO);
         let low = self.agent.tile_of(point.x - reach, point.z - reach);
         let high = self.agent.tile_of(point.x + reach, point.z + reach);
         let mut best: Option<(Number, Spot)> = None;
-        for x in low[0].max(first[0])..=high[0].min(last[0]) {
-            for z in low[1].max(first[1])..=high[1].min(last[1]) {
-                let tile = [x, z];
-                let Some(index) = self.at.get(tile) else {
-                    continue;
+        self.search_parts(low, high, |tile, index| {
+            let part = &self.parts[index];
+            let islands = &self.islands[self.firsts[index] as usize..];
+            for poly in 0..part.ends.len() {
+                let [min, max] = part.loaded.bounds[poly];
+                let gap = |low: Number, high: Number, at: Number| {
+                    (low - at).max(at - high).max(Number::ZERO)
                 };
-                let part = &self.parts[index];
-                let islands = &self.islands[self.firsts[index] as usize..];
-                for poly in 0..part.ends.len() {
-                    let [min, max] = part.loaded.bounds[poly];
-                    let gap = |low: Number, high: Number, at: Number| {
-                        (low - at).max(at - high).max(Number::ZERO)
-                    };
-                    let [x, y, z] = [
-                        gap(min.x, max.x, point.x),
-                        gap(min.y, max.y, point.y),
-                        gap(min.z, max.z, point.z),
-                    ];
-                    let least = x * x + z * z + climbed(y) * climbed(y) * steepness;
-                    if x > reach
-                        || z > reach
-                        || y > rise
-                        || best.is_some_and(|(distance, _)| least >= distance)
-                        || !keep(islands[poly])
-                    {
-                        continue;
-                    }
-                    let spot = Self::on(part, tile, poly, point);
-                    let gap = spot.at - point;
-                    let across = gap.x * gap.x + gap.z * gap.z;
-                    if gap.y.abs() > rise || across > reach * reach {
-                        continue;
-                    }
-                    let up = climbed(gap.y);
-                    let distance = across + up * up * steepness;
-                    if best.is_none_or(|(least, _)| distance < least) {
-                        best = Some((distance, spot));
+                let [x, y, z] = [
+                    gap(min.x, max.x, point.x),
+                    gap(min.y, max.y, point.y),
+                    gap(min.z, max.z, point.z),
+                ];
+                let up = climbed(y);
+                let least = x * x + z * z + up * up * steepness;
+                if x > reach
+                    || z > reach
+                    || y > rise
+                    || best.is_some_and(|(distance, _)| least >= distance)
+                    || !keep(islands[poly])
+                {
+                    continue;
+                }
+                let spot = Self::on(part, tile, poly, point);
+                let gap = spot.at - point;
+                let across = gap.x * gap.x + gap.z * gap.z;
+                if gap.y.abs() > rise || across > reach * reach {
+                    continue;
+                }
+                let up = climbed(gap.y);
+                let distance = across + up * up * steepness;
+                if best.is_none_or(|(least, _)| distance < least) {
+                    best = Some((distance, spot));
+                    if distance == Number::ZERO {
+                        return true;
                     }
                 }
             }
-        }
+            false
+        });
         best.map(|(_, spot)| spot)
     }
 
@@ -627,6 +699,8 @@ impl Ground {
             areas: Vec::new(),
             total: Number::ZERO,
         };
+        // Keep the queue in encounter order for both the sum and the picks.
+        let mut seen = Visited::new(from.poly);
         let mut next = 0;
         while let Some(&poly) = around.polygons.get(next) {
             next += 1;
@@ -634,18 +708,17 @@ impl Ground {
                 around.areas.push(Number::ZERO);
                 continue;
             };
-            let corners = part.corners(usize::from(poly.poly));
-            let area = (2..corners.len()).fold(Number::ZERO, |sum, i| {
-                sum + cross2(corners[0], corners[i - 1], corners[i]).abs()
+            let (count, corner) = part.corners(usize::from(poly.poly));
+            let area = (2..count).fold(Number::ZERO, |sum, i| {
+                sum + cross2(corner(0), corner(i - 1), corner(i)).abs()
             });
             around.areas.push(area);
             around.total = around.total + area;
             for edge in part.edges(usize::from(poly.poly)) {
-                let (_, on) = closest_on_segment(edge.a, edge.b, middle);
                 if let Some(beyond) = Self::past(poly.tile, edge.to)
-                    && around.has(on)
+                    && around.has(closest_on_segment(edge.a, edge.b, middle).1)
                     && self.has(beyond)
-                    && !around.polygons.contains(&beyond)
+                    && seen.insert(beyond)
                 {
                     around.polygons.push(beyond);
                 }
