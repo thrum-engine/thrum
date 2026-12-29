@@ -8,7 +8,7 @@
     reason = "short positive tick counts"
 )]
 use glam::{Mat4, Vec3};
-use thrum_animation::{Label, Pose, Support, loop_poses_evaluated};
+use thrum_animation::{Label, Pose, Support};
 
 use crate::activity::{HOLD_TOLERANCE, changes, continuous, shown, written};
 use crate::rig::{
@@ -58,9 +58,13 @@ fn the_stance_chooses_the_set_whose_gait_plays_and_one_gait_plays_on_every_tick(
             "tick {tick}: {playing}"
         );
         walked |= playing == CROUCH_WALK;
-        let before = loop_poses_evaluated();
+        let before = animator.locomotion().loop_poses_evaluated();
         let (_, report) = animator.sample(tick, 0.5, &mut pose);
-        assert_eq!(loop_poses_evaluated() - before, 1, "no blend of two gaits");
+        assert_eq!(
+            animator.locomotion().loop_poses_evaluated() - before,
+            1,
+            "no blend of two gaits"
+        );
         assert_eq!(report.locomotion_poses, 1);
     }
     assert!(walked);

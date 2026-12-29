@@ -54,7 +54,7 @@ pub use body::{
 pub use ground::{
     BODY_HALF_LIFE, DROP_HALF_LIFE, EXTENSION_SHARE, FOOT_TILT_LIMIT, GROUND_HALF_LIFE, Ground,
     GroundHit, LANDING_HORIZON, MAX_DROP_SHARE, MAX_PITCH, MAX_ROLL, REACH_SHARE, RISE_HALF_LIFE,
-    RISE_RATE, ROLL_SHARE, SWING_AHEAD, ground_queries_made,
+    RISE_RATE, ROLL_SHARE, SWING_AHEAD,
 };
 pub use inertial::{
     LARGE_CHANGE, LONGEST_TRANSITION_SECONDS, SMALL_CHANGE, TRANSITION_SECONDS, transition_seconds,
@@ -62,7 +62,6 @@ pub use inertial::{
 pub use leg::{STRAIGHT_SHARE, solve as solve_leg};
 pub use look::{LOOK_HALF_LIFE, LOOK_SIDE_MARGIN};
 pub(crate) use sample::ONCE_END;
-pub use sample::loop_poses_evaluated;
 
 /// A name a rule writes for a body, as a rig names its stances and activities. It is compared
 /// by a hash of the name, so it is a small copyable value a tick can carry.
@@ -212,6 +211,7 @@ pub(crate) fn wrap(angle: f32) -> f32 {
 /// A locomotion set admitted for its skeleton, shared by every body that plays it.
 #[derive(Debug)]
 pub struct Locomotion {
+    observed: std::sync::OnceLock<std::sync::atomic::AtomicU64>,
     set: Arc<LocomotionSet>,
     parents: Vec<Option<usize>>,
     forward: Vec3,
@@ -263,6 +263,7 @@ impl Locomotion {
         let forward = set.forward().map_or(root * Vec3::X, Vec3::from);
         let forward = Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::X);
         let mut locomotion = Self {
+            observed: std::sync::OnceLock::new(),
             set,
             parents: joints
                 .iter()

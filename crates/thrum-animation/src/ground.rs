@@ -11,16 +11,6 @@ use glam::{Quat, Vec3};
 
 use crate::{Locomotion, Pose};
 
-thread_local! {
-    static PROBED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Ground queries this thread has made, for counting what posing costs.
-#[must_use]
-pub fn ground_queries_made() -> u64 {
-    PROBED.with(std::cell::Cell::get)
-}
-
 /// The ground at one place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundHit {
@@ -45,7 +35,10 @@ pub trait Ground: Send + Sync {
 
 /// A shared ground, as a body holds it.
 #[derive(Clone)]
-pub(crate) struct Shared(pub(crate) Arc<dyn Ground>);
+pub(crate) struct Shared(
+    pub(crate) Arc<dyn Ground>,
+    Arc<std::sync::atomic::AtomicU64>,
+);
 
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,8 +47,15 @@ impl std::fmt::Debug for Shared {
 }
 
 impl Shared {
+    pub(crate) fn new(ground: Arc<dyn Ground>) -> Self {
+        Self(ground, Arc::default())
+    }
+    pub(crate) fn queries(&self) -> u64 {
+        self.1.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn probe(&self, x: f32, z: f32, top: f32) -> Option<GroundHit> {
-        PROBED.with(|n| n.set(n.get() + 1));
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.0
             .probe(x, z, top)
             .filter(|hit| hit.height.is_finite() && hit.normal.is_finite())

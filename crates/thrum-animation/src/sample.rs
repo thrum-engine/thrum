@@ -9,14 +9,16 @@ use crate::{Locomotion, Pose};
 /// still names its end.
 pub(crate) const ONCE_END: f32 = 1.0 - 1e-6;
 
-thread_local! {
-    static SAMPLED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Loop poses this thread has evaluated, for counting what one presentation sample costs.
-#[must_use]
-pub fn loop_poses_evaluated() -> u64 {
-    SAMPLED.with(std::cell::Cell::get)
+impl Locomotion {
+    /// Count evaluations of loops on this rig from the first observation.
+    /// The count is for whole-rig audits. An actor reports its own work
+    /// directly so two jobs can sample the same rig at once.
+    #[must_use]
+    pub fn loop_poses_evaluated(&self) -> u64 {
+        self.observed
+            .get_or_init(Default::default)
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// Write loop `index` at cycle `phase` into `pose`'s local transforms. Frames are evenly spaced
@@ -28,8 +30,10 @@ pub fn loop_poses_evaluated() -> u64 {
     clippy::cast_precision_loss,
     reason = "a phase in [0, 1) scaled by a small frame count"
 )]
-pub(crate) fn sample(locomotion: &Locomotion, index: usize, phase: f32, pose: &mut Pose) {
-    SAMPLED.with(|n| n.set(n.get() + 1));
+pub(crate) fn sample(locomotion: &Locomotion, index: usize, phase: f32, pose: &mut Pose) -> u32 {
+    if let Some(count) = locomotion.observed.get() {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let set = locomotion.set();
     let joints = locomotion.joint_count();
     pose.resize(joints);
@@ -65,4 +69,5 @@ pub(crate) fn sample(locomotion: &Locomotion, index: usize, phase: f32, pose: &m
         pose.translations[j] = Vec3::from(a.translation).lerp(Vec3::from(b.translation), t);
         pose.scales[j] = Vec3::from(a.scale).lerp(Vec3::from(b.scale), t);
     }
+    1
 }

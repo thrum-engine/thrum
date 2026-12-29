@@ -107,7 +107,9 @@ pub struct MidPose {
 impl MidPose {
     /// Interpolate between samples at 24 per clip second. Anchoring the
     /// samples in the clip makes skipped frames independent of draw cadence.
-    pub fn interpolate(&mut self, rig: &Locomotion, at: ClipPhase, out: &mut Pose) {
+    /// Return the number of new loop samples used by this interpolation.
+    pub fn interpolate(&mut self, rig: &Locomotion, at: ClipPhase, out: &mut Pose) -> u32 {
+        let mut evaluated = 0;
         let clip = &rig.set().loops()[at.clip];
         let count = (clip.duration * 24.0).ceil().max(1.0);
         let cursor = at.phase * count;
@@ -127,7 +129,7 @@ impl MidPose {
         }
         for (i, key) in keys.into_iter().enumerate() {
             if self.keys[i] != Some(key) {
-                sample(rig, key.clip, key.phase, &mut self.poses[i]);
+                evaluated += sample(rig, key.clip, key.phase, &mut self.poses[i]);
                 self.keys[i] = Some(key);
             }
         }
@@ -140,5 +142,6 @@ impl MidPose {
             out.scales[i] = a.scales[i].lerp(b.scales[i], t);
         }
         out.globals(rig.parents());
+        evaluated
     }
 }

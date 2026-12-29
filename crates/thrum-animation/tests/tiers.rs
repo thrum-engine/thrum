@@ -1,9 +1,7 @@
 //! Compare reduced-rate and unposed playback against the full body.
 use crate::rig::{self, DT};
 use glam::{Mat4, Vec3};
-use thrum_animation::{
-    Body, Label, MidPose, Playback, Pose, Published, Tier, TierState, loop_poses_evaluated,
-};
+use thrum_animation::{Body, Label, MidPose, Playback, Pose, Published, Tier, TierState};
 
 #[test]
 fn richest_visible_request_including_mirror_and_shadow_only() {
@@ -30,7 +28,7 @@ fn no_joint_work_even_across_changes() {
     let rig = rig::rig_locomotion();
     let mut at = Published::new(Vec3::ZERO, 0.);
     let mut near = Body::new(&rig, 13, Mat4::IDENTITY, DT, 0, at);
-    let mut count = loop_poses_evaluated();
+    let mut count = rig.loop_poses_evaluated();
     let mut far = Playback::new(&rig, 13, Mat4::IDENTITY, DT, 0, at);
     let mut speeds = vec![];
     for &index in rig.set().travel() {
@@ -52,12 +50,12 @@ fn no_joint_work_even_across_changes() {
             at.activity = activity;
             far.advance(&rig, at);
             let phase = far.sample(&rig, 0.);
-            assert_eq!(loop_poses_evaluated(), count);
+            assert_eq!(rig.loop_poses_evaluated(), count);
             assert_eq!(phase.clip, near.playing());
             assert!((phase.phase - near.phase()).abs() < 1e-6);
             seen[phase.clip] = true;
             near.advance(&rig, at);
-            count = loop_poses_evaluated();
+            count = rig.loop_poses_evaluated();
         }
     }
     for i in [
@@ -87,9 +85,10 @@ fn mid_reuses_samples_and_skips_to_the_same_pose() {
         near.advance(&rig, at);
         far.advance(&rig, at);
         let phase = far.sample(&rig, 0.35);
-        let before = loop_poses_evaluated();
-        mid.interpolate(&rig, phase, &mut out);
-        evaluations += loop_poses_evaluated() - before;
+        let before = rig.loop_poses_evaluated();
+        let samples = mid.interpolate(&rig, phase, &mut out);
+        assert_eq!(u64::from(samples), rig.loop_poses_evaluated() - before);
+        evaluations += u64::from(samples);
         if tick % 7 == 0 {
             sparse.interpolate(&rig, phase, &mut reference);
             assert_eq!(out.model, reference.model);
@@ -322,9 +321,9 @@ fn same_published_motion_gives_the_same_tiers_and_poses_at_another_draw_cadence(
                                 CadenceSample::Mid(pose.model.clone())
                             }
                             Tier::Far => {
-                                let before = loop_poses_evaluated();
+                                let before = rig.loop_poses_evaluated();
                                 let phase = playbacks[i].sample(&rig, alpha);
-                                assert_eq!(loop_poses_evaluated(), before);
+                                assert_eq!(rig.loop_poses_evaluated(), before);
                                 CadenceSample::Far(phase.clip, phase.phase.to_bits())
                             }
                         };
@@ -351,9 +350,9 @@ fn same_published_motion_gives_the_same_tiers_and_poses_at_another_draw_cadence(
                         mids[i].interpolate(&rig, phase, &mut pose);
                     }
                     Tier::Far => {
-                        let before = loop_poses_evaluated();
+                        let before = rig.loop_poses_evaluated();
                         let _ = playbacks[i].sample(&rig, alpha);
-                        assert_eq!(loop_poses_evaluated(), before);
+                        assert_eq!(rig.loop_poses_evaluated(), before);
                     }
                 }
             }
@@ -390,4 +389,26 @@ fn same_published_motion_gives_the_same_tiers_and_poses_at_another_draw_cadence(
     // Instance 1 held at 96 +/- 2 px stays Far until 120 px, then holds Mid on return.
     assert_eq!(hz60[&(1, 54, 0.35_f32.to_bits())].0, Tier::Far);
     assert_eq!(hz60[&(1, 168, 0.35_f32.to_bits())].0, Tier::Mid);
+}
+
+#[test]
+fn jobs_share_a_rig_without_billing_one_body_for_the_other() {
+    let rig = rig::rig_locomotion();
+    let other = rig::rig_locomotion();
+    let at = Published::new(Vec3::ZERO, 0.);
+    let body = Body::new(&rig, 13, Mat4::IDENTITY, DT, 0, at);
+    let first = rig.loop_poses_evaluated();
+    let second = other.loop_poses_evaluated();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let mut pose = Pose::default();
+                for _ in 0..64 {
+                    assert_eq!(body.pose(&rig, 0.5, &mut pose).locomotion_poses, 1);
+                }
+            });
+        }
+    });
+    assert_eq!(rig.loop_poses_evaluated() - first, 256);
+    assert_eq!(other.loop_poses_evaluated(), second);
 }

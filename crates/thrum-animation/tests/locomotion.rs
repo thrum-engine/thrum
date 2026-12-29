@@ -78,10 +78,10 @@ fn one_gait_plays_on_every_tick_and_one_pose_is_evaluated_for_each_sample() {
     for tick in 0..route.ticks() - 1 {
         animator.at(tick + 1);
         for alpha in [0.0, 0.37, 0.81] {
-            let before = thrum_animation::loop_poses_evaluated();
+            let before = animator.locomotion().loop_poses_evaluated();
             let (_, report) = animator.sample(tick, alpha, &mut pose);
             assert_eq!(
-                thrum_animation::loop_poses_evaluated() - before,
+                animator.locomotion().loop_poses_evaluated() - before,
                 1,
                 "tick {tick}: one locomotion pose for the sample"
             );

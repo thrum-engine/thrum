@@ -1168,23 +1168,16 @@ impl Instance {
                 let joints = product.skeleton().joints();
                 let (tick, alpha) = presented(locomoted, frame);
                 if tier == Tier::Near {
-                    let queries = thrum_animation::ground_queries_made();
                     self.moved(moved, locomoted, rig, frame);
                     let (animator, _) = moved.animator.as_mut().expect("advanced body");
                     let (_, report) = animator.sample(tick, alpha, &mut moved.pose);
                     stats.locomotion_poses += report.locomotion_poses as usize;
                     stats.legs_solved += report.legs_solved as usize;
-                    stats.ground_queries += usize::try_from(
-                        thrum_animation::ground_queries_made().saturating_sub(queries),
-                    )
-                    .unwrap_or(usize::MAX);
+                    stats.ground_queries += report.ground_queries as usize;
                 } else {
                     let phase = moved.phase(locomoted, rig, self.base_model, frame);
-                    let before = thrum_animation::loop_poses_evaluated();
-                    moved.mid.interpolate(rig, phase, &mut moved.pose);
                     stats.locomotion_poses +=
-                        usize::try_from(thrum_animation::loop_poses_evaluated() - before)
-                            .unwrap_or(usize::MAX);
+                        moved.mid.interpolate(rig, phase, &mut moved.pose) as usize;
                 }
                 current.palette.clear();
                 current
@@ -1271,9 +1264,6 @@ impl Instance {
             };
             moved.animator = Some((animator, dt.to_bits()));
         }
-        let (animator, _) = moved.animator.as_mut().expect("made above");
-        let (tick, _) = presented(locomoted, frame);
-        animator.at(tick + 1);
     }
 
     fn upload(

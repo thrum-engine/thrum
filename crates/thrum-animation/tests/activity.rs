@@ -13,7 +13,6 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use thrum_animation::{
     Animator, LONGEST_TRANSITION_SECONDS, Label, Pose, Published, Support, TRANSITION_SECONDS,
-    loop_poses_evaluated,
 };
 
 use crate::ground::{Terrain, on, up_of};
@@ -153,10 +152,10 @@ pub(crate) fn continuous<F: Fn(u64) -> Published>(animator: &mut Animator<F>, k:
             assert_eq!(remaining, 0.0, "{what}");
         }
         for alpha in [0.1, 0.6] {
-            let before = loop_poses_evaluated();
+            let before = animator.locomotion().loop_poses_evaluated();
             let (_, report) = animator.sample(tick, alpha, &mut pose);
             assert_eq!(
-                loop_poses_evaluated() - before,
+                animator.locomotion().loop_poses_evaluated() - before,
                 1,
                 "{what}: one clip's pose"
             );

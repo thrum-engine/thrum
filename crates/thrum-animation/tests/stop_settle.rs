@@ -582,7 +582,7 @@ fn uphill_restart(loc: &Locomotion, floor: Slope) {
 
 #[test]
 fn the_same_ticks_and_a_held_pause_draw_identically_with_no_new_ground_probes() {
-    use thrum_animation::{Animator, Support, ground_queries_made};
+    use thrum_animation::{Animator, Support};
     let (_, loc) = cook_rig("walker");
     let loc = Arc::new(loc);
     let floor = Slope(-0.15, 0.1);
@@ -607,10 +607,10 @@ fn the_same_ticks_and_a_held_pause_draw_identically_with_no_new_ground_probes() 
         if at.support != Support::Ground {
             assert_eq!(held(a), [false, false]);
         }
-        let count = ground_queries_made();
+        let count = a.ground_queries_made();
         let pose = drawn(a, &loc, 0.42);
         let pause = drawn(a, &loc, 0.42);
-        assert_eq!(ground_queries_made(), count);
+        assert_eq!(a.ground_queries_made(), count);
         assert_eq!(largest_joint_move(&loc, &pose, &pause), 0.0);
         if tick % 7 == 0 {
             let b = skipped.at(tick);

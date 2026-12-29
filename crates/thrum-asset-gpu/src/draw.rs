@@ -1333,11 +1333,12 @@ impl Pipelines {
         let mut stats = crate::AnimationStats::default();
         let casters = self.shadow.any() || views.iter().any(|view| view.shadow_count != 0);
         for skin in &bound.skins {
-            let before = thrum_animation::loop_poses_evaluated();
+            let before = stats.locomotion_poses;
             let bytes = stats.palette_bytes;
             skin.sample(&self.queue, frame, views, casters, &mut stats);
             if skin.far.get().is_some() {
-                stats.far_poses += thrum_animation::loop_poses_evaluated() - before;
+                stats.far_poses +=
+                    u64::try_from(stats.locomotion_poses - before).unwrap_or(u64::MAX);
                 stats.far_palette_bytes += stats.palette_bytes - bytes;
             }
         }

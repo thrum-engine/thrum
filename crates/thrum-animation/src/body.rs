@@ -458,7 +458,7 @@ impl Body {
         ground: Option<Arc<dyn Ground>>,
     ) -> Self {
         let mut body = Self::unposed(locomotion, entity, base, dt, tick, at);
-        body.ground = ground.map(Shared);
+        body.ground = ground.map(Shared::new);
         (body.current.feet, body.current.fit) = body.plant(locomotion, &mut body.current.clone());
         body.previous = body.current.clone();
         body
@@ -628,6 +628,16 @@ impl Body {
     /// The pose at `alpha` before planted feet are solved: the locomotion pose with its change,
     /// bend and lean. [`Body::pose`] starts from exactly this.
     pub fn locomotion_pose(&self, locomotion: &Locomotion, alpha: f32, pose: &mut Pose) {
+        self.sample_pose(locomotion, alpha, pose);
+    }
+
+    /// Calls to the ground provider for this body, including initial foot placement.
+    #[must_use]
+    pub fn ground_queries_made(&self) -> u64 {
+        self.ground.as_ref().map_or(0, Shared::queries)
+    }
+
+    fn sample_pose(&self, locomotion: &Locomotion, alpha: f32, pose: &mut Pose) -> u32 {
         let (from, to) = (&self.previous, &self.current);
         let alpha = alpha.clamp(0.0, 1.0);
         let since = from
@@ -642,7 +652,7 @@ impl Body {
             since,
             self.turned_at(alpha),
             pose,
-        );
+        )
     }
 
     /// How the pose is turned on top of its clip at `alpha` between the last two ticks.
@@ -2222,12 +2232,13 @@ impl Body {
         since: f32,
         turned: Turned,
         pose: &mut Pose,
-    ) {
-        sample(locomotion, playing, phase, pose);
+    ) -> u32 {
+        let evaluated = sample(locomotion, playing, phase, pose);
         if let Some(t) = transition {
             t.apply(since, pose);
         }
         Self::turned(locomotion, turned, pose);
+        evaluated
     }
 
     /// Lean and bend a sampled pose into a turn.
@@ -2278,13 +2289,11 @@ impl Body {
     /// The pose at `alpha` between the last two published ticks, in model space. The entity is
     /// drawn with [`Body::presented`] on the same base.
     pub fn pose(&self, locomotion: &Locomotion, alpha: f32, pose: &mut Pose) -> PoseReport {
-        let before = crate::sample::loop_poses_evaluated();
-        self.locomotion_pose(locomotion, alpha, pose);
+        let locomotion_poses = self.sample_pose(locomotion, alpha, pose);
         let (from, to) = (&self.previous, &self.current);
         let alpha = alpha.clamp(0.0, 1.0);
         let mut report = PoseReport {
-            locomotion_poses: u32::try_from(crate::sample::loop_poses_evaluated() - before)
-                .unwrap_or(u32::MAX),
+            locomotion_poses,
             legs_solved: 0,
             ground_queries: 0,
         };
@@ -2579,11 +2588,15 @@ impl<F: Fn(u64) -> Published> Animator<F> {
     /// entity is drawn with.
     pub fn sample(&mut self, tick: u64, alpha: f32, pose: &mut Pose) -> (Published, PoseReport) {
         let locomotion = Arc::clone(&self.locomotion);
-        let queries = crate::ground_queries_made();
+        let queries = self
+            .body
+            .as_ref()
+            .filter(|body| body.tick() <= (tick + 1).max(self.start))
+            .map_or(0, Body::ground_queries_made);
         let body = self.at(tick + 1);
         let mut report = body.pose(&locomotion, alpha, pose);
         report.ground_queries =
-            u32::try_from(crate::ground_queries_made() - queries).unwrap_or(u32::MAX);
+            u32::try_from(body.ground_queries_made() - queries).unwrap_or(u32::MAX);
         (body.presented(alpha), report)
     }
 

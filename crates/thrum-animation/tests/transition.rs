@@ -111,9 +111,9 @@ fn every_change_is_continuous_decays_by_its_end_and_evaluates_one_pose_a_frame()
                 assert_eq!(remaining, 0.0, "{from} to {to}: left at tick {tick}");
             }
             for alpha in [0.1, 0.6] {
-                let before = thrum_animation::loop_poses_evaluated();
+                let before = animator.locomotion().loop_poses_evaluated();
                 let (_, report) = animator.sample(tick, alpha, &mut pose);
-                assert_eq!(thrum_animation::loop_poses_evaluated() - before, 1);
+                assert_eq!(animator.locomotion().loop_poses_evaluated() - before, 1);
                 assert_eq!(report.locomotion_poses, 1);
             }
         }
