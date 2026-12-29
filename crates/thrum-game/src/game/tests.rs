@@ -35,6 +35,7 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
     let (definition, launch) = described.compile(value, entry.epoch()).unwrap();
     let other = super::Launch {
         value: Arc::clone(&launch.value),
+        overrides: Vec::new(),
         setup: super::save::Setup::default(),
         crew: None,
         mode: super::SessionMode::Solo,

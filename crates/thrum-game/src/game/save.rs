@@ -219,6 +219,7 @@ pub(super) struct Setup {
 }
 
 /// Where a test's fixture goes.
+#[derive(Clone, Copy)]
 enum Target {
     Slot(Slot),
     /// The slot of the resource that is this type, or else of the one that reads it.
@@ -330,6 +331,27 @@ struct Undo {
 }
 
 impl Setup {
+    /// Give an independent seed its own backend state, preserving any explicit fixtures.
+    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+    pub(super) fn for_trial(&self) -> Result<Self> {
+        let fixtures = self
+            .fixtures
+            .iter()
+            .map(|(where_to, held)| {
+                let bytes = held
+                    .as_ref()
+                    .map_err(|why| Error::invalid("trial save fixture", why.to_string()))?;
+                Ok((*where_to, Ok(bytes.clone())))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            backend: self.backend.clone(),
+            held: self.held.clone(),
+            fixtures,
+            options: self.options.clone(),
+        })
+    }
+
     pub(super) fn start(
         self,
         persisted: Arc<[Persisted]>,

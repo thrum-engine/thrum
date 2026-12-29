@@ -1358,29 +1358,27 @@ impl Hands {
         })
     }
 
-    /// Start `game` where the recording did, with another seed.
-    pub(super) fn start(
-        &self,
-        mut game: Game,
-        seed: u64,
-        history: std::num::NonZeroUsize,
-    ) -> Result<TestGame> {
+    pub(super) fn epoch(&self) -> crate::ids::Epoch {
+        self.start.epoch
+    }
+
+    /// The recorded entry belongs to a run. Reuse the declarations of its digest epoch.
+    pub(super) fn entry(&self) -> (restart::Entry, super::save::Setup) {
         let Start {
             scene,
             tool_entry,
             headless_match,
             starting_values,
+            epoch,
             ..
         } = self.start.clone();
-        game.description.save_setup = super::save::Setup::replay(starting_values);
-        let value = (game.first)();
         let entry = restart::Entry::Replay {
-            epoch: self.start.epoch,
+            epoch,
             start: scene,
             restore_counts: tool_entry,
             headless: headless_match,
         };
-        game.start_with_entry(value, seed, history, &entry)
+        (entry, super::save::Setup::replay(starting_values))
     }
 
     /// Play the next recorded tick. False once there is none.

@@ -22,7 +22,7 @@ use super::{
     sight::{LEVEL, Reading, spot},
     world::World,
 };
-use crate::{Error, Result, game::Game};
+use crate::{Error, Result};
 
 /// The number of an attempt that is no part of the search, such as a way that is played again.
 pub(super) const NO_ATTEMPT: u64 = u64::MAX;
@@ -225,7 +225,7 @@ fn gone() -> Error {
 /// Run `work` with as many threads as were asked for. Stop the program if a tick never ends, and if
 /// the search cannot go on.
 pub(super) fn with_crew<T>(
-    make: fn() -> Game,
+    recruit: impl Fn(Arc<Known>, Arc<Beat>) -> Player + Sync,
     ask: &Arc<Ask>,
     table: &RwLock<Table>,
     began: Instant,
@@ -239,6 +239,7 @@ pub(super) fn with_crew<T>(
     let beats: Vec<_> = (0..ask.jobs.max(1))
         .map(|_| Arc::new(Beat::default()))
         .collect();
+    let recruit = &recruit;
     thread::scope(|scope| {
         for beat in &beats {
             let (answer, take) = (answer.clone(), &take);
@@ -248,7 +249,7 @@ pub(super) fn with_crew<T>(
                     let table = table.read().unwrap_or_else(PoisonError::into_inner);
                     Arc::clone(&table.known)
                 };
-                let mut player = Player::new(make, Arc::clone(ask), known, Arc::clone(beat), began);
+                let mut player = recruit(known, Arc::clone(beat));
                 loop {
                     let next = take.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok((index, task)) = next else { return };

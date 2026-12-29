@@ -7,7 +7,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     process::ExitCode,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
@@ -21,7 +21,7 @@ use thrum_playtest::protocol::{
 use super::{Bot, Playtest, PlaytestNumber, Scenario, Source};
 use crate::{
     Error, Random, Result,
-    game::{Game, TestGame, recording::Hands, restart},
+    game::{Game, GameDefinition, Launch, TestGame, recording::Hands, restart, save},
     runtime::Resources,
     settings::{self, Owner, Panel, SettingValue},
 };
@@ -71,7 +71,10 @@ impl Game {
             Some("play") => self.play_trials(game),
             Some("explore") => {
                 let (name, rate) = (self.description.name.clone(), self.description.rate);
-                super::explore::explore(name, rate, game, &input)
+                self.trials(crate::ids::Epoch::Canonical)
+                    .and_then(|trials| {
+                        super::explore::explore(name, rate, &Arc::new(trials), &input)
+                    })
             }
             _ => Err(Error::invalid(
                 "playtest worker",
@@ -152,6 +155,11 @@ impl Game {
             let id = PLAY.load(Ordering::Acquire);
             say(&Answer::Hangs { id, error });
         });
+        let mut book = TrialBook {
+            factory: game,
+            current: self.trials(crate::ids::Epoch::Canonical)?,
+            original: None,
+        };
         say(&Answer::Ready { rules });
         let (asked, plays) = mpsc::channel::<String>();
         // The tool closes this program's input when it goes, which must also end a play that hangs.
@@ -181,7 +189,7 @@ impl Game {
             let play: Play = serde_json::from_str(&line).map_err(|why| unread(&why))?;
             TICK.store(0, Ordering::Relaxed);
             PLAY.store(play.id, Ordering::Release);
-            let trial = trial(game, &play);
+            let trial = trial(&mut book, &play);
             // The beat stays quiet between plays, so it never speaks for one that is over.
             TICK.store(0, Ordering::Relaxed);
             say(&Answer::Played { id: play.id, trial });
@@ -195,46 +203,96 @@ impl Game {
         for resource in &self.description.resources {
             world.install(resource.as_ref(), false);
         }
-        let mut panel = Panel::default();
-        let shared = || self.description.shared_settings.iter().copied();
-        for setting in shared() {
-            panel.register(Owner::Shared(setting), |panel| {
-                setting.declare(&world, &[], panel)
-            })?;
-        }
-        let mut changed = Vec::new();
-        for (key, value) in asked {
-            let (_, field) = settings::split(key)?;
-            let held = settings::edit_value(&mut panel, key, value)?;
-            if let (SettingValue::Number(held), Some(asked)) = (held, value.as_f64()) {
-                #[expect(clippy::cast_possible_truncation, reason = "a setting is an f32")]
-                let away = (held - asked as f32).abs();
-                if away > 0.001 * held.abs().max(1.0) {
-                    let why = format!(
-                        "{asked} is outside its range or between its steps. The nearest is {held}"
-                    );
-                    return Err(Error::invalid(key, why));
-                }
-            }
-            let Some(Owner::Shared(setting)) = panel.owner(key) else {
-                return Err(Error::invalid(key, "not a shared setting"));
-            };
-            let next = (setting.edit)(&world, &[], field, held)?;
-            world.install(next.as_ref(), false);
-            changed.push(next);
-        }
-        Ok((changed, panel))
+        shared_panel(world, &self.description.shared_settings, asked)
     }
 
-    /// Start the world of one play: this scene, seed and these settings, or the recording's start.
+    pub(super) fn trials(mut self, epoch: crate::ids::Epoch) -> Result<Trials> {
+        let scenarios = std::mem::take(&mut self.description.playtests);
+        let first = self.first;
+        let (definition, launch) = self.compile(first(), epoch)?;
+        Ok(Trials {
+            definition,
+            scenarios,
+            first,
+            setup: launch.setup,
+        })
+    }
+}
+
+fn shared_panel(
+    mut world: Resources,
+    shared_settings: &[settings::Shared],
+    asked: &Settings,
+) -> Result<(Vec<crate::runtime::ValueRef>, Panel)> {
+    let mut panel = Panel::default();
+    let shared = || shared_settings.iter().copied();
+    for setting in shared() {
+        panel.register(Owner::Shared(setting), |panel| {
+            setting.declare(&world, &[], panel)
+        })?;
+    }
+    let mut changed = Vec::new();
+    for (key, value) in asked {
+        let (_, field) = settings::split(key)?;
+        let held = settings::edit_value(&mut panel, key, value)?;
+        if let (SettingValue::Number(held), Some(asked)) = (held, value.as_f64()) {
+            #[expect(clippy::cast_possible_truncation, reason = "a setting is an f32")]
+            let away = (held - asked as f32).abs();
+            if away > 0.001 * held.abs().max(1.0) {
+                let why = format!(
+                    "{asked} is outside its range or between its steps. The nearest is {held}"
+                );
+                return Err(Error::invalid(key, why));
+            }
+        }
+        let Some(Owner::Shared(setting)) = panel.owner(key) else {
+            return Err(Error::invalid(key, "not a shared setting"));
+        };
+        let next = (setting.edit)(&world, &[], field, held)?;
+        world.install(next.as_ref(), false);
+        changed.push(next);
+    }
+    Ok((changed, panel))
+}
+
+/// A search shares this immutable value across all its threads. Only the scenario
+/// function is called again to create the bot and the measures for each seed.
+pub(super) struct Trials {
+    definition: Arc<GameDefinition>,
+    pub(super) scenarios: Vec<Scenario>,
+    first: fn() -> crate::runtime::ValueRef,
+    setup: save::Setup,
+}
+
+/// A worker compiles the older digest epoch only if it meets a recording made there.
+struct TrialBook {
+    factory: fn() -> Game,
+    current: Trials,
+    original: Option<Trials>,
+}
+
+impl TrialBook {
+    fn select(&mut self, recording: Option<&Hands>) -> Result<&Trials> {
+        if recording.is_some_and(|record| record.epoch() == crate::ids::Epoch::Original) {
+            if self.original.is_none() {
+                self.original = Some((self.factory)().trials(crate::ids::Epoch::Original)?);
+            }
+            return self
+                .original
+                .as_ref()
+                .ok_or_else(|| Error::invalid("trial", "missing historical game"));
+        }
+        Ok(&self.current)
+    }
+}
+
+impl Trials {
     pub(super) fn start_play(
-        mut self,
+        &self,
         test: &mut Playtest,
         settings: &Settings,
-    ) -> Result<(TestGame, Option<Hands>)> {
-        // Each trial already occupies a worker. Install before both ordinary
-        // scene entry and playback so neither can wake another crew.
-        self.crew = Some(thrum_core::sim::CrewPolicy::Serial);
+        hands: Option<&Hands>,
+    ) -> Result<TestGame> {
         let count = test
             .numbers
             .iter()
@@ -242,25 +300,41 @@ impl Game {
                 Source::Events(kind) => Some(kind),
                 _ => None,
             });
-        self.mode = crate::game::SessionMode::trial(count, test.bot.is_some());
-        let (changed, _) = self.with_settings(settings)?;
-        let set = !changed.is_empty();
-        self.description.resources.extend(changed);
-        let one = NonZeroUsize::MIN;
-        let (mut world, hands) = if let Some(file) = &test.recording {
-            let hands = Hands::read(file)?;
-            (hands.start(self, test.seed, one)?, Some(hands))
+        let mode = crate::game::SessionMode::trial(count, test.bot.is_some());
+        let definition = &self.definition;
+        let overrides = if settings.is_empty() {
+            Vec::new()
         } else {
-            let first = test.scene.take().unwrap_or_else(|| (self.first)());
-            let entry = restart::Entry::Ordinary;
-            (self.start_with_entry(first, test.seed, one, &entry)?, None)
+            shared_panel(
+                definition.defaults.clone(),
+                &definition.shared_settings,
+                settings,
+            )?
+            .0
         };
+        let set = !overrides.is_empty();
+        let value = test.scene.take().unwrap_or_else(self.first);
+        definition
+            .program
+            .content
+            .check_value(value.as_ref(), || value.label().to_owned())?;
+        let (entry, setup) = match hands {
+            Some(record) => record.entry(),
+            None => (restart::Entry::Ordinary, self.setup.for_trial()?),
+        };
+        let launch = Launch {
+            value,
+            overrides,
+            setup,
+            crew: Some(thrum_core::sim::CrewPolicy::Serial),
+            mode,
+        };
+        let mut world = definition.start(launch, test.seed, NonZeroUsize::MIN, &entry)?;
         if set {
-            // A recording begun at the game's entry replays its defaults. This one starts from an
-            // image of the world, which holds the settings.
+            // Settings are part of the world image. The default scene alone cannot recreate them.
             world.session.record.initial_entry = None;
         }
-        Ok((world, hands))
+        Ok(world)
     }
 }
 
@@ -394,7 +468,7 @@ impl PlaytestNumber {
 }
 
 /// Play one trial to its end, whatever that is.
-fn trial(game: fn() -> Game, play: &Play) -> Trial {
+fn trial(game: &mut TrialBook, play: &Play) -> Trial {
     *PANIC.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let mut world = None;
     // Thousands of plays would say it thousands of times. The trace of one tick shows what it says.
@@ -446,12 +520,11 @@ fn trial(game: fn() -> Game, play: &Play) -> Trial {
 }
 
 fn run(
-    game: fn() -> Game,
+    game: &mut TrialBook,
     play: &Play,
     world: &mut Option<TestGame>,
 ) -> std::result::Result<(End, Vec<Measure>), Broken> {
-    let game = game();
-    let known = game.description.playtests.iter();
+    let known = game.current.scenarios.iter();
     let scenario = known
         .clone()
         .find(|scenario| {
@@ -466,8 +539,10 @@ fn run(
         })?;
     let mut test = scenario.play(play.seed);
     test.check(&play.scenario)?;
-    let last = test.lasts.ticks(game.description.rate).max(1);
-    let (started, mut hands) = game.start_play(&mut test, &play.settings)?;
+    let mut hands = test.recording.as_deref().map(Hands::read).transpose()?;
+    let trials = game.select(hands.as_ref())?;
+    let last = test.lasts.ticks(trials.definition.program.rate()).max(1);
+    let started = trials.start_play(&mut test, &play.settings, hands.as_ref())?;
     let world = world.insert(started);
     #[cfg(feature = "sound")]
     if test.listens {
@@ -528,7 +603,12 @@ mod tests {
             });
         let mut test = Playtest::bare(17);
         test.count::<Bell>("chimes");
-        let (mut world, mut hands) = game.start_play(&mut test, &Settings::new()).unwrap();
+        let mut world = game
+            .trials(crate::ids::Epoch::Canonical)
+            .unwrap()
+            .start_play(&mut test, &Settings::new(), None)
+            .unwrap();
+        let mut hands = None;
         let mut random = crate::Random::for_bot(17);
         for _ in 0..1024 {
             assert!(matches!(
@@ -573,7 +653,12 @@ mod tests {
             Ok(())
         });
         test.count::<Bell>("chimes");
-        let (mut world, mut hands) = game.start_play(&mut test, &Settings::new()).unwrap();
+        let mut world = game
+            .trials(crate::ids::Epoch::Canonical)
+            .unwrap()
+            .start_play(&mut test, &Settings::new(), None)
+            .unwrap();
+        let mut hands = None;
         let mut random = crate::Random::for_bot(1);
         for _ in 0..12 {
             assert!(matches!(
@@ -586,10 +671,59 @@ mod tests {
     }
 
     #[test]
+    fn a_thousand_seeds_share_one_program_and_schedule_across_workers() {
+        use crate::{ResMut, Resource, Scene};
+        use std::sync::Arc;
+        #[derive(Scene, Default)]
+        struct Round(u64);
+        #[derive(Resource)]
+        struct Meter(u64);
+        fn seeded(test: &mut Playtest) {
+            test.scene(Round(test.seed()));
+        }
+        let game = Game::new("One schedule")
+            .max_entities(2)
+            .resource(Meter(0))
+            .scene(|scene: &mut Scene<Round>| {
+                scene.rules(|mut meter: ResMut<'_, Meter>| meter.0 += 1);
+            })
+            .playtest(seeded);
+        let trials = game.trials(crate::ids::Epoch::Canonical).unwrap();
+        let settings = Settings::new();
+        let first = trials
+            .start_play(&mut Playtest::bare(0), &settings, None)
+            .unwrap();
+        let schedule = first.session.world.runtime.schedule();
+        std::thread::scope(|scope| {
+            let trials = &trials;
+            let settings = &settings;
+            for worker in 0..4 {
+                scope.spawn(move || {
+                    for seed in (worker..1000).step_by(4) {
+                        let mut test = trials.scenarios[0].play(seed);
+                        let mut world = trials.start_play(&mut test, settings, None).unwrap();
+                        assert!(Arc::ptr_eq(&trials.definition, &world.definition));
+                        assert!(std::ptr::eq(
+                            schedule,
+                            world.session.world.runtime.schedule()
+                        ));
+                        assert_eq!(world.scene::<Round>().unwrap().0, seed);
+                        world.step().unwrap();
+                        assert_eq!(world.resource::<Meter>().unwrap().0, 1);
+                    }
+                });
+            }
+        });
+        assert_eq!(first.resource::<Meter>().unwrap().0, 0);
+    }
+
+    #[test]
     fn a_trial_borrows_no_helpers() {
         let game = Game::new("one trial").scene(|_: &mut crate::Scene| {});
-        let (world, _) = game
-            .start_play(&mut Playtest::bare(17), &Settings::new())
+        let world = game
+            .trials(crate::ids::Epoch::Canonical)
+            .unwrap()
+            .start_play(&mut Playtest::bare(17), &Settings::new(), None)
             .unwrap();
         assert_eq!(
             world.session.world.runtime.crew_policy(),

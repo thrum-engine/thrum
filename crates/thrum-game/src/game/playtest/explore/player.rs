@@ -28,8 +28,11 @@ use super::{
 use crate::{
     Result,
     game::{
-        Game, TestGame,
-        playtest::{Condition, Playtest, Source, worker::say},
+        TestGame,
+        playtest::{
+            Condition, Playtest, Source,
+            worker::{Trials, say},
+        },
     },
 };
 
@@ -210,7 +213,7 @@ type Goal = (String, Condition);
 type Broken<T> = std::result::Result<T, Trouble>;
 
 pub(super) struct Player {
-    make: fn() -> Game,
+    trials: Arc<Trials>,
     ask: Arc<Ask>,
     pub(super) known: Arc<Known>,
     game: Option<TestGame>,
@@ -262,14 +265,14 @@ pub(super) fn or_say<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 
 impl Player {
     pub(super) fn new(
-        make: fn() -> Game,
+        trials: Arc<Trials>,
         ask: Arc<Ask>,
         known: Arc<Known>,
         beat: Arc<Beat>,
         began: Instant,
     ) -> Self {
         Self {
-            make,
+            trials,
             ask,
             known,
             game: None,
@@ -285,10 +288,9 @@ impl Player {
 
     /// A game at the start of the world with this seed.
     fn begin(&mut self, seed: u64) -> Result<TestGame> {
-        let game = (self.make)();
         let mut test = Playtest::bare(seed);
         self.goals.clear();
-        for scenario in &game.description.playtests {
+        for scenario in &self.trials.scenarios {
             let name = scenario.known()?;
             if self
                 .ask
@@ -311,7 +313,9 @@ impl Player {
         let asked = self.ask.goal.as_deref();
         let own = |asked: &&str| self.goals.iter().all(|(name, _)| name != asked);
         self.asked = asked.filter(own).map(Aim::read);
-        let (world, _) = game.start_play(&mut test, &self.ask.settings)?;
+        let world = self
+            .trials
+            .start_play(&mut test, &self.ask.settings, None)?;
         self.held.clear();
         Ok(world)
     }

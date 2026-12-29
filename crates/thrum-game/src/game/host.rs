@@ -488,6 +488,7 @@ impl Game {
             definition,
             Launch {
                 value,
+                overrides: Vec::new(),
                 setup: save_setup,
                 crew: self.crew,
                 mode: self.mode,
@@ -523,6 +524,7 @@ impl GameDefinition {
         mut value: ValueRef,
         seed: u64,
         setup: save::Setup,
+        overrides: Vec<ValueRef>,
         entry: &restart::Entry,
     ) -> Result<Initial> {
         let program = &self.program;
@@ -545,6 +547,13 @@ impl GameDefinition {
             resources: self.defaults.clone(),
             ..State::default()
         };
+        for value in overrides {
+            crate::runtime::check_value(value.as_ref())?;
+            program
+                .content
+                .check_value(value.as_ref(), || value.label().to_owned())?;
+            state.resources.install(value.as_ref(), false);
+        }
         entry.restore_counts(&mut state);
         let storage = setup.start(
             Arc::clone(&self.persisted),
@@ -575,6 +584,7 @@ impl GameDefinition {
     ) -> Result<Started> {
         let Launch {
             value,
+            overrides,
             setup,
             crew,
             mut mode,
@@ -585,7 +595,7 @@ impl GameDefinition {
             mut storage,
             operation,
             restart_warning,
-        } = self.initial(value, seed, setup, entry)?;
+        } = self.initial(value, seed, setup, overrides, entry)?;
         let _ = &mut storage;
         let mut runtime = self
             .blueprint

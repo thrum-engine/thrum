@@ -226,6 +226,7 @@ pub struct Game {
 /// or process scheduling choices enter the shared game definition.
 struct Launch {
     value: ValueRef,
+    overrides: Vec<ValueRef>,
     setup: save::Setup,
     crew: Option<CrewPolicy>,
     mode: SessionMode,

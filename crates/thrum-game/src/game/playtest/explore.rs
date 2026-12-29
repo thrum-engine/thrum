@@ -34,8 +34,9 @@ use self::{
     sight::{Aim, Bounds, LEVEL, Reading, WHICH, is_kept, spot},
     world::World,
 };
+use super::worker::Trials;
 use super::worker::{say, unread};
-use crate::{Result, game::Game};
+use crate::Result;
 
 /// Attempts in a round.
 const ROUND: u64 = 64;
@@ -103,7 +104,7 @@ struct Case {
 }
 
 /// Be the worker of a search: play, say what was found, and keep it for the next one.
-pub(super) fn explore(name: String, rate: u32, make: fn() -> Game, asked: &str) -> Result {
+pub(super) fn explore(name: String, rate: u32, trials: &Arc<Trials>, asked: &str) -> Result {
     let ask: Ask = serde_json::from_str(asked).map_err(|why| unread(&why))?;
     // The tool closes this program's input when it goes, which must end a search as well.
     thread::spawn(|| {
@@ -118,7 +119,9 @@ pub(super) fn explore(name: String, rate: u32, make: fn() -> Game, asked: &str) 
         known: Arc::new(Known::default()),
         habits: Habits::default(),
     });
-    let explored = crew::with_crew(make, &ask, &table, began, say, |crew| {
+    let recruit =
+        |known, beat| player::Player::new(Arc::clone(trials), Arc::clone(&ask), known, beat, began);
+    let explored = crew::with_crew(recruit, &ask, &table, began, say, |crew| {
         let Done::Met(known) = crew.one(Task::Meet(ask.seed))? else {
             unreachable!("a task's own answer")
         };
