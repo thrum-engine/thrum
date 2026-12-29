@@ -184,26 +184,43 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
     }
 
+    pub(super) fn target_tally(&self, transient: bool) -> crate::memory::MemoryTally {
+        let mut tally = crate::memory::MemoryTally::default();
+        for view in std::iter::once(&self.active).chain(
+            self.panes
+                .iter()
+                .flat_map(|grid| grid.others.iter().map(|eye| &eye.view)),
+        ) {
+            for slot in &view.slots {
+                match &slot.target {
+                    FrameTarget::TwoD(target) => target.tally(&mut tally),
+                    FrameTarget::ThreeD(target) if transient => {
+                        target.tally_transient(&mut tally);
+                    }
+                    FrameTarget::ThreeD(target) => target.tally(&mut tally),
+                }
+            }
+        }
+        if let Some(grid) = &self.panes {
+            for texture in &grid.output {
+                tally.texture("split output", texture);
+            }
+        }
+        tally
+    }
+
     /// GPU memory by the part of the engine that made it: the frame targets, the scene's own
     /// meshes, lighting and air, and each contribution. Allocates nothing on the GPU.
     #[must_use]
     pub fn memory(&self) -> Vec<crate::memory::MemoryHeld> {
-        let Some(scene) = self.prepared.three_d() else {
-            return Vec::new();
-        };
-        let mut targets = crate::memory::MemoryTally::default();
-        for slot in &self.active.slots {
-            if let Some(target) = slot.target.three_d() {
-                target.tally(&mut targets);
-            }
-        }
+        let mut targets = self.target_tally(false);
         if let Some(between) = &self.making_up.by {
             between.tally(&mut targets);
         }
         // MetalFX keeps its history inside the framework.
+        let scene = self.prepared.three_d();
         let hidden = scene
-            .native
-            .is_some()
+            .is_some_and(|scene| scene.native.is_some())
             .then_some("the platform's own reconstruction does not say what it holds");
         let contributed = self
             .contribution
@@ -211,7 +228,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .map_or_default(crate::contribution::FeatureEntry::memory);
         crate::memory::join(
             std::iter::once(targets.finish("targets", hidden))
-                .chain(scene.memory())
+                .chain(scene.into_iter().flat_map(PreparedSynthetic::memory))
                 .chain(contributed),
         )
     }

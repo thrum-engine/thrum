@@ -220,6 +220,7 @@ thrum-render	runtime::tests::device::creation::measure_the_per_frame_ledger_cost
 thrum-render	runtime::tests::device::creation::play_builds_nothing_and_transitions_are_charged_to_their_thread	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::creation::retained_and_created_then_dropped_play_pipelines_both_fail_the_guard	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::creation::two_registered_same_id_devices_on_one_thread_keep_their_own_events	feature:thrum-render:creation-counters, workspace
+thrum-render	runtime::tests::device::extent::a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws	workspace
 thrum-render	runtime::tests::device::extent::coupled_extent_changes_real_targets_projection_and_history_atomically	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::extent::detached_device_refits_scene_and_presenter_and_refreshes_current_camera	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::extent::portable_launch_graph_rejects_stale_variants_after_live_capture	feature:thrum-render:creation-counters, workspace

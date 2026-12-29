@@ -286,3 +286,94 @@ fn detached_device_refits_scene_and_presenter_and_refreshes_current_camera() {
         assert!(candidate.resize_scene_surface([48, 96]).is_err());
     });
 }
+
+#[test]
+fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
+    use crate::runtime::staging::SceneBudget;
+    pollster::block_on(async {
+        let Some(test_gpu) = thrum_test_support::gpu(
+            "a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws",
+            None,
+        ) else {
+            return;
+        };
+        let (capabilities, queue) = gpu(&test_gpu, 7).await;
+        let mut live = host(&capabilities, &queue, Policy::default()).await;
+        let extent = live.active.render_extent;
+        let owner = Arc::clone(&live.visual_owner);
+        let budget = SceneBudget {
+            estimated: 1,
+            allowance: Some(0),
+        };
+        let before = live.memory();
+        let failure = live
+            .reassemble::<FrameError>(
+                budget,
+                async |_, _, _| {
+                    Err(FrameError::InvalidState(
+                        "injected pipeline allocation failure",
+                    ))
+                },
+                |_, _, _, _| panic!("published a rejected scene"),
+            )
+            .await;
+        assert!(matches!(
+            failure,
+            Err(FrameError::InvalidState(
+                "injected pipeline allocation failure"
+            ))
+        ));
+        assert!(Arc::ptr_eq(&owner, &live.visual_owner));
+        assert!(live.has_free_slot());
+        assert_eq!(live.memory(), before);
+        verify(&mut live, extent);
+        {
+            use std::task::{Context, Waker};
+            let mut candidate = std::pin::pin!(live.reassemble::<FrameError>(
+                budget,
+                async |_, _, _| std::future::pending().await,
+                |_, _, _, _| panic!("published a cancelled scene")
+            ));
+            assert!(
+                candidate
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        assert!(Arc::ptr_eq(&owner, &live.visual_owner));
+        verify(&mut live, extent);
+        let failure = live
+            .reassemble::<FrameError>(
+                budget,
+                async |site, _, _| {
+                    let candidate = host(site.capabilities, site.queue, Policy::default()).await;
+                    drop(site.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("invalid storage buffer after model attachment"),
+                        size: 4,
+                        usage: wgpu::BufferUsages::empty(),
+                        mapped_at_creation: false,
+                    }));
+                    Ok(candidate)
+                },
+                |_, _, _, _| panic!("published invalid resources"),
+            )
+            .await;
+        assert!(
+            matches!(failure, Err(FrameError::Gpu { .. })),
+            "{failure:?}"
+        );
+        verify(&mut live, extent);
+        let last = live.last_submission();
+        live.reassemble::<FrameError>(
+            budget,
+            async |site, _, _| Ok(host(site.capabilities, site.queue, Policy::default()).await),
+            |_, _, _, _| {},
+        )
+        .await
+        .expect("retry");
+        assert!(!Arc::ptr_eq(&owner, &live.visual_owner));
+        assert_eq!(live.last_submission(), last);
+        verify(&mut live, extent);
+    });
+}

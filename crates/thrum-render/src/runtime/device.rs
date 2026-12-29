@@ -115,6 +115,32 @@ impl PreparedDevice {
 }
 
 impl DevicePrepareInputs {
+    pub(super) fn restore_targets<W: FrameWorld, V: SceneSource<W::Page>>(
+        &self,
+        host: &mut RenderWorld<W, V>,
+    ) -> Result<(), FrameError> {
+        if !Arc::ptr_eq(&self.owner, &host.visual_owner)
+            || self.base_generation != host.generation
+            || !host.device_capabilities().matches(&self.base_device)
+            || host.active.render_extent != self.render_extent
+        {
+            return Err(FrameError::InvalidState("stale parked scene"));
+        }
+        if host.source.local_views() > 1 {
+            host.prepare_grid()?;
+        } else {
+            let mut slots = preparation::prepare_slots(
+                &host.prepared,
+                &host.queue,
+                self.render_extent,
+                host.destination(),
+            )?;
+            preparation::bind_presenter(&host.prepared, &mut slots, host.presenter.as_ref())?;
+            host.active.slots = slots;
+        }
+        host.reset_replacement_history();
+        Ok(())
+    }
     /// Prepare on a different device with a strictly newer platform generation.
     /// `queue` must be the queue returned with `capabilities`' device. As with
     /// initial preparation, this caller-owned pairing is not privately probed.

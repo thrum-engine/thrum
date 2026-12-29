@@ -958,12 +958,27 @@ impl DeviceContext {
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            apple::resident_bytes(&self.site)
+            apple::memory(&self.site).map(|(held, _)| held)
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         {
             None
         }
+    }
+
+    /// Remaining memory before preparing another scene. On Metal read the driver
+    /// working set or the current iOS process allowance on every request. On
+    /// other backends charge measured resources against a conservative 512 MiB.
+    /// This is a preflight decision. An allocation can still fail after the read.
+    #[must_use]
+    pub fn scene_headroom(&self, accounted: u64) -> u64 {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if self.admitted.adapter().backend == wgpu::Backend::Metal
+            && let Some((_, available)) = apple::memory(&self.site)
+        {
+            return available;
+        }
+        (512_u64 * 1024 * 1024).saturating_sub(accounted)
     }
 
     /// Device generation used by pipelines and submissions.

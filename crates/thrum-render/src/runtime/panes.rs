@@ -242,7 +242,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         Ok(())
     }
 
-    fn prepare_grid(&mut self) -> Result<(), FrameError> {
+    pub(super) fn prepare_grid(&mut self) -> Result<(), FrameError> {
         let window = self.active.render_extent;
         self.source.begin_views(window);
 

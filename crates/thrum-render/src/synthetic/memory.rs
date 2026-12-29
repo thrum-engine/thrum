@@ -4,8 +4,9 @@ use super::{OffscreenTarget, PreparedSynthetic};
 use crate::memory::{MemoryHeld, MemoryTally};
 
 impl OffscreenTarget {
-    /// Count this target's textures. Slots share their histories, which count once.
-    pub(crate) fn tally(&self, tally: &mut MemoryTally) {
+    /// Attachments released by dropping the frame slots, excluding persistent
+    /// histories, feature resources and camera-independent shadows.
+    pub(crate) fn tally_transient(&self, tally: &mut MemoryTally) {
         let named = [
             ("depth", Some(&self.ids.depth)),
             ("scene light", Some(&self.ids.scene)),
@@ -18,6 +19,11 @@ impl OffscreenTarget {
                 tally.texture(name, texture);
             }
         }
+    }
+
+    /// Count this target's textures. Slots share their histories, which count once.
+    pub(crate) fn tally(&self, tally: &mut MemoryTally) {
+        self.tally_transient(tally);
         if let Some(sun) = &self.shadow {
             tally.texture("Sun shadow maps", sun.array_view.texture());
         }

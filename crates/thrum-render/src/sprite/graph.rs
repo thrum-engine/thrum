@@ -69,6 +69,20 @@ pub(crate) struct SpriteTarget {
     pub(super) alpha: f32,
 }
 
+impl SpriteTarget {
+    pub(crate) fn tally(&self, tally: &mut crate::memory::MemoryTally) {
+        for (role, id) in [
+            ("sprite colour", Some(&self.scene)),
+            ("sprite output", Some(&self.sdr)),
+            ("sprite lights", self.lights.as_ref()),
+        ] {
+            if let Some(texture) = id.and_then(|id| self.textures.texture(id)) {
+                tally.texture(role, texture);
+            }
+        }
+    }
+}
+
 struct OutputGraphs {
     plain: ExecutableGraph<SpriteGraph>,
     capture: Option<ExecutableGraph<SpriteGraph>>,

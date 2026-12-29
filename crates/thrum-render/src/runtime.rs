@@ -75,6 +75,7 @@ mod recording;
 mod scene_replace;
 mod sprite_shader;
 mod sprites;
+pub mod staging;
 mod submission;
 mod submitted_capture;
 mod surface_switch;

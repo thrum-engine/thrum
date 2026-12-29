@@ -51,9 +51,23 @@ pub(crate) fn storage_mode(texture: &wgpu::Texture) -> Option<&'static str> {
     unsafe_code,
     reason = "Read-only complete Metal device residency through a retained wgpu guard for explicit diagnostics"
 )]
-pub(super) fn resident_bytes(device: &wgpu::Device) -> Option<u64> {
+pub(super) fn memory(device: &wgpu::Device) -> Option<(u64, u64)> {
     // SAFETY: The guard retains the device for a synchronous counter read.
     // No native resource is mutated, released or used for command encoding.
     let native = unsafe { device.as_hal::<wgpu::hal::api::Metal>() }?;
-    u64::try_from(native.raw_device().currentAllocatedSize()).ok()
+    let metal = native.raw_device();
+    let held = u64::try_from(metal.currentAllocatedSize()).ok()?;
+    #[cfg(target_os = "macos")]
+    let available = metal.recommendedMaxWorkingSetSize().saturating_sub(held);
+    #[cfg(target_os = "ios")]
+    let available = {
+        // SAFETY: os/proc.h declares size_t os_proc_available_memory(void) since
+        // iOS 13. It reads our process, with no arguments, pointers or ownership.
+        unsafe extern "C" {
+            fn os_proc_available_memory() -> usize;
+        }
+        // SAFETY: this process-local query has no caller preconditions.
+        (unsafe { os_proc_available_memory() }) as u64
+    };
+    Some((held, available))
 }
