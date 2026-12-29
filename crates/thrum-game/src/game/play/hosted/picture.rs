@@ -190,12 +190,7 @@ impl Source {
         source: SourceTick,
     ) -> Result<Arc<PublicationPage>, String> {
         Some(&game.presentation.published.current.page)
-            .filter(|page| {
-                let id = page.id();
-                id.epoch.0 == source.epoch
-                    && id.tick == source.tick
-                    && page.timeline() == source.timeline
-            })
+            .filter(|page| super::published_source(page) == source)
             .cloned()
             .ok_or_else(|| "the published pair changed before the frame ran".to_owned())
     }

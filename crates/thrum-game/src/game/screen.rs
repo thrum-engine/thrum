@@ -849,15 +849,11 @@ impl TestGame {
         }
     }
 
-    fn prepare_picture_input(&mut self, dt: f32) {
+    fn prepare_session_picture(&mut self) {
         self.record_pending_command_waits();
         #[cfg(feature = "multiplayer")]
         self.tell_of_hit_stop();
         self.prepare_save_picture();
-        self.presentation.viewers[0].input.turn_sticks(dt);
-        #[cfg(feature = "dev")]
-        self.presentation.viewers[0].input.reads.clear();
-        self.presentation.viewers[0].seats.seating.pass(dt);
         #[cfg(feature = "multiplayer")]
         {
             self.prepare_lobby_picture();
@@ -880,7 +876,7 @@ impl TestGame {
     // display can submit more pictures, each based on the same endpoint.
     #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
     pub(super) fn prepare_lent_display(&mut self) {
-        self.prepare_picture_input(0.0);
+        self.prepare_session_picture();
         self.seal_picture();
         #[cfg(not(thrum_flat))]
         {
@@ -943,7 +939,7 @@ impl TestGame {
             return Ok(alpha);
         }
         let queues = self.queues_before_frame();
-        self.prepare_picture_input(dt);
+        self.prepare_session_picture();
         self.seal_picture();
         let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
         // What the menu changed about the world goes to its next tick.

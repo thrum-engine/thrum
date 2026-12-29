@@ -5,6 +5,16 @@ use super::{GameDefinition, Presentation, TestGame};
 use crate::frame::{ViewRect, ViewerScreen, input::Friend};
 
 impl Presentation {
+    /// Screen time advances once per picture, including pictures that reuse
+    /// a publication while the rules own the world.
+    fn advance_input(&mut self, dt: f32) {
+        let window = &mut self.viewers[0];
+        window.input.turn_sticks(dt);
+        #[cfg(feature = "dev")]
+        window.input.reads.clear();
+        window.seats.seating.pass(dt);
+    }
+
     /// Transfer the window devices and pending queues to the next active
     /// player. Keep that player's camera, event cursors, focus and `Screen<T>`.
     pub(super) fn pass_window(&mut self, next: crate::Player) {
@@ -123,6 +133,7 @@ impl TestGame {
         viewport: Option<[f32; 2]>,
         lend: impl FnOnce(&mut [ViewerScreen]),
     ) -> crate::Result<f32> {
+        self.presentation.advance_input(dt);
         self.presentation.seat_viewers(&self.definition);
         lend(&mut self.presentation.viewers);
         let friends = self.presentation.release_hands();

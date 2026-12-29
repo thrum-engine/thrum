@@ -395,3 +395,56 @@ impl LiveHost {
         Ok(Prepared::inline(host))
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::super::{Assets, FrameWorld, rules::RulesWorker, waiting_for_rules};
+    use super::*;
+    use crate::{Game, Scene};
+
+    #[test]
+    fn a_pause_does_not_change_the_source_of_an_outstanding_picture() -> crate::Result {
+        let mut game = Game::new("Time").scene(|_: &mut Scene| {}).test()?;
+        game.step()?;
+        game.pause();
+        game.step()?;
+        game.step()?;
+        game.unpause();
+        game.step()?;
+        let committed = game.committed_tick();
+        #[cfg(feature = "multiplayer")]
+        let game = super::super::RunningGame::Solo(Box::new(game));
+        let mut host = LiveHost::assembling(game, Assets::default(), None)?;
+        let game = SceneState::new(host.assembly.take().unwrap().game);
+        let world = host
+            .world(
+                game.clone(),
+                #[cfg(thrum_ui)]
+                None,
+            )
+            .unwrap();
+        let before = world.source();
+        assert_eq!(before.tick, committed);
+        let mut worker = RulesWorker::open().unwrap();
+        worker.send(&mut game.borrow_mut())?;
+        let source = world.source();
+        let game = game.borrow_mut();
+        let view = game.published_view();
+        let advance = waiting_for_rules(&game, &world.clock, 0, Duration::ZERO);
+        assert_eq!(view.tick(), 2, "animation skipped the two paused ticks");
+        assert_eq!(source, before);
+        assert!(Source::page(view, source).is_ok());
+        assert!(
+            Source::page(
+                view,
+                super::super::SourceTick {
+                    tick: view.tick(),
+                    ..source
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(advance.tick, committed);
+        Ok(())
+    }
+}

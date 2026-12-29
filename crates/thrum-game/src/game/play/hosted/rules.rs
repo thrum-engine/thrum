@@ -207,4 +207,31 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn held_sticks_advance_on_every_picture_while_the_world_is_away() -> Result {
+        let template = || Game::new("One lane").scene(|_: &mut Scene| {}).test();
+        let mut direct = template()?;
+        let mut hosted = template()?;
+        let mut rules = RulesWorker::open().unwrap();
+        for game in [&mut direct, &mut hosted] {
+            game.screen().pad_stick(crate::Pad::RIGHT_STICK, 1.0, 0.0);
+        }
+        rules.send(&mut hosted)?;
+        for _ in 0..3 {
+            direct.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]))?;
+            hosted.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]))?;
+        }
+        assert!(hosted.session.world.present().is_none());
+        let shown = |game: &TestGame| game.presentation.viewers[0].input.pad.turned[2];
+        assert!(shown(&direct) > 0.0);
+        assert_eq!(
+            shown(&hosted).to_bits(),
+            shown(&direct).to_bits(),
+            "a rules trip must not stop a held stick, hosted = {}, direct = {}",
+            shown(&hosted),
+            shown(&direct)
+        );
+        Ok(())
+    }
 }

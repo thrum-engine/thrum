@@ -1523,7 +1523,7 @@ fn waiting_for_rules(
     tick_cpu: Duration,
 ) -> WorldAdvance {
     WorldAdvance {
-        tick: game.published_view().tick(),
+        tick: published_source(game.published_view().page()).tick,
         overload: None,
         completed_ticks,
         queued_ticks: clock.queued_ticks(),
@@ -1532,6 +1532,16 @@ fn waiting_for_rules(
         skipped_publications: 0,
         recovered_publication: false,
         tick_cpu,
+    }
+}
+
+/// Identity belongs to the committed page even when the game clock paused.
+fn published_source(page: &PublicationPage) -> SourceTick {
+    let id = page.id();
+    SourceTick {
+        epoch: id.epoch.0,
+        timeline: page.timeline(),
+        tick: id.tick,
     }
 }
 
@@ -1575,12 +1585,7 @@ impl FrameWorld for World {
     fn source(&self) -> SourceTick {
         let game = self.game.borrow_mut();
         if game.session.world.present().is_none() {
-            let page = game.published_view();
-            return SourceTick {
-                epoch: page.page().id().epoch.0,
-                timeline: page.page().timeline(),
-                tick: page.tick(),
-            };
+            return published_source(game.published_view().page());
         }
         SourceTick {
             epoch: game.session.world.runtime.epoch().0,
