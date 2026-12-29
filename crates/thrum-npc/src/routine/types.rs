@@ -150,6 +150,13 @@ pub enum RoutineError {
         /// The offending step's name.
         step: &'static str,
     },
+    /// The side executor has no implementation for this step.
+    UnsupportedSide {
+        /// The routine's name.
+        routine: &'static str,
+        /// The first leaf that would do nothing on the side stack.
+        step: &'static str,
+    },
     /// A character already has an overlay attached; at most one is permitted.
     SecondOverlay,
     /// A routine step waits until a moment of the day clock, but the scene has no day clock.
@@ -177,6 +184,10 @@ impl fmt::Display for RoutineError {
             Self::DisallowedInOverlay { routine, step } => write!(
                 f,
                 "overlay routine \"{routine}\" step \"{step}\" is not allowed in an overlay"
+            ),
+            Self::UnsupportedSide { routine, step } => write!(
+                f,
+                "routine \"{routine}\" cannot run step \"{step}\" beside another step. Put it in the main sequence"
             ),
             Self::SecondOverlay => f.write_str("a character may have at most one overlay"),
             Self::MissingDayClock { routine, step } => write!(
@@ -875,6 +886,46 @@ impl<Ctx, Char, State, Val, Evt> Step<Ctx, Char, State, Val, Evt> {
         }
     }
 
+    /// Every nested main in a side stack is itself executed by the side
+    /// evaluator. A main-stack step can opt into a new side stack.
+    fn unsupported_side_leaf(&self, beside: bool) -> Option<&'static str> {
+        match &self.kind {
+            StepKind::SubRoutine { steps, .. }
+            | StepKind::FirstThatCan {
+                alternatives: steps,
+            } => steps
+                .iter()
+                .find_map(|step| step.unsupported_side_leaf(beside)),
+            StepKind::Alongside { main, side } => main
+                .unsupported_side_leaf(beside)
+                .or_else(|| side.unsupported_side_leaf(true)),
+            StepKind::GoTo { .. }
+            | StepKind::ClaimAndGo { .. }
+            | StepKind::ClaimSpot { .. }
+            | StepKind::LeaveSpot
+            | StepKind::Wait { .. }
+            | StepKind::Look { .. }
+            | StepKind::Gesture { .. }
+            | StepKind::Reach { .. }
+            | StepKind::Stance { .. }
+            | StepKind::Support { .. }
+            | StepKind::ActivityFor { .. }
+            | StepKind::ActivityUntil { .. }
+            | StepKind::SendEvent { .. }
+            | StepKind::Custom { .. } => None,
+            StepKind::WaitUntilMoment { .. }
+            | StepKind::AsleepUntil { .. }
+            | StepKind::Pursue { .. }
+            | StepKind::PickUp { .. }
+            | StepKind::PutDown { .. }
+            | StepKind::HoldBody { .. }
+            | StepKind::LetGo
+            | StepKind::ForgetTarget
+            | StepKind::Noise { .. }
+            | StepKind::Steer { .. } => beside.then_some(self.name),
+        }
+    }
+
     /// First step disallowed in an overlay routine, if any.
     pub(crate) fn first_disallowed_overlay_step(&self) -> Option<&'static str> {
         if self.hold_choice
@@ -1121,7 +1172,8 @@ impl<Ctx, Char, State, Val, Evt> RoutineSet<Ctx, Char, State, Val, Evt> {
     /// # Errors
     /// Refuses an empty routine, a duplicate ID, nesting deeper than [`MAX_ROUTINE_DEPTH`]
     /// (counting declared crossings toward the depth of route-following steps), or a crossing/gate
-    /// routine containing a step that names an exit activity.
+    /// routine containing a step that names an exit activity. Every step beside a main step
+    /// must be implemented by the side executor, including nested alternatives.
     pub fn declare(
         &mut self,
         mut routine: Routine<Ctx, Char, State, Val, Evt>,
@@ -1137,6 +1189,16 @@ impl<Ctx, Char, State, Val, Evt> RoutineSet<Ctx, Char, State, Val, Evt> {
             return Err(RoutineError::TooDeep {
                 name: routine.name,
                 depth,
+            });
+        }
+        if let Some(step) = routine
+            .steps
+            .iter()
+            .find_map(|step| step.unsupported_side_leaf(false))
+        {
+            return Err(RoutineError::UnsupportedSide {
+                routine: routine.name,
+                step,
             });
         }
         let is_crossing = matches!(routine.id, RoutineId::Crossing(_) | RoutineId::Gate(_));

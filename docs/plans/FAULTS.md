@@ -84,8 +84,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
   (`crates/thrum-sim3d/src/fixed/piece.rs` gives the heightfield the whole bounds). Read.
 - In a development build each pair of 3D shapes that a quick test ruled out is tested again in full, so collision looks far
   slower than it ships (`debug_assert!` in `crates/thrum-sim3d/src/pair.rs` and `sweep.rs`). Read.
-- In `crates/thrum-npc` some steps do nothing and say nothing when they run beside another step, such as a noise beside a
-  walk: the step never ends (`_ => None` in `src/routine/side.rs`). Read.
 
 ## 2D and menus
 

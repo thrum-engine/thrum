@@ -1124,7 +1124,7 @@ fn run_simple_side_leaf<Ctx, Char, State, Val, Evt>(
                 StepOutcome::Failed(reason) => Some(Ending::Failed(reason)),
             }
         }
-        _ => None,
+        _ => Some(Ending::Failed(FailReason::NoWay)),
     }
 }
 

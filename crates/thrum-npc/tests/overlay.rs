@@ -481,3 +481,57 @@ fn overlay_runs_beside_main_with_three_level_look_gesture_reach_and_record() {
     assert_eq!(wants.gesture(), Some(rule_gesture));
     assert_eq!(wants.reach(), Some(rule_reach));
 }
+
+#[test]
+fn an_unimplemented_parallel_leaf_is_refused_before_it_can_take_a_slot() {
+    let mut set: RoutineSet = RoutineSet::new();
+    let noise = || {
+        Step::new(
+            "shout",
+            StepKind::Noise {
+                kind: 1,
+                radius: n(8),
+                tell_target: false,
+            },
+        )
+    };
+    let pause = || {
+        Step::new(
+            "watch",
+            StepKind::Wait {
+                duration: Arg::Value(2),
+            },
+        )
+    };
+    let beside = |main, side| {
+        Step::new(
+            "both",
+            StepKind::Alongside {
+                main: Box::new(main),
+                side: Box::new(side),
+            },
+        )
+    };
+    let hidden = Step::new(
+        "choose",
+        StepKind::FirstThatCan {
+            alternatives: vec![pause(), beside(noise(), pause())],
+        },
+    );
+    let patrol = Routine::for_option(OptionId(0), "patrol", vec![beside(pause(), hidden)]);
+    let error = set
+        .declare(patrol)
+        .expect_err("the side execution path never runs Noise");
+    let message = error.to_string();
+    assert!(
+        message.contains("shout") && message.contains("patrol"),
+        "{message}"
+    );
+    set.declare(Routine::for_option(
+        OptionId(0),
+        "patrol",
+        vec![beside(noise(), pause())],
+    ))
+    .unwrap();
+    assert_eq!(set.step_name(0), "both");
+}
